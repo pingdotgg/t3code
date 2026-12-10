@@ -2854,6 +2854,7 @@
   "52b4d993806cfd39": ["This browser cannot decode ", ["codec"], "."],
   "76db937530aeb1a3": ["Video decoder: ", ["message"]],
   "9689a1f05388dacc": "This browser cannot play this device's WebRTC stream.",
+  "fb333d76045b519b": "This device is no longer available. Open it again to continue.",
   "a39d28427152ff07": "This Device Hub does not provide fixed Duo display feeds.",
   "f87190afbed03e8a": "Device stream stopped receiving video. Reconnecting…",
   "734a300760368b8c": ["This browser cannot decode this device's ", ["codec"], " stream."],
@@ -11301,6 +11302,8 @@
   "5608ecc50b01947d": "Stashed machines can't go in an answer",
   "ef4cb923bcc27e45": "Stashed files belong to another environment",
   "accf62d0df299c53": "Restore this prompt in the environment that received its files.",
+  "3a642798c6a63f6d": "Stashed thread mentions belong to another environment",
+  "766a05f89d701f65": "Restore this prompt in an environment that can read those threads.",
   "0fd73b26bb7d56d5": "Restore this prompt once its images are saved.",
   "ba7c2c6a906261d5": "Restored prompt may reappear in the stash",
   "8cab6f88570418eb": "Browser storage rejected the update, so this entry could still be there after a reload.",
@@ -15601,16 +15604,17 @@
   "e15dec65e9af7991": "No archived threads",
   "d0091af66f464127": "Checking connected environments.",
   "733f2678bd120c7e": "Archived threads will appear here.",
-  "d0f1c09ce8cffc05": [
-    "Archived ",
+  "5792186af998d39a": [
+    "Archived",
+    " ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     },
     " · Created ",
     {
       "i": 2,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "71b051cc106b540c": [
@@ -17474,6 +17478,7 @@
   "c684ff9c409fc8c0": "Client secret",
   "2645be659a9140fb": "Issuer, if not the server's own",
   "7cdd2d273988c65d": "Token endpoint, if not on the issuer's address",
+  "ef9d2fa913e924e7": "This MCP server no longer exists.",
   "27b44316eab62b46": "Add server",
   "47ad995f980033f7": "T3 Code already has a server with this name.",
   "d5ae1220fef464ca": "Use lowercase letters, digits, - and _, starting with a letter.",
@@ -18557,6 +18562,7 @@
   "a844a27ea5562bea": "Coalescing runs the latest payload once when the window from the first delivery closes. Empty keys run normally.",
   "3251afd79525a3fd": "Require signature",
   "c44384bc2871dca0": "Reject requests without a valid HMAC-SHA256 signature of the body.",
+  "b2c855fe7aff25cf": "Run on",
   "aceef99b454c3fd2": "Run at",
   "06c1387ed52a09c7": "on",
   "c252355a8f2e8f2d": "Run every",
@@ -19402,6 +19408,16 @@
     ]
   ],
   "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "day",
+        "other": "days"
+      }
+    ]
+  ],
+  "4982cc81f15d2b83": [
     [
       "count",
       "plural",
@@ -21701,7 +21717,7 @@
     }
   ],
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
-  "87f5d0c61b335f38": "View usage in ChatGPT with your connected account.",
+  "2bebb2c9c65ced7b": "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "d57eef71f53204b9": "Cost",
   "794c799ae95f95cd": "Unpriced",
   "f22f04439026c7a9": "Tokens",
@@ -22877,6 +22893,28 @@
   "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
   "5343a6d5a58c9fee": "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
   "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion",
+  "c3a48b9bbe9004ae": "Show usage consumed",
+  "3c6389b97a0c96f7": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
+  "c63e9a5eafa16acb": "usage limits bars direction used remaining quota percent",
+  "8df7cab528d61531": "used",
+  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], "% used, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
+  "cdf3d054142d3cdc": [
+    ["label"],
+    ": ",
+    ["used"],
+    "% used, ",
+    ["timeLeft"],
+    "% of the window left, ",
+    ["resetsIn"]
+  ],
+  "10751469b037b920": [["label"], ": ", ["used"], "% used, ", ["timeLeft"], "% of the window left"],
+  "1ce8ed8a85af072d": [["used"], "% used · ", ["timeLeft"], "% of the window left"],
+  "aaece382549a115a": [["name"], ": ", ["used"], "% used"],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
+  "39b83a62239554fc": "Reset usage limit bar direction to default",
+  "1d28859f957f9a4b": "Used",
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
   "0d7edd431553e81d": [["delta"], "% in deficit"],
   "c024eb9eaf496624": [["delta"], "% in reserve"],
   "987c62307fc92009": "Lasts until reset",

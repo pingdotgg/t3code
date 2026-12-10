@@ -127,6 +127,10 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       ["https://example.com/a_。下一句", `${link("https://example.com/a_")}。下一句`],
       ["https://example.com/a.，下一句", `${link("https://example.com/a")}.，下一句`],
       [
+        "> 见\n> (https://example.com/a_(b))，下一句",
+        `见\n(${link("https://example.com/a_(b)")})，下一句`,
+      ],
+      [
         "https://example.com/search?q=hello，world",
         `${link("https://example.com/search?q=hello")}，world`,
       ],
