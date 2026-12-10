@@ -1214,18 +1214,21 @@ describe("shouldRefreshPullRequestActivityRead", () => {
 describe("pullRequestLinkSubject", () => {
   it("expands GitHub emoji shortcodes in a linked comment's excerpt, as the comment shows them", () => {
     const url = "https://github.com/acme/app/pull/7#issuecomment-5";
-    const comment = {
-      url,
-      body: "Looks good :tada: but keep `:tada:` in code.",
+    const comment: PullRequestComment = {
+      id: "c5",
+      kind: "issue-comment",
       author: null,
-      createdAt: "2026-12-01T00:00:00.000Z",
+      body: "Looks good :tada: but keep `:tada:` in code.",
+      createdAt: "2026-12-01T00:00:00Z",
+      url,
+      path: null,
       reviewState: null,
     };
     const subject = pullRequestLinkSubject(url, {
       comments: [comment],
       reviewThreads: [],
       commits: [],
-    } as never);
+    });
     expect(subject).toMatchObject({
       kind: "comment",
       excerpt: "Looks good 🎉 but keep :tada: in code.",
