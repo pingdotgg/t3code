@@ -640,6 +640,7 @@ final class MachinesViewController: ThreadListViewController {
         loadingOlder = loading
         displayedCollapsed = hidden
         display = fresh
+        resetLayoutAnchor()
         if restoreTop {
             // A diff can re-anchor an old result after the offset was reset.
             tableView.contentOffset.y = top

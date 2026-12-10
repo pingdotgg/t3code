@@ -1,28 +1,28 @@
 import UIKit
 
 private final class ThreadTableView: UITableView {
-    private var anchor: (chat: RecentChatID, path: IndexPath, y: CGFloat, height: CGFloat, viewport: CGSize)?
+    var anchor: (path: IndexPath, y: CGFloat, height: CGFloat, viewport: CGSize)?
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard let list = delegate as? ThreadListViewController, let chat = list.revealedSelection,
-              let path = list.revealedRow else {
+        guard let list = delegate as? ThreadListViewController, list.canAnchorRows, !hasUncommittedUpdates else {
             anchor = nil
             return
         }
         let viewport = bounds.inset(by: adjustedContentInset)
         // Accessibility can measure offscreen rows long after the last snapshot.
-        // UIKit may then animate a second offset correction past the selected row.
-        if let previous = anchor, previous.chat == chat, previous.path == path,
-           previous.viewport == viewport.size, previous.height != contentSize.height, !hasUncommittedUpdates {
+        // UIKit may then animate a second correction past the row being read.
+        if let previous = anchor, previous.viewport == viewport.size, previous.height != contentSize.height {
             anchor = nil
             let bottom = contentSize.height - bounds.height + adjustedContentInset.bottom
-            let target = max(-adjustedContentInset.top, min(bottom, rectForRow(at: path).minY - previous.y))
+            let target = max(-adjustedContentInset.top, min(bottom, rectForRow(at: previous.path).minY - previous.y))
             stopScrollingAndZooming()
             if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
         }
-        if let cell = cellForRow(at: path), bounds.inset(by: adjustedContentInset).contains(cell.frame) {
-            anchor = (chat, path, cell.frame.minY - contentOffset.y, contentSize.height, viewport.size)
+        let area = bounds.inset(by: adjustedContentInset)
+        if !isScrollAnimating, let cell = visibleCells.first(where: { $0 is SidebarCell && area.contains($0.frame) }),
+           let path = indexPath(for: cell) {
+            anchor = (path, cell.frame.minY - contentOffset.y, contentSize.height, area.size)
         } else {
             anchor = nil
         }
@@ -158,10 +158,12 @@ class ThreadListViewController: UITableViewController {
 
     override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         pendingReveal = nil
+        resetLayoutAnchor()
     }
 
     override func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         pendingReveal = nil
+        resetLayoutAnchor()
         return true
     }
 
@@ -175,7 +177,8 @@ class ThreadListViewController: UITableViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        pendingReveal = nil
+        // Opening a tool hides the list without changing what the user was reading.
+        pendingReveal = (splitViewController as? WorkspaceController)?.hasInspector == true ? revealedSelection : nil
         highlightingRow = false
         swipingRow = false
         preview?.cancel()
@@ -189,11 +192,20 @@ class ThreadListViewController: UITableViewController {
     var allowsSelectionReveal: Bool { false }
     var loadingRows: Bool { false }
 
+    fileprivate var canAnchorRows: Bool {
+        guard !tableView.isTracking, !interactingWithRows, !selecting, allowsSelectionReveal,
+              let workspace = splitViewController as? WorkspaceController, !workspace.isCollapsed else { return false }
+        return workspace.displayMode == .oneBesideSecondary || workspace.displayMode == .oneOverSecondary
+    }
+
+    // A snapshot owns its own position restoration. Its rows can reuse old index paths.
+    func resetLayoutAnchor() {
+        (tableView as? ThreadTableView)?.anchor = nil
+    }
+
     var revealedRow: IndexPath? {
-        guard let revealedSelection, !selecting, !tableView.isTracking, !interactingWithRows, allowsSelectionReveal,
-              let workspace = splitViewController as? WorkspaceController, !workspace.isCollapsed,
-              workspace.displayMode == .oneBesideSecondary || workspace.displayMode == .oneOverSecondary,
-              workspace.recentChatID == revealedSelection else { return nil }
+        guard let revealedSelection, canAnchorRows,
+              (splitViewController as? WorkspaceController)?.recentChatID == revealedSelection else { return nil }
         return tableView.indexPathForSelectedRow
     }
 

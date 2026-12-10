@@ -707,6 +707,7 @@ final class SidebarViewController: ThreadListViewController {
         snapshot.appendSections([0])
         snapshot.appendItems(next.rows)
         let top = -tableView.adjustedContentInset.top
+        resetLayoutAnchor()
         if restoreTop {
             tableView.contentOffset.y = top
             source.applySnapshotUsingReloadData(snapshot)
