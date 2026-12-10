@@ -151,7 +151,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               </Text>
             </View>
             <Text className="px-1 text-xs text-foreground-muted">
-              <T>Send it to one person. It works once and expires in 24 hours.</T>
+              <T>This link is only valid for a single guest and expires in 24 hours.</T>
             </Text>
           </View>
           <View className="flex-row gap-3">
@@ -206,7 +206,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               </Text>
             ) : (
               <Text className="text-sm text-foreground">
-                <T>The link works once and expires in 24 hours.</T>
+                <T>This link is only valid for a single guest and expires in 24 hours.</T>
               </Text>
             )}
             {hasPendingMessages ? (
