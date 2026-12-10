@@ -9,6 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../../../components/ui/AppText";
+import { ListActionRow } from "../../../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../../../components/ui/ListChoiceRow";
 import { useAtomCommand } from "../../../../state/use-atom-command";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../../state/preferences";
@@ -55,13 +56,11 @@ export function McpAppsAppearanceSection() {
       </SettingsSection>
       {selected !== null && Object.keys(servers).length > 0 ? (
         <SettingsSection title={gt`Exceptions`}>
-          {Object.entries(servers).map(([server, mode], index) => (
-            <ListChoiceRow
+          {Object.entries(servers).map(([server, mode]) => (
+            <ListActionRow
               key={server}
               label={gt`${{ server }}: ${{ mode: labels[mode] ?? mode }}`}
               description={gt`Tap to remove`}
-              selected={false}
-              separated={index > 0}
               onPress={() =>
                 savePreferences({
                   mcpAppServerPresentation: setMcpAppServerPresentation(

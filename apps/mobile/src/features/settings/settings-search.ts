@@ -29,6 +29,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`agent activity`,
   ],
   SettingsAppearance: [
+    msg({ context: "settings search keyword" })`mcp apps`,
+    msg({ context: "settings search keyword" })`collapse widgets`,
     msg({ context: "settings search keyword" })`show usage consumed`,
     msg({ context: "settings search keyword" })`usage limits`,
     msg({ context: "settings search keyword" })`usage bars`,
@@ -74,8 +76,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`spacer`,
     msg({ context: "settings search keyword" })`hide`,
     msg({ context: "settings search keyword" })`row height`,
-    msg({ context: "settings search keyword" })`mcp apps`,
-    msg({ context: "settings search keyword" })`collapse widgets`,
   ],
   SettingsNavigation: [
     msg({ context: "settings search keyword" })`tabs`,

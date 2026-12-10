@@ -22,4 +22,4 @@ Apps show inline by default. Use the collapse button on a card to fold it to one
 
 A folded Jira issue shows its key and title when available. If only the key is available, it appears beside the tool name. A JQL search is labeled **Jira · Search issues**.
 
-To fold Jira cards automatically, collapse one, open its options menu, and choose **Always collapse** for its server. To fold apps from every server, set **MCP apps** to **Collapsed** in **Settings → Chat** on web or desktop, or **Settings → Appearance** on mobile. You can review and remove server exceptions there. These choices apply to the current device.
+To fold Jira cards automatically, collapse one, open its options menu, and choose **Always collapse** for its server. To fold apps from every server, set **MCP apps** to **Collapsed** in **Settings → Chat** on web or desktop, or **Settings → Appearance** on mobile. Then remove any **Inline** exceptions, which keep those servers’ apps open. These choices apply to the current device.

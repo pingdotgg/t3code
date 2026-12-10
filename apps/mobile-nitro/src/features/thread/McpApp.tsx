@@ -671,6 +671,7 @@ export function TimelineMcpApp(props: {
   if (chosen && chosen.configured !== configured) setChosen(null);
   if (!loaded) return null;
   const collapsed = (chosen?.mode ?? configured) === "collapsed";
+  const showApp = m(msg("Show app"));
   const next = configured === "inline" ? "collapsed" : "inline";
   return (
     <View layout={{ width }}>
@@ -687,12 +688,23 @@ export function TimelineMcpApp(props: {
           <Text layout={{ flex: 1 }} fontSize={13} color={theme.muted} numberOfLines={1}>
             {mcpAppCollapsedLabel(props.app, m(msg("Search issues")))}
           </Text>
-          <Button
-            compact
-            tone="text"
-            label={m(msg("Show app"))}
-            onPress={() => setChosen({ configured, mode: "inline" })}
-          />
+          <View
+            layout={{ minHeight: 44, justifyContent: "center", paddingLeft: 20, paddingRight: 20 }}
+          >
+            <Text
+              fontSize={16}
+              fontWeight="medium"
+              color={theme.primaryText}
+              numberOfLines={1}
+              iosRenderer="core-text"
+            >
+              {showApp}
+            </Text>
+            <MenuOverlay
+              accessibilityTitle={showApp}
+              onPress={() => setChosen({ configured, mode: "inline" })}
+            />
+          </View>
         </View>
       ) : (
         <McpAppFrame {...props} width={width} />
