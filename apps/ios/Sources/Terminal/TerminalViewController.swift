@@ -90,6 +90,7 @@ final class TerminalViewController: UIViewController {
         status.numberOfLines = 0
         retry.addAction(UIAction { [weak self] _ in self?.retryConnection() }, for: .touchUpInside)
         retry.setContentCompressionResistancePriority(.required, for: .horizontal)
+        retry.setContentHuggingPriority(.required, for: .horizontal)
         notice.isLayoutMarginsRelativeArrangement = true
         notice.directionalLayoutMargins = .init(top: 0, leading: 10, bottom: 0, trailing: 10)
 
@@ -148,7 +149,7 @@ final class TerminalViewController: UIViewController {
         super.viewDidDisappear(animated)
         // Keep the edited line with this tool. Its next attachment needs a fresh review.
         command?.invalidate()
-        pendingScript = nil
+        cancelPendingScript()
         disconnect()
     }
 
@@ -182,7 +183,10 @@ final class TerminalViewController: UIViewController {
                 }
             } catch {
                 if !Task.isCancelled {
-                    if self?.hasSessionList == false { self?.pendingScript = nil }
+                    if self?.hasSessionList == false, self?.pendingScript != nil {
+                        self?.scriptProblem = .notSent
+                        self?.pendingScript = nil
+                    }
                     self?.show(error.localizedDescription, action: .retry)
                 }
             }
@@ -269,6 +273,7 @@ final class TerminalViewController: UIViewController {
         let origin = review == nil ? nil : activeChat
         let socket = origin?.terminalSocket
         if let selection, selection != id { command?.invalidate() }
+        if start || selection != id { scriptProblem = nil }
         detach()
         opening = restoring.map(Opening.restoring) ?? .active
         pendingScript = run
@@ -311,6 +316,7 @@ final class TerminalViewController: UIViewController {
                 }
             } catch {
                 guard !Task.isCancelled, let self else { return }
+                if pendingScript != nil { scriptProblem = .notSent }
                 pendingScript = nil
                 if (error as? RPCError)?.detail["_tag"] == "TerminalSessionLookupError" {
                     // A host restart can remove the shell before the next metadata snapshot arrives.
@@ -352,9 +358,7 @@ final class TerminalViewController: UIViewController {
             if let tab { attached = (tab, subscription, terminal) }
             stopped = snapshot["status"] == "exited" || snapshot["status"] == "error"
             if stopped {
-                show(
-                    snapshot["error"].string ?? String(localized: "The shell exited."),
-                    action: canOperate ? .restart : nil)
+                showExit(snapshot)
             } else if canOperate {
                 var destination = target(id)
                 if snapshot["supportsConditionalWrites"].bool == true, snapshot["pid"].int != nil {
@@ -390,24 +394,41 @@ final class TerminalViewController: UIViewController {
             closed()
         case "exited", "error":
             writer = nil
+            resizing?.cancel()
+            resizing = nil
             stopped = true
-            let exit = event["exitCode"].int.map { String(localized: "The shell exited with code \($0).") }
-            show(
-                event["message"].string ?? exit ?? String(localized: "The shell exited."),
-                action: canOperate ? .restart : nil)
+            showExit(event)
         default:
             break
         }
     }
 
+    private func showExit(_ event: JSON) {
+        let message: String
+        if let error = event["error"].string ?? event["message"].string {
+            message = error
+        } else if let signal = event["exitSignal"].int, signal > 0 {
+            message = String(localized: "The shell stopped on signal \(signal).")
+        } else if let code = event["exitCode"].int, code != 0 || (scriptProblem == nil && pendingScript == nil) {
+            message = String(localized: "The shell exited with code \(code).")
+        } else {
+            message = String(localized: "The shell exited.")
+        }
+        show(message, action: canOperate ? .restart : nil)
+    }
+
     private func closed() {
+        cancelPendingScript()
+        if scriptProblem != nil {
+            restorationUnavailable()
+            return
+        }
         if case .restoring = opening {
             restorationUnavailable()
             return
         }
         let previous = selection
         command?.invalidate()
-        pendingScript = nil
         detach()
         selection = nil
         surface.alpha = 0
@@ -423,7 +444,7 @@ final class TerminalViewController: UIViewController {
 
         var title: String {
             switch self {
-            case .retry: String(localized: "Retry")
+            case .retry: String(localized: "Reconnect")
             case .create: String(localized: "New Terminal")
             case .restart: String(localized: "Restart")
             }
@@ -431,14 +452,25 @@ final class TerminalViewController: UIViewController {
     }
 
     private var noticeAction: NoticeAction?
+    private var terminalMessage: String?
+
+    // A shell exit or a fresh snapshot can follow the write reply. Neither changes its outcome.
+    private enum ScriptProblem { case notSent, unconfirmed }
+    private var scriptProblem: ScriptProblem? { didSet { refreshNotice() } }
+
+    private func cancelPendingScript() {
+        guard pendingScript != nil else { return }
+        if scriptProblem == nil { scriptProblem = .unconfirmed }
+        pendingScript = nil
+    }
 
     private func retryConnection() {
-        pendingScript = nil
+        cancelPendingScript()
         switch noticeAction {
         case .retry: connect()
         case .create: if canOperate { startNewTerminal() }
         case .restart: if canOperate, stopped, let selection { attach(selection, start: true) }
-        case nil: break
+        case nil: scriptProblem = nil
         }
     }
 
@@ -471,7 +503,7 @@ final class TerminalViewController: UIViewController {
               let tab = attached?.tab, tab.id == id, selection == id, tab.cwd.utf8.elementsEqual(cwd.utf8),
               tab.worktreePath == worktreePath, view.window != nil, command == nil, let writer,
               run.isCurrent(in: activeChat), let project = activeChat?.project, writer.subscription.socketID == run.socket else {
-            if notice.isHidden { show(String(localized: "Script not sent. Check the terminal and choose the script again.")) }
+            scriptProblem = .notSent
             return
         }
         guard writer.checksProcess else {
@@ -485,15 +517,25 @@ final class TerminalViewController: UIViewController {
         do {
             try await writer.writeScript(run.script, checkout: run.checkout)
         } catch {
-            guard !Task.isCancelled, self.writer === writer else { return }
-            guard (error as? RPCError)?.detail["_tag"] == "TerminalCheckoutChangedError" else {
-                show(error.localizedDescription, action: .retry)
+            guard !Task.isCancelled, selection == id else { return }
+            switch (error as? RPCError)?.detail["_tag"].string {
+            case "TerminalProcessChangedError", "TerminalNotRunningError", "TerminalSessionLookupError":
+                scriptProblem = .notSent
+                return
+            case "TerminalCheckoutChangedError":
+                break
+            default:
+                scriptProblem = .unconfirmed
                 return
             }
             // The host has already refused the write. This lookup only explains the refusal.
             let status = try? await rpc.checkoutStatus(in: cwd, project: project, worktreePath: worktreePath,
                                                       whileActive: writer.subscription)
-            guard !Task.isCancelled, self.writer === writer, selection == id else { return }
+            guard !Task.isCancelled, selection == id else { return }
+            guard self.writer === writer else {
+                scriptProblem = .notSent
+                return
+            }
             showCheckoutWarning(run, status: status)
         }
     }
@@ -537,13 +579,31 @@ final class TerminalViewController: UIViewController {
     }
 
     private func show(_ message: String?, action: NoticeAction? = nil) {
+        terminalMessage = message
         noticeAction = action
-        status.text = message
-        notice.isHidden = message == nil && action == nil
-        status.isHidden = message == nil
-        retry.configuration?.title = action?.title
-        retry.isHidden = action == nil
+        refreshNotice()
         updateControls()
+    }
+
+    private func refreshNotice() {
+        let warning: String?
+        switch scriptProblem {
+        case .notSent:
+            warning = terminalMessage == nil
+                ? String(localized: "Script not sent. Check the terminal and choose the script again.")
+                : String(localized: "Script not sent")
+        case .unconfirmed:
+            warning = String(localized: "The host didn’t confirm the script. Check the terminal before running it again.")
+        case nil:
+            warning = nil
+        }
+        let action = noticeAction?.title ?? (warning == nil ? nil : String(localized: "Dismiss"))
+        status.text = [warning, terminalMessage].compactMap { $0 }.joined(separator: "\n")
+        status.textColor = warning == nil ? .secondaryLabel : .systemOrange
+        status.isHidden = warning == nil && terminalMessage == nil
+        retry.configuration?.title = action
+        retry.isHidden = action == nil
+        notice.isHidden = status.isHidden && retry.isHidden
     }
 
     @objc private func preferencesChanged() {

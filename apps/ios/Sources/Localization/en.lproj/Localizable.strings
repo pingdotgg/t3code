@@ -171,6 +171,7 @@
 "T3 Connect could not complete the request (HTTP %lld)." = "T3 Connect could not complete the request (HTTP %lld).";
 "The server returned HTTP %lld." = "The server returned HTTP %lld.";
 "The shell exited with code %lld." = "The shell exited with code %lld.";
+"The shell stopped on signal %lld." = "The shell stopped on signal %lld.";
 "The thread changed. Select %@ again when the thread is idle." = "The thread changed. Select %@ again when the thread is idle.";
 "This agent can only change work started by %@. Making this a normal thread lets it work on other threads and use this machine’s links. This cannot be undone." = "This agent can only change work started by %@. Making this a normal thread lets it work on other threads and use this machine’s links. This cannot be undone.";
 "This agent is using %@ while memory is low." = "This agent is using %@ while memory is low.";

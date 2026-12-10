@@ -1677,6 +1677,7 @@
 "The guest loses access and the link stops working." = "게스트가 액세스 권한을 잃고 링크가 더 이상 작동하지 않습니다.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "게스트의 접근 권한이 사라집니다. 대기 중인 메시지와 첨부 파일이 삭제됩니다.";
 "The host could not verify the original checkout. Check the folder and the branch before trying again." = "호스트에서 원래 체크아웃을 확인할 수 없습니다. 폴더와 브랜치를 확인한 후 다시 시도하세요.";
+"The host didn’t confirm the script. Check the terminal before running it again." = "호스트가 스크립트 수신을 확인하지 않았습니다. 다시 실행하기 전에 터미널을 확인하세요.";
 "The host no longer has progress for this clone. Check the project folder." = "호스트에 이 복제의 진행 정보가 없습니다. 프로젝트 폴더를 확인하세요.";
 "The local server refused the connection. Start it on this machine and reload." = "로컬 서버에서 연결을 거부했습니다. 이 머신에서 서버를 시작한 후 페이지를 새로 고치세요.";
 "The model or its settings changed. Check the model before sending." = "모델이나 모델 설정이 변경되었습니다. 보내기 전에 모델을 확인하세요.";
@@ -1723,6 +1724,7 @@
 "The server will restart. Running threads may be interrupted." = "서버가 다시 시작됩니다. 실행 중인 스레드가 중단될 수 있습니다.";
 "The shell exited with code %lld." = "셸이 코드 %lld로 종료되었습니다.";
 "The shell exited." = "셸이 종료되었습니다.";
+"The shell stopped on signal %lld." = "신호 %lld로 셸이 중지되었습니다.";
 "The thread changed. Select %@ again when the thread is idle." = "스레드가 변경되었습니다. 작업이 끝나면 %@을(를) 다시 선택하세요.";
 "The thread list changed. Reopen Arrange threads and try again." = "스레드 목록이 변경되었습니다. ‘스레드 정렬’을 다시 열고 시도하세요.";
 "The thread moved during checkout." = "체크아웃 중 스레드가 이동했습니다.";

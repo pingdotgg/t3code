@@ -1677,6 +1677,7 @@
 "The guest loses access and the link stops working." = "Gästen förlorar åtkomsten och länken slutar fungera.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Gästen förlorar åtkomsten. Väntande meddelanden och bilagor tas bort.";
 "The host could not verify the original checkout. Check the folder and the branch before trying again." = "Värddatorn kunde inte kontrollera den ursprungliga arbetskopian. Kontrollera mappen och grenen innan du försöker igen.";
+"The host didn’t confirm the script. Check the terminal before running it again." = "Värden bekräftade inte att skriptet togs emot. Kontrollera terminalen innan du kör det igen.";
 "The host no longer has progress for this clone. Check the project folder." = "Värddatorn har inte längre status för kloningen. Kontrollera projektmappen.";
 "The local server refused the connection. Start it on this machine and reload." = "Den lokala servern nekade anslutningen. Starta servern på den här datorn och läs in sidan igen.";
 "The model or its settings changed. Check the model before sending." = "Modellen eller dess inställningar har ändrats. Kontrollera modellen innan du skickar.";
@@ -1723,6 +1724,7 @@
 "The server will restart. Running threads may be interrupted." = "Servern startar om. Pågående trådar kan avbrytas.";
 "The shell exited with code %lld." = "Skalet avslutades med kod %lld.";
 "The shell exited." = "Skalet avslutades.";
+"The shell stopped on signal %lld." = "Signalen %lld stoppade skalet.";
 "The thread changed. Select %@ again when the thread is idle." = "Tråden ändrades. Välj %@ igen när tråden är inaktiv.";
 "The thread list changed. Reopen Arrange threads and try again." = "Trådlistan har ändrats. Öppna ”Ordna trådar” igen och försök på nytt.";
 "The thread moved during checkout." = "Tråden flyttades under bytet av arbetskopia.";

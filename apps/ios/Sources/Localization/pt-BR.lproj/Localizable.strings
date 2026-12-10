@@ -1677,6 +1677,7 @@
 "The guest loses access and the link stops working." = "O convidado perde o acesso e o link deixa de funcionar.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "O convidado perderá o acesso. As mensagens pendentes e seus anexos serão removidos.";
 "The host could not verify the original checkout. Check the folder and the branch before trying again." = "O host não conseguiu verificar o checkout original. Confira a pasta e a branch antes de tentar novamente.";
+"The host didn’t confirm the script. Check the terminal before running it again." = "O host não confirmou o recebimento do script. Verifique o terminal antes de executá-lo novamente.";
 "The host no longer has progress for this clone. Check the project folder." = "O host não tem mais dados de progresso desta clonagem. Verifique a pasta do projeto.";
 "The local server refused the connection. Start it on this machine and reload." = "O servidor local recusou a conexão. Inicie o servidor nesta máquina e recarregue a página.";
 "The model or its settings changed. Check the model before sending." = "O modelo ou suas configurações mudaram. Confira o modelo antes de enviar.";
@@ -1723,6 +1724,7 @@
 "The server will restart. Running threads may be interrupted." = "O servidor será reiniciado. As threads em execução poderão ser interrompidas.";
 "The shell exited with code %lld." = "O shell terminou com o código %lld.";
 "The shell exited." = "O shell terminou.";
+"The shell stopped on signal %lld." = "O sinal %lld encerrou o shell.";
 "The thread changed. Select %@ again when the thread is idle." = "A thread mudou. Selecione %@ de novo quando a thread estiver ociosa.";
 "The thread list changed. Reopen Arrange threads and try again." = "A lista de threads mudou. Abra “Organizar threads” novamente e tente de novo.";
 "The thread moved during checkout." = "A thread foi movida durante o checkout.";

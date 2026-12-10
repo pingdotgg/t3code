@@ -1677,6 +1677,7 @@
 "The guest loses access and the link stops working." = "ゲストはアクセスできなくなり、リンクは使えなくなります。";
 "The guest loses access. Waiting messages and their attachments will be removed." = "ゲストのアクセスを取り消します。保留中のメッセージと添付ファイルは削除されます。";
 "The host could not verify the original checkout. Check the folder and the branch before trying again." = "ホストで元のチェックアウトを確認できませんでした。フォルダーとブランチを確認してから、もう一度お試しください。";
+"The host didn’t confirm the script. Check the terminal before running it again." = "ホストからスクリプトの受信確認がありません。再実行する前にターミナルを確認してください。";
 "The host no longer has progress for this clone. Check the project folder." = "ホストにこのクローンの進捗情報がありません。プロジェクトフォルダを確認してください。";
 "The local server refused the connection. Start it on this machine and reload." = "ローカルサーバーが接続を拒否しました。このマシンでサーバーを起動し、ページを再読み込みしてください。";
 "The model or its settings changed. Check the model before sending." = "モデルまたはその設定が変更されました。送信前にモデルを確認してください。";
@@ -1723,6 +1724,7 @@
 "The server will restart. Running threads may be interrupted." = "サーバーが再起動します。実行中のスレッドが中断される場合があります。";
 "The shell exited with code %lld." = "シェルがコード %lld で終了しました。";
 "The shell exited." = "シェルが終了しました。";
+"The shell stopped on signal %lld." = "シグナル %lld によりシェルが停止しました。";
 "The thread changed. Select %@ again when the thread is idle." = "スレッドが変更されました。処理終了後に %@ を選び直してください。";
 "The thread list changed. Reopen Arrange threads and try again." = "スレッド一覧が変更されました。「スレッドを並べ替え」を開き直して再試行してください。";
 "The thread moved during checkout." = "チェックアウト中にスレッドが移動しました。";

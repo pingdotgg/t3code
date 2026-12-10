@@ -1677,6 +1677,7 @@
 "The guest loses access and the link stops working." = "Гость потеряет доступ, а ссылка перестанет работать.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Гость потеряет доступ. Ожидающие сообщения и вложения будут удалены.";
 "The host could not verify the original checkout. Check the folder and the branch before trying again." = "Хост не смог проверить исходную рабочую копию. Проверьте папку и ветку и повторите попытку.";
+"The host didn’t confirm the script. Check the terminal before running it again." = "Хост не подтвердил получение скрипта. Проверьте терминал перед повторным запуском.";
 "The host no longer has progress for this clone. Check the project folder." = "На хосте больше нет данных о ходе клонирования. Проверьте папку проекта.";
 "The local server refused the connection. Start it on this machine and reload." = "Локальный сервер отклонил подключение. Запустите его на этой машине и перезагрузите страницу.";
 "The model or its settings changed. Check the model before sending." = "Модель или её настройки изменились. Проверьте модель перед отправкой.";
@@ -1723,6 +1724,7 @@
 "The server will restart. Running threads may be interrupted." = "Сервер перезапустится. Активные треды могут прерваться.";
 "The shell exited with code %lld." = "Оболочка завершилась с кодом %lld.";
 "The shell exited." = "Оболочка завершилась.";
+"The shell stopped on signal %lld." = "Оболочка завершила работу по сигналу %lld.";
 "The thread changed. Select %@ again when the thread is idle." = "Тред изменился. Снова выберите %@, когда тред освободится.";
 "The thread list changed. Reopen Arrange threads and try again." = "Список тредов изменился. Снова откройте «Упорядочить треды» и повторите попытку.";
 "The thread moved during checkout." = "Тред переместился во время переключения.";

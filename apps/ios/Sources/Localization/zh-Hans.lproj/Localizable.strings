@@ -1677,6 +1677,7 @@
 "The guest loses access and the link stops working." = "访客将失去访问权限，链接将失效。";
 "The guest loses access. Waiting messages and their attachments will be removed." = "访客将失去访问权限。待处理的消息及其附件将被移除。";
 "The host could not verify the original checkout. Check the folder and the branch before trying again." = "主机无法验证原工作副本。请检查文件夹和分支后重试。";
+"The host didn’t confirm the script. Check the terminal before running it again." = "主机未确认收到脚本。再次运行前请检查终端。";
 "The host no longer has progress for this clone. Check the project folder." = "主机已没有此次克隆的进度信息。请检查项目文件夹。";
 "The local server refused the connection. Start it on this machine and reload." = "本地服务器拒绝了连接。请在这台机器上启动服务器，然后重新加载页面。";
 "The model or its settings changed. Check the model before sending." = "模型或其设置已更改。请在发送前检查模型。";
@@ -1723,6 +1724,7 @@
 "The server will restart. Running threads may be interrupted." = "服务器将重启。正在运行的会话可能会中断。";
 "The shell exited with code %lld." = "Shell 已退出，退出码为 %lld。";
 "The shell exited." = "Shell 已退出。";
+"The shell stopped on signal %lld." = "信号 %lld 导致 shell 停止。";
 "The thread changed. Select %@ again when the thread is idle." = "会话已更改。请在会话空闲时重新选择 %@。";
 "The thread list changed. Reopen Arrange threads and try again." = "会话列表已更改。请重新打开“整理会话”后再试。";
 "The thread moved during checkout." = "会话在切换工作副本时已移动。";

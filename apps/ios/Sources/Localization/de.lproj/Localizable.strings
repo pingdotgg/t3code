@@ -1677,6 +1677,7 @@
 "The guest loses access and the link stops working." = "Der Gast verliert den Zugriff und der Link funktioniert nicht mehr.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Der Gast verliert den Zugriff. Wartende Nachrichten und Anhänge werden entfernt.";
 "The host could not verify the original checkout. Check the folder and the branch before trying again." = "Der Host konnte den ursprünglichen Checkout nicht prüfen. Prüfe Ordner und Branch, bevor du es erneut versuchst.";
+"The host didn’t confirm the script. Check the terminal before running it again." = "Der Host hat den Empfang des Skripts nicht bestätigt. Prüfe das Terminal, bevor du es erneut ausführst.";
 "The host no longer has progress for this clone. Check the project folder." = "Der Host meldet keinen Fortschritt mehr. Prüfe den Projektordner.";
 "The local server refused the connection. Start it on this machine and reload." = "Der lokale Server hat die Verbindung abgelehnt. Starte ihn auf diesem Rechner und lade die Seite neu.";
 "The model or its settings changed. Check the model before sending." = "Das Modell oder seine Einstellungen haben sich geändert. Prüfe das Modell vor dem Senden.";
@@ -1723,6 +1724,7 @@
 "The server will restart. Running threads may be interrupted." = "Der Server wird neu gestartet. Laufende Threads können unterbrochen werden.";
 "The shell exited with code %lld." = "Die Shell wurde mit Code %lld beendet.";
 "The shell exited." = "Die Shell wurde beendet.";
+"The shell stopped on signal %lld." = "Signal %lld hat die Shell beendet.";
 "The thread changed. Select %@ again when the thread is idle." = "Der Thread hat sich geändert. Wähle %@ erneut, sobald der Thread inaktiv ist.";
 "The thread list changed. Reopen Arrange threads and try again." = "Die Thread-Liste hat sich geändert. Öffne „Threads anordnen“ erneut und versuche es noch einmal.";
 "The thread moved during checkout." = "Der Thread wurde während des Checkouts verschoben.";

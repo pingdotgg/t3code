@@ -1677,6 +1677,7 @@
 "The guest loses access and the link stops working." = "Gość straci dostęp, a link przestanie działać.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Gość straci dostęp. Oczekujące wiadomości i załączniki zostaną usunięte.";
 "The host could not verify the original checkout. Check the folder and the branch before trying again." = "Host nie mógł zweryfikować pierwotnej kopii roboczej. Sprawdź folder i gałąź, zanim spróbujesz ponownie.";
+"The host didn’t confirm the script. Check the terminal before running it again." = "Host nie potwierdził odbioru skryptu. Sprawdź terminal przed ponownym uruchomieniem skryptu.";
 "The host no longer has progress for this clone. Check the project folder." = "Host nie ma już danych o postępie klonowania. Sprawdź folder projektu.";
 "The local server refused the connection. Start it on this machine and reload." = "Serwer lokalny odrzucił połączenie. Uruchom go na tej maszynie i odśwież stronę.";
 "The model or its settings changed. Check the model before sending." = "Model lub jego ustawienia uległy zmianie. Sprawdź model przed wysłaniem.";
@@ -1723,6 +1724,7 @@
 "The server will restart. Running threads may be interrupted." = "Serwer uruchomi się ponownie. Aktywne wątki mogą zostać przerwane.";
 "The shell exited with code %lld." = "Powłoka zakończyła pracę z kodem %lld.";
 "The shell exited." = "Powłoka zakończyła pracę.";
+"The shell stopped on signal %lld." = "Sygnał %lld zatrzymał powłokę.";
 "The thread changed. Select %@ again when the thread is idle." = "Wątek się zmienił. Wybierz %@ ponownie, gdy wątek będzie bezczynny.";
 "The thread list changed. Reopen Arrange threads and try again." = "Lista wątków się zmieniła. Otwórz ponownie „Uporządkuj wątki” i spróbuj jeszcze raz.";
 "The thread moved during checkout." = "Wątek przeniesiono podczas zmiany kopii roboczej.";

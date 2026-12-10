@@ -1677,6 +1677,7 @@
 "The guest loses access and the link stops working." = "L’invité perd l’accès et le lien cesse de fonctionner.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "L’invité perdra l’accès. Les messages en attente et leurs pièces jointes seront supprimés.";
 "The host could not verify the original checkout. Check the folder and the branch before trying again." = "L’hôte n’a pas pu vérifier la copie de travail d’origine. Vérifiez le dossier et la branche avant de réessayer.";
+"The host didn’t confirm the script. Check the terminal before running it again." = "L’hôte n’a pas confirmé la réception du script. Vérifiez le terminal avant de le relancer.";
 "The host no longer has progress for this clone. Check the project folder." = "L’hôte n’indique plus la progression de ce clonage. Vérifiez le dossier du projet.";
 "The local server refused the connection. Start it on this machine and reload." = "Le serveur local a refusé la connexion. Démarrez-le sur cette machine et rechargez la page.";
 "The model or its settings changed. Check the model before sending." = "Le modèle ou ses paramètres ont changé. Vérifiez le modèle avant l’envoi.";
@@ -1723,6 +1724,7 @@
 "The server will restart. Running threads may be interrupted." = "Le serveur va redémarrer. Les fils en cours risquent d’être interrompus.";
 "The shell exited with code %lld." = "Le shell s’est arrêté avec le code %lld.";
 "The shell exited." = "Le shell s’est arrêté.";
+"The shell stopped on signal %lld." = "Le signal %lld a arrêté le shell.";
 "The thread changed. Select %@ again when the thread is idle." = "Le fil a changé. Sélectionnez à nouveau %@ quand le fil sera inactif.";
 "The thread list changed. Reopen Arrange threads and try again." = "La liste des fils a changé. Rouvrez « Organiser les fils » et réessayez.";
 "The thread moved during checkout." = "Le fil a été déplacé pendant le changement de copie de travail.";
