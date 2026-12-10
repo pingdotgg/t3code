@@ -6,6 +6,7 @@ export const browserApiCorsAllowedHeaders = [
   "b3",
   "traceparent",
   "content-type",
+  "content-encoding",
   "dpop",
   "if-none-match",
   "if-modified-since",

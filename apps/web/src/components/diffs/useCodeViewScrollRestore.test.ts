@@ -3,45 +3,114 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { createCodeViewScrollRestore } from "./useCodeViewScrollRestore";
 
-function viewer(tops: Record<string, number>, height = 500) {
-  const instance = {
-    tops,
-    height,
-    getHeight: () => instance.height,
-    getRenderedItems: () => Object.keys(instance.tops).map((id) => ({ id })),
-    getTopForItem: (id: string) => instance.tops[id],
+const rect = (top: number, bottom = top + 20) => ({ top, bottom, left: 0, width: 600 }) as DOMRect;
+
+// A file whose first readable row under the sticky header is `topLineNumber`.
+function renderedFile(topLineNumber: number) {
+  const row = {
+    getAttribute: (name: string) =>
+      name === "data-line" ? String(topLineNumber) : "change-addition",
+    getBoundingClientRect: () => rect(33),
+    nextElementSibling: null,
   };
-  // Where Pierre lands each request: an item target at its top less the offset.
+  return {
+    id: "notes.txt",
+    element: {
+      getBoundingClientRect: () => rect(-500, 2000),
+      shadowRoot: { elementFromPoint: () => ({ closest: () => row }) },
+    } as unknown as HTMLElement,
+  };
+}
+
+function viewer(
+  scrollHeight: number,
+  height = 500,
+  topLineNumber: number | null = null,
+  tops: Record<string, number> = { "notes.txt": 120 },
+) {
+  const instance = {
+    scrollHeight,
+    height,
+    scrollTop: 0,
+    getHeight: () => instance.height,
+    getScrollHeight: () => instance.scrollHeight,
+    getScrollTop: () => instance.scrollTop,
+    getRenderedItems: () =>
+      topLineNumber === null
+        ? Object.keys(tops).map((id) => ({ id }))
+        : [renderedFile(topLineNumber)],
+    getTopForItem: (id: string) => tops[id],
+    getContainerElement: () =>
+      topLineNumber === null
+        ? undefined
+        : ({ getBoundingClientRect: () => rect(0) } as unknown as HTMLElement),
+  };
+  // Where Pierre lands each request: an item target at its top less the offset, clamped.
   const scrolls: number[] = [];
+  const targets: CodeViewScrollTarget[] = [];
   return {
     instance,
     scrolls,
+    targets,
     getInstance: () => instance,
     scrollTo: (target: CodeViewScrollTarget) => {
-      if (target.type !== "item") throw new Error(`unexpected ${target.type} target`);
-      scrolls.push(instance.tops[target.id]! - (target.offset ?? 0));
+      targets.push(target);
+      if (target.type !== "item") return;
+      const top = tops[target.id]! - (target.offset ?? 0);
+      scrolls.push(Math.max(0, Math.min(top, instance.scrollHeight - instance.height)));
     },
   };
 }
 
-function mount(scopeKey: string, view: ReturnType<typeof viewer>) {
+function mount(
+  scopeKey: string,
+  view: ReturnType<typeof viewer>,
+  settled = true,
+  loadMore: (() => void) | null = null,
+) {
   const restore = createCodeViewScrollRestore();
-  restore.update(scopeKey);
+  restore.update(scopeKey, settled, loadMore);
   restore.attach(view);
   return restore;
 }
 
-const layout = { "a.ts": 0, "b.ts": 1000, "c.ts": 3000 };
-
 describe("createCodeViewScrollRestore", () => {
-  it("puts a remounted viewer back on its scope's file after files above it change height", () => {
-    const first = viewer(layout);
-    mount("thread-a", first).onScroll(1200, first.instance);
-    const other = viewer(layout);
-    mount("thread-b", other).onScroll(3100, other.instance);
+  // 9500 is the very end and 9469 sits within the last sticky header's height of it.
+  it.each([4000])(
+    "puts a remounted viewer back at its scope's position %i, not another scope's",
+    (scrollTop) => {
+      const first = viewer(10_000);
+      mount(`thread-a-${scrollTop}`, first).onScroll(scrollTop, first.instance);
+      const other = viewer(10_000);
+      mount(`thread-b-${scrollTop}`, other).onScroll(1200, other.instance);
 
-    const grown = viewer({ "a.ts": 0, "b.ts": 4000, "c.ts": 6000 });
-    mount("thread-a", grown);
+      const again = viewer(10_000);
+      mount(`thread-a-${scrollTop}`, again);
+      expect(again.scrolls).toEqual([scrollTop]);
+    },
+  );
+
+  it("puts a remounted viewer back on its scope's file after files above it change height", () => {
+    const first = viewer(10_000, 500, null, { "a.ts": 0, "b.ts": 1000, "c.ts": 3000 });
+    mount("grown-scope", first).onScroll(1200, first.instance);
+
+    const grown = viewer(10_000, 500, null, { "a.ts": 0, "b.ts": 4000, "c.ts": 6000 });
+    mount("grown-scope", grown);
     expect(grown.scrolls).toEqual([4200]);
+  });
+
+  // Rows not drawn since the remount, such as review threads, have estimated heights.
+  it("puts a remounted viewer back at the line it left, not the same offset", () => {
+    const first = viewer(10_000, 500, 18);
+    const left = mount("line-scope", first);
+    first.instance.scrollTop = 644;
+    left.onScroll(644, first.instance);
+    left.leave();
+
+    const again = viewer(10_160);
+    mount("line-scope", again);
+    expect(again.targets).toEqual([
+      { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
+    ]);
   });
 });
