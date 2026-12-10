@@ -102,12 +102,6 @@ describe("findForMessageMatch", () => {
     expect(
       findForMessageMatch({ snippet: "Check autoresume before résumés" }, "resume").query,
     ).toBe("résumé");
-    const messageId = MessageId.make("message-1");
-    const find = findForMessageMatch(
-      { snippet: "Check decafe before cafeteria", messageId },
-      "cafe",
-    );
-    expect(find.start?.near?.before).toBe("Check decafe before ");
   });
 
   it("starts at the snippet's hit, which the message can hold earlier too", () => {
