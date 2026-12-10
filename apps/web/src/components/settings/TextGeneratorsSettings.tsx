@@ -6,6 +6,7 @@ import {
   type ServerProvider,
   TextGeneratorConfig,
   type TextGeneratorModel,
+  type TextGeneratorUpdate,
 } from "@t3tools/contracts";
 import { pickModelSelection } from "@t3tools/shared/model";
 import { AsyncResult } from "effect/reactivity";
@@ -167,7 +168,9 @@ export function TextGeneratorsSettings({
                     <Switch
                       checked={config.enabled}
                       onCheckedChange={(enabled) =>
-                        updateSettings({ textGenerators: { [id]: { ...config, enabled } } })
+                        updateSettings({
+                          textGenerators: { [id]: { update: { ...config, enabled } } },
+                        })
                       }
                       aria-label={gt`Enable ${{ name }}`}
                     />
@@ -185,9 +188,9 @@ export function TextGeneratorsSettings({
           removed={editing !== "new" && settings.textGenerators[editing.id] === undefined}
           providers={providers}
           onClose={() => setEditing(null)}
-          onSave={(id, config) =>
+          onSave={(id, entry) =>
             updateSettings(
-              { textGenerators: { [id]: config } },
+              { textGenerators: { [id]: entry } },
               { onSaved: () => rereadTextGeneratorModels(environmentId, id) },
             )
           }
@@ -277,7 +280,10 @@ function TextGeneratorWizard({
   readonly removed: boolean;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly onClose: () => void;
-  readonly onSave: (id: ProviderInstanceId, config: TextGeneratorConfig) => void;
+  readonly onSave: (
+    id: ProviderInstanceId,
+    entry: TextGeneratorConfig | TextGeneratorUpdate,
+  ) => void;
   readonly newId: (preset: TextGeneratorPreset) => ProviderInstanceId;
 }) {
   const messages = useMessages();
@@ -335,7 +341,7 @@ function TextGeneratorWizard({
       setCheckError(result.error);
       return;
     }
-    onSave(id, config.value);
+    onSave(id, savedId === null ? config.value : { update: config.value });
     setSavedId(id);
     setModelCount(result.models.length);
     setStep(1);
