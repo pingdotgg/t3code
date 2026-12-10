@@ -845,8 +845,11 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       var attributes = baseAttributes()
       attributes[.foregroundColor] = color
       let text = NSMutableAttributedString(string: placeholder, attributes: attributes)
-      attributes[.foregroundColor] = color.withAlphaComponent(0.55)
-      text.append(NSAttributedString(string: "\u{2002}" + placeholderHint, attributes: attributes))
+      text.append(NSAttributedString(string: "\u{2002}", attributes: attributes))
+      let pill = NSMutableAttributedString(
+        attributedString: composerHintPill(placeholderHint, font: placeholderLabel.font, color: color))
+      pill.addAttributes(attributes, range: NSRange(location: 0, length: pill.length))
+      text.append(pill)
       placeholderLabel.numberOfLines = 4
       placeholderLabel.lineBreakMode = .byTruncatingTail
       placeholderLabel.attributedText = text
@@ -1532,4 +1535,24 @@ private extension UIColor {
       )
     }
   }
+}
+
+/// An outlined pill around `text`, like web's keyboard hint, as one unbreakable attachment.
+private func composerHintPill(_ text: String, font: UIFont, color: UIColor) -> NSAttributedString {
+  let label = NSAttributedString(
+    string: text, attributes: [.font: font.withSize(round(font.pointSize * 0.8)), .foregroundColor: color])
+  let textSize = label.size()
+  let padding = CGSize(width: 7, height: 1)
+  let size = CGSize(
+    width: ceil(textSize.width) + 2 * padding.width, height: ceil(textSize.height) + 2 * padding.height)
+  let image = UIGraphicsImageRenderer(size: size).image { _ in
+    let outline = UIBezierPath(
+      roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), cornerRadius: size.height / 2)
+    color.withAlphaComponent(0.4).setStroke()
+    outline.stroke()
+    label.draw(at: CGPoint(x: padding.width, y: padding.height))
+  }
+  let attachment = NSTextAttachment(image: image)
+  attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
+  return NSAttributedString(attachment: attachment)
 }

@@ -17,7 +17,6 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.text.style.CharacterStyle
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.Gravity
@@ -70,7 +69,7 @@ private constructor(
       } else {
         SpannableStringBuilder(placeholder).append("\u2002").append(
           placeholderHint,
-          DimmedSpan,
+          HintPillSpan,
           Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
         )
       }
@@ -456,12 +455,6 @@ internal class ComposerChipSpan(
   }
 }
 
-private object DimmedSpan : CharacterStyle() {
-  override fun updateDrawState(paint: TextPaint) {
-    paint.alpha = paint.alpha * 55 / 100
-  }
-}
-
 class ComposerEditText(context: Context) : EditText(context) {
   var applying = false
   var textPasteThresholdBytes = 0
@@ -692,5 +685,55 @@ class ComposerEditText(context: Context) : EditText(context) {
     val offset = currentLayout.getOffsetForHorizontal(line, adjX)
     return spanned.getSpans(offset, offset, ComposerChipSpan::class.java).firstOrNull()
       ?: if (offset > 0) spanned.getSpans(offset - 1, offset, ComposerChipSpan::class.java).firstOrNull() else null
+  }
+}
+
+/** An outlined pill around the hint, like web's keyboard hint; one unbreakable span. */
+private object HintPillSpan : ReplacementSpan() {
+  private fun textPaint(paint: Paint) = TextPaint(paint).apply { textSize = paint.textSize * 0.8f }
+
+  private fun padding(paint: Paint) = paint.textSize * 0.4f
+
+  override fun getSize(
+    paint: Paint,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    fm: Paint.FontMetricsInt?,
+  ): Int = ceil(textPaint(paint).measureText(text, start, end) + 2 * padding(paint)).toInt()
+
+  override fun draw(
+    canvas: Canvas,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    x: Float,
+    top: Int,
+    y: Int,
+    bottom: Int,
+    paint: Paint,
+  ) {
+    val label = textPaint(paint)
+    val metrics = label.fontMetrics
+    val stroke = paint.textSize / 16f
+    val height = metrics.descent - metrics.ascent + paint.textSize * 0.12f
+    val center = y + (paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2
+    val width = label.measureText(text, start, end) + 2 * padding(paint)
+    val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = stroke
+      color = paint.color
+      alpha = paint.alpha * 2 / 5
+    }
+    canvas.drawRoundRect(
+      RectF(x + stroke / 2, center - height / 2, x + width - stroke / 2, center + height / 2),
+      height / 2,
+      height / 2,
+      outline,
+    )
+    if (text != null) {
+      val baseline = center - (metrics.ascent + metrics.descent) / 2
+      canvas.drawText(text, start, end, x + padding(paint), baseline, label)
+    }
   }
 }
