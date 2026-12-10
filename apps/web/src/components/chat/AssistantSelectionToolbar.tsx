@@ -405,6 +405,15 @@ export function AssistantSelectionToolbar({
               tooltip={gt`Save snippet`}
               onClick={openSaveEditor}
             />
+            {onAskInSideChat ? (
+              <SelectionIconAction
+                icon={MessagesSquareIcon}
+                disabled={tooLong}
+                label={tooLong ? gt`Selection is too long to cite` : gt`Ask in side chat`}
+                tooltip={tooLong ? gt`Shorten selection` : gt`Ask in side chat`}
+                onClick={askInSideChat}
+              />
+            ) : null}
             {onCite ? (
               <>
                 <SelectionIconAction
@@ -422,15 +431,6 @@ export function AssistantSelectionToolbar({
                   onClick={() => addFeedback(gt`Delete this part.`)}
                 />
               </>
-            ) : null}
-            {onAskInSideChat ? (
-              <SelectionIconAction
-                icon={MessagesSquareIcon}
-                disabled={tooLong}
-                label={tooLong ? gt`Selection is too long to cite` : gt`Ask in side chat`}
-                tooltip={tooLong ? gt`Shorten selection` : gt`Ask in side chat`}
-                onClick={askInSideChat}
-              />
             ) : null}
             {readable ? (
               <SelectionIconAction
