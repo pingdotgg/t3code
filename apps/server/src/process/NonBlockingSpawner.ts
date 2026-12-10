@@ -31,8 +31,14 @@ const shebangInterpreter = async (path: string) => {
   try {
     const buffer = Buffer.alloc(256);
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-    const match = /^#![ \t]*([^ \t\n]+)/.exec(buffer.toString("latin1", 0, bytesRead));
-    return match?.[1];
+    if (bytesRead < 2 || buffer[0] !== 0x23 || buffer[1] !== 0x21) return undefined;
+    // Kept as bytes: the kernel reads the path undecoded.
+    const isBlank = (byte: number | undefined) => byte === 0x20 || byte === 0x09;
+    let start = 2;
+    while (start < bytesRead && isBlank(buffer[start])) start++;
+    let end = start;
+    while (end < bytesRead && !isBlank(buffer[end]) && buffer[end] !== 0x0a) end++;
+    return end === start ? undefined : Buffer.from(buffer.subarray(start, end));
   } catch {
     return undefined;
   } finally {
@@ -56,10 +62,12 @@ const access = async (path: string, mode: number, cwd: string | undefined) => {
     const interpreter = await shebangInterpreter(path);
     if (interpreter === undefined) return undefined;
     const resolved =
-      cwd === undefined || interpreter.startsWith("/") ? interpreter : `${cwd}/${interpreter}`;
+      cwd === undefined || interpreter[0] === 0x2f
+        ? interpreter
+        : Buffer.concat([Buffer.from(`${cwd}/`), interpreter]);
     await NodeFSP.access(resolved, mode);
     if ((await NodeFSP.stat(resolved)).isDirectory()) {
-      return Object.assign(new Error(`access '${resolved}'`), { code: "EACCES" });
+      return Object.assign(new Error(`access '${resolved.toString()}'`), { code: "EACCES" });
     }
     return undefined;
   } catch (error) {
