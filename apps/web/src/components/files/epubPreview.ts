@@ -167,6 +167,8 @@ const legacyFonts: Record<string, string> = {
   "application/x-font-woff": "font/woff",
   "application/font-woff2": "font/woff2",
 };
+// Browsers and older tools also label JPEG data URLs image/jpg.
+const legacyImages: Record<string, string> = { "image/jpg": "image/jpeg" };
 const audiovisual: Record<string, string> = {
   mp3: "audio/mpeg",
   m4a: "audio/mp4",
@@ -555,7 +557,12 @@ export async function openEpub(archive: JSZip) {
       if (!header) return "";
       const declared = header[1]?.toLowerCase();
       const expectedMime =
-        declared && (Object.hasOwn(legacyFonts, declared) ? legacyFonts[declared] : declared);
+        declared &&
+        (Object.hasOwn(legacyFonts, declared) && kind === "font"
+          ? legacyFonts[declared]
+          : Object.hasOwn(legacyImages, declared) && kind === "raster"
+            ? legacyImages[declared]
+            : declared);
       if (expectedMime && !Object.values(kind === "font" ? fonts : images).includes(expectedMime))
         return "";
       const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${source}`;
