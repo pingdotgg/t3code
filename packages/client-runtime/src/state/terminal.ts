@@ -68,8 +68,17 @@ export function createTerminalEnvironmentAtoms<R, E>(
     readonly input: { readonly threadId: string; readonly terminalId?: string | undefined };
   }) => JSON.stringify([environmentId, input.threadId, input.terminalId ?? null]);
   const lifecycleConcurrency = { mode: "serial" as const, key: terminalThreadKey };
-  const MAX_CACHED_TERMINAL_BUFFERS = 64;
+  const MAX_CACHED_TERMINAL_BUFFERS = 16;
+  const MAX_CACHED_TERMINAL_BUFFER_TOTAL_BYTES = 4 * 1024 * 1024;
   const cachedBuffers = new Map<string, CachedTerminalBuffer>();
+  let cachedBufferBytes = 0;
+  const deleteCachedBuffer = (key: string) => {
+    const existing = cachedBuffers.get(key);
+    if (!existing) return undefined;
+    cachedBuffers.delete(key);
+    cachedBufferBytes = Math.max(0, cachedBufferBytes - existing.buffer.output.retainedBytes);
+    return existing;
+  };
   const attachLaunchSignature = (
     input: EnvironmentRpcInput<typeof WS_METHODS.terminalAttach>,
   ): string => {
@@ -100,16 +109,21 @@ export function createTerminalEnvironmentAtoms<R, E>(
     buffer: TerminalBufferState,
     attachSignature?: string,
   ) => {
-    const existingSignature = cachedBuffers.get(key)?.attachSignature;
-    cachedBuffers.delete(key);
+    const existingSignature = deleteCachedBuffer(key)?.attachSignature;
     if (buffer.version === 0 || buffer.status === "closed") return;
-    cachedBuffers.set(key, {
+    const entry: CachedTerminalBuffer = {
       buffer,
       attachSignature: attachSignature ?? existingSignature,
-    });
-    if (cachedBuffers.size > MAX_CACHED_TERMINAL_BUFFERS) {
+    };
+    cachedBuffers.set(key, entry);
+    cachedBufferBytes += buffer.output.retainedBytes;
+    while (
+      cachedBuffers.size > MAX_CACHED_TERMINAL_BUFFERS ||
+      (cachedBuffers.size > 1 && cachedBufferBytes > MAX_CACHED_TERMINAL_BUFFER_TOTAL_BYTES)
+    ) {
       const oldest = cachedBuffers.keys().next().value;
-      if (oldest !== undefined) cachedBuffers.delete(oldest);
+      if (oldest === undefined) break;
+      deleteCachedBuffer(oldest);
     }
   };
   const incrementalCursor = (buffer: TerminalBufferState) =>

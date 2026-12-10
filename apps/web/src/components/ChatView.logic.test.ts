@@ -268,6 +268,24 @@ describe("resolveThreadSwitchTimeline", () => {
       }),
     ).toEqual(["a1", "a2"]);
   });
+
+  it("evicts remembered timelines past the capacity limit or idle TTL", () => {
+    vi.useFakeTimers();
+    try {
+      for (let index = 0; index < 7; index += 1) {
+        rememberReadyThreadTimeline({
+          threadKey: `env-1:thread-${index}`,
+          entries: [`entry-${index}`],
+        });
+      }
+      expect(peekRememberedThreadTimeline<string[]>("env-1:thread-0")).toBeNull();
+      expect(peekRememberedThreadTimeline<string[]>("env-1:thread-6")).toEqual(["entry-6"]);
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(peekRememberedThreadTimeline<string[]>("env-1:thread-6")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("resolveComposerProviderSelection", () => {

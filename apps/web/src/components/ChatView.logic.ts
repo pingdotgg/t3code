@@ -407,26 +407,59 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
   entries: T;
 };
 
-const MAX_REMEMBERED_THREAD_TIMELINES = 16;
+const MAX_REMEMBERED_THREAD_TIMELINES = 6;
+// Matches client-runtime's THREAD_SNAPSHOT_IDLE_TTL_MS so stale timelines do not pin old threads in heap.
+const REMEMBERED_THREAD_TIMELINE_TTL_MS = 5 * 60_000;
 
-let rememberedThreadTimelines = new Map<string, HeldThreadTimeline<readonly unknown[]>>();
-let rememberedThreadTimelineOrder: string[] = [];
+interface RememberedThreadTimeline {
+  readonly held: HeldThreadTimeline<readonly unknown[]>;
+  readonly rememberedAt: number;
+}
+
+let rememberedThreadTimelines = new Map<string, RememberedThreadTimeline>();
+let rememberedTimelineSweepTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleRememberedTimelineSweep(now: number): void {
+  if (rememberedTimelineSweepTimer !== undefined) {
+    clearTimeout(rememberedTimelineSweepTimer);
+    rememberedTimelineSweepTimer = undefined;
+  }
+  const oldest = rememberedThreadTimelines.values().next().value;
+  if (oldest === undefined) {
+    return;
+  }
+  const delayMs = Math.max(0, oldest.rememberedAt + REMEMBERED_THREAD_TIMELINE_TTL_MS - now);
+  rememberedTimelineSweepTimer = setTimeout(() => {
+    rememberedTimelineSweepTimer = undefined;
+    pruneExpiredRememberedTimelines(Date.now());
+  }, delayMs);
+}
+
+function pruneExpiredRememberedTimelines(now: number): void {
+  const cutoff = now - REMEMBERED_THREAD_TIMELINE_TTL_MS;
+  for (const [key, entry] of rememberedThreadTimelines) {
+    if (entry.rememberedAt <= cutoff) {
+      rememberedThreadTimelines.delete(key);
+    } else {
+      break;
+    }
+  }
+  scheduleRememberedTimelineSweep(now);
+}
 
 function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown[]>): void {
   if (held.threadKey === null) {
     return;
   }
-  rememberedThreadTimelines.set(held.threadKey, held);
-  rememberedThreadTimelineOrder = [
-    ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
-    held.threadKey,
-  ];
-  while (rememberedThreadTimelineOrder.length > MAX_REMEMBERED_THREAD_TIMELINES) {
-    const evicted = rememberedThreadTimelineOrder.shift();
-    if (evicted !== undefined) {
-      rememberedThreadTimelines.delete(evicted);
-    }
+  const now = Date.now();
+  rememberedThreadTimelines.delete(held.threadKey);
+  rememberedThreadTimelines.set(held.threadKey, { held, rememberedAt: now });
+  while (rememberedThreadTimelines.size > MAX_REMEMBERED_THREAD_TIMELINES) {
+    const evicted = rememberedThreadTimelines.keys().next().value;
+    if (evicted === undefined) break;
+    rememberedThreadTimelines.delete(evicted);
   }
+  pruneExpiredRememberedTimelines(now);
 }
 
 export function rememberReadyThreadTimeline<T extends readonly unknown[]>(
@@ -444,12 +477,24 @@ export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
   if (threadKey === null) {
     return null;
   }
-  return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
+  const entry = rememberedThreadTimelines.get(threadKey);
+  if (entry === undefined) {
+    return null;
+  }
+  const now = Date.now();
+  if (now - entry.rememberedAt >= REMEMBERED_THREAD_TIMELINE_TTL_MS) {
+    pruneExpiredRememberedTimelines(now);
+    return null;
+  }
+  return entry.held.entries as T;
 }
 
 export function resetHeldThreadTimeline(): void {
+  if (rememberedTimelineSweepTimer !== undefined) {
+    clearTimeout(rememberedTimelineSweepTimer);
+    rememberedTimelineSweepTimer = undefined;
+  }
   rememberedThreadTimelines = new Map();
-  rememberedThreadTimelineOrder = [];
 }
 
 export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input: {

@@ -43,8 +43,36 @@ import {
   withVcsRefsPersistenceLock,
 } from "./vcsRefInvalidation.ts";
 
-// Share freshness across search and pagination keys, but keep it local to this registry.
-const serverRefsRevisionAtom = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
+// Share freshness across search and pagination keys per registry without pinning old worktrees forever.
+const MAX_SERVER_REFS_REVISION_KEYS = 128;
+const serverRefsRevisionsByRegistry = new WeakMap<AtomRegistry.AtomRegistry, Map<string, number>>();
+
+function getServerRefsRevision(registry: AtomRegistry.AtomRegistry, key: string): number {
+  const revisions = serverRefsRevisionsByRegistry.get(registry);
+  const value = revisions?.get(key);
+  if (value === undefined) return 0;
+  revisions!.delete(key);
+  revisions!.set(key, value);
+  return value;
+}
+
+function setServerRefsRevision(
+  registry: AtomRegistry.AtomRegistry,
+  key: string,
+  revision: number,
+): void {
+  let revisions = serverRefsRevisionsByRegistry.get(registry);
+  if (revisions === undefined) {
+    revisions = new Map();
+    serverRefsRevisionsByRegistry.set(registry, revisions);
+  }
+  revisions.delete(key);
+  revisions.set(key, revision);
+  if (revisions.size > MAX_SERVER_REFS_REVISION_KEYS) {
+    const oldest = revisions.keys().next().value;
+    if (oldest !== undefined) revisions.delete(oldest);
+  }
+}
 
 type VcsRefsTarget = {
   readonly environmentId: EnvironmentId;
@@ -161,13 +189,11 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
         )
       : Option.none<VcsListRefsResult>();
   const refresh = Effect.fn("CachedVcsRefsState.refresh")(function* () {
-    const revisionAtom = serverRefsRevisionAtom(
-      `${environmentId.length}:${environmentId}${input.cwd}`,
-    );
+    const revisionKey = `${environmentId.length}:${environmentId}${input.cwd}`;
     const bypassServerSnapshot =
       expectedRevision !== undefined &&
       registry !== undefined &&
-      expectedRevision > registry.get(revisionAtom);
+      expectedRevision > getServerRefsRevision(registry, revisionKey);
     const refs = yield* request(
       WS_METHODS.vcsListRefs,
       bypassServerSnapshot ? { ...input, refresh: true } : input,
@@ -194,7 +220,9 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
       expectedRevision,
       persist: useCache,
     });
-    if (committed && bypassServerSnapshot) registry.set(revisionAtom, expectedRevision);
+    if (committed && bypassServerSnapshot) {
+      setServerRefsRevision(registry, revisionKey, expectedRevision);
+    }
     return committed ? Option.some(refs) : Option.none<VcsListRefsResult>();
   });
 

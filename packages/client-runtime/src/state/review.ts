@@ -83,8 +83,10 @@ export function createReviewEnvironmentAtoms<R, E>(
   } = {},
 ) {
   const patchReads = Semaphore.makeUnsafe(4);
-  // Kept alive so a swept node does not reset the count and fake a Refresh.
-  const userRefreshes = Atom.family((_previewKey: string) => Atom.make(0).pipe(Atom.keepAlive));
+  // Outlives diffFilePatch's 5m idle TTL without pinning closed previews forever.
+  const userRefreshes = Atom.family((_previewKey: string) =>
+    Atom.make(0).pipe(Atom.setIdleTTL(10 * 60_000)),
+  );
   const previewKey = (target: { readonly environmentId: string; readonly input: unknown }) =>
     JSON.stringify([target.environmentId, target.input]);
   const diffFileScheduler = createAtomCommandScheduler();
@@ -153,8 +155,8 @@ export function createReviewEnvironmentAtoms<R, E>(
         return 0;
       }
       let { checked, revision } = previous;
-      // A user Refresh re-reads every loaded patch once its preview settles.
-      let userRefreshPending = previous.userRefreshPending || refreshes !== previous.userRefreshes;
+      // A user Refresh increments the counter; checking `>` ensures a swept counter never fakes a Refresh.
+      let userRefreshPending = previous.userRefreshPending || refreshes > previous.userRefreshes;
       // A failed refresh keeps its last value, which was already checked.
       const settled = result.waiting ? undefined : latest;
       if (settled !== undefined && settled !== checked) {
