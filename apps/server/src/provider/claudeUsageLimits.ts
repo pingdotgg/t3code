@@ -186,9 +186,8 @@ export function claudeRateLimitEventToUpdate(
 type RollingWindow = { readonly utilization: number | null; readonly resets_at: string | null };
 
 /**
- * Seats with only a session limit (Claude Enterprise premium) still get a `seven_day` window, and it
- * never counts. Session usage also counts toward a real weekly window, so a weekly window that began
- * before the current session and reads 0 while the session reads above 0 is not a limit.
+ * get_usage returns a `seven_day` window that never counts for Enterprise premium seats.
+ * A real weekly window also counts session usage.
  */
 function isUncountedWeeklyWindow(rateLimits: {
   readonly five_hour?: RollingWindow | null;
@@ -198,10 +197,10 @@ function isUncountedWeeklyWindow(rateLimits: {
   const weekly = rateLimits.seven_day;
   if (!session || !weekly || weekly.utilization !== 0) return false;
   if (typeof session.utilization !== "number" || session.utilization <= 0) return false;
-  const sessionEnd = Date.parse(isoFromString(session.resets_at) ?? "");
-  const weekEnd = Date.parse(isoFromString(weekly.resets_at) ?? "");
-  if (!Number.isFinite(sessionEnd) || !Number.isFinite(weekEnd)) return false;
-  return weekEnd - WEEK_MINS * 60_000 <= sessionEnd - SESSION_MINS * 60_000;
+  const sessionStart = Date.parse(isoFromString(session.resets_at) ?? "") - SESSION_MINS * 60_000;
+  const weekStart = Date.parse(isoFromString(weekly.resets_at) ?? "") - WEEK_MINS * 60_000;
+  if (!Number.isFinite(sessionStart) || !Number.isFinite(weekStart)) return false;
+  return weekStart <= sessionStart;
 }
 
 /** get_usage percentages are already 0-100. */
