@@ -9,7 +9,7 @@ export interface TreeRowStop {
 }
 
 export interface TreeRowProps {
-  /** Depth in the tree. Each level indents one step, up to a cap. */
+  /** Depth in the tree. Each level indents one step; steps past the fourth are narrower. */
   readonly level: number;
   /** Centered on the title's first line, such as a status dot. */
   readonly leading: ReactNode;

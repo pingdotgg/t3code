@@ -1,16 +1,12 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isActiveSubagentStatus,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
-import {
-  ThreadId,
-  type EnvironmentId,
-  type OrchestrationV2Subagent,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId, type OrchestrationV2Subagent } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T, useGT, useMessages, select } from "gt-react-native";
@@ -24,7 +20,8 @@ import { ListSection } from "../../components/ui/ListSection";
 import { TREE_TEXT_INSET, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
-import { useEnvironmentServerConfig, useThreadShell } from "../../state/entities";
+import { useThreadShell } from "../../state/entities";
+import { SubagentProviderSegment, useSubagentProvider, type SubagentProvider } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import {
   nextWorkflowSelection,
@@ -57,9 +54,8 @@ export function ThreadWorkflowGroup(props: {
   const { group } = props;
   const gt = useGT();
   const m = useMessages();
-  const provider = useEnvironmentServerConfig(props.environmentId)?.providers.find(
-    (candidate) => candidate.instanceId === props.subagent.providerInstanceId,
-  );
+  // Members run on the workflow's provider instance.
+  const provider = useSubagentProvider(props.environmentId, props.subagent);
   const [selected, setSelected] = useState<string | null>(null);
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
@@ -193,7 +189,7 @@ export function ThreadWorkflowGroup(props: {
 function WorkflowMemberRow(props: {
   readonly environmentId: EnvironmentId;
   readonly member: RuntimeSubagent;
-  readonly provider: ServerProvider | undefined;
+  readonly provider: SubagentProvider;
   readonly stem: TreeRowProps["stem"];
   readonly onOpen: (threadId: ThreadId) => void;
 }) {
@@ -216,8 +212,11 @@ function WorkflowMemberRow(props: {
     m,
   );
   const { detail, error } = workflowMemberDetail(member);
-  const metadata = workflowMemberMetadata(member, props.provider, m);
+  const metadata = workflowMemberMetadata(member, props.provider.provider, m);
   const labels = [metadata.model, metadata.effort].filter((value) => value !== null);
+  const providerName = props.provider.provider
+    ? resolveProviderInstanceDisplayName(props.provider.provider)
+    : null;
   return (
     <TreeRow
       level={0}
@@ -233,16 +232,10 @@ function WorkflowMemberRow(props: {
             {presentation.statusLabel}
           </Text>
           <WorkflowElapsed timing={member} />
-          {labels.length > 0 ? (
+          {providerName !== null || labels.length > 0 ? (
             <>
               <MetaSeparator />
-              <Text
-                textRole="label"
-                numberOfLines={1}
-                className="min-w-0 shrink text-foreground-muted"
-              >
-                {labels.join(" · ")}
-              </Text>
+              <SubagentProviderSegment provider={props.provider} labels={labels} />
             </>
           ) : null}
           {metadata.speed === null ? null : <MetaSeparator />}
@@ -284,6 +277,7 @@ function WorkflowMemberRow(props: {
       accessibilityLabel={[
         presentation.title,
         presentation.statusLabel,
+        ...(providerName === null ? [] : [providerName]),
         ...labels,
         ...(metadata.speed === null ? [] : [metadata.speed]),
         ...(error === null ? [] : [error]),

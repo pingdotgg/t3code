@@ -59,10 +59,10 @@ export function TreeRow(props: TreeRowProps) {
 function CompactStopButton(props: { readonly stop: TreeRowStop }) {
   const { disabled } = props.stop;
   return (
+    // Never `disabled`: a disabled Pressable declines the touch and the row would open instead.
     <Pressable
       accessible={false}
-      disabled={disabled}
-      onPress={props.stop.onPress}
+      onPress={disabled ? undefined : props.stop.onPress}
       className="size-11 items-center justify-center"
     >
       <View

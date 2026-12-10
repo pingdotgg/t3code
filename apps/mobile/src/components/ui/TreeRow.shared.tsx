@@ -12,7 +12,9 @@ const PAD_Y = 12;
 const MARK = 16;
 const MARK_GAP = 8;
 const INDENT = 20;
-const MAX_LEVEL = 4;
+const WIDE_LEVELS = 4;
+/** Deeper levels step in less to keep text readable; the branch's corner still fits before the mark. */
+const DEEP_INDENT = 14;
 /** Connectors stop this far from the mark's center: a dot's radius plus a breathing gap. */
 const MARK_CLEARANCE = 7;
 const CORNER = 6;
@@ -30,14 +32,17 @@ const lineFill = (active: boolean) =>
 const lineBorder = (active: boolean) =>
   active ? "border-adaptive-sky-500-a25-400-a25" : "border-dot-separator";
 
-const indentOf = (level: number) => PAD_X + Math.min(level, MAX_LEVEL) * INDENT;
+const indentOf = (level: number) =>
+  PAD_X + Math.min(level, WIDE_LEVELS) * INDENT + Math.max(level - WIDE_LEVELS, 0) * DEEP_INDENT;
 
 /**
  * The mark sits in a box one title line tall, sized by an invisible line of title text, so it
  * stays centered on the first line at any text size. Connectors are placed against that box.
  */
-function TreeRowLeading(props: Pick<TreeRowProps, "leading" | "branch" | "stem">) {
-  const { branch, stem } = props;
+function TreeRowLeading(
+  props: Pick<TreeRowProps, "leading" | "branch" | "stem"> & { readonly step: number },
+) {
+  const { branch, stem, step } = props;
   return (
     <View style={{ width: MARK, marginBottom: -PAD_Y }}>
       <View>
@@ -55,8 +60,8 @@ function TreeRowLeading(props: Pick<TreeRowProps, "leading" | "branch" | "stem">
             pointerEvents="none"
             className={cn("absolute", lineBorder(branch.active))}
             style={{
-              left: MARK_CENTER - INDENT,
-              width: INDENT + MARK / 2 - MARK_CLEARANCE - MARK_CENTER,
+              left: MARK_CENTER - step,
+              width: step + MARK / 2 - MARK_CLEARANCE - MARK_CENTER,
               bottom: "50%",
               transform: [{ translateY: HALF_STROKE }],
               borderLeftWidth: 1,
@@ -119,8 +124,9 @@ export function TreeRowBody(props: TreeRowProps & { readonly controls: ReactNode
     >
       <TreeRowLeading
         leading={props.leading}
-        branch={level > 0 && level <= MAX_LEVEL ? props.branch : null}
-        stem={level < MAX_LEVEL ? props.stem : null}
+        step={indentOf(level) - indentOf(level - 1)}
+        branch={level > 0 ? props.branch : null}
+        stem={props.stem}
       />
       <View className="min-w-0 flex-1" style={{ marginLeft: MARK_GAP }}>
         <View className="flex-row items-start gap-2">
@@ -152,7 +158,7 @@ export function TreeBranch(props: TreeBranchProps) {
   return (
     <View>
       {props.children}
-      {props.continues && props.level <= MAX_LEVEL ? (
+      {props.continues ? (
         <View
           pointerEvents="none"
           className={cn("absolute top-0 bottom-0", lineFill(props.active))}
