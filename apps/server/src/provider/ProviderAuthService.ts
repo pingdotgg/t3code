@@ -357,24 +357,26 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const service = yield* makeProviderAuthService;
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
-    const changes = yield* registry.subscribeChanges;
-    yield* Stream.concat(Stream.succeed(undefined), Stream.fromSubscription(changes)).pipe(
-      Stream.mapEffect(() => registry.listInstances),
-      Stream.switchMap((instances) =>
-        Stream.mergeAll(
-          instances.flatMap((instance) =>
-            instance.auth?.externalChanges
-              ? [instance.auth.externalChanges.pipe(Stream.as(instance.instanceId))]
-              : [],
+    // Subscribed inside the fork so layer build never waits on the registry.
+    yield* Effect.gen(function* () {
+      const changes = yield* registry.subscribeChanges;
+      yield* Stream.concat(Stream.succeed(undefined), Stream.fromSubscription(changes)).pipe(
+        Stream.mapEffect(() => registry.listInstances),
+        Stream.switchMap((instances) =>
+          Stream.mergeAll(
+            instances.flatMap((instance) =>
+              instance.auth?.externalChanges
+                ? [instance.auth.externalChanges.pipe(Stream.as(instance.instanceId))]
+                : [],
+            ),
+            { concurrency: "unbounded" },
           ),
-          { concurrency: "unbounded" },
         ),
-      ),
-      Stream.runForEach((instanceId) =>
-        service.releaseSessionsAfterTurn({ instanceId }).pipe(Effect.ignoreCause({ log: true })),
-      ),
-      Effect.forkScoped,
-    );
+        Stream.runForEach((instanceId) =>
+          service.releaseSessionsAfterTurn({ instanceId }).pipe(Effect.ignoreCause({ log: true })),
+        ),
+      );
+    }).pipe(Effect.forkScoped);
     return service;
   }),
 );
