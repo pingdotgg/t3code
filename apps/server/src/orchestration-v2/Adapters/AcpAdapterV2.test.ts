@@ -4503,7 +4503,7 @@ describe("AcpAdapterV2", () => {
           Array.from({ length: noticed }, () => ({
             message:
               "MCP servers skipped: linear, sentry\n\n" +
-              "This agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. " +
+              "This agent does not accept MCP servers that connect over HTTP, so K2 Code left them out of this session. " +
               "Local command servers and signed-in servers routed through the Labs MCP gateway still work.",
             level: "warning",
           })),
@@ -4753,7 +4753,7 @@ describe("AcpAdapterV2", () => {
         results: [{ url: "https://example.com/streamed_(detail)" }],
       });
       assert.deepEqual(webItem("grok-web-fetch", "completed")?.results, [
-        { url: "https://t3.codes", snippet: "T3 Code page" },
+        { url: "https://t3.codes", snippet: "K2 Code page" },
       ]);
       const completedCompaction = items.find(
         (item) =>
