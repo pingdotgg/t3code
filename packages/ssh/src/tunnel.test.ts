@@ -2197,6 +2197,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         ).pipe(Effect.provide(spawnerLayer));
         assert.deepEqual(first, {
           remotePort: listeningPort,
+          remoteHost: "127.0.0.1",
           remoteServerKind: "external",
           pairingToken: "SBXBOOT123",
         });
@@ -2211,6 +2212,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         ).pipe(Effect.provide(spawnerLayer));
         assert.deepEqual(second, {
           remotePort: listeningPort,
+          remoteHost: "127.0.0.1",
           remoteServerKind: "external",
           pairingToken: null,
         });

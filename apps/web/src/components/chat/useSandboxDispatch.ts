@@ -528,6 +528,7 @@ async function dispatchPreparedPromptToSandbox(input: {
     appAtomRegistry.get(environmentServerConfigsAtom).get(prepared.environmentId) ?? null;
   const fileBlockReason = fileAttachmentCapabilityBlockReason({
     files: payload.files,
+    environmentId: prepared.environmentId,
     attachmentUploadsCapabilityKnown: sandboxConfig !== null,
     supportsAttachmentUploads: sandboxConfig !== null,
     maxFileAttachmentBytes:
@@ -1316,6 +1317,7 @@ async function dispatchWakePromptToExistingThread(input: {
     appAtomRegistry.get(environmentServerConfigsAtom).get(sandboxEnvironmentId) ?? null;
   const fileBlockReason = fileAttachmentCapabilityBlockReason({
     files: payload.files,
+    environmentId: sandboxEnvironmentId,
     attachmentUploadsCapabilityKnown: sandboxConfig !== null,
     supportsAttachmentUploads: sandboxConfig !== null,
     maxFileAttachmentBytes:
