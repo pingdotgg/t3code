@@ -52,5 +52,6 @@ t3 thread list
 ```
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
-- `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
-- `t3 thread list` shows a thread that asked a question as `needs input`. `t3 thread send` answers that question instead of queuing a new turn.
+- `send` queues the message as the thread's next turn by default. `--mode steer` adds it to the running turn, `--mode restart` stops the running turn and restarts it with the message, and `--mode auto` starts an idle thread or steers a busy one. Steer and restart fail when no turn is running, and they cannot be combined with `--output-schema`. With `--output-schema`, `auto` queues on a busy thread.
+- `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. After a steer or restart it waits for the turn the message joined. Add `--json` for structured output including the thread ID. With `--json`, a steer the thread did not read reports `status: "steer_not_delivered"` and exits `1`.
+- `t3 thread list` shows a thread that asked a question as `needs input`. `t3 thread send` (default or `--mode auto`) answers that question instead of queuing a new turn, unless you pass `--output-schema`, which always queues a new turn. `--mode steer` fails on such a thread, and `--mode restart` stops the waiting turn and restarts it with the message.

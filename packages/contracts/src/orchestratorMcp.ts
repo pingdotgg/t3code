@@ -531,6 +531,10 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
+  /** The message the run answers. Older servers omit it. */
+  userMessageId: Schema.optional(MessageId),
+  /** True when a queued run is held until the user resumes or cancels it; omitted otherwise. */
+  queueHeld: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
@@ -568,11 +572,14 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
+export const OrchestratorMcpThreadSendMode = Schema.Literals(["auto", "queue", "steer", "restart"]);
+export type OrchestratorMcpThreadSendMode = typeof OrchestratorMcpThreadSendMode.Type;
+
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
-  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+  mode: Schema.optional(OrchestratorMcpThreadSendMode),
   freshContext: Schema.optional(
     Schema.Boolean.annotate({
       description:
