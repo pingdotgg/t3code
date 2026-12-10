@@ -24,7 +24,11 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import type { ProjectOverrideEntry, ScopedSettingsTarget, SettingField } from "./scopedSettings";
-import { isProjectScopedSettingKey, pickSettingField } from "./scopedSettings";
+import {
+  isProjectScopedSettingKey,
+  overrideChangesField,
+  pickSettingField,
+} from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -178,7 +182,16 @@ export function settingInheritanceLayers(
   const pick = (value: unknown): unknown => pickSettingField(value, field);
   const environmentValue = pick(settingValueForLayer(environmentSettings, key));
   const defaultValue = pick(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key));
-  const source = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
+  const keySource = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
+  const source =
+    keySource === "project" &&
+    !overrideChangesField(
+      target.settings[key],
+      settingValueForLayer(environmentSettings, key),
+      field,
+    )
+      ? "environment"
+      : keySource;
   const environmentSet = !Equal.equals(environmentValue, defaultValue);
   const fileBacked = isProjectFileBackedSettingKey(key);
   const layers: InheritanceLayer[] = [];

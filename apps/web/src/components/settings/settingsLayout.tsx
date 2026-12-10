@@ -25,6 +25,7 @@ import {
   listProjectOverrides,
   overrideChangesField,
   type ProjectOverrideEntry,
+  type ScopedSettingsTarget,
   scopedSettingsAreMixed,
   scopedSettingsSource,
   type SettingField,
@@ -400,22 +401,28 @@ export function SettingsRow({
         : [],
     ),
   );
-  const keySource =
-    context && isProjectScope ? scopedSettingsSource(context.targets, scopedKeys) : null;
+  // A project override that leaves this row's fields alone is inherited for this row.
   const source =
-    keySource === "project" &&
-    context !== null &&
-    !context.targets.some((target) =>
-      scopedKeys.some((key) =>
-        overrideChangesField(
-          target.settings[key],
-          environmentSettingsById.get(target.environmentId)?.[key],
-          settingField,
-        ),
-      ),
-    )
-      ? "environment"
-      : keySource;
+    context && isProjectScope
+      ? scopedSettingsSource(
+          context.targets.map((target) => ({
+            sources: Object.fromEntries(
+              scopedKeys.map((key) => [
+                key,
+                target.sources[key] === "project" &&
+                !overrideChangesField(
+                  target.settings[key],
+                  environmentSettingsById.get(target.environmentId)?.[key],
+                  settingField,
+                )
+                  ? "environment"
+                  : target.sources[key],
+              ]),
+            ) as ScopedSettingsTarget["sources"],
+          })),
+          scopedKeys,
+        )
+      : null;
   const unavailable =
     serverScoped &&
     (!canWriteSettings ||
