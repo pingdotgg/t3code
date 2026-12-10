@@ -306,6 +306,7 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { SidebarBotInbox, SidebarBotsSection } from "../bots/BotSidebarSections";
 import { SidebarPluginsSection } from "../plugins/SidebarPluginsSection";
 
 declare module "@tanstack/react-router" {
@@ -3556,7 +3557,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
-            <SidebarPluginsSection />
+            <SidebarBotInbox />
+            <SidebarPluginsSection showHeading={false} />
+            <SidebarBotsSection />
           </SidebarGroup>
         }
       >

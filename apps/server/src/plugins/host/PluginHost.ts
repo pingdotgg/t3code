@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../../config.ts";
+import { pluginBotCapabilities } from "../../bots/contract/services.ts";
 import type { PluginRouteHandler, PluginServerContext, RemovePluginResult } from "../contracts.ts";
 import { watchEnablementRequests } from "../enablement/commands.ts";
 import * as HostVersion from "../hostVersion.ts";
@@ -361,8 +362,9 @@ const make = Effect.fn("PluginHost.make")(function* (
 
     const capabilities: Pick<
       PluginServerContext,
-      "config" | "threads" | "textGeneration" | "tools"
+      "config" | "threads" | "textGeneration" | "tools" | "bus" | "bots"
     > = {
+      ...pluginBotCapabilities(),
       config: yield* activationConfig(pluginId, manifest.configSchema),
       threads: {
         start: (input) => runPromise(threads.start(pluginId, input)),

@@ -44,6 +44,7 @@ import {
   useLoadPluginHost,
   usePluginHostSnapshot,
 } from "../../plugins/pluginHostStore";
+import { botsMessages } from "../../bots/messages";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -481,6 +482,26 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                               </SidebarMenuItem>
                             );
                           })}
+                          {group.paths.includes("/settings/plugins") ? (
+                            <SidebarMenuItem>
+                              <SidebarMenuButton
+                                data-settings-section="/settings/bots"
+                                aria-label={m(botsMessages.name)}
+                                aria-current={activePath === "/settings/bots" ? "page" : undefined}
+                                isActive={activePath === "/settings/bots"}
+                                onClick={() => {
+                                  void navigate({ to: "/settings/bots", hash: "", replace: true });
+                                }}
+                              >
+                                <BotIcon />
+                                <span
+                                  className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}
+                                >
+                                  {m(botsMessages.name)}
+                                </span>
+                              </SidebarMenuButton>
+                            </SidebarMenuItem>
+                          ) : null}
                         </SidebarMenu>
                       </div>
                     </div>

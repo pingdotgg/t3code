@@ -17,6 +17,21 @@ import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
+// Reserved Bot RPCs join the active registry when their server handlers ship.
+export const BOT_CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsSetEnabled]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsRemove]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botTemplatesImport]: AuthSettingsWriteScope,
+  [WS_METHODS.botRunsTrigger]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botSchedulesSetEnabled]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsOpenConversation]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsHandTo]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botActivityUndo]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botInboxDecide]: AuthOrchestrationOperateScope,
+} as const;
+
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
@@ -114,7 +129,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
 } as const;
-export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
+const allGuardedScopes = {
+  ...CLIENT_GUARDED_RPC_SCOPES,
+  ...BOT_CLIENT_GUARDED_RPC_SCOPES,
+} as const;
+export type ClientGuardedRpcTag = keyof typeof allGuardedScopes;
 
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
@@ -149,7 +168,7 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
-  return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
-    ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]
+  return Object.hasOwn(allGuardedScopes, method)
+    ? [allGuardedScopes[method as ClientGuardedRpcTag]]
     : [];
 }

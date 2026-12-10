@@ -1,0 +1,7 @@
+{
+  "id": "dd779-apps-web-src-components-settings-settingssidebarnav-tsx",
+  "upstreamPath": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
+  "summary": "Add the Bots entry to the settings menu.",
+  "reason": "The settings sidebar owns links to settings sections.",
+  "exitCondition": "Remove when upstream supports registration of distribution settings sections."
+}

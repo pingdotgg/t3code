@@ -1,0 +1,7 @@
+{
+  "id": "dd779-apps-web-src-routes-chat-tsx",
+  "upstreamPath": "apps/web/src/routes/_chat.tsx",
+  "summary": "Host the Bot management dialog in the authenticated chat layout.",
+  "reason": "Command palette and sidebar actions share a dialog across chat routes and viewport sizes.",
+  "exitCondition": "Remove when the chat layout can register distribution dialogs."
+}

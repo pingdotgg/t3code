@@ -3,6 +3,8 @@ import {
   type HomeInitResult,
   type HomeResolution,
   type ModelSelection,
+  type PluginBotBus,
+  type PluginBots,
   type PluginConfigValues,
   type PluginInstallRecord,
   type PluginSource,
@@ -26,6 +28,8 @@ export interface PluginServerContext {
   readonly threads: PluginThreads;
   readonly textGeneration: PluginTextGeneration;
   readonly tools: PluginTools;
+  readonly bus: PluginBotBus;
+  readonly bots: PluginBots;
 }
 
 export type PluginRouteHandler = (

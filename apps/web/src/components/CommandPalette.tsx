@@ -65,6 +65,9 @@ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BugIcon,
+  BotIcon,
+  InboxIcon,
+  ListChecksIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -88,6 +91,8 @@ import {
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
+import { openBotDialog } from "../bots/BotManagementDialog";
+import { botsMessages } from "../bots/messages";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -1946,6 +1951,43 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
+
+  actionItems.push(
+    {
+      kind: "action",
+      value: "action:bots",
+      searchTerms: ["bot", "bots", "automation"],
+      title: messages(botsMessages.open),
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openBotDialog("manage"),
+    },
+    {
+      kind: "action",
+      value: "action:bot-conversation",
+      searchTerms: ["bot", "chat", "conversation"],
+      title: messages(botsMessages.openConversation),
+      icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openBotDialog("conversation"),
+    },
+    {
+      kind: "action",
+      value: "action:bot-activity",
+      searchTerms: ["activity", "bot", "undo"],
+      title: messages(botsMessages.openActivity),
+      icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openBotDialog("activity"),
+    },
+    {
+      kind: "action",
+      value: "action:bot-inbox",
+      searchTerms: ["inbox", "bot", "decisions"],
+      title: messages(botsMessages.openInbox),
+      icon: <InboxIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/inbox" });
+      },
+    },
+  );
 
   for (const direction of [1, -1] as const) {
     const title =

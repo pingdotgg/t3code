@@ -1,0 +1,7 @@
+{
+  "id": "dd779-apps-web-src-components-commandpalette-tsx",
+  "upstreamPath": "apps/web/src/components/CommandPalette.tsx",
+  "summary": "Add the four Bot navigation actions.",
+  "reason": "The palette exposes Bot management, conversation, activity and Inbox entry points.",
+  "exitCondition": "Remove when upstream can register distribution command palette actions."
+}

@@ -137,6 +137,8 @@ import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
+import * as BotDatabase from "./bots/BotDatabase.ts";
+import * as BotServices from "./bots/contract/services.ts";
 import * as PluginHost from "./plugins/host/PluginHost.ts";
 import * as PluginHttp from "./plugins/routes/http.ts";
 import * as PluginTextGeneration from "./plugins/textGeneration/PluginTextGeneration.ts";
@@ -1377,6 +1379,7 @@ const layerMakeServer = Layer.unwrap(
           ),
         ),
       ),
+      Layer.provideMerge(Layer.mergeAll(BotDatabase.layer, BotServices.layer)),
       Layer.provideMerge(layerRuntimeDependencies),
       Layer.provide(layerLauncher),
     );

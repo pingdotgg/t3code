@@ -1,0 +1,7 @@
+{
+  "id": "dd779-apps-server-src-server-ts",
+  "upstreamPath": "apps/server/src/server.ts",
+  "summary": "Start the Refresh Bot service layer and database.",
+  "reason": "The server owns the independent Bot database and its startup scope.",
+  "exitCondition": "Remove when upstream can load distribution service layers at startup."
+}

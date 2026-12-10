@@ -1,0 +1,16 @@
+# DD-778 M2 场景索引
+
+[DD-778 的 Testing Decisions](https://linear.app/erplus/issue/DD-778) 定义 S1–S22 的预期。这里登记逐票归属和共享检查入口。
+
+| 票     | 场景                                       | 共享入口                                                    |
+| ------ | ------------------------------------------ | ----------------------------------------------------------- |
+| DD-779 | 合同桩、首次启动、CLI 与 MCP 发现、侧栏 n1 | `services.test.ts`、`entrypoints.test.ts`、M1a/M1c 插件检查 |
+| DD-780 | S1、S2、S15                                | BotRegistry、TemplateLoader、parseCredentialRef             |
+| DD-781 | S10（总线主责）、S12、S17（总线项）        | TopicBus、CLI emit                                          |
+| DD-782 | S3、S4、S5、S6、S11、S17、S18（Run 数据）  | BotRunService、Agent 环境、CLI Run 回执与触发               |
+| DD-783 | S19                                        | BotConversations、Bot 主目录                                |
+| DD-784 | S7、S8、S9、S18（页面主责）                | BotRunService、Schedule 与运行列表                          |
+| DD-785 | S20、S21                                   | BotThreadGuard、现有会话 MCP 工具                           |
+| DD-786 | S13、S17（主责）                           | BuiltInDesk、CLI probe                                      |
+| DD-787 | S14、S22                                   | BuiltInDesk、Inbox 和来源路由                               |
+| DD-788 | S16、S10（插件读取与订阅）                 | 插件激活上下文                                              |

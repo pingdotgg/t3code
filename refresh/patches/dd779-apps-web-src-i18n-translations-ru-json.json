@@ -1,0 +1,7 @@
+{
+  "id": "dd779-apps-web-src-i18n-translations-ru-json",
+  "upstreamPath": "apps/web/src/i18n/translations/ru.json",
+  "summary": "Add the Bot navigation and management messages.",
+  "reason": "The generated web translation catalog carries the shared Bot labels.",
+  "exitCondition": "Remove when upstream can include distribution messages without changes to the base catalog."
+}

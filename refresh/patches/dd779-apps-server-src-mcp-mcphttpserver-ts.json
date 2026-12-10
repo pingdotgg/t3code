@@ -1,0 +1,7 @@
+{
+  "id": "dd779-apps-server-src-mcp-mcphttpserver-ts",
+  "upstreamPath": "apps/server/src/mcp/McpHttpServer.ts",
+  "summary": "Register the Refresh Bots MCP toolkit.",
+  "reason": "The single MCP tool registry makes the contract discoverable to CLI and agents.",
+  "exitCondition": "Remove when upstream accepts distribution MCP toolkits."
+}

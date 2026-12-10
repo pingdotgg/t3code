@@ -1,0 +1,7 @@
+{
+  "id": "dd779-packages-contracts-src-index-ts",
+  "upstreamPath": "packages/contracts/src/index.ts",
+  "summary": "Export Bot and plugin bridge contracts.",
+  "reason": "Hosted plugins and clients consume Bot types from the shared contract surface.",
+  "exitCondition": "Remove when upstream exports the Bot contracts or accepts distribution contract exports."
+}

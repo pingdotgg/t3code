@@ -1,0 +1,7 @@
+{
+  "id": "dd779-apps-server-src-bincli-ts",
+  "upstreamPath": "apps/server/src/binCli.ts",
+  "summary": "Register the refresh bot command tree.",
+  "reason": "The standalone Refresh CLI owns the public command entry point.",
+  "exitCondition": "Remove when upstream accepts standalone distribution command registration."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "dd779-apps-web-src-plugins-sidebarpluginssection-tsx",
+  "upstreamPath": "apps/web/src/plugins/SidebarPluginsSection.tsx",
+  "summary": "Allow the main sidebar to render plugin entries without a visible heading.",
+  "reason": "Refresh places plugin entries between Inbox and Bots while keeping the existing plugin slot.",
+  "exitCondition": "Remove when the plugin section is a composable native sidebar slot without a built-in heading."
+}

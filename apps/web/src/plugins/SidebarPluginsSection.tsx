@@ -17,7 +17,7 @@ import {
   usePluginHostSnapshot,
 } from "./pluginHostStore";
 
-export function SidebarPluginsSection() {
+export function SidebarPluginsSection({ showHeading = true }: { showHeading?: boolean }) {
   const gt = useGT();
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -40,9 +40,11 @@ export function SidebarPluginsSection() {
       <PluginKeepAliveHost />
       {sidebarPlugins.length > 0 ? (
         <div data-sidebar-plugins="true" className="mt-2">
-          <h3 className="px-2 pb-1 text-xs font-medium text-sidebar-muted-foreground/80">
-            <T>Plugins</T>
-          </h3>
+          {showHeading ? (
+            <h3 className="px-2 pb-1 text-xs font-medium text-sidebar-muted-foreground/80">
+              <T>Plugins</T>
+            </h3>
+          ) : null}
           <SidebarMenu>
             {sidebarPlugins.map((plugin) => {
               const targetPath = `/plugins/${encodeURIComponent(plugin.pluginId)}`;

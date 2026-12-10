@@ -1,0 +1,7 @@
+{
+  "id": "dd779-packages-contracts-src-rpc-ts",
+  "upstreamPath": "packages/contracts/src/rpc.ts",
+  "summary": "Reserve Bot RPC names alongside existing environment methods.",
+  "reason": "Parallel Bot tickets share one set of environment RPC names.",
+  "exitCondition": "Remove when upstream exports Bot RPC names or accepts distribution RPC registrations."
+}

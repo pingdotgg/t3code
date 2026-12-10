@@ -1,0 +1,262 @@
+import {
+  BotNotImplementedError,
+  type AlreadyDecidedError,
+  type AlreadyUndoneError,
+  type ActivityItem,
+  type Bot,
+  type BotBusyError,
+  type BotConversation,
+  type BotDeletedError,
+  type BotId,
+  type BotNotFoundError,
+  type BotPatch,
+  type BotRun,
+  type BotRunEndedError,
+  type BotRunId,
+  type BotRunNotFoundError,
+  type BotRunPage,
+  type BotRunTrigger,
+  type BotStillEnabledError,
+  type BotThreadAction,
+  type BotThreadLink,
+  type BotThreadNotLinkedError,
+  type BotThreadRunningError,
+  type BotValidationError,
+  type CreateBotInput,
+  type CredentialRef,
+  type CredentialRefInvalid,
+  type DecideInboxInput,
+  type DeskFilter,
+  type DeskPage,
+  type EmitInput,
+  type InboxItem,
+  type InboxSource,
+  type InboxState,
+  type LoadedTemplate,
+  type MessageSource,
+  type NotUndoableError,
+  type PayloadInvalidError,
+  type PluginBotBus,
+  type PluginBots,
+  type ProjectId,
+  type ReasonRequiredError,
+  type RunStartReceipt,
+  type TemplateError,
+  type TemplateManifest,
+  type ThreadId,
+  type TopicEmitResult,
+  type TopicMessage,
+  type TopicNotAllowedError,
+  type TopicPage,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import type { ScratchUnavailableError } from "../../project/ManagedProjectFolders.ts";
+
+// Preserve the frozen business error channels while these implementations are absent.
+const notImplemented = () => Effect.die(BotNotImplementedError.stub);
+const notImplementedStream = () => Stream.fromEffect(notImplemented());
+const reject = () => Promise.reject(BotNotImplementedError.stub);
+const unsupported = (): never => {
+  throw BotNotImplementedError.stub;
+};
+
+// DD-780
+export class BotRegistry extends Context.Service<
+  BotRegistry,
+  {
+    readonly list: () => Effect.Effect<readonly Bot[]>;
+    readonly create: (
+      input: CreateBotInput,
+      by: Bot["createdBy"],
+    ) => Effect.Effect<Bot, BotValidationError | TemplateError>;
+    readonly update: (
+      id: BotId,
+      patch: BotPatch,
+    ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
+    readonly setEnabled: (id: BotId, enabled: boolean) => Effect.Effect<Bot, BotNotFoundError>;
+    readonly remove: (id: BotId) => Effect.Effect<void, BotNotFoundError | BotStillEnabledError>;
+    readonly subscribe: () => Stream.Stream<readonly Bot[]>;
+  }
+>()("t3/bots/contract/services/BotRegistry") {}
+
+export class TemplateLoader extends Context.Service<
+  TemplateLoader,
+  {
+    readonly list: () => Effect.Effect<readonly TemplateManifest[], TemplateError>;
+    readonly load: (templateId: string) => Effect.Effect<LoadedTemplate, TemplateError>;
+    readonly importDir: (sourceDir: string) => Effect.Effect<TemplateManifest, TemplateError>;
+  }
+>()("t3/bots/contract/services/TemplateLoader") {}
+
+export function parseCredentialRef(_value: string): CredentialRef | CredentialRefInvalid {
+  return unsupported();
+}
+
+// DD-781
+export class TopicBus extends Context.Service<
+  TopicBus,
+  {
+    readonly emit: (
+      source: MessageSource,
+      input: EmitInput,
+    ) => Effect.Effect<
+      TopicEmitResult,
+      TopicNotAllowedError | BotRunEndedError | PayloadInvalidError
+    >;
+    readonly read: (topic: string, page: TopicPage) => Effect.Effect<readonly TopicMessage[]>;
+    readonly subscribe: (topic: string) => Stream.Stream<TopicMessage>;
+  }
+>()("t3/bots/contract/services/TopicBus") {}
+
+// DD-782
+export class BotRunService extends Context.Service<
+  BotRunService,
+  {
+    readonly trigger: (
+      botId: BotId,
+      trigger: BotRunTrigger,
+      input?: string,
+    ) => Effect.Effect<BotRun, BotNotFoundError | BotBusyError>;
+    readonly start: (
+      id: BotRunId,
+    ) => Effect.Effect<RunStartReceipt, BotRunNotFoundError | BotRunEndedError>;
+    readonly finish: (
+      id: BotRunId,
+      summary: string,
+    ) => Effect.Effect<void, BotRunNotFoundError | BotRunEndedError>;
+    readonly get: (id: BotRunId) => Effect.Effect<BotRun, BotRunNotFoundError>;
+    readonly listForBot: (botId: BotId, page: BotRunPage) => Effect.Effect<readonly BotRun[]>;
+    readonly subscribe: (botId?: BotId) => Stream.Stream<BotRun>;
+  }
+>()("t3/bots/contract/services/BotRunService") {}
+
+export function botRunEnvForThread(_threadId: ThreadId): Record<string, string> {
+  return unsupported();
+}
+
+// DD-783
+export function ensureBotHomeProject(
+  _botId: BotId,
+  _displayName: string,
+): Effect.Effect<{ projectId: ProjectId; homeDir: string }, ScratchUnavailableError> {
+  return notImplemented();
+}
+
+export function isBotHomeProject(_projectId: ProjectId): boolean {
+  return unsupported();
+}
+
+export class BotConversations extends Context.Service<
+  BotConversations,
+  {
+    readonly open: (
+      botId: BotId,
+    ) => Effect.Effect<BotConversation, BotNotFoundError | BotDeletedError>;
+    readonly listForBot: (botId: BotId) => Effect.Effect<readonly BotThreadLink[]>;
+  }
+>()("t3/bots/contract/services/BotConversations") {}
+
+// DD-784 uses BotRunService for Schedule outcomes and recovery.
+
+// DD-785
+export class BotThreadGuard extends Context.Service<
+  BotThreadGuard,
+  {
+    readonly actingBot: (callerThreadId: ThreadId) => Effect.Effect<BotId | null>;
+    readonly check: (
+      botId: BotId,
+      threadId: ThreadId,
+      action: BotThreadAction,
+    ) => Effect.Effect<void, BotThreadNotLinkedError | BotThreadRunningError>;
+    readonly recordLaunched: (botId: BotId, threadId: ThreadId) => Effect.Effect<BotThreadLink>;
+    readonly handTo: (
+      botId: BotId,
+      threadId: ThreadId,
+      by: { kind: "user" },
+    ) => Effect.Effect<BotThreadLink>;
+  }
+>()("t3/bots/contract/services/BotThreadGuard") {}
+
+export class BuiltInDesk extends Context.Service<
+  BuiltInDesk,
+  {
+    // DD-786
+    readonly listActivity: (
+      filter: DeskFilter,
+      page: DeskPage,
+    ) => Effect.Effect<readonly ActivityItem[]>;
+    readonly undo: (
+      messageId: string,
+    ) => Effect.Effect<ActivityItem, NotUndoableError | AlreadyUndoneError>;
+    // DD-787
+    readonly listInbox: (state: InboxState, page: DeskPage) => Effect.Effect<readonly InboxItem[]>;
+    readonly decide: (
+      messageId: string,
+      decision: DecideInboxInput,
+    ) => Effect.Effect<InboxItem, AlreadyDecidedError | ReasonRequiredError>;
+    readonly pendingInboxCount: () => Stream.Stream<number>;
+    readonly sourceOf: (messageId: string) => Effect.Effect<InboxSource>;
+  }
+>()("t3/bots/contract/services/BuiltInDesk") {}
+
+// DD-788
+export const pluginBotCapabilities = (): { bus: PluginBotBus; bots: PluginBots } => ({
+  bus: { publish: reject, subscribe: unsupported, read: reject },
+  bots: {
+    list: reject,
+    openConversation: reject,
+    importTemplate: reject,
+    create: reject,
+    setEnabled: reject,
+    runNow: reject,
+    getRun: reject,
+  },
+});
+
+export const layer = Layer.mergeAll(
+  Layer.succeed(BotRegistry, {
+    list: notImplemented,
+    create: notImplemented,
+    update: notImplemented,
+    setEnabled: notImplemented,
+    remove: notImplemented,
+    subscribe: notImplementedStream,
+  }),
+  Layer.succeed(TemplateLoader, {
+    list: notImplemented,
+    load: notImplemented,
+    importDir: notImplemented,
+  }),
+  Layer.succeed(TopicBus, {
+    emit: notImplemented,
+    read: notImplemented,
+    subscribe: notImplementedStream,
+  }),
+  Layer.succeed(BotRunService, {
+    trigger: notImplemented,
+    start: notImplemented,
+    finish: notImplemented,
+    get: notImplemented,
+    listForBot: notImplemented,
+    subscribe: notImplementedStream,
+  }),
+  Layer.succeed(BotConversations, { open: notImplemented, listForBot: notImplemented }),
+  Layer.succeed(BotThreadGuard, {
+    actingBot: notImplemented,
+    check: notImplemented,
+    recordLaunched: notImplemented,
+    handTo: notImplemented,
+  }),
+  Layer.succeed(BuiltInDesk, {
+    listActivity: notImplemented,
+    undo: notImplemented,
+    listInbox: notImplemented,
+    decide: notImplemented,
+    pendingInboxCount: notImplementedStream,
+    sourceOf: notImplemented,
+  }),
+);

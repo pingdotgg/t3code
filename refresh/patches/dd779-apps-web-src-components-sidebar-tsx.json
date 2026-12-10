@@ -1,0 +1,7 @@
+{
+  "id": "dd779-apps-web-src-components-sidebar-tsx",
+  "upstreamPath": "apps/web/src/components/Sidebar.tsx",
+  "summary": "Insert Inbox and Bots around plugin navigation.",
+  "reason": "Refresh uses the native sidebar for Bot entry points and keeps the native New thread action.",
+  "exitCondition": "Remove when upstream accepts distribution sidebar sections in this order."
+}

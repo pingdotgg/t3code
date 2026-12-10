@@ -1,0 +1,7 @@
+{
+  "id": "dd779-packages-contracts-src-clientrpcpermissions-ts",
+  "upstreamPath": "packages/contracts/src/clientRpcPermissions.ts",
+  "summary": "Reserve client scopes for Bot mutations.",
+  "reason": "Bot callers share the existing client permissions registry.",
+  "exitCondition": "Remove when upstream supports static permission declarations from distribution contracts."
+}

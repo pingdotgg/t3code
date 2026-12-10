@@ -516,7 +516,33 @@ import {
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
+export const BOT_WS_METHODS = {
+  botsList: "bots.list",
+  botsSubscribe: "bots.subscribe",
+  botsCreate: "bots.create",
+  botsUpdate: "bots.update",
+  botsSetEnabled: "bots.setEnabled",
+  botsRemove: "bots.remove",
+  botTemplatesList: "botTemplates.list",
+  botTemplatesImport: "botTemplates.import",
+  botRunsTrigger: "botRuns.trigger",
+  botRunsGet: "botRuns.get",
+  botRunsList: "botRuns.list",
+  botRunsSubscribe: "botRuns.subscribe",
+  botSchedulesSetEnabled: "botSchedules.setEnabled",
+  botsOpenConversation: "bots.openConversation",
+  botsListThreads: "bots.listThreads",
+  botsHandTo: "bots.handTo",
+  botActivityList: "botActivity.list",
+  botActivityUndo: "botActivity.undo",
+  botInboxList: "botInbox.list",
+  botInboxDecide: "botInbox.decide",
+  botInboxPendingCount: "botInbox.pendingCount",
+  botInboxSourceOf: "botInbox.sourceOf",
+} as const;
+
 export const WS_METHODS = {
+  ...BOT_WS_METHODS,
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
