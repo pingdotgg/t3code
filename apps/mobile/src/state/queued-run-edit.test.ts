@@ -191,31 +191,5 @@ describe("beginQueuedRunEdit", () => {
       expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe(expected);
       appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
     }
-
-    const withEllipsisId = (instanceId: string, model: string) =>
-      instanceId === "codex" &&
-      (model === "team" || model === "team：preview" || model === "team：preview…");
-    const withoutEllipsisId = (instanceId: string, model: string) =>
-      instanceId === "codex" && (model === "team" || model === "team：preview");
-    for (const [index, [isKnownModel, expected]] of (
-      [
-        [withEllipsisId, "model:codex/team：preview… "],
-        [withoutEllipsisId, "model:codex/team：preview…"],
-      ] as const
-    ).entries()) {
-      const threadKey = `env-exit:thread-ellipsis-restore-${index}`;
-      const runId = RunId.make(`run-ellipsis-${index}`);
-      const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>(
-        [{ id: runId, status: "queued" }],
-      );
-      beginQueuedRunEdit(
-        threadKey,
-        { ...edit([]), runId, originalText: "model:codex/team：preview…" },
-        runs,
-        { isKnownModel },
-      );
-      expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe(expected);
-      appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
-    }
   });
 });

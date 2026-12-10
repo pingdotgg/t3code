@@ -11,7 +11,11 @@ import { SKILL_CHIP_ICON_SVG } from "../composerInlineChip";
 import { ContextChipPopover } from "../contextChipParts";
 import { Button } from "../ui/button";
 import { PopoverClose } from "../ui/popover";
-import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./ModelMentionChip";
+import {
+  knownModelMentionMatcher,
+  ModelMentionChip,
+  modelMentionKeysAtom,
+} from "./ModelMentionChip";
 
 function SkillInlineText(props: {
   text: string;
@@ -39,7 +43,7 @@ function SkillInlineText(props: {
     modelMentionKeysAtom(props.text.includes("model:") ? (props.environmentId ?? "") : ""),
   );
   for (const mention of collectComposerModelMentions(props.text, {
-    isKnownModel: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
+    isKnownModel: knownModelMentionMatcher(modelKeys),
   })) {
     chips.push({
       start: mention.start,
