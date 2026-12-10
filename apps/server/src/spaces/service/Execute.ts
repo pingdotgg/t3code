@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- stable IDs are allocated by the platform cryptographic generator.
+// oxlint-disable effecttsgo/node-builtin-import -- stable IDs are allocated by the platform cryptographic generator.
 import * as NodeCrypto from "node:crypto";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
@@ -23,6 +23,7 @@ import * as PageRecovery from "../PageRecovery.ts";
 import * as SpacesSql from "../SpacesSql.ts";
 import * as PageCopy from "./PageCopy.ts";
 import * as Append from "./Append.ts";
+import * as Restore from "./Restore.ts";
 import {
   type SpaceRow,
   type PageRow,
@@ -381,7 +382,16 @@ export const execute = Effect.fn("SpacesService.execute")(function* (
     case "resolveCommentThread":
     case "reopenCommentThread":
       return yield* CommentWrites.execute(request, meta);
-    case "restoreRevision":
-      return yield* new C.SpaceValidationError({ reason: "invalid_input" });
+    case "restoreRevision": {
+      const restored = yield* Restore.restorePageRevision(
+        request.input,
+        byteLength(request),
+        meta.observed_time_ms,
+      );
+      return decodeReceipt({
+        operation: request.operation,
+        result: { status: "saved", ...ack, ...restored },
+      });
+    }
   }
 });

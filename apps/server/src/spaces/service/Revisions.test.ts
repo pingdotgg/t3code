@@ -9,7 +9,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { withSpaceActor } from "../Actor.ts";
 import { historyLimits } from "../CorePolicy.ts";
 import { exec } from "./Databases.testkit.ts";
-import { block, boot, env, fixture, recoveryIntent } from "./Spaces.testkit.ts";
+import { block, boot, childPage, env, fixture, recoveryIntent } from "./Spaces.testkit.ts";
 
 const agent: C.SpaceActor = { kind: "agent", threadId: ThreadId.make("thread-1") };
 
@@ -162,6 +162,18 @@ it.layer(NodeServices.layer)("Spaces revision actors", (it) => {
           service.listPageRevisions({ ...env, pageId: C.SpacePageId.make("missing") }),
         );
         assert.equal(missing._tag, "SpaceNotFoundError");
+      }),
+    ),
+  );
+
+  it.effect("lists a nested page after its parent was trashed", () =>
+    fixture(() =>
+      Effect.gen(function* () {
+        const { service, common, page } = yield* boot();
+        const child = yield* childPage(service, common, page.id, "child");
+        yield* service.trashPage(yield* recoveryIntent(service, common, page.id, "trash", "trash"));
+        const listed = yield* service.listPageRevisions({ ...env, pageId: child.page.id });
+        assert.equal(listed.pageId, child.page.id);
       }),
     ),
   );

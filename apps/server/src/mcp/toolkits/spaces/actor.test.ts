@@ -178,15 +178,21 @@ it.layer(NodeServices.layer)("Spaces MCP revision actors", (it) => {
         const dirty = `${"x".repeat(10)}\u0007\u001b[31m${"y".repeat(100)}`;
         const outside = { ...external, client: { ...external.client!, label: dirty } };
         assert.notEqual((yield* apply("by-client", 1, "two", outside)).isError, true);
+        const emoji = {
+          ...external,
+          client: { ...external.client!, label: `${"z".repeat(63)}😀tail` },
+        };
+        assert.notEqual((yield* apply("by-emoji", 2, "three", emoji)).isError, true);
         const listed = yield* service.listPageRevisions({ environmentId, pageId: page.page.id });
         assert.deepEqual(
-          listed.entries.slice(0, 2).map((entry) => entry.actor),
+          listed.entries.slice(0, 3).map((entry) => entry.actor),
           [
+            { kind: "agent", label: "z".repeat(63) },
             { kind: "agent", label: `${"x".repeat(10)}[31m${"y".repeat(100)}`.slice(0, 64) },
             { kind: "agent", threadId: ThreadId.make("actor-caller") },
           ],
         );
-        assert.deepEqual(listed.entries[2]?.actor, { kind: "user" });
+        assert.deepEqual(listed.entries[3]?.actor, { kind: "user" });
       }),
     ),
   );

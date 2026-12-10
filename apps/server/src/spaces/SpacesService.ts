@@ -29,6 +29,7 @@ import * as AllPagesOps from "./service/AllPages.ts";
 import * as TemplateOps from "./service/Templates.ts";
 import * as BacklinkOps from "./service/Backlinks.ts";
 import * as RevisionOps from "./service/Revisions.ts";
+import * as RevisionDiffOps from "./service/RevisionDiff.ts";
 import * as PageSessionOps from "./service/PageSessionOps.ts";
 import * as AgentAskOps from "./service/AgentAsks.ts";
 import * as ListOps from "./service/Lists.ts";
@@ -218,6 +219,12 @@ export class SpacesService extends Context.Service<
     readonly listPageBacklinks: (
       input: unknown,
     ) => Effect.Effect<C.SpacePageBacklinksResult, C.SpaceServiceError>;
+    readonly diffPageRevisions: (
+      input: unknown,
+    ) => Effect.Effect<C.SpacePageRevisionDiffResult, C.SpaceServiceError>;
+    readonly restorePageRevision: (
+      input: unknown,
+    ) => Effect.Effect<C.SpacePageRestoreRevisionResult, C.SpaceServiceError>;
     readonly listPageSessions: (
       input: unknown,
     ) => Effect.Effect<C.SpacePageSessionsResult, C.SpaceServiceError>;
@@ -467,6 +474,7 @@ const make = Effect.fn("SpacesService.make")(function* (
   const templates = TemplateOps.make(runtime);
   const revisions = RevisionOps.make(runtime);
   const backlinks = BacklinkOps.make(runtime);
+  const revisionDiffs = RevisionDiffOps.make(runtime);
   const pageSessions = PageSessionOps.make(runtime);
   const agentAsks = AgentAskOps.make(runtime);
   const reads = ReadOps.make(runtime);
@@ -530,6 +538,8 @@ const make = Effect.fn("SpacesService.make")(function* (
     duplicatePage: mutations.duplicatePage,
     listPageRevisions: revisions.listPageRevisions,
     listPageBacklinks: backlinks.listPageBacklinks,
+    diffPageRevisions: revisionDiffs.diffPageRevisions,
+    restorePageRevision: mutations.restorePageRevision,
     listPageSessions: pageSessions.listPageSessions,
     recordPageReferences: pageSessions.recordPageReferences,
     prepareAgentAsk: agentAsks.prepareAgentAsk,

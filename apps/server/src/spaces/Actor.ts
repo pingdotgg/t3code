@@ -18,12 +18,13 @@ const isControl = (char: string) => {
 };
 
 const sanitizeLabel = (label: string) =>
-  Array.from(label)
-    .filter((char) => !isControl(char))
-    .join("")
-    .trim()
-    .slice(0, C.SPACE_ACTOR_LABEL_MAX)
-    .trim();
+  C.clipUtf16(
+    Array.from(label)
+      .filter((char) => !isControl(char))
+      .join("")
+      .trim(),
+    C.SPACE_ACTOR_LABEL_MAX,
+  ).trim();
 
 export const agentActor = (scope: McpInvocationScope): C.SpaceActor => {
   if (scope.thread) return { kind: "agent", threadId: scope.thread.threadId };

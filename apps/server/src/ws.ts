@@ -1111,6 +1111,8 @@ const ServerWsRpcGroup = WsRpcGroup.omit(
   WS_METHODS.spacesPagesGet,
   WS_METHODS.spacesPagesRevisions,
   WS_METHODS.spacesPagesBacklinks,
+  WS_METHODS.spacesPagesRevisionDiff,
+  WS_METHODS.spacesPagesRestoreRevision,
   WS_METHODS.spacesPageSessionsList,
   WS_METHODS.spacesPagesCreate,
   WS_METHODS.spacesPagesUpdate,

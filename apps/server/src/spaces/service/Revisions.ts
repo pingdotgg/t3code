@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { parseActor } from "../Actor.ts";
 import { historyLimits } from "../CorePolicy.ts";
 import * as Liveness from "../databases/Liveness.ts";
+import { trashed } from "../databases/Types.ts";
 import * as SpacesSql from "../SpacesSql.ts";
 import { checkIds, getPageRow, isServiceError, strict, validateRaw } from "./Helpers.ts";
 import type { Runtime } from "./Runtime.ts";
@@ -36,7 +37,8 @@ export const make = (rt: Runtime) => {
         const sql = yield* SpacesSql.SpacesSql;
         yield* checkIds(input);
         const page = yield* getPageRow(input.pageId);
-        if (page.root_order === null) yield* Liveness.assertPageLive(page.page_id);
+        if (page.root_order === null && (yield* Liveness.insideDeadDatabase(page.page_id)))
+          return yield* trashed();
         const rows = yield* sql<RevisionActorRow>`
           SELECT to_revision, created_at_ms, actor, block_ids, block_count FROM spaces_revisions
           WHERE page_id = ${page.page_id} AND expires_at_ms > ${meta.observed_time_ms} ORDER BY to_revision DESC LIMIT ${historyLimits.maxRevisionsPerPage}`;

@@ -19,6 +19,7 @@ import {
   decodeDuplicateResult,
   decodeApplyResult,
   decodeUnsyncResult,
+  decodeRestoreResult,
   decodeAppendResult,
   decodeCommentResult,
   decodeCreateChildResult,
@@ -100,6 +101,11 @@ export const make = (rt: Runtime) => {
   });
   const appendBlocks = Effect.fn("SpacesService.appendBlocks")(function* (input: unknown) {
     return decodeAppendResult((yield* mutate("appendBlocks", input)).result);
+  });
+  const restorePageRevision = Effect.fn("SpacesService.restorePageRevision")(function* (
+    input: unknown,
+  ) {
+    return decodeRestoreResult((yield* mutate("restoreRevision", input)).result);
   });
   const createChildPage = Effect.fn("SpacesService.createChildPage")(function* (input: unknown) {
     return decodeCreateChildResult((yield* mutate("createChildPage", input)).result);
@@ -201,6 +207,7 @@ export const make = (rt: Runtime) => {
     applyBlockBatch,
     unsyncBlocks,
     appendBlocks,
+    restorePageRevision,
     createChildPage,
     movePage,
     moveBlocks,

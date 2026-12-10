@@ -92,6 +92,10 @@ export const decodePageUpdateResult = Schema.decodeUnknownSync(C.SpacePageUpdate
 export const decodeApplyResult = Schema.decodeUnknownSync(C.SpaceApplyBlockBatchResult, strict);
 export const decodeCommentResult = Schema.decodeUnknownSync(C.SpaceCommentMutationResult, strict);
 export const decodeAppendResult = Schema.decodeUnknownSync(C.SpaceBlocksAppendResult, strict);
+export const decodeRestoreResult = Schema.decodeUnknownSync(
+  C.SpacePageRestoreRevisionResult,
+  strict,
+);
 export const decodeUnsyncResult = Schema.decodeUnknownSync(C.SpaceUnsyncResult, strict);
 export const decodeCreateChildResult = Schema.decodeUnknownSync(
   C.SpaceCreateChildPageResult,

@@ -584,6 +584,8 @@ export const WS_METHODS = {
   spacesPagesDuplicate: "spaces.pages.duplicate",
   spacesPagesRevisions: "spaces.pages.revisions",
   spacesPagesBacklinks: "spaces.pages.backlinks",
+  spacesPagesRevisionDiff: "spaces.pages.revisionDiff",
+  spacesPagesRestoreRevision: "spaces.pages.restoreRevision",
   spacesPageSessionsList: "spaces.pageSessions.list",
   spacesTemplatesSet: "spaces.templates.set",
   spacesTemplatesList: "spaces.templates.list",
@@ -1018,6 +1020,18 @@ export const WsSpacesPagesRevisionsRpc = Rpc.make(WS_METHODS.spacesPagesRevision
 export const WsSpacesPagesBacklinksRpc = Rpc.make(WS_METHODS.spacesPagesBacklinks, {
   payload: Spaces.SpacePageBacklinksInput,
   success: Spaces.SpacePageBacklinksResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesPagesRevisionDiffRpc = Rpc.make(WS_METHODS.spacesPagesRevisionDiff, {
+  payload: Spaces.SpacePageRevisionDiffInput,
+  success: Spaces.SpacePageRevisionDiffResult,
+  error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
+});
+
+export const WsSpacesPagesRestoreRevisionRpc = Rpc.make(WS_METHODS.spacesPagesRestoreRevision, {
+  payload: Spaces.SpacePageRestoreRevisionInput,
+  success: Spaces.SpacePageRestoreRevisionResult,
   error: Schema.Union([Spaces.SpaceServiceError, EnvironmentAuthorizationError]),
 });
 
@@ -3402,6 +3416,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsSpacesPagesDuplicateRpc,
   WsSpacesPagesRevisionsRpc,
   WsSpacesPagesBacklinksRpc,
+  WsSpacesPagesRevisionDiffRpc,
+  WsSpacesPagesRestoreRevisionRpc,
   WsSpacesPageSessionsListRpc,
   WsSpacesTemplatesSetRpc,
   WsSpacesTemplatesListRpc,

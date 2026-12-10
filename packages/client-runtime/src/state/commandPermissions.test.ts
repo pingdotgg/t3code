@@ -123,6 +123,7 @@ describe("command permissions", () => {
             WS_METHODS.spacesReferencesResolve,
             WS_METHODS.spacesPagesRevisions,
             WS_METHODS.spacesPagesBacklinks,
+            WS_METHODS.spacesPagesRevisionDiff,
             WS_METHODS.spacesPageSessionsList,
           ]) {
             const permission = createCommandPermissions(runtime, method);
@@ -179,6 +180,7 @@ describe("command permissions", () => {
             WS_METHODS.spacesBlocksApply,
             WS_METHODS.spacesBlocksUnsync,
             WS_METHODS.spacesBlocksAppend,
+            WS_METHODS.spacesPagesRestoreRevision,
             WS_METHODS.spacesPagesCreateChild,
             WS_METHODS.spacesPagesMove,
             WS_METHODS.spacesBlocksMove,
