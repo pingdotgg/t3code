@@ -94,6 +94,8 @@ export const WorkspaceTaskFolderResult = Schema.Struct({
   /** Null for a thread whose worktree is a single checkout. */
   taskFolder: Schema.NullOr(TaskFolder),
   supportsGuardedAdd: Schema.optionalKey(Schema.Boolean),
+  /** Checks the picked branch against both the thread and its Git checkout. */
+  supportsBranchGuardedAdd: Schema.optionalKey(Schema.Boolean),
 });
 export type WorkspaceTaskFolderResult = typeof WorkspaceTaskFolderResult.Type;
 
@@ -104,6 +106,7 @@ export const WorkspaceAddTaskFolderRepositoryInput = Schema.Struct({
   /** A picker can stay open while another client moves the thread. */
   expectedProjectId: Schema.optionalKey(ProjectId),
   expectedWorktreePath: Schema.optionalKey(TrimmedNonEmptyString),
+  expectedBranch: Schema.optionalKey(NonBlankString),
 });
 export type WorkspaceAddTaskFolderRepositoryInput =
   typeof WorkspaceAddTaskFolderRepositoryInput.Type;

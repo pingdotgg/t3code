@@ -10984,6 +10984,22 @@ it.effect("a guarded Resume and Send now cannot follow a changed thread to anoth
     const source = runs[0]!;
     const queued = runs[1]!;
     const selected = messages.find((m) => m.id === queued.userMessageId)!;
+    const steer = {
+      type: "queued-message.promote-to-steer" as const,
+      threadId,
+      commandId: CommandId.make("steer-held"),
+      queuedRunId: queued.id,
+      targetRunId: source.id,
+      expectedMessage: { id: selected.id, updatedAt: DateTime.formatIso(selected.updatedAt) },
+    };
+    yield* git("switch", "--orphan", "other");
+    const moved = yield* threads.dispatch(steer).pipe(Effect.flip);
+    assert.ok(moved._tag === "OrchestratorCommandRejectedError");
+    assert.equal(moved.cause, CHECKOUT_REFUSAL);
+    yield* git("switch", "--orphan", "main");
+    const replayed = yield* threads.dispatch(steer).pipe(Effect.flip);
+    assert.equal(replayed._tag, "OrchestratorCommandPreviouslyRejectedError");
+    assert.isUndefined((yield* threads.getThreadProjection(threadId)).runs[1]?.steerWhenReadyRunId);
     yield* threads.dispatch({
       type: "run.interrupt",
       commandId: CommandId.make("stop"),

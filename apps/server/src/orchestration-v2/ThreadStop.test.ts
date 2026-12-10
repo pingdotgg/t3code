@@ -825,7 +825,7 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a message the user sends after Stop releases the held queue; an agent's does not", () =>
+it.effect("a new message from any client leaves stopped work paused until Resume", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -934,18 +934,25 @@ it.effect("a message the user sends after Stop releases the held queue; an agent
       payload: { ...independent, status: "completed", completedAt: now },
     });
 
-    // Older clients still release the queue with a new user send.
+    // The next web client has no preserveHeldQueue flag or knowledge of the conflict.
     yield* send(threadId, "back", "start_immediately");
     yield* agentSend("task finished");
     assert.deepEqual((yield* threadState(threadId)).runs, [
       "interrupted",
-      "queued",
+      "queued:held",
       "completed",
       "completed",
       "completed",
       "starting",
-      "queued",
+      "queued:held",
     ]);
+    yield* orchestrator.dispatch({
+      type: "queue.resume",
+      commandId: CommandId.make("resume-paused"),
+      threadId,
+    });
+    assert.deepEqual((yield* threadState(threadId)).runs.slice(-2), ["starting", "queued"]);
+    assert.equal((yield* threadState(threadId)).runs[1], "queued");
   }).pipe(Effect.provide(layerTest)),
 );
 

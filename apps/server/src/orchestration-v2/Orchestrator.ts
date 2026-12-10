@@ -451,18 +451,18 @@ type Checkout = NonNullable<OrchestrationV2Run["expectedCheckout"]>;
 type DispatchMessage = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> & {
   readonly [verifiedCheckout]?: Checkout;
 };
-type QueueStart = Extract<
+type QueueAction = Extract<
   OrchestrationV2Command,
-  { readonly type: "queued-run.start" | "queue.resume" }
+  { readonly type: "queued-run.start" | "queue.resume" | "queued-message.promote-to-steer" }
 > & {
   readonly [verifiedCheckout]?: Checkout;
 };
 type DispatchCommand =
   | Exclude<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "message.dispatch" | QueueStart["type"] }
+      { readonly type: "run.interrupt" | "message.dispatch" | QueueAction["type"] }
     >
-  | QueueStart
+  | QueueAction
   | DispatchMessage
   | RunInterruptCommand;
 
@@ -3984,6 +3984,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: message.id,
         steerFollowUpOfRunId: run.id,
         steerFollowUpAfterRunOrdinal: afterRunOrdinal,
+        ...(steer?.expectedCheckout && { queueCheckout: steer.expectedCheckout }),
         ...(message.followsThreadSelection === true
           ? {}
           : { modelSelection: steer?.modelSelection ?? run.modelSelection }),
@@ -7081,6 +7082,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const dispatchSteerIntoRun = Effect.fn("Orchestrator.dispatchSteerIntoRun")(function* (input: {
+    readonly expectedCheckout?: Checkout | undefined;
     readonly command: Extract<
       OrchestrationV2Command,
       { readonly type: "message.dispatch" | "queued-message.promote-to-steer" }
@@ -7415,6 +7417,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: input.command.threadId,
           request: {
             type: "provider-turn.steer",
+            ...(input.expectedCheckout && { expectedCheckout: input.expectedCheckout }),
             providerSessionId,
             providerThreadId: providerThread.id,
             providerTurnId: providerTurn.id,
@@ -7661,6 +7664,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     const restartedRun: OrchestrationV2Run = {
       ...targetRun,
+      ...(input.expectedCheckout && { expectedCheckout: input.expectedCheckout }),
       providerInstanceId: input.modelSelection.instanceId,
       modelSelection: input.modelSelection,
       providerThreadId: restartProviderThread.id,
@@ -8435,9 +8439,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // Stop leaves the run reading as running until its provider stops. A plain
-    // send in that window queues behind the stopped queue instead of steering
-    // text the agent never receives, and like any user send it releases the
-    // hold; an explicit steer still fails below.
+    // send in that window waits behind paused work. An explicit steer still fails below.
     if (
       command.deliveryIntent === "auto" &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
@@ -8908,17 +8910,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       modelSelection = queueTailModelSelection(projection);
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
-    // A separate send should not approve an edit kept on hold by another client.
-    // Clients that predate preserveHeldQueue resume the queue with their next send.
     const worktreeSetupUnresolved = checkoutSetupPending(projection);
     const sentByUserFromClient =
       command.steerFollowUpOfRunId === undefined &&
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
+    // A new message from another client cannot approve a paused edit. Only
+    // explicit Resume continues the interrupted turn and its queue together.
     const heldRunsToRelease =
       sentByUserFromClient &&
-      !command.preserveHeldQueue &&
+      command.manualContinuationOfRunId !== undefined &&
       startsOrQueuesRun &&
       !worktreeSetupUnresolved
         ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
@@ -9050,7 +9052,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queueIsHeld = projection.runs.some(
         (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
       );
-      const location = yield* resumeLocation(checkpointScope?.cwd);
+      // A declined steer keeps its original destination even if the thread has moved.
+      const location =
+        steerFollowUpSource && command.queueCheckout
+          ? { resumeCheckout: command.queueCheckout }
+          : yield* resumeLocation(checkpointScope?.cwd);
       if (
         command.queueCheckout !== undefined &&
         (location.resumeCheckout === undefined ||
@@ -9071,8 +9077,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.createdBy === "agent" &&
         command.creationSource === "provider" &&
         !(yield* stopReachedRun(command, command.threadId, activeRun.id));
-      let steerFollowUpQueuePosition: number | undefined;
-      if (command.steerFollowUpAfterRunOrdinal !== undefined) {
+      // A promoted message may have been reordered before it left the queue.
+      // Its original slot is more precise than the creation order of the runs.
+      const promoted =
+        command.steerFollowUpAfterRunOrdinal === undefined
+          ? undefined
+          : projection.runs.findLast(
+              (candidate) =>
+                candidate.status === "cancelled" &&
+                candidate.userMessageId === command.messageId &&
+                candidate.queuePosition != null,
+            );
+      let steerFollowUpQueuePosition = promoted?.queuePosition ?? undefined;
+      if (
+        steerFollowUpQueuePosition === undefined &&
+        command.steerFollowUpAfterRunOrdinal !== undefined
+      ) {
         const afterRunOrdinal = command.steerFollowUpAfterRunOrdinal;
         const steerOrdinal =
           projection.turnItems.find(
@@ -13354,7 +13374,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchQueuedMessagePromoteToSteer = Effect.fn(
     "Orchestrator.dispatchQueuedMessagePromoteToSteer",
   )(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "queued-message.promote-to-steer" }>,
+    command: Extract<QueueAction, { readonly type: "queued-message.promote-to-steer" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
@@ -13472,6 +13492,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: "This reply needs a separate turn to check the folder and branch.",
+      });
+    }
+    const original = queuedRun.guardQueuedStart ? queuedRun.resumeCheckout : undefined;
+    const checked = command[verifiedCheckout];
+    // A parked steer is delivered internally when the provider reports its turn.
+    // The worker checks Git again for both immediate and parked deliveries.
+    if (
+      queuedRun.guardQueuedStart &&
+      (original === undefined ||
+        target === undefined ||
+        !canStartInCheckout(target, original) ||
+        !sameCheckout(original, checkoutAt(projection.thread, original.directory)) ||
+        (checked === undefined
+          ? queuedRun.steerWhenReadyRunId !== target.id
+          : !sameCheckout(checked, original)))
+    ) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: CHECKOUT_REFUSAL,
       });
     }
     if (queuedRun.freshContext === true) {
@@ -13608,7 +13648,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: {
         ...queuedRun,
         status: "cancelled",
-        queuePosition: null,
+        // Keep the slot in case the provider declines this promotion.
+        queuePosition: queuedRun.queuePosition ?? queuedRun.ordinal,
         completedAt: now,
       },
     });
@@ -13647,6 +13688,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       modelSelection,
       targetRunId: command.targetRunId,
       messageId: queuedMessage.id,
+      expectedCheckout: original,
       text: queuedMessage.text,
       attachments: queuedMessage.attachments,
       ...(queuedMessage.context ? { context: queuedMessage.context } : {}),
@@ -18032,11 +18074,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ];
         for (const run of queued) {
           const position = messageOrder.indexOf(run);
-          // A versioned Send now approves just the selected message. Older clients
-          // use an unversioned start to resume the queue in a different order.
+          // Send now selects one message. Only Resume approves the whole queue.
           const keepHold =
             command.type === "queued-run.start" &&
-            command.expectedMessage !== undefined &&
             run.id !== command.runId &&
             run.queueHeld === true;
           yield* emit(

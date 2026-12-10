@@ -970,11 +970,19 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
         repositoryPath: web,
         expectedProjectId: projectId,
         expectedWorktreePath: root,
+        expectedBranch: "feature",
       };
       const stale = yield* taskFolders
         .addRepository({ ...addWeb, expectedWorktreePath: path.join(tmp, "previous-task") })
         .pipe(Effect.flip);
       assert.include(stale.detail, "changed");
+      // The wrapper isn't a repository. Git can switch its first worktree without touching the thread.
+      const apiPath = path.join(root, "api");
+      yield* run(apiPath, "switch", "-c", "other");
+      const switched = yield* taskFolders.addRepository(addWeb).pipe(Effect.flip);
+      assert.include(switched.detail, "changed");
+      assert.isFalse(yield* fileSystem.exists(path.join(root, "web")));
+      yield* run(apiPath, "switch", "feature");
       const withWeb = yield* taskFolders.addRepository(addWeb);
       assert.deepEqual(
         withWeb.repositories.map((entry) => entry.worktreePath),

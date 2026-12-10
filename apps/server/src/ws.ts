@@ -4072,9 +4072,13 @@ export const layerWsRpc = (
         [WS_METHODS.workspaceListFolders]: (input) => workspaceFolders.list(input),
         [WS_METHODS.workspaceScanFolders]: (input) => workspaceFolders.scan(input),
         [WS_METHODS.workspaceTaskFolder]: (input) =>
-          taskFolders
-            .find(input.worktreePath)
-            .pipe(Effect.map((taskFolder) => ({ taskFolder, supportsGuardedAdd: true }))),
+          taskFolders.find(input.worktreePath).pipe(
+            Effect.map((taskFolder) => ({
+              taskFolder,
+              supportsGuardedAdd: true,
+              supportsBranchGuardedAdd: true,
+            })),
+          ),
         [WS_METHODS.workspaceAddTaskFolderRepository]: (input) => taskFolders.addRepository(input),
         [WS_METHODS.workspaceLayoutCommands]: (input) =>
           taskFolders.layoutCommands(input.projectId),

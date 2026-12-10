@@ -936,7 +936,7 @@ it.effect.each([true, false])("sends a selected held message once (guarded: %s)"
         [MessageId.make("message:queued-first"), MessageId.make("message:queued-last")],
       );
       for (const run of after.runs) {
-        if (run.status === "queued") assert.equal(run.queueHeld, guarded);
+        if (run.status === "queued") assert.isTrue(run.queueHeld);
       }
       const duplicate = yield* orchestrator
         .dispatch({
@@ -1544,8 +1544,8 @@ it.effect.each(["complete", "stop-before-end"] as const)(
           assert.deepEqual(
             queued.map((run) => [run.userMessageId, run.queueHeld === true]),
             [
-              [MessageId.make("message:steer"), false],
-              [MessageId.make("message:queued-later"), false],
+              [MessageId.make("message:steer"), true],
+              [MessageId.make("message:queued-later"), true],
             ],
           );
           return;
@@ -3084,7 +3084,7 @@ it.effect.each([
     }),
 );
 
-it.effect("queues a plain send behind the stopped queue and releases its hold", () =>
+it.effect("a plain send while stopping stays behind the paused queue until Resume", () =>
   Effect.gen(function* () {
     const interruptReached = yield* Deferred.make<void>();
     const releaseInterrupt = yield* Deferred.make<void>();
@@ -3123,10 +3123,8 @@ it.effect("queues a plain send behind the stopped queue and releases its hold", 
         runId: started[0]!.runId,
         holdQueue: true,
       });
-      // The provider has not stopped yet, so a plain send still resolves to a steer.
+      // The provider is still stopping. Do not steer it or release earlier work.
       yield* send("sent", "auto");
-      // Once the stop settles, the run-update reactor promotes the queue on
-      // its own fiber, so read the queue while the provider is still stopping.
       const draining = yield* worker.drain().pipe(Effect.forkScoped);
       yield* Deferred.await(interruptReached);
 
@@ -3141,8 +3139,7 @@ it.effect("queues a plain send behind the stopped queue and releases its hold", 
         ),
         ["queued", "sent"],
       );
-      // The user sent it, so the queue they stopped runs again once the provider stops.
-      assert.isFalse(queued.some((run) => run.queueHeld === true));
+      assert.isTrue(queued.every((run) => run.queueHeld === true));
       yield* Deferred.succeed(releaseInterrupt, undefined);
       yield* Fiber.join(draining);
       assert.deepEqual(steered, []);

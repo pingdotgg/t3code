@@ -915,7 +915,7 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
-const RunCheckout = Schema.Struct({
+export const RunCheckout = Schema.Struct({
   projectId: ProjectId,
   directory: TrimmedNonEmptyString,
   branch: OrchestrationV2AppThread.fields.branch,
@@ -965,7 +965,7 @@ export const OrchestrationV2Run = Schema.Struct({
   expectedCheckout: Schema.optional(RunCheckout),
   /** A later Resume must not silently adopt a different checkout from the thread. */
   resumeCheckout: Schema.optional(RunCheckout),
-  /** An online reply can still steer its own turn, but needs a checkout check if it starts separately. */
+  /** An online reply can steer or start separately only in its original checkout. */
   guardQueuedStart: Schema.optional(Schema.Literal(true)),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */
   freshContext: Schema.optional(Schema.Boolean),
@@ -4004,7 +4004,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
-    /** A new message does not approve previously paused work. */
+    /** Compatibility with hosts that released paused messages on a new send. */
     preserveHeldQueue: Schema.optional(Schema.Literal(true)),
     /** Bind an online message to this checkout if it waits in the queue. */
     queueCheckout: Schema.optional(RunCheckout),

@@ -429,6 +429,7 @@ export type ThreadManagementError = typeof ThreadManagementError.Type;
 type ThreadManagementFailure = ThreadManagementError | Orchestrator.OrchestratorV2Error;
 
 export interface ThreadManagementServiceShape {
+  readonly matchesCheckout: ThreadWorktreeRestore["Service"]["matchesCheckout"];
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, Orchestrator.OrchestratorV2Error>;
@@ -846,6 +847,22 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.dispatch",
   )(function* (command) {
     yield* ensureCommandTranscripts(command);
+    if (
+      command.type === "queued-message.promote-to-steer" &&
+      !(yield* hasReceipt(command.commandId))
+    ) {
+      const { thread, runs } = yield* orchestrator.getThreadRecords(command.threadId, ["runs"], {
+        runIds: [command.queuedRunId],
+      });
+      const queued = runs.find((run) => run.id === command.queuedRunId);
+      const checkout = queued?.guardQueuedStart && queued.resumeCheckout;
+      if (checkout && (yield* worktreeRestore.matchesCheckout(thread, checkout))) {
+        return yield* orchestrator.dispatch({
+          ...command,
+          [Orchestrator.verifiedCheckout]: checkout,
+        });
+      }
+    }
     if (
       (command.type === "queued-run.start" || command.type === "queue.resume") &&
       command.queueCheckout !== undefined &&
@@ -2131,6 +2148,7 @@ const make = Effect.gen(function* () {
   });
 
   return ThreadManagementService.of({
+    matchesCheckout: worktreeRestore.matchesCheckout,
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
       Stream.unwrap(

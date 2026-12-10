@@ -147,6 +147,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   singleQueuedStart: Schema.optionalKey(Schema.Boolean),
   /** Guards queued starts and Resume against checkout changes and honors preserveHeldQueue. */
   queueCheckoutPreconditions: Schema.optionalKey(Schema.Boolean),
+  /** Checks the queued message's original checkout before it can join a running turn. */
+  queuedSteerCheckout: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
   /** Sends `hostPressureUpdated` to config subscribers that ask for it. */
