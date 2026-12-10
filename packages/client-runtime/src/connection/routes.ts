@@ -158,6 +158,21 @@ export function routeKeepsItsHost(route: ConnectionRoute): boolean {
 }
 
 /**
+ * True only for a TLS or loopback address. Any other address can belong to another host
+ * after a network change, so a credential is never sent there before the host is checked.
+ */
+export function addressKeepsItsHost(httpBaseUrl: string): boolean {
+  try {
+    const url = new URL(httpBaseUrl);
+    return (
+      url.protocol === "https:" || (url.protocol === "http:" && isLocalLoopbackHost(url.hostname))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Whether uploads reach the server with no relay, tunnel, or forward between. Only then may a
  * file pass the usual size cap, and the server checks the same from its side.
  *

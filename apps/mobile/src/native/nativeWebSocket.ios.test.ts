@@ -96,4 +96,42 @@ describe("NativeWebSocket", () => {
       });
     }),
   );
+
+  it("sends upgrade headers via connectWithHeaders and records pre-open HTTP status", () => {
+    const { native, emit, sockets } = setup();
+    const connectWithHeaders = vi.fn(() => 99);
+    (native as { connectWithHeaders?: typeof connectWithHeaders }).connectWithHeaders =
+      connectWithHeaders;
+
+    const socket = new NativeWebSocket.Connection(sockets, "wss://host/ws", ["t3"], {
+      authorization: "DPoP tok",
+      dpop: "proof",
+    });
+    expect(connectWithHeaders).toHaveBeenCalledWith("wss://host/ws", ["t3"], {
+      authorization: "DPoP tok",
+      dpop: "proof",
+    });
+
+    emit("error", { id: 99, message: "Unauthorized", status: 401 });
+    expect(socket.upgradeStatus).toBe(401);
+
+    // A later error after opening must not overwrite upgradeStatus.
+    const opened = new NativeWebSocket.Connection(sockets, "wss://host/ws", undefined, {
+      authorization: "DPoP tok",
+    });
+    emit("open", { id: 99 });
+    emit("error", { id: 99, message: "reset", status: 500 });
+    expect(opened.upgradeStatus).toBeUndefined();
+  });
+
+  it("rejects header sockets when an older native binary lacks connectWithHeaders", () => {
+    const { sockets } = setup();
+    expect(NativeWebSocket.supportsUpgradeHeaders).toBe(false);
+    expect(
+      () =>
+        new NativeWebSocket.Connection(sockets, "wss://host/ws", undefined, {
+          authorization: "DPoP tok",
+        }),
+    ).toThrow(/upgrade headers/);
+  });
 });

@@ -163,6 +163,19 @@ function withIdleOnlyClientPings(
   });
 }
 
+/** A platform socket that keeps the HTTP status of a refused upgrade, which a browser's hides. */
+export interface WebSocketWithUpgradeStatus extends Socket.WebSocketLike {
+  readonly upgradeStatus?: number | undefined;
+}
+
+/** The URL a session's socket dials for a prepared connection. */
+export const sessionSocketUrl = (preparedSocketUrl: string) => {
+  const url = new URL(preparedSocketUrl);
+  url.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+  url.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
+  return url.toString();
+};
+
 export interface RpcSession {
   readonly client: WsRpcProtocolClient;
   readonly initialConfig: Effect.Effect<ServerConfig, ConnectionAttemptError>;
@@ -375,6 +388,16 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const connected = yield* Deferred.make<void>();
     const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
     let pingTimedOut = false;
+    let socket: WebSocketWithUpgradeStatus | undefined;
+    // Only a header-authorized upgrade reports its status: the driver retries a refused one
+    // with a ticket. A refused ticket stays a plain transport failure, as on the web.
+    const refusedUpgrade = () => {
+      const httpStatus =
+        connection.socketHeaders === undefined || Deferred.isDoneUnsafe(connected)
+          ? undefined
+          : socket?.upgradeStatus;
+      return typeof httpStatus === "number" ? { httpStatus } : {};
+    };
     const socketFailure = () =>
       new ConnectionTransientErrorClass({
         reason: "transport",
@@ -393,6 +416,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               )
             : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
         ...socketFailureLocation(via),
+        ...refusedUpgrade(),
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
@@ -412,16 +436,14 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let inboundFrames = 0;
     let awaitingReply = false;
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
-      const socket = webSocketConstructor(url, options);
-      socket.addEventListener("message", () => {
+      const opened = webSocketConstructor(url, options);
+      socket = opened;
+      opened.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply = false;
       });
-      return socket;
+      return opened;
     };
-    const socketUrl = new URL(connection.socketUrl);
-    socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
-    socketUrl.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
     const layerSocket = Layer.effect(
       Socket.Socket,
       Effect.gen(function* () {
@@ -437,7 +459,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       }),
     ).pipe(
       Layer.provide(
-        Socket.layerWebSocket(socketUrl.toString(), {
+        Socket.layerWebSocket(sessionSocketUrl(connection.socketUrl), {
           openTimeout: SOCKET_OPEN_TIMEOUT,
           ...(connection.socketHeaders ? { headers: connection.socketHeaders } : {}),
         }),

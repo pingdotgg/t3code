@@ -32,24 +32,12 @@ public final class T3WebSocketModule: Module {
     Events("open", "message", "close", "error")
 
     Function("connect") { (url: URL, protocols: [String]) -> Int in
-      let connection = self.withLock { () -> Connection in
-        let connection = Connection(id: self.nextId)
-        self.nextId += 1
-        self.connections[connection.id] = connection
-        return connection
-      }
-      let session = self.session ?? self.makeSession()
-      self.session = session
-      let task = protocols.isEmpty
-        ? session.webSocketTask(with: url)
-        : session.webSocketTask(with: url, protocols: protocols)
-      // The app splits frames at 48 KiB, but older servers and the outdated-host probe send whole
-      // messages, so stay well above URLSession's 1 MiB default.
-      task.maximumMessageSize = 128 * 1024 * 1024
-      self.withLock { connection.task = task }
-      task.resume()
-      self.receive(on: connection, task: task)
-      return connection.id
+      self.startTask(url: url, protocols: protocols, headers: [:])
+    }
+
+    // The credential rides in the upgrade headers, so the app skips a ticket request.
+    Function("connectWithHeaders") { (url: URL, protocols: [String], headers: [String: String]) -> Int in
+      self.startTask(url: url, protocols: protocols, headers: headers)
     }
 
     Function("sendText") { (id: Int, text: String) in
@@ -79,8 +67,44 @@ public final class T3WebSocketModule: Module {
     }
 
     OnDestroy {
+      let tasks = self.withLock { self.connections.values.compactMap { $0.task } }
+      tasks.forEach { $0.cancel() }
       self.session?.invalidateAndCancel()
     }
+  }
+
+  private func startTask(url: URL, protocols: [String], headers: [String: String]) -> Int {
+    let connection = withLock { () -> Connection in
+      let connection = Connection(id: nextId)
+      nextId += 1
+      connections[connection.id] = connection
+      return connection
+    }
+    let session = self.session ?? makeSession()
+    self.session = session
+    let task: URLSessionWebSocketTask
+    if headers.isEmpty {
+      task = protocols.isEmpty
+        ? session.webSocketTask(with: url)
+        : session.webSocketTask(with: url, protocols: protocols)
+    } else {
+      // A request-based task takes its subprotocols from this header, as Apple documents.
+      var request = URLRequest(url: url)
+      for (name, value) in headers {
+        request.setValue(value, forHTTPHeaderField: name)
+      }
+      if !protocols.isEmpty {
+        request.setValue(protocols.joined(separator: ", "), forHTTPHeaderField: "Sec-WebSocket-Protocol")
+      }
+      task = session.webSocketTask(with: request)
+    }
+    // The app splits frames at 48 KiB, but older servers and the outdated-host probe send whole
+    // messages, so stay well above URLSession's 1 MiB default.
+    task.maximumMessageSize = 128 * 1024 * 1024
+    withLock { connection.task = task }
+    task.resume()
+    receive(on: connection, task: task)
+    return connection.id
   }
 
   private func makeSession() -> URLSession {
@@ -148,7 +172,12 @@ public final class T3WebSocketModule: Module {
     guard let connection = connection(for: task) else { return }
     let (requested, failure) = withLock { (connection.requestedCloseCode, connection.failure) }
     if requested == nil, let message = failure ?? error?.localizedDescription {
-      sendEvent("error", ["id": connection.id, "message": message])
+      // A refused upgrade keeps the server's answer, so the app can tell it from a network failure.
+      if let status = (task.response as? HTTPURLResponse)?.statusCode, status != 101 {
+        sendEvent("error", ["id": connection.id, "message": message, "status": status])
+      } else {
+        sendEvent("error", ["id": connection.id, "message": message])
+      }
     }
     // A task that ends without a close frame is an abnormal closure, as in browsers; one we
     // cancelled ourselves reports the code we asked for.
