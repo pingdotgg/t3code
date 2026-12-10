@@ -377,6 +377,7 @@ export function WorkflowTimeline(props: {
         return child === undefined ? null : workflowRunNow(child, m);
       }
       case "step": {
+        if (beat.said !== null) return workflowOneLine(beat.said);
         const first = workflowResultLines(beat.result)[0];
         return first === undefined
           ? null

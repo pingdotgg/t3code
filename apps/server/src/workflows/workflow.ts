@@ -252,9 +252,17 @@ export interface StepRetry {
 const DEFAULT_RETRY: StepRetry = { times: 0 };
 
 const checkStepOptions = (what: string, options: { readonly retry?: StepRetry | undefined }) => {
-  checkOptions(what, options, ["returns", "retry"]);
+  checkOptions(what, options, ["returns", "retry", "says"]);
   checkOptions(`${what}'s retry`, options?.retry, ["times", "schedule"]);
 };
+
+/** What a step takes beside its code. */
+export interface StepOptions<A, I> {
+  readonly returns: Schema.Codec<A, I>;
+  readonly retry?: StepRetry | undefined;
+  /** Markdown a person reads on the run's page in place of the value. The run never reads it. */
+  readonly says?: ((value: A) => string) | undefined;
+}
 
 /** How `step.try` ended: its value, or why it failed once its retries were used up. */
 export type StepAttempt<A> =
@@ -277,7 +285,7 @@ const attemptOf = <A, I>(returns: Schema.Codec<A, I>) =>
 export const step = Object.assign(
   <A, I, E>(
     name: string,
-    options: { readonly returns: Schema.Codec<A, I>; readonly retry?: StepRetry },
+    options: StepOptions<A, I>,
     code: Effect.Effect<A, E, InStep>,
   ): Effect.Effect<A, never, InRun> => {
     checkStepOptions(`step("${name}")`, options);
@@ -287,15 +295,21 @@ export const step = Object.assign(
     /** As `step`, but a failure left after the retries comes back as `failed` with the reason. */
     try: <A, I, E>(
       name: string,
-      options: { readonly returns: Schema.Codec<A, I>; readonly retry?: StepRetry },
+      options: StepOptions<A, I>,
       code: Effect.Effect<A, E, InStep>,
     ): Effect.Effect<StepAttempt<A>, never, InRun> => {
       checkStepOptions(`step.try("${name}")`, options);
+      const { returns, retry, says } = options;
       return Effect.orDie(
         stepAs(
           claim(name),
           name,
-          { returns: attemptOf(options.returns), retry: options.retry },
+          {
+            returns: attemptOf(returns),
+            retry,
+            says:
+              says && ((tried) => (tried.outcome === "done" ? says(tried.value) : tried.reason)),
+          },
           code,
           (tried) =>
             tried.pipe(
@@ -318,7 +332,7 @@ export const step = Object.assign(
 const stepAs = <A, I, X, E>(
   claimed: Effect.Effect<RunContext["Service"], never, InRun>,
   name: string,
-  options: { readonly returns: Schema.Codec<A, I>; readonly retry?: StepRetry | undefined },
+  options: StepOptions<A, I>,
   code: Effect.Effect<X, E, InStep>,
   // What the step makes of its tries: by default their value, or their failure.
   settle: (tried: Effect.Effect<X, E>) => Effect.Effect<A, E> = (tried) =>
@@ -356,8 +370,17 @@ const stepAs = <A, I, X, E>(
             (json) =>
               Effect.andThen(
                 run.store.stepEnded(run.runId, name, "completed", null),
-                // For a person reading the run.
-                Effect.ignore(run.store.stepResult(run.runId, name, json as Schema.Json)),
+                // For a person reading the run, so a `says` that throws costs only its words.
+                Effect.try({
+                  try: () => options.says?.(value).trim(),
+                  catch: () => "says threw" as const,
+                }).pipe(
+                  Effect.orElseSucceed(() => undefined),
+                  Effect.flatMap((said) =>
+                    run.store.stepResult(run.runId, name, json as Schema.Json, said),
+                  ),
+                  Effect.ignore,
+                ),
               ),
           ),
         ),
