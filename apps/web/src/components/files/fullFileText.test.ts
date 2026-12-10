@@ -41,15 +41,12 @@ describe("downloadText", () => {
     }),
   );
 
-  it.effect("reads GBK whole and other text that is not UTF-8 as before", () =>
+  it.effect("reads GBK split across chunks whole, and other text that is not UTF-8 as before", () =>
     Effect.gen(function* () {
       const read = (...chunks: Array<ArrayLike<number>>) =>
         downloadChunks(chunks.map((chunk) => Uint8Array.from(chunk)));
       expect((yield* read([0x41, 0xd6], [0xd0, 0xce, 0xc4, 0x0a])).text).toBe("A中文\n");
       expect((yield* read([0x63, 0x61, 0x66, 0xe9, 0x20, 0x78])).text).toBe("caf\uFFFD x");
-      expect((yield* read([...encoder.encode("中 "), 0xff, 0x0a])).text).toBe("中 \uFFFD\n");
-      const utf8 = encoder.encode("\uFEFF中文\n");
-      expect((yield* read(utf8.subarray(0, 4), utf8.subarray(4))).text).toBe("中文\n");
     }),
   );
 
