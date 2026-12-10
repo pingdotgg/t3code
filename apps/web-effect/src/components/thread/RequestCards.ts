@@ -304,6 +304,8 @@ export const SecretRequestCard = Html.component({
                       }),
                   })
                     .attr("type", input.secret && !model.reveal ? "password" : "text")
+                    // Edge adds its own reveal button to password inputs; this card has its own.
+                    .class("[&::-ms-reveal]:hidden")
                     .attr("autocomplete", "off")
                     .attr("placeholder", m(input.placeholder))
                     .attr("aria-label", input.label),
