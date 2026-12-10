@@ -293,14 +293,14 @@ it.effect.each(["start_immediately", "queue_after_active", "steer_active"] as co
         const threadId = ThreadId.make("thread:busy");
         yield* orchestrator.dispatch(createThread(threadId));
         yield* orchestrator.dispatch(send(threadId, "busy"));
-        const [run] = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs;
+        const run = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs[0]!;
         const command = send(
           threadId,
           "follow-up",
           type === "steer_active"
             ? {
                 type,
-                targetRunId: run!.id,
+                targetRunId: run.id,
               }
             : { type },
         );
@@ -734,7 +734,7 @@ it.effect("starts a prepared run when the fence opens before its queued state co
         .mockImplementation((input) =>
           input.commandId === commandId
             ? Ref.set(hold, null).pipe(
-                Effect.andThen(orchestrator.resumeQueuedRuns),
+                Effect.andThen(orchestrator.resumeQueuedRuns.pipe(Effect.orDie)),
                 Effect.andThen(commitCommand(input)),
               )
             : commitCommand(input),

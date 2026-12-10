@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -225,6 +226,7 @@ it.effect(
       };
       const dependencies = Layer.mergeAll(
         NodeCrypto.layer,
+        NodePath.layer,
         Layer.effect(
           ServerConfig.ServerConfig,
           ServerConfig.ServerConfig.pipe(

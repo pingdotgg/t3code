@@ -445,9 +445,7 @@ it.layer(NodeServices.layer)("LaunchFence", (it) => {
       const { dir, file } = yield* fenceDir;
       yield* TestClock.setTime(noon);
       yield* fs.writeFileString(file, yield* golden("closed.json"));
-      const fence = yield* Effect.gen(function* () {
-        return yield* LaunchFence;
-      }).pipe(
+      const fence = yield* Effect.service(LaunchFence).pipe(
         Effect.provide(layer),
         Effect.provideService(HostProcess.Environment, {
           DP_FENCE_DIR: dir,

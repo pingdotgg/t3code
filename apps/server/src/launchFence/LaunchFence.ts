@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- The standalone launcher resolves fence paths without a Path layer.
 /**
  * LaunchFence - the outside operator's record that this account is paused for an update. The
  * server only reads it, live, at each choke point; `dp fence` alone writes and releases it.
@@ -130,7 +131,7 @@ export const resolveLocation = Effect.gen(function* () {
   const stateHome = nonEmpty(env.XDG_STATE_HOME) ?? NodePath.join(home, ".local", "state");
   const enforced = yield* Config.Boolean("T3CODE_LAUNCH_FENCE_ENFORCE").pipe(
     Config.withDefault(false),
-    (config) => config.parse(ConfigProvider.fromEnv({ env })),
+    (config) => config.parse(ConfigProvider.fromEnvRecord(env)),
     Effect.orDie,
   );
   return {

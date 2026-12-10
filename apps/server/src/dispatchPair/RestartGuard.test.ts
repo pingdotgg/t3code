@@ -390,12 +390,14 @@ it.effect("still counts running parts when the threads cannot be read", () =>
     expect(yield* workWith([pair("env-1", 2)])).toEqual({ workingThreads: 0, runningParts: 2 });
   }).pipe(
     Effect.provide(
-      Layer.mock(ProjectionStore.ProjectionStoreV2)({
-        getRecoveryThreadIds: () =>
-          Effect.fail(new ProjectionStore.ProjectionStoreSetupError({ cause: "unreadable" })),
-      }),
+      Layer.mergeAll(
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getRecoveryThreadIds: () =>
+            Effect.fail(new ProjectionStore.ProjectionStoreSetupError({ cause: "unreadable" })),
+        }),
+        SqlitePersistence.layerMemory,
+      ),
     ),
-    Effect.provide(SqlitePersistence.layerMemory),
   ),
 );
 
