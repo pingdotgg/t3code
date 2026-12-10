@@ -31,8 +31,17 @@ describe("thread title context", () => {
       { role: "assistant", text: "Old findings. ".repeat(2_000) },
       { role: "user", text: "Focus on pairing expiry instead. Keep remote access working." },
       { role: "assistant", text: "Implementation details. ".repeat(2_000) },
+      {
+        role: "user",
+        text: "Delegated task task_1 reached a terminal state.",
+        createdBy: "agent",
+        creationSource: "server",
+      },
+      { role: "user", text: "/compact" },
       { role: "user", text: "Merge it when green." },
     ]);
+    expect(result.message).not.toContain("Delegated task");
+    expect(result.message).not.toContain("/compact");
     expect(result.message.length).toBeLessThanOrEqual(8_000);
     expect(result.message).toContain("USER:\nReview QR sharing");
     expect(result.message).toContain(
