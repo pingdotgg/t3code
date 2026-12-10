@@ -1,4 +1,8 @@
 {
+  "3d5b19cc15efef79": "Zmień nazwę fragmentu",
+  "6197ac70de15f793": "Tytuł fragmentu",
+  "c1b05fe989762711": "Zapisano wiadomość jako fragment",
+  "dcc8fa4bfc226cbc": "Zapisz wiadomość jako fragment",
   "58340a699c9ec941": "Czat boczny",
   "80b5e637e4e2b99b": "Komentarze muszą być przypisane do wiersza w diffie.",
   "ee478f4526b4ca8f": "Wątek",
@@ -24848,9 +24852,5 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
-  "3d5b19cc15efef79": "Zmień nazwę fragmentu",
-  "6197ac70de15f793": "Tytuł fragmentu",
-  "c1b05fe989762711": "Zapisano wiadomość jako fragment",
-  "dcc8fa4bfc226cbc": "Zapisz wiadomość jako fragment"
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
 }

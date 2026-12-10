@@ -1,3 +1,4 @@
+import "./snippetTitle.css";
 import { useState } from "react";
 import { useGT } from "gt-react";
 export function SnippetTitleField({
@@ -32,7 +33,8 @@ export function SnippetTitleField({
     <button
       type="button"
       aria-label={gt`Rename snippet`}
-      className={`${style} cursor-text ${pending ? "snippet-title-naming" : ""}`}
+      data-snippet-title-naming={pending || undefined}
+      className={`${style} cursor-text`}
       onDoubleClick={edit}
       onClick={
         doubleClick
