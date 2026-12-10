@@ -1,5 +1,6 @@
 import {
   CommandId,
+  LaunchFenceHeldError,
   MessageId,
   type ModelSelection,
   ThreadId,
@@ -49,10 +50,18 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
-import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
+import {
+  dispatchFailure,
+  newCommandId,
+  readCaller,
+  resolveProjectId,
+  unavailable,
+} from "../../threadAccess.ts";
 import { ProjectToolkit } from "./tools.ts";
 
-const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+const isLaunchRefusal = Schema.is(
+  Schema.Union([LaunchFenceHeldError, OrchestratorRuntimeModeAboveCeilingError]),
+);
 
 function projectFailure(error: Project.ProjectServiceError) {
   if (error._tag === "ProjectOperationError") return unavailable();
@@ -518,17 +527,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               });
             }
             if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-              return new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: error.message,
-              });
+              return dispatchFailure(error);
             }
-            // The administrator's ceiling refuses the mode; say so rather than "unavailable".
-            if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
-              return new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: error.cause.message,
-              });
+            if (error._tag === "ThreadLaunchError" && isLaunchRefusal(error.cause)) {
+              return dispatchFailure(error.cause);
             }
             return unavailable();
           }),
