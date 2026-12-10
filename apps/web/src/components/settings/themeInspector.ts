@@ -352,7 +352,18 @@ function themeInspectorCandidates(): ReadonlyArray<Element> {
 const THEME_VARIANT_UTILITY = /^(dark|light|data-\[([\w-]+)(?:=([\w-]+))?\]):([^:]+)$/;
 // Ring and outline colors paint nothing without a non-zero width utility beside them.
 const THEME_PAINT_WIDTH_UTILITY = /^(ring|outline)(?:-[1-9]\d*|-\[\d[^\]]*\])?$/;
-const THEME_COLORLESS_UTILITY = /^(?:ring|outline)(?:-\d+|-\[\d[^\]]*\]|-inset|-none|-hidden)?$/;
+// Palette, keyword and arbitrary colors; widths, sides and clips (ring-2, border-l, bg-clip-*) are not.
+const THEME_NON_ROLE_COLOR =
+  /^(?:transparent|current|inherit|black|white|[a-z]+-\d{2,3}|\[[^\d\]][^\]]*\]|\([^)]*\))(?:\/.*)?$/;
+
+function isColorUtility(className: string, prefix: string): boolean {
+  if (!className.startsWith(prefix)) return false;
+  const value = className.slice(prefix.length);
+  return (
+    THEME_UTILITY_ROLES[value.split("/", 1)[0] ?? ""] !== undefined ||
+    THEME_NON_ROLE_COLOR.test(value)
+  );
+}
 
 function activeVariantUtilities(element: Element): ReadonlyArray<string> {
   const isDark = element.closest(".dark") !== null;
@@ -379,9 +390,7 @@ function themeRoleFromUtilities(element: Element): ThemeColorRole | null {
       const utility = prefix.slice(0, -1);
       if ((utility === "ring" || utility === "outline") && !paintedWidths.has(utility)) continue;
       // Tailwind emits variant utilities after base ones, so an active variant color wins.
-      const variantColor = variants.find(
-        (className) => className.startsWith(prefix) && !THEME_COLORLESS_UTILITY.test(className),
-      );
+      const variantColor = variants.find((className) => isColorUtility(className, prefix));
       for (const className of variantColor === undefined ? base : [variantColor]) {
         if (!className.startsWith(prefix)) continue;
         const role = THEME_UTILITY_ROLES[className.slice(prefix.length).split("/", 1)[0] ?? ""];
