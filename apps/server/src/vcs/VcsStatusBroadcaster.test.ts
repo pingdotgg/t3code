@@ -904,6 +904,7 @@ describe("VcsStatusBroadcaster", () => {
       const hold = yield* Deferred.make<void>();
       const ready = yield* Queue.unbounded<void>();
       const seen = yield* Queue.unbounded<void>();
+      const started = yield* Queue.unbounded<string>();
       const admitted = new Set<string>();
       let running = 0;
       let peak = 0;
@@ -914,7 +915,7 @@ describe("VcsStatusBroadcaster", () => {
               Effect.sync(() => {
                 admitted.add(cwd);
                 peak = Math.max(peak, ++running);
-              }),
+              }).pipe(Effect.andThen(Queue.offer(started, cwd))),
               () => Deferred.await(hold),
               () =>
                 Effect.sync(() => {
@@ -936,7 +937,7 @@ describe("VcsStatusBroadcaster", () => {
           ),
       );
       yield* Effect.forEach(Array.from({ length: 6 }), () => Queue.take(ready));
-      yield* TestClock.adjust("1 millis");
+      yield* Effect.forEach(Array.from({ length: 4 }), () => Queue.take(started));
       assert.equal(running, 4);
       assert.equal(admitted.size, 4);
       const status = yield* svc.getStatus({ cwd: "/foreground" });
@@ -967,10 +968,11 @@ describe("VcsStatusBroadcaster", () => {
       const hold = yield* Deferred.make<void>();
       const ready = yield* Queue.unbounded<void>();
       const admitted = new Set<string>();
+      const started = yield* Queue.unbounded<string>();
       state.beforeRemoteStatusAt = (cwd) =>
         Effect.sync(() => {
           admitted.add(cwd);
-        }).pipe(Effect.andThen(Deferred.await(hold)));
+        }).pipe(Effect.andThen(Queue.offer(started, cwd)), Effect.andThen(Deferred.await(hold)));
       const streams = yield* Effect.forEach(cwds, (cwd) =>
         svc.streamStatus({ cwd }).pipe(
           Stream.runForEach((event) =>
@@ -982,12 +984,14 @@ describe("VcsStatusBroadcaster", () => {
       yield* Effect.forEach(cwds, () => Queue.take(ready));
       assert.equal(admitted.size, 0);
       yield* TestClock.adjust("30 seconds");
+      yield* Effect.forEach(Array.from({ length: 4 }), () => Queue.take(started));
       assert.equal(admitted.size, 4);
       const index = cwds.findIndex((cwd) => !admitted.has(cwd));
       assert.isTrue(index >= 0);
       yield* Fiber.interrupt(streams[index]!);
       yield* Deferred.succeed(hold, undefined);
-      yield* TestClock.adjust("1 millis");
+      const next = yield* Queue.take(started);
+      assert.notEqual(next, cwds[index]);
       assert.equal(admitted.size, 5);
       assert.isFalse(admitted.has(cwds[index]!));
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
