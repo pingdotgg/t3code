@@ -44,13 +44,22 @@ export function rewriteMarkdownFileUriHref(href: string | undefined): string | n
 }
 
 const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
+const FILE_NAME_PUNCTUATION_REGEX = /[&',!]|%(?:23|25|3f)/gi;
+
+// The parser rejects bare relative names with this punctuation (`docs/Q&A.md`); T3 writes its
+// own links to them as `./docs/Q&A.md`, so read a link an agent or a file wrote the same way.
+function withRelativeFilePrefix(href: string): string {
+  if (parseMarkdownFileLink(href)) return href;
+  const plainHref = href.replace(FILE_NAME_PUNCTUATION_REGEX, "_");
+  return plainHref !== href && parseMarkdownFileLink(plainHref) ? `./${href}` : href;
+}
 
 export function normalizeMarkdownLinkHrefKey(href: string): string {
   const normalizedHref = normalizeMarkdownLinkDestination(href);
   const rewrittenHref = rewriteMarkdownFileUriHref(normalizedHref) ?? normalizedHref;
   return WINDOWS_DRIVE_PATH_REGEX.test(rewrittenHref)
     ? rewrittenHref.replaceAll("\\", "/")
-    : rewrittenHref;
+    : withRelativeFilePrefix(rewrittenHref);
 }
 
 export function isLocalEditorFileHref(href: string): boolean {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   isLocalEditorFileHref,
+  normalizeMarkdownLinkHrefKey,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
 } from "./markdown-links";
@@ -38,6 +39,17 @@ describe("isLocalEditorFileHref", () => {
       "",
     ]) {
       expect(isLocalEditorFileHref(href), href).toBe(false);
+    }
+  });
+});
+
+describe("normalizeMarkdownLinkHrefKey", () => {
+  it("reads a bare relative file name with punctuation as a file, like T3's own ./ links", () => {
+    for (const href of ["docs/R&D/notes.md", "it's.md", "a,b.md", "hi!.md", "odd/C%23.md"]) {
+      expect(normalizeMarkdownLinkHrefKey(href), href).toBe(`./${href}`);
+    }
+    for (const href of ["Q&A", "foo&bar", "Hello, world!", "me@example.com", "?a=1&b=2"]) {
+      expect(normalizeMarkdownLinkHrefKey(href), href).toBe(href);
     }
   });
 });
