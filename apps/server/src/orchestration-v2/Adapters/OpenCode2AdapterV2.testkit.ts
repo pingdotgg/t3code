@@ -271,6 +271,7 @@ export const replayServer = (transcript: ProviderReplayTranscript, options?: Rep
                 }),
             ),
       forget: Effect.void,
+      closeIdle: Effect.void,
       connections: Stream.never,
     });
   });

@@ -4453,21 +4453,28 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       });
       assert.equal(runtime.getModelContextWindow?.(bigPickle, WORK), 160000);
       assert.equal(runtime.getModelContextWindow?.(bigPickle, custom), 48000);
-      const settled = yield* runtime.events.pipe(
+      const updates = yield* runtime.events.pipe(
         Stream.filter(
           (event) =>
-            event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
+            event.type === "provider_turn.updated" && event.providerTurn.tokenUsage != null,
         ),
-        Stream.runHead,
+        Stream.take(2),
+        Stream.runCollect,
         Effect.forkScoped,
       );
       yield* runtime.startTurn({ ...turnInput(thread), runtimePolicy: customPolicy });
-      const turn = Option.getOrUndefined(yield* Fiber.join(settled));
-      assert(turn?.type === "provider_turn.updated");
-      assert.include(turn.providerTurn.tokenUsage, {
-        maxTokens: 48000,
-        autoCompactThreshold: 40000,
-      });
+      const turns = yield* Fiber.join(updates);
+      assert.deepEqual(
+        turns.map((event) => {
+          assert(event.type === "provider_turn.updated");
+          const { completedAt, tokenUsage } = event.providerTurn;
+          return [completedAt !== null, tokenUsage?.maxTokens, tokenUsage?.autoCompactThreshold];
+        }),
+        [
+          [false, 48000, 40000],
+          [true, 48000, 40000],
+        ],
+      );
     }),
   );
 
