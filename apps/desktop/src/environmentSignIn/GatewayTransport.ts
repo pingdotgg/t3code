@@ -19,32 +19,15 @@ export interface GatewayPort<Event> {
   readonly close: () => void;
 }
 
-/** The part of a `ws` client socket a gateway socket needs. */
-export interface GatewayUpstreamSocket {
-  readonly protocol: string;
-  on(event: "open", listener: () => void): unknown;
-  on(event: "message", listener: (data: unknown, isBinary: boolean) => void): unknown;
-  on(event: "close", listener: (code: number, reason: Uint8Array) => void): unknown;
-  on(event: "error", listener: () => void): unknown;
-  send(data: string | Uint8Array): void;
-  close(code?: number, reason?: string): void;
-  terminate(): void;
-  pause(): void;
-  resume(): void;
-}
-
-export type ConnectGatewaySocket = (
-  url: string,
-  protocols: ReadonlyArray<string>,
-  headers: Readonly<Record<string, string>>,
-) => GatewayUpstreamSocket;
-
 type Profiles = Pick<GatewayProfiles["Service"], "use">;
 
-// How much may be on its way to the window and not yet taken by it. Past this the response
-// body is not read and the socket is paused, so a slow window holds the sender back.
+// How much may be on its way to the window and not yet taken by it. Past this a response
+// body is not read, so a slow window holds the sender back. A socket on Chromium's stack
+// cannot be told to stop reading: what the window has not taken waits here, and a window
+// that falls this far behind loses the socket and connects again.
 const HTTP_CHUNK_WINDOW = 16;
 const SOCKET_MESSAGE_WINDOW = 64;
+const SOCKET_BACKLOG_BYTES = 32 * 1024 * 1024;
 
 const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 // What the window may not set, and what it is never shown.
@@ -195,34 +178,24 @@ export async function serveGatewayNativeLoad(
   }
 }
 
-const socketData = (data: unknown, isBinary: boolean): string | Uint8Array => {
-  const bytes = Array.isArray(data)
-    ? Buffer.concat(data)
-    : data instanceof ArrayBuffer
-      ? Buffer.from(data)
-      : (data as Buffer);
-  return isBinary ? new Uint8Array(bytes) : bytes.toString("utf8");
-};
-
 /** Opens one socket for the app window through its profile and relays it both ways. */
-export async function serveGatewaySocket(
+export function serveGatewaySocket(
   port: GatewayPort<DesktopGatewaySocketEvent>,
   request: unknown,
   profiles: Profiles,
-  connect: ConnectGatewaySocket,
-): Promise<void> {
+): void {
   const use = isSocketRequest(request) ? profiles.use(request.profileId, request.url) : undefined;
   if (!isSocketRequest(request) || use === undefined) {
     port.post({ t: "close", code: 1006, reason: "" });
     port.close();
     return;
   }
-  const cookie = await use.cookieHeader().catch(() => undefined);
-  const address = new URL(use.url);
-  address.protocol = "wss:";
-  const upstream = connect(address.href, request.protocols, cookie === undefined ? {} : { cookie });
+  // Posted and not yet taken by the window, then what waits behind that.
   let unacknowledged = 0;
+  const backlog: Array<string | Uint8Array> = [];
+  let backlogBytes = 0;
   let finished = false;
+  let stopWaitingForDiscard = () => {};
   const finish = (code: number, reason: string) => {
     if (finished) return;
     finished = true;
@@ -230,21 +203,36 @@ export async function serveGatewaySocket(
     port.post({ t: "close", code, reason });
     port.close();
   };
-  const stopWaitingForDiscard = use.onDiscard(() => upstream.terminate());
-  upstream.on("open", () => port.post({ t: "open", protocol: upstream.protocol }));
-  upstream.on("message", (data, isBinary) => {
-    port.post({ t: "message", data: socketData(data, isBinary) });
+  const deliver = (data: string | Uint8Array) => {
     unacknowledged += 1;
-    if (unacknowledged === SOCKET_MESSAGE_WINDOW) upstream.pause();
+    port.post({ t: "message", data });
+  };
+  const upstream = use.openSocket(request.protocols, {
+    onOpen: (protocol) => port.post({ t: "open", protocol }),
+    onMessage: (data) => {
+      if (finished) return;
+      if (unacknowledged < SOCKET_MESSAGE_WINDOW) return deliver(data);
+      backlog.push(data);
+      backlogBytes += data.length;
+      if (backlogBytes <= SOCKET_BACKLOG_BYTES) return;
+      upstream.close();
+      finish(1013, "");
+    },
+    onClose: finish,
   });
-  // A refused upgrade, such as the gateway's redirect to its login, surfaces as an error.
-  upstream.on("error", () => finish(1006, ""));
-  upstream.on("close", (code, reason) => finish(code, Buffer.from(reason).toString("utf8")));
+  // Nothing was awaited, so a discard or a closed window always finds these in place.
+  stopWaitingForDiscard = use.onDiscard(() => {
+    upstream.close();
+    finish(1006, "");
+  });
   port.onMessage((message) => {
     const command = commandOf(message);
     if (command === "ack") {
-      if (unacknowledged === SOCKET_MESSAGE_WINDOW) upstream.resume();
       unacknowledged = Math.max(0, unacknowledged - 1);
+      const next = backlog.shift();
+      if (next === undefined) return;
+      backlogBytes -= next.length;
+      deliver(next);
     } else if (command === "send" && isSocketSend(message)) {
       upstream.send(message.data);
     } else if (command === "close" && isSocketClose(message)) {
@@ -253,7 +241,7 @@ export async function serveGatewaySocket(
   });
   // The window went away without closing the socket.
   port.onClose(() => {
-    if (!finished) upstream.terminate();
+    if (!finished) upstream.close();
   });
 }
 

@@ -15,6 +15,7 @@ function stubHost() {
     acks: number;
     cancelled: boolean;
   }> = [];
+  const awaited: Array<() => void> = [];
   const sockets: Array<{
     readonly request: Parameters<GatewayBridge["openSocket"]>[0];
     readonly handlers: SocketHandlers;
@@ -30,6 +31,7 @@ function stubHost() {
     fetch: (request, handlers) => {
       const call = { request, handlers, acks: 0, cancelled: false };
       http.push(call);
+      for (const settle of awaited.splice(0)) settle();
       return { ack: () => void (call.acks += 1), cancel: () => void (call.cancelled = true) };
     },
     openSocket: (request, handlers) => {
@@ -49,7 +51,12 @@ function stubHost() {
     },
   } satisfies GatewayBridge;
   vi.stubGlobal("window", { desktopBridge: { gateway } });
-  return { http, sockets, platform: desktopGatewayPlatform()! };
+  /** The request the host was handed at `index`, once it has been. */
+  const request = async (index: number) => {
+    while (http[index] === undefined) await new Promise<void>((settle) => awaited.push(settle));
+    return http[index];
+  };
+  return { http, request, sockets, platform: desktopGatewayPlatform()! };
 }
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -68,8 +75,7 @@ describe("the desktop gateway platform", () => {
       headers: { authorization: "DPoP token" },
       body: "{}",
     });
-    await vi.waitFor(() => expect(host.http).toHaveLength(1));
-    const call = host.http[0]!;
+    const call = await host.request(0);
     expect({ ...call.request, body: new TextDecoder().decode(call.request.body) }).toMatchObject({
       profileId: "profile-1",
       url: "https://box.corp.example/api/projects",
@@ -97,25 +103,29 @@ describe("the desktop gateway platform", () => {
   it("reports a redirect as its status, a failure as a failed fetch, and cancels on abort", async () => {
     const host = stubHost();
     const redirected = host.platform.fetch("profile-1", "https://box.corp.example/");
-    await vi.waitFor(() => expect(host.http).toHaveLength(1));
-    host.http[0]!.handlers.onHead({ status: 302, statusText: "", headers: [] });
+    (await host.request(0)).handlers.onHead({ status: 302, statusText: "", headers: [] });
     expect((await redirected).status).toBe(302);
 
     const failed = host.platform.fetch("profile-1", "https://box.corp.example/");
-    await vi.waitFor(() => expect(host.http).toHaveLength(2));
-    host.http[1]!.handlers.onError();
+    (await host.request(1)).handlers.onError();
     await expect(failed).rejects.toBeInstanceOf(TypeError);
 
     const abort = new AbortController();
     const aborted = host.platform.fetch("profile-1", "https://box.corp.example/", {
       signal: abort.signal,
     });
-    await vi.waitFor(() => expect(host.http).toHaveLength(3));
+    const sent = await host.request(2);
     abort.abort();
-    expect(host.http[2]!.cancelled).toBe(true);
+    expect(sent.cancelled).toBe(true);
     // The host answers a cancel by ending the request.
-    host.http[2]!.handlers.onError();
+    sent.handlers.onError();
     await expect(aborted).rejects.toBe(abort.signal.reason);
+
+    // Aborted before it left, a request never reaches the host.
+    await expect(
+      host.platform.fetch("profile-1", "https://box.corp.example/", { signal: abort.signal }),
+    ).rejects.toBe(abort.signal.reason);
+    expect(host.http).toHaveLength(3);
   });
 
   it("relays a socket, and holds what a paused reader is not ready for", () => {

@@ -881,9 +881,9 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
         clearComposerDraftsEnvironment(environmentId);
         clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
       }).pipe(
-        Effect.andThen(
-          Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
-        ),
+        Effect.andThen(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
       );
     }),
   }),

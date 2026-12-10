@@ -119,6 +119,7 @@ function makeGateway(options?: {
       return profileId;
     },
     present: async (profileId) => {
+      if (!signedIn.has(profileId)) throw new Error("That profile does not exist.");
       const outcome = options?.signIn ?? "returned";
       if (outcome === "returned") signedIn.set(profileId, true);
       return outcome;
@@ -590,6 +591,9 @@ describe("signing in through a company gateway", () => {
       );
       assert.deepStrictEqual(yield* savedSession, ["proxy-token-4", "principal-bob"]);
       assert.deepStrictEqual(cleared, [ENVIRONMENT_ID]);
+      // The last person's session was stopped for the clearing, and the machine is on again.
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      assert.isTrue((yield* SubscriptionRef.get(registry.entries)).get(ENVIRONMENT_ID)?.enabled);
     }).pipe(Effect.provide(layerOnboarding(gateway, [], cleared)));
   });
 
@@ -723,6 +727,9 @@ describe("signing in through a company gateway", () => {
       assert.strictEqual(refused._tag, "ConnectionBlockedError");
       assert.strictEqual(gateway.requests.at(-1)?.path, "/api/auth/proxy-session/revoke");
       assert.deepStrictEqual(yield* saved, before);
+      // Nothing changed hands, so the machine is back on for the person it belongs to.
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      assert.isTrue((yield* SubscriptionRef.get(registry.entries)).get(ENVIRONMENT_ID)?.enabled);
 
       // Nor does signing out go on to remove the sign-in: it fails whole and can be retried.
       assert.strictEqual(
@@ -735,18 +742,26 @@ describe("signing in through a company gateway", () => {
     }).pipe(Effect.provide(layerOnboarding(gateway, [], [], () => canClear)));
   });
 
-  it.effect("sweeps nothing while a profile is still coming back from the platform", () => {
+  it.effect("sweeps nothing while a profile is opening, and catches up once it has", () => {
     const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
     return Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      gateway.leaveBehind("profile-left");
       // The platform has the new profile, and this side does not know its id yet.
       const release = gateway.holdBegin();
       const opening = yield* begin().pipe(Effect.forkScoped({ startImmediately: true }));
-      const listed = gateway.nextListing();
+      const first = gateway.nextListing();
       yield* sweepGatewayProfiles(registry.entries).pipe(Effect.forkScoped);
-      yield* Effect.promise(() => listed);
+      yield* Effect.promise(() => first);
+
+      // Only a sweep that saw the opening and held back lists again when it settles. One
+      // that went ahead would have deleted the new profile, and its sign-in would fail.
+      const second = gateway.nextListing();
+      const left = gateway.discarded("profile-left");
       release();
       const signIn = Option.getOrThrow(yield* Fiber.join(opening));
+      yield* Effect.promise(() => second);
+      yield* Effect.promise(() => left);
       assert.deepStrictEqual(gateway.profiles(), [signIn.profileId]);
     }).pipe(Effect.provide(layerOnboarding(gateway)));
   });

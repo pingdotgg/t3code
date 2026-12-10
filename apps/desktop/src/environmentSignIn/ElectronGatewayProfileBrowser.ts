@@ -87,14 +87,50 @@ export const layer = Layer.effect(
           : cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ");
       },
       fetch: (profileId, url, init) => requestWithoutRedirects(sessionOf(profileId), url, init),
+      openSocket: (profileId, url, protocols, handlers) => {
+        const socket = new Electron.net.WebSocket(url, {
+          session: sessionOf(profileId),
+          useSessionCookies: true,
+          protocols: [...protocols],
+        });
+        let closed = false;
+        const close = (code: number, reason: string) => {
+          if (closed) return;
+          closed = true;
+          handlers.onClose(code, reason);
+        };
+        socket.addEventListener("open", () => handlers.onOpen(socket.protocol));
+        socket.addEventListener("message", (event) => {
+          const { data } = event as MessageEvent<string | Uint8Array>;
+          handlers.onMessage(typeof data === "string" ? data : new Uint8Array(data));
+        });
+        // A refused upgrade, such as the gateway's redirect to its login, is an error.
+        socket.addEventListener("error", () => close(1006, ""));
+        socket.addEventListener("close", (event) => {
+          const { code, reason } = event as CloseEvent;
+          close(code, reason);
+        });
+        return {
+          send: (data) => socket.send(data),
+          // Only 1000 and the application's own codes may be sent. Any other just closes.
+          close: (code, reason) =>
+            code === undefined || (code !== 1000 && (code < 3000 || code > 4999))
+              ? socket.close()
+              : socket.close(code, reason),
+        };
+      },
       clear: Effect.fn("desktop.gatewayProfileBrowser.clear")(function* (profileId) {
         windows.get(profileId)?.destroy();
         const session = sessionOf(profileId);
-        yield* Effect.promise(() =>
+        return yield* Effect.promise(() =>
           Promise.all([session.clearStorageData(), session.clearCache()]),
         ).pipe(
+          Effect.as(true),
           Effect.catchDefect((cause) =>
-            Effect.logWarning("Could not clear a gateway sign-in profile.", { cause }),
+            Effect.as(
+              Effect.logWarning("Could not clear a gateway sign-in profile.", { cause }),
+              false,
+            ),
           ),
         );
       }),

@@ -165,6 +165,10 @@ export function AddEnvironmentDialog({
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
   const savedBackendSessionRef = useRef(0);
+  // Closing the dialog ends a sign-in that is still starting, and its window with it. One that
+  // is being saved runs on: it owns its sign-in until it has saved the route or failed to.
+  const signInStartRef = useRef<AbortController | null>(null);
+  const signInSavingRef = useRef(false);
   const isSshDiscoveryActive = desktopBridge !== undefined && open && savedBackendMode === "ssh";
   const desktopSshHosts = useEnvironmentQuery(
     isSshDiscoveryActive ? desktopSshHostsStateAtom : null,
@@ -198,6 +202,7 @@ export function AddEnvironmentDialog({
   const handleOpenChange = (nextOpen: boolean, signInSaved = false) => {
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
+      signInStartRef.current?.abort();
       leaveRemoteStep(signInSaved);
       setSavedBackendMode("remote");
       setSavedBackendHost(prefill?.host ?? "");
@@ -210,7 +215,7 @@ export function AddEnvironmentDialog({
   };
   /** Back to the start, forgetting a sign-in that was not finished. */
   function leaveRemoteStep(signInSaved = false) {
-    if (remoteStep.kind === "gateway" && !signInSaved) {
+    if (remoteStep.kind === "gateway" && !signInSaved && !signInSavingRef.current) {
       void cancelGatewaySignIn(remoteStep.signIn);
     }
     setRemoteStep(initialRemoteStep);
@@ -326,7 +331,12 @@ export function AddEnvironmentDialog({
   /** Reaches the address through its gateway, showing the company's sign-in if it asks. */
   const signInAt = async (host: string) => {
     const session = savedBackendSessionRef.current;
-    const result = await beginGatewaySignIn({ host, ...expectedEnvironment() });
+    const start = new AbortController();
+    signInStartRef.current = start;
+    const result = await beginGatewaySignIn(
+      { host, ...expectedEnvironment() },
+      { signal: start.signal },
+    );
     if (session !== savedBackendSessionRef.current) {
       if (result._tag === "Success" && Option.isSome(result.value)) {
         void cancelGatewaySignIn(result.value.value);
@@ -356,18 +366,22 @@ export function AddEnvironmentDialog({
         return;
       }
       const session = savedBackendSessionRef.current;
+      signInSavingRef.current = true;
       const result = await completeGatewaySignIn({
         signIn,
         grant: remoteStep.withCode ? { kind: "pairing", pairingCode } : { kind: "proxy" },
       });
+      signInSavingRef.current = false;
+      const dialogClosed = session !== savedBackendSessionRef.current;
       if (result._tag === "Failure") {
-        if (!isAtomCommandInterrupted(result)) {
+        // Closed meanwhile, nobody is left to try again with this sign-in.
+        if (dialogClosed) void cancelGatewaySignIn(signIn);
+        else if (!isAtomCommandInterrupted(result)) {
           reportRemoteFailure(squashAtomCommandFailure(result));
         }
         return;
       }
-      if (session !== savedBackendSessionRef.current) return;
-      finishRemote(true);
+      if (!dialogClosed) finishRemote(true);
       return;
     }
     const pairingLink = parsePairingUrlFields(savedBackendHost);
@@ -376,12 +390,20 @@ export function AddEnvironmentDialog({
         onErrorChange(gt`Enter a pairing code.`);
         return;
       }
+      const session = savedBackendSessionRef.current;
       const paired = await pairWithCode({
         host: savedBackendHost,
         pairingCode: savedBackendPairingCode,
       });
       // A gateway in front of the machine stops a pairing link before the machine sees it.
-      if (!paired && pairingLink !== null && canSignIn) setSignInOffered(true);
+      if (
+        !paired &&
+        pairingLink !== null &&
+        canSignIn &&
+        session === savedBackendSessionRef.current
+      ) {
+        setSignInOffered(true);
+      }
       return;
     }
     const host = savedBackendHost.trim();
@@ -424,7 +446,13 @@ export function AddEnvironmentDialog({
       const signIn = await signInAt(pairingLink.host);
       if (signIn === undefined || signIn === "unreached") return;
       if (!signIn.signedIn) {
+        // Nothing stands in front of this machine. It refused the link's code, and a new one
+        // from it is what works.
         void cancelGatewaySignIn(signIn);
+        setSignInOffered(false);
+        setSavedBackendHost(pairingLink.host);
+        setSavedBackendPairingCode("");
+        setRemoteStep({ kind: "code", reached: signIn.label });
         return;
       }
       setSignInOffered(false);
@@ -586,7 +614,7 @@ export function AddEnvironmentDialog({
             }
           }}
           placeholder="box.example.com"
-          disabled={isAddingSavedBackend || prefill !== null}
+          disabled={isAddingSavedBackend || (prefill !== null && prefill.host !== null)}
           spellCheck={false}
         />
       </label>
@@ -719,11 +747,10 @@ export function AddEnvironmentDialog({
             : gt`Use a pairing code instead`}
         </Button>
       ) : null}
-      <div className="flex gap-2">
+      <div className="grid auto-cols-fr grid-flow-col gap-2">
         {signInOffered ? (
           <Button
             variant="outline"
-            className="flex-1"
             disabled={isAddingSavedBackend}
             onClick={() => void signInToContinue()}
           >
@@ -732,7 +759,6 @@ export function AddEnvironmentDialog({
         ) : null}
         <Button
           variant="outline"
-          className="flex-1"
           disabled={isAddingSavedBackend || needsNewerApp}
           onClick={() => void handleAddSavedBackend()}
         >

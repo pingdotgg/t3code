@@ -160,16 +160,14 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
   url.searchParams.set("port", String(port));
   // A tunnel to a machine behind a company gateway upgrades through the gateway, which lets
   // it in only with that machine's sign-in.
-  const profiles = yield* Effect.serviceOption(GatewayProfiles.GatewayProfiles);
-  const cookie = yield* Effect.promise(async () => {
-    if (Option.isNone(profiles)) return undefined;
-    const profileId = profiles.value.ownerOf(url.href);
-    if (profileId === undefined) return undefined;
-    return profiles.value
-      .use(profileId, url.href)
-      ?.cookieHeader()
-      .catch(() => undefined);
-  });
+  const profiles = Option.getOrUndefined(
+    yield* Effect.serviceOption(GatewayProfiles.GatewayProfiles),
+  );
+  const profileId = profiles?.ownerOf(url.href);
+  const use = profileId === undefined ? undefined : profiles?.use(profileId, url.href);
+  const cookie = yield* Effect.promise(
+    async () => (await use?.cookieHeader().catch(() => undefined)) ?? undefined,
+  );
   const tunnel = yield* Effect.acquireRelease(
     Effect.sync(() => {
       // Closing before the handshake finishes emits an error after Socket's listeners are gone.
@@ -188,6 +186,13 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
     }),
     (tunnel) => Effect.sync(() => tunnel.close()),
   );
+  // The sign-in it came in on is gone: so is the tunnel, at once if that already happened.
+  if (use !== undefined) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => use.onDiscard(() => tunnel.terminate())),
+      (stopWaiting) => Effect.sync(stopWaiting),
+    );
+  }
   const socket = yield* Socket.fromWebSocket(Effect.succeed(tunnel), {
     openTimeout: CONNECT_TIMEOUT,
   });

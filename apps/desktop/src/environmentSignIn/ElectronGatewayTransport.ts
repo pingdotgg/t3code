@@ -1,4 +1,3 @@
-import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Electron from "electron";
@@ -6,12 +5,7 @@ import * as Electron from "electron";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { GATEWAY_HTTP_CHANNEL, GATEWAY_SOCKET_CHANNEL } from "../ipc/channels.ts";
 import * as GatewayProfiles from "./GatewayProfiles.ts";
-import {
-  type ConnectGatewaySocket,
-  type GatewayPort,
-  serveGatewayHttp,
-  serveGatewaySocket,
-} from "./GatewayTransport.ts";
+import { type GatewayPort, serveGatewayHttp, serveGatewaySocket } from "./GatewayTransport.ts";
 
 const portOf = <Event>(port: Electron.MessagePortMain): GatewayPort<Event> => ({
   post: (event) => port.postMessage(event),
@@ -19,9 +13,6 @@ const portOf = <Event>(port: Electron.MessagePortMain): GatewayPort<Event> => ({
   onClose: (listener) => void port.on("close", listener),
   close: () => port.close(),
 });
-
-const connect: ConnectGatewaySocket = (url, protocols, headers) =>
-  new NodeWS.WebSocket(url, [...protocols], { headers, followRedirects: false });
 
 /**
  * Answers the app window's gateway requests and sockets for as long as the scope lives. Only
@@ -53,7 +44,7 @@ export const install = Effect.gen(function* () {
   };
   const onSocket = (event: Electron.IpcMainEvent, request: unknown) => {
     const port = portFrom(event);
-    if (port !== undefined) void serveGatewaySocket(portOf(port), request, profiles, connect);
+    if (port !== undefined) serveGatewaySocket(portOf(port), request, profiles);
   };
   yield* Effect.acquireRelease(
     Effect.sync(() => {

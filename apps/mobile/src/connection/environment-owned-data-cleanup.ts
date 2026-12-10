@@ -30,24 +30,34 @@ export const layer = Layer.succeed(
           try: () => clear(environmentId),
           catch: (cause) => new EnvironmentOwnedDataClearError({ cause }),
         }).pipe(
+          Effect.as(true),
           Effect.catch((error) =>
-            Effect.logWarning("Could not clear mobile environment-owned data.", {
-              environmentId,
-              operation,
-              ...safeErrorLogAttributes(error.cause),
-            }),
+            Effect.as(
+              Effect.logWarning("Could not clear mobile environment-owned data.", {
+                environmentId,
+                operation,
+                ...safeErrorLogAttributes(error.cause),
+              }),
+              false,
+            ),
           ),
         );
       return Effect.all(
         [
           settle("outbox", clearThreadOutboxEnvironment),
           settle("drafts", clearComposerDraftsEnvironment),
-          Effect.sync(() => clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId)),
-          Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),
-          Effect.ignore(mobileThreadTriageOutboxStore.clearEnvironment(environmentId)),
+          Effect.sync(() => {
+            clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
+            clearThreadComposerErrorsForEnvironment(environmentId);
+            return true;
+          }),
+          mobileThreadTriageOutboxStore.clearEnvironment(environmentId).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          ),
         ],
-        { concurrency: "unbounded", discard: true },
-      );
+        { concurrency: "unbounded" },
+      ).pipe(Effect.map((cleared) => cleared.every(Boolean)));
     }),
   }),
 );

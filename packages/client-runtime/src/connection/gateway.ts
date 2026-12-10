@@ -4,6 +4,7 @@ import type { M } from "gt-i18n";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient } from "effect/http";
@@ -300,12 +301,21 @@ const fromPlatform = <A>(step: "begin" | "present", run: () => Promise<A>) =>
 // The platform knows a new profile before this side has its id, and a listing in that gap
 // would show a profile nothing here vouches for yet. While any is opening, nothing is swept.
 let profilesOpening = 0;
+// Set by a sweep that held back. It runs again once the last opening has settled.
+let sweepAgain: (() => void) | undefined;
 
 export const beginGatewayProfile = (platform: GatewayPlatform, origin: string) =>
   Effect.sync(() => void (profilesOpening += 1)).pipe(
     Effect.andThen(fromPlatform("begin", () => platform.begin(origin))),
     Effect.tap((profileId) => Effect.sync(() => provisionalProfileIds.add(profileId))),
-    Effect.ensuring(Effect.sync(() => void (profilesOpening -= 1))),
+    Effect.ensuring(
+      Effect.sync(() => {
+        profilesOpening -= 1;
+        if (profilesOpening > 0) return;
+        sweepAgain?.();
+        sweepAgain = undefined;
+      }),
+    ),
   );
 
 export const presentGatewaySignIn = (
@@ -359,16 +369,21 @@ export const sweepGatewayProfiles = Effect.fn("clientRuntime.connection.gateway.
           : [];
       })
       .sort();
+  const held = yield* Queue.sliding<void>(1);
   yield* SubscriptionRef.changes(saved).pipe(
     Stream.map(ownedBy),
     Stream.changesWith((a, b) => a.join("\n") === b.join("\n")),
+    Stream.merge(Stream.fromQueue(held)),
     Stream.runForEach(() =>
       Effect.promise(() => platform.list()).pipe(
         // Ownership is read after the listing returns, never before: a sign-in completed while
         // it was out is saved before it stops being provisional, so it is one or the other here.
         Effect.zip(SubscriptionRef.get(saved)),
         Effect.flatMap(([profileIds, entries]) => {
-          if (profilesOpening > 0) return Effect.void;
+          if (profilesOpening > 0) {
+            sweepAgain = () => Queue.offerUnsafe(held, undefined);
+            return Effect.void;
+          }
           const owned = new Set(ownedBy(entries));
           return Effect.forEach(
             profileIds.filter(

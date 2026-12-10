@@ -16,7 +16,13 @@ const SIGN_IN_TIMEOUT = "5 minutes";
 export class GatewayProfileError extends Schema.TaggedError<GatewayProfileError>()(
   "GatewayProfileError",
   {
-    reason: Schema.Literals(["not-an-https-origin", "unknown-profile", "another-origin"]),
+    reason: Schema.Literals([
+      "not-an-https-origin",
+      "unknown-profile",
+      "another-origin",
+      "not-saved",
+      "not-cleared",
+    ]),
   },
 ) {
   override get message(): string {
@@ -24,6 +30,8 @@ export class GatewayProfileError extends Schema.TaggedError<GatewayProfileError>
       "not-an-https-origin": "A gateway sign-in needs one HTTPS origin.",
       "unknown-profile": "That gateway sign-in profile does not exist.",
       "another-origin": "A gateway sign-in profile only ever reaches the origin it was opened for.",
+      "not-saved": "The gateway sign-in profile could not be saved on this device.",
+      "not-cleared": "What the gateway sign-in profile stored could not be deleted.",
     }[this.reason];
   }
 }
@@ -36,8 +44,18 @@ export class GatewayProfileBrowser extends Context.Service<
     readonly cookieHeader: (profileId: string, url: string) => Promise<string | undefined>;
     /** A request on the profile's own network stack, cookies included. Never follows a redirect. */
     readonly fetch: (profileId: string, url: string, init: RequestInit) => Promise<Response>;
-    /** Deletes everything the profile stored. */
-    readonly clear: (profileId: string) => Effect.Effect<void>;
+    /**
+     * A socket on the profile's own network stack: its cookies, the system's proxy and the
+     * system's certificates. A refused upgrade, such as a redirect to a login, closes it.
+     */
+    readonly openSocket: (
+      profileId: string,
+      url: string,
+      protocols: ReadonlyArray<string>,
+      handlers: GatewaySocketHandlers,
+    ) => GatewayUpstreamSocket;
+    /** Deletes everything the profile stored. False when some of it could not be deleted. */
+    readonly clear: (profileId: string) => Effect.Effect<boolean>;
     /**
      * Shows `returnUrl` in the profile until its own origin serves it, or the person closes the
      * window. Interrupting it closes the window.
@@ -54,21 +72,45 @@ export interface GatewayProfileUse {
   /** The address as the profile reaches it: HTTPS, on the profile's own origin. */
   readonly url: URL;
   readonly fetch: (init: RequestInit) => Promise<Response>;
+  readonly openSocket: (
+    protocols: ReadonlyArray<string>,
+    handlers: GatewaySocketHandlers,
+  ) => GatewayUpstreamSocket;
   readonly cookieHeader: () => Promise<string | undefined>;
-  /** Runs `cancel` when the profile is discarded. Returns how to stop waiting for that. */
+  /**
+   * Runs `cancel` when the profile is discarded, or at once when it already was. Returns how
+   * to stop waiting for that.
+   */
   readonly onDiscard: (cancel: () => void) => () => void;
+}
+
+export interface GatewaySocketHandlers {
+  readonly onOpen: (protocol: string) => void;
+  readonly onMessage: (data: string | Uint8Array) => void;
+  /** Once, also for an upgrade that was refused: that one closes with 1006. */
+  readonly onClose: (code: number, reason: string) => void;
+}
+
+export interface GatewayUpstreamSocket {
+  readonly send: (data: string | Uint8Array) => void;
+  readonly close: (code?: number, reason?: string) => void;
 }
 
 export class GatewayProfiles extends Context.Service<
   GatewayProfiles,
   {
-    /** Opens an empty profile that only ever reaches `origin`. */
+    /** Opens an empty profile that only ever reaches `origin`. Fails unless it is saved. */
     readonly begin: (origin: string) => Effect.Effect<string, GatewayProfileError>;
     readonly present: (
       profileId: string,
       returnUrl: string,
     ) => Effect.Effect<"returned" | "cancelled", GatewayProfileError>;
-    readonly discard: (profileId: string) => Effect.Effect<void>;
+    /**
+     * Ends what is in flight through the profile, stops admitting anything to it and deletes
+     * what it stored. Fails when that could not be deleted; the profile then stays listed, so
+     * discarding it again retries.
+     */
+    readonly discard: (profileId: string) => Effect.Effect<void, GatewayProfileError>;
     readonly list: Effect.Effect<ReadonlyArray<string>>;
     /**
      * Admits one request or socket to `url` through a live profile. Undefined for a profile that
@@ -114,6 +156,8 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => []),
     ),
   );
+  // Discarded, with stored data still to delete. Nothing is admitted to these.
+  const discarded = new Set<string>();
   const presenting = new Map<string, Deferred.Deferred<"returned" | "cancelled">>();
   // One change to the saved profiles at a time, so the file is never left a change behind.
   const changes = yield* Semaphore.make(1);
@@ -131,11 +175,19 @@ export const make = Effect.gen(function* () {
         Effect.andThen(fileSystem.rename(temporary, storePath)),
         Effect.ensuring(fileSystem.remove(temporary, { force: true }).pipe(Effect.ignore)),
       );
+    return true;
   }).pipe(
     Effect.catch((cause) =>
-      Effect.logWarning("Could not save the gateway sign-in profiles.", { cause }),
+      Effect.as(
+        Effect.logWarning("Could not save the gateway sign-in profiles.", { cause }),
+        false,
+      ),
     ),
   );
+
+  /** The origin of a profile that still admits requests. */
+  const live = (profileId: string) =>
+    discarded.has(profileId) ? undefined : origins.get(profileId);
 
   return GatewayProfiles.of({
     begin: Effect.fn("desktop.gatewayProfiles.begin")(function* (origin) {
@@ -144,16 +196,20 @@ export const make = Effect.gen(function* () {
         return yield* new GatewayProfileError({ reason: "not-an-https-origin" });
       }
       const profileId = yield* random.uuidV4().pipe(Effect.orDie);
-      yield* changes.withPermits(1)(
+      // A profile this launch knows and the next one would not leaves its route unreachable.
+      const saved = yield* changes.withPermits(1)(
         Effect.suspend(() => {
           origins.set(profileId, origin);
-          return save;
+          return Effect.tap(save, (saved) =>
+            Effect.sync(() => void (saved || origins.delete(profileId))),
+          );
         }),
       );
+      if (!saved) return yield* new GatewayProfileError({ reason: "not-saved" });
       return profileId;
     }),
     present: Effect.fn("desktop.gatewayProfiles.present")(function* (profileId, returnUrl) {
-      const origin = origins.get(profileId);
+      const origin = discarded.has(profileId) ? undefined : origins.get(profileId);
       if (origin === undefined)
         return yield* new GatewayProfileError({ reason: "unknown-profile" });
       if (URL.parse(returnUrl)?.origin !== origin) {
@@ -177,26 +233,42 @@ export const make = Effect.gen(function* () {
       );
     }),
     discard: Effect.fn("desktop.gatewayProfiles.discard")(function* (profileId) {
-      const known = yield* changes.withPermits(1)(
-        Effect.suspend(() => {
-          if (!origins.delete(profileId)) return Effect.succeed(false);
-          // What is in flight through the profile ends with it.
+      const cleared = yield* changes.withPermits(1)(
+        Effect.gen(function* () {
+          if (!origins.has(profileId)) return true;
+          // What is in flight through the profile ends with it, and nothing new starts.
+          discarded.add(profileId);
           for (const cancel of inUse.get(profileId) ?? []) cancel();
           inUse.delete(profileId);
-          return Effect.as(save, true);
+          // Forgotten only once its data is gone, so a failed delete is tried again.
+          if (!(yield* browser.clear(profileId))) return false;
+          origins.delete(profileId);
+          discarded.delete(profileId);
+          yield* save;
+          return true;
         }),
       );
-      if (known) yield* browser.clear(profileId);
+      if (!cleared) return yield* new GatewayProfileError({ reason: "not-cleared" });
     }),
     list: Effect.sync(() => [...origins.keys()]),
     use: (profileId, url) => {
       const target = httpsAddress(url);
-      if (target === null || origins.get(profileId) !== target.origin) return undefined;
+      if (target === null || live(profileId) !== target.origin) return undefined;
       return {
         url: target,
         fetch: (init) => browser.fetch(profileId, target.href, init),
+        openSocket: (protocols, handlers) => {
+          const address = new URL(target);
+          address.protocol = "wss:";
+          return browser.openSocket(profileId, address.href, protocols, handlers);
+        },
         cookieHeader: () => browser.cookieHeader(profileId, target.href),
         onDiscard: (cancel) => {
+          // Discarded while its caller was still setting up: there is nobody left to tell it.
+          if (live(profileId) === undefined) {
+            cancel();
+            return () => undefined;
+          }
           const cancels = inUse.get(profileId) ?? new Set();
           inUse.set(profileId, cancels.add(cancel));
           return () => void cancels.delete(cancel);
@@ -207,11 +279,11 @@ export const make = Effect.gen(function* () {
       const target = httpsAddress(url);
       let owner: string | undefined;
       for (const [profileId, origin] of origins) {
-        if (origin === target?.origin) owner = profileId;
+        if (origin === target?.origin && !discarded.has(profileId)) owner = profileId;
       }
       return owner;
     },
-    originOf: (profileId) => origins.get(profileId),
+    originOf: live,
   });
 });
 

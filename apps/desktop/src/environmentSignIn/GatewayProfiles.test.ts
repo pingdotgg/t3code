@@ -7,14 +7,12 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import * as NodeEvents from "node:events";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as GatewayProfiles from "./GatewayProfiles.ts";
 import {
   type GatewayPort,
-  type GatewayUpstreamSocket,
   serveGatewayHttp,
   serveGatewayNativeLoad,
   serveGatewaySocket,
@@ -35,6 +33,15 @@ function makeBrowser() {
   }> = [];
   const closed: Array<string> = [];
   const cleared: Array<string> = [];
+  let canClear = true;
+  const sockets: Array<{
+    readonly profileId: string;
+    readonly url: string;
+    readonly protocols: ReadonlyArray<string>;
+    readonly handlers: GatewayProfiles.GatewaySocketHandlers;
+    readonly sent: Array<string | Uint8Array>;
+    readonly closes: Array<number | undefined>;
+  }> = [];
   let respond: (init: RequestInit) => Promise<Response> = async () => Response.json({ ok: true });
   const layer = Layer.succeed(
     GatewayProfiles.GatewayProfileBrowser,
@@ -44,7 +51,21 @@ function makeBrowser() {
         requests.push({ profileId, url, init });
         return respond(init);
       },
-      clear: (profileId) => Effect.sync(() => void cleared.push(profileId)),
+      openSocket: (profileId, url, protocols, handlers) => {
+        const sent: Array<string | Uint8Array> = [];
+        const closes: Array<number | undefined> = [];
+        const socket = { profileId, url, protocols, handlers, sent, closes };
+        sockets.push(socket);
+        return {
+          send: (data) => void socket.sent.push(data),
+          close: (code) => void socket.closes.push(code),
+        };
+      },
+      clear: (profileId) =>
+        Effect.sync(() => {
+          if (canClear) cleared.push(profileId);
+          return canClear;
+        }),
       signIn: ({ profileId }) =>
         Effect.callback<"returned" | "cancelled">((resume) => {
           windows.push({ profileId, finish: (outcome) => resume(Effect.succeed(outcome)) });
@@ -58,6 +79,8 @@ function makeBrowser() {
     windows,
     closed,
     cleared,
+    sockets,
+    failClearing: (fails: boolean) => void (canClear = !fails),
     answerWith: (next: typeof respond) => void (respond = next),
   };
 }
@@ -190,11 +213,24 @@ describe("gateway sign-in profiles", () => {
               const stop = use.onDiscard(() => void (cancelled += 10));
               stop();
 
-              yield* profiles.discard(profileId);
+              // Its data cannot be deleted: nothing more goes through it, and it stays listed
+              // so that discarding it again retries.
+              browser.failClearing(true);
+              assert.strictEqual(
+                (yield* profiles.discard(profileId).pipe(Effect.flip)).reason,
+                "not-cleared",
+              );
               assert.strictEqual(cancelled, 1);
-              assert.deepStrictEqual(browser.cleared, [profileId]);
               assert.isUndefined(profiles.use(profileId, `${ORIGIN}/`));
               assert.isUndefined(profiles.ownerOf(`${ORIGIN}/`));
+              assert.deepStrictEqual(yield* profiles.list, [profileId]);
+              // Whoever was still setting up when it was dropped is told at once.
+              use.onDiscard(() => void (cancelled += 100));
+              assert.strictEqual(cancelled, 101);
+
+              browser.failClearing(false);
+              yield* profiles.discard(profileId);
+              assert.deepStrictEqual(browser.cleared, [profileId]);
               assert.deepStrictEqual(yield* profiles.list, []);
             }),
           );
@@ -429,50 +465,24 @@ describe("gateway transport", () => {
     ),
   );
 
-  it.effect("relays a socket with the profile's cookie, and holds the sender back", () =>
-    withProfile(({ profiles, profileId }) =>
+  it.effect("relays a socket on the profile's own stack, and bounds what a slow window owes", () =>
+    withProfile(({ profiles, profileId, browser }) =>
       Effect.gen(function* () {
-        const upstream = Object.assign(new NodeEvents.EventEmitter(), {
-          protocol: "v1",
-          sent: [] as Array<string | Uint8Array>,
-          paused: false,
-          terminated: false,
-          send(data: string | Uint8Array) {
-            upstream.sent.push(data);
-          },
-          close(code = 1000, reason = "") {
-            upstream.emit("close", code, Buffer.from(reason));
-          },
-          terminate() {
-            upstream.terminated = true;
-          },
-          pause() {
-            upstream.paused = true;
-          },
-          resume() {
-            upstream.paused = false;
-          },
-        });
-        const connected: Array<unknown> = [];
         const window = makePort<DesktopGatewaySocketEvent>();
-        yield* Effect.promise(() =>
-          serveGatewaySocket(
-            window.port,
-            { profileId, url: "wss://box.corp.example/ws?wsTicket=t", protocols: ["v1"] },
-            profiles,
-            (url, protocols, headers) => {
-              connected.push([url, protocols, headers]);
-              return upstream as unknown as GatewayUpstreamSocket;
-            },
-          ),
+        serveGatewaySocket(
+          window.port,
+          { profileId, url: "wss://box.corp.example/ws?wsTicket=t", protocols: ["v1"] },
+          profiles,
         );
-        assert.deepStrictEqual(connected, [
-          ["wss://box.corp.example/ws?wsTicket=t", ["v1"], { cookie: `session=${profileId}` }],
-        ]);
+        const upstream = browser.sockets[0]!;
+        assert.deepStrictEqual(
+          [upstream.profileId, upstream.url, upstream.protocols],
+          [profileId, "wss://box.corp.example/ws?wsTicket=t", ["v1"]],
+        );
 
-        upstream.emit("open");
-        upstream.emit("message", Buffer.from("hi"), false);
-        upstream.emit("message", Buffer.from([1, 2]), true);
+        upstream.handlers.onOpen("v1");
+        upstream.handlers.onMessage("hi");
+        upstream.handlers.onMessage(Uint8Array.of(1, 2));
         assert.deepStrictEqual(window.events, [
           { t: "open", protocol: "v1" },
           { t: "message", data: "hi" },
@@ -481,38 +491,49 @@ describe("gateway transport", () => {
         window.send({ t: "send", data: "ping" });
         assert.deepStrictEqual(upstream.sent, ["ping"]);
 
-        // Sixty-four messages the window has not taken pause the socket; taking one resumes it.
-        for (let sent = 2; sent < 64; sent += 1) upstream.emit("message", Buffer.from("m"), false);
-        assert.isTrue(upstream.paused);
+        // Past sixty-four messages the window has not taken, the rest wait their turn.
+        for (let sent = 2; sent < 66; sent += 1) upstream.handlers.onMessage(`m${sent}`);
+        assert.lengthOf(window.events, 65);
         window.send({ t: "ack" });
-        assert.isFalse(upstream.paused);
+        assert.deepStrictEqual(window.events.at(-1), { t: "message", data: "m64" });
 
         window.send({ t: "close", code: 1000, reason: "done" });
+        assert.deepStrictEqual(upstream.closes, [1000]);
+        upstream.handlers.onClose(1000, "done");
         assert.deepStrictEqual(window.events.at(-1), { t: "close", code: 1000, reason: "done" });
         assert.isTrue(window.isClosed());
 
+        // A window that takes nothing loses the socket once too much is waiting for it.
+        const stalled = makePort<DesktopGatewaySocketEvent>();
+        serveGatewaySocket(
+          stalled.port,
+          { profileId, url: "wss://box.corp.example/ws", protocols: [] },
+          profiles,
+        );
+        const flooding = browser.sockets[1]!;
+        const megabyte = new Uint8Array(1024 * 1024);
+        for (let sent = 0; sent < 64 + 33; sent += 1) flooding.handlers.onMessage(megabyte);
+        assert.deepStrictEqual(stalled.events.at(-1), { t: "close", code: 1013, reason: "" });
+        assert.lengthOf(flooding.closes, 1);
+
         // A dropped profile ends its sockets; a profile that is gone opens none.
         const second = makePort<DesktopGatewaySocketEvent>();
-        yield* Effect.promise(() =>
-          serveGatewaySocket(
-            second.port,
-            { profileId, url: "wss://box.corp.example/ws", protocols: [] },
-            profiles,
-            () => upstream as unknown as GatewayUpstreamSocket,
-          ),
+        serveGatewaySocket(
+          second.port,
+          { profileId, url: "wss://box.corp.example/ws", protocols: [] },
+          profiles,
         );
         yield* profiles.discard(profileId);
-        assert.isTrue(upstream.terminated);
+        assert.lengthOf(browser.sockets[2]!.closes, 1);
+        assert.deepStrictEqual(second.events, [{ t: "close", code: 1006, reason: "" }]);
         const refused = makePort<DesktopGatewaySocketEvent>();
-        yield* Effect.promise(() =>
-          serveGatewaySocket(
-            refused.port,
-            { profileId, url: "wss://box.corp.example/ws", protocols: [] },
-            profiles,
-            () => assert.fail("opened a socket through a profile that is gone"),
-          ),
+        serveGatewaySocket(
+          refused.port,
+          { profileId, url: "wss://box.corp.example/ws", protocols: [] },
+          profiles,
         );
         assert.deepStrictEqual(refused.events, [{ t: "close", code: 1006, reason: "" }]);
+        assert.lengthOf(browser.sockets, 3);
       }),
     ),
   );

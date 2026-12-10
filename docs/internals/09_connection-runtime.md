@@ -61,11 +61,13 @@ and the T3 session are two credentials and stay apart.
 - **On desktop the main process makes the requests.** A gateway route's requests and sockets
   run in the main process on the profile's own session, and stream to the app window over one
   message port each ([`GatewayTransport.ts`](../../apps/desktop/src/environmentSignIn/GatewayTransport.ts)).
-  The window is never sent a cookie and cannot send one. Each port is flow-controlled: the
-  window acknowledges what it takes, and past a small window the main process stops reading a
-  response body and pauses a socket. A dropped profile ends everything in flight through it.
-  Electron's session `fetch` fails without a status when told not to follow a redirect, so the
-  profile's requests use `net.request`, which reports one.
+  The window is never sent a cookie and cannot send one, and no code reads one: Chromium
+  attaches them, with the system's proxy and certificates. Two Electron traps:
+  - The session's `fetch` fails without a status when told not to follow a redirect, so
+    requests use `net.request`, which reports one.
+  - `net.WebSocket` cannot be told to stop reading. The window acknowledges what it takes; past
+    a small window the rest waits in the main process, and a window too far behind loses the
+    socket. A response body, by contrast, is simply not read until the window asks.
 - **What takes only an address goes through `resolveAssetUrl`.** An image or media element, a
   download and an upload with progress cannot use a message port. The platform's `nativeUrl`
   gives them an address that loads through the profile: on desktop, `/.gateway/<profile>/…` on

@@ -11,7 +11,10 @@ async function bridgedFetch(
   profileId: string,
   request: Request,
 ): Promise<Response> {
+  // Aborted before it was sent, a request is never handed to the host at all.
+  request.signal.throwIfAborted();
   const body = request.body === null ? undefined : new Uint8Array(await request.arrayBuffer());
+  request.signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     // What the host has sent and the reader has not asked for yet. The host sends no more
     // than its window ahead of the acknowledgements, so this stays that small.
@@ -105,6 +108,8 @@ class BridgedWebSocket extends EventTarget {
       { profileId, url, protocols: [...protocols] },
       {
         onOpen: (protocol) => {
+          // One already on its way when the socket was closed does not reopen it.
+          if (this.readyState !== 0) return;
           this.readyState = 1;
           this.protocol = protocol;
           this.dispatchEvent(new Event("open"));

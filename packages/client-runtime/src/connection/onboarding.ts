@@ -194,7 +194,10 @@ export class ConnectionOnboarding extends Context.Service<
      */
     readonly resumeGateway: (
       input: GatewayResumeInput,
-    ) => Effect.Effect<GatewayResumeOutcome, ConnectionAttemptError>;
+    ) => Effect.Effect<
+      GatewayResumeOutcome,
+      ConnectionAttemptError | Persistence.ConnectionPersistenceError
+    >;
     /**
      * Switches a gateway route off and removes its sign-in, its T3 credential and what it
      * cached. `revoked`: the host was told. `signInRemoved`: the platform deleted the gateway's
@@ -594,7 +597,7 @@ const completeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.com
     ) {
       // Another person now. What the last one left here is cleared first, or nothing is saved
       // and the session just issued is ended.
-      yield* forgetPrivateData(environmentId).pipe(
+      yield* handOverToAnotherAccount(environmentId).pipe(
         Effect.tapError(() =>
           revokeProxyCredential(signIn.httpBaseUrl, next).pipe(
             throughGatewayProfile(platform, signIn.profileId),
@@ -646,21 +649,41 @@ const forgetPrivateData = Effect.fn("clientRuntime.connection.onboarding.forgetP
     const cache = yield* Persistence.EnvironmentCacheStore;
     const ownedData = yield* Persistence.EnvironmentOwnedDataCleanup;
     // Not best effort: whoever uses this machine next must not find the last person's data.
-    yield* cache.clear(environmentId).pipe(
-      Effect.mapError(
-        () =>
-          new ConnectionBlockedError({
-            reason: "configuration",
-            ...translatableDetail(
-              msg("Could not clear what this device stored for this environment. Try again."),
-            ),
-            hop: "device",
-          }),
+    const cleared =
+      (yield* cache.clear(environmentId).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      )) && (yield* ownedData.clear(environmentId));
+    if (cleared) return;
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg("Could not clear what this device stored for this environment. Try again."),
       ),
-    );
-    yield* ownedData.clear(environmentId);
+      hop: "device",
+    });
   },
 );
+
+/**
+ * Before another person takes over a saved machine: the last one's session stops, so that a
+ * socket still open cannot write their data back, and what they left here is cleared. The
+ * machine is off afterwards; saving the next session switches it on. If the clearing fails,
+ * the machine is back as it was.
+ */
+const handOverToAnotherAccount = Effect.fn(
+  "clientRuntime.connection.onboarding.handOverToAnotherAccount",
+)(function* (environmentId: EnvironmentId) {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const setEnabled = (enabled: boolean) =>
+    registry
+      .setEnabled(environmentId, enabled)
+      .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+  yield* setEnabled(false);
+  yield* forgetPrivateData(environmentId).pipe(
+    Effect.tapError(() => Effect.ignore(setEnabled(true))),
+  );
+});
 
 const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resumeGateway")(
   function* (input: GatewayResumeInput) {
@@ -703,7 +726,7 @@ const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resum
         }
         // What the last person left on this device is not the next person's to see. If it
         // cannot be cleared, the session just issued for the next one is ended and none saved.
-        yield* forgetPrivateData(input.environmentId).pipe(
+        yield* handOverToAnotherAccount(input.environmentId).pipe(
           Effect.tapError(() =>
             revokeProxyCredential(profile.httpBaseUrl, next).pipe(Effect.ignore),
           ),
@@ -712,7 +735,13 @@ const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resum
       yield* credentials.put(profile.connectionId, next);
       return "resumed" as const;
     }).pipe(throughGatewayProfile(platform, gateway.profileId));
-    if (outcome === "resumed") yield* registry.retryNow(input.environmentId);
+    if (outcome === "resumed") {
+      // On again after a hand-over, which left it off. Otherwise this changes nothing.
+      yield* registry
+        .setEnabled(input.environmentId, true)
+        .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+      yield* registry.retryNow(input.environmentId);
+    }
     return outcome;
   },
 );
