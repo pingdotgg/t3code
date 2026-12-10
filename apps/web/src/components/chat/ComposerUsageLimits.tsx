@@ -8,6 +8,7 @@ import {
   type UsageLimitsReport,
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -463,13 +464,38 @@ export function resolveLowLimitSignal(
   };
 }
 
+const RECENT_THREAD_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** How many of an environment's threads each provider instance ran in the last 30 days. */
+export function countRecentProviderThreads(
+  threads: ReadonlyArray<
+    Pick<
+      EnvironmentThreadShell,
+      "environmentId" | "providerInstanceId" | "latestUserMessageAt" | "createdAt"
+    >
+  >,
+  environmentId: EnvironmentId,
+  now = Date.now(),
+): ReadonlyMap<ProviderInstanceId, number> {
+  const counts = new Map<ProviderInstanceId, number>();
+  for (const thread of threads) {
+    if (thread.environmentId !== environmentId) continue;
+    if (now - Date.parse(thread.latestUserMessageAt ?? thread.createdAt) > RECENT_THREAD_WINDOW_MS)
+      continue;
+    counts.set(thread.providerInstanceId, (counts.get(thread.providerInstanceId) ?? 0) + 1);
+  }
+  return counts;
+}
+
 /**
- * Another ready provider to move to: one whose own session is not low, the
- * roomiest first. Providers that report no limits come after those that do.
+ * Another ready provider to move to: one whose own session is not low, the one
+ * that ran the most recent threads first, then the roomiest. Providers that
+ * report no limits come after those that do.
  */
 export function resolveLowLimitSwitchTarget(
   current: ServerProvider,
   providers: readonly ServerProvider[],
+  recentThreads: ReadonlyMap<ProviderInstanceId, number> = new Map(),
 ): ServerProvider | null {
   const candidates = providers.flatMap((provider) => {
     if (
@@ -484,9 +510,17 @@ export function resolveLowLimitSwitchTarget(
     }
     const limits = ownSessionLimit(provider);
     if (limits && isLowLimit(limits.window)) return [];
-    return [{ provider, remaining: limits?.remainingPercent ?? -1 }];
+    return [
+      {
+        provider,
+        threads: recentThreads.get(provider.instanceId) ?? 0,
+        remaining: limits?.remainingPercent ?? -1,
+      },
+    ];
   });
-  candidates.sort((left, right) => right.remaining - left.remaining);
+  candidates.sort(
+    (left, right) => right.threads - left.threads || right.remaining - left.remaining,
+  );
   return candidates[0]?.provider ?? null;
 }
 

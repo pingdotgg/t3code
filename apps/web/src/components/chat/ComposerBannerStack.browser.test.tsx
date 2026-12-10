@@ -17,6 +17,7 @@ import { Button } from "../ui/button";
 import { ComposerBanner } from "./ComposerBanner";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import { useChatBannerLane } from "./ChatBannerLane";
+import { countRecentProviderThreads, resolveLowLimitSwitchTarget } from "./ComposerUsageLimits";
 import { goalNowItem } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
 
@@ -194,6 +195,66 @@ it("opens usage limits from the remaining percent badge and stays single-line at
       '[data-composer-banner-stack="true"] button[aria-label^="Show "]',
     ),
   ).toBeNull();
+});
+
+it("offers the provider that ran the most recent threads, then the roomiest", () => {
+  const environmentId = EnvironmentId.make("remote");
+  const now = Date.parse("2026-11-11T16:00:00.000Z");
+  const provider = (driver: string, usedPercent: number): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(driver),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-11-11T16:00:00.000Z",
+    models: [{ slug: driver, name: driver, isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: "2026-11-11T16:00:00.000Z",
+      windows: [
+        {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          windowDurationMins: 300,
+          usedPercent,
+          resetsAt: "2026-11-11T20:00:00.000Z",
+        },
+      ],
+    },
+  });
+  const antigravity = provider("antigravity", 100);
+  const claude = provider("claudeAgent", 40);
+  const grok = provider("grok", 0);
+  const codex = provider("codex", 90);
+  const providers = [antigravity, grok, claude, codex];
+  const thread = (instance: ServerProvider, latestUserMessageAt: string) => ({
+    environmentId,
+    providerInstanceId: instance.instanceId,
+    latestUserMessageAt,
+    createdAt: latestUserMessageAt,
+  });
+  const recent = "2026-11-10T16:00:00.000Z";
+  const counts = countRecentProviderThreads(
+    [
+      thread(claude, recent),
+      thread(claude, recent),
+      thread(codex, recent),
+      thread(codex, recent),
+      thread(codex, recent),
+      thread(grok, "2026-09-01T16:00:00.000Z"),
+      { ...thread(grok, recent), environmentId: EnvironmentId.make("other") },
+    ],
+    environmentId,
+    now,
+  );
+
+  expect(resolveLowLimitSwitchTarget(antigravity, providers)).toBe(grok);
+  // Codex ran the most threads but is low itself.
+  expect(resolveLowLimitSwitchTarget(antigravity, providers, counts)).toBe(claude);
 });
 
 it("keeps actions on a single line at 420px with an accessible details popover and no duplicate triggers", async () => {
