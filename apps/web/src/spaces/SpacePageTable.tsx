@@ -1,176 +1,177 @@
 import { T, useGT } from "gt-react";
 import { lazy, Suspense, useState } from "react";
-import { Link } from "@tanstack/react-router";
-import { SpacePageGlyph } from "./SpacePageGlyph";
 import type { EnvironmentId } from "@t2code/contracts";
-import type { SpaceCursor, SpaceId } from "@t2code/contracts/spaces";
+import type { SpaceId } from "@t2code/contracts/spaces";
 import { canBrowseSpaces } from "@t2code/client-runtime/state/spaces";
 import { useEnvironment } from "../state/environments";
-import { useEnvironmentQuery } from "../state/query";
-import { spacesEnvironment, useSpacesAvailability } from "../state/spaces";
-import { formatRelativeTimeLabel } from "../timestampFormat";
+import { useSpacesAvailability } from "../state/spaces";
 import { Button } from "../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { Skeleton } from "../components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "../components/ui/table";
-import { SpacePinButton } from "./SpacePinButton";
+import { useSpacesFeatures } from "./pageActions";
+import { SpaceLibraryTable } from "./SpaceLibraryTable";
+import { SpaceSearchBox, useSpaceSearch } from "./SpaceSearch";
 import { SpacesUnavailable } from "./SpacesUnavailable";
+import {
+  DEFAULT_LIBRARY_SORT,
+  toggleLibrarySort,
+  useSpacePageLibrary,
+} from "./useSpacePageLibrary";
 
 const CreatePageButton = lazy(() =>
   import("./SpaceCreateControls").then((module) => ({ default: module.CreatePageButton })),
 );
 
+const WINDOW_ROWS = 50;
+
+/** Every page of one space, or of every space when no space is given, with search above it. */
 export function SpacePageTable({
   environmentId,
   spaceId,
+  spaceTitle,
 }: {
   environmentId: EnvironmentId;
-  spaceId: SpaceId;
+  spaceId?: SpaceId;
+  spaceTitle?: string;
 }) {
   const availability = useSpacesAvailability(environmentId);
-  const limit =
-    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces?.limits
-      .maxListRows;
-  if (!canBrowseSpaces(availability) || !limit)
-    return <SpacesUnavailable availability={availability} />;
-  return <Pages environmentId={environmentId} spaceId={spaceId} limit={limit} />;
+  if (!canBrowseSpaces(availability)) return <SpacesUnavailable availability={availability} />;
+  return (
+    <Pages
+      key={JSON.stringify([environmentId, spaceId ?? null])}
+      environmentId={environmentId}
+      {...(spaceId ? { spaceId } : {})}
+      {...(spaceTitle ? { spaceTitle } : {})}
+    />
+  );
 }
 
 function Pages({
   environmentId,
   spaceId,
-  limit,
+  spaceTitle,
 }: {
   environmentId: EnvironmentId;
-  spaceId: SpaceId;
-  limit: number;
+  spaceId?: SpaceId;
+  spaceTitle?: string;
 }) {
   const gt = useGT();
-
-  const [cursor, setCursor] = useState<SpaceCursor>();
-  const query = useEnvironmentQuery(
-    spacesEnvironment.pages({
-      environmentId,
-      input: { environmentId, spaceId, limit, ...(cursor ? { cursor } : {}) },
-    }),
+  const features = useSpacesFeatures(environmentId);
+  const maxListRows =
+    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces?.limits
+      .maxListRows;
+  const [text, setText] = useState("");
+  const [sort, setSort] = useState(DEFAULT_LIBRARY_SORT);
+  const library = useSpacePageLibrary({
+    environmentId,
+    ...(spaceId ? { spaceId } : {}),
+    sort,
+    limit: Math.min(WINDOW_ROWS, maxListRows ?? WINDOW_ROWS),
+  });
+  const search = useSpaceSearch({
+    environmentId,
+    query: features.search === true ? text : "",
+    ...(spaceId ? { spaceId } : {}),
+    ...(spaceTitle ? { spaceTitle } : {}),
+  });
+  const searching = search.status !== "idle";
+  const note =
+    search.status === "searching"
+      ? gt`Searching…`
+      : search.status === "invalid"
+        ? gt`That search is too long.`
+        : search.status === "building"
+          ? gt`Search is still getting ready. Try again in a moment.`
+          : search.status === "failed"
+            ? gt`Search failed. Try again.`
+            : null;
+  const empty = spaceId ? (
+    <Empty size="compact">
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>No pages in this space</T>
+        </EmptyTitle>
+        <EmptyDescription>
+          <T>Create a page to start writing.</T>
+        </EmptyDescription>
+      </EmptyHeader>
+      <Suspense fallback={null}>
+        <CreatePageButton environmentId={environmentId} spaceId={spaceId} label={gt`New page`} />
+      </Suspense>
+    </Empty>
+  ) : (
+    <Empty size="compact">
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>No pages yet</T>
+        </EmptyTitle>
+        <EmptyDescription>
+          <T>Create a page from the sidebar and it will show up here.</T>
+        </EmptyDescription>
+      </EmptyHeader>
+    </Empty>
   );
-  const items = query.data?.items;
   return (
-    <div className="space-y-2">
-      {query.error ? (
+    <div className="space-y-3">
+      {features.search === true ? <SpaceSearchBox value={text} onChange={setText} /> : null}
+      {searching ? (
+        <>
+          {note ? (
+            <p
+              role={search.status === "failed" ? "alert" : "status"}
+              className="text-sm text-muted-foreground"
+            >
+              {note}
+            </p>
+          ) : null}
+          {search.rows?.length ? (
+            <SpaceLibraryTable environmentId={environmentId} rows={search.rows} />
+          ) : search.status === "ready" ? (
+            <p className="text-sm text-muted-foreground">
+              <T>No results.</T>
+            </p>
+          ) : null}
+        </>
+      ) : library.error ? (
         <div className="flex items-center gap-2">
           <p role="alert" className="text-sm text-destructive-foreground">
-            {query.error}
+            {library.error}
           </p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setCursor(undefined);
-              query.refresh();
-            }}
-          >
+          <Button variant="outline" size="sm" onClick={library.refresh}>
             <T>Retry</T>
           </Button>
         </div>
-      ) : !items ? (
+      ) : !library.ready ? (
         <div role="status" aria-label={gt`Loading pages`} className="space-y-2">
           <Skeleton className="h-8 w-full" />
           <Skeleton className="h-8 w-full" />
           <Skeleton className="h-8 w-full" />
         </div>
-      ) : !items.length && !cursor ? (
-        <Empty size="compact">
-          <EmptyHeader>
-            <EmptyTitle>
-              <T>No pages in this space</T>
-            </EmptyTitle>
-            <EmptyDescription>
-              <T>Create a page to start writing.</T>
-            </EmptyDescription>
-          </EmptyHeader>
-          <Suspense fallback={null}>
-            <CreatePageButton
-              environmentId={environmentId}
-              spaceId={spaceId}
-              label={gt`New page`}
-            />
-          </Suspense>
-        </Empty>
+      ) : !library.rows.length ? (
+        empty
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>
-                <T>Name</T>
-              </TableHead>
-              <TableHead className="w-40 text-right">
-                <T>Last activity</T>
-              </TableHead>
-              <TableHead className="w-12">
-                <T>Pinned</T>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((page) => (
-              <TableRow key={page.id}>
-                <TableCell className="max-w-0 w-full">
-                  <Link
-                    to="/spaces/$environmentId/$spaceId/$pageId"
-                    params={{ environmentId, spaceId, pageId: page.id }}
-                    search={{}}
-                    className="flex min-w-0 items-center gap-2 hover:underline"
-                  >
-                    <SpacePageGlyph
-                      icon={page.icon}
-                      className="size-4 text-center text-muted-foreground"
-                    />
-                    <span className="truncate">{page.title || gt`Untitled page`}</span>
-                  </Link>
-                </TableCell>
-                <TableCell className="text-right">
-                  <span className="text-muted-foreground">
-                    {formatRelativeTimeLabel(page.updatedAt)}
-                  </span>
-                </TableCell>
-                <TableCell>
-                  <SpacePinButton environmentId={environmentId} page={page} />
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <SpaceLibraryTable
+          environmentId={environmentId}
+          rows={library.rows}
+          {...(library.sorted
+            ? {
+                sort: {
+                  value: sort,
+                  onChange: (by) => setSort((current) => toggleLibrarySort(current, by)),
+                },
+              }
+            : {})}
+          {...(library.hasMore
+            ? {
+                more: {
+                  loading: library.loadingMore,
+                  failed: library.loadMoreFailed,
+                  onLoadMore: () => void library.loadMore(),
+                },
+              }
+            : {})}
+        />
       )}
-      {cursor || (query.data?.nextCursor && !query.error) ? (
-        <div className="flex gap-2">
-          {cursor ? (
-            <Button variant="ghost" size="sm" onClick={() => setCursor(undefined)}>
-              <T>First pages</T>
-            </Button>
-          ) : null}
-          {query.data?.nextCursor && !query.error ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={query.isPending}
-              onClick={() => {
-                const next = query.data?.nextCursor;
-                if (next) setCursor(next);
-              }}
-            >
-              <T>Next pages</T>
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 }

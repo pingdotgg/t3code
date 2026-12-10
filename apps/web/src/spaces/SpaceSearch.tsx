@@ -1,188 +1,131 @@
-import { useGT, T, Var } from "gt-react";
-import { useRef, useState } from "react";
-import { useRouter } from "@tanstack/react-router";
+import { RegistryContext } from "@effect/atom-react";
+import { useGT } from "gt-react";
+import { useContext, useEffect, useState } from "react";
 import { SearchIcon } from "lucide-react";
+import * as Cause from "effect/Cause";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts";
-import type { SpaceId } from "@t2code/contracts/spaces";
-import type { SpaceReferenceController, SpaceSearchWindow } from "@t2code/client-runtime/spaces";
-import { Button } from "../components/ui/button";
+import type { SpaceId, SpaceSearchResult } from "@t2code/contracts/spaces";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
-import { useSpaceReferenceController } from "./useSpaceReferences";
-import { SpaceSourceOpen } from "./SpaceSourceOpen";
+import { useEnvironment } from "../state/environments";
+import { useDebouncedValue } from "../state/queries";
+import { spacesEnvironment } from "../state/spaces";
+import type { SpaceLibraryRow } from "./useSpacePageLibrary";
 
-export default function SpaceSearch({
-  environmentId,
-  spaceId,
+const SEARCH_DEBOUNCE_MS = 200;
+const MAX_QUERY_LENGTH = 254;
+const MAX_TERMS = 8;
+
+export function SpaceSearchBox({
+  value,
+  onChange,
 }: {
-  environmentId: EnvironmentId;
-  spaceId?: SpaceId;
+  value: string;
+  onChange: (value: string) => void;
 }) {
   const gt = useGT();
-
-  const [attempt, setAttempt] = useState(0);
-  const owner = useSpaceReferenceController(environmentId, attempt);
-  const router = useRouter();
-  const [query, setQuery] = useState("");
-  const [state, setState] = useState<{
-    owner: SpaceReferenceController;
-    busy: boolean;
-    window: SpaceSearchWindow | null;
-  } | null>(null);
-  const request = useRef(0);
-  const current = () => {
-    const params = router.state.matches.at(-1)?.params ?? {};
-    if (!spaceId) return router.state.location.pathname === "/spaces" && !("pageId" in params);
-    return (
-      "environmentId" in params &&
-      params.environmentId === environmentId &&
-      "spaceId" in params &&
-      params.spaceId === spaceId &&
-      !("pageId" in params)
-    );
-  };
-  const saved = state?.owner === owner ? state : null;
-  const window = saved?.window;
-  const ready = window?.status === "ready" && window.current() ? window : null;
-  const run = async (next = false) => {
-    if (!owner || !current()) return;
-    const id = ++request.current;
-    setState({ owner, busy: true, window: null });
-    const result = await (next && ready ? ready.next() : owner.search(query));
-    if (request.current === id && current()) setState({ owner, busy: false, window: result });
-  };
   return (
-    <section aria-label={gt`Search Spaces`} className="space-y-3">
-      <form
-        className="flex flex-wrap items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void run();
-        }}
-      >
-        <InputGroup className="max-w-sm flex-1">
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
-          <InputGroupInput
-            aria-label={gt`Search this environment`}
-            placeholder={gt`Search pages`}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              owner?.invalidate();
-              request.current++;
-              setState(null);
-            }}
-          />
-        </InputGroup>
-        <Button
-          type="submit"
-          variant="outline"
-          aria-label={gt`Search`}
-          disabled={!owner || saved?.busy}
-        >
-          <T>Search</T>
-        </Button>
-        {ready?.result.nextCursor ? (
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={saved?.busy}
-            onClick={() => void run(true)}
-          >
-            <T>Next results</T>
-          </Button>
-        ) : null}
-      </form>
-      {!owner?.current() ? (
-        <div className="flex items-center gap-2">
-          <p role="status" className="text-sm text-muted-foreground">
-            <T>Search requires a current connection and read access.</T>
-          </p>
-          <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
-            <T>Retry source connection</T>
-          </Button>
-        </div>
-      ) : null}
-      {saved?.busy ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          <T>Searching…</T>
-        </p>
-      ) : null}
-      {window && window.status !== "ready" ? (
-        <p
-          role={window.status === "error" ? "alert" : "status"}
-          className="text-sm text-muted-foreground"
-        >
-          {
-            {
-              idle: "Enter a search query.",
-              "invalid-query": "Query exceeds the supported byte or term limit.",
-              unsupported: "Search is not advertised by this environment.",
-              unavailable:
-                "Search became unavailable or exceeded client limits; refine the query or retry First results.",
-              building: "Search is still getting ready. Try again in a moment.",
-              error: gt`Search failed. Retry First results.`,
-            }[window.status]
+    <InputGroup className="max-w-sm">
+      <InputGroupAddon>
+        <SearchIcon />
+      </InputGroupAddon>
+      <InputGroupInput
+        type="search"
+        aria-label={gt`Search pages`}
+        placeholder={gt`Search pages`}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && value) {
+            event.preventDefault();
+            onChange("");
           }
-        </p>
-      ) : null}
-      {window?.status === "ready" && !ready ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          <T>Results are stale. Request First results again.</T>
-        </p>
-      ) : null}
-      {ready ? (
-        <>
-          <p className="text-sm text-muted-foreground">
-            <T>
-              Results for “<Var>{ready.query}</Var>”
-            </T>
-          </p>
-          {!ready.result.items.length ? (
-            <p className="text-sm text-muted-foreground">
-              {ready.result.nextCursor
-                ? gt`No matches yet. Choose Next results to keep searching.`
-                : gt`No results.`}
-            </p>
-          ) : null}
-          <ul className="divide-y rounded-lg border">
-            {ready.result.items.map((hit, index) => {
-              const target = ready.target(index);
-              return (
-                <li
-                  key={JSON.stringify([hit.page.id, hit.blockId, index])}
-                  className="flex items-center justify-between gap-3 px-3 py-2"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">
-                      {hit.page.icon ? `${hit.page.icon} ` : ""}
-                      {hit.page.title || gt`Untitled page`} · {hit.blockId ? gt`Block` : gt`Page`}
-                    </p>
-                    <p className="line-clamp-2 text-xs text-muted-foreground">{hit.snippet}</p>
-                  </div>
-                  {target ? (
-                    <SpaceSourceOpen
-                      owner={owner}
-                      target={target}
-                      current={() => current() && ready.current()}
-                      label={gt`current result`}
-                      onOpen={(destination) => {
-                        if (!current() || !ready.current()) return;
-                        void router.navigate({
-                          to: "/spaces/$environmentId/$spaceId/$pageId",
-                          params: destination,
-                          search: destination.blockId ? { block: destination.blockId } : {},
-                        });
-                      }}
-                    />
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      ) : null}
-    </section>
+        }}
+      />
+    </InputGroup>
   );
+}
+
+type SpaceSearchStatus = "idle" | "searching" | "ready" | "invalid" | "building" | "failed";
+
+/** One row per page, carrying the first matching snippet. */
+const pageRows = (result: SpaceSearchResult, spaceTitle: string | undefined) => {
+  const rows = new Map<string, SpaceLibraryRow>();
+  for (const hit of result.items)
+    if (!rows.has(hit.page.id))
+      rows.set(hit.page.id, {
+        page: hit.page,
+        snippet: hit.snippet,
+        ...(spaceTitle ? { spaceTitle } : {}),
+      });
+  return [...rows.values()];
+};
+
+const tooLong = (query: string) =>
+  query.length > MAX_QUERY_LENGTH || query.split(/\s+/u).length > MAX_TERMS;
+
+/** Searches while the person types: a settled query is sent once, and only its latest answer is shown. */
+export function useSpaceSearch(input: {
+  environmentId: EnvironmentId;
+  query: string;
+  spaceId?: SpaceId;
+  spaceTitle?: string;
+}) {
+  const { environmentId, spaceId, spaceTitle } = input;
+  const registry = useContext(RegistryContext);
+  const maxRows =
+    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces?.limits.search
+      ?.maxRows ?? 20;
+  const query = useDebouncedValue(input.query.trim(), SEARCH_DEBOUNCE_MS);
+  const key = JSON.stringify([environmentId, spaceId ?? null, query]);
+  const [answer, setAnswer] = useState<{
+    key: string;
+    status: "ready" | "building" | "failed";
+    rows: ReadonlyArray<SpaceLibraryRow>;
+  } | null>(null);
+  const searchable = query !== "" && !tooLong(query);
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- sends the settled query to the server and keeps only its latest answer
+  useEffect(() => {
+    if (!searchable) return;
+    let current = true;
+    void runAtomCommand(
+      registry,
+      spacesEnvironment.search,
+      {
+        environmentId,
+        input: {
+          environmentId,
+          query,
+          limit: Math.min(20, maxRows),
+          prefix: true,
+          ...(spaceId ? { spaceId } : {}),
+        },
+      },
+      { reportFailure: false },
+    ).then((result) => {
+      if (!current) return;
+      if (result._tag === "Success")
+        return setAnswer({ key, status: "ready", rows: pageRows(result.value, spaceTitle) });
+      const error = Cause.squash(result.cause);
+      const building =
+        typeof error === "object" &&
+        error !== null &&
+        "reason" in error &&
+        error.reason === "building";
+      setAnswer({ key, status: building ? "building" : "failed", rows: [] });
+    });
+    return () => {
+      current = false;
+    };
+  }, [registry, environmentId, spaceId, spaceTitle, query, maxRows, key, searchable]);
+  const typing = input.query.trim() !== query;
+  const status: SpaceSearchStatus =
+    input.query.trim() === ""
+      ? "idle"
+      : tooLong(input.query.trim())
+        ? "invalid"
+        : typing || answer?.key !== key
+          ? "searching"
+          : answer.status;
+  return { status, rows: answer?.rows ?? null };
 }

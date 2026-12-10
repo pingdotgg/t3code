@@ -5,9 +5,7 @@ import type { SpaceId } from "@t2code/contracts/spaces";
 import { useEnvironmentQuery } from "../state/query";
 import { spacesEnvironment } from "../state/spaces";
 import { SpacePageTable } from "./SpacePageTable";
-import { SpaceListSkeleton } from "./SpaceSkeletons";
 
-const SpaceSearch = lazy(() => import("./SpaceSearch"));
 const SpaceRecoveryControls = lazy(() => import("./SpaceRecoveryControls"));
 const CreatePageButton = lazy(() =>
   import("./SpaceCreateControls").then((module) => ({ default: module.CreatePageButton })),
@@ -52,17 +50,11 @@ export function SpacesLibrary({
         <Suspense fallback={null}>
           <CreateStatus environmentId={environmentId} />
         </Suspense>
-        <Suspense fallback={<SpaceListSkeleton label={gt`Loading search`} />}>
-          <SpaceSearch
-            key={JSON.stringify([environmentId, spaceId])}
-            environmentId={environmentId}
-            spaceId={spaceId}
-          />
-        </Suspense>
         <SpacePageTable
           key={JSON.stringify([environmentId, spaceId])}
           environmentId={environmentId}
           spaceId={spaceId}
+          {...(title ? { spaceTitle: title } : {})}
         />
       </div>
     </section>

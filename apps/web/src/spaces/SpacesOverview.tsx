@@ -1,8 +1,7 @@
 import { useGT, T } from "gt-react";
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { FileIcon, ImageIcon, VideoIcon } from "lucide-react";
-import { SpacePageGlyph } from "./SpacePageGlyph";
 import type { EnvironmentId } from "@t2code/contracts";
 import type { SpaceCursor } from "@t2code/contracts/spaces";
 import { useEnvironment } from "../state/environments";
@@ -20,10 +19,8 @@ import {
   TableHeader,
   TableRow,
 } from "../components/ui/table";
-import { SpacePinButton } from "./SpacePinButton";
 import { SpaceListSkeleton } from "./SpaceSkeletons";
-
-const SpaceSearch = lazy(() => import("./SpaceSearch"));
+import { SpacePageTable } from "./SpacePageTable";
 
 const mediaFilters = [
   [undefined, "All"],
@@ -40,6 +37,23 @@ export function SpacesOverview({
   view: "all" | "media";
 }) {
   const gt = useGT();
+  if (view === "all")
+    return (
+      <section
+        aria-label={gt`All pages`}
+        className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
+      >
+        <div className="mx-auto max-w-5xl space-y-6 px-6 py-8">
+          <h1 className="text-3xl font-semibold">{gt`All pages`}</h1>
+          <SpacePageTable environmentId={environmentId} />
+        </div>
+      </section>
+    );
+  return <MediaOverview environmentId={environmentId} />;
+}
+
+function MediaOverview({ environmentId }: { environmentId: EnvironmentId }) {
+  const gt = useGT();
 
   const [cursor, setCursor] = useState<SpaceCursor>();
   const limit = Math.min(
@@ -48,57 +62,40 @@ export function SpacesOverview({
       .maxListRows ?? 50,
   );
   const [mediaType, setMediaType] = useState<"image" | "pdf" | "video" | undefined>();
-  const all = useEnvironmentQuery(
-    view === "all"
-      ? spacesEnvironment.allPages({
-          environmentId,
-          input: { environmentId, limit, ...(cursor ? { cursor } : {}) },
-        })
-      : null,
+  const query = useEnvironmentQuery(
+    spacesEnvironment.assets({
+      environmentId,
+      input: {
+        environmentId,
+        limit,
+        ...(mediaType ? { mediaType } : {}),
+        ...(cursor ? { cursor } : {}),
+      },
+    }),
   );
-  const media = useEnvironmentQuery(
-    view === "media"
-      ? spacesEnvironment.assets({
-          environmentId,
-          input: {
-            environmentId,
-            limit,
-            ...(mediaType ? { mediaType } : {}),
-            ...(cursor ? { cursor } : {}),
-          },
-        })
-      : null,
-  );
-  const query = view === "all" ? all : media;
   return (
     <section
-      aria-label={view === "all" ? gt`All pages` : gt`Media`}
+      aria-label={gt`Media`}
       className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
     >
       <div className="mx-auto max-w-5xl space-y-6 px-6 py-8">
-        <h1 className="text-3xl font-semibold">{view === "all" ? gt`All pages` : gt`Media`}</h1>
-        {view === "all" ? (
-          <Suspense fallback={null}>
-            <SpaceSearch environmentId={environmentId} />
-          </Suspense>
-        ) : (
-          <ToggleGroup
-            aria-label={gt`Media type`}
-            value={[mediaType ?? "all"]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (!value) return;
-              setMediaType(value === "all" ? undefined : (value as "image" | "pdf" | "video"));
-              setCursor(undefined);
-            }}
-          >
-            {mediaFilters.map(([type, label]) => (
-              <Toggle key={type ?? "all"} value={type ?? "all"}>
-                {label}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-        )}
+        <h1 className="text-3xl font-semibold">{gt`Media`}</h1>
+        <ToggleGroup
+          aria-label={gt`Media type`}
+          value={[mediaType ?? "all"]}
+          onValueChange={(next) => {
+            const value = next[0];
+            if (!value) return;
+            setMediaType(value === "all" ? undefined : (value as "image" | "pdf" | "video"));
+            setCursor(undefined);
+          }}
+        >
+          {mediaFilters.map(([type, label]) => (
+            <Toggle key={type ?? "all"} value={type ?? "all"}>
+              {label}
+            </Toggle>
+          ))}
+        </ToggleGroup>
         {query.error ? (
           <div role="alert">
             {query.error}{" "}
@@ -115,47 +112,7 @@ export function SpacesOverview({
           </div>
         ) : null}
         {!query.data && !query.error ? <SpaceListSkeleton label={gt`Loading spaces`} /> : null}
-        {view === "all" && all.data?.items.length ? (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>
-                  <T>Name</T>
-                </TableHead>
-                <TableHead>Space</TableHead>
-                <TableHead>
-                  <T>Last activity</T>
-                </TableHead>
-                <TableHead className="w-12">
-                  <T>Pinned</T>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {all.data.items.map(({ page, spaceTitle }) => (
-                <TableRow key={page.id}>
-                  <TableCell>
-                    <Link
-                      className="flex items-center gap-2 hover:underline"
-                      to="/spaces/$environmentId/$spaceId/$pageId"
-                      params={{ environmentId, spaceId: page.spaceId, pageId: page.id }}
-                      search={{}}
-                    >
-                      <SpacePageGlyph icon={page.icon} className="size-4 text-center" />
-                      {page.title || gt`Untitled page`}
-                    </Link>
-                  </TableCell>
-                  <TableCell>{spaceTitle}</TableCell>
-                  <TableCell>{formatRelativeTimeLabel(page.updatedAt)}</TableCell>
-                  <TableCell>
-                    <SpacePinButton environmentId={environmentId} page={page} />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        ) : null}
-        {view === "media" && media.data?.items.length ? (
+        {query.data?.items.length ? (
           <Table>
             <TableHeader>
               <TableRow>
@@ -171,7 +128,7 @@ export function SpacesOverview({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {media.data.items.map((asset) => {
+              {query.data.items.map((asset) => {
                 const Icon = asset.mimeType.startsWith("image/")
                   ? ImageIcon
                   : asset.mimeType.startsWith("video/")
@@ -201,17 +158,9 @@ export function SpacesOverview({
         {query.data && !query.data.items.length && !cursor ? (
           <Empty size="compact">
             <EmptyHeader>
-              <EmptyTitle>
-                {view === "all"
-                  ? gt`No pages yet`
-                  : mediaType
-                    ? gt`No media of this type`
-                    : gt`No media yet`}
-              </EmptyTitle>
+              <EmptyTitle>{mediaType ? gt`No media of this type` : gt`No media yet`}</EmptyTitle>
               <EmptyDescription>
-                {view === "all"
-                  ? gt`Create a page from the sidebar and it will show up here.`
-                  : gt`Add an image, PDF or video to a page to see it here.`}
+                {gt`Add an image, PDF or video to a page to see it here.`}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
