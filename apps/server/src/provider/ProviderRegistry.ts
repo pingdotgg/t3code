@@ -142,7 +142,7 @@ export class ProviderRegistry extends Context.Service<
       options?: { readonly fresh?: boolean },
     ) => Effect.Effect<void>;
 
-    /** Invalidate cached latest versions and probe providers without session model discovery. */
+    /** Invalidate provider/latest-version caches and probe providers without running explicit `refreshModels` hooks. */
     readonly refreshUpdates: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
 
     readonly getProviderMaintenanceCapabilitiesForInstance: (

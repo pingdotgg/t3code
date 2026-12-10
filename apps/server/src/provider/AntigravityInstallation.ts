@@ -1530,19 +1530,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           Effect.orElseSucceed(() => null),
         );
         const checkedAt = yield* Clock.currentTimeMillis;
-        const cacheUnchanged = updateCheckGeneration === generation;
+        const recordChecked = (interval: number) => {
+          if (updateCheckGeneration !== generation) return;
+          lastCheckedManifestUpdatedAt = manifestUpdatedAt;
+          nextUpdateCheckAt = checkedAt + interval;
+        };
         if (latest === null) {
-          if (cacheUnchanged) {
-            lastCheckedManifestUpdatedAt = manifestUpdatedAt;
-            nextUpdateCheckAt = checkedAt + FAILED_UPDATE_CHECK_INTERVAL;
-          }
           const eligibleVersion = yield* currentEligibleReleaseVersion;
           yield* SubscriptionRef.set(manifestVersion, eligibleVersion);
+          recordChecked(FAILED_UPDATE_CHECK_INTERVAL);
           return { eligibleVersion, channelVersion: null };
-        }
-        if (cacheUnchanged) {
-          lastCheckedManifestUpdatedAt = manifestUpdatedAt;
-          nextUpdateCheckAt = checkedAt + UPDATE_CHECK_INTERVAL;
         }
         if (yield* isWithdrawn(latest.version)) {
           releaseAsset = null;
@@ -1560,6 +1557,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                   };
                 }),
           );
+          recordChecked(UPDATE_CHECK_INTERVAL);
           return { eligibleVersion: null, channelVersion: latest.version };
         }
         releaseAsset = latest;
@@ -1579,6 +1577,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 };
               }),
         );
+        recordChecked(UPDATE_CHECK_INTERVAL);
         return { eligibleVersion: latest.version, channelVersion: latest.version };
       }),
     );
