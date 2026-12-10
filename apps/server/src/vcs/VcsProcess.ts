@@ -235,6 +235,12 @@ const WRITEOUT_ONLY_FSYNC_ARG = "core.fsyncMethod=writeout-only";
 const canRetryFullFsync = (stderr: string) =>
   /fsync error on [^\r\n]+: operation not supported\r?$/im.test(stderr) ||
   /cannot update ref [^\r\n]+: couldn't write '[^\r\n]+\.lock'\r?$/im.test(stderr);
+// Batch fsync moves its temporary object folder before Git finishes a large file's pack begun
+// there (seen in Git 2.54), so the pack cannot be renamed. Per-object fsync uses no such folder.
+const canRetryWithoutBatchFsync = (stderr: string) =>
+  /^fatal: unable to rename temporary file to '[^\r\n]*[/\\]pack-[0-9a-f]+\.\w+'\r?$/im.test(
+    stderr,
+  );
 
 export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
@@ -341,6 +347,24 @@ export const make = Effect.gen(function* () {
     };
 
     let result = yield* spawn(input, baseError);
+
+    if (
+      input.operation === CHECKPOINT_CAPTURE_OPERATION &&
+      !input.allowNonZeroExit &&
+      result.code !== null &&
+      result.code !== 0 &&
+      input.command === "git" &&
+      input.args.includes(BATCH_FSYNC_ARG) &&
+      canRetryWithoutBatchFsync(result.stderr)
+    ) {
+      result = yield* spawn(
+        {
+          ...input,
+          args: input.args.map((arg) => (arg === BATCH_FSYNC_ARG ? FULL_FSYNC_ARG : arg)),
+        },
+        baseError,
+      );
+    }
 
     if (
       hostPlatform === "darwin" &&
