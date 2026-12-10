@@ -12704,6 +12704,29 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect("a fired ScheduleWakeup keeps the session held until its wake turn starts", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* startScheduleWakeupTurn(harness);
+      yield* TestClock.adjust("60 seconds");
+      yield* harness.offerAndWait(wakeTurnInit);
+      yield* harness.awaitContinuation(1);
+      assert.isTrue(
+        yield* harness.hasPendingBackgroundWork,
+        "an idle release before the wake continuation starts kills the wake turn",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("a user turn before the wakeup fires keeps the pending wakeup's hold", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
