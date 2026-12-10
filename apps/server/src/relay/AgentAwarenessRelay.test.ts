@@ -646,6 +646,12 @@ describe("AgentAwarenessRelay", () => {
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications[0]?.state?.phase, "waiting_for_approval");
         const before = publications.length;
+        // A later thread event moves the thread's time without changing the wait.
+        yield* Ref.update(currentShell, (thread) =>
+          thread === null
+            ? null
+            : { ...thread, updatedAt: DateTime.makeUnsafe("2026-09-04T12:00:00.013Z") },
+        );
         yield* TestClock.adjust("12 minutes");
         yield* relay.drain;
         assert.equal(publications.length, before);
