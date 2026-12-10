@@ -12418,6 +12418,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               { threadId: nativeThreadId, turnId: "goal-turn-2" },
               {},
             ),
+            // The next turn starts only after Codex reports that the stopped turn ended.
+            notification("continuation stopped", "turn/completed", {
+              threadId: nativeThreadId,
+              turn: makeCodexReplayTurn({ id: "goal-turn-2", status: "interrupted" }),
+            }),
             ...request(
               7,
               "thread/goal/get",
@@ -12999,6 +13004,261 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.deepEqual(
           [projectedGoal?.status, projectedGoal?.resumeOnWake],
           [pausesGoal || !active ? "paused" : "complete", undefined],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    // The states a restart load can pass through before its run's turn starts.
+    it.effect.each([
+      // Codex answers an interrupt before the turn ends, so only the turn's end opens the start.
+      { name: "starts the turn when the orphan turn ends, whatever the interrupt answers" },
+      { name: "retries a start whose goal read failed", readFails: "Internal error" },
+      {
+        name: "starts with no goal on a Codex without goals",
+        readFails: "goals feature is disabled",
+      },
+      { name: "sends no goal message for a goal that ended during the start", ends: true },
+      { name: "pauses the goal again after a failed pause, on the next end", pauseFails: "end" },
+      { name: "pauses the goal again after a failed pause, on the next turn", pauseFails: "turn" },
+    ] as const)("after a restart, $name", ({ readFails, ends, pauseFails }) =>
+      Effect.gen(function* () {
+        const restartText = "Continue where you left off.";
+        const goalMessage = `${restartText}\n\nThis thread's goal was not paused or changed, and it is still active. Do not call create_goal. For context, the goal is: ${objective}`;
+        const unsupported = readFails === "goals feature is disabled";
+        const text =
+          pauseFails === "turn"
+            ? "What is the status?"
+            : ends || unsupported || pauseFails !== undefined
+              ? undefined
+              : goalMessage;
+        const turnStart = yield* CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId,
+          codexInput: text === undefined ? [] : [{ type: "text", text }],
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+        });
+        const goalOnLoad = notification("goal on load", "thread/goal/updated", {
+          threadId: nativeThreadId,
+          turnId: null,
+          goal: codexGoal("active", 10),
+        });
+        const orphanStarted = notification("goal continuation", "turn/started", {
+          threadId: nativeThreadId,
+          turn: makeCodexReplayTurn({ id: "codex-goal-turn", status: "inProgress" }),
+        });
+        const orphanEnded = notification("orphan ended", "turn/completed", {
+          threadId: nativeThreadId,
+          turn: makeCodexReplayTurn({ id: "codex-goal-turn", status: "interrupted" }),
+        });
+        const interrupt = request(
+          4,
+          "turn/interrupt",
+          { threadId: nativeThreadId, turnId: "codex-goal-turn" },
+          {},
+        );
+        const pause = (id: number) =>
+          request(
+            id,
+            "thread/goal/set",
+            { threadId: nativeThreadId, status: "paused" },
+            { goal: codexGoal("paused", 10) },
+          );
+        const readGoal = (id: number) =>
+          request(
+            id,
+            "thread/goal/get",
+            { threadId: nativeThreadId },
+            { goal: codexGoal("active", 10) },
+          );
+        const failedRequest = (id: number, method: string, params: unknown, message: string) =>
+          [
+            { type: "expect_outbound", label: method, frame: { id, method, params } },
+            {
+              type: "emit_inbound",
+              label: method,
+              frame: { id, error: { code: -32600, message } },
+            },
+          ] satisfies Array<CodexReplay.CodexAppServerReplayEntry>;
+        const turnId =
+          4 + (readFails === undefined ? 1 : unsupported ? 1 : 2) + (pauseFails ? 2 : 0);
+        const continuesGoal = text === goalMessage;
+        const transcript = makeCodexReplayTranscript({
+          scenario: `goal-restart-load-${readFails ?? ""}-${ends === true}-${pauseFails ?? ""}`,
+          entries: [
+            ...sessionStart,
+            ...request(
+              3,
+              "thread/resume",
+              {
+                threadId: nativeThreadId,
+                excludeTurns: true,
+                config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                approvalPolicy: "untrusted",
+                approvalsReviewer: "user",
+                sandbox: "read-only",
+              },
+              { thread: { id: nativeThreadId, updatedAt: 1782622450 } },
+            ),
+            ...(readFails !== undefined
+              ? [
+                  ...failedRequest(4, "thread/goal/get", { threadId: nativeThreadId }, readFails),
+                  ...(unsupported ? [] : readGoal(5)),
+                ]
+              : [
+                  goalOnLoad,
+                  orphanStarted,
+                  // No answer in most cases: Codex reports the turn's end with or without one.
+                  ...interrupt.slice(0, 1),
+                  ...(ends
+                    ? [
+                        notification("goal ended", "thread/goal/updated", {
+                          threadId: nativeThreadId,
+                          turnId: "codex-goal-turn",
+                          goal: codexGoal("complete", 10),
+                        }),
+                        ...interrupt.slice(1),
+                      ]
+                    : []),
+                  orphanEnded,
+                ]),
+            ...(pauseFails
+              ? [
+                  ...failedRequest(
+                    5,
+                    "thread/goal/set",
+                    { threadId: nativeThreadId, status: "paused" },
+                    "Internal error",
+                  ),
+                  ...pause(6),
+                ]
+              : []),
+            ...(pauseFails === "end"
+              ? []
+              : [
+                  ...request(turnId, "turn/start", turnStart, {
+                    turn: makeCodexReplayTurn({ id: "restart-turn", status: "inProgress" }),
+                  }),
+                  notification("turn started", "turn/started", {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: "restart-turn", status: "inProgress" }),
+                  }),
+                  notification("turn done", "turn/completed", {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: "restart-turn", status: "completed" }),
+                  }),
+                ]),
+            ...(continuesGoal
+              ? [
+                  notification("continuation", "turn/started", {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: "goal-turn-2", status: "inProgress" }),
+                  }),
+                  notification("goal complete", "thread/goal/updated", {
+                    threadId: nativeThreadId,
+                    turnId: "goal-turn-2",
+                    goal: codexGoal("complete", 1200),
+                  }),
+                  notification("continuation done", "turn/completed", {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: "goal-turn-2", status: "completed" }),
+                  }),
+                ]
+              : []),
+          ],
+        });
+        const requests: Array<string> = [];
+        const orphanStopped = yield* Deferred.make<void>();
+        const startWaits = yield* Deferred.make<void>();
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          () => Effect.void,
+          (method) =>
+            Effect.suspend(() => {
+              requests.push(method);
+              // The start has read the goal by now, and it has not sent its turn yet.
+              return method === "thread/name/set"
+                ? Deferred.succeed(startWaits, undefined)
+                : Effect.void;
+            }),
+          undefined,
+          (entry) =>
+            entry.label === "goal ended"
+              ? Deferred.succeed(orphanStopped, undefined).pipe(
+                  Effect.andThen(Deferred.await(startWaits)),
+                )
+              : entry.label === "orphan ended"
+                ? Deferred.succeed(orphanStopped, undefined)
+                : Effect.void,
+        );
+        const { providerThread } = harness;
+        const continuation = {
+          ...(yield* goalTurnInput(harness, restartText)),
+          restartContinuationOfRunId: RunId.make("run-before-restart"),
+        };
+        const { runId } = continuation;
+        const retry = { ...continuation, runId: RunId.make("retry-run") };
+        yield* harness.runtime.resumeThread({
+          providerThread,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, runtimeMode: "approval-required" },
+          restartContinuationRunId: runId,
+        });
+        if (readFails === undefined) yield* Deferred.await(orphanStopped);
+        if (readFails !== undefined && !unsupported) {
+          // An unknown goal is not an absent one: the start fails, and its retry reads again.
+          const exit = yield* Effect.exit(harness.runtime.startTurn(continuation));
+          assert.isTrue(Exit.isFailure(exit));
+          assert.notInclude(requests, "turn/start");
+          yield* harness.runtime.retryRestartLoad!({
+            providerThread,
+            runId,
+            retryRunId: retry.runId,
+          });
+          yield* harness.runtime.startTurn(retry);
+        } else if (pauseFails !== undefined) {
+          // A Stop whose pause Codex rejects. No retry of the stopped run takes its load over.
+          yield* harness.runtime.endRestartLoad!({ providerThread, runId });
+          yield* harness.runtime.retryRestartLoad!({
+            providerThread,
+            runId,
+            retryRunId: retry.runId,
+          });
+          if (pauseFails === "end") {
+            yield* harness.runtime.endRestartLoad!({ providerThread, runId });
+          } else {
+            yield* harness.runtime.startTurn(
+              makeCodexTestTurnInput({
+                threadId: harness.threadId,
+                providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make("other-attempt"),
+                text: "What is the status?",
+              }),
+            );
+          }
+        } else {
+          yield* harness.runtime.startTurn(continuation);
+        }
+        if (pauseFails !== "end") yield* harness.firstTerminal;
+        yield* harness.until(
+          () =>
+            harness.events.findLast((event) => event.type === "provider_thread.updated")
+              ?.providerThread.goal?.status ===
+            (unsupported ? undefined : pauseFails ? "paused" : "complete"),
+        );
+        assert.deepEqual(
+          requests.filter((method) => method === "thread/goal/set").length,
+          pauseFails ? 2 : 0,
         );
       }).pipe(
         Effect.scoped,

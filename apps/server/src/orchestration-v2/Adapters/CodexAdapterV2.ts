@@ -489,6 +489,17 @@ function isCodexActiveWriterError(error: unknown): boolean {
   );
 }
 
+// How a Codex without goals answers a goal request: the feature is off, or the method is unknown.
+function isCodexGoalsUnsupportedError(error: unknown): boolean {
+  return (
+    isCodexAppServerRequestError(error) &&
+    (error.code === -32601 ||
+      (error.code === -32600 &&
+        (error.errorMessage === "goals feature is disabled" ||
+          error.errorMessage.startsWith("Invalid request: unknown variant"))))
+  );
+}
+
 function isCodexThreadNotFoundError(error: unknown): boolean {
   return (
     isCodexAppServerRequestError(error) &&
@@ -2768,8 +2779,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ended?: true;
           }
         >();
-        // Stops of turns no run owns, in flight. Codex adds a turn start to a turn that still runs.
-        const orphanTurnStops = new Map<string, Fiber.Fiber<void>>();
+        // The turn no run owns on each thread, until Codex reports its end. Codex adds a turn start
+        // to a turn that still runs, and it answers an interrupt before that turn ends.
+        const orphanTurns = new Map<
+          string,
+          { readonly nativeTurnId: string; readonly ended: Deferred.Deferred<void> }
+        >();
+        const endOrphanTurn = (nativeThreadId: string, nativeTurnId?: string) =>
+          Effect.suspend(() => {
+            const orphan = orphanTurns.get(nativeThreadId);
+            if (orphan === undefined) return Effect.void;
+            if (nativeTurnId !== undefined && orphan.nativeTurnId !== nativeTurnId) {
+              return Effect.void;
+            }
+            orphanTurns.delete(nativeThreadId);
+            return Effect.asVoid(Deferred.succeed(orphan.ended, undefined));
+          });
         const recordNativeGoal = (
           nativeThreadId: string,
           goal: OrchestrationV2ProviderGoal | null,
@@ -6007,7 +6032,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 load !== undefined && endedLoad === undefined && !goalStops.has(payload.threadId);
               // This turn shows that Codex accepted a load whose run already ended.
               if (endedLoad !== undefined) endedLoad.loaded = true;
-              const stop = yield* (
+              // Codex runs one turn on a thread at a time, so an earlier orphan turn has ended.
+              yield* endOrphanTurn(payload.threadId);
+              orphanTurns.set(payload.threadId, {
+                nativeTurnId: payload.turn.id,
+                ended: yield* Deferred.make<void>(),
+              });
+              yield* (
                 keepsGoal
                   ? Effect.void
                   : endedLoad !== undefined
@@ -6034,10 +6065,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.catch((cause) =>
                   Effect.logWarning("orchestration-v2.codex-goal-turn-stop-failed", { cause }),
                 ),
-                Effect.asVoid,
                 Effect.forkIn(scope),
               );
-              orphanTurnStops.set(payload.threadId, stop);
               return;
             }
             yield* rememberSubagentTurnStarted({
@@ -6224,6 +6253,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             pinnedStdioMcpServers.delete(payload.threadId);
+            yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
             Effect.andThen(
@@ -8338,6 +8368,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* restoreAdditionalContext(payload.threadId).pipe(
                 Effect.forkIn(scope, { startImmediately: true }),
               );
+            yield* endOrphanTurn(payload.threadId, payload.turn.id);
             const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
             if (context === undefined) {
               return;
@@ -8604,6 +8635,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           function* (
             turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
             codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
+            // The turn continues the goal for a run a restart cut off, when the goal is still active.
+            continuesRestartGoal = false,
           ) {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
             // A thread can reach its first turn without ensureThread or resumeThread, like a fork.
@@ -8678,19 +8711,31 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(yield* Ref.get(settledTurns)),
               ...(yield* Ref.get(activeTurns)),
             ]);
-            // An orphan turn can start at any point before the request, so this reads the stop again
-            // after each wait and marks the request sent in the same step as the last read.
-            for (
-              let stop = orphanTurnStops.get(threadId);
-              stop !== undefined;
-              stop = orphanTurnStops.get(threadId)
-            ) {
-              yield* Fiber.await(stop).pipe(withAppServerDeadline("turn/interrupt"));
-              if (orphanTurnStops.get(threadId) === stop) orphanTurnStops.delete(threadId);
+            // An orphan turn can start, and the goal can end or change, at any point before the
+            // request. So this reads both again after each wait and marks the request sent in the
+            // same step as the last read.
+            let input = codexInput;
+            let restartObjective: string | undefined;
+            while (true) {
+              const orphan = orphanTurns.get(threadId);
+              if (orphan !== undefined) {
+                // A turn that never ends fails this start: its prompt would join that turn.
+                yield* Deferred.await(orphan.ended).pipe(withAppServerDeadline("turn/interrupt"));
+                continue;
+              }
+              const goal = continuesRestartGoal ? goalsByNativeThread.get(threadId) : undefined;
+              const activeGoal = goal?.status === "active" ? goal : undefined;
+              if (activeGoal?.objective === restartObjective) break;
+              restartObjective = activeGoal?.objective;
+              input =
+                activeGoal === undefined
+                  ? codexInput
+                  : yield* toCodexInput(withRestartGoalContext(turnInput.message, activeGoal));
             }
+            pendingTurn.hasPrompt = input.length > 0;
             pendingTurn.startSent = true;
             const started = yield* client
-              .request("turn/start", turnStartParams)
+              .request("turn/start", { ...turnStartParams, input })
               .pipe(withAppServerDeadline("turn/start"));
             const previousTurn =
               previousTurns.get(started.turn.id) ??
@@ -8800,19 +8845,27 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         // Codex reports a thread's goal after it answers the load, so the report can still be in
         // flight. Reading the goal also delivers a turn Codex started before it answers the read.
+        // A failed read leaves the goal unknown, and it fails: an unknown goal is not an absent one.
         const readUnreportedGoal = (threadId: string) =>
           Effect.suspend(() =>
             goalsByNativeThread.has(threadId)
               ? Effect.void
               : client.request("thread/goal/get", { threadId }).pipe(
                   withAppServerDeadline("thread/goal/get"),
+                  // A Codex without goals has none to read.
+                  Effect.catchIf(isCodexGoalsUnsupportedError, () =>
+                    Effect.succeed({ goal: null }),
+                  ),
                   Effect.flatMap(({ goal }) => {
                     if (goalsByNativeThread.has(threadId)) return Effect.void;
                     recordNativeGoal(threadId, goal == null ? null : providerGoalFromCodex(goal));
                     return emitGoalUpdate(threadId);
                   }),
-                  // A Codex without goals has none to read.
-                  Effect.ignore,
+                  // A report that arrived during a failed read is the answer.
+                  Effect.catchIf(
+                    () => goalsByNativeThread.has(threadId),
+                    () => Effect.void,
+                  ),
                 ),
           );
 
@@ -8839,18 +8892,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           yield* Effect.gen(function* () {
             yield* readUnreportedGoal(threadId);
             // The read took time: a retry of the run can own the load by now.
-            if (!owned() || goalsByNativeThread.get(threadId)?.status !== "active") return;
-            const { goal } = yield* client
-              .request("thread/goal/set", { threadId, status: "paused" })
-              .pipe(withAppServerDeadline("thread/goal/set"));
-            recordNativeGoal(threadId, providerGoalFromCodex(goal));
+            if (!owned()) return;
+            if (goalsByNativeThread.get(threadId)?.status === "active") {
+              const { goal } = yield* client
+                .request("thread/goal/set", { threadId, status: "paused" })
+                .pipe(withAppServerDeadline("thread/goal/set"));
+              recordNativeGoal(threadId, providerGoalFromCodex(goal));
+            }
+            if (owned()) restartLoads.delete(threadId);
           }).pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("orchestration-v2.codex-goal-pause-failed", { cause }),
-            ),
+            Effect.catch((cause) => {
+              // The goal can still be active. The load of a run that ended stays in place as
+              // ended, so no retry takes it, and the next end, turn or orphan turn pauses again.
+              if (owned()) {
+                if (runEnded) load.ended = true;
+                if (load.ended !== true) restartLoads.delete(threadId);
+              }
+              return Effect.logWarning("orchestration-v2.codex-goal-pause-failed", { cause });
+            }),
             Effect.ensuring(
               Effect.suspend(() => {
-                if (owned()) restartLoads.delete(threadId);
                 goalUpdatesHeld.delete(threadId);
                 return emitGoalUpdate(threadId, runEnded);
               }),
@@ -8859,25 +8920,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         });
 
         /**
-         * The active goal that a turn continues for a run a restart cut off. Any other turn on a
-         * restart load means that run never took the goal over.
+         * Whether a turn continues the goal for a run a restart cut off. Any other turn on a
+         * restart load means that run never took the goal over. So does a turn on a load whose
+         * run ended with the goal not paused.
          */
-        const readRestartGoal = Effect.fnUntraced(function* (
+        const continuesRestartLoad = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           threadId: string,
         ) {
           const load = restartLoads.get(threadId);
           if (
-            turnInput.restartContinuationOfRunId === undefined &&
-            load?.runId !== turnInput.runId
+            (load?.ended === true && load.loaded) ||
+            (turnInput.restartContinuationOfRunId === undefined && load?.runId !== turnInput.runId)
           ) {
             if (load !== undefined) yield* endRestartLoad(threadId, load, false);
-            return undefined;
+            return false;
           }
           // A turn Codex started on load must stop before this one.
           yield* readUnreportedGoal(threadId);
-          const goal = goalsByNativeThread.get(threadId);
-          return goal?.status === "active" ? goal : undefined;
+          return true;
         });
 
         /**
@@ -9401,10 +9462,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
             return Effect.gen(function* () {
               yield* rejectIfRetired;
-              const restartGoal =
-                nativeThreadId == null
-                  ? undefined
-                  : yield* readRestartGoal(turnInput, nativeThreadId);
+              const continuesRestartGoal =
+                nativeThreadId != null && (yield* continuesRestartLoad(turnInput, nativeThreadId));
               const projectedGoal = turnInput.providerThread.goal;
               if (
                 !continuation &&
@@ -9436,11 +9495,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               yield* startNativeTurn(
                 turnInput,
-                restartGoal !== undefined
-                  ? yield* toCodexInput(withRestartGoalContext(turnInput.message, restartGoal))
-                  : !continuation
-                    ? yield* toCodexInput(turnInput)
-                    : [],
+                !continuation ? yield* toCodexInput(turnInput) : [],
+                continuesRestartGoal,
               );
             }).pipe(
               // Kept until the turn starts: Codex can report the turn it started on load until then.
@@ -9590,6 +9646,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               // No turn/completed arrives for an unloaded thread, so a Stop Codex never
               // confirmed would otherwise keep its turn open for the life of the session.
+              yield* endOrphanTurn(nativeThreadId);
               const interrupting = yield* Ref.get(interruptingNativeTurns);
               const completedAt = yield* DateTime.now;
               for (const context of (yield* Ref.get(activeTurns)).values()) {
