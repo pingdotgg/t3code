@@ -19338,9 +19338,6 @@
   "c190142bc3ddfe92": "Model zapasowy",
   "367731ba52fe87d8": "Brak",
   "c79388eb51b3174d": "Nie zapisano modelu zapasowego",
-  "5152f6f8141e6866": "Gdy limit użycia się wyczerpie, kontynuuj na innym koncie z tym samym modelem, a potem u innego dostawcy. Nowe wątki najpierw próbują modelu zapasowego.",
-  "8bbaf8cae77f3cb0": "Przywróć domyślne przełączanie na dostępne konta",
-  "d92184121a0077d9": "Przełącz na konto z pozostałym limitem użycia",
   "bd96d1be6b0a3e4e": "Nowe wątki",
   "557c56510769a334": "Uprawnienia nowych wątków w tym projekcie.",
   "68ed8b9e3bc92b69": "Domyślne uprawnienia nowych wątków. Projekty mogą je nadpisać.",
@@ -22643,7 +22640,6 @@
   "7faaa0f1c83fec5b": "zapasowy agent dostawca wyczerpany limit użycia nowe wątki",
   "95b9b6a1920371ac": "Profile przydziału",
   "2e6eb08ec0f16c16": "konta kolejność użycie limit przełącz przenieś przydział harmonogram rotacja placement",
-  "46986d51bed82042": "automatycznie konto dostawca wyczerpany limit użycia nowe wątki",
   "6d8e3d01a4c7a48f": "nowy wątek domyślny tryb Nadzorowany Automatyczne akceptowanie zmian Auto Pełny dostęp",
   "07b88f0e514ec75b": "Schemat kolorów",
   "814fc53dfb629524": "wygląd jasny ciemny systemowy tryb",
@@ -24578,73 +24574,6 @@
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
   "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "60b223a4ed49fb07": "Klucz tego komputera się zmienił. Odśwież i ponownie porównaj kod.",
-  "93cd1976850fed52": ["Relay odrzucił żądanie komputera (", ["reason"], ")."],
-  "2bd26446508bc312": "To żądanie komputera już nie istnieje.",
-  "c68e969fff89a16e": "To żądanie komputera zostało już obsłużone.",
-  "6fc38d4f0413a5d5": "Na ten adres czeka zbyt wiele komputerów.",
-  "ee5ae0984a30bebf": "Przekroczono czas wczytywania żądań komputerów.",
-  "d9496b9763a7f3b3": "Przekroczono czas dodawania komputera.",
-  "54466884913fc9fd": "Przekroczono czas odrzucania komputera.",
-  "3fee85a44fb6e14e": "Nie udało się wczytać żądań komputerów.",
-  "56aab9a5adf8bd92": "Nie udało się wczytać żądań komputerów:",
-  "64d07c90396d11ae": "Nie udało się dodać komputera.",
-  "d94081fe7365f85b": "Nie udało się dodać komputera:",
-  "a91876ba6f77c9da": "Nie udało się odrzucić komputera.",
-  "9d4f6d521e23b390": "Nie udało się odrzucić komputera:",
-  "92ec6fee3f2afee1": "Zaloguj się do T3 Connect, zanim dodasz lub odrzucisz komputer.",
-  "f86e7e678621647e": "Nie udało się dodać komputera",
-  "8b883c038d6b98a6": "Nie udało się odrzucić komputera",
-  "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
-  "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
-  "d0f0ffdbc8828415": [
-    "Zgłoszone: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Widziane z ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Żądanie ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Odrzuć",
-  "826346d0d6895dd7": "Dodaj komputer",
-  "60886391b6fa0380": "Klucz tego żądania się nie zgadza. Odrzuć je.",
-  "53d86c6c1d6bd54c": "Dodaj go tylko wtedy, gdy komputer pokazuje ten kod.",
-  "ed5a32eddd489a9d": "Oczekiwanie na połączenie komputera",
-  "90dc1a10c5f91071": ["Nie udało się wylistować przypiętych celów: ", ["cause"]],
-  "a76c815f75905b7c": ["Nie udało się zmienić stanu przypięcia połączenia: ", ["cause"]],
-  "2738331b829934c0": "Nie udało się przypiąć środowiska",
-  "97f8c83ea826b655": "Nie udało się odpiąć środowiska",
-  "fd9d8d170c75cbb5": "Przypinanie środowiska nie powiodło się.",
-  "4836930a469c8a9c": "Odpinanie środowiska nie powiodło się.",
-  "70cf445fcddd0a13": "Odepnij",
-  "a0264063c718257f": "Przypnij",
-  "3f48a92617b7e6ce": "Przypięte",
-  "f505b62311ba6476": "Pozostałe środowiska",
-  "36fe056f9e13d36f": ["Odepnij ", ["label"]],
-  "b71568956ab7ff02": ["Przypnij ", ["label"]],
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
   "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
   "2c0262f6931c8c4d": ["T3 Code na ", ["host"], " nie otrzymał logowania tego urządzenia"],

@@ -24,7 +24,6 @@ import {
   sameEntry,
 } from "@t3tools/shared/placement";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { availableAccountSelection } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -49,7 +48,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
-import { AccountFallback, isProviderSignOutPrompt } from "./CommandPolicy.ts";
+import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -303,22 +302,8 @@ const dispatchPlacementSwitchCompaction = Effect.fn(
     );
 });
 
-/** Null unless the user lets sends move off an account that is out of usage. */
-const readAccountChoice = Effect.fn("ThreadMessageIntake.readAccountChoice")(function* () {
-  const settings = yield* ServerSettings.ServerSettingsService.pipe(
-    Effect.flatMap((service) => service.getSettings),
-    Effect.orElseSucceed(() => null),
-  );
-  if (!settings?.fallbackToAvailableAccounts) return null;
-  const providers = yield* ProviderRegistry.ProviderRegistry.pipe(
-    Effect.flatMap((registry) => registry.getProviders),
-  );
-  const now = DateTime.toEpochMillis(yield* DateTime.now);
-  return (selection: ModelSelection, projectId: ProjectId) =>
-    availableAccountSelection({ selection, providers, now, settings, projectId }) ?? selection;
-});
-
-const withAvailableAccount = Effect.fn("ThreadMessageIntake.withAvailableAccount")(function* (
+/** A send in a placement profile runs on the account the profile picks now. */
+const withPlacementAccount = Effect.fn("ThreadMessageIntake.withPlacementAccount")(function* (
   command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
 ) {
   // Steering stays on the active run's account; server continuations validate their own.
@@ -329,23 +314,20 @@ const withAvailableAccount = Effect.fn("ThreadMessageIntake.withAvailableAccount
     command.usageLimitContinuationOfRunId !== undefined ||
     command.restartContinuationOfRunId !== undefined
   ) {
-    return { command, fallback: undefined };
+    return { command };
   }
   const current = yield* ServerSettings.ServerSettingsService.pipe(
     Effect.flatMap((service) => service.getSettings),
     Effect.orElseSucceed(() => null),
   );
-  if (
-    current === null ||
-    (!current.fallbackToAvailableAccounts && Object.keys(current.placementProfiles).length === 0)
-  ) {
-    return { command, fallback: undefined };
+  if (current === null || Object.keys(current.placementProfiles).length === 0) {
+    return { command };
   }
   const threads = yield* ThreadManagement.ThreadManagementService;
   const records = yield* threads
     .getThreadRecords(command.threadId, [])
     .pipe(Effect.orElseSucceed(() => null));
-  if (records === null) return { command, fallback: undefined };
+  if (records === null) return { command };
   const { thread } = records;
   const selection = command.modelSelection ?? thread.modelSelection;
   const profileId = placementProfileOfTags(thread.tags);
@@ -365,28 +347,19 @@ const withAvailableAccount = Effect.fn("ThreadMessageIntake.withAvailableAccount
     idleMs: lastActive === undefined ? 0 : now - DateTime.toEpochMillis(lastActive),
   });
   if (placed.error !== null) {
-    if (yield* threads.hasReceipt(command.commandId)) return { command, fallback: undefined };
+    if (yield* threads.hasReceipt(command.commandId)) return { command };
     return yield* placed.error;
   }
-  // A thread in a placement profile is scheduled by it, not by the account fallback.
-  const choose = placed.inProfile ? null : yield* readAccountChoice();
-  if (!placed.inProfile && choose === null) return { command, fallback: undefined };
-  const next = placed.inProfile
-    ? (placed.selection ?? selection)
-    : choose!(selection, thread.projectId);
+  if (!placed.inProfile) return { command };
+  const next = placed.selection ?? selection;
   // Clients send the composer's model with every message. In a profile thread that is the
   // thread's own account, and a copy of it would pin a queued message there: when placement
   // moves the thread before the message starts, it would still run on the account left.
-  if (
-    placed.inProfile &&
-    command.modelSelection !== undefined &&
-    modelSelectionsEqual(next, thread.modelSelection)
-  ) {
+  if (command.modelSelection !== undefined && modelSelectionsEqual(next, thread.modelSelection)) {
     const { modelSelection: _ownAccount, ...followsThread } = command;
-    return { command: followsThread, fallback: undefined };
+    return { command: followsThread };
   }
   const compactOn =
-    placed.inProfile &&
     !sameEntry(next, thread.modelSelection) &&
     (yield* compactsBeforePlacementSwitch({
       command,
@@ -405,14 +378,6 @@ const withAvailableAccount = Effect.fn("ThreadMessageIntake.withAvailableAccount
   return {
     compactOn,
     command: next === selection ? command : { ...command, modelSelection: next },
-    fallback:
-      next === selection
-        ? undefined
-        : {
-            commandId: command.commandId,
-            threadSelection: thread.modelSelection,
-            requestedSelection: command.modelSelection,
-          },
   };
 });
 
@@ -509,13 +474,12 @@ const dispatchPrepared = Effect.fn("ThreadMessageIntake.dispatchPrepared")(funct
 ) {
   const prepared =
     incoming.type === "message.dispatch"
-      ? yield* withAvailableAccount(yield* withGuestAttachments(incoming))
+      ? yield* withPlacementAccount(yield* withGuestAttachments(incoming))
       : {
           command:
             incoming.type === "queued-run.edit" && !sender.managesProviders
               ? yield* withQueuedAttachmentsOnSignOutText(incoming)
               : incoming,
-          fallback: undefined,
           compactOn: undefined,
         };
   const { command } = prepared;
@@ -651,7 +615,6 @@ const dispatchPrepared = Effect.fn("ThreadMessageIntake.dispatchPrepared")(funct
         : {}),
     })
     .pipe(
-      Effect.provideService(AccountFallback, prepared.fallback),
       Effect.tap((result) =>
         releaseUnusedClaims(
           claimed.claimedPaths,
@@ -701,14 +664,9 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
 });
 
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
-  requested: ThreadLaunch.ThreadLaunchInput,
+  input: ThreadLaunch.ThreadLaunchInput,
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
-  const choose = yield* readAccountChoice();
-  const input =
-    choose === null
-      ? requested
-      : { ...requested, modelSelection: choose(requested.modelSelection, requested.projectId) };
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input);

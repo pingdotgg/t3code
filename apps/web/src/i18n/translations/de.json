@@ -17987,9 +17987,6 @@
   "c190142bc3ddfe92": "Ausweichmodell",
   "367731ba52fe87d8": "Keins",
   "c79388eb51b3174d": "Ausweichmodell nicht gespeichert",
-  "5152f6f8141e6866": "Wenn das Kontingent aufgebraucht ist, mit demselben Modell auf einem anderen Konto fortfahren, dann mit einem anderen Anbieter. Neue Threads versuchen zuerst das Ersatzmodell.",
-  "8bbaf8cae77f3cb0": "Wechsel zu verfügbaren Konten zurücksetzen",
-  "d92184121a0077d9": "Zu einem Konto mit verbleibendem Kontingent wechseln",
   "bd96d1be6b0a3e4e": "Neue Threads",
   "557c56510769a334": "Berechtigungen für neue Threads in diesem Projekt.",
   "68ed8b9e3bc92b69": "Standardberechtigungen für neue Threads. Projekte können sie überschreiben.",
@@ -21208,7 +21205,6 @@
   "7faaa0f1c83fec5b": "ausweich agent anbieter nutzung aufgebraucht neue threads",
   "95b9b6a1920371ac": "Platzierungsprofile",
   "2e6eb08ec0f16c16": "konten reihenfolge nutzung limit wechseln verschieben kontingent planer rotieren placement",
-  "46986d51bed82042": "automatisch Konto Anbieter Kontingent Limit neue Threads",
   "6d8e3d01a4c7a48f": "neuer thread standard laufzeitmodus beaufsichtigt genehmigungen änderungen automatisch annehmen vollzugriff",
   "07b88f0e514ec75b": "Farbschema",
   "814fc53dfb629524": "darstellung hell dunkel system modus",
@@ -23006,73 +23002,6 @@
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
   "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "60b223a4ed49fb07": "Der Schlüssel dieses Rechners hat sich geändert. Aktualisiere und vergleiche den Code erneut.",
-  "93cd1976850fed52": ["Relay hat die Rechneranfrage abgelehnt (", ["reason"], ")."],
-  "2bd26446508bc312": "Diese Rechneranfrage existiert nicht mehr.",
-  "c68e969fff89a16e": "Diese Rechneranfrage wurde bereits bearbeitet.",
-  "6fc38d4f0413a5d5": "Für diese Adresse warten zu viele Rechner.",
-  "ee5ae0984a30bebf": "Zeitüberschreitung beim Laden der Rechneranfragen.",
-  "d9496b9763a7f3b3": "Zeitüberschreitung beim Hinzufügen des Rechners.",
-  "54466884913fc9fd": "Zeitüberschreitung beim Ablehnen des Rechners.",
-  "3fee85a44fb6e14e": "Rechneranfragen konnten nicht geladen werden.",
-  "56aab9a5adf8bd92": "Rechneranfragen konnten nicht geladen werden:",
-  "64d07c90396d11ae": "Der Rechner konnte nicht hinzugefügt werden.",
-  "d94081fe7365f85b": "Der Rechner konnte nicht hinzugefügt werden:",
-  "a91876ba6f77c9da": "Der Rechner konnte nicht abgelehnt werden.",
-  "9d4f6d521e23b390": "Der Rechner konnte nicht abgelehnt werden:",
-  "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
-  "f86e7e678621647e": "Rechner konnte nicht hinzugefügt werden",
-  "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
-  "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
-  "cd54512f1e4f9f95": "Rechner, die beitreten möchten",
-  "d0f0ffdbc8828415": [
-    "Gemeldet: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Gesehen aus ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Angefragt ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Ablehnen",
-  "826346d0d6895dd7": "Rechner hinzufügen",
-  "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
-  "53d86c6c1d6bd54c": "Füge ihn nur hinzu, wenn der Rechner diesen Code anzeigt.",
-  "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
-  "90dc1a10c5f91071": ["Angeheftete Ziele konnten nicht aufgelistet werden: ", ["cause"]],
-  "a76c815f75905b7c": ["Anheftstatus der Verbindung konnte nicht festgelegt werden: ", ["cause"]],
-  "2738331b829934c0": "Umgebung konnte nicht angeheftet werden",
-  "97f8c83ea826b655": "Umgebung konnte nicht losgelöst werden",
-  "fd9d8d170c75cbb5": "Die Umgebung konnte nicht angeheftet werden.",
-  "4836930a469c8a9c": "Die Umgebung konnte nicht losgelöst werden.",
-  "70cf445fcddd0a13": "Loslösen",
-  "a0264063c718257f": "Anheften",
-  "3f48a92617b7e6ce": "Angeheftet",
-  "f505b62311ba6476": "Andere Umgebungen",
-  "36fe056f9e13d36f": [["label"], " loslösen"],
-  "b71568956ab7ff02": [["label"], " anheften"],
   "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
   "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
   "2c0262f6931c8c4d": ["T3 Code auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
