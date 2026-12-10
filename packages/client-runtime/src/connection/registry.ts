@@ -536,19 +536,47 @@ export const make = Effect.gen(function* () {
       Stream.switchMap(
         Option.match({
           onNone: () => Stream.empty,
-          onSome: (supervisor) => {
+          onSome: (acquired) => {
             let counted = false;
-            return Stream.unwrap(
-              Effect.sync(() => void (counted = true)).pipe(
-                Effect.andThen(countFollower(environmentId, 1)),
-                Effect.as(
-                  Stream.provideService(
-                    stream,
-                    EnvironmentSupervisor.EnvironmentSupervisor,
-                    supervisor,
-                  ),
+            const count = (by: 1 | -1) =>
+              Effect.uninterruptible(
+                Effect.andThen(
+                  Effect.sync(() => void (counted = by === 1)),
+                  countFollower(environmentId, by),
                 ),
-                Effect.uninterruptible,
+              );
+            // Counted first, then checked: a restart marks first, then waits for zero. So one
+            // of the two always sees the other, and nothing starts while a restart's work runs.
+            const admitted = Effect.gen(function* () {
+              let supervisor = acquired;
+              while (true) {
+                yield* count(1);
+                if (!(yield* SubscriptionRef.get(restarting)).has(environmentId)) {
+                  return Option.some(supervisor);
+                }
+                yield* count(-1);
+                // Wait the restart out, then follow the service that replaced this one.
+                yield* SubscriptionRef.changes(restarting).pipe(
+                  Stream.filter((stopped) => !stopped.has(environmentId)),
+                  Stream.runHead,
+                );
+                const next = yield* Effect.option(acquireSupervisor(environmentId));
+                if (Option.isNone(next)) return next;
+                supervisor = next.value;
+              }
+            });
+            return Stream.unwrap(
+              Effect.map(
+                admitted,
+                Option.match({
+                  onNone: () => Stream.empty,
+                  onSome: (supervisor) =>
+                    Stream.provideService(
+                      stream,
+                      EnvironmentSupervisor.EnvironmentSupervisor,
+                      supervisor,
+                    ),
+                }),
               ),
             ).pipe(
               // Outermost, so it runs after every finalizer of the stream: zero means all

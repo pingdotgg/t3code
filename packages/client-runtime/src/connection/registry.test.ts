@@ -1191,6 +1191,45 @@ describe("EnvironmentRegistry", () => {
         yield* connected;
         expect(yield* Ref.get(harness.releasedSessions)).toBe(2);
 
+        // Nothing starts following while the work runs. A follower that arrives then waits,
+        // and follows the service that comes after.
+        const working = yield* Deferred.make<void>();
+        const finishWork = yield* Deferred.make<void>();
+        const lateStarted = yield* Deferred.make<void>();
+        const lateSeen = yield* Ref.make<ReadonlyArray<unknown>>([]);
+        const slow = yield* registry
+          .restart(
+            RELAY_TARGET.environmentId,
+            Deferred.succeed(working, undefined).pipe(Effect.andThen(Deferred.await(finishWork))),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(working);
+        yield* registry
+          .followStream(
+            RELAY_TARGET.environmentId,
+            Stream.fromEffect(EnvironmentSupervisor.EnvironmentSupervisor).pipe(
+              Stream.tap((supervisor) =>
+                Ref.update(lateSeen, (seen) => [...seen, supervisor]).pipe(
+                  Effect.andThen(Deferred.succeed(lateStarted, undefined)),
+                ),
+              ),
+              Stream.concat(Stream.never),
+            ),
+          )
+          .pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
+        expect(yield* Ref.get(lateSeen)).toEqual([]);
+        yield* Deferred.succeed(finishWork, undefined);
+        yield* Fiber.join(slow);
+        yield* Deferred.await(lateStarted);
+        const [late, ...more] = yield* Ref.get(lateSeen);
+        expect(more).toEqual([]);
+        expect(late).toBe(
+          yield* registry.run(
+            RELAY_TARGET.environmentId,
+            EnvironmentSupervisor.EnvironmentSupervisor,
+          ),
+        );
+
         // A follower that will not end could still write what the work clears, so the work
         // is not run at all.
         const stuck = yield* Deferred.make<void>();
