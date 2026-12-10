@@ -48,6 +48,12 @@ const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
 
+function chunkExtensions(footnotesMode: "omit" | "omit-seeded" | undefined) {
+  if (footnotesMode === "omit-seeded") return CHUNK_FOOTNOTES_OMIT_SEEDED;
+  if (footnotesMode === "omit") return CHUNK_FOOTNOTES_OMIT;
+  return undefined;
+}
+
 interface LinkBase {
   readonly cwd: string;
   readonly dir: string;
@@ -286,11 +292,7 @@ export function ChunkedMarkdown(props: {
         maskMarkdownFrontmatter(prepared.text),
         math,
         linkBase,
-        prepared.footnotesMode === "omit-seeded"
-          ? CHUNK_FOOTNOTES_OMIT_SEEDED
-          : prepared.footnotesMode === "omit"
-            ? CHUNK_FOOTNOTES_OMIT
-            : undefined,
+        chunkExtensions(prepared.footnotesMode),
       );
     }
     findTextByPiece.set(piece, text);
@@ -355,9 +357,15 @@ export function ChunkedMarkdown(props: {
             props.definitions,
             props.footnotes,
           );
-          const extensions = footnotesMode ? { footnotes: footnotesMode } : NO_EXTENSIONS;
-          const options = { math, breaks: false, escapeHtml: false, insights: false, extensions };
-          ids = collectFragmentIds(wordsHast(maskMarkdownFrontmatter(text), options));
+          ids = collectFragmentIds(
+            wordsHast(maskMarkdownFrontmatter(text), {
+              math,
+              breaks: false,
+              escapeHtml: false,
+              insights: false,
+              extensions: chunkExtensions(footnotesMode) ?? NO_EXTENSIONS,
+            }),
+          );
           fragmentIdsByPiece.set(item.chunk, ids);
         }
         return ids.has(normalizedId);
@@ -482,12 +490,6 @@ export function ChunkedMarkdown(props: {
             props.definitions,
             props.footnotes,
           );
-          const extensions =
-            prepared.footnotesMode === "omit-seeded"
-              ? CHUNK_FOOTNOTES_OMIT_SEEDED
-              : prepared.footnotesMode === "omit"
-                ? CHUNK_FOOTNOTES_OMIT
-                : undefined;
           return (
             <div className="pb-5" data-markdown-find-row={item.index}>
               <FileMarkdownPreview
@@ -497,7 +499,7 @@ export function ChunkedMarkdown(props: {
                 threadRef={props.threadRef}
                 workspaceMutationId={props.workspaceMutationId}
                 className="mx-auto max-w-4xl px-6"
-                extensions={extensions}
+                extensions={chunkExtensions(prepared.footnotesMode)}
                 onTaskListChange={
                   onTaskListChange &&
                   ((input) =>
