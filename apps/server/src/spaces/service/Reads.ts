@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- stable IDs are allocated by the platform cryptographic generator.
+// oxlint-disable effecttsgo/node-builtin-import -- stable IDs are allocated by the platform cryptographic generator.
 import * as NodeCrypto from "node:crypto";
 import { SpaceContextCaptureInput } from "@t2code/contracts";
 import * as C from "@t2code/contracts/spaces";
@@ -56,11 +56,17 @@ export const make = (rt: Runtime) => {
     const searchWith = (writable: boolean) => (meta: Receipts.Metadata) =>
       Effect.gen(function* () {
         yield* checkIds(input);
-        const query = yield* SearchStore.literalQuery(input.query);
+        const query = yield* SearchStore.literalQuery(input.query, input.prefix === true);
         const limit = input.limit ?? searchLimits.maxRows;
         yield* ensureSearchLimit("maxRows", limit);
         const filter = NodeCrypto.createHash("sha256")
-          .update(canonical({ query: input.query, spaceId: input.spaceId ?? null }))
+          .update(
+            canonical({
+              query: input.query,
+              spaceId: input.spaceId ?? null,
+              ...(input.prefix === true ? { prefix: true } : {}),
+            }),
+          )
           .digest("hex");
         const cursor = yield* cursorFrom(
           input.cursor,

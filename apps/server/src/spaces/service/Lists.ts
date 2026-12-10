@@ -221,83 +221,6 @@ export const make = (rt: Runtime) => {
   const listRecents = Effect.fn("SpacesService.listRecents")((input: unknown) =>
     listLibrary(input, "recents"),
   );
-  const listAllPages = Effect.fn("SpacesService.listAllPages")(function* (raw: unknown) {
-    const environmentId = yield* admit();
-    const input = yield* validateRaw(raw).pipe(
-      Effect.flatMap(decodeList),
-      Effect.mapError((e) =>
-        isServiceError(e) ? e : new C.SpaceValidationError({ reason: "invalid_input" }),
-      ),
-    );
-    yield* checkEnvironment(environmentId, input.environmentId);
-    return yield* read(environmentId, (meta) =>
-      Effect.gen(function* () {
-        const sql = yield* SpacesSql.SpacesSql;
-        yield* checkIds(input);
-        const limit = input.limit ?? limits.maxListRows;
-        yield* ensureLimit("maxListRows", limit);
-        const cursor = yield* cursorFrom(
-          input.cursor,
-          environmentId,
-          "listAllPages",
-          "",
-          meta.catalog_revision,
-        );
-        const after = cursor
-          ? sql`AND (p.updated_at < ${cursor.key} OR (p.updated_at = ${cursor.key} AND p.page_id > ${cursor.id}))`
-          : sql``;
-        const rows = yield* sql<
-          PageRow & { readonly space_title: string; readonly has_children: number }
-        >`SELECT p.*, s.title AS space_title, EXISTS(SELECT 1 FROM spaces_pins pin WHERE pin.page_id=p.page_id) AS is_pinned,
-        EXISTS(SELECT 1 FROM spaces_blocks cb JOIN spaces_page_owners co ON co.owner_block_id=cb.block_id
-          JOIN spaces_pages cp ON cp.page_id=co.child_page_id WHERE cb.page_id=p.page_id
-          AND cb.deleted=0 AND json_extract(cb.payload,'$.type')='child_page'
-          AND cp.trash_batch_id IS NULL AND cp.space_id=p.space_id AND cp.root_order IS NULL) AS has_children,
-        o.owner_block_id, b.page_id AS parent_page_id, b.deleted AS owner_deleted,
-        parent.space_id AS parent_space_id, json_extract(b.payload,'$.type') AS owner_type
-        FROM spaces_pages p JOIN spaces s ON s.space_id = p.space_id
-        LEFT JOIN spaces_page_owners o ON o.child_page_id = p.page_id
-        LEFT JOIN spaces_blocks b ON b.block_id = o.owner_block_id
-        LEFT JOIN spaces_pages parent ON parent.page_id = b.page_id
-        WHERE p.trash_batch_id IS NULL AND p.data_source_id IS NULL ${after}
-        ORDER BY p.updated_at DESC, p.page_id ASC LIMIT ${limit + 1}`;
-        // Pages inside a dead database are not reachable, so they drop out of the window.
-        const dead = new Set<string>();
-        for (const row of rows)
-          if (row.root_order === null && !(yield* Liveness.pageLive(row.page_id)))
-            dead.add(row.page_id);
-        let take = Math.min(limit, rows.length);
-        while (true) {
-          const last = rows[take - 1];
-          const result: C.SpaceAllPagesResult = {
-            items: rows
-              .slice(0, take)
-              .filter((row) => !dead.has(row.page_id))
-              .map((row) => ({
-                page: { ...pageSummary(row), hasChildren: row.has_children === 1 },
-                spaceTitle: row.space_title,
-              })),
-            catalogRevision: meta.catalog_revision,
-            nextCursor:
-              take < rows.length && last
-                ? yield* cursorFor(
-                    environmentId,
-                    "listAllPages",
-                    "",
-                    meta.catalog_revision,
-                    last.updated_at,
-                    last.page_id,
-                  )
-                : null,
-          };
-          const size = byteLength(result);
-          if (size <= limits.maxListResponseBytes) return result;
-          if (take <= 1) yield* ensureLimit("maxListResponseBytes", size);
-          take--;
-        }
-      }),
-    );
-  });
   const listPages = Effect.fn("SpacesService.listPages")(function* (raw: unknown) {
     const environmentId = yield* admit();
     const input = yield* validateRaw(raw).pipe(
@@ -485,7 +408,6 @@ export const make = (rt: Runtime) => {
     recordRecent,
     listPins,
     listRecents,
-    listAllPages,
     listPages,
     listTrash,
   };

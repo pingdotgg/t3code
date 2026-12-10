@@ -123,6 +123,7 @@ describe("Spaces asset catalog", () => {
             { migration_id: 21, name: "SyncedRefs" },
             { migration_id: 22, name: "Comments" },
             { migration_id: 23, name: "PageShareResponses" },
+            { migration_id: 24, name: "PageLibraryIndexes" },
           ]);
           expect(yield* sql`SELECT 1 FROM spaces WHERE is_default = 1`).toHaveLength(1);
           expect(yield* Catalog.usage()).toEqual({

@@ -22,6 +22,7 @@ import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { openMediaFile } from "../assets/MediaFile.ts";
 import * as Runtime from "./service/Runtime.ts";
 import * as AssetOps from "./service/Assets.ts";
+import * as AllPagesOps from "./service/AllPages.ts";
 import * as ListOps from "./service/Lists.ts";
 import * as DatabaseChangeOps from "./service/DatabaseChanges.ts";
 import * as PageChangeOps from "./service/PageChanges.ts";
@@ -398,6 +399,7 @@ const make = Effect.fn("SpacesService.make")(function* (
   const runtime = yield* Runtime.make(dbPath, directories, options);
   const assets = AssetOps.make(runtime);
   const lists = ListOps.make(runtime);
+  const allPages = AllPagesOps.make(runtime);
   const reads = ReadOps.make(runtime);
   const synced = SyncedOps.make(runtime);
   const comments = CommentOps.make(runtime);
@@ -422,7 +424,7 @@ const make = Effect.fn("SpacesService.make")(function* (
     search: reads.search,
     listSpaces: lists.listSpaces,
     listPages: lists.listPages,
-    listAllPages: lists.listAllPages,
+    listAllPages: allPages.listAllPages,
     addPin: lists.addPin,
     removePin: lists.removePin,
     listPins: lists.listPins,

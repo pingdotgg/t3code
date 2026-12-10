@@ -11,13 +11,16 @@ const tabPane = Schema.is(C.SpaceTabPaneBlock);
 const decodeKnown = Schema.decodeUnknownSync(C.SpaceKnownBlock);
 const parseJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
-export const literalQuery = Effect.fnUntraced(function* (query: string) {
+export const literalQuery = Effect.fnUntraced(function* (query: string, prefix = false) {
   yield* ensureSearchLimit("maxQueryBytes", byteLength(query));
   const terms = query.trim().split(/\s+/u).filter(Boolean);
   yield* ensureSearchLimit("maxTerms", terms.length);
   if (terms.length === 0)
     return yield* new C.SpaceValidationError({ reason: "invalid_search_query" });
-  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" AND ");
+  const quoted = terms.map((term) => `"${term.replaceAll('"', '""')}"`);
+  const last = terms.length - 1;
+  if (prefix && Array.from(terms[last]!).length >= 2) quoted[last] += "*";
+  return quoted.join(" AND ");
 });
 
 const put = Effect.fn("SpacesSearch.put")(function* (

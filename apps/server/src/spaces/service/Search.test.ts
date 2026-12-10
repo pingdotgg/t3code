@@ -581,6 +581,7 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
             databaseHideTitle: true,
             databaseChartFormFeed: true,
             threadMentions: true,
+            pageLibrary: true,
           });
           const value = {
             ...block("search-moving"),
@@ -954,6 +955,37 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
         assert.deepEqual(
           found.items.map((item) => [item.page.id, item.blockId]),
           [[page.id, C.SpaceBlockId.make("search-inside")]],
+        );
+      }),
+    ),
+  );
+  it.effect("matches the last term as a prefix only when asked and only from two characters", () =>
+    fixture(() =>
+      Effect.gen(function* () {
+        const { service, common, page } = yield* boot();
+        const target = yield* rootPage(service, common, page.spaceId, "deployment checklist");
+        const second = yield* rootPage(service, common, page.spaceId, "deployment plan");
+        const both = [target.id, second.id].toSorted();
+        yield* Effect.flip(service.search({ ...env, query: "deplo" }));
+        const titles = (query: string, prefix?: boolean) =>
+          service
+            .search({ ...env, query, ...(prefix === undefined ? {} : { prefix }) })
+            .pipe(Effect.map((result) => result.items.map((item) => item.page.id).toSorted()));
+        assert.deepEqual(yield* titles("deplo", true), both);
+        assert.deepEqual(yield* titles("deployment chec", true), [target.id]);
+        assert.deepEqual(yield* titles("deplo"), []);
+        assert.deepEqual(yield* titles("deplo", false), []);
+        assert.deepEqual(yield* titles("d", true), []);
+        assert.deepEqual(yield* titles("deployment", true), both);
+        assert.deepEqual(yield* titles("chec deployment", true), []);
+        assert.deepEqual(yield* titles('deplo"* OR "x', true), []);
+        const first = yield* service.search({ ...env, query: "deplo", prefix: true, limit: 1 });
+        assert.isNotNull(first.nextCursor);
+        assert.equal(
+          (yield* Effect.flip(
+            service.search({ ...env, query: "deplo", cursor: first.nextCursor! }),
+          ))._tag,
+          "SpaceValidationError",
         );
       }),
     ),

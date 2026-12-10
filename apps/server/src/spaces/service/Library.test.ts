@@ -4,6 +4,9 @@ import * as C from "@t2code/contracts/spaces";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
+import * as TestClock from "effect/testing/TestClock";
+import * as NodeSqlite from "node:sqlite";
 import {
   env,
   block,
@@ -301,5 +304,297 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
           );
         }),
       ),
+  );
+  const pageIds = (items: readonly { readonly page: { readonly id: string } }[]) =>
+    items.map((item) => item.page.id);
+
+  it.effect("sorts the page library by edited, created and title in both directions", () =>
+    fixture(() =>
+      Effect.gen(function* () {
+        const { service, common, page } = yield* boot();
+        const space = page.spaceId;
+        yield* TestClock.adjust("1 seconds");
+        const beta = yield* rootPage(service, common, space, "b-two");
+        yield* TestClock.adjust("1 seconds");
+        const alpha = yield* rootPage(service, common, space, "A-one");
+        yield* TestClock.adjust("1 seconds");
+        const upper = yield* rootPage(service, common, space, "B-four");
+        yield* TestClock.adjust("1 seconds");
+        const gamma = yield* rootPage(service, common, space, "c-three");
+        const walk = Effect.fn("walk")(function* (sort: C.SpaceAllPagesSort) {
+          const ids: string[] = [];
+          let cursor: C.SpaceCursor | undefined;
+          do {
+            const next: C.SpaceAllPagesResult = yield* service.listAllPages({
+              ...env,
+              sort,
+              limit: 2,
+              ...(cursor ? { cursor } : {}),
+            });
+            ids.push(...pageIds(next.items));
+            cursor = next.nextCursor ?? undefined;
+          } while (cursor);
+          return ids;
+        });
+        const title = [alpha, upper, beta, gamma, page].map((row) => row.id);
+        assert.deepEqual(yield* walk({ by: "title", direction: "asc" }), title);
+        assert.deepEqual(yield* walk({ by: "title", direction: "desc" }), title.toReversed());
+        const newest = [gamma, upper, alpha, beta, page].map((row) => row.id);
+        assert.deepEqual(yield* walk({ by: "created", direction: "desc" }), newest);
+        assert.deepEqual(yield* walk({ by: "created", direction: "asc" }), newest.toReversed());
+        assert.deepEqual(yield* walk({ by: "edited", direction: "desc" }), newest);
+        assert.deepEqual(
+          yield* service.listAllPages(env).pipe(Effect.map((r) => pageIds(r.items))),
+          newest,
+        );
+        yield* TestClock.adjust("1 seconds");
+        const touched = yield* service.updatePage({
+          ...common,
+          mutationId: "library-touch",
+          pageId: beta.id,
+          baseRevision: beta.revision,
+          title: "b-two-edited",
+        });
+        assert.equal(touched.status, "saved");
+        assert.equal((yield* walk({ by: "edited", direction: "desc" }))[0], beta.id);
+      }),
+    ),
+  );
+
+  it.effect("continues a title window after the old title when its boundary page is renamed", () =>
+    fixture(() =>
+      Effect.gen(function* () {
+        const { service, common, page } = yield* boot();
+        const space = page.spaceId;
+        yield* rootPage(service, common, space, "a-one");
+        const bravo = yield* rootPage(service, common, space, "b-two");
+        const charlie = yield* rootPage(service, common, space, "c-three");
+        const delta = yield* rootPage(service, common, space, "d-four");
+        const window = Effect.fn("window")(function* (
+          direction: "asc" | "desc",
+          boundary: { readonly id: C.SpacePageId; readonly revision: number },
+          title: string,
+        ) {
+          const sort = { by: "title", direction } as const;
+          const first = yield* service.listAllPages({ ...env, sort, limit: 2 });
+          assert.equal(first.items[1]?.page.id, boundary.id);
+          assert.isNotNull(first.nextCursor);
+          const renamed = yield* service.updatePage({
+            ...common,
+            mutationId: `library-rename-${direction}`,
+            pageId: boundary.id,
+            baseRevision: boundary.revision,
+            title,
+          });
+          assert.equal(renamed.status, "saved");
+          const next = yield* service.listAllPages({
+            ...env,
+            sort,
+            limit: 2,
+            ...(first.nextCursor ? { cursor: first.nextCursor } : {}),
+          });
+          return pageIds(next.items);
+        });
+        assert.deepEqual(yield* window("asc", bravo, "zulu"), [charlie.id, delta.id]);
+        assert.deepEqual(yield* window("desc", page, "0-first"), [delta.id, charlie.id]);
+      }),
+    ),
+  );
+
+  it.effect("breaks sort ties by page id across a cursor", () =>
+    fixture(() =>
+      Effect.gen(function* () {
+        const { service, common, page } = yield* boot();
+        const space = page.spaceId;
+        const rest = [
+          yield* rootPage(service, common, space, "tie-one"),
+          yield* rootPage(service, common, space, "tie-two"),
+          yield* rootPage(service, common, space, "tie-three"),
+        ];
+        const all = [page, ...rest].map((row) => row.id).toSorted();
+        for (const by of ["edited", "created"] as const) {
+          for (const direction of ["asc", "desc"] as const) {
+            const first = yield* service.listAllPages({
+              ...env,
+              sort: { by, direction },
+              limit: 1,
+            });
+            const seen = [...pageIds(first.items)];
+            let cursor = first.nextCursor;
+            while (cursor) {
+              const next: C.SpaceAllPagesResult = yield* service.listAllPages({
+                ...env,
+                sort: { by, direction },
+                limit: 1,
+                cursor,
+              });
+              seen.push(...pageIds(next.items));
+              cursor = next.nextCursor;
+            }
+            assert.deepEqual(seen, direction === "asc" ? all : all.toReversed());
+          }
+        }
+      }),
+    ),
+  );
+
+  it.effect("pages through a title sort past a quote-heavy title at the title limit", () =>
+    fixture(() =>
+      Effect.gen(function* () {
+        const { service, common, page } = yield* boot();
+        const quoted = yield* rootPage(service, common, page.spaceId, "quoted");
+        yield* rootPage(service, common, page.spaceId, "zulu");
+        const renamed = yield* service.updatePage({
+          ...common,
+          mutationId: "library-quoted",
+          pageId: quoted.id,
+          baseRevision: quoted.revision,
+          title: '"'.repeat(255),
+        });
+        assert.equal(renamed.status, "saved");
+        for (const direction of ["asc", "desc"] as const) {
+          const sort = { by: "title", direction } as const;
+          const seen: string[] = [];
+          let cursor: C.SpaceCursor | undefined;
+          do {
+            const next: C.SpaceAllPagesResult = yield* service.listAllPages({
+              ...env,
+              sort,
+              limit: 1,
+              ...(cursor ? { cursor } : {}),
+            });
+            seen.push(...pageIds(next.items));
+            cursor = next.nextCursor ?? undefined;
+          } while (cursor);
+          assert.lengthOf(seen, 3);
+          assert.equal(seen[direction === "asc" ? 0 : 2], quoted.id);
+        }
+      }),
+    ),
+  );
+
+  it.effect("scopes the page library to one space and names the parent of sub-pages", () =>
+    fixture(() =>
+      Effect.gen(function* () {
+        const { service, common, page } = yield* boot();
+        const other = yield* service.createSpace({
+          ...common,
+          mutationId: "lib-space",
+          title: "Other",
+        });
+        const elsewhere = yield* rootPage(service, common, other.space.id, "elsewhere");
+        const child = yield* childPage(service, common, page.id, "lib-child");
+        const scoped = yield* service.listAllPages({ ...env, spaceId: page.spaceId });
+        assert.deepEqual(new Set(pageIds(scoped.items)), new Set([page.id, child.page.id]));
+        const byId = new Map(scoped.items.map((item) => [item.page.id, item]));
+        assert.equal(byId.get(child.page.id)?.parentTitle, "Page");
+        assert.isFalse("parentTitle" in byId.get(page.id)!);
+        const everywhere = yield* service.listAllPages(env);
+        assert.isTrue(pageIds(everywhere.items).includes(elsewhere.id));
+        const missing = yield* Effect.flip(
+          service.listAllPages({ ...env, spaceId: C.SpaceId.make("missing-space") }),
+        );
+        assert.equal(missing._tag, "SpaceNotFoundError");
+        yield* service.trashPage(
+          yield* recoveryIntent(service, common, child.page.id, "trash", "lib-trash"),
+        );
+        assert.deepEqual(
+          pageIds((yield* service.listAllPages({ ...env, spaceId: page.spaceId })).items),
+          [page.id],
+        );
+      }),
+    ),
+  );
+
+  it.effect("refuses a library cursor from another sort or space", () =>
+    fixture(() =>
+      Effect.gen(function* () {
+        const { service, common, page } = yield* boot();
+        yield* rootPage(service, common, page.spaceId, "cursor-a");
+        yield* rootPage(service, common, page.spaceId, "cursor-b");
+        const first = yield* service.listAllPages({
+          ...env,
+          limit: 1,
+          sort: { by: "title", direction: "asc" },
+        });
+        assert.isNotNull(first.nextCursor);
+        const cursor = first.nextCursor!;
+        const otherSort = yield* Effect.flip(
+          service.listAllPages({
+            ...env,
+            limit: 1,
+            sort: { by: "title", direction: "desc" },
+            cursor,
+          }),
+        );
+        assert.equal(otherSort._tag, "SpaceValidationError");
+        const otherBy = yield* Effect.flip(service.listAllPages({ ...env, limit: 1, cursor }));
+        assert.equal(otherBy._tag, "SpaceValidationError");
+        const otherSpace = yield* Effect.flip(
+          service.listAllPages({
+            ...env,
+            limit: 1,
+            spaceId: page.spaceId,
+            sort: { by: "title", direction: "asc" },
+            cursor,
+          }),
+        );
+        assert.equal(otherSpace._tag, "SpaceValidationError");
+      }),
+    ),
+  );
+
+  it.effect("serves every library sort from an index", () =>
+    fixture((dbPath) =>
+      Effect.gen(function* () {
+        const { service, common, page } = yield* boot();
+        yield* rootPage(service, common, page.spaceId, "plan-a");
+        const statements: ReturnType<Statement.Statement<unknown>["compile"]>[] = [];
+        const observe: Statement.Transformer = (statement) => {
+          statements.push(statement.compile());
+          return Effect.succeed(statement);
+        };
+        const sorts = ["edited", "created", "title"] as const;
+        for (const by of sorts)
+          for (const direction of ["asc", "desc"] as const)
+            for (const spaceId of [undefined, page.spaceId]) {
+              const input = { ...env, sort: { by, direction }, ...(spaceId ? { spaceId } : {}) };
+              const first = yield* service.listAllPages({ ...input, limit: 1 });
+              yield* service
+                .listAllPages({ ...input, limit: 1, cursor: first.nextCursor! })
+                .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+            }
+        const queries = statements.filter(([query]) => query.includes("AS has_children"));
+        assert.lengthOf(queries, 12);
+        const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+        try {
+          for (const [query, params] of queries) {
+            const args = params.map((value) => {
+              if (typeof value !== "string" && typeof value !== "number")
+                throw new Error("Unexpected library parameter");
+              return value;
+            });
+            const plan = db
+              .prepare(`EXPLAIN QUERY PLAN ${query}`)
+              .all(...args)
+              .map((row) => String(row.detail));
+            assert.isTrue(
+              plan.some((detail) =>
+                /(SCAN|SEARCH) p USING INDEX spaces_pages_(space_)?(edited|created|title)/.test(
+                  detail,
+                ),
+              ),
+              plan.join("\n"),
+            );
+            assert.isFalse(
+              plan.some((detail) => detail.includes("TEMP B-TREE")),
+              plan.join("\n"),
+            );
+          }
+        } finally {
+          db.close();
+        }
+      }),
+    ),
   );
 });

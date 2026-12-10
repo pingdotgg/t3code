@@ -88,7 +88,7 @@ export const group = RpcGroup.make(
     strictPayload(C.SpaceSetDefaultInput, (input) => ({ operation: "setDefaultSpace", input })),
   ),
   WsSpacesPagesListRpc.setPayload(strictPayload(C.SpacePageListInput)),
-  WsSpacesPagesListAllRpc.setPayload(strictPayload(C.SpaceListInput)),
+  WsSpacesPagesListAllRpc.setPayload(strictPayload(C.SpaceAllPagesInput)),
   WsSpacesPinsAddRpc.setPayload(strictPayload(C.SpacePageGetInput)),
   WsSpacesPinsRemoveRpc.setPayload(strictPayload(C.SpacePageGetInput)),
   WsSpacesPinsListRpc.setPayload(strictPayload(C.SpaceListInput)),
