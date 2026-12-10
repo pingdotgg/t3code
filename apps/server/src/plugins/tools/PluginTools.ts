@@ -39,7 +39,7 @@ class DuplicatePluginTool extends Schema.TaggedError<
 }
 
 const toolProblems = {
-  unavailable: "Tool unavailable",
+  unavailable: "工具不可用",
   input: "Tool input does not match inputSchema",
   handler: "Tool handler failed",
   timeout: "Tool handler timed out",

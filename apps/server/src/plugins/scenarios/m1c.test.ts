@@ -815,7 +815,7 @@ describe("M1c scenarios index", () => {
         expect(await call()).toMatchObject(expected);
 
         const unavailable = {
-          result: { isError: true, content: [{ type: "text", text: `Tool unavailable: ${name}` }] },
+          result: { isError: true, content: [{ type: "text", text: `工具不可用: ${name}` }] },
         };
         expect(await (await post(route("dispose-tool"), { name })).json()).toEqual({
           result: true,
