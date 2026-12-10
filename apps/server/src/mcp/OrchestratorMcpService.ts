@@ -981,12 +981,20 @@ function threadTitle(input: {
       ?.trim();
   if (!detail) return placeholderThreadTitle(input.parentTitle, input.index);
   if (detail.length <= 80) return detail;
-  let prefix = "";
+  const kept: string[] = [];
+  let length = 0;
+  let next = "";
   for (const { segment } of titleGraphemes.segment(detail)) {
-    if (prefix.length + segment.length > 77) break;
-    prefix += segment;
+    if (length + segment.length > 77) {
+      next = segment;
+      break;
+    }
+    kept.push(segment);
+    length += segment.length;
   }
-  return `${prefix}...`;
+  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
+  while (kept.length > 0 && /^\p{M}/u.test(next)) next = kept.pop() ?? "";
+  return `${kept.join("")}...`;
 }
 
 function threadSettlement(
@@ -2704,7 +2712,12 @@ const make = Effect.gen(function* () {
                 (projectId === undefined || task.projectId === projectId) &&
                 (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
             )
-            .map((task) => scheduledTaskSummary(task, false)),
+            .map((task) => {
+              const summary = scheduledTaskSummary(task, false);
+              if (input.scheduledTaskId !== undefined) return summary;
+              const { prompt: _prompt, ...row } = summary;
+              return row;
+            }),
         };
       },
     ),

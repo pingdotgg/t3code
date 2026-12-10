@@ -22,8 +22,11 @@ export function mediaTime(value: string | undefined): number | undefined {
 
 const nptTime = /^(?:(?:\d+:)?[0-5]\d:[0-5]\d|\d+)(?:\.\d*)?$/;
 const ttmlContent = new Set(["ttml:tt", "ttml:body", "ttml:div", "ttml:p"]);
-const ttmlParameters = "{http://www.w3.org/ns/ttml#parameter}";
-const dfxpParameters = "{http://www.w3.org/2006/04/ttaf1#parameter}";
+const ttmlParameterNamespaces = [
+  "{http://www.w3.org/ns/ttml#parameter}",
+  "{http://www.w3.org/2006/04/ttaf1#parameter}",
+  "{http://www.w3.org/2006/10/ttaf1#parameter}",
+];
 
 export function mediaFragment(href: string) {
   const hash = href.indexOf("#");
@@ -63,7 +66,10 @@ function vttTime(seconds: number) {
 export function ttmlCaptions(root: XmlNode) {
   const attributes = root.children.find((node) => node.name === "ttml:tt")?.attrs;
   function parameter(name: string) {
-    return (attributes?.[ttmlParameters + name] ?? attributes?.[dfxpParameters + name])?.trim();
+    return ttmlParameterNamespaces
+      .map((namespace) => attributes?.[namespace + name])
+      .find((value) => value !== undefined)
+      ?.trim();
   }
   const rate = parameter("frameRate") ?? "30";
   const nominalFrameRate = /^\d+$/.test(rate) ? Number(rate) : NaN;
