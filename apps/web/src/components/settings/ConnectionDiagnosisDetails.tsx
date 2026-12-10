@@ -6,6 +6,7 @@ import {
   connectionRoutes,
   hasRelayRoute,
   presentConnectionDiagnosis,
+  signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -37,6 +38,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
   const relayStatus = useRelayEnvironmentDiscovery().environments.get(environmentId)?.status;
   const routes = connectionRoutes(environment.entry);
   const relayOnly = routes.length === 1 && hasRelayRoute(environment.entry);
+  const allRoutesSignInThroughConnect = routes.length > 0 && routes.every(signsInThroughConnect);
   const phase = environment.connection.phase;
   const diagnosis =
     environment.entry.enabled && phase !== "connected" && phase !== "unsupported"
@@ -45,6 +47,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
             hostLabel: environment.label,
             state,
             via: relayOnly ? "relay" : "direct",
+            routes,
             // With a direct route as well, the relay's health says nothing about the route in use.
             relayStatus: relayOnly ? Option.getOrNull(relayStatus ?? Option.none()) : null,
             clientVersion: APP_VERSION,
@@ -53,7 +56,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
           m,
         )
       : null;
-  return { diagnosis, state, relayOnly };
+  return { diagnosis, state, relayOnly, allRoutesSignInThroughConnect };
 }
 
 /** The failure headline alone, for banners outside Settings. */

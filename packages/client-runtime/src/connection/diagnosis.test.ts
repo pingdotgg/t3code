@@ -1,10 +1,17 @@
-import { EnvironmentAuthInvalidError, EnvironmentScopeRequiredError } from "@t3tools/contracts";
 import {
+  EnvironmentAuthInvalidError,
+  EnvironmentId,
+  EnvironmentScopeRequiredError,
+} from "@t3tools/contracts";
+import {
+  RelayEnvironmentConnectNotAuthorizedError,
   RelayEnvironmentEndpointUnavailableError,
   type RelayProtectedError,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
+import * as Option from "effect/Option";
 
+import { BearerConnectionProfile, type ConnectionRoute } from "./catalog.ts";
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import {
   mapManagedRelayError,
@@ -13,9 +20,13 @@ import {
 } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  BearerConnectionTarget,
+  ConnectionBlockedError,
+  RelayConnectionTarget,
   type ConnectionAttemptError,
   type SupervisorConnectionState,
 } from "./model.ts";
+import { connectionRouteId, mergeLearnedRoutes } from "./routes.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
 
 const backoff = (lastFailure: ConnectionAttemptError): SupervisorConnectionState => ({
@@ -248,5 +259,129 @@ describe("presentConnectionDiagnosis", () => {
     );
     expect(legacy?.headline).toBe("T3 Code on Mac mini did not accept this device");
     expect(legacy?.steps.join(" ")).toContain("expired or was revoked");
+  });
+
+  it("names the attempted found route when T3 Connect reports not_linked", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const relayRoute: ConnectionRoute = {
+      target: new RelayConnectionTarget({ environmentId, label: "Mac mini" }),
+      profile: Option.none(),
+    };
+    const routes = mergeLearnedRoutes({
+      entry: { target: relayRoute.target, profile: relayRoute.profile, enabled: true },
+      activeRoute: relayRoute,
+      reported: [
+        { kind: "tailnet", httpBaseUrl: "http://100.64.1.2:3773/" },
+        { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+      ],
+      allowInsecure: true,
+    })!;
+    const tailscale = routes.find((route) =>
+      connectionRouteId(route.target).includes("100.64.1.2"),
+    )!;
+    const baseNotLinked = fromRelay(
+      new RelayEnvironmentConnectNotAuthorizedError({
+        code: "environment_connect_not_authorized",
+        reason: "environment_link_not_found",
+        traceId: "trace-not-linked",
+      }),
+    );
+    expect(baseNotLinked._tag).toBe("ConnectionBlockedError");
+    if (baseNotLinked._tag !== "ConnectionBlockedError") return;
+
+    const overTailscale = presentConnectionDiagnosis({
+      hostLabel: "Mac mini",
+      via: "direct",
+      routes,
+      state: {
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        network: "online",
+        phase: "blocked",
+        attempt: 1,
+        lastFailure: new ConnectionBlockedError({
+          reason: baseNotLinked.reason,
+          detail: baseNotLinked.detail,
+          hop: "relay",
+          failureCause: "not_linked",
+          routeId: connectionRouteId(tailscale.target),
+          traceId: "trace-not-linked",
+        }),
+      },
+    });
+    expect(overTailscale?.headline).toBe(
+      "Tailscale signs in through T3 Connect, and Mac mini is not linked",
+    );
+    expect(overTailscale?.hops.map((hop) => `${hop.hop}:${hop.result}`)).toEqual([
+      "device:ok",
+      "relay:failed",
+      "server:unchecked",
+    ]);
+    expect(overTailscale?.facts).toContainEqual(["Route", "Tailscale"]);
+    expect(overTailscale?.steps[0]).toBe(
+      "To connect over Tailscale without T3 Connect, pair it with a pairing code from Mac mini.",
+    );
+
+    const overRelay = presentConnectionDiagnosis({
+      hostLabel: "Mac mini",
+      via: "direct",
+      routes,
+      state: {
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        network: "online",
+        phase: "blocked",
+        attempt: 1,
+        lastFailure: new ConnectionBlockedError({
+          reason: baseNotLinked.reason,
+          detail: baseNotLinked.detail,
+          hop: "relay",
+          failureCause: "not_linked",
+          routeId: "relay",
+          traceId: "trace-not-linked",
+        }),
+      },
+    });
+    expect(overRelay?.headline).toBe("Mac mini is not linked to your T3 Connect account");
+    expect(overRelay?.hops.map((hop) => `${hop.hop}:${hop.result}`)).toEqual([
+      "device:ok",
+      "relay:failed",
+      "tunnel:unchecked",
+      "server:unchecked",
+    ]);
+    expect(overRelay?.facts).toContainEqual(["Route", "T3 Connect"]);
+
+    const pairedLan: ConnectionRoute = {
+      target: new BearerConnectionTarget({
+        environmentId,
+        label: "Mac mini",
+        connectionId: "paired-lan",
+      }),
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId: "paired-lan",
+          environmentId,
+          label: "Mac mini",
+          httpBaseUrl: "http://192.168.1.10:3773/",
+          wsBaseUrl: "ws://192.168.1.10:3773/",
+        }),
+      ),
+    };
+    const overPairedLan = presentConnectionDiagnosis({
+      hostLabel: "Mac mini",
+      via: "direct",
+      routes: [pairedLan],
+      state: backoff(
+        new ConnectionBlockedError({
+          reason: "authentication",
+          detail: "The environment session has expired.",
+          hop: "server",
+          via: "direct",
+          failureCause: "session_expired",
+          routeId: "paired-lan",
+        }),
+      ),
+    });
+    expect(overPairedLan?.facts).toContainEqual(["Route", "LAN"]);
   });
 });

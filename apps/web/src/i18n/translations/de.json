@@ -23292,5 +23292,21 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "6160e62bb521822d": [
+    ["route"],
+    " meldet sich über T3 Connect an, und ",
+    ["host"],
+    " ist nicht verknüpft"
+  ],
+  "bc900b46f317bbbf": [
+    "Um dich ohne T3 Connect über ",
+    ["route"],
+    " zu verbinden, kopple diese Route mit einem Kopplungscode von ",
+    ["host"],
+    "."
+  ],
+  "b41622fbcf5655b6": "automatisch gefunden · meldet sich über T3 Connect an",
+  "fc6cba0f6d41c3fe": "Kopple diese Adresse mit einem Kopplungscode vom Host, damit sie ohne T3 Connect funktioniert.",
+  "637f67477279f25c": "Mit Code koppeln"
 }

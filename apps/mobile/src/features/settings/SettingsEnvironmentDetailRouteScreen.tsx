@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   AuthProvidersManageScope,
@@ -32,6 +32,7 @@ import { environmentSession, useEnvironmentScope, readEnvironmentScope } from ".
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
+import { linkedEnvironmentPrefillAtom } from "../connection/linkedEnvironmentPrefill";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
@@ -63,6 +64,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const messages = useMessages();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
+  const setPrefill = useAtomSet(linkedEnvironmentPrefillAtom);
   const connections = useRemoteConnections();
   const environment = connections.connectedEnvironments.find(
     (entry) => entry.environmentId === environmentId,
@@ -245,9 +247,22 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
             <EnvironmentRoutesSection
               environmentId={environmentId}
               connected={connected}
-              onAddRoute={() =>
-                navigation.navigate("SettingsEnvironmentNew", { routeFor: environmentId })
-              }
+              onAddRoute={(address) => {
+                if (address) {
+                  setPrefill({
+                    environmentId,
+                    label: environment.environmentLabel,
+                    host: address,
+                  });
+                  navigation.navigate("SettingsEnvironmentNew", {
+                    routeFor: environmentId,
+                    linked: environmentId,
+                  });
+                } else {
+                  setPrefill(null);
+                  navigation.navigate("SettingsEnvironmentNew", { routeFor: environmentId });
+                }
+              }}
             />
             {outdated ? (
               <OutdatedServerUpdateSection

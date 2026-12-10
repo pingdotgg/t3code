@@ -23221,5 +23221,21 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "6160e62bb521822d": [
+    ["route"],
+    " inicia sesión a través de T3 Connect y ",
+    ["host"],
+    " no está vinculado"
+  ],
+  "bc900b46f317bbbf": [
+    "Para conectarte por ",
+    ["route"],
+    " sin T3 Connect, emparéjala con un código de emparejamiento de ",
+    ["host"],
+    "."
+  ],
+  "b41622fbcf5655b6": "encontrada automáticamente · inicia sesión mediante T3 Connect",
+  "fc6cba0f6d41c3fe": "Empareja esta dirección con un código de emparejamiento del host para que funcione sin T3 Connect.",
+  "637f67477279f25c": "Emparejar con código"
 }

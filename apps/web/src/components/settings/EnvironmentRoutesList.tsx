@@ -52,10 +52,13 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function EnvironmentRoutesList({
   environment,
+  connectNotLinked = false,
   onAddRoute,
 }: {
   readonly environment: EnvironmentPresentation;
-  readonly onAddRoute: () => void;
+  /** True when the last connection failed because this host is not linked to T3 Connect. */
+  readonly connectNotLinked?: boolean;
+  readonly onAddRoute: (address?: string | null) => void;
 }) {
   const saved = connectionRoutes(environment.entry);
   const savedIds = saved.map((route) => connectionRouteId(route.target));
@@ -144,28 +147,36 @@ ${{ address }}`,
       >
         <SortableContext items={order} strategy={verticalListSortingStrategy}>
           <ol aria-label={gt`Routes to ${{ environment: environment.label }}, preferred first`}>
-            {routes.map((route, index) => (
-              <SortableRouteRow
-                key={connectionRouteId(route.target)}
-                route={route}
-                position={index + 1}
-                inUse={connectionRouteId(route.target) === activeRouteId}
-                refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
-                removable={canRemoveRoute(routes, route)}
-                onRemove={() => void confirmRemove(route)}
-                pairingRouteId={pairingRouteId}
-                onPairDirectly={
-                  canMintDirectPairing && isRelayLearnedRoute(route)
-                    ? () => void pairRouteAndReport(connectionRouteId(route.target))
-                    : null
-                }
-              />
-            ))}
+            {routes.map((route, index) => {
+              const id = connectionRouteId(route.target);
+              const address = connectionRouteAddress(route);
+              const relayLearned = isRelayLearnedRoute(route);
+              return (
+                <SortableRouteRow
+                  key={id}
+                  route={route}
+                  position={index + 1}
+                  inUse={id === activeRouteId}
+                  refused={environment.refusedRouteIds.includes(id)}
+                  removable={canRemoveRoute(routes, route)}
+                  onRemove={() => void confirmRemove(route)}
+                  pairingRouteId={pairingRouteId}
+                  onPairDirectly={
+                    canMintDirectPairing && relayLearned ? () => void pairRouteAndReport(id) : null
+                  }
+                  onPairWithCode={
+                    !canMintDirectPairing && connectNotLinked && relayLearned && address !== null
+                      ? () => onAddRoute(address)
+                      : null
+                  }
+                />
+              );
+            })}
           </ol>
         </SortableContext>
       </DndContext>
       <div className="-ml-1.5 pt-1">
-        <Button size="xs" variant="ghost-muted" onClick={onAddRoute}>
+        <Button size="xs" variant="ghost-muted" onClick={() => onAddRoute()}>
           <PlusIcon className="size-3" />
           <T>Add route</T>
         </Button>
@@ -183,6 +194,7 @@ function SortableRouteRow({
   onRemove,
   pairingRouteId,
   onPairDirectly,
+  onPairWithCode,
 }: {
   readonly route: ConnectionRoute;
   readonly position: number;
@@ -192,6 +204,7 @@ function SortableRouteRow({
   readonly onRemove: () => void;
   readonly pairingRouteId: string | null;
   readonly onPairDirectly: (() => void) | null;
+  readonly onPairWithCode: (() => void) | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -234,7 +247,11 @@ function SortableRouteRow({
         {address !== null ? (
           <p className="truncate text-2xs text-muted-foreground">
             {address}
-            {isLearned(route) ? ` · ${gt`found automatically`}` : ""}
+            {isRelayLearnedRoute(route)
+              ? ` · ${gt`found automatically · signs in via T3 Connect`}`
+              : isLearned(route)
+                ? ` · ${gt`found automatically`}`
+                : ""}
             {isPairedOverConnect(route) ? (
               <>
                 {" · "}
@@ -274,6 +291,17 @@ function SortableRouteRow({
           }
         >
           {pairingRouteId === id ? <T>Pairing…</T> : <T>Pair directly</T>}
+        </SharedTooltipTrigger>
+      ) : onPairWithCode !== null ? (
+        <SharedTooltipTrigger
+          render={<Button type="button" size="xs" variant="ghost-muted" onClick={onPairWithCode} />}
+          label={
+            <T>
+              Pair this address with a pairing code from the host so it works without T3 Connect.
+            </T>
+          }
+        >
+          <T>Pair with code</T>
         </SharedTooltipTrigger>
       ) : null}
       <button

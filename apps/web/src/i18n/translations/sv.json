@@ -23062,5 +23062,16 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "6160e62bb521822d": [["route"], " loggar in via T3 Connect och ", ["host"], " är inte länkad"],
+  "bc900b46f317bbbf": [
+    "För att ansluta via ",
+    ["route"],
+    " utan T3 Connect, parkoppla med en parkopplingskod från ",
+    ["host"],
+    "."
+  ],
+  "b41622fbcf5655b6": "hittad automatiskt · loggar in via T3 Connect",
+  "fc6cba0f6d41c3fe": "Parkoppla adressen med en parkopplingskod från värden så att den fungerar utan T3 Connect.",
+  "637f67477279f25c": "Parkoppla med kod"
 }

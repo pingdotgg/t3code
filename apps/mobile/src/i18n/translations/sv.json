@@ -13946,5 +13946,17 @@
       "v": "v"
     },
     " % använt vid det här laget"
-  ]
+  ],
+  "b41622fbcf5655b6": "hittad automatiskt · loggar in via T3 Connect",
+  "6160e62bb521822d": [["route"], " loggar in via T3 Connect och ", ["host"], " är inte länkad"],
+  "bc900b46f317bbbf": [
+    "För att ansluta via ",
+    ["route"],
+    " utan T3 Connect, parkoppla med en parkopplingskod från ",
+    ["host"],
+    "."
+  ],
+  "684cc0fade117c43": "Hittad automatiskt, loggar in via T3 Connect",
+  "e0afb63128ce90fa": [["address"], " · hittad automatiskt · loggar in via T3 Connect"],
+  "3815750eef90e60b": "Parkoppla med kod"
 }

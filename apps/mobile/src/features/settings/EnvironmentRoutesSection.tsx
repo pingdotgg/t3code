@@ -3,6 +3,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  AVAILABLE_CONNECTION_STATE,
   canRemoveRoute,
   ConnectionOnboarding,
   type ConnectionRoute,
@@ -68,11 +69,16 @@ export function EnvironmentRoutesSection({
 }: {
   readonly environmentId: EnvironmentId;
   readonly connected: boolean;
-  readonly onAddRoute: () => void;
+  readonly onAddRoute: (address?: string | null) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const entry = useAtomValue(environmentCatalog.catalogValueAtom).entries.get(environmentId);
+  const connectionState = AsyncResult.getOrElse(
+    useAtomValue(environmentCatalog.stateAtom(environmentId)),
+    () => AVAILABLE_CONNECTION_STATE,
+  );
+  const connectNotLinked = connectionState.lastFailure?.failureCause === "not_linked";
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
   const refusedRouteIds =
     useAtomValue(environmentPresentations.presentationAtom(environmentId))?.refusedRouteIds ?? [];
@@ -262,10 +268,18 @@ export function EnvironmentRoutesSection({
                 ? () => void pairRouteAndReport(id)
                 : undefined
             }
+            onPairWithCode={
+              !canMintDirectPairing &&
+              connectNotLinked &&
+              isRelayLearnedRoute(route) &&
+              connectionRouteAddress(route) !== null
+                ? () => onAddRoute(connectionRouteAddress(route))
+                : undefined
+            }
           />
         );
       })}
-      <SettingsActionRow icon="plus" label={gt`Add route`} onPress={onAddRoute} />
+      <SettingsActionRow icon="plus" label={gt`Add route`} onPress={() => onAddRoute()} />
     </SettingsSection>
   );
 }
@@ -287,6 +301,7 @@ function RouteRow(props: {
   readonly onRemove: (() => void) | undefined;
   readonly pairingRouteId: string | null;
   readonly onPairDirectly: (() => void) | undefined;
+  readonly onPairWithCode: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -337,7 +352,11 @@ function RouteRow(props: {
         accessibilityLabel={[
           label,
           address,
-          isLearned(route) ? gt`Found automatically` : null,
+          isRelayLearnedRoute(route)
+            ? gt`Found automatically, signs in via T3 Connect`
+            : isLearned(route)
+              ? gt`Found automatically`
+              : null,
           isPairedOverConnect(route) ? gt`Paired directly` : null,
           isPairedOverConnect(route)
             ? gt`Removed when you sign out of T3 Connect or switch accounts.`
@@ -352,7 +371,10 @@ function RouteRow(props: {
         className={cn(
           "min-w-0 flex-1 flex-row items-center gap-4 py-4 android:py-3",
           address !== null ? "android:min-h-18" : "android:min-h-14",
-          !props.editing && props.onPairDirectly === undefined && "pr-4",
+          !props.editing &&
+            props.onPairDirectly === undefined &&
+            props.onPairWithCode === undefined &&
+            "pr-4",
         )}
       >
         <SymbolView
@@ -376,11 +398,13 @@ function RouteRow(props: {
           </View>
           {address !== null ? (
             <Text numberOfLines={1} className="text-sm text-foreground-muted">
-              {isLearned(route)
-                ? gt`${{ address }} · found automatically`
-                : isPairedOverConnect(route)
-                  ? gt`${{ address }} · paired directly`
-                  : address}
+              {isRelayLearnedRoute(route)
+                ? gt`${{ address }} · found automatically · signs in via T3 Connect`
+                : isLearned(route)
+                  ? gt`${{ address }} · found automatically`
+                  : isPairedOverConnect(route)
+                    ? gt`${{ address }} · paired directly`
+                    : address}
             </Text>
           ) : null}
           {refusedHint !== null ? (
@@ -397,6 +421,10 @@ function RouteRow(props: {
             loading={pairing}
             onPress={props.onPairDirectly}
           />
+        </View>
+      ) : !props.editing && props.onPairWithCode ? (
+        <View className="pr-4">
+          <Button label={gt`Pair with code`} tone="text" onPress={props.onPairWithCode} />
         </View>
       ) : null}
       {props.editing ? (

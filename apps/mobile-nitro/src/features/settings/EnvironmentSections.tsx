@@ -144,11 +144,13 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
             : refused.has(id)
               ? m(msg("Sign-in refused"))
               : undefined;
-        const origin = isLearned(route)
-          ? m(msg("found automatically"))
-          : isPairedOverConnect(route)
-            ? m(msg("paired directly"))
-            : undefined;
+        const origin = isRelayLearnedRoute(route)
+          ? m(msg("found automatically · signs in via T3 Connect"))
+          : isLearned(route)
+            ? m(msg("found automatically"))
+            : isPairedOverConnect(route)
+              ? m(msg("paired directly"))
+              : undefined;
         const subtitle = [connectionRouteAddress(route), origin, status]
           .filter(Boolean)
           .join(" · ");
