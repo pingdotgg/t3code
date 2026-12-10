@@ -20,7 +20,7 @@
   /* Defaults only: the font preference swaps these at runtime (src/lib/fontFamilies.ts). */
   --font-sans: "DMSans-Regular";
   --font-medium: "DMSans-Medium";
-  --font-semibold: "DMSans-Bold";
+  --t3-font-semibold: "DMSans-Bold";
   --font-bold: "DMSans-Bold";
 
   /* Keep this scale aligned with src/lib/typography.ts for native style props. */
@@ -56,7 +56,7 @@
 }
 
 @utility font-t3-semibold {
-  font-family: var(--font-semibold);
+  font-family: var(--t3-font-semibold);
   font-weight: 600;
 }
 
