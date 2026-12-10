@@ -328,6 +328,11 @@ function isWorkspacePreparationItem(item: HistoryRow["item"]): boolean {
   );
 }
 
+// A notification inside a run (a Stop hook continuing it) splits its work like a steer.
+function startsRunSegment(item: HistoryRow["item"]): boolean {
+  return item.type === "user_message" || item.type === "notification";
+}
+
 function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
   const { item } = row;
   if (item.type === "user_message") {
@@ -508,7 +513,7 @@ export function selectTurnFoldCandidateRuns<Row extends HistoryRow>(input: {
     const { item } = row;
     if (item.runId == null) continue;
     const runKey = `${row.sourceThreadId}:${item.runId}`;
-    if (item.type === "user_message") segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    if (startsRunSegment(item)) segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
     if (blocked.has(item.runId)) continue;
     if (!isFoldableWorkItem(item) && !isFoldableTurnItemCandidate(item)) continue;
     const key = `${runKey}:${segments.get(runKey) ?? 0}:${item.attemptId ?? ""}`;
@@ -625,7 +630,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     const item = row.item;
     if (item.runId == null) continue;
     const runKey = `${row.sourceThreadId}:${item.runId}`;
-    if (item.type === "user_message") segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    if (startsRunSegment(item)) segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
     if (blocked.has(item.runId)) continue;
     let eligible = isFoldableWorkItem(item);
     if (!eligible && mode === "turn" && item.attemptStatus !== "superseded") {

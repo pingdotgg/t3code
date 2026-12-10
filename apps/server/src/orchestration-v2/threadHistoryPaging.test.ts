@@ -219,6 +219,22 @@ describe("threadHistoryPaging", () => {
     expect(deferWorkHistoryRows([...work, failed])).toHaveLength(152);
   });
 
+  it("does not defer work after a Stop-hook notification into the group before it", () => {
+    const work = Array.from({ length: 152 }, (_, index) => {
+      const row = makeRow(index);
+      return { ...row, item: { ...row.item, runId: RUN, runStatus: "completed" } };
+    });
+    const notice = {
+      ...work[0]!,
+      sourceItemId: TurnItemId.make("stop-hook"),
+      item: { ...work[0]!.item, type: "notification" as const },
+    };
+    const deferred = deferWorkHistoryRows([...work.slice(0, 151), notice, work[151]!]);
+    expect(deferred.map((row) => row.sourceItemId)).toEqual(["item-0", "stop-hook", "item-151"]);
+    expect(deferred[0]?.item.deferredWork?.itemCount).toBe(151);
+    expect(deferred[2]?.item.deferredWork).toBeUndefined();
+  });
+
   it("keeps a human turn whole up to the turn row budget and pages a longer one from inside", () => {
     const humanTurn = (length: number) => {
       const items = Array.from({ length }, (_, index) => makeRow(index));
