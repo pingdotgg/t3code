@@ -127,9 +127,18 @@ describe("detectComposerTrigger", () => {
     "budget $5k…",
     "es kostet „rund €50“",
     "es kostet »rund €50«",
+    "a £1.2bn deal",
+    "about $40mn",
+    "worth $3tn.",
   ])("does not open the skill menu for the amount in %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
+
+  it("keeps the skill menu closed while a bn, mn or tn amount is typed", () => {
+    for (const text of ["£1.2b", "£1.2bn", "$40m", "$40mn", "$3t", "$3tn"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
+  });
 
   it.each(["$"])("still detects the skill prefix %j", (text) => {
     expect(detectComposerTrigger(text, text.length)).toMatchObject({
