@@ -643,7 +643,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly attempt: OrchestrationV2RunAttempt;
   readonly attemptId: RunAttemptId;
   /** Waits for a baseline started with `forkBaseline`; without it the run captures one itself. */
-  readonly baseline?: Effect.Effect<void>;
+  readonly baseline?: Effect.Effect<void, CheckpointService.CheckpointServiceV2Error>;
   readonly providerTurnOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
   readonly resume?: boolean;
@@ -701,7 +701,9 @@ export interface RunExecutionServiceV2Shape {
    * Starts the run's baseline capture on a child fiber so it overlaps provider session startup.
    * Pass the returned effect to `startRootRun`, which awaits it before prompting the provider.
    */
-  readonly forkBaseline: (input: RunBaselineInput) => Effect.Effect<Effect.Effect<void>>;
+  readonly forkBaseline: (
+    input: RunBaselineInput,
+  ) => Effect.Effect<Effect.Effect<void, CheckpointService.CheckpointServiceV2Error>>;
 }
 
 export class RunExecutionServiceV2 extends Context.Service<
@@ -1100,23 +1102,23 @@ export const layer: Layer.Layer<
     ) {
       // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
       if (input.appThread.lineage.sideChat === true) return;
-      yield* checkpointService
-        .captureBaseline({
-          scope: input.checkpointScope,
-          ordinalWithinScope: Math.max(0, input.run.ordinal - 1),
-          sourceOrdinalWithinScope: input.sourceOrdinalWithinScope,
-          thread: input.appThread,
-        })
-        .pipe(
-          Effect.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause)
-              ? Effect.interrupt
-              : Effect.logWarning(
-                  "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
-                  { runId: input.run.id, cause },
-                ),
-          ),
-        );
+      const capture = checkpointService.captureBaseline({
+        scope: input.checkpointScope,
+        ordinalWithinScope: Math.max(0, input.run.ordinal - 1),
+        sourceOrdinalWithinScope: input.sourceOrdinalWithinScope,
+        thread: input.appThread,
+      });
+      if (input.run.claudePoolCheckpoint !== undefined) return yield* capture;
+      yield* capture.pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
+                { runId: input.run.id, cause },
+              ),
+        ),
+      );
     });
 
     return RunExecutionServiceV2.of({
@@ -2294,10 +2296,11 @@ export const layer: Layer.Layer<
           }),
         );
         yield* touchMcpCredential;
-        const appContext = yield* McpAppModelContext.forProvider(
-          mcpAppModelContext,
-          input.run.threadId,
-        );
+        const claudePoolCheckpoint = input.run.claudePoolCheckpoint;
+        const appContext =
+          claudePoolCheckpoint === undefined
+            ? yield* McpAppModelContext.forProvider(mcpAppModelContext, input.run.threadId)
+            : [];
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2319,6 +2322,7 @@ export const layer: Layer.Layer<
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
           ...(appContext.length === 0 ? {} : { appContext }),
+          ...(claudePoolCheckpoint === undefined ? {} : { claudePoolCheckpoint }),
           ...(input.readLatestProviderTurnOrdinal === undefined
             ? {}
             : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
@@ -2339,51 +2343,56 @@ export const layer: Layer.Layer<
           input.message.text.trim().toLowerCase() === "/compact";
         const { message: _message, ...resumeInput } = turnInput;
         const startTurn =
-          input.resume === true
-            ? (input.session.resumeTurn?.({ ...resumeInput, messageId: input.message.messageId }) ??
-              Effect.fail(
-                new ProviderAdapter.ProviderAdapterTurnStartError({
-                  driver: input.session.driver,
-                  threadId: input.run.threadId,
-                  providerThreadId: input.providerThread.id,
-                  runId: input.run.id,
-                  cause: new ProviderAdapter.ProviderResumeUnsupportedError({
-                    driver: input.session.driver,
-                    providerThreadId: input.providerThread.id,
-                  }),
-                }),
-              ))
-            : compact
-              ? (input.session.compactThread?.(turnInput) ??
+          claudePoolCheckpoint !== undefined
+            ? input.session.startTurn(turnInput)
+            : input.resume === true
+              ? (input.session.resumeTurn?.({
+                  ...resumeInput,
+                  messageId: input.message.messageId,
+                }) ??
                 Effect.fail(
                   new ProviderAdapter.ProviderAdapterTurnStartError({
                     driver: input.session.driver,
                     threadId: input.run.threadId,
                     providerThreadId: input.providerThread.id,
                     runId: input.run.id,
-                    cause: new ProviderAdapter.ProviderCompactionUnsupportedError({
+                    cause: new ProviderAdapter.ProviderResumeUnsupportedError({
                       driver: input.session.driver,
                       providerThreadId: input.providerThread.id,
                     }),
                   }),
                 ))
-              : input.session
-                  .startTurn(turnInput)
-                  .pipe(
-                    Effect.catch((error) =>
-                      input.recoverLostNativeSession === undefined
-                        ? Effect.fail(error)
-                        : input
-                            .recoverLostNativeSession(turnInput, error)
-                            .pipe(
-                              Effect.flatMap((recovered) =>
-                                recovered === undefined
-                                  ? Effect.fail(error)
-                                  : Ref.set(latestProviderThread, recovered),
+              : compact
+                ? (input.session.compactThread?.(turnInput) ??
+                  Effect.fail(
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: input.session.driver,
+                      threadId: input.run.threadId,
+                      providerThreadId: input.providerThread.id,
+                      runId: input.run.id,
+                      cause: new ProviderAdapter.ProviderCompactionUnsupportedError({
+                        driver: input.session.driver,
+                        providerThreadId: input.providerThread.id,
+                      }),
+                    }),
+                  ))
+                : input.session
+                    .startTurn(turnInput)
+                    .pipe(
+                      Effect.catch((error) =>
+                        input.recoverLostNativeSession === undefined
+                          ? Effect.fail(error)
+                          : input
+                              .recoverLostNativeSession(turnInput, error)
+                              .pipe(
+                                Effect.flatMap((recovered) =>
+                                  recovered === undefined
+                                    ? Effect.fail(error)
+                                    : Ref.set(latestProviderThread, recovered),
+                                ),
                               ),
-                            ),
-                    ),
-                  );
+                      ),
+                    );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.

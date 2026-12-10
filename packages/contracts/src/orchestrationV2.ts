@@ -913,6 +913,21 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
+const ClaudeCheckpointUuid = Schema.String.check(
+  Schema.isPattern(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+);
+
+/** A verified failed request's exact native transcript boundary and lease scope. */
+export const OrchestrationV2ClaudePoolCheckpoint = Schema.Struct({
+  nativeThreadId: ClaudeCheckpointUuid,
+  promptUuid: ClaudeCheckpointUuid,
+  assistantUuid: ClaudeCheckpointUuid,
+  scope: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+});
+export type OrchestrationV2ClaudePoolCheckpoint = typeof OrchestrationV2ClaudePoolCheckpoint.Type;
+
+export const ORCHESTRATION_V2_USAGE_LIMIT_CONTINUATION_TEXT = "Continue where you left off.";
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -937,6 +952,7 @@ export const OrchestrationV2Run = Schema.Struct({
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
+  claudePoolCheckpoint: Schema.optionalKey(OrchestrationV2ClaudePoolCheckpoint),
   delegatedTaskId: Schema.optional(NodeId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
@@ -1913,6 +1929,7 @@ export const OrchestrationV2ProviderFailure = Schema.Struct({
   retryable: Schema.NullOr(Schema.Boolean),
   resetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   verificationUrl: Schema.optionalKey(GoogleAccountVerificationUrl),
+  claudePoolCheckpoint: Schema.optionalKey(OrchestrationV2ClaudePoolCheckpoint),
 });
 export type OrchestrationV2ProviderFailure = typeof OrchestrationV2ProviderFailure.Type;
 

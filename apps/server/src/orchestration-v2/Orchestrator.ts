@@ -26,6 +26,8 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  ORCHESTRATION_V2_USAGE_LIMIT_CONTINUATION_TEXT,
+  type OrchestrationV2ClaudePoolCheckpoint,
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
@@ -7994,12 +7996,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    let claudePoolCheckpoint: OrchestrationV2ClaudePoolCheckpoint | undefined;
     if (command.usageLimitContinuationOfRunId !== undefined) {
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const failure = latestRootProviderFailure(run, projection.turnItems);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
+      const checkpoint = failure?.claudePoolCheckpoint;
+      const nativeThread = conversationProviderThread(projection);
+      const pinnedRecoveryUnavailable =
+        failure?.code === "cliproxy_pool_exhausted" &&
+        (run == null ||
+          checkpoint === undefined ||
+          failure.retryable !== true ||
+          run.claudePoolCheckpoint !== undefined ||
+          nativeThread?.driver !== "claudeAgent" ||
+          nativeThread.id !== run.providerThreadId ||
+          nativeThread.nativeThreadRef?.nativeId !== checkpoint.nativeThreadId ||
+          !modelSelectionsEqual(projection.thread.modelSelection, run.modelSelection) ||
+          (command.modelSelection !== undefined &&
+            !modelSelectionsEqual(command.modelSelection, run.modelSelection)) ||
+          projection.runs.some(
+            (candidate) =>
+              isActiveRun(candidate) ||
+              (candidate.claudePoolCheckpoint !== undefined &&
+                candidate.usageLimitContinuationOfRunId === run.id),
+          ) ||
+          command.createdBy !== "agent" ||
+          command.creationSource !== "server" ||
+          command.dispatchMode.type !== "start_immediately" ||
+          command.freshContext === true ||
+          command.text !== ORCHESTRATION_V2_USAGE_LIMIT_CONTINUATION_TEXT ||
+          command.attachments.length > 0);
       if (
+        pinnedRecoveryUnavailable ||
         run?.id !== command.usageLimitContinuationOfRunId ||
         failure?.class !== "usage_limit" ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
@@ -8031,10 +8061,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             projection.thread.snoozedUntil != null &&
             DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now)
               ? { limitRecovery: { ...recovery, requestId: command.commandId } }
-              : {}),
+              : pinnedRecoveryUnavailable &&
+                  recovery?.autoResume &&
+                  recovery.requestId === command.usageLimitRecoveryRequestId &&
+                  recovery.runId === command.usageLimitContinuationOfRunId &&
+                  Date.parse(recovery.resetAt) <= DateTime.toEpochMillis(now)
+                ? { limitRecovery: { ...recovery, autoResume: false } }
+                : {}),
           },
         });
         return;
+      }
+      if (failure.code === "cliproxy_pool_exhausted" && checkpoint !== undefined) {
+        claudePoolCheckpoint = checkpoint;
+        // Consume this wake in the same commit that creates the continuation.
+        // Startup must not re-arm it if a crash left native prompt delivery ambiguous.
+        const event = yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: now,
+          payload: { ...projection.thread, limitRecovery: { ...recovery, autoResume: false } },
+        });
+        projection = applyToProjection(projection, event);
       }
     }
 
@@ -8955,6 +9006,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+        ...(claudePoolCheckpoint === undefined ? {} : { claudePoolCheckpoint }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
         ...output,
@@ -9382,6 +9434,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+        ...(claudePoolCheckpoint === undefined ? {} : { claudePoolCheckpoint }),
         ...(dispatchMode.type === "defer_start" && dispatchMode.workspaceStrategy !== undefined
           ? { workspacePreparation: dispatchMode.workspaceStrategy }
           : {}),
@@ -10239,6 +10292,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.usageLimitContinuationOfRunId === undefined
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+      ...(claudePoolCheckpoint === undefined ? {} : { claudePoolCheckpoint }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...wakeWorkStartedAt(projection, command),
       ...output,

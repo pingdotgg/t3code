@@ -1208,7 +1208,9 @@ function makeLocalCommandHarness(input: {
     lastError: null,
   };
   const resumeFallbackSession = {
-    driver: providerThread.driver,
+    driver: input.resumeFailure?.driver ?? providerThread.driver,
+    instanceId: newInstanceId,
+    providerSessionId,
     providerSession,
     resumeThread: () =>
       Effect.fail(
@@ -2774,6 +2776,50 @@ effectIt.effect("leaves the run starting when a session-open failure will be ret
     expect(error._tag).toBe("ProviderTurnStartError");
     expect(harness.writeIfRunCurrent).not.toHaveBeenCalled();
     expect(harness.projection().runs.at(-1)?.status).toBe("starting");
+  }),
+);
+
+effectIt.effect("a lost pinned Claude session fails without portable recovery", () =>
+  Effect.gen(function* () {
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      resumeFailure: new ProviderAdapter.ProviderAdapterEventStreamError({
+        driver,
+        providerSessionId: ProviderSessionId.make("resume-provider-session"),
+        cause: "Native Claude session no longer exists",
+      }),
+    });
+    const initial = harness.projection();
+    harness.setProjection({
+      ...initial,
+      runs: initial.runs.map((run) => ({
+        ...run,
+        modelSelection: { ...run.modelSelection, model: "claude-sonnet-4-6" },
+        claudePoolCheckpoint: {
+          nativeThreadId: "00000000-0000-4000-8000-000000000003",
+          promptUuid: "00000000-0000-4000-8000-000000000001",
+          assistantUuid: "00000000-0000-4000-8000-000000000002",
+          scope: "ab".repeat(32),
+        },
+      })),
+      providerThreads: initial.providerThreads.map((thread) => ({
+        ...thread,
+        driver,
+        nativeThreadRef: {
+          driver,
+          nativeId: "00000000-0000-4000-8000-000000000003",
+          strength: "strong",
+        },
+      })),
+    });
+
+    yield* harness.startWithRetry;
+
+    expect(harness.fallbackEnsureThread).not.toHaveBeenCalled();
+    expect(harness.prepareProviderHandoff).not.toHaveBeenCalled();
+    expect(harness.startRootRun).not.toHaveBeenCalled();
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
   }),
 );
 

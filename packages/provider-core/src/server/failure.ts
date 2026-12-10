@@ -1,6 +1,7 @@
 import {
   GoogleAccountVerificationUrl,
   type NodeId,
+  type OrchestrationV2ClaudePoolCheckpoint,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderFailureClass,
   type OrchestrationV2ProviderRetry,
@@ -333,6 +334,7 @@ export function makeProviderFailure(input: {
   readonly class?: OrchestrationV2ProviderFailureClass;
   readonly retryable?: boolean | null;
   readonly resetAt?: string | null;
+  readonly claudePoolCheckpoint?: OrchestrationV2ClaudePoolCheckpoint;
   readonly verificationUrl?: unknown;
 }): OrchestrationV2ProviderFailure {
   const curated = curatedCauseMessages(input.cause);
@@ -348,16 +350,23 @@ export function makeProviderFailure(input: {
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
 
+  const resetAt =
+    input.class === "usage_limit" &&
+    input.resetAt != null &&
+    Number.isFinite(Date.parse(input.resetAt))
+      ? DateTime.formatIso(DateTime.makeUnsafe(input.resetAt))
+      : undefined;
   return {
     class: input.class ?? "unknown",
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
     retryable: requestTooLarge ? false : (input.retryable ?? null),
-    ...(input.class === "usage_limit" &&
-    input.resetAt != null &&
-    Number.isFinite(Date.parse(input.resetAt))
-      ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(input.resetAt)) }
-      : {}),
+    ...(resetAt === undefined ? {} : { resetAt }),
+    ...(resetAt === undefined ||
+    input.retryable !== true ||
+    input.claudePoolCheckpoint === undefined
+      ? {}
+      : { claudePoolCheckpoint: input.claudePoolCheckpoint }),
     ...(verificationUrl === undefined ? {} : { verificationUrl }),
   };
 }
