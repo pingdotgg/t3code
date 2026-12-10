@@ -6,7 +6,7 @@
 | ------ | ------------------------------------------ | ----------------------------------------------------------- |
 | DD-779 | 合同桩、首次启动、CLI 与 MCP 发现、侧栏 n1 | `services.test.ts`、`entrypoints.test.ts`、M1a/M1c 插件检查 |
 | DD-780 | S1、S2、S15                                | BotRegistry、TemplateLoader、parseCredentialRef             |
-| DD-781 | S10（总线主责）、S12、S17（总线项）        | TopicBus、CLI emit                                          |
+| DD-781 | S10（总线主责）、S12、S17（总线项）        | TopicBus、CLI/MCP emit                                      |
 | DD-782 | S3、S4、S5、S6、S11、S17、S18（Run 数据）  | BotRunService、Agent 环境、CLI Run 回执与触发               |
 | DD-783 | S19                                        | BotConversations、Bot 主目录                                |
 | DD-784 | S7、S8、S9、S18（页面主责）                | BotRunService、Schedule 与运行列表                          |

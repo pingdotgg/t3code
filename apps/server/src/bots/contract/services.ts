@@ -55,6 +55,8 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import type { ScratchUnavailableError } from "../../project/ManagedProjectFolders.ts";
+import * as BotDatabase from "../BotDatabase.ts";
+import * as TopicBusLive from "../bus/TopicBus.ts";
 
 // Preserve the frozen business error channels while these implementations are absent.
 const notImplemented = () => Effect.die(BotNotImplementedError.stub);
@@ -111,6 +113,10 @@ export class TopicBus extends Context.Service<
     readonly subscribe: (topic: string) => Stream.Stream<TopicMessage>;
   }
 >()("t3/bots/contract/services/TopicBus") {}
+
+export const topicBusLayer = Layer.effect(TopicBus, TopicBusLive.make).pipe(
+  Layer.provideMerge(BotDatabase.layer),
+);
 
 // DD-782
 export class BotRunService extends Context.Service<
@@ -231,11 +237,7 @@ export const layer = Layer.mergeAll(
     load: notImplemented,
     importDir: notImplemented,
   }),
-  Layer.succeed(TopicBus, {
-    emit: notImplemented,
-    read: notImplemented,
-    subscribe: notImplementedStream,
-  }),
+  topicBusLayer,
   Layer.succeed(BotRunService, {
     trigger: notImplemented,
     start: notImplemented,

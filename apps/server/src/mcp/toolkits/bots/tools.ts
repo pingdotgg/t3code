@@ -11,7 +11,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const RefreshBotsTool = Tool.make(REFRESH_BOTS_MCP_TOOL, {
-  description: "Refresh Bot commands. This tool is currently unimplemented.",
+  description: "Emit a JSON topic message from a Bot Run or thread.",
   parameters: RefreshBotsRequest,
   success: Schema.Struct({ result: Schema.Json }),
   failure: Schema.Union([BotNotImplementedError, OrchestratorMcpFailure]),
