@@ -1374,6 +1374,8 @@ export function messageFoldRunId(
         lastSteerIdByRunId.set(entry.message.runId, entry.id);
       }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
+    } else if (isNotificationGroup(entry) && entry.runId != null) {
+      lastSteerIdByRunId.set(entry.runId, entry.id);
     } else if (threadFeedEntryMatchesSource(entry, entryId)) {
       const runId = feedEntryFoldRunId(entry, runlessKey);
       const steerId = runId === null ? undefined : lastSteerIdByRunId.get(runId);
@@ -1475,19 +1477,20 @@ function groupFeedEntriesByRun(feed: ReadonlyArray<ThreadFeedEntry>): {
   let runlessKey: RunId | null = null;
   let responseKey: RunId | null = null;
   let pendingUserBoundary: string | null = null;
+  const splitSegment = (runId: RunId | null | undefined, entry: ThreadFeedEntry) => {
+    const group = runId == null ? undefined : groupsByRunId.get(runId);
+    if (group === undefined || group.entries.length === 0) return;
+    // Back-to-back steers split once, after the last of them.
+    if (group.steerSegments.at(-1)?.startIndex === group.entries.length) {
+      group.steerSegments.pop();
+    }
+    group.steerSegments.push({ startIndex: group.entries.length, steer: entry });
+  };
   for (const [index, entry] of feed.entries()) {
+    // A notification inside a run (a Stop hook continuing it) splits it like a steer.
+    if (isNotificationGroup(entry)) splitSegment(entry.runId, entry);
     if (entry.type === "message" && entry.message.role === "user") {
-      const steerGroup =
-        isSteerMessage(entry.message) && entry.message.runId != null
-          ? groupsByRunId.get(entry.message.runId)
-          : undefined;
-      if (steerGroup && steerGroup.entries.length > 0) {
-        // Back-to-back steers split once, after the last of them.
-        if (steerGroup.steerSegments.at(-1)?.startIndex === steerGroup.entries.length) {
-          steerGroup.steerSegments.pop();
-        }
-        steerGroup.steerSegments.push({ startIndex: steerGroup.entries.length, steer: entry });
-      }
+      if (isSteerMessage(entry.message)) splitSegment(entry.message.runId, entry);
       pendingUserBoundary = entry.message.createdAt;
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
       responseKey = entry.message.runId ?? runlessKey;
@@ -1943,11 +1946,17 @@ function isSteerMessage(message: ThreadFeedMessage): boolean {
   );
 }
 
+function isNotificationGroup(entry: ThreadFeedEntry): entry is ThreadFeedActivityGroup {
+  return (
+    entry.type === "activity-group" &&
+    entry.activities.some((activity) => activity.projectedItem.item.type === "notification")
+  );
+}
+
 function startsResponse(entry: ThreadFeedEntry): boolean {
   return (
     (entry.type === "message" && entry.message.role === "user" && !isSteerMessage(entry.message)) ||
-    (entry.type === "activity-group" &&
-      entry.activities.some((activity) => activity.projectedItem.item.type === "notification"))
+    isNotificationGroup(entry)
   );
 }
 

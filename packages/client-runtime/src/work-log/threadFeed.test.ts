@@ -1221,6 +1221,45 @@ describe("buildThreadFeed", () => {
     );
   });
 
+  it("folds Stop-hook continuation work below the hook notice, not above the first reply", () => {
+    const reply = {
+      ...assistantMessage("2026-06-20T00:00:02.000Z"),
+      id: TurnItemId.make("item-reply"),
+      messageId: MessageId.make("message-reply"),
+      phase: "final_answer" as const,
+    };
+    const notice: OrchestrationV2TurnItem = {
+      ...base("item-stop-hook", "2026-06-20T00:00:03.000Z", 3),
+      type: "notification",
+      source: { kind: "system" },
+      outcome: "updated",
+      summary: "Stop hook asked Claude to continue",
+    };
+    const after = { ...command("2026-06-20T00:00:05.000Z"), id: TurnItemId.make("item-after") };
+    const feed = buildThreadFeed(
+      [
+        userMessage(),
+        command(),
+        reply,
+        notice,
+        after,
+        { ...assistantMessage("2026-06-20T00:00:09.000Z"), phase: "final_answer" as const },
+      ].map((item, position) => projected(item, position)),
+    );
+
+    const presented = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(presented.map((entry) => (entry.type === "message" ? entry.id : entry.type))).toEqual([
+      "message-user",
+      "run-fold",
+      "message-reply",
+      "activity-group",
+      "run-fold",
+      "message-assistant",
+    ]);
+    const foldRunId = messageFoldRunId(feed, "message-assistant", presented);
+    expect(presented.findLast((entry) => entry.type === "run-fold")?.runId).toBe(foldRunId);
+  });
+
   it("folds subagents while keeping created-thread and fork cards visible", () => {
     const { providerThreadId: _providerThreadId, ...forkBase } = base(
       "item-fork",
