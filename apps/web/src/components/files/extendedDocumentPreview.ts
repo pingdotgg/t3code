@@ -1029,7 +1029,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const label = (
           {
             0: "windows-1252",
-            1: state.decoder.encoding,
             77: "macintosh",
             89: RTF_MAC_CYRILLIC,
             128: "shift_jis",
@@ -1049,6 +1048,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           } as Record<number, string>
         )[arg];
         if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
+        else if (arg === 1) fonts.delete(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
