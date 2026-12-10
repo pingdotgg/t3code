@@ -43,6 +43,8 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2RunStatus,
+  OrchestrationV2ThreadHandoffBundle,
+  OrchestrationV2ThreadHandoffScratchFolder,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
 import { ProviderOptionSelection, ProviderOptionSelectionValue } from "./model.ts";
@@ -735,7 +737,15 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
     threadId: ThreadId,
     handoffId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   }),
-  projectId: ProjectId,
+  /** Required unless `scratch` is given. */
+  projectId: Schema.optional(ProjectId),
+  /**
+   * A No project thread: it lands in the No project here, created if missing, with its own
+   * folder when it had one. Excludes projectId, worktreePath, bundle and subagentBranches.
+   */
+  scratch: Schema.optional(
+    Schema.Struct({ folder: Schema.optional(OrchestrationV2ThreadHandoffScratchFolder) }),
+  ),
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
@@ -748,14 +758,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
    * bundle of its branch and working tree. It lands in a new worktree here,
    * which the thread then works in; worktreePath must then be omitted.
    */
-  bundle: Schema.optional(
-    Schema.Struct({
-      attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
-      branch: Schema.NullOr(GitRefName),
-      tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
-      snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
-    }),
-  ),
+  bundle: Schema.optional(OrchestrationV2ThreadHandoffBundle),
   // Older receivers reject unknown top-level arguments, but silently discard nested fields.
   subagentBranches: Schema.optional(
     Schema.Array(
