@@ -4,7 +4,7 @@ import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { threadKey } from "@t2code/client-runtime/state/entities";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
-import { buildProjectActionItems, buildThreadActionItems, filterCommandPaletteGroups, reduceCommandPaletteUiState, resolveAddProjectEntry, createCommandPaletteSearchState, reduceCommandPaletteSearchState, type CommandPaletteUiState } from "./CommandPalette.logic";
+import { buildProjectActionItems, buildThreadActionItems, filterCommandPaletteGroups, mergeSpacePageGroups, reduceCommandPaletteUiState, resolveAddProjectEntry, createCommandPaletteSearchState, reduceCommandPaletteSearchState, type CommandPaletteUiState } from "./CommandPalette.logic";
 
 describe("reduceCommandPaletteUiState", () => {
   it("starts a new session when a shortcut replaces the active mode", () => {
@@ -443,6 +443,19 @@ describe("buildThreadActionItems", () => {
     expect(build()).toBe(build());
   });
 
+  it("reuses a thread's search subject across builds", () => {
+    const threads = [makeThread({ title: "Upgrade to pnpm 12" })];
+    const build = () =>
+      buildThreadActionItems({
+        threads,
+        projectByKey: new Map(),
+        icon: null,
+        runThread: async () => undefined,
+      })[0]?.threadSearch;
+
+    expect(build()).toBe(build());
+  });
+
   it("hides subagent threads and delegated tasks but keeps forks", () => {
     const parentId = ThreadId.make("parent");
     const delegatedId = ThreadId.make("delegated");
@@ -676,5 +689,20 @@ describe("command palette search return", () => {
     state = reduceCommandPaletteSearchState(state, { type: "back" });
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
+  });
+});
+
+describe("mergeSpacePageGroups", () => {
+  const commands = { value: "actions", label: "Actions", items: [] };
+  const pages = { value: "space-pages-search", label: "Pages", items: [] };
+
+  it("lists pages after what the palette already shows", () => {
+    expect(mergeSpacePageGroups([commands], [pages], "plan")).toEqual([commands, pages]);
+    expect(mergeSpacePageGroups([commands], [pages], "")).toEqual([commands, pages]);
+  });
+
+  it("keeps a command filter to commands and leaves groups alone without pages", () => {
+    expect(mergeSpacePageGroups([commands], [pages], ">plan")).toEqual([commands]);
+    expect(mergeSpacePageGroups([commands], [], "plan")).toEqual([commands]);
   });
 });

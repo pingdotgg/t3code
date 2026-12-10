@@ -756,6 +756,19 @@ export function filterCommandPaletteGroups(
   ];
 }
 
+export const SPACE_PAGES_GROUP = "space-pages";
+
+/** Spaces pages follow what the palette already lists; a ">" filter keeps to commands. */
+export function mergeSpacePageGroups(
+  groups: ReadonlyArray<CommandPaletteGroup>,
+  spacePageGroups: ReadonlyArray<CommandPaletteGroup>,
+  query: string,
+): ReadonlyArray<CommandPaletteGroup> {
+  return query.startsWith(">") || spacePageGroups.length === 0
+    ? groups
+    : [...groups, ...spacePageGroups];
+}
+
 /** Every option inside a submenu as one row, e.g. "New thread in t3code" or "Change theme: Dracula". */
 export function buildNestedSearchItems(
   items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>,
