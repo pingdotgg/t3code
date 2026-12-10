@@ -68,6 +68,7 @@ export type DesktopStopAllInput = typeof DesktopStopAllInput.Type;
 
 export const DesktopStopAllResult = Schema.Struct({
   stoppedThreads: Schema.Number,
+  residualPids: Schema.optionalKey(Schema.Array(Schema.Number)),
 });
 export type DesktopStopAllResult = typeof DesktopStopAllResult.Type;
 
