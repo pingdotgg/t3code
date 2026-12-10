@@ -94,6 +94,13 @@ describe("readHtmlRenderLinkRequest", () => {
       readHtmlRenderLinkRequest({ type: "t3-html-render-link", url: "https://example.com" }),
     ).toBeUndefined();
   });
+
+  it("accepts thread links, which open the thread like chat links do", () => {
+    const url = "t3-thread://v2/env-1/thread-1";
+    expect(
+      readHtmlRenderLinkRequest({ jsonrpc: "2.0", id: 1, method: "ui/open-link", params: { url } }),
+    ).toEqual({ id: 1, url, metaKey: false, ctrlKey: false });
+  });
 });
 
 describe("readHtmlRenderImageRequest", () => {
