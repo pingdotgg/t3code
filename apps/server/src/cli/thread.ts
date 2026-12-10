@@ -148,11 +148,14 @@ export class ThreadRunEndedError extends Schema.TaggedError<ThreadRunEndedError>
 
 export class ThreadSteerNotDeliveredError extends Schema.TaggedError<ThreadSteerNotDeliveredError>()(
   "ThreadSteerNotDeliveredError",
-  { threadId: ThreadId },
+  { threadId: ThreadId, reason: Schema.Literals(["cancelled", "pending_timeout"]) },
 ) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
-    return `Thread ${this.threadId} ended its turn without reading the message. Send it again with --mode queue.`;
+    // A steer still pending may yet run, so resending it could deliver it twice.
+    return this.reason === "cancelled"
+      ? `Thread ${this.threadId} ended its turn without reading the message. Send it again with --mode queue.`
+      : `Thread ${this.threadId} ended its turn before the steered message was confirmed read or requeued. Check the thread before sending it again.`;
   }
 }
 
@@ -509,6 +512,7 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
   threadId: ThreadId,
   view: "messages" | "activity",
   from = -1,
+  runLimit = 1,
 ) {
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
   let afterPosition: number | null = from;
@@ -521,7 +525,7 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
         view,
         limit: READ_PAGE_LIMIT,
         maxCharsPerItem: READ_ITEM_MAX_CHARS,
-        runLimit: 1,
+        runLimit,
         afterPosition,
       },
       OrchestratorMcpThreadReadResult,
@@ -529,7 +533,7 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
     items.push(...page.items);
     afterPosition = page.nextPosition;
   } while (page.hasMore && afterPosition !== null);
-  return { thread: page.thread, items };
+  return { thread: page.thread, recentRuns: page.recentRuns, items };
 });
 
 /**
@@ -797,30 +801,61 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
 });
 
 /**
- * Where a steer stands once the runs it joined have ended. The server moves a
- * steer the turn never read to a new run in its run-end reaction, which can
- * lag the run's end (checkpoint capture), so a pending steer is polled.
+ * The server requeues an unread steer in its run-end reaction, which can lag the
+ * run's end (checkpoint capture), so a pending steer is polled. A requeued steer is
+ * hidden from the timeline while its run is queued or cancelled, so that run is found by message.
  */
 const steerAfterRunEnd = Effect.fn("cli.thread.steerAfterRunEnd")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
   messageId: OrchestratorMcpThreadSendResult["messageId"],
-  endedRunIds: ReadonlyArray<RunId | null>,
+  endedRunIds: ReadonlySet<RunId>,
   afterPosition: number,
 ) {
-  for (let waited = 0; ; waited += STEER_POLL_MS) {
-    const { items } = yield* readTimeline(tools, threadId, "messages", afterPosition);
+  for (let waited = 0; ;) {
+    const { recentRuns, items } = yield* readTimeline(
+      tools,
+      threadId,
+      "messages",
+      afterPosition,
+      50,
+    );
     const steer = items.findLast(
       (item) => item.type === "user_message" && item.messageId === messageId,
     );
-    if (steer === undefined) return { type: "read" } as const;
-    if (steer.runId !== null && !endedRunIds.includes(steer.runId)) {
-      return { type: "moved", runId: steer.runId, position: steer.position } as const;
+    const movedRun = recentRuns.find(
+      (run) => run.userMessageId === messageId && !endedRunIds.has(run.runId),
+    );
+    if (movedRun !== undefined) {
+      return { type: "moved", runId: movedRun.runId, position: steer?.position } as const;
     }
-    if (steer.status === "cancelled") return { type: "dropped" } as const;
-    if (steer.status !== "pending") return { type: "read" } as const;
-    if (waited >= STEER_REQUEUE_GRACE_MS) return { type: "dropped" } as const;
+    if (steer !== undefined) {
+      if (steer.runId !== null && !endedRunIds.has(steer.runId)) {
+        return { type: "moved", runId: steer.runId, position: steer.position } as const;
+      }
+      if (steer.status === "cancelled") return { type: "dropped", reason: "cancelled" } as const;
+      if (steer.status !== "pending") return { type: "read" } as const;
+      if (waited >= STEER_REQUEUE_GRACE_MS) {
+        return { type: "dropped", reason: "pending_timeout" } as const;
+      }
+      afterPosition = steer.position - 1;
+    } else {
+      // Positions can shift, so a missed item is looked for once over the whole timeline.
+      if (afterPosition > -1) {
+        afterPosition = -1;
+        continue;
+      }
+      // The message's own run already ended (cancelled while queued hides its item).
+      if (recentRuns.some((run) => run.userMessageId === messageId && endedRunIds.has(run.runId))) {
+        return { type: "read" } as const;
+      }
+      // A missing item never proves the steer was read: an older server's hidden queued run may not have started.
+      if (waited >= STEER_REQUEUE_GRACE_MS) {
+        return { type: "dropped", reason: "pending_timeout" } as const;
+      }
+    }
     yield* Effect.sleep(STEER_POLL_MS);
+    waited += STEER_POLL_MS;
   }
 });
 
@@ -841,27 +876,32 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
 ) {
   let waitedRunId = input.runId;
   let outcome = yield* waitForRun(tools, input.threadId, waitedRunId, input.followWakes);
-  let steerDropped = false;
+  let steerDropped: "cancelled" | "pending_timeout" | null = null;
   let steerAfterPosition = -1;
+  const endedRunIds = new Set<RunId>();
   while (input.steerMessageId !== undefined && outcome.type === "ended") {
-    const ended = [waitedRunId, outcome.runId];
+    endedRunIds.add(waitedRunId);
+    if (outcome.runId !== null) endedRunIds.add(outcome.runId);
     const steer = yield* steerAfterRunEnd(
       tools,
       input.threadId,
       input.steerMessageId,
-      ended,
+      endedRunIds,
       steerAfterPosition,
     );
-    if (steer.type === "dropped") steerDropped = true;
+    if (steer.type === "dropped") steerDropped = steer.reason;
     if (steer.type !== "moved") break;
     waitedRunId = steer.runId;
-    steerAfterPosition = steer.position - 1;
+    steerAfterPosition = steer.position === undefined ? -1 : steer.position - 1;
     outcome = yield* waitForRun(tools, input.threadId, waitedRunId, input.followWakes);
   }
   const runId = outcome.type === "ended" ? (outcome.runId ?? waitedRunId) : waitedRunId;
   const status = outcome.type === "ended" ? outcome.status : "waiting";
-  if (steerDropped) {
-    const dropped = new ThreadSteerNotDeliveredError({ threadId: input.threadId });
+  if (steerDropped !== null) {
+    const dropped = new ThreadSteerNotDeliveredError({
+      threadId: input.threadId,
+      reason: steerDropped,
+    });
     if (input.json) {
       yield* printJson({
         threadId: input.threadId,
@@ -1226,7 +1266,7 @@ const threadSendCommand = Command.make("send", {
   message: messageArgument,
   mode: Flag.Literals("mode", OrchestratorMcpThreadSendMode.literals).pipe(
     Flag.withDescription(
-      "queue: run it as the next turn. steer: add it to the running turn. restart: stop the running turn and restart it with this message. auto: start an idle thread, else steer. With --output-schema, auto queues on a busy thread.",
+      "queue: run it as the next turn. steer: add it to the running turn. restart: stop the running turn and restart it with this message. auto: start an idle thread, else steer. With --output-schema, auto queues on a busy thread. queue and auto answer a pending question; steer fails on it and restart interrupts it.",
     ),
     Flag.withDefault("queue"),
   ),

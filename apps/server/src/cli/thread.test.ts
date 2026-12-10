@@ -667,14 +667,52 @@ it.effect("send passes --mode to the server, defaults to queue, and prints the d
       [["--mode", "steer"], "steer", "steered", "Steered."],
       [["--mode", "restart"], "restart", "restarted", "Restarted."],
     ] as const) {
-      const { error, calls, logs } = yield* runSend(args, () =>
-        Effect.succeed(sendResult(delivery)),
+      const { error, calls, logs } = yield* runSend(args, (tool) =>
+        Effect.succeed(
+          tool === "t3_pending_request"
+            ? { structuredContent: { requestIds: [] } }
+            : sendResult(delivery),
+        ),
       );
       assert.strictEqual(error, undefined, mode);
       assert.deepStrictEqual(calls, [
+        ...(mode === "queue" || mode === "auto"
+          ? [{ tool: "t3_pending_request", args: { action: "list", threadId } }]
+          : []),
         { tool: "t3_thread_send", args: { threadId, message: "Add STEERED", mode } },
       ]);
       assert.strictEqual(logs.at(-1), text);
+    }
+  }),
+);
+
+it.effect("send answers a pending question with queue or auto, never with steer or restart", () =>
+  Effect.gen(function* () {
+    for (const [mode, answers] of [
+      ["queue", true],
+      ["auto", true],
+      ["steer", false],
+      ["restart", false],
+    ] as const) {
+      const { calls } = yield* runSend(["--mode", mode], (tool, args) => {
+        if (tool === "t3_thread_send") return Effect.succeed(sendResult("restarted"));
+        if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
+        return Effect.succeed({
+          structuredContent:
+            args.action === "list"
+              ? { requestIds: ["request-1"] }
+              : args.action === "read"
+                ? { requestId: "request-1", questions: [{ id: "color" }] }
+                : { sequence: 7 },
+        });
+      });
+      assert.deepStrictEqual(
+        calls.map((entry) => entry.tool),
+        answers
+          ? ["t3_pending_request", "t3_pending_request", "t3_pending_request"]
+          : ["t3_thread_send"],
+        mode,
+      );
     }
   }),
 );
@@ -761,39 +799,91 @@ it.effect(
         });
       const answer = (position: number, runId: RunId) =>
         item(position, { runId, type: "assistant_message", text: "DONE STEERED" });
+      // The message's own run, which the server hides from the timeline while queued or cancelled.
+      const requeuedRun = (status: string) => ({
+        runId: requeued,
+        ordinal: 2,
+        status,
+        providerInstanceId: "codex",
+        model: "test",
+        requestedAt: "2026-01-01T00:00:00.000Z",
+        startedAt: null,
+        completedAt: null,
+        userMessageId: "message-1",
+      });
       const movedTimeline = [
         before,
         steer(1, runningRun, "pending"),
         steer(2, requeued, "completed"),
         answer(3, requeued),
       ];
-      // Each scenario lists the timeline the server shows on each read; the last one stays.
-      const scenarios = [
+      const startedRequeue = {
+        items: [before, steer(1, requeued, "completed"), answer(2, requeued)],
+        runs: [requeuedRun("completed")],
+      };
+      // Each scenario lists what the server shows on each read; the last one stays.
+      const scenarios: ReadonlyArray<{
+        readonly name: string;
+        readonly views: ReadonlyArray<{
+          readonly items: ReadonlyArray<ReturnType<typeof item>>;
+          readonly runs?: ReadonlyArray<ReturnType<typeof requeuedRun>>;
+        }>;
+        readonly waited: ReadonlyArray<RunId>;
+        readonly runStatus?: Readonly<Record<string, string>>;
+        readonly polls?: true;
+        readonly readsFrom?: ReadonlyArray<number>;
+        readonly fails?: { readonly tag: string; readonly message: string };
+      }> = [
         {
           name: "read by the running run",
-          timelines: [[before, steer(1, runningRun, "completed"), answer(2, runningRun)]],
+          views: [{ items: [before, steer(1, runningRun, "completed"), answer(2, runningRun)] }],
           waited: [runningRun],
         },
         {
           name: "moved before the first read",
-          timelines: [movedTimeline],
+          views: [{ items: movedTimeline }],
           waited: [runningRun, requeued],
         },
         {
           name: "still pending when the run ends, moved later",
-          timelines: [[before, steer(1, runningRun, "pending")], movedTimeline],
+          views: [{ items: [before, steer(1, runningRun, "pending")] }, { items: movedTimeline }],
+          waited: [runningRun, requeued],
+          polls: true,
+          // Each poll reads only past the steer it last saw; the reply read starts over.
+          readsFrom: [-1, 0, 1, -1],
+        },
+        {
+          name: "requeued behind another queued turn, hidden while queued",
+          views: [{ items: [before], runs: [requeuedRun("queued")] }, startedRequeue],
           waited: [runningRun, requeued],
         },
         {
+          name: "requeued and cancelled while queued",
+          views: [
+            { items: [before], runs: [requeuedRun("queued")] },
+            { items: [before], runs: [requeuedRun("cancelled")] },
+          ],
+          waited: [runningRun, requeued],
+          runStatus: { [requeued]: "cancelled" },
+          fails: { tag: "ThreadRunEndedError", message: "status cancelled" },
+        },
+        {
           name: "dropped by Stop",
-          timelines: [[before, steer(1, runningRun, "cancelled")]],
+          views: [{ items: [before, steer(1, runningRun, "cancelled")] }],
           waited: [runningRun],
+          fails: { tag: "ThreadSteerNotDeliveredError", message: "--mode queue" },
+        },
+        {
+          name: "still pending at the deadline",
+          views: [{ items: [before, steer(1, runningRun, "pending")] }],
+          waited: [runningRun],
+          polls: true,
+          fails: { tag: "ThreadSteerNotDeliveredError", message: "Check the thread" },
         },
       ];
       for (const scenario of scenarios) {
         let reads = 0;
-        const pendingServed = yield* Deferred.make<void>();
-        const pollsAgain = scenario.timelines.length > 1;
+        const firstRead = yield* Deferred.make<void>();
         const fiber = yield* Effect.forkChild(
           runSend(["--mode", "steer", "--wait"], (tool, args) => {
             switch (tool) {
@@ -804,47 +894,55 @@ it.effect(
                   structuredContent: {
                     threadId,
                     runId: args.runId,
-                    status: "completed",
+                    status: scenario.runStatus?.[String(args.runId)] ?? "completed",
                     timedOut: false,
                   },
                 });
               case "t3_thread_read": {
-                const index = reads++;
-                const served = Effect.succeed({
+                const view = scenario.views[Math.min(reads++, scenario.views.length - 1)]!;
+                const after = typeof args.afterPosition === "number" ? args.afterPosition : -1;
+                return Effect.succeed({
                   structuredContent: {
                     thread,
-                    recentRuns: [],
-                    items: scenario.timelines[Math.min(index, scenario.timelines.length - 1)],
+                    recentRuns: view.runs ?? [],
+                    items: view.items.filter((entry) => entry.position > after),
                     nextPosition: null,
                     hasMore: false,
                   },
-                });
-                return index === 0 && pollsAgain
-                  ? Effect.tap(served, () => Deferred.succeed(pendingServed, undefined))
-                  : served;
+                }).pipe(Effect.tap(() => Deferred.succeed(firstRead, undefined)));
               }
               default:
                 return Effect.die(`unexpected ${tool} call`);
             }
           }),
         );
-        if (pollsAgain) {
-          yield* Deferred.await(pendingServed);
-          yield* TestClock.adjust("500 millis");
+        if (scenario.polls) {
+          yield* Deferred.await(firstRead);
+          yield* TestClock.adjust("31 seconds");
         }
         const { error, calls, logs } = yield* Fiber.join(fiber);
 
         assert.deepStrictEqual(
           calls.filter((entry) => entry.tool === "t3_thread_wait").map((entry) => entry.args.runId),
-          scenario.waited,
+          [...scenario.waited],
           scenario.name,
         );
+        if (scenario.readsFrom !== undefined) {
+          assert.deepStrictEqual(
+            calls
+              .filter((entry) => entry.tool === "t3_thread_read")
+              .map((entry) => entry.args.afterPosition),
+            [...scenario.readsFrom],
+            scenario.name,
+          );
+        }
         assert.notInclude(logs, "REPLY BEFORE STEER", scenario.name);
-        if (scenario.name === "dropped by Stop") {
-          assert.strictEqual(error?._tag, "ThreadSteerNotDeliveredError");
-        } else {
+        if (scenario.fails === undefined) {
           assert.strictEqual(error, undefined, scenario.name);
           assert.strictEqual(logs.at(-1), "DONE STEERED", scenario.name);
+        } else {
+          assert.strictEqual(error?._tag, scenario.fails.tag, scenario.name);
+          assert.include(error?.message, scenario.fails.message, scenario.name);
         }
       }
     }),
