@@ -211,6 +211,14 @@ describe("revealServerTabs", () => {
     revealServerTabs(ref, [tab("tab_forced", true)], { autoShowFloatingPreview: false });
     expect(floatingTabId()).toBe("tab_forced");
   });
+
+  it("floats a revealed tab that is only in the closed panel", () => {
+    setup();
+    useRightPanelStore.getState().openBrowser(ref, "tab_a");
+    useRightPanelStore.getState().close(ref);
+    revealServerTabs(ref, [tab("tab_a", false)], { autoShowFloatingPreview: true });
+    expect(floatingTabId()).toBe("tab_a");
+  });
 });
 
 describe("followPreviewSessions", () => {

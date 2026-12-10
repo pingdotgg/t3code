@@ -30,21 +30,34 @@ export interface CollectComposerInlineTokensOptions {
   readonly findMath?: FindMathRanges;
 }
 
-const SKILL_MENTION_SOURCE =
-  /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)/u
-    .source;
-const SKILL_TOKEN_REGEX = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s)`, "gu");
-export const SKILL_MENTION_PATTERN = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s|$)`, "gu");
+export const SKILL_TRAILING_PUNCTUATION = `.,;:!?…)]}"'’”»`;
+const SKILL_TRAILING_END = String.raw`\s|$|${SCRIPT_PUNCTUATION.source}`;
+export const SKILL_TRAILING_BOUNDARY = String.raw`(?=${SKILL_TRAILING_END}|[${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]+(?=${SKILL_TRAILING_END}))`;
+const SKILL_MENTION_SOURCE = String.raw`(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
+// Keep bare `$name` and `$name:` unchipped at end-of-input while typing.
+const SKILL_TOKEN_REGEX = new RegExp(
+  `${SKILL_MENTION_SOURCE}(?!(?::)?$)${SKILL_TRAILING_BOUNDARY}`,
+  "gu",
+);
+export const SKILL_MENTION_PATTERN = new RegExp(
+  `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
+  "gu",
+);
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
-// Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`).
-// Full-width punctuation ends the link without a space, as CJK text writes `[a.md](a.md)。谢谢`.
+// Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`) or wrapping parentheses (`([a.md](a.md))`).
+// Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
 const FILE_LINK_TRAILING_CHARS = "*~.,!?;:)";
-const FILE_LINK_TOKEN_REGEX = new RegExp(
-  `((?:^|\\s)[*~]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+const FILE_LINK_OPEN_REGEX = new RegExp(
+  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
   "gu",
 );
+const FILE_LINK_DESTINATION_REGEX = new RegExp(
+  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+  "uy",
+);
+const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(`^[${FILE_LINK_TRAILING_CHARS}]*$`);
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
@@ -68,17 +81,47 @@ function stripTrailingMentionPunctuation(path: string): string {
   return path.slice(0, end);
 }
 
+// Full-width punctuation starts a link without a space, so unclosed links in CJK text would rescan
+// to the same `)` or whitespace from every mark. A destination that failed there fails the same
+// way for each later link whose destination starts before it, so those are skipped.
+function* fileLinkMatches(text: string) {
+  const open = new RegExp(FILE_LINK_OPEN_REGEX);
+  let failedThrough = -1;
+  for (let match = open.exec(text); match; match = open.exec(text)) {
+    const destinationStart = match.index + match[0].length;
+    FILE_LINK_DESTINATION_REGEX.lastIndex = destinationStart;
+    const destination =
+      destinationStart > failedThrough ? FILE_LINK_DESTINATION_REGEX.exec(text) : null;
+    if (!destination) {
+      if (destinationStart > failedThrough) {
+        FILE_LINK_DESTINATION_RUN_REGEX.lastIndex = destinationStart;
+        FILE_LINK_DESTINATION_RUN_REGEX.exec(text);
+        failedThrough = FILE_LINK_DESTINATION_RUN_REGEX.lastIndex;
+      }
+      open.lastIndex = match.index + 1;
+      continue;
+    }
+    open.lastIndex = FILE_LINK_DESTINATION_REGEX.lastIndex;
+    yield {
+      index: match.index,
+      prefix: match[1] ?? "",
+      label: match[2] ?? "",
+      encodedPath: destination[1] ?? "",
+      end: open.lastIndex,
+    };
+  }
+}
+
 function collectMentionTokens(text: string): ComposerInlineToken[] {
   const matches: ComposerInlineToken[] = [];
 
-  for (const match of text.matchAll(FILE_LINK_TOKEN_REGEX)) {
-    const fullMatch = match[0];
-    const prefix = match[1] ?? "";
-    const label = (match[2] ?? "").replace(
+  for (const match of fileLinkMatches(text)) {
+    const { prefix } = match;
+    const label = match.label.replace(
       /\\(.)|&#9(1|3);/g,
       (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
     );
-    const encodedPath = match[3] ?? "";
+    const { encodedPath } = match;
     if (encodedPath.startsWith("//")) {
       continue;
     }
@@ -93,8 +136,8 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     if (!path || hasExternalScheme || label !== basename) {
       continue;
     }
-    const start = (match.index ?? 0) + prefix.length;
-    const end = start + fullMatch.length - prefix.length;
+    const start = match.index + prefix.length;
+    const { end } = match;
     matches.push({
       type: "mention",
       value: path,
