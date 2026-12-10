@@ -22,7 +22,7 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
-// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText strips only CSI.
+// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText leaves OSC.
 const NOTEBOOK_OSC_PATTERN =
   /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/gu;
 const notebookPlainText = (text: string) =>
@@ -55,7 +55,7 @@ function base64ImageFits(base64: string) {
 function htmlImagesFit(html: string) {
   // HTML attribute entities can obscure a data URL until the client parses it.
   for (const match of decodeHTMLAttribute(html).matchAll(
-    /(?<=[\t\n\f\r "'/])src[\t\n\f\r ]*=[\t\n\f\r ]*(["'])[\t\n\f\r ]*data:image\/(?:png|jpeg|gif|webp);base64,([a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2})\1|data:image\/(?:png|jpeg|gif|webp);base64,([a-z\d+/]*={0,2})/gi,
+    /(?<=[\t\n\f\r "'/])src[\t\n\f\r ]*=[\t\n\f\r ]*(["'])[\t\n\f\r ]*data:image\/(?:png|jpe?g|gif|webp);base64,([a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2})\1|data:image\/(?:png|jpe?g|gif|webp);base64,([a-z\d+/]*={0,2})/gi,
   ))
     if (!base64ImageFits(match[2]?.replaceAll(/[\t\n\f\r ]/g, "") ?? match[3]!)) return false;
   return true;
@@ -336,7 +336,11 @@ async function odfHtml(
           !style.off.includes(mark) && (style.marks.includes(mark) || inherited.includes(mark)),
       )
     : inherited;
-  for (const child of node.children) {
+  const inline = paragraph || node.name === "text:span";
+  // Links render as their contents, so a frame inside one is still split out of these marks.
+  for (const child of inline
+    ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
+    : node.children) {
     const html = await odfHtml(
       child,
       archive,
@@ -353,7 +357,13 @@ async function odfHtml(
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
     // it around them, so frames sit outside the marks of the paragraph or span they are anchored in.
-    const frame = (paragraph || node.name === "text:span") && child.name.startsWith("draw:");
+    // Writer gives a frame inside formatted text a span of its own.
+    const frame =
+      inline &&
+      (child.name.startsWith("draw:") ||
+        (child.name === "text:span" &&
+          child.children.length > 0 &&
+          child.children.every((item) => item.name.startsWith("draw:"))));
     const last = runs.at(-1);
     if (last && last[1] === frame) last[0] += html;
     else if (html) runs.push([html, frame]);
@@ -1019,7 +1029,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const label = (
           {
             0: "windows-1252",
-            1: state.decoder.encoding,
             77: "macintosh",
             89: RTF_MAC_CYRILLIC,
             128: "shift_jis",
@@ -1039,6 +1048,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           } as Record<number, string>
         )[arg];
         if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
+        else if (arg === 1) fonts.delete(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
