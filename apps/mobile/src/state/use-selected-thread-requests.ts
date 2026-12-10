@@ -170,10 +170,14 @@ function returnUnsentAttachmentsToThreadDraft(
 
 // Resolution can come from anywhere: another device, an interrupt, the turn
 // ending, or a reload over drafts for requests that resolved meanwhile.
-onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
-  returnUnsentAttachmentsToThreadDraft(environmentId, threadId, unansweredRequestIds);
-  pruneResolvedRequestDrafts(environmentId, threadId, pendingRequestIds, unansweredRequestIds);
-});
+export function installThreadRequestDraftCleanup(): () => void {
+  return onThreadRequestsResolved(
+    ({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
+      returnUnsentAttachmentsToThreadDraft(environmentId, threadId, unansweredRequestIds);
+      pruneResolvedRequestDrafts(environmentId, threadId, pendingRequestIds, unansweredRequestIds);
+    },
+  );
+}
 
 /**
  * Drops `answeredRequestId`'s drafts as soon as the server accepts the
