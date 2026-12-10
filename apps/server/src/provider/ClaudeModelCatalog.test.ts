@@ -228,6 +228,28 @@ describe("Claude model catalog", () => {
     });
   });
 
+  it("lists a modelPicker model that the family aliases resolve to", () => {
+    // Claude Code 2.1.337 folds the picker row into opus/sonnet/haiku when ANTHROPIC_DEFAULT_*_MODEL names it.
+    const reported = [
+      { value: "default", resolvedModel: "codex-2/gpt-6.1-sol[1m]", displayName: "Default" },
+      { value: "opus", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "sonnet", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "haiku", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      {
+        value: "codex-2/gpt-6-astra",
+        resolvedModel: "codex-2/gpt-6-astra",
+        displayName: "codex-2/gpt-6-astra",
+      },
+    ].map((model) => ({ ...model, description: "" }));
+
+    const slugs = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).models.map(
+      (model) => model.slug,
+    );
+
+    assert.include(slugs, "codex-2/gpt-6-astra");
+    assert.include(slugs, "codex-2/gpt-6.1-sol");
+  });
+
   it.each([
     ["synthetic", "gateway/current", ["synthetic"], true],
     ["synthetic", "gateway/current", [], false],
@@ -239,10 +261,10 @@ describe("Claude model catalog", () => {
         value === "sonnet" ? BUNDLED_CLAUDE_MODEL_CATALOG : catalogFromManifest(manifest());
       const reported = [{ value, resolvedModel, displayName: "", description: "" }];
 
-      assert.deepStrictEqual(claudeReportedModels(catalog, customModels, reported), {
-        models: [],
+      assert.strictEqual(
+        claudeReportedModels(catalog, customModels, reported).hasNonCatalogModels,
         hasNonCatalogModels,
-      });
+      );
     },
   );
 

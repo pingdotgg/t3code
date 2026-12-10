@@ -12,7 +12,14 @@ import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
   event: { payload: unknown },
-  ctx: { model: { provider: string; serviceTiers?: ReadonlyArray<{ id: string }> } },
+  ctx: {
+    model: {
+      provider: string;
+      id?: string;
+      api?: string;
+      serviceTiers?: ReadonlyArray<{ id: string }>;
+    };
+  },
 ) => Record<string, unknown> | undefined;
 
 type CommandHandler = (args: string) => Promise<void>;
@@ -85,7 +92,7 @@ describe("Pi orchestration prompt section", () => {
       ],
     },
   ])("appends guidance $name", async ({ events }) => {
-    const bridge = await loadMcpBridge();
+    const bridge = await loadMcpBridge({ browserToolsAvailable: true });
     const hook = bridge.handlers.get("before_agent_start")!;
     for (const event of events) {
       const result = await hook(event, { ui: { notify: assert.fail } });
@@ -93,6 +100,20 @@ describe("Pi orchestration prompt section", () => {
       assert.isTrue(result!.systemPrompt.startsWith(`${event.systemPrompt}\n\n`));
       assert.include(result!.systemPrompt, "orchestrator_capabilities");
       assert.include(result!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
+      assert.include(result!.systemPrompt, "## T3 Code browser");
+      const withoutBrowser = await loadMcpBridge();
+      assert.notInclude(
+        (await withoutBrowser.handlers.get("before_agent_start")!(event, {
+          ui: { notify: assert.fail },
+        }))!.systemPrompt,
+        "## T3 Code browser",
+      );
+      const sections = {};
+      await hook(
+        { systemPrompt: "base", systemPromptOptions: { sections } },
+        { ui: { notify: assert.fail } },
+      );
+      assert.include(JSON.stringify(sections), "## T3 Code browser");
     }
   });
 
@@ -680,8 +701,21 @@ describe("Pi service tier", () => {
     assert.isUndefined(hook({ payload }, { model: fastOnly }));
     assert.isUndefined(hook({ payload }, { model: { provider: "anthropic" } }));
 
+    await hook.setServiceTier("fast");
+    const opus = { provider: "anthropic", id: "claude-opus-5-5", api: "anthropic-messages" };
+    assert.deepEqual(hook({ payload }, { model: opus }), { ...payload, speed: "fast" });
+    assert.isUndefined(hook({ payload }, { model: { ...opus, serviceTiers: [] } }));
+    assert.isUndefined(
+      hook({ payload }, { model: { ...opus, serviceTiers: [{ id: "priority" }] } }),
+    );
+    const sonnet = { provider: "anthropic", id: "claude-sonnet-4", api: "anthropic-messages" };
+    assert.isUndefined(hook({ payload }, { model: sonnet }));
+    const advertisedFast = { ...sonnet, serviceTiers: [{ id: "fast" }] };
+    assert.deepEqual(hook({ payload }, { model: advertisedFast }), { ...payload, speed: "fast" });
+
     await hook.setServiceTier("");
     assert.isUndefined(hook({ payload }, { model: sol }));
+    assert.isUndefined(hook({ payload }, { model: opus }));
   });
 });
 
@@ -723,7 +757,7 @@ describe("Pi skill references", () => {
         { name: "skill:beta", source: "skill", sourceInfo: { path: beta } },
       ]);
       const text =
-        "Please use the $alpha philosophy, then $beta and $alpha\n```ts\n  const x = 1;\n```";
+        "Please use the $alpha philosophy，$beta。 And $alpha.\n```ts\n  const x = 1;\n```";
       const images = [{ type: "image", data: "fixture" }];
       const result = await hook({ text, images }, { ui: { notify: assert.fail } });
       assert.equal(result?.action, "transform");
@@ -746,8 +780,8 @@ describe("Pi skill references", () => {
       "/skill:alpha use $alpha",
       "Hello",
       "$missing",
-      "Use $alpha, then continue",
       "Use ($alpha)",
+      "Use the formula $alpha$ here.",
     ]) {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
     }

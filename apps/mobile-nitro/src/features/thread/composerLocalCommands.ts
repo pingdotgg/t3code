@@ -23,6 +23,7 @@ import {
   type ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
@@ -240,13 +241,16 @@ export async function startSideChat(
           ...(input.context === undefined ? {} : { context: input.context }),
         },
         ...(input.modelSelection === null ? {} : { modelSelection: input.modelSelection }),
-        titleSeed: deriveThreadTitleSeed({
-          text: input.prompt,
-          attachments: input.attachments.map((attachment) => ({
-            type: attachment.type,
-            name: attachment.name,
-          })),
-        }),
+        titleSeed: deriveThreadTitleSeed(
+          {
+            text: stripAttachmentOnlyBootstrapPrompt(input.prompt),
+            attachments: input.attachments.map((attachment) => ({
+              type: attachment.type,
+              name: attachment.name,
+            })),
+          },
+          mNow,
+        ),
         runtimeMode: input.runtimeMode,
         interactionMode: "default",
         createdAt: new Date().toISOString(),
