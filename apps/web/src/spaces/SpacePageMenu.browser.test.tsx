@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { spaceAskAgentAtom } from "./agent/askAgentState";
 
 const mocks = vi.hoisted(() => ({
   calls: [] as string[],
@@ -12,6 +14,9 @@ const mocks = vi.hoisted(() => ({
   template: vi.fn(),
   features: {} as Record<string, true>,
   dirty: false,
+  copied: vi.fn(),
+  downloaded: vi.fn(),
+  markdown: { title: "Road/map", markdown: "# Road" },
 }));
 
 vi.mock(import("../state/spaces"), async (original) => {
@@ -22,9 +27,34 @@ vi.mock(import("../state/spaces"), async (original) => {
       ...actual.spacesEnvironment,
       duplicatePage: { permissionAtom: () => Atom.make(true) },
       setPageTemplate: { permissionAtom: () => Atom.make(true) },
+      askAgent: { permissionAtom: () => Atom.make(true) },
     } as never,
   };
 });
+
+vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
+  ...(await original()),
+  writeTextToClipboard: ((text: string) => {
+    mocks.calls.push("copy");
+    mocks.copied(text);
+    return Promise.resolve(true);
+  }) as never,
+}));
+
+vi.mock(import("~/proposedPlan"), async (original) => ({
+  ...(await original()),
+  downloadPlanAsTextFile: ((name: string, contents: string) => {
+    mocks.downloaded(name, contents);
+  }) as never,
+}));
+
+vi.mock(import("@t2code/client-runtime/spaces-markdown"), async (original) => ({
+  ...(await original()),
+  readSpacePageMarkdown: (() => {
+    mocks.calls.push("read");
+    return Promise.resolve(mocks.markdown);
+  }) as never,
+}));
 
 vi.mock(import("./pageActions"), () => ({
   useSpacesFeatures: (() => mocks.features) as never,
@@ -103,6 +133,9 @@ function reset() {
   mocks.calls.length = 0;
   mocks.duplicate.mockReset();
   mocks.template.mockReset();
+  mocks.copied.mockReset();
+  mocks.downloaded.mockReset();
+  appAtomRegistry.set(spaceAskAgentAtom, null);
   mocks.features = { pageDuplicate: true };
   mocks.dirty = false;
   localStorage.removeItem(PAGE_WIDTH_STORAGE_KEY);
@@ -127,6 +160,8 @@ describe("SpacePageMenu", () => {
       "Add sub-page",
       "Copy link",
       "Share…",
+      "Copy as Markdown",
+      "Export as Markdown",
       "Mark as template",
       "Full width",
       "Undo saved change",
@@ -153,6 +188,8 @@ describe("SpacePageMenu", () => {
     expect(labels()).toEqual([
       "Copy link",
       "Share…",
+      "Copy as Markdown",
+      "Export as Markdown",
       "Full width",
       "Undo saved change",
       "Redo saved change",
@@ -222,5 +259,40 @@ describe("SpacePageMenu", () => {
     await expect
       .element(browserPage.getByRole("menuitem", { name: "Mark as template" }))
       .toBeVisible();
+  });
+
+  it("copies and exports the page as Markdown, saving pending edits first", async () => {
+    reset();
+    mocks.dirty = true;
+    await using _screen = await render(menu());
+    await openMenu();
+    await browserPage.getByRole("menuitem", { name: "Copy as Markdown" }).click();
+    await vi.waitFor(() => expect(mocks.copied).toHaveBeenCalledWith("# Road"));
+    expect(mocks.calls).toEqual(["save", "read", "copy"]);
+
+    await openMenu();
+    await browserPage.getByRole("menuitem", { name: "Export as Markdown" }).click();
+    await vi.waitFor(() => expect(mocks.downloaded).toHaveBeenCalledTimes(1));
+    expect(mocks.downloaded).toHaveBeenCalledWith("Road map.md", "# Road\n");
+  });
+
+  it("offers Ask agent only where the server can ask, and opens the dialog for the page", async () => {
+    reset();
+    await using screen = await render(menu());
+    await openMenu();
+    await expect.element(browserPage.getByRole("menuitem", { name: "View trash" })).toBeVisible();
+    expect(labels()).not.toContain("Ask agent…");
+    await userEvent.keyboard("{Escape}");
+
+    mocks.features = { pageDuplicate: true, agentAsk: true };
+    await screen.rerender(menu());
+    await openMenu();
+    await browserPage.getByRole("menuitem", { name: "Ask agent…" }).click();
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(spaceAskAgentAtom)).toEqual({
+        environmentId,
+        pageId: target.pageId,
+      }),
+    );
   });
 });

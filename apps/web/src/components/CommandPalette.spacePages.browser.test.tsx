@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { spaceAskAgentAtom } from "../spaces/agent/askAgentState";
 import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
 
 const environmentId = EnvironmentId.make("env");
@@ -21,6 +23,24 @@ const summary = (id: string, title: string) => ({
 
 const mocks = vi.hoisted(() => ({
   searches: [] as Array<{ query: string; prefix?: boolean }>,
+  features: {} as Record<string, true>,
+  openPage: null as { environmentId: string; pageId: string } | null,
+}));
+
+vi.mock(import("@tanstack/react-router"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useParams: ((options: { select?: (params: unknown) => unknown }) =>
+      mocks.openPage === null
+        ? actual.useParams(options as never)
+        : options.select?.(mocks.openPage)) as never,
+  };
+});
+
+vi.mock(import("../spaces/pageActions"), async (original) => ({
+  ...(await original()),
+  useSpacesFeatures: (() => mocks.features) as never,
 }));
 
 vi.mock(import("../state/spaces"), async (original) => {
@@ -69,6 +89,9 @@ import { CommandPalette } from "./CommandPalette";
 function setup() {
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
   mocks.searches = [];
+  mocks.features = {};
+  mocks.openPage = null;
+  appAtomRegistry.set(spaceAskAgentAtom, null);
 }
 
 describe("CommandPalette Spaces pages", () => {
@@ -105,5 +128,42 @@ describe("CommandPalette Spaces pages", () => {
     await page.getByPlaceholder("Search pages…").fill("launch");
     await expect.element(page.getByRole("option", { name: /Launch plan/ })).toBeVisible();
     expect(page.getByRole("option", { name: /Recent roadmap/ }).elements()).toHaveLength(0);
+  });
+
+  it("offers Ask agent about this page only on a Spaces page of a server that can ask", async () => {
+    setup();
+    mocks.openPage = { environmentId, pageId: "p-plan" };
+    {
+      await using _screen = await render(<CommandPalette>{null}</CommandPalette>, {
+        router: "/spaces/env/space1/p-plan",
+      });
+      dispatchCommandPalette({ _tag: "SetOpen", open: true });
+      await expect.element(page.getByRole("option", { name: /Show comments/ })).toBeVisible();
+      expect(
+        page.getByRole("option", { name: /Ask agent about this page/ }).elements(),
+      ).toHaveLength(0);
+    }
+    useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+    mocks.features = { agentAsk: true };
+    {
+      await using _screen = await render(<CommandPalette>{null}</CommandPalette>, {
+        router: "/spaces/env/space1/p-plan",
+      });
+      dispatchCommandPalette({ _tag: "SetOpen", open: true });
+      await page.getByRole("option", { name: /Ask agent about this page/ }).click();
+      await vi.waitFor(() =>
+        expect(appAtomRegistry.get(spaceAskAgentAtom)).toEqual({ environmentId, pageId: "p-plan" }),
+      );
+    }
+    useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+    mocks.openPage = null;
+    {
+      await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+      dispatchCommandPalette({ _tag: "SetOpen", open: true });
+      await expect.element(page.getByRole("option", { name: /Open Spaces/ })).toBeVisible();
+      expect(
+        page.getByRole("option", { name: /Ask agent about this page/ }).elements(),
+      ).toHaveLength(0);
+    }
   });
 });

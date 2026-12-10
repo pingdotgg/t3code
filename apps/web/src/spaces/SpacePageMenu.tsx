@@ -4,9 +4,11 @@ import { useContext, useState, type RefObject } from "react";
 import type { AtomRegistry } from "effect/reactivity";
 import {
   ArrowUpRightIcon,
+  ClipboardCopyIcon,
   CopyIcon,
   CopyMinusIcon,
   EllipsisIcon,
+  FileDownIcon,
   FilePlusIcon,
   FolderInputIcon,
   LayoutTemplateIcon,
@@ -14,6 +16,7 @@ import {
   PanelRightIcon,
   Redo2Icon,
   Share2Icon,
+  BotIcon,
   Trash2Icon,
   Undo2Icon,
 } from "lucide-react";
@@ -35,6 +38,8 @@ import {
 import { toastManager } from "../components/ui/toast";
 import { useMainAppThreadRef, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import { useRightPanelStore } from "../rightPanelStore";
+import { openSpaceAskAgent } from "./agent/askAgentState";
+import { copySpacePageMarkdown, exportSpacePageMarkdown } from "./agent/pageMarkdown";
 import { duplicateSpacePage, setSpacePageTemplate, useSpacesFeatures } from "./pageActions";
 import { usePageFullWidth } from "./pageWidth";
 import type { SpaceSavedHistoryHandle } from "./savedHistory";
@@ -45,7 +50,7 @@ import type { SpaceStructureHandle } from "./SpaceStructureControls";
 
 const NO_HISTORY = { undo: false, redo: false };
 
-// Duplicating reads the saved revision, so edits still waiting on the autosave go out first.
+// Duplicating, copying and exporting read the saved revision, so edits still waiting on the autosave go out first.
 async function saveOpenDocument(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
@@ -98,6 +103,7 @@ export function SpacePageMenu({
   const features = useSpacesFeatures(environmentId);
   const canDuplicate = useAtomValue(spacesEnvironment.duplicatePage.permissionAtom(environmentId));
   const canTemplate = useAtomValue(spacesEnvironment.setPageTemplate.permissionAtom(environmentId));
+  const canAsk = useAtomValue(spacesEnvironment.askAgent.permissionAtom(environmentId));
   const mainAppThreadRef = useMainAppThreadRef();
   const navigateToMainApp = useNavigateToMainApp();
   const [fullWidth, setFullWidth] = usePageFullWidth(page.id);
@@ -110,6 +116,8 @@ export function SpacePageMenu({
     void saveOpenDocument(registry, environmentId, page.id).then(() =>
       duplicateSpacePage({ environmentId, page, includeSubpages, open: onOpenPage, registry }),
     );
+  const afterSave = (run: () => unknown) =>
+    void saveOpenDocument(registry, environmentId, page.id).then(run);
   return (
     <Menu
       onOpenChange={(open) => {
@@ -131,6 +139,15 @@ export function SpacePageMenu({
         </TooltipPopup>
       </Tooltip>
       <MenuPopup align="end">
+        {features.agentAsk === true ? (
+          <MenuItem
+            disabled={!canAsk}
+            onClick={() => afterSave(() => openSpaceAskAgent({ environmentId, pageId: page.id }))}
+          >
+            <BotIcon />
+            <T>Ask agent…</T>
+          </MenuItem>
+        ) : null}
         {duplicable ? (
           <>
             <MenuItem disabled={!canDuplicate} onClick={() => duplicate(true)}>
@@ -177,6 +194,26 @@ export function SpacePageMenu({
           <Share2Icon />
           <T>Share…</T>
         </MenuItem>
+        {isV2 ? (
+          <>
+            <MenuItem
+              onClick={() =>
+                afterSave(() => copySpacePageMarkdown({ environmentId, pageId: page.id }))
+              }
+            >
+              <ClipboardCopyIcon />
+              <T>Copy as Markdown</T>
+            </MenuItem>
+            <MenuItem
+              onClick={() =>
+                afterSave(() => exportSpacePageMarkdown({ environmentId, pageId: page.id }))
+              }
+            >
+              <FileDownIcon />
+              <T>Export as Markdown</T>
+            </MenuItem>
+          </>
+        ) : null}
         {duplicable ? (
           <MenuItem
             disabled={!canTemplate}

@@ -1,4 +1,4 @@
-import { useGT, T, Var } from "gt-react";
+import { useGT, T } from "gt-react";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -25,9 +25,7 @@ import { useEnvironmentQuery } from "../state/query";
 import { useEnvironment } from "../state/environments";
 import { spacesEnvironment, useSpacesAvailability } from "../state/spaces";
 import { Button } from "../components/ui/button";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
-import { useRelativeTimeState } from "../hooks/useRelativeTimeState";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { RowPeekContext } from "./databases/row/rowPeekContext";
 import { SpacePinButton } from "./SpacePinButton";
@@ -37,6 +35,9 @@ import { SpacesUnavailable } from "./SpacesUnavailable";
 import { SpaceDocumentSurface } from "./SpaceDocumentSurface";
 import { SpaceTitleSkeleton } from "./SpaceSkeletons";
 import { SpacePageMenu } from "./SpacePageMenu";
+import { SpacePageAgentChanges, SpacePageEditedBy } from "./SpacePageEditedBy";
+import { SpacePageSessions } from "./SpacePageSessions";
+import { useSpacePageActivity } from "./agent/agentActivity";
 import { usePageFullWidth } from "./pageWidth";
 import type { SpaceSavedHistoryHandle } from "./savedHistory";
 import type { SpaceRecoveryHandle } from "./SpaceRecoveryControls";
@@ -110,6 +111,7 @@ function SpacePageSurfaceBody(props: SpacePageSurfaceProps) {
   const availability = useSpacesAvailability(props.target.environmentId);
   const router = useRouter();
   const history = useRef<SpaceSavedHistoryHandle>(null);
+  const activity = useSpacePageActivity(props.target, null);
   const current = () => {
     if (!canBrowseSpaces(availability)) return false;
     if (props.peek) return props.peek.isOpen(props.target.pageId);
@@ -158,13 +160,14 @@ function SpacePageSurfaceBody(props: SpacePageSurfaceProps) {
       data-space-comments-wide=""
       className="@container/space-page flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
     >
-      <SpacePageMetadata {...props} history={history} onOpenPage={openSource}>
+      <SpacePageMetadata {...props} history={history} activity={activity} onOpenPage={openSource}>
         <SpaceDocumentSurface
           key={JSON.stringify([props.target.environmentId, props.target.pageId])}
           target={props.target}
           current={current}
           onOpenSource={openSource}
           historyRef={history}
+          agentChanges={activity.changed}
         />
       </SpacePageMetadata>
     </section>
@@ -215,35 +218,18 @@ function PageColumn({
   );
 }
 
-function EditedMeta({ updatedAt }: { updatedAt: string }) {
-  const relative = useRelativeTimeState(updatedAt);
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="text-xs text-muted-foreground max-sm:hidden" />}>
-        <T>
-          Edited<Var> </Var>
-        </T>
-        {relative.status === "relative"
-          ? relative.suffix
-            ? `${relative.value} ${relative.suffix}`
-            : relative.value
-          : updatedAt}
-      </TooltipTrigger>
-      <TooltipPopup side="bottom">{new Date(updatedAt).toLocaleString()}</TooltipPopup>
-    </Tooltip>
-  );
-}
-
 function SpacePageMetadata({
   target,
   fullPage = false,
   threadRef,
   peek,
   history,
+  activity,
   onOpenPage,
   children,
 }: SpacePageSurfaceProps & {
   history: RefObject<SpaceSavedHistoryHandle | null>;
+  activity: ReturnType<typeof useSpacePageActivity>;
   onOpenPage: (target: SpacePageNavigationTarget) => void;
   children: ReactNode;
 }) {
@@ -432,7 +418,9 @@ function SpacePageMetadata({
           </nav>
         }
       >
-        <EditedMeta updatedAt={page.updatedAt} />
+        <SpacePageEditedBy environmentId={target.environmentId} page={page} />
+        <SpacePageAgentChanges activity={activity} />
+        <SpacePageSessions environmentId={target.environmentId} pageId={page.id} />
         <SpaceCommentsButton environmentId={target.environmentId} pageId={page.id} />
         <SpacePageShareStatus environmentId={target.environmentId} pageId={page.id} />
         <SpacePinButton environmentId={target.environmentId} page={page} />
