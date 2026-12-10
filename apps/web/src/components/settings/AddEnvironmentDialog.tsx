@@ -231,6 +231,8 @@ export function AddEnvironmentDialog({
   }
   // Leaving the page takes the dialog away without closing it, so the same is done here.
   const releaseUnfinishedSignIn = useEffectEvent(() => {
+    // Counts as closing, so a save still running gives its sign-in up if it does not save.
+    savedBackendSessionRef.current += 1;
     signInStartRef.current?.abort();
     if (remoteStep.kind === "gateway" && !signInSavingRef.current) {
       void cancelGatewaySignIn(remoteStep.signIn);
@@ -406,6 +408,8 @@ You signed in as someone else. What this device stored for the last account is c
         );
         if (confirmed !== true) {
           signInSavingRef.current = false;
+          // Gone meanwhile, the dialog cannot offer this sign-in again.
+          if (session !== savedBackendSessionRef.current) void cancelGatewaySignIn(signIn);
           return;
         }
         result = await completeGatewaySignIn({ signIn, grant, acceptAnotherAccount: true });
