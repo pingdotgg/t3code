@@ -4841,6 +4841,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           threadId: input.threadId,
           terminalId,
           sequence: eventStamp.sequence,
+          sessionGeneration: session.sessionGeneration,
           ...(pendingControlSequence === "" ? {} : { pendingControlSequence }),
         });
       }),

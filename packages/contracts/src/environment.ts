@@ -145,7 +145,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   queuePreconditions: Schema.optionalKey(Schema.Boolean),
   /** Starting a message with expectedMessage leaves the other held messages paused. */
   singleQueuedStart: Schema.optionalKey(Schema.Boolean),
-  /** Guards queued starts and Resume against checkout changes and honors preserveHeldQueue. */
+  /** Guards queued starts and Resume against checkout changes. Older hosts need preserveHeldQueue. */
   queueCheckoutPreconditions: Schema.optionalKey(Schema.Boolean),
   /** Checks the queued message's original checkout before it can join a running turn. */
   queuedSteerCheckout: Schema.optionalKey(Schema.Boolean),

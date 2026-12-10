@@ -23,7 +23,7 @@ import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import { isFilesystemRoot, makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
@@ -424,6 +424,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
     const git = yield* GitWorkflowService.GitWorkflowService;
+    const taskFolders = yield* TaskFolders.TaskFolders;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const restore = yield* makeRestoreMissingWorktree;
     // Sends and terminals restore before dispatch, so turn start finds the checkout present and
@@ -484,6 +485,24 @@ export const layerThreadWorktreeRestore = Layer.effect(
             (yield* fileSystem.stat(directory)).type !== "Directory"
           ) {
             return false;
+          }
+          if (thread.worktreePath !== null) {
+            if (
+              path.resolve(directory) !== directory ||
+              isFilesystemRoot(yield* fileSystem.realPath(directory), path)
+            ) {
+              return false;
+            }
+            const folder = yield* taskFolders.find(directory);
+            if (folder !== null) {
+              return (
+                folder.projectId === thread.projectId &&
+                folder.projectRoot === path.resolve(project.value.workspaceRoot) &&
+                folder.projectPath === directory &&
+                expected.branch !== null &&
+                (yield* taskFolders.checkoutBranch(folder)) === expected.branch
+              );
+            }
           }
           return (yield* git.currentBranch(directory)) === expected.branch;
         },

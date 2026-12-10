@@ -18,7 +18,11 @@ import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 
 import * as ServerConfig from "../config.ts";
+import { layerRealGit } from "../orchestration-v2/ProviderTurnStartService.testkit.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { layerThreadWorktreeRestore, ThreadWorktreeRestore } from "./restoreMissingWorktree.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import {
@@ -944,6 +948,61 @@ it.live("selects every tracked repository up to eight and none beyond", () =>
   ),
 );
 
+it.live("checks a queued reply against the registered checkout inside a plain task folder", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = path.join(tmp, "shop");
+      const { taskFolder, branch } = yield* create("feature", [{ path: api }]);
+      const { projectPath: directory } = taskFolder;
+      const checkout = taskFolder.repositories[0]!.worktreePath;
+      const thread = { id: threadId, projectId, worktreePath: directory, branch };
+      const restore = yield* ThreadWorktreeRestore;
+      const matches = restore.matchesCheckout(thread, {
+        projectId,
+        directory,
+        worktreePath: directory,
+        branch,
+      });
+      assert.isTrue(yield* matches);
+      yield* run(checkout, "switch", "-c", "other");
+      assert.isFalse(yield* matches);
+      yield* run(checkout, "switch", branch);
+      // A copied .git file still names the right branch, but Git registered the checkout elsewhere.
+      const moved = path.join(tmp, "moved");
+      yield* run(api, "worktree", "move", checkout, moved);
+      yield* fileSystem.copy(moved, checkout);
+      assert.equal(yield* run(checkout, "branch", "--show-current"), branch);
+      assert.isFalse(yield* matches);
+    }).pipe(
+      Effect.provide(
+        layerThreadWorktreeRestore.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerRealGit,
+              ServerSettings.layerTest(),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () =>
+                  Effect.succeedSome({
+                    id: projectId,
+                    workspaceRoot: state.workspaceRoot,
+                    title: "Shop",
+                    defaultModelSelection: null,
+                    scripts: [],
+                    deletedAt: null,
+                    createdAt: "2026-06-21T00:00:00.000Z",
+                    updatedAt: "2026-06-21T00:00:00.000Z",
+                  }),
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
 it.live("adds a repository to an existing task folder on the thread's branch", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -981,6 +1040,7 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       yield* run(apiPath, "switch", "-c", "other");
       const switched = yield* taskFolders.addRepository(addWeb).pipe(Effect.flip);
       assert.include(switched.detail, "changed");
+      assert.equal(switched.checkoutBranch, "other");
       assert.isFalse(yield* fileSystem.exists(path.join(root, "web")));
       yield* run(apiPath, "switch", "feature");
       const withWeb = yield* taskFolders.addRepository(addWeb);

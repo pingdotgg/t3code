@@ -457,6 +457,7 @@ const TerminalErrorEvent = Schema.Struct({
 const TerminalClearedEvent = Schema.Struct({
   ...TerminalEventBaseSchema.fields,
   type: Schema.Literal("cleared"),
+  sessionGeneration: TerminalSessionSnapshot.fields.sessionGeneration,
   pendingControlSequence: Schema.optionalKey(Schema.String),
 });
 

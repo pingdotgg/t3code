@@ -149,6 +149,8 @@ export type WorkspaceApproveLayoutCommandsInput = typeof WorkspaceApproveLayoutC
 export class TaskFolderError extends Schema.TaggedError<TaskFolderError>()("TaskFolderError", {
   operation: Schema.Literals(["plan", "create", "add-repository", "remove", "read", "approve"]),
   detail: Schema.String,
+  /** Only for a refused checkout guard. Null when Git could not verify a branch. */
+  checkoutBranch: Schema.optionalKey(Schema.NullOr(NonBlankString)),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {

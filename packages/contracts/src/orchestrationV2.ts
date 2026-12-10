@@ -965,7 +965,7 @@ export const OrchestrationV2Run = Schema.Struct({
   expectedCheckout: Schema.optional(RunCheckout),
   /** A later Resume must not silently adopt a different checkout from the thread. */
   resumeCheckout: Schema.optional(RunCheckout),
-  /** An online reply can steer or start separately only in its original checkout. */
+  /** An explicit queue checkout remains binding even without a known branch or resolved scope. */
   guardQueuedStart: Schema.optional(Schema.Literal(true)),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */
   freshContext: Schema.optional(Schema.Boolean),

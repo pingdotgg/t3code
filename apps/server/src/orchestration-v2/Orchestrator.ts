@@ -485,6 +485,18 @@ function canStartInCheckout(run: OrchestrationV2Run, checkout: Checkout): boolea
   return original === undefined || sameCheckout(checkout, original);
 }
 
+// Web and mobile can omit queueCheckout. Their saved branch is binding once
+// the workspace is resolved, including for messages queued before an upgrade.
+function guardsQueuedCheckout(
+  run: OrchestrationV2Run,
+  root: OrchestrationV2ExecutionNode,
+): boolean {
+  return (
+    run.guardQueuedStart === true ||
+    (run.resumeCheckout?.branch != null && root.checkpointScopeId !== null)
+  );
+}
+
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
   readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
@@ -3380,7 +3392,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
         ...(queuedRun.resumeCheckout &&
-          (queuedRun.guardQueuedStart
+          (guardsQueuedCheckout(queuedRun, rootNode)
             ? { expectedCheckout: queuedRun.resumeCheckout }
             : { resumeCheckout: checkoutAt(projection.thread, executionCwd) })),
         providerThreadId: queuedProviderThread.id,
@@ -13494,12 +13506,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "This reply needs a separate turn to check the folder and branch.",
       });
     }
-    const original = queuedRun.guardQueuedStart ? queuedRun.resumeCheckout : undefined;
+    const guarded = guardsQueuedCheckout(queuedRun, queuedRootNode);
+    const original = guarded ? queuedRun.resumeCheckout : undefined;
     const checked = command[verifiedCheckout];
     // A parked steer is delivered internally when the provider reports its turn.
     // The worker checks Git again for both immediate and parked deliveries.
     if (
-      queuedRun.guardQueuedStart &&
+      guarded &&
       (original === undefined ||
         target === undefined ||
         !canStartInCheckout(target, original) ||

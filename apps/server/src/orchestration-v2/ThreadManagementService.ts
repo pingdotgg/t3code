@@ -855,8 +855,12 @@ const make = Effect.gen(function* () {
         runIds: [command.queuedRunId],
       });
       const queued = runs.find((run) => run.id === command.queuedRunId);
-      const checkout = queued?.guardQueuedStart && queued.resumeCheckout;
-      if (checkout && (yield* worktreeRestore.matchesCheckout(thread, checkout))) {
+      const checkout = queued?.resumeCheckout;
+      if (
+        checkout &&
+        (queued.guardQueuedStart || checkout.branch !== null) &&
+        (yield* worktreeRestore.matchesCheckout(thread, checkout))
+      ) {
         return yield* orchestrator.dispatch({
           ...command,
           [Orchestrator.verifiedCheckout]: checkout,

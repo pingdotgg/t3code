@@ -10954,6 +10954,43 @@ it.effect(
     }).pipe(Effect.provide(layerCheckout)),
 );
 
+it.effect("Steer now checks the original branch of a message queued on the web", () =>
+  Effect.gen(function* () {
+    const { git, threads, threadId } = yield* checkoutFixture;
+    yield* git("switch", "--orphan", "main");
+    for (const text of ["active", "queued"]) {
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(text),
+        threadId,
+        messageId: MessageId.make(text),
+        text,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "queue_after_active" },
+      });
+    }
+    const { runs, messages } = yield* threads.getThreadProjection(threadId);
+    const queued = runs[1]!;
+    const message = messages.find((m) => m.id === queued.userMessageId)!;
+    yield* git("switch", "--orphan", "other");
+    const refused = yield* threads
+      .dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make("steer"),
+        threadId,
+        queuedRunId: queued.id,
+        targetRunId: runs[0]!.id,
+        expectedMessage: { id: message.id, updatedAt: DateTime.formatIso(message.updatedAt) },
+      })
+      .pipe(Effect.flip);
+    assert.ok(refused._tag === "OrchestratorCommandRejectedError");
+    assert.equal(refused.cause, CHECKOUT_REFUSAL);
+    assert.deepEqual((yield* threads.getThreadProjection(threadId)).runs, runs);
+  }).pipe(Effect.provide(layerCheckout)),
+);
+
 it.effect("a guarded Resume and Send now cannot follow a changed thread to another branch", () =>
   Effect.gen(function* () {
     const { target, directory, git, threads, threadId, orchestrator } = yield* checkoutFixture;
