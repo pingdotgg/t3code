@@ -6,6 +6,7 @@ import {
   type ProviderInstallState,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { Cause } from "effect";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -76,6 +77,14 @@ const publish = () =>
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
   ensureLocalApi: () => ({ dialogs: { confirm: setup.confirm } }) as never,
+}));
+
+vi.mock(import("./ProviderAuthTerminal"), () => ({
+  default: (({ onResponse }) => (
+    <button type="button" onClick={() => onResponse({ type: "terminal", data: "a" })}>
+      Terminal input
+    </button>
+  )) as typeof import("./ProviderAuthTerminal").default,
 }));
 
 import { ProviderSetupSection } from "./ProviderSetupSection";
@@ -207,5 +216,38 @@ describe("Antigravity setup", () => {
       }),
     );
     expect(screen.occurrences("Signed in.")).toBe(1);
+  });
+});
+
+describe("terminal sign-in", () => {
+  it("clears a failed terminal response once the account is signed in", async () => {
+    resetSetup();
+    setup.respondAuth.mockReset().mockResolvedValue({
+      _tag: "Failure",
+      cause: Cause.fail(new Error("This sign-in interaction is no longer available.")),
+    });
+    setup.auth = authState({
+      authorizationUrl: null,
+      interaction: { type: "terminal", id: "terminal", output: "" },
+    });
+    await using screen = await renderSetup();
+    await expect.poll(() => screen.button("Terminal input")).not.toBeNull();
+    await screen.click("Terminal input");
+    await expect
+      .poll(() => screen.container.querySelector('[role="alert"]')?.textContent ?? null)
+      .toBe("The provider sign-in terminal is no longer available.");
+
+    setup.auth = authState({
+      phase: "succeeded",
+      authorizationUrl: null,
+      message: "Sign-in complete.",
+    });
+    await screen.rerender(
+      section({
+        provider: { ...provider, status: "ready", auth: { status: "authenticated" } },
+      }),
+    );
+    expect(screen.occurrences("Signed in.")).toBe(1);
+    expect(screen.container.querySelector('[role="alert"]')).toBeNull();
   });
 });
