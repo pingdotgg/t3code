@@ -862,6 +862,35 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Chapter Two The Storm");
   });
 
+  it("cuts long EPUB titles before a flag or joined emoji that crosses the limit", async () => {
+    const flagged = `${"a".repeat(118)}🇯🇵 tail`;
+    const family = `${"b".repeat(117)}👨‍👩‍👧 tail`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">${flagged}</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("a.xhtml", "<html><body><p>First.</p></body></html>")
+      .file("b.xhtml", `<html><body><h1>${family}</h1></body></html>`);
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "a".repeat(118) }]);
+    expect((await book.page(1)).title).toBe("b".repeat(117));
+  });
+
   it("applies an EPUB stylesheet imported with a supports() condition", async () => {
     const archive = new JSZip()
       .file(
