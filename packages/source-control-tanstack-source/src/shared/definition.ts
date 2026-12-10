@@ -1,10 +1,10 @@
 import { makeProviderSettingsSchema, SourceControlProviderKind } from "@t3tools/contracts";
+import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
   defineSourceControl,
   hostCredentialSettingsFields,
-  isChangeRequestInProjectRepository,
   isChangeRequestOnProjectHost,
   parseChangeRequestPath,
   parseCommitPath,
@@ -191,8 +191,16 @@ export const definition = defineSourceControl({
     isTanStackSourceHost(hostname)
       ? { kind: KIND, name: "TanStack Source", baseUrl: `https://${TANSTACK_SOURCE_HOST}` }
       : null,
-  isChangeRequestInRepository: (identity, link) =>
-    isChangeRequestInProjectRepository(projectChangeRequestHost(identity, KIND), identity, link),
+  isChangeRequestInRepository: (identity, link) => {
+    if (!isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link))
+      return false;
+    const projectKey = canonicalRepositoryPath(identity.canonicalKey);
+    const linkKey = canonicalRepositoryPath(`${link.host}/${link.repository}`);
+    return (
+      (canonicalRepositoryKey(projectKey) ?? projectKey) ===
+      (canonicalRepositoryKey(linkKey) ?? linkKey)
+    );
+  },
   canReadChangeRequestOnHost: (identity, link) =>
     isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link),
   settings,
