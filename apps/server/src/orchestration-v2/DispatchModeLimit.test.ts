@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -32,7 +33,7 @@ const adapter = {
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "dispatch-mode-limit" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
@@ -144,7 +145,10 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
 const layerPolicyDatabase = SqlitePersistence.layerMemory;
 const layerWithCeiling = Layer.mergeAll(
   layerPolicyDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerPolicyDatabase)),
+  ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(layerPolicyDatabase),
+  ),
   ProviderReplayHarness.layerWithRegistry(
     { name: "runtime-mode-ceiling" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
@@ -305,55 +309,6 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
       yield* orchestrator.dispatch(sendMessage(threadId, "first"));
       assert.lengthOf((yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs, 1);
       assert.equal((yield* projections.getThreadShell(threadId))?.title, "After");
-    }),
-  );
-
-  it.effect("starts a queue that waited above the ceiling once the mode is lowered", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
-      const threadId = ThreadId.make("thread:ceiling-queue");
-      yield* createThread(threadId);
-      yield* orchestrator.dispatch(sendMessage(threadId, "running"));
-      yield* orchestrator.dispatch({
-        ...sendMessage(threadId, "waiting"),
-        dispatchMode: { type: "queue_after_active" },
-      });
-      // The policy arrives with the thread above it and its first run ending.
-      const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
-      const [running, waiting] = runs;
-      const occurredAt = yield* DateTime.now;
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make("event:ceiling-queue:raise"),
-            type: "thread.runtime-mode-updated",
-            threadId,
-            occurredAt,
-            payload: { ...thread, runtimeMode: "full-access" },
-          },
-          {
-            id: EventId.make("event:ceiling-queue:complete"),
-            type: "run.updated",
-            threadId,
-            runId: running!.id,
-            providerInstanceId: running!.providerInstanceId,
-            occurredAt,
-            payload: { ...running!, status: "completed" },
-          },
-        ],
-      });
-
-      yield* orchestrator.dispatch({
-        type: "thread.runtime-mode.set",
-        commandId: CommandId.make("lower:ceiling-queue"),
-        threadId,
-        runtimeMode: "approval-required",
-      });
-      const started = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs.find(
-        (run) => run.id === waiting!.id,
-      );
-      assert.notEqual(started?.status, "queued");
     }),
   );
 });

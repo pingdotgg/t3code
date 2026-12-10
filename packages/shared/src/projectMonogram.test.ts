@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { countProjectMonogramGraphemes, projectMonogram } from "./projectMonogram.ts";
+
+describe("projectMonogram", () => {
+  it("uses two letters for Latin names", () => {
+    expect(projectMonogram("Paseo")).toBe("PO");
+    expect(projectMonogram("OpenLess")).toBe("OS");
+    expect(projectMonogram("Auto Monogram")).toBe("AM");
+    expect(projectMonogram("web2 app")).toBe("W2");
+    expect(projectMonogram("Café Ünïcode")).toBe("CÜ");
+  });
+
+  it("uses one character for CJK names", () => {
+    expect(projectMonogram("健康顾问")).toBe("健");
+    expect(projectMonogram("定时任务与编排")).toBe("定");
+    expect(projectMonogram("ひらがな")).toBe("ひ");
+    expect(projectMonogram("カタカナ")).toBe("カ");
+    expect(projectMonogram("건강 상담")).toBe("건");
+    expect(projectMonogram("〆切管理")).toBe("〆");
+    expect(projectMonogram("ー長")).toBe("ー");
+    expect(projectMonogram("か\u309Aな")).toBe("か\u309A");
+  });
+
+  it("keeps a Chakma conjunct whole instead of joining its virama to another letter", () => {
+    expect(projectMonogram("\u{11107}\u{11133}\u{11125}\u{11122}")).toBe(
+      "\u{11107}\u{11133}\u{11125}\u{11122}",
+    );
+    expect(projectMonogram("a\u{11133}\u{11108}")).toBe("A\u{11133}\u{11108}");
+  });
+
+  it("shows a lone Tibetan stack once", () => {
+    expect(projectMonogram("སྒྲ")).toBe("སྒྲ");
+    expect(projectMonogram("སྐ")).toBe("སྐ");
+  });
+});
+
+describe("countProjectMonogramGraphemes", () => {
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+  it("counts each conjunct as one grapheme where ICU splits it", () => {
+    expect(countProjectMonogramGraphemes("\u0C95\u0CCD\u0CB7\u0C95\u0CCD\u0CB7", segmenter)).toBe(
+      2,
+    );
+    expect(countProjectMonogramGraphemes("\u0A15\u0A4D\u0A38\u0A15\u0A4D\u0A38", segmenter)).toBe(
+      2,
+    );
+    expect(
+      countProjectMonogramGraphemes("\u0D9A\u0DCA\u200D\u0DC2\u0D9A\u0DCA\u200D\u0DC2", segmenter),
+    ).toBe(2);
+    expect(countProjectMonogramGraphemes("\u0CB8\u0CCD\u0CA4\u0CCD\u0CB0\u0CC0", segmenter)).toBe(
+      1,
+    );
+  });
+
+  it("still counts separate letters", () => {
+    expect(countProjectMonogramGraphemes("\u0C95\u0C95\u0C95", segmenter)).toBe(3);
+    expect(countProjectMonogramGraphemes("ABC", segmenter)).toBe(3);
+  });
+});

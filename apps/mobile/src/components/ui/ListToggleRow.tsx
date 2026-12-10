@@ -33,8 +33,8 @@ export function ListToggleRow(
           <Pressable
             accessibilityLabel={
               picked
-                ? gt("Set {label} off for selected environments", { label: props.label })
-                : gt("Set {label} on for selected environments", { label: props.label })
+                ? gt`Set ${{ label: props.label }} off for selected environments`
+                : gt`Set ${{ label: props.label }} on for selected environments`
             }
             accessibilityRole="button"
             accessibilityHint={props.description}
@@ -52,6 +52,7 @@ export function ListToggleRow(
             accessibilityLabel={props.label}
             accessibilityHint={props.description}
             disabled={props.disabled}
+            style={{ alignSelf: "center" }}
             onValueChange={pick}
             value={props.value}
           />

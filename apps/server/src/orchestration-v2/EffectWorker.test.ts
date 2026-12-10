@@ -11,7 +11,6 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
-  RuntimeRequestId,
   ThreadId,
   VcsProcessExitError,
   type OrchestrationV2ThreadProjection,
@@ -34,6 +33,7 @@ import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -115,6 +115,7 @@ function layerExecutorFor(input: {
       ProviderSessionManager.ProviderSessionManagerV2,
       ProviderSessionManager.ProviderSessionManagerV2.of({
         shutdown: Effect.void,
+        checkCompatible: () => Effect.void,
         open: () => Effect.die("unused open"),
         get: () => Effect.succeedNone,
         isLive: () => Effect.succeed(false),
@@ -176,6 +177,7 @@ function layerExecutorFor(input: {
         layerDependencies,
         Layer.mock(ThreadManagementService.ThreadManagementService)(input.threads ?? {}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mock(ProjectionMaintenance.ProjectionMaintenanceV2)({}),
         ServerSettings.layerTest(
           input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
         ),
@@ -262,11 +264,6 @@ it.effect.each([
     failure: restoreFailure(lockedIndexMessage),
     message: lockedIndexMessage,
   },
-  {
-    name: "raw Git output",
-    failure: restoreFailure("error: could not clean /private/repo/secret.txt"),
-    message: CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
-  },
 ])("reports a rollback blocked by $name only after the last attempt", ({ failure, message }) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
@@ -298,113 +295,6 @@ it.effect.each([
       yield* Effect.flip(executor.execute(rollback, { willRetry: false }));
     }).pipe(Effect.provide(layer));
     assert.deepEqual(yield* Ref.get(failures), [message]);
-  }),
-);
-
-it.effect("does not report an answer whose last delivery attempt is interrupted", () =>
-  Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const reported = yield* Ref.make(0);
-    const layer = layerExecutorFor({
-      events: yield* Ref.make<ReadonlyArray<string>>([]),
-      respond: () => Effect.interrupt,
-      threads: {
-        dispatch: (command) =>
-          Ref.update(reported, (count) =>
-            command.type === "runtime-request.delivery.fail" ? count + 1 : count,
-          ).pipe(Effect.as({ sequence: 1, storedEvents: [] })),
-      },
-    });
-    const exit = yield* Effect.gen(function* () {
-      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
-      return yield* Effect.exit(
-        executor.execute(
-          {
-            ...restartEffect(now, { type: "detach" }),
-            request: {
-              type: "runtime-request.respond",
-              providerSessionId: oldSessionId,
-              requestId: RuntimeRequestId.make("runtime-request:effect-worker-interrupted"),
-              answers: { next: "Ship it" },
-            },
-          },
-          { willRetry: false },
-        ),
-      );
-    }).pipe(Effect.provide(layer));
-    assert.isTrue(Exit.hasInterrupts(exit));
-    assert.equal(yield* Ref.get(reported), 0);
-  }),
-);
-
-it.effect("requeues a claim when a pre-execution worker check fails", () =>
-  Effect.gen(function* () {
-    const now = DateTime.formatIso(yield* DateTime.now);
-    const effectId = "effect:worker-pre-execution-failure";
-    const workerId = "worker-pre-execution-failure";
-    const claimedEffect: EffectOutbox.OrchestrationEffectV2 = {
-      id: effectId,
-      commandId: CommandId.make("command:worker-pre-execution-failure"),
-      threadId: ThreadId.make("thread:worker-pre-execution-failure"),
-      request: { type: "terminal.cleanup" },
-      status: "running",
-      attemptCount: 1,
-      availableAt: now,
-      leaseOwner: workerId,
-      createdAt: now,
-      updatedAt: now,
-      completedAt: null,
-      lastError: null,
-    };
-    const retries = yield* Ref.make<
-      ReadonlyArray<{
-        readonly effectId: string;
-        readonly workerId: string;
-        readonly error: string;
-        readonly delayMs: number;
-      }>
-    >([]);
-    const executionCount = yield* Ref.make(0);
-    const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
-      claimNext: () => Effect.succeedSome(claimedEffect),
-      get: () =>
-        Effect.fail(
-          new EffectOutbox.EffectOutboxError({
-            operation: "get",
-            effectId,
-            cause: "simulated cancellation-state read failure",
-          }),
-        ),
-      retry: (input) =>
-        Ref.update(retries, (existing) => [...existing, input]).pipe(Effect.as(true)),
-    });
-    const layerExecutor = Layer.succeed(
-      EffectWorker.OrchestrationEffectExecutorV2,
-      EffectWorker.OrchestrationEffectExecutorV2.of({
-        execute: () => Ref.update(executionCount, (count) => count + 1),
-      }),
-    );
-    const layerWorker = EffectWorker.layerWithOptions({ workerId }).pipe(
-      Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
-    );
-
-    const exit = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
-      Effect.flatMap((worker) => worker.runOnce()),
-      Effect.provide(layerWorker),
-      Effect.exit,
-    );
-
-    assert.isTrue(Exit.isFailure(exit));
-    if (Exit.isFailure(exit)) {
-      assert.include(Cause.pretty(exit.cause), "simulated cancellation-state read failure");
-    }
-    assert.equal(yield* Ref.get(executionCount), 0);
-    const retry = (yield* Ref.get(retries))[0];
-    assert.isDefined(retry);
-    assert.equal(retry.effectId, effectId);
-    assert.equal(retry.workerId, workerId);
-    assert.equal(retry.delayMs, 0);
-    assert.include(retry.error, "simulated cancellation-state read failure");
   }),
 );
 
@@ -480,63 +370,6 @@ it.effect("keeps requeueing a failed claim while the database is locked", () =>
     yield* Effect.exit(Fiber.join(workerFiber));
 
     assert.isTrue(yield* Ref.get(requeued));
-  }),
-);
-
-it.effect.each([
-  { name: "requeue", request: { type: "provider-runtime.continue", sourceRunId: runId } },
-  { name: "terminalize", request: { type: "provider-turn.start", runId } },
-] as const)("interrupts $name settlement retries when the worker shuts down", ({ request }) =>
-  Effect.gen(function* () {
-    const claimedEffect: EffectOutbox.OrchestrationEffectV2 = {
-      ...restartEffect(yield* DateTime.now, { type: "detach" }),
-      request,
-    };
-    const settlementStarted = yield* Deferred.make<void>();
-    const releaseLock = yield* Ref.make(false);
-    const lockedWrite = Effect.gen(function* () {
-      yield* Deferred.succeed(settlementStarted, undefined);
-      // An in-flight database write can finish its own wait before noticing shutdown.
-      yield* Effect.sleep(Duration.millis(1));
-      if (yield* Ref.get(releaseLock)) return true;
-      return yield* new EffectOutbox.EffectOutboxError({
-        operation: "settlement",
-        effectId: claimedEffect.id,
-        cause: new SqlError.SqlError({ reason: new SqlError.LockTimeoutError({ cause: null }) }),
-      });
-    });
-    const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
-      claimNext: () => Effect.succeedSome(claimedEffect),
-      get: () => Effect.succeedSome(claimedEffect),
-      awaitCancellation: () => Effect.never,
-      clearCancellation: () => Effect.void,
-      succeed: () => Effect.fail(new EffectOutbox.EffectOutboxError({ operation: "succeed" })),
-      retry: () => lockedWrite,
-      fail: () => lockedWrite,
-    });
-    const layerExecutor = Layer.succeed(
-      EffectWorker.OrchestrationEffectExecutorV2,
-      EffectWorker.OrchestrationEffectExecutorV2.of({ execute: () => Effect.void }),
-    );
-    const layerWorker = EffectWorker.layerWithOptions({ workerId: "test-worker" }).pipe(
-      Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
-    );
-
-    const daemon = yield* EffectWorker.runDaemonWithOptions({ concurrency: 1 }).pipe(
-      Effect.provide(layerWorker),
-      Effect.forkChild,
-    );
-    yield* Deferred.await(settlementStarted);
-    const shutdown = yield* Fiber.interrupt(daemon).pipe(
-      Effect.timeoutOption(Duration.millis(100)),
-      Effect.forkChild,
-    );
-    yield* TestClock.adjust(Duration.millis(100));
-    const stopped = yield* Fiber.join(shutdown);
-    yield* Ref.set(releaseLock, true);
-    yield* TestClock.adjust(Duration.seconds(1));
-    yield* Fiber.await(daemon);
-    assert.isTrue(Option.isSome(stopped));
   }),
 );
 

@@ -3,7 +3,12 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
-import { isListedThreadLineage } from "@t3tools/contracts";
+import {
+  filterSearchableThreads,
+  threadTitleMatchesQuery,
+} from "@t3tools/client-runtime/state/thread-search";
+import { trimAsciiWhitespace } from "@t3tools/contracts";
+import { refSearchMatches } from "@t3tools/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
@@ -33,7 +38,7 @@ import { moveDraftToThread, unbindDraftFromThread } from "./scheduledTaskDraft";
 function MissingTaskDraft() {
   const gt = useGT();
   return (
-    <SettingsScreen title={gt("Scheduled task")}>
+    <SettingsScreen title={gt`Scheduled task`}>
       <Text className="p-5 text-base text-foreground-muted">
         <T>Open a scheduled task form first.</T>
       </Text>
@@ -144,18 +149,18 @@ export function ScheduledTaskBranchPickerRouteScreen() {
     query: debouncedQuery,
   });
   const visibleBranches = branches.refs.filter(
-    (branch) => !branch.isRemote && branch.name.toLowerCase().includes(query.trim().toLowerCase()),
+    (branch) => !branch.isRemote && refSearchMatches(branch.name, query.trim()),
   );
 
   if (!editor) return <MissingTaskDraft />;
 
   return (
     <BranchPickerScreen
-      title={gt("Base branch")}
+      title={gt`Base branch`}
       project={project}
       branches={visibleBranches}
       selectedBranchName={
-        editor.draft.baseRef.trim() || debouncedQuery.trim() || branches.data === null
+        trimAsciiWhitespace(editor.draft.baseRef) || debouncedQuery.trim() || branches.data === null
           ? editor.draft.baseRef
           : scheduledTaskWorktreeBaseRef("", branches.refs)
       }
@@ -164,7 +169,7 @@ export function ScheduledTaskBranchPickerRouteScreen() {
       loading={
         query.trim() !== debouncedQuery.trim() || (branches.isPending && branches.data === null)
       }
-      error={project ? branches.error : gt("This project is no longer available.")}
+      error={project ? branches.error : gt`This project is no longer available.`}
       refreshing={branches.isFetchingNextPage}
       hasMore={branches.data?.nextCursor != null}
       onRefresh={branches.refresh}
@@ -210,8 +215,8 @@ export function ScheduledTaskThreadPickerRouteScreen() {
     value: query,
     onChangeText: setQuery,
     placeholder: m(THREAD_SEARCH_PLACEHOLDER),
-    accessibilityLabel: gt("Search threads"),
-    clearAccessibilityLabel: gt("Clear thread search"),
+    accessibilityLabel: gt`Search threads`,
+    clearAccessibilityLabel: gt`Clear thread search`,
     mode: "inline" as const,
     compactToolbar: true,
   };
@@ -220,40 +225,40 @@ export function ScheduledTaskThreadPickerRouteScreen() {
   useThreadSearch(
     environmentId !== null && projectId !== null ? [environmentId] : [],
     query,
-    projectId === null ? { titlesOnly: true } : { titlesOnly: true, projectIds: [projectId] },
+    environmentId === null || projectId === null
+      ? { titlesOnly: true }
+      : { titlesOnly: true, projectIdsByEnvironment: { [environmentId]: [projectId] } },
   );
 
   if (!editor) return <MissingTaskDraft />;
 
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = query.trim();
   const rows = [
     ...(needle
       ? []
       : [{ key: "new-thread", title: m(NEW_THREAD_DESTINATION_LABEL), thread: null }]),
-    ...(threadId !== null && currentLabel.toLocaleLowerCase().includes(needle)
+    ...(threadId !== null && threadTitleMatchesQuery(currentLabel, needle)
       ? [{ key: threadId, title: currentLabel, thread: null }]
       : []),
-    ...shells
+    ...filterSearchableThreads(shells)
       .filter(
         (thread) =>
           thread.environmentId === environmentId &&
           thread.projectId === projectId &&
           thread.id !== threadId &&
-          thread.archivedAt === null &&
-          isListedThreadLineage(thread.lineage) &&
-          thread.title.toLocaleLowerCase().includes(needle),
+          threadTitleMatchesQuery(thread.title, needle),
       )
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
       .map((thread) => ({
         key: thread.id,
-        title: thread.title.trim() || gt("Untitled thread"),
+        title: thread.title.trim() || gt`Untitled thread`,
         thread,
       })),
   ];
   const selectedKey = threadId ?? (editor.draft.threadMode === "new_thread" ? "new-thread" : null);
 
   return (
-    <SettingsScreen title={gt("Destination")} search={search}>
+    <SettingsScreen title={gt`Destination`} search={search}>
       <LegendList
         renderScrollComponent={NativeScrollView}
         data={rows}

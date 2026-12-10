@@ -7,17 +7,27 @@ import { act, render } from "../../../test/render";
 import { formatAssistantCitationForComposer } from "../../composer-logic";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { SidebarDraftBlock, useSidebarDrafts } from "./SidebarDraftBlock";
+import { DEFAULT_SIDEBAR_ROW_LAYOUT } from "./sidebarRowLayout";
 
-function DraftBlock() {
-  const { draftIds, routeDraftComposer } = useSidebarDrafts(null, null);
+const NO_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
+
+function DraftBlock(props: {
+  routeDraftId?: string | null;
+  terminalLabels?: ReadonlyMap<string, string>;
+}) {
+  const routeDraftId = props.routeDraftId ?? null;
+  const terminalLabels = props.terminalLabels ?? NO_TERMINAL_LABELS;
+  const { draftIds, routeDraftComposer } = useSidebarDrafts(null, routeDraftId, terminalLabels);
   return (
     <SidebarDraftBlock
       draftIds={draftIds}
       routeDraftComposer={routeDraftComposer}
+      terminalLabels={terminalLabels}
       jumpLabelByDraftId={null}
       projectByKey={new Map()}
       projectDisplayNameByKey={new Map()}
-      routeDraftId={null}
+      routeDraftId={routeDraftId}
+      layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
       onNavigateToDraft={vi.fn()}
       onDraftContextMenu={vi.fn()}
     />
