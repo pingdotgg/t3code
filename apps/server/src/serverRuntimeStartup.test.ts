@@ -13,11 +13,13 @@ import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
@@ -339,5 +341,62 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
       { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
     ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
     assert.deepStrictEqual(pulled, ["/inherited"]);
+  }),
+);
+
+it.effect("automatic pull checks a root with nothing to pull less and less often", () =>
+  Effect.gen(function* () {
+    const checked: string[] = [];
+    let behind = false;
+    let failing = false;
+    const git = {
+      statusDetailsRemote: (cwd: string) =>
+        Effect.suspend(() => {
+          checked.push(cwd);
+          if (cwd === "/broken" && failing) return Effect.fail("unreachable" as never);
+          return Effect.succeed({
+            isRepo: true,
+            isDefaultBranch: true,
+            hasUpstream: true,
+            aheadCount: 0,
+            behindCount: cwd === "/active" && behind ? 1 : 0,
+          } as never);
+        }),
+      statusDetailsLocal: () => Effect.succeed({ hasWorkingTreeChanges: false } as never),
+      pullCurrentBranch: () =>
+        Effect.sync(() => {
+          behind = false;
+          return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
+        }),
+    } as unknown as GitVcsDriver.GitVcsDriver["Service"];
+    const project = (workspaceRoot: string) =>
+      ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never;
+    const idle = { roots: new Map(), interval: Duration.seconds(30) };
+    // One pass per interval, as the startup loop runs them. Returns the passes that checked each root.
+    const passes = Effect.fnUntraced(function* (count: number) {
+      const seen: Record<string, number[]> = {};
+      for (let pass = 0; pass < count; pass += 1) {
+        checked.length = 0;
+        yield* ServerRuntimeStartup.autoPullProjects(
+          [project("/idle"), project("/active"), project("/broken")],
+          { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+          idle,
+        ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
+        for (const cwd of checked) (seen[cwd] ??= []).push(pass);
+        yield* TestClock.adjust("30 seconds");
+      }
+      return seen;
+    });
+
+    const quiet = yield* passes(64);
+    // 30 s, 1, 2, 4 and 8 minutes apart, then every 10 minutes.
+    assert.deepStrictEqual(quiet["/idle"], [0, 1, 3, 7, 15, 31, 51]);
+
+    behind = true;
+    failing = true;
+    const busy = yield* passes(26);
+    // Both were due on pass 7 (71 overall). A pull starts over; a failed check is due every pass.
+    assert.deepStrictEqual(busy["/active"], [7, 8, 10, 14, 22]);
+    assert.deepStrictEqual(busy["/broken"]?.slice(0, 4), [7, 8, 9, 10]);
   }),
 );

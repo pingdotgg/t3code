@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -192,18 +193,41 @@ interface AutoBootstrapWelcomeTargets {
   readonly bootstrapThreadCreated?: boolean;
 }
 
+const AUTO_PULL_IDLE_RECHECK_LIMIT = Duration.minutes(10);
+
+/** Roots whose last check succeeded, with how many found nothing in a row and when the next is due. */
+export type AutoPullIdleRoots = Map<string, { readonly checks: number; readonly dueAt: number }>;
+
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull">>,
   settings = DEFAULT_SERVER_SETTINGS,
+  // Every check fetches, so a root with nothing to pull waits twice as long before each next
+  // check, up to the limit. Status subscriptions pull the roots someone views on their own.
+  idle?: { readonly roots: AutoPullIdleRoots; readonly interval: Duration.Duration },
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const workspaceRoots = [
-    ...new Set(
-      projects
-        .filter((project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull)
-        .map((project) => project.workspaceRoot),
-    ),
-  ];
+  const enabledRoots = new Set(
+    projects
+      .filter((project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull)
+      .map((project) => project.workspaceRoot),
+  );
+  const now = yield* Clock.currentTimeMillis;
+  for (const cwd of idle?.roots.keys() ?? []) {
+    if (!enabledRoots.has(cwd)) idle?.roots.delete(cwd);
+  }
+  const workspaceRoots = [...enabledRoots].filter(
+    (cwd) => (idle?.roots.get(cwd)?.dueAt ?? 0) <= now,
+  );
+  const settle = (cwd: string, pulled: boolean) => {
+    if (idle === undefined) return;
+    const interval = Duration.toMillis(idle.interval);
+    const checks = pulled ? 0 : (idle.roots.get(cwd)?.checks ?? 0);
+    const limit = Math.max(interval, Duration.toMillis(AUTO_PULL_IDLE_RECHECK_LIMIT));
+    idle.roots.set(cwd, {
+      checks: checks + 1,
+      dueAt: now + Math.min(interval * 2 ** checks, limit),
+    });
+  };
 
   yield* Effect.forEach(
     workspaceRoots,
@@ -215,12 +239,12 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
         const skip = (reason: string) =>
-          Effect.logDebug("Skipped automatic project pull", { cwd, reason });
+          Effect.logDebug("Skipped automatic project pull", { cwd, reason }).pipe(Effect.as(false));
         if (!remote.isRepo) return yield* skip("not-a-repository");
         if (!remote.isDefaultBranch) return yield* skip("not-on-default-branch");
         if (!remote.hasUpstream) return yield* skip("no-upstream");
         if (remote.aheadCount > 0) return yield* skip("local-commits");
-        if (remote.behindCount <= 0) return;
+        if (remote.behindCount <= 0) return false;
 
         const local = yield* git.statusDetailsLocal(cwd, { includeDivergence: false });
         if (local.hasWorkingTreeChanges) return yield* skip("working-tree-changes");
@@ -231,13 +255,17 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           status: result.status,
           refName: result.refName,
         });
+        return true;
       }).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Automatic project pull failed", {
+        Effect.map((pulled) => settle(cwd, pulled)),
+        Effect.catch((cause) => {
+          // A check that failed is due again on the next pass.
+          idle?.roots.delete(cwd);
+          return Effect.logWarning("Automatic project pull failed", {
             cwd,
             cause,
-          }),
-        ),
+          });
+        }),
       ),
     { concurrency: 4, discard: true },
   );
@@ -581,10 +609,15 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+    const autoPullIdleRoots: AutoPullIdleRoots = new Map();
     const autoPullEnabledProjects = Effect.gen(function* () {
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
-      yield* autoPullProjects(projects, settings);
+      const interval = yield* automaticFetchInterval;
+      yield* autoPullProjects(projects, settings, {
+        roots: autoPullIdleRoots,
+        interval: Duration.isZero(interval) ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL : interval,
+      });
     }).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Failed to load projects for automatic pull", { cause }),
