@@ -1029,7 +1029,7 @@ export const make = Effect.gen(function* () {
         return activeInterval;
       }
 
-      const admitted = yield* backgroundRemotePolls.withPermit(
+      const { interval: effectiveInterval, exit } = yield* backgroundRemotePolls.withPermit(
         Effect.gen(function* () {
           // Configuration and demand may have changed while a different checkout held a permit.
           const pollInterval = yield* automaticFetchInterval;
@@ -1063,7 +1063,6 @@ export const make = Effect.gen(function* () {
           return { interval, exit };
         }),
       );
-      const { interval: effectiveInterval, exit } = admitted;
       if (exit === null) return effectiveInterval;
       const changes = activity.changes;
       if (Exit.isSuccess(exit)) {

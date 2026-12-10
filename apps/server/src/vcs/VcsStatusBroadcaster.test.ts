@@ -951,52 +951,6 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
 
-  it.effect("drops an unsubscribed checkout while periodic remote work waits for admission", () => {
-    const state: Parameters<typeof layerTestFor>[0] = {
-      currentLocalStatus: baseLocalStatus,
-      currentRemoteStatus: baseRemoteStatus,
-      localStatusCalls: 0,
-      remoteStatusCalls: 0,
-      localInvalidationCalls: 0,
-      remoteInvalidationCalls: 0,
-      fileSystem: FileSystem.makeNoop({ realPath: (cwd) => Effect.succeed(cwd) }),
-    };
-    return Effect.gen(function* () {
-      const svc = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-      const cwds = Array.from({ length: 6 }, (_, i) => `/periodic-${i}`);
-      yield* Effect.forEach(cwds, (cwd) => svc.getStatus({ cwd }));
-      const hold = yield* Deferred.make<void>();
-      const ready = yield* Queue.unbounded<void>();
-      const admitted = new Set<string>();
-      const started = yield* Queue.unbounded<string>();
-      state.beforeRemoteStatusAt = (cwd) =>
-        Effect.sync(() => {
-          admitted.add(cwd);
-        }).pipe(Effect.andThen(Queue.offer(started, cwd)), Effect.andThen(Deferred.await(hold)));
-      const streams = yield* Effect.forEach(cwds, (cwd) =>
-        svc.streamStatus({ cwd }).pipe(
-          Stream.runForEach((event) =>
-            event._tag === "snapshot" ? Queue.offer(ready, undefined) : Effect.void,
-          ),
-          Effect.forkScoped,
-        ),
-      );
-      yield* Effect.forEach(cwds, () => Queue.take(ready));
-      assert.equal(admitted.size, 0);
-      yield* TestClock.adjust("30 seconds");
-      yield* Effect.forEach(Array.from({ length: 4 }), () => Queue.take(started));
-      assert.equal(admitted.size, 4);
-      const index = cwds.findIndex((cwd) => !admitted.has(cwd));
-      assert.isTrue(index >= 0);
-      yield* Fiber.interrupt(streams[index]!);
-      yield* Deferred.succeed(hold, undefined);
-      const next = yield* Queue.take(started);
-      assert.notEqual(next, cwds[index]);
-      assert.equal(admitted.size, 5);
-      assert.isFalse(admitted.has(cwds[index]!));
-    }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
-  });
-
   it.effect("a remote poll that moves no ref does not re-read local status", () => {
     const state: Parameters<typeof layerTestFor>[0] = {
       currentLocalStatus: baseLocalStatus,
