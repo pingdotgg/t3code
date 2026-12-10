@@ -51,7 +51,7 @@ const VCS_STATUS_IDLE_POLL_MAX_DELAY = Duration.minutes(5);
 const VCS_STATUS_CACHE_CAPACITY = 256;
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
 // A held index.lock fails the read, and its removal moves no HEAD to trigger another.
-const CHECKOUT_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
+const STATUS_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.seconds(30))),
   ),
@@ -460,6 +460,7 @@ export const make = Effect.gen(function* () {
         }).pipe(Effect.andThen(trimCachedStatuses)),
     );
   const pollersRef = yield* SynchronizedRef.make(new Map<string, ActiveRemotePoller>());
+  const localRetries = new Map<string, Fiber.Fiber<void>>();
   const headWatchersRef = yield* SynchronizedRef.make(new Map<string, ActiveHeadWatcher>());
   // A refresh that started after a request saw every change that request could mean, so queued
   // callers share it instead of each running git status again.
@@ -536,11 +537,36 @@ export const make = Effect.gen(function* () {
     cwd: string,
   ) {
     const includeBranchChanges = wantsBranchChanges(cwd);
-    const local = yield* workflow.localStatus({ cwd }, { includeBranchChanges });
+    const read = (includeBranchChanges: boolean) =>
+      workflow.localStatus({ cwd }, { includeBranchChanges }).pipe(
+        Effect.catchIf(
+          (error) => error._tag === "GitCommandError" && error.reason === "index_locked",
+          () =>
+            Effect.gen(function* () {
+              const cached = yield* getCachedStatus(cwd);
+              const refName = yield* workflow.currentBranch(cwd);
+              yield* startLocalRetry(cwd);
+              return {
+                ...(cached?.local?.value ?? {
+                  isRepo: true,
+                  hasPrimaryRemote: false,
+                  isDefaultRef: false,
+                  refName,
+                  hasWorkingTreeChanges: false,
+                  workingTree: { files: [], insertions: 0, deletions: 0 },
+                }),
+                refName,
+                localStatusError:
+                  "Git index is locked. Retrying status automatically. If this persists, check for an unfinished Git operation or a stale index.lock.",
+              } satisfies VcsStatusLocalResult;
+            }),
+        ),
+      );
+    const local = yield* read(includeBranchChanges);
     // A subscriber that shows totals arrived during the read and must not receive it without them.
-    if (!includeBranchChanges && wantsBranchChanges(cwd)) {
+    if (!local.localStatusError && !includeBranchChanges && wantsBranchChanges(cwd)) {
       return {
-        local: yield* workflow.localStatus({ cwd }, { includeBranchChanges: true }),
+        local: yield* read(true),
         includesBranchChanges: true,
       };
     }
@@ -635,11 +661,16 @@ export const make = Effect.gen(function* () {
       const cached = yield* getCachedStatus(cwd);
       if (cached?.local && !options?.reload) {
         if (cached.local.includesBranchChanges || !wantsBranchChanges(cwd)) {
-          if (watch !== undefined && branchConfirmedUnder.get(cwd) === watch) {
+          if (watch !== undefined && branchConfirmedUnder.get(cwd) === watch && (!cached.local.value.localStatusError || localRetries.has(cwd))) {
             return cached.local.value;
           }
           const branch = yield* workflow.currentBranch(cwd);
-          if (branch === cached.local.value.refName) return confirm(cached.local.value);
+          if (
+            branch === cached.local.value.refName &&
+            (!cached.local.value.localStatusError || localRetries.has(cwd))
+          ) {
+            return confirm(cached.local.value);
+          }
         }
         yield* workflow.invalidateLocalStatus(cwd);
         return confirm(yield* loadLocalStatus(cwd, { publish: true }));
@@ -711,6 +742,28 @@ export const make = Effect.gen(function* () {
       );
     },
   );
+
+  const startLocalRetry: (cwd: string) => Effect.Effect<void> = Effect.fn(
+    "VcsStatusBroadcaster.startLocalRetry",
+  )(function* (cwd: string) {
+    if (!detailedSubscribers.has(cwd) || localRetries.has(cwd)) return;
+    const fiber: Fiber.Fiber<void> = yield* refreshLocalStatusCore(cwd).pipe(
+      Effect.repeat({
+        schedule: STATUS_REFRESH_RETRY,
+        while: (local) => local.localStatusError !== undefined,
+      }),
+      Effect.delay(Duration.seconds(1)),
+      Effect.asVoid,
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (localRetries.get(cwd) === fiber) localRetries.delete(cwd);
+        }),
+      ),
+      Effect.ignoreCause({ log: true }),
+      Effect.forkIn(broadcasterScope),
+    );
+    localRetries.set(cwd, fiber);
+  });
 
   const refreshLocalStatus: VcsStatusBroadcaster["Service"]["refreshLocalStatus"] = Effect.fn(
     "VcsStatusBroadcaster.refreshLocalStatus",
@@ -1313,7 +1366,7 @@ export const make = Effect.gen(function* () {
   const retryCheckedOutRef = <E>(cwd: string, refresh: Effect.Effect<unknown, E>) =>
     refresh.pipe(
       // oxlint-disable-next-line t3code/no-unbounded-retry -- a held index.lock fails the read and nothing triggers another; ends when the read succeeds or the head watcher is interrupted
-      Effect.retry(CHECKOUT_REFRESH_RETRY),
+      Effect.retry(STATUS_REFRESH_RETRY),
       Effect.catchCause((cause) =>
         Effect.logWarning("VCS checked-out ref refresh failed", {
           cwdLength: cwd.length,
@@ -1556,10 +1609,14 @@ export const make = Effect.gen(function* () {
             return previous === 0;
           }),
           () =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
-              if (remaining === 0) detailedSubscribers.delete(cwd);
-              else detailedSubscribers.set(cwd, remaining);
+              if (remaining === 0) {
+                detailedSubscribers.delete(cwd);
+                const retry = localRetries.get(cwd);
+                localRetries.delete(cwd);
+                if (retry) yield* Fiber.interrupt(retry);
+              } else detailedSubscribers.set(cwd, remaining);
             }).pipe(Effect.andThen(trimCachedStatuses)),
         );
         if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);
