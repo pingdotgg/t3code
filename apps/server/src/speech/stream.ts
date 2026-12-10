@@ -104,14 +104,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
       });
     }
   });
-  yield* Effect.raceFirst(read, idle).pipe(
-    Effect.timeoutOrElse({
-      duration: "10 minutes",
-      // The socket read loop is already interrupted here; its writer can no longer send.
-      orElse: () => Effect.void,
-    }),
-    Effect.ignore,
-  );
+  yield* Effect.raceFirst(read, idle).pipe(Effect.ignore);
 });
 
 export const speechStreamRouteLayer = Layer.unwrap(

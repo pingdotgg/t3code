@@ -11,10 +11,8 @@ import {
   type SpeechSynthesisCatalog,
   EnvironmentVoiceBodyLimit,
   requiredScopesForServerSettingsPatch,
-  SPEECH_MAX_OPTIONS_BYTES,
   TextGenerationError,
 } from "@t3tools/contracts";
-import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -39,22 +37,12 @@ import * as SpeechService from "./SpeechService.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 
-const MAX_TRANSCRIBE_BODY_BYTES = SpeechService.MAX_SPEECH_BYTES + SPEECH_MAX_OPTIONS_BYTES + 4;
 const parseAudio = Option.liftThrowable(decodeSpeechPcmRequest);
 const isTextGenerationError = Schema.is(TextGenerationError);
 
+// Recordings have no length limit, so these routes lift the default API body limit.
 const bodyLimit = Layer.succeed(EnvironmentVoiceBodyLimit, (effect) =>
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    if (Number(request.headers["content-length"]) > MAX_TRANSCRIBE_BODY_BYTES)
-      return yield* failEnvironmentInvalidRequest("invalid_audio");
-    return yield* effect.pipe(
-      Effect.provideService(
-        HttpServerRequest.MaxBodySize,
-        ByteSize.bytes(MAX_TRANSCRIBE_BODY_BYTES),
-      ),
-    );
-  }),
+  effect.pipe(Effect.provideService(HttpServerRequest.MaxBodySize, undefined)),
 );
 
 const mapSpeechError = <A, R>(effect: Effect.Effect<A, SpeechService.SpeechError, R>) =>
