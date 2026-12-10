@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Runs the generated runner in a real shell.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -1327,6 +1328,77 @@ const canBind = (port) =>
         );
         assert.equal(pidAfterOlderClient, newerPid);
         assert.equal(yield* readServerVersion, "0.1.6");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "adopts a running server of another version when this client's archive cannot be installed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-archive-adopt-" });
+        const home = `${root}/home`;
+        const bin = `${root}/bin`;
+        const fakeT3 = `${root}/fake-t3.cjs`;
+        yield* fs.makeDirectory(bin, { recursive: true });
+        yield* fs.makeDirectory(`${home}/.t3/ssh-launch/test-state`, { recursive: true });
+        yield* fs.writeFileString(fakeT3, FAKE_T3);
+        // A host-provided t3 (e.g. built from source on musl) at another version.
+        yield* fs.writeFileString(
+          `${bin}/t3`,
+          `#!/bin/sh\nexec '${process.execPath}' '${fakeT3}' '0.1.5' "$@"\n`,
+        );
+        yield* fs.chmod(`${bin}/t3`, 0o755);
+        // A healthy server that host t3 started, as its runtime record shows.
+        const server = NodeHttp.createServer((_request, response) => response.end("ok"));
+        const port = yield* Effect.callback<number>((resume) => {
+          server.listen(0, "127.0.0.1", () => {
+            const address = server.address();
+            resume(Effect.succeed(typeof address === "object" && address ? address.port : 0));
+          });
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => server.close()));
+        yield* fs.makeDirectory(`${home}/.t3/userdata`, { recursive: true });
+        yield* fs.writeFileString(
+          `${home}/.t3/userdata/server-runtime.json`,
+          JSON.stringify({
+            version: 1,
+            pid: process.pid,
+            port,
+            origin: `http://127.0.0.1:${port}`,
+            startedAt: "2026-01-01T00:00:00.000Z",
+            serverVersion: "0.1.5",
+          }),
+        );
+
+        const launch = `${root}/launch.sh`;
+        yield* fs.writeFileString(
+          launch,
+          // An unreachable mirror stands in for an archive that cannot run on this host.
+          SshTunnel.buildRemoteLaunchScript({
+            archiveVersion: "0.1.6",
+            releaseBaseUrl: "http://127.0.0.1:1/t3",
+          }),
+        );
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const child = yield* spawner.spawn(
+          ChildProcess.make("sh", [launch, "test-state"], {
+            env: { HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}` },
+          }),
+        );
+        const [stdout, stderr, exitCode] = yield* Effect.all(
+          [
+            child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+            child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+            child.exitCode.pipe(Effect.map(Number)),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.equal(exitCode, 0, stderr);
+        assert.deepEqual(JSON.parse(stdout.trim().split("\n").at(-1) ?? ""), {
+          remotePort: port,
+          serverKind: "external",
+        });
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
