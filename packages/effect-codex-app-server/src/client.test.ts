@@ -268,6 +268,68 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
       assert.equal(yield* handle.exitCode, 0);
     }),
   );
+
+  const deliverDrifted = (method: "turn/completed" | "error", drifted: unknown, valid: unknown) =>
+    Effect.gen(function* () {
+      const { stdio, input } = yield* makeInMemoryStdio();
+      const client = yield* CodexClient.make(stdio);
+      const received: Array<unknown> = [];
+      const settled = yield* Deferred.make<void>();
+      yield* client.handleServerNotification(method, (payload) =>
+        Effect.sync(() => received.push(payload)).pipe(
+          Effect.andThen(
+            JSON.stringify(payload).includes("turn-valid")
+              ? Deferred.succeed(settled, undefined)
+              : Effect.void,
+          ),
+          Effect.asVoid,
+        ),
+      );
+      const send = (params: unknown) =>
+        Queue.offer(input, new TextEncoder().encode(`${JSON.stringify({ method, params })}\n`));
+      yield* send(drifted);
+      yield* send(valid);
+      yield* Deferred.await(settled);
+      return received;
+    });
+
+  it.effect("delivers turn/completed whose turn carries an item type newer than the schema", () =>
+    Effect.gen(function* () {
+      const turn = (id: string, items: Array<unknown>) => ({
+        threadId: "thread-1",
+        turn: { id, items, status: "completed" },
+      });
+      const received = yield* deliverDrifted(
+        "turn/completed",
+        turn("turn-drifted", [{ type: "unknownNewItem", id: "item-1" }]),
+        turn("turn-valid", []),
+      );
+      expect(received).toEqual([
+        expect.objectContaining({ turn: expect.objectContaining({ id: "turn-drifted" }) }),
+        expect.objectContaining({ turn: expect.objectContaining({ id: "turn-valid" }) }),
+      ]);
+    }),
+  );
+
+  it.effect("delivers an error notification whose codexErrorInfo is newer than the schema", () =>
+    Effect.gen(function* () {
+      const error = (turnId: string, codexErrorInfo: unknown) => ({
+        error: { message: "Turn failed", codexErrorInfo },
+        threadId: "thread-1",
+        turnId,
+        willRetry: false,
+      });
+      const received = yield* deliverDrifted(
+        "error",
+        error("turn-drifted", { someNewFailure: { detail: "x" } }),
+        error("turn-valid", "other"),
+      );
+      expect(received).toEqual([
+        expect.objectContaining({ turnId: "turn-drifted" }),
+        expect.objectContaining({ turnId: "turn-valid" }),
+      ]);
+    }),
+  );
 });
 
 it.live("reports the stderr error when the process exits before initialize", () =>
