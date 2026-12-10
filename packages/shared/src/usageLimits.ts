@@ -264,9 +264,9 @@ const hubAccountName = (account: { readonly id: string }) => account.id.replace(
 function limitAccountKeyResolver(presentations: LimitPresentations) {
   return accountKeyResolver(
     [...presentations.values()].flatMap((presentation) => [
-      ...(presentation.serverConfig?.providers ?? [])
-        .filter((provider) => provider.enabled)
-        .map(nativeReport),
+      ...(presentation.serverConfig?.providers ?? []).flatMap((provider) =>
+        provider.enabled ? [nativeReport(provider), ...(provider.usageLimits?.accounts ?? [])] : [],
+      ),
       ...(presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) => source.accounts),
     ]),
   );
@@ -413,10 +413,34 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     });
   };
   const resolveKey = limitAccountKeyResolver(presentations);
+  const labelEnvironment = presentations.size > 1;
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
+      const subAccounts = provider.usageLimits.accounts;
+      if (subAccounts) {
+        // A provider reading several logins (jcode) adds each to its own driver's pool.
+        const name = provider.displayName?.trim() || String(provider.driver);
+        for (const account of subAccounts) {
+          if (limitsNotice(account.usageLimits) !== null) continue;
+          const key = `${environmentId}:${provider.instanceId}:${account.id}`;
+          merge(resolveKey(account) ?? key, {
+            key,
+            driver: account.driver,
+            // The name the login was saved under in that provider tells same-domain logins apart.
+            displayName: account.id,
+            email: account.email,
+            plan: account.plan,
+            accentColor: undefined,
+            environments: [],
+            sourceLabel: labelEnvironment ? `${label} · ${name}` : name,
+            redeem: null,
+            limits: account.usageLimits,
+          });
+        }
+        continue;
+      }
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
@@ -431,7 +455,6 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       });
     }
   }
-  const labelEnvironment = presentations.size > 1;
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       const sourceLabel = labelEnvironment

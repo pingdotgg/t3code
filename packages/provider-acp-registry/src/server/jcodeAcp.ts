@@ -1,4 +1,9 @@
-import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  type ServerProviderUsageAccount,
+  type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
+} from "@t3tools/contracts";
 import {
   AcpProviderCapabilitiesV2,
   type AcpAdapterV2ExtensionContext,
@@ -214,6 +219,10 @@ const JcodeAccountUsage = Schema.Struct({
     Schema.Struct({
       provider: Schema.String,
       label: OptionalText,
+      email: OptionalText,
+      // Set on a provider CLI's own login (Claude Code), which reports at its own time.
+      instanceId: OptionalText,
+      checkedAt: OptionalText,
       error: OptionalText,
       windows: Schema.Array(
         Schema.Struct({
@@ -236,41 +245,125 @@ const isoTime = (value: string | null | undefined) =>
     ? undefined
     : Option.getOrUndefined(Option.map(DateTime.make(value), DateTime.formatIso));
 
+const ACCOUNT_DRIVERS: Record<string, ProviderDriverKind> = {
+  anthropic: ProviderDriverKind.make("claudeAgent"),
+  openai: ProviderDriverKind.make("codex"),
+};
+const KIND_LABELS = { session: "Session", weekly: "Weekly", monthly: "Monthly" } as const;
+
+/** The id and label the driver's own probe gives a window, so both readings share a usage pool. */
+function nativeWindow(
+  driver: string,
+  window: ServerProviderUsageWindow,
+): ServerProviderUsageWindow {
+  if (driver === "codex") {
+    return window.kind === "other" ? window : { ...window, label: KIND_LABELS[window.kind] };
+  }
+  if (window.id === "primary" || window.id === "five_hour") {
+    return { ...window, id: "five_hour", label: "Session" };
+  }
+  if (window.id === "secondary" || window.id === "seven_day") {
+    return { ...window, id: "seven_day", label: "Weekly" };
+  }
+  // jcode names a model's weekly allowance "Fable 7d"; Claude Code's probe calls it "Weekly · Fable".
+  const model = /^(.+?)\s*(?:\/\s*)?\b(?:7d|week(?:ly)?)$/i.exec(window.label)?.[1];
+  return model
+    ? {
+        ...window,
+        id: `seven_day_${model.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+        kind: "weekly",
+        label: `Weekly · ${model}`,
+      }
+    : window;
+}
+
+function readWindow(
+  window: JcodeAccountUsage["accounts"][number]["windows"][number],
+): ServerProviderUsageWindow | undefined {
+  const id = window.id.trim();
+  const label = window.label.trim();
+  if (id.length === 0 || label.length === 0) return undefined;
+  const resetsAt = isoTime(window.resetsAt);
+  const minutes = window.windowDurationMins;
+  return {
+    id,
+    kind:
+      window.kind === "session" || window.kind === "weekly" || window.kind === "monthly"
+        ? window.kind
+        : "other",
+    label,
+    usedPercent: clampPercent(window.usedPercent),
+    ...(resetsAt === undefined ? {} : { resetsAt }),
+    ...(minutes != null && Number.isFinite(minutes) && minutes >= 0
+      ? { windowDurationMins: Math.round(minutes) }
+      : {}),
+  };
+}
+
 /** Each account's windows; with several accounts, ids and labels name the account. */
 function jcodeUsageWindows(usage: JcodeAccountUsage): Array<ServerProviderUsageWindow> {
   const several = usage.accounts.length > 1;
   return usage.accounts.flatMap((account, index) => {
     const name = account.label?.trim() || account.provider;
-    return account.windows.flatMap((window): Array<ServerProviderUsageWindow> => {
-      const id = window.id.trim();
-      const label = window.label.trim();
-      if (id.length === 0 || label.length === 0) return [];
-      const resetsAt = isoTime(window.resetsAt);
-      const minutes = window.windowDurationMins;
+    return account.windows.flatMap((raw): Array<ServerProviderUsageWindow> => {
+      const window = readWindow(raw);
+      if (!window) return [];
       return [
-        {
-          id: several ? `${account.provider}:${account.label ?? index}:${id}` : id,
-          kind:
-            window.kind === "session" || window.kind === "weekly" || window.kind === "monthly"
-              ? window.kind
-              : "other",
-          label: several ? `${name} ${label}` : label,
-          usedPercent: clampPercent(window.usedPercent),
-          ...(resetsAt === undefined ? {} : { resetsAt }),
-          ...(minutes != null && Number.isFinite(minutes) && minutes >= 0
-            ? { windowDurationMins: Math.round(minutes) }
-            : {}),
-        },
+        several
+          ? {
+              ...window,
+              id: `${account.provider}:${account.label ?? index}:${window.id}`,
+              label: `${name} ${window.label}`,
+            }
+          : window,
       ];
     });
   });
+}
+
+/**
+ * Each Claude or OpenAI login as its own account, for the usage page to pool with the
+ * Claude Code and Codex logins T3 reads itself.
+ */
+function jcodeUsageAccounts(usage: JcodeAccountUsage): {
+  readonly accounts?: Array<ServerProviderUsageAccount>;
+} {
+  const labels = new Set(usage.accounts.flatMap((account) => account.label?.trim() || []));
+  const accounts = usage.accounts.flatMap((account, index): Array<ServerProviderUsageAccount> => {
+    const driver = ACCOUNT_DRIVERS[account.provider];
+    const instance = account.instanceId?.trim();
+    // A CLI instance named after a saved login runs on that login, which is already listed.
+    if (!driver || (instance && labels.has(instance))) return [];
+    const windows = account.windows.flatMap((raw) => {
+      const window = readWindow(raw);
+      return window ? [nativeWindow(driver, window)] : [];
+    });
+    if (windows.length === 0) return [];
+    const email = account.email?.trim();
+    const checkedAt = isoTime(account.checkedAt) ?? isoTime(usage.checkedAt);
+    return [
+      {
+        id: account.label?.trim() || `${account.provider}-${index + 1}`,
+        driver,
+        ...(email ? { email } : {}),
+        usageLimits: makeUsageLimits({
+          checkedAt: checkedAt ?? DateTime.formatIso(DateTime.nowUnsafe()),
+          windows,
+        }),
+      },
+    ];
+  });
+  // Without any, the usage page keeps showing the provider's own labelled windows.
+  return accounts.length === 0 ? {} : { accounts };
 }
 
 /** The usage panel for one `_jcode/account_usage` reading; no windows leaves it unavailable. */
 export function jcodeUsageLimits(usage: JcodeAccountUsage): ServerProviderUsageLimits {
   const checkedAt = isoTime(usage.checkedAt) ?? DateTime.formatIso(DateTime.nowUnsafe());
   const windows = jcodeUsageWindows(usage);
-  if (windows.length > 0) return makeUsageLimits({ checkedAt, windows });
+  if (windows.length > 0) {
+    return makeUsageLimits({ checkedAt, windows, ...jcodeUsageAccounts(usage) });
+  }
   const error = usage.accounts.find((account) => account.error?.trim())?.error?.trim();
   return makeUnavailableUsageLimits({
     checkedAt,
@@ -349,7 +442,12 @@ export function makeJcodeAcpFlavor(options: {
             const checkedAt = isoTime(usage.checkedAt);
             return windows.length === 0 || checkedAt === undefined || !options.onUsageLimits
               ? Effect.void
-              : options.onUsageLimits({ checkedAt, windows, complete: true });
+              : options.onUsageLimits({
+                  checkedAt,
+                  windows,
+                  complete: true,
+                  ...jcodeUsageAccounts(usage),
+                });
           },
         ),
       ],

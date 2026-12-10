@@ -28,8 +28,13 @@ function sortWindows(
 export function makeUsageLimits(input: {
   readonly checkedAt: string;
   readonly windows: Iterable<ServerProviderUsageWindow>;
+  readonly accounts?: ServerProviderUsageLimits["accounts"];
 }): ServerProviderUsageLimits {
-  return { checkedAt: input.checkedAt, windows: sortWindows(input.windows) };
+  return {
+    checkedAt: input.checkedAt,
+    windows: sortWindows(input.windows),
+    ...(input.accounts === undefined ? {} : { accounts: input.accounts }),
+  };
 }
 
 export function makeUnavailableUsageLimits(input: {
@@ -125,7 +130,13 @@ export function resolveUsageLimitsAfterProbe(input: {
     !probed.unavailable &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    const { accounts: _probedAccounts, ...rest } = probed;
+    return {
+      ...rest,
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+      ...(published.accounts === undefined ? {} : { accounts: published.accounts }),
+    };
   }
   return probed;
 }

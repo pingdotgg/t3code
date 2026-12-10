@@ -392,36 +392,43 @@ describe("jcode ACP extension", () => {
       const { calls, notify } = yield* registerJcode();
       yield* notify("_jcode/account_usage", usage);
       yield* notify("_jcode/account_usage", { ...usage, accounts: [] });
-      assert.deepStrictEqual(calls.usage, [
-        {
-          checkedAt: "2026-12-01T10:00:00.000Z",
-          complete: true,
-          windows: [
-            {
-              id: "primary",
-              kind: "session",
-              label: "5h",
-              usedPercent: 35,
-              resetsAt: "2026-12-01T13:00:00.000Z",
-              windowDurationMins: 300,
-            },
-            {
-              id: "secondary",
-              kind: "weekly",
-              label: "7d",
-              usedPercent: 12.5,
-              windowDurationMins: 10080,
-            },
-            {
-              id: "Opus / week",
-              kind: "other",
-              label: "Opus / week",
-              usedPercent: 61,
-              resetsAt: "2026-12-04T00:00:00.000Z",
-            },
-          ],
-        },
-      ]);
+      assert.deepStrictEqual(
+        calls.usage.map((report) => report.accounts?.map((account) => account.id)),
+        [["work"]],
+      );
+      assert.deepStrictEqual(
+        calls.usage.map(({ accounts: _accounts, ...report }) => report),
+        [
+          {
+            checkedAt: "2026-12-01T10:00:00.000Z",
+            complete: true,
+            windows: [
+              {
+                id: "primary",
+                kind: "session",
+                label: "5h",
+                usedPercent: 35,
+                resetsAt: "2026-12-01T13:00:00.000Z",
+                windowDurationMins: 300,
+              },
+              {
+                id: "secondary",
+                kind: "weekly",
+                label: "7d",
+                usedPercent: 12.5,
+                windowDurationMins: 10080,
+              },
+              {
+                id: "Opus / week",
+                kind: "other",
+                label: "Opus / week",
+                usedPercent: 61,
+                resetsAt: "2026-12-04T00:00:00.000Z",
+              },
+            ],
+          },
+        ],
+      );
     }),
   );
 
@@ -451,6 +458,54 @@ describe("jcode ACP extension", () => {
       reason: "probeFailed",
       message: "Couldn't fetch usage (429)",
     });
+  });
+
+  it("lists each login as an account of the driver whose pool it joins", () => {
+    const codex = {
+      ...usage.accounts[0]!,
+      label: "codex hiq",
+      provider: "openai",
+      email: null,
+      windows: [{ id: "secondary", kind: "weekly", label: "7-day", usedPercent: 100 }],
+    };
+    // Claude Code's own login, run on the saved "work" login, is not listed twice.
+    const cli = { ...usage.accounts[0]!, label: "Claude Code (work)", instanceId: "work" };
+    const other = { ...usage.accounts[0]!, label: "gemini", provider: "google" };
+    const { accounts } = jcodeUsageLimits({
+      ...usage,
+      accounts: [usage.accounts[0]!, codex, cli, other],
+    });
+    assert.deepStrictEqual(
+      accounts?.map((account) => ({
+        id: account.id,
+        driver: account.driver,
+        email: account.email,
+        windows: account.usageLimits.windows.map((window) => [
+          window.id,
+          window.kind,
+          window.label,
+        ]),
+      })),
+      [
+        {
+          id: "work",
+          driver: "claudeAgent",
+          email: "me@example.com",
+          windows: [
+            ["five_hour", "session", "Session"],
+            ["seven_day", "weekly", "Weekly"],
+            ["seven_day_opus", "weekly", "Weekly · Opus"],
+          ],
+        },
+        {
+          id: "codex hiq",
+          driver: "codex",
+          email: undefined,
+          windows: [["secondary", "weekly", "Weekly"]],
+        },
+      ],
+    );
+    assert.strictEqual(jcodeUsageLimits({ ...usage, accounts: [other] }).accounts, undefined);
   });
 
   it("maps a usage-limit prompt error to a usage-limit failure with its reset", () => {

@@ -415,7 +415,21 @@ export function UsageLimitsSection({
             ...presentation,
             serverConfig: {
               ...config,
-              providers: config.providers.filter((provider) => isVisible(provider.driver)),
+              providers: config.providers
+                .filter((provider) => isVisible(provider.driver))
+                .map((provider) =>
+                  provider.usageLimits?.accounts
+                    ? {
+                        ...provider,
+                        usageLimits: {
+                          ...provider.usageLimits,
+                          accounts: provider.usageLimits.accounts.filter((account) =>
+                            isVisible(account.driver),
+                          ),
+                        },
+                      }
+                    : provider,
+                ),
               usageLimitSources: config.usageLimitSources?.flatMap((source) => {
                 const accounts = source.accounts.filter((account) => isVisible(account.driver));
                 return accounts.length === 0 && source.accounts.length > 0
