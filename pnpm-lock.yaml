@@ -1222,8 +1222,8 @@ importers:
         specifier: 'catalog:'
         version: 7.4.2
       transcribe-cpp:
-        specifier: 0.4.1
-        version: 0.4.1
+        specifier: 0.6.0
+        version: 0.6.0
       undici:
         specifier: 8.12.4
         version: 8.12.4
@@ -1244,8 +1244,8 @@ importers:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
       '@handy-computer/models':
-        specifier: 0.2.3
-        version: 0.2.3
+        specifier: 0.5.0
+        version: 0.5.0
       '@opencode-ai/sdk':
         specifier: 1.15.13
         version: 1.15.13(patch_hash=8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4)
@@ -5031,8 +5031,8 @@ packages:
   '@generaltranslation/vue-extractor@1.0.0-samsara.7':
     resolution: {integrity: sha512-oJIsVS/hsNLvv9ii9ZUZ8g8oLMRyKH9XAVDo2D29YWKQsSSRg24NGowOPd4B/cmviM1iK7s/NlU3meEPdEHGSA==}
 
-  '@handy-computer/models@0.2.3':
-    resolution: {integrity: sha512-EcyPojMY8hG5adDZGR/2h/m9jniqAnSND00gmiAErRLB1BQqMD9jrJaqsfoYF/UfPC8ocKZFUNSkTegoYqjF5w==}
+  '@handy-computer/models@0.5.0':
+    resolution: {integrity: sha512-AOlaCK6OSfDt3BegtP5dDRD8AjLDhRklpd2CRWwb1Io+83sb1KlwMWa7Nsw6AIm6aviytGdfwVjNLhjoIDu0rw==}
     engines: {node: '>=20.10'}
 
   '@hono/node-server@2.1.6':
@@ -8127,30 +8127,30 @@ packages:
   '@tiptap/starter-kit@3.31.3':
     resolution: {integrity: sha512-WKof9RewdmGHvWJ1wn0/HVNG2mV+HOgVRyJkKekuM9fgr6BZAAH/xZsWE1eon+94JnQ+KtK2ThydXQM/qc6b2A==}
 
-  '@transcribe-cpp/darwin-arm64-metal@0.4.1':
-    resolution: {integrity: sha512-Sg8obJiDeBxSWQvFcHxlVJoY5X+BzMFMNH+5LU5oVfj8iHJ0dj0uVlBUrNIN6D2xCBksoLVOEMCbasqUXv/DLw==}
+  '@transcribe-cpp/darwin-arm64-metal@0.6.0':
+    resolution: {integrity: sha512-T0hXEe/osxe6WVkWGEwyQbCvWy78rJrvEa+iKuvPldSvuWocBFb97kfs7BB+h888kSLovL+ElW/lKuC5UIm6Uw==}
     cpu: [arm64]
     os: [darwin]
 
-  '@transcribe-cpp/darwin-x64-cpu@0.4.1':
-    resolution: {integrity: sha512-lRP/Mr8msBMUHXkLPtGZoVhNXgxdTV3tzEmpLki0VeBP3LraPC73m9PjfhzoYNEwXEnpqdLwNaTnuCHOwJRugw==}
+  '@transcribe-cpp/darwin-x64-cpu@0.6.0':
+    resolution: {integrity: sha512-iv/oGJZbllafV7P9FI6q06WHlABl9Ut3B1q1+qGOLytaD6bQSdBqQTzxv0gDhsFxDh7PMh5+JL5pKPRH0tPM5w==}
     cpu: [x64]
     os: [darwin]
 
-  '@transcribe-cpp/linux-arm64-cpu-vulkan@0.4.1':
-    resolution: {integrity: sha512-b010Fhfnqe4jGJLMhvx6LucvysxK638qY2eww1oaaErzkAKutdN0uRx84vsfXVxVr3lKlzdL5vq6Zv/QfAArTA==}
+  '@transcribe-cpp/linux-arm64-cpu-vulkan@0.6.0':
+    resolution: {integrity: sha512-e5enhwuzJ9EdO9U/JrLCYunZ8cQm1065GCpI2g4LJ6zz7mSdTfSUegDpLlUX+ScKYUOtjNVT22boWkR8XOITdw==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@transcribe-cpp/linux-x64-cpu-vulkan@0.4.1':
-    resolution: {integrity: sha512-AuiE8PSFbDndLJDpt8lilZIyg2syQSRBmZQWklx0rd9vF1M/Wfn4StKUXTGC4rouQOTJPy3ViioGLpyYr6unaw==}
+  '@transcribe-cpp/linux-x64-cpu-vulkan@0.6.0':
+    resolution: {integrity: sha512-e263U+LEvahKQS907B+/gKymIQf0Znl8VzkD2VpJlkzYCj1W6dIkzr7qZcoy/EmKgmEg2g0xqapTZ0OrudIbUA==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@transcribe-cpp/win32-x64-cpu-vulkan@0.4.1':
-    resolution: {integrity: sha512-0W8yQ6SgmPKgVaLHVGkj5gr2uzMS9mAVHMCJKZCFdhvQxeQlUbrvN/8ooyYD7S5qmLsLNEHt0ecMMVgsoWUu9A==}
+  '@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0':
+    resolution: {integrity: sha512-G9em/adZI7z/vvYcU1253b3qe2QaXvbKC9qqJCrAtXMFAEtAY/PFRdA64jIkiMETWamQ69FDDjhf9bfb9fQ51g==}
     cpu: [x64]
     os: [win32]
 
@@ -14221,8 +14221,8 @@ packages:
     resolution: {integrity: sha512-bLVMLPtstlZ4iMQHpFHTR7GAGj2jxi8Dg0s2h2MafAE4uSWF98FC/3MomU51iQAMf8/qDUbKWf5GxuvvVcXEhw==}
     engines: {node: '>=20'}
 
-  transcribe-cpp@0.4.1:
-    resolution: {integrity: sha512-6+cemagaGsOC8X3XWPCn7Ek+jjwyH2/NdTyBcEH7FtFjC3Ciyih2Xx6/GSRirZolxmxENtbvfwu1WV5RzutgCw==}
+  transcribe-cpp@0.6.0:
+    resolution: {integrity: sha512-tWm0W3i+Z6momq8xEV303TdD2tUCfg7OCeZBZ/C3X/8YmQVE7ncjYkwFtYNAuigrT7/uOQQp7NP5A76VKZn0HQ==}
     engines: {node: '>=22'}
 
   trim-lines@3.0.1:
@@ -17458,7 +17458,7 @@ snapshots:
       - supports-color
       - typescript
 
-  '@handy-computer/models@0.2.3': {}
+  '@handy-computer/models@0.5.0': {}
 
   '@hono/node-server@2.1.6(hono@4.13.17)':
     dependencies:
@@ -19679,19 +19679,19 @@ snapshots:
       '@tiptap/extensions': 3.31.3(@tiptap/core@3.31.3(@tiptap/pm@3.31.3))(@tiptap/pm@3.31.3)
       '@tiptap/pm': 3.31.3
 
-  '@transcribe-cpp/darwin-arm64-metal@0.4.1':
+  '@transcribe-cpp/darwin-arm64-metal@0.6.0':
     optional: true
 
-  '@transcribe-cpp/darwin-x64-cpu@0.4.1':
+  '@transcribe-cpp/darwin-x64-cpu@0.6.0':
     optional: true
 
-  '@transcribe-cpp/linux-arm64-cpu-vulkan@0.4.1':
+  '@transcribe-cpp/linux-arm64-cpu-vulkan@0.6.0':
     optional: true
 
-  '@transcribe-cpp/linux-x64-cpu-vulkan@0.4.1':
+  '@transcribe-cpp/linux-x64-cpu-vulkan@0.6.0':
     optional: true
 
-  '@transcribe-cpp/win32-x64-cpu-vulkan@0.4.1':
+  '@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0':
     optional: true
 
   '@ts-morph/common@0.29.0':
@@ -27471,15 +27471,15 @@ snapshots:
     dependencies:
       punycode: 2.3.1
 
-  transcribe-cpp@0.4.1:
+  transcribe-cpp@0.6.0:
     dependencies:
       koffi: 3.3.6
     optionalDependencies:
-      '@transcribe-cpp/darwin-arm64-metal': 0.4.1
-      '@transcribe-cpp/darwin-x64-cpu': 0.4.1
-      '@transcribe-cpp/linux-arm64-cpu-vulkan': 0.4.1
-      '@transcribe-cpp/linux-x64-cpu-vulkan': 0.4.1
-      '@transcribe-cpp/win32-x64-cpu-vulkan': 0.4.1
+      '@transcribe-cpp/darwin-arm64-metal': 0.6.0
+      '@transcribe-cpp/darwin-x64-cpu': 0.6.0
+      '@transcribe-cpp/linux-arm64-cpu-vulkan': 0.6.0
+      '@transcribe-cpp/linux-x64-cpu-vulkan': 0.6.0
+      '@transcribe-cpp/win32-x64-cpu-vulkan': 0.6.0
 
   trim-lines@3.0.1: {}
 

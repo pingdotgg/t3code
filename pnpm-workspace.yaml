@@ -440,3 +440,10 @@ minimumReleaseAgeExclude:
   - nitro-ui-renderer@0.4.0
   - nitro-ui-runtime@0.4.0
   - knip@6.53.0
+  - "@handy-computer/models@0.5.0"
+  - "@transcribe-cpp/darwin-arm64-metal@0.6.0"
+  - "@transcribe-cpp/darwin-x64-cpu@0.6.0"
+  - "@transcribe-cpp/linux-arm64-cpu-vulkan@0.6.0"
+  - "@transcribe-cpp/linux-x64-cpu-vulkan@0.6.0"
+  - "@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0"
+  - transcribe-cpp@0.6.0

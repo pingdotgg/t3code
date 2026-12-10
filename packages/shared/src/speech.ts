@@ -14,6 +14,7 @@ export type SpeechRecommendationRole = "recommended" | "faster" | "accurate";
 type RecommendationModel = {
   readonly id: string;
   readonly languages: readonly string[];
+  readonly supportsStreaming?: boolean;
   readonly benchmark?: {
     readonly accuracy: Readonly<Record<string, { readonly errorPercent: number }>>;
     readonly secondsPer30s: {
@@ -48,13 +49,22 @@ export function recommendSpeechModels(
     const error = Math.exp(
       measured.reduce((sum, value) => sum + Math.log(value), 0) / measured.length,
     );
+    const worst = Math.max(...measured);
+    // A model three times as fast may make speedTradeErrorShare more errors.
+    const blended = (1 - policy.worstLanguageWeight) * error + policy.worstLanguageWeight * worst;
+    const accuracy = model.supportsStreaming
+      ? blended * (1 - policy.streamingErrorDiscount)
+      : blended;
+    const speedWeight = Math.log(1 / (1 - policy.speedTradeErrorShare)) / Math.log(3);
     return [
       {
         id: model.id,
         error,
-        worst: Math.max(...measured),
+        worst,
         wait,
-        cost: error + policy.waitWeight * Math.max(0, wait - policy.freeWaitSeconds),
+        cost:
+          Math.log(accuracy + policy.errorOffsetPercent) +
+          speedWeight * Math.log(Math.max(wait, policy.instantWaitSeconds)),
       },
     ];
   });
@@ -67,9 +77,13 @@ export function recommendSpeechModels(
       undefined,
     );
   const withinBudget = pool.filter((model) => model.wait <= policy.overallMaxWaitSeconds);
+  const withinAccurateBudget = pool.filter((model) => model.wait <= policy.accurateMaxWaitSeconds);
+  // Past the overall budget the score decides within the Accurate budget, then the quickest wins.
   const best = (
     useful.length
-      ? lowest(withinBudget.length ? withinBudget : pool, (model) => model.cost)
+      ? (lowest(withinBudget, (model) => model.cost) ??
+        lowest(withinAccurateBudget, (model) => model.cost) ??
+        lowest(pool, (model) => model.wait + model.error / 1000))
       : lowest(pool, (model) => model.worst + model.error / 1000)
   )!;
   const quicker = pool.filter((model) => model.wait < best.wait);
