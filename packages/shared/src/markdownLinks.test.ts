@@ -8,6 +8,7 @@ import {
 
 import {
   INLINE_CODE_FILE_LINK_REGEX,
+  absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
@@ -246,5 +247,22 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
   it("ignores escaped currency after ~\\ while keeping Windows home paths", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
+  });
+});
+
+describe("absoluteFilePathMatches", () => {
+  it.each([
+    [`see “/tmp/dir/file.ts” now`, "/tmp/dir/file.ts"],
+    [`see ‘/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
+    [`see «/tmp/dir/file.ts» now`, "/tmp/dir/file.ts"],
+    [`see „/tmp/dir/file.ts” now`, "/tmp/dir/file.ts"],
+  ])("finds %s as %s", (text, path) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
+  it("ends a path at an ellipsis", () => {
+    expect(
+      absoluteFilePathMatches("see /tmp/dir/file.ts… and more").map((match) => match.path),
+    ).toEqual(["/tmp/dir/file.ts"]);
   });
 });

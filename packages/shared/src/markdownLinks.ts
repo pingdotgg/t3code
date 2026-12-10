@@ -1106,10 +1106,12 @@ export function scriptPunctuationAfterAscii(text: string): number {
   return index > 0 && SCRIPT_PUNCTUATION.test(text.charAt(index)) ? index : -1;
 }
 
+// Curly quotes and guillemets wrap a path in prose like straight quotes do.
+const TYPOGRAPHIC_QUOTES = `“”‘’«»„‟‹›`;
 const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
 // A separator right before `/` starts the next path, so `/a.md,/b.md` is two paths.
 const BARE_ABSOLUTE_PATH = new RegExp(
-  `(^|[\\s(["']|${PATH_SEPARATOR})(\\/(?:(?!(?:${PATH_SEPARATOR})\\/)[^\\s<>"'\`])+)`,
+  `(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})(\\/(?:(?!(?:${PATH_SEPARATOR})\\/)[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+)`,
   "gu",
 );
 
@@ -1133,7 +1135,7 @@ export function absoluteFilePathMatches(text: string): Array<{ index: number; pa
       const character = source[end - 1]!;
       if (character === ")" && parentheses < 0) parentheses += 1;
       else if (character === "]" && brackets < 0) brackets += 1;
-      else if (!".,;!?:".includes(character) && !SCRIPT_PUNCTUATION.test(character)) break;
+      else if (!".,;!?:…".includes(character) && !SCRIPT_PUNCTUATION.test(character)) break;
       end -= 1;
     }
     const path = source.slice(0, end);
