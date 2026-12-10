@@ -29,8 +29,8 @@ export function getComposerPromptLengthValidationMessage(
     msg`${plural(
       { count: excessCharacters },
       {
-        one: part`Prompt is ${{ excess: excessCharacters.toLocaleString(locale) }} character over the ${{ limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale) }}-character limit. Shorten or split it before sending.`,
-        other: part`Prompt is ${{ excess: excessCharacters.toLocaleString(locale) }} characters over the ${{ limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale) }}-character limit. Shorten or split it before sending.`,
+        one: part`Prompt is ${{ length: inputLength.toLocaleString(locale) }} characters, over the ${{ limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale) }} limit. Remove ${{ excess: excessCharacters.toLocaleString(locale) }} character or split it before sending.`,
+        other: part`Prompt is ${{ length: inputLength.toLocaleString(locale) }} characters, over the ${{ limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale) }} limit. Remove ${{ excess: excessCharacters.toLocaleString(locale) }} characters or split it before sending.`,
       },
     )}`,
   );
