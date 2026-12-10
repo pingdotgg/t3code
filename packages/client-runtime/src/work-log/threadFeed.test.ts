@@ -311,6 +311,73 @@ it("folds a stopped run once a newer run has finished after it", () => {
   });
 });
 
+it("times the last continuation segment from the stop time", () => {
+  const nextRunId = RunId.make("run-2");
+  const next = (item: OrchestrationV2TurnItem) => ({ ...item, runId: nextRunId });
+  const notice = {
+    ...base("item-stop-hook", "2026-06-20T00:00:03.000Z", 2),
+    type: "notification" as const,
+    source: { kind: "system" as const },
+    outcome: "updated" as const,
+    summary: "Stop hook asked Claude to continue",
+  };
+  const feed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(command("2026-06-20T00:00:02.000Z"), 1),
+    projected(notice, 2),
+    projected({ ...command("2026-06-20T00:00:04.000Z"), id: TurnItemId.make("item-after") }, 3),
+    projected(assistantMessage("2026-06-20T00:00:05.000Z"), 4),
+    projected(
+      {
+        ...base("interrupt-result", "2026-06-20T00:00:20.000Z", 5),
+        type: "run_interrupt_result",
+        status: "interrupted",
+        message: "Stopped by user",
+      },
+      5,
+    ),
+    projected(
+      next({
+        ...userMessage("2026-06-20T00:00:30.000Z"),
+        id: TurnItemId.make("item-user-2"),
+        messageId: MessageId.make("message-user-2"),
+      }),
+      6,
+    ),
+    projected(
+      next({ ...command("2026-06-20T00:00:32.000Z"), id: TurnItemId.make("item-command-2") }),
+      7,
+    ),
+    projected(
+      next({
+        ...assistantMessage("2026-06-20T00:00:34.000Z"),
+        id: TurnItemId.make("item-assistant-2"),
+        messageId: MessageId.make("message-assistant-2"),
+      }),
+      8,
+    ),
+  ]);
+  const noticeId = feed.find(
+    (entry) =>
+      entry.type === "activity-group" &&
+      entry.activities.some((activity) => activity.projectedItem.item.type === "notification"),
+  )!.id;
+  const segmentKey = RunId.make(`${runId}:notification:${noticeId}`);
+
+  expect(
+    deriveThreadFeedPresentation(
+      feed,
+      {
+        runId: nextRunId,
+        status: "completed",
+        startedAt: "2026-06-20T00:00:30.000Z",
+        completedAt: "2026-06-20T00:00:34.000Z",
+      },
+      new Set(),
+    ).find((entry) => entry.id === `run-fold:${segmentKey}`),
+  ).toMatchObject({ label: "Continued for 17s", createdAt: "2026-06-20T00:00:04.000Z" });
+});
+
 it.each(["/compact", "Continue"])(
   "keeps a completed compaction divider visible while other settled work folds for %s",
   (promptText) => {
@@ -1221,74 +1288,6 @@ describe("buildThreadFeed", () => {
     );
   });
 
-  it("splits a settled turn's work fold at a mid-run notification", () => {
-    const notice = {
-      ...base("item-stop-hook", "2026-06-20T00:00:03.000Z", 2),
-      type: "notification" as const,
-      source: { kind: "system" as const },
-      outcome: "updated" as const,
-      summary: "Stop hook asked Claude to continue",
-      detail: "Run the test suite with Bash before finishing.",
-    };
-    const replyOne = {
-      ...assistantMessage("2026-06-20T00:00:02.000Z"),
-      id: TurnItemId.make("item-reply-1"),
-      messageId: MessageId.make("message-reply-1"),
-      phase: "final_answer" as const,
-      text: "The change looks correct and the configuration is valid. ".repeat(4).trim(),
-    };
-    const after = {
-      ...command("2026-06-20T00:00:04.000Z"),
-      id: TurnItemId.make("item-after"),
-    };
-    const replyTwo = {
-      ...assistantMessage("2026-06-20T00:00:05.000Z"),
-      id: TurnItemId.make("item-reply-2"),
-      messageId: MessageId.make("message-reply-2"),
-      text: "All checks pass.",
-    };
-    const feed = buildThreadFeed(
-      [userMessage(), replyOne, notice, after, replyTwo].map((item, position) =>
-        projected(item, position),
-      ),
-    );
-    const noticeId = feed.find(
-      (entry) =>
-        entry.type === "activity-group" &&
-        entry.activities.some((activity) => activity.projectedItem.item.type === "notification"),
-    )!.id;
-    const segmentKey = RunId.make(`${runId}:notification:${noticeId}`);
-    const ids = (expandedRunIds: ReadonlySet<RunId>) =>
-      deriveThreadFeedPresentation(feed, null, expandedRunIds).map((entry) =>
-        entry.type === "message"
-          ? entry.id
-          : entry.type === "run-fold"
-            ? `run-fold:${entry.runId}`
-            : entry.id,
-      );
-
-    expect(ids(new Set())).toEqual([
-      "message-user",
-      "message-reply-1",
-      noticeId,
-      `run-fold:${segmentKey}`,
-      "message-reply-2",
-    ]);
-    expect(
-      deriveThreadFeedPresentation(feed, null, new Set()).find(
-        (entry) => entry.type === "run-fold",
-      ),
-    ).toMatchObject({ label: "Continued for 2s" });
-    expect(ids(new Set([segmentKey]))).toEqual([
-      "message-user",
-      "message-reply-1",
-      noticeId,
-      `run-fold:${segmentKey}`,
-      "work-toggle:work-group:local:thread-1:item-after",
-      "message-reply-2",
-    ]);
-  });
-
   it("does not split a settled turn's work fold at a non-continuation notification", () => {
     const notice = {
       ...base("item-report", "2026-06-20T00:00:03.000Z", 2),
@@ -1413,6 +1412,9 @@ describe("buildThreadFeed", () => {
       `run-fold:${segmentKey}`,
       "message-final",
     ]);
+    expect(
+      presented.find((entry) => entry.type === "run-fold" && entry.runId === segmentKey),
+    ).toMatchObject({ label: "Continued for 3s" });
     expect(messageFoldRunId(feed, "message-before", presented)).toBe(runId);
     expect(messageFoldRunId(feed, "message-after", presented)).toBe(segmentKey);
     expect(ids(new Set([runId]))).toContain("message-before");

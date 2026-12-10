@@ -1738,13 +1738,19 @@ describe("threadHistoryPaging", () => {
     expect(selected.map((run) => run.runId)).toEqual([runInPage]);
   });
 
-  it("splits deferred work groups at a mid-run notification", () => {
-    let ord = 0;
-    const makeLightweightRow = (
-      type: "user_message" | "command_execution" | "assistant_message" | "notification",
-    ) => {
-      const i = ord++;
-      return {
+  it("splits deferred work groups at a system notification only", () => {
+    const deferredIds = (notificationSourceKind: string) => {
+      const rows = (
+        [
+          "user_message",
+          "command_execution",
+          "assistant_message",
+          "notification",
+          "command_execution",
+          "command_execution",
+          "assistant_message",
+        ] as const
+      ).map((type, i) => ({
         position: i,
         visibility: "local" as const,
         sourceThreadId: THREAD,
@@ -1760,75 +1766,16 @@ describe("threadHistoryPaging", () => {
             ? { inputIntent: "turn_start" as const, createdBy: "user" as const }
             : {}),
           ...(type === "command_execution" ? { persistentOutput: false } : {}),
-          ...(type === "notification" ? { notificationSourceKind: "system" } : {}),
+          ...(type === "notification" ? { notificationSourceKind } : {}),
         },
-      };
-    };
-    const rows = [
-      makeLightweightRow("user_message"),
-      makeLightweightRow("command_execution"),
-      makeLightweightRow("assistant_message"),
-      makeLightweightRow("notification"),
-      makeLightweightRow("command_execution"),
-      makeLightweightRow("command_execution"),
-      makeLightweightRow("assistant_message"),
-    ];
-
-    const folded = deferWorkHistoryRows(rows, 1, undefined, "turn");
-
-    expect(
-      folded.flatMap((row) =>
+      }));
+      return deferWorkHistoryRows(rows, 1, undefined, "turn").flatMap((row) =>
         "deferredWork" in row.item && row.item.deferredWork ? [String(row.sourceItemId)] : [],
-      ),
-    ).toEqual(["item-1", "item-4"]);
-    expect(folded.map((row) => String(row.sourceItemId))).not.toContain("item-5");
-  });
-
-  it("does not split deferred work groups at a non-continuation notification", () => {
-    let ord = 0;
-    const makeLightweightRow = (
-      type: "user_message" | "command_execution" | "assistant_message" | "notification",
-    ) => {
-      const i = ord++;
-      return {
-        position: i,
-        visibility: "local" as const,
-        sourceThreadId: THREAD,
-        sourceItemId: TurnItemId.make(`item-${i}`),
-        item: {
-          id: `item-${i}`,
-          type,
-          runId: RUN,
-          status: "completed" as const,
-          ordinal: i,
-          runStatus: "completed",
-          ...(type === "user_message"
-            ? { inputIntent: "turn_start" as const, createdBy: "user" as const }
-            : {}),
-          ...(type === "command_execution" ? { persistentOutput: false } : {}),
-          ...(type === "notification" ? { notificationSourceKind: "command" } : {}),
-        },
-      };
+      );
     };
-    const rows = [
-      makeLightweightRow("user_message"),
-      makeLightweightRow("command_execution"),
-      makeLightweightRow("assistant_message"),
-      makeLightweightRow("notification"),
-      makeLightweightRow("command_execution"),
-      makeLightweightRow("command_execution"),
-      makeLightweightRow("assistant_message"),
-    ];
 
-    const folded = deferWorkHistoryRows(rows, 1, undefined, "turn");
-
-    expect(
-      folded.flatMap((row) =>
-        "deferredWork" in row.item && row.item.deferredWork ? [String(row.sourceItemId)] : [],
-      ),
-    ).toEqual(["item-1"]);
-    expect(folded.map((row) => String(row.sourceItemId))).not.toContain("item-4");
-    expect(folded.map((row) => String(row.sourceItemId))).not.toContain("item-5");
+    expect(deferredIds("system")).toEqual(["item-1", "item-4"]);
+    expect(deferredIds("command")).toEqual(["item-1"]);
   });
 
   it("validates v1 history cursors via Effect Schema while keeping cursors without dt valid", () => {

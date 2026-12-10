@@ -4325,7 +4325,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       OR (type = 'error' AND status = 'failed' AND parent_item_id IS NULL))
                 ), work_segments AS (
                   SELECT item_rowid, ordinal, turn_item_id, run_id, type, attempt_id,
-                    MAX(CASE WHEN type = 'user_message' THEN ordinal ELSE 0 END)
+                    -- Mirrors planDeferredWorkGroups: a steer or a system notification starts a segment.
+                    MAX(CASE WHEN type = 'user_message'
+                      OR (type = 'notification' AND json_extract(payload_json, '$.source.kind') = 'system')
+                      THEN ordinal ELSE 0 END)
                       OVER (PARTITION BY run_id ORDER BY ordinal) AS segment,
                     CASE WHEN status = 'completed' AND (run_status = 'completed' OR attempt_status = 'superseded')
                       AND type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
