@@ -4830,12 +4830,14 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.4);
   }
 
-  /* Outline (pen I71Cep "Gradient rim everywhere"): every control and the composer draw one even line.
+  /* Outline (pen I71Cep "Gradient rim everywhere"): surfaces are told apart by one even line per level.
+   Two strengths: controls and the composer, then quieter containers; dividers keep --divider.
    No shadow is spelled 0 0 #0000, not none: shared recipes (focus rings, slider rails) append these to their own shadows. */
   :root[data-surface-style="gradient-rim-everywhere"] > body,
   [data-surface-preview="gradient-rim-everywhere"] {
     --ss-background: var(--background);
     --outline-control-alpha: 12%;
+    --outline-container-alpha: 8%;
     --lit-fill: linear-gradient(
       oklch(from var(--primary) calc(l + 0.009) c h),
       oklch(from var(--primary) calc(l + 0.009) c h)
@@ -4898,6 +4900,7 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
   :root.black-chrome[data-surface-style="gradient-rim-everywhere"] [data-chrome-scope] {
     --ss-background: oklch(from var(--background) max(l, 0.195734) c h);
     --outline-control-alpha: 10%;
+    --outline-container-alpha: 7%;
     --lit-fill: linear-gradient(
       oklch(from var(--primary) calc(l - 0.006) c h),
       oklch(from var(--primary) calc(l - 0.006) c h)
@@ -5569,7 +5572,9 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     }
   }
 
-  /* Rim surfaces use the secondary face and its fading edge, with no drop shadow. */
+  /* Outline containers: one quiet line on a fill a step under the controls, so a control inside
+     a card is told apart by its own line and fill. Per-row repeats (key caps, badges, selected
+     rows) take a tint and no line, as in Flat. */
   :root[data-surface-style="gradient-rim-everywhere"] > body,
   [data-surface-preview="gradient-rim-everywhere"],
   :root.black-chrome[data-surface-style="gradient-rim-everywhere"] [data-chrome-scope] {
@@ -5578,21 +5583,36 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
       var(--foreground) calc(var(--outline-control-alpha) + var(--appearance-contrast-border-boost)),
       transparent
     );
+    --outline-container-line: color-mix(
+      in srgb,
+      var(--foreground)
+        calc(var(--outline-container-alpha) + var(--appearance-contrast-border-boost)),
+      transparent
+    );
     --outline-control-edge: linear-gradient(
       var(--outline-control-line),
       var(--outline-control-line)
     );
-    --popover-rim: var(--raised-rim);
-    --card-fill: var(--raised-fill);
+    --outline-container-edge: linear-gradient(
+      var(--outline-container-line),
+      var(--outline-container-line)
+    );
+    --outline-tint: linear-gradient(
+      color-mix(in srgb, var(--foreground) 8%, transparent),
+      color-mix(in srgb, var(--foreground) 8%, transparent)
+    );
+    --popover-rim: var(--outline-container-edge);
+    --card-fill: var(--tray-fill);
     --card-settings-fill: var(--card-fill);
-    --card-rim: var(--raised-rim);
+    --card-rim: var(--outline-container-edge);
     --card-background:
       var(--card-fill) padding-box, var(--card-rim) border-box, var(--card-fill) border-box;
     --card-settings-background: var(--card-background);
+    --badge-background: var(--outline-tint);
     --tint-fill-top: 10%;
     --tint-fill-bottom: 10%;
-    --tint-rim-top: 40%;
-    --tint-rim-bottom: 4%;
+    --tint-rim-top: 24%;
+    --tint-rim-bottom: 24%;
     --well-switch-fill: var(--raised-fill);
     --gloss-thumb-fill: linear-gradient(var(--primary-foreground), var(--primary-foreground));
     --gloss-off-thumb-fill: linear-gradient(
@@ -5602,13 +5622,14 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --thumb-shadow: 0 0 #0000;
     --slider-thumb-shadow: var(--raised-shadow);
     --kbd-on-destructive-foreground: #fff;
-    --kbd-fill: var(--raised-fill);
+    --kbd-fill: var(--outline-tint);
     --kbd-popover-fill: var(--kbd-fill);
-    --kbd-shadow:
-      inset 0 1px color-mix(in srgb, var(--foreground) 22%, transparent),
-      inset 0 -1px color-mix(in srgb, var(--foreground) 2%, transparent);
-    --selected-fill: var(--raised-fill);
-    --selected-shadow: var(--kbd-shadow);
+    --kbd-shadow: 0 0 #0000;
+    --selected-fill: linear-gradient(
+      color-mix(in srgb, var(--foreground) 12%, transparent),
+      color-mix(in srgb, var(--foreground) 12%, transparent)
+    );
+    --selected-shadow: 0 0 #0000;
     --selected-boost-fill: transparent;
     --selected-boost-rim: color-mix(
       in srgb,
