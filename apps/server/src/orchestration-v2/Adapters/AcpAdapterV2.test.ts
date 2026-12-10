@@ -4625,12 +4625,6 @@ describe("AcpAdapterV2", () => {
       }));
       assert.deepEqual(finalCommandSummaries, [
         {
-          nativeId: "acp-agent-terminal:standalone-terminal",
-          input: "printf proof",
-          output: "proof",
-          status: "completed",
-        },
-        {
           nativeId: "terminal-first-after-open",
           input: "printf 'line-1\\nline-2'",
           output: "line-1\nline-2",
@@ -4643,9 +4637,21 @@ describe("AcpAdapterV2", () => {
           status: "completed",
         },
         {
+          nativeId: "terminal-first-announced-later",
+          input: "echo hi",
+          output: "hi\n",
+          status: "completed",
+        },
+        {
           nativeId: "antigravity-shell",
           input: "cat probe.txt",
           output: "after\n",
+          status: "completed",
+        },
+        {
+          nativeId: "acp-agent-terminal:standalone-terminal",
+          input: "printf proof",
+          output: "proof",
           status: "completed",
         },
       ]);
@@ -4868,7 +4874,6 @@ describe("AcpAdapterV2", () => {
         (_, index) => `${String(index + 1).padStart(8, "0")} ${"x".repeat(54)}\n`,
       ).join("");
 
-      assert.isAtLeast(outputs.length, 2);
       assert.isAtMost(Math.max(...outputs.map((output) => output.length)), 320 * 1024);
       assert.equal(outputs.at(-1), fullOutput.slice(-320 * 1024));
     }).pipe(Effect.provide(layerTest)),

@@ -2083,7 +2083,6 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState & { readonly backgroundCommandTaskId?: string }>;
-  readonly toolNativeItemIds: Map<string, string>;
   readonly deferredAgentTerminalIds: Set<string>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
@@ -6537,9 +6536,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               : undefined) ??
             toolStatus(toolCall.status);
           const now = yield* DateTime.now;
-          const nativeItemId =
-            context.toolNativeItemIds.get(toolCall.toolCallId) ??
-            `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
+          const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
             yield* closeTextStreamsForNewTool(context);
           }
@@ -7481,14 +7478,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           terminal.command !== undefined ||
           terminal.output.length > 0 ||
           terminal.exitStatus !== undefined;
-        const hasOpenRealToolCall = (context: ActiveAcpTurn) => {
-          for (const tool of context.tools.values()) {
-            if (tool.toolCallId.startsWith(ACP_AGENT_TERMINAL_TOOL_PREFIX)) continue;
-            const status = toolStatus(tool.status);
-            if (status === "pending" || status === "running" || status === "waiting") return true;
-          }
-          return false;
-        };
 
         const emitStandaloneAgentTerminal = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
@@ -7502,24 +7491,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ? ("completed" as const)
                 : ("failed" as const);
           const toolCallId = `${ACP_AGENT_TERMINAL_TOOL_PREFIX}${terminalId}`;
-          const existing = context.tools.get(toolCallId);
-          const seeded: AcpToolCallState =
-            existing ??
-            ({
-              toolCallId,
-              kind: "execute",
-              title: terminal.command ?? "Terminal",
-              status,
-              ...(terminal.command === undefined ? {} : { command: terminal.command }),
-              data: { toolCallId },
-            } satisfies AcpToolCallState);
           yield* emitTool(
             context,
             setToolOutputText(
               {
-                ...seeded,
+                toolCallId,
+                kind: "execute",
+                title: terminal.command ?? "Terminal",
                 status,
                 ...(terminal.command === undefined ? {} : { command: terminal.command }),
+                data: { toolCallId },
               },
               terminal.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
             ),
@@ -7552,28 +7533,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           let hydratedOutput: string | undefined;
           const existing = context.tools.get(incoming.toolCallId);
           for (const terminalId of embedded.terminalIds) {
-            context.deferredAgentTerminalIds.delete(terminalId);
-            const syntheticId = `${ACP_AGENT_TERMINAL_TOOL_PREFIX}${terminalId}`;
-            if (
-              context.tools.has(syntheticId) &&
-              existing === undefined &&
-              !context.toolNativeItemIds.has(incoming.toolCallId)
-            ) {
-              context.toolNativeItemIds.set(
-                incoming.toolCallId,
-                `${context.nativeThreadId}:tool:${syntheticId}`,
-              );
-              const syntheticStartedAt = context.toolStartedAt.get(syntheticId);
-              if (
-                syntheticStartedAt !== undefined &&
-                !context.toolStartedAt.has(incoming.toolCallId)
-              ) {
-                context.toolStartedAt.set(incoming.toolCallId, syntheticStartedAt);
-              }
-              context.tools.delete(syntheticId);
-              context.toolStartedAt.delete(syntheticId);
-              context.toolUpdatesSkipped.delete(syntheticId);
-            }
             const terminal = agentTerminalsById.get(
               sessionScopedId(context.nativeThreadId, terminalId),
             );
@@ -7620,21 +7579,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (context === null || notification.sessionId !== context.nativeThreadId) return true;
           const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
           const linked = embeddedToolCallIds !== undefined && embeddedToolCallIds.size > 0;
+          // ACP v2 allows terminal_update before the tool call that references it, and emitted
+          // rows cannot be retracted, so an unreferenced terminal waits for the turn to settle.
           if (!linked) {
-            const syntheticId = `${ACP_AGENT_TERMINAL_TOOL_PREFIX}${update.terminalId}`;
-            // ACP v2 allows terminal_update before its tool_call reference; defer while a real tool is open or output is empty.
-            if (
-              !context.tools.has(syntheticId) &&
-              (!hasDisplayableAgentTerminalState(next) || hasOpenRealToolCall(context))
-            ) {
-              context.deferredAgentTerminalIds.add(update.terminalId);
-              return true;
-            }
-            context.deferredAgentTerminalIds.delete(update.terminalId);
-            yield* emitStandaloneAgentTerminal(context, update.terminalId, next);
+            context.deferredAgentTerminalIds.add(update.terminalId);
             return true;
           }
-          context.deferredAgentTerminalIds.delete(update.terminalId);
           const status =
             next.exitStatus === undefined
               ? ("inProgress" as const)
@@ -11963,7 +11913,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
-              toolNativeItemIds: new Map(),
               deferredAgentTerminalIds: new Set(),
               claimedToolResults: new Map(),
               recoveredImageChars: 0,
