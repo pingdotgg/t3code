@@ -127,7 +127,9 @@ export async function writeClipboardPngFile(
 
   let handle: NodeFSP.FileHandle;
   try {
-    handle = await NodeFSP.open(filePath, "r");
+    const openFlags =
+      platform === "win32" ? "r" : NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK;
+    handle = await NodeFSP.open(filePath, openFlags);
   } catch {
     return false;
   }

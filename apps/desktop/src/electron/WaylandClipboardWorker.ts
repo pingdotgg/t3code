@@ -34,10 +34,10 @@ import {
 // Linux x86_64 & aarch64 ABI constants.
 const AF_UNIX = 1;
 const SOCK_STREAM = 1;
-const SOCK_NONBLOCK = 0x800;
 const SOCK_CLOEXEC = 0x80000;
 const O_NONBLOCK = 0x800;
 const O_CLOEXEC = 0x80000;
+const MSG_CTRUNC = 0x8;
 const MSG_DONTWAIT = 0x40;
 const MSG_NOSIGNAL = 0x4000;
 const MSG_CMSG_CLOEXEC = 0x40000000;
@@ -300,13 +300,18 @@ function connectWaylandSocket(libc: LinuxLibc, socketPath: string): number {
   if (pathBytes.byteLength === 0 || pathBytes.byteLength >= 108) {
     return -1;
   }
-  const fd = libc.socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+  const fd = libc.socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return -1;
   const addr = Buffer.alloc(110);
   addr.writeUInt16LE(AF_UNIX, 0);
   pathBytes.copy(addr, 2);
   const rc = libc.connect(fd, addr, 2 + pathBytes.byteLength + 1);
   if (rc !== 0) {
+    libc.close(fd);
+    return -1;
+  }
+  const flags = libc.fcntl(fd, F_GETFL, 0);
+  if (flags < 0 || libc.fcntl(fd, F_SETFL, flags | O_NONBLOCK) !== 0) {
     libc.close(fd);
     return -1;
   }
@@ -418,7 +423,9 @@ async function start(): Promise<void> {
       } catch {}
       source.fileFd = null;
     }
-    sources.delete(source.id);
+    if (sources.get(source.id) === source) {
+      sources.delete(source.id);
+    }
   };
 
   const closeTransfer = (index: number): void => {
@@ -453,6 +460,7 @@ async function start(): Promise<void> {
       }
 
       libc.copyFromNative(msghdrOut, msghdrAddr, 56);
+      const msgFlags = msghdrOut.readInt32LE(48);
       const controlLen = Number(msghdrOut.readBigUInt64LE(40));
       if (controlLen > 0) {
         const boundedControlLen = Math.min(controlLen, CMSG_SIZE);
@@ -470,6 +478,9 @@ async function start(): Promise<void> {
           }
           cmsgOff += (cmsgLen + 7) & ~7;
         }
+      }
+      if ((msgFlags & MSG_CTRUNC) !== 0) {
+        return false;
       }
 
       const byteCount = Number(n);
@@ -660,6 +671,7 @@ async function start(): Promise<void> {
 
     if (opcode === DATA_CONTROL_SOURCE_EVENT_CANCELLED) {
       source.cancelled = true;
+      sources.delete(source.id);
       void sendAllWayland(encodeDataSourceDestroy(source.id));
       releaseSourceIfUnused(source);
       return;
@@ -756,7 +768,10 @@ async function start(): Promise<void> {
     if (command.type === "copy-file") {
       let fd = -1;
       try {
-        fd = NodeFS.openSync(command.filePath, "r");
+        fd = NodeFS.openSync(
+          command.filePath,
+          NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK,
+        );
         const stat = NodeFS.fstatSync(fd);
         if (!stat.isFile() || stat.size < 8 || stat.size > MAX_CLIPBOARD_PNG_FILE_BYTES) {
           NodeFS.closeSync(fd);

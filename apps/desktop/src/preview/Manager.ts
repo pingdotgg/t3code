@@ -576,6 +576,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const fileSystem = yield* FileSystem.FileSystem;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
   const hostPlatform = yield* HostProcess.Platform;
+  const hostEnvironment = yield* HostProcess.Environment;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const parentScope = yield* Scope.Scope;
@@ -3688,7 +3689,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const resolvedPath = yield* resolveArtifactPath(artifactPath);
     const copiedDirect = yield* attemptPromise(
       { operation: "copyArtifactToClipboard.write", artifactPath: resolvedPath },
-      () => ClipboardPng.writeClipboardPngFile(resolvedPath, { platform: hostPlatform }),
+      () =>
+        ClipboardPng.writeClipboardPngFile(resolvedPath, {
+          platform: hostPlatform,
+          env: hostEnvironment,
+        }),
     );
     if (copiedDirect) return;
     const bytes = yield* fileSystem.readFile(resolvedPath).pipe(
@@ -3716,7 +3721,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }
     yield* attemptPromise(
       { operation: "copyArtifactToClipboard.write", artifactPath: resolvedPath },
-      () => ClipboardPng.writeClipboardPng(png, { platform: hostPlatform }),
+      () =>
+        ClipboardPng.writeClipboardPng(png, {
+          platform: hostPlatform,
+          env: hostEnvironment,
+        }),
     );
   });
 

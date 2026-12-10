@@ -138,7 +138,14 @@ export function startWaylandClipboardThread(options: {
     };
 
     nextWorker.on("message", (raw: WaylandClipboardWorkerMessage) => {
-      if (worker !== nextWorker) return;
+      if (worker !== nextWorker) {
+        if (raw.type === "ready" && raw.available) {
+          try {
+            NodeFS.closeSync(raw.wakeWriteFd);
+          } catch {}
+        }
+        return;
+      }
       if (raw.type === "ready") {
         if (!raw.available) {
           permanentlyUnavailable = true;
@@ -195,7 +202,8 @@ export function startWaylandClipboardThread(options: {
       if (closed) return;
       closed = true;
       const active = worker;
-      if (active && ready) {
+      const wasReady = ready;
+      if (active && wasReady) {
         try {
           // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
           active.postMessage({ type: "shutdown" } satisfies WaylandClipboardCommand);
@@ -207,7 +215,16 @@ export function startWaylandClipboardThread(options: {
       closeWakeFd();
       failAllPending();
       if (active) {
-        void active.terminate();
+        if (wasReady) {
+          // Let the worker exit via shutdown + wake pipe POLLHUP so native memory and fds clean up.
+          const forceStop = setTimeout(() => {
+            void active.terminate();
+          }, 250);
+          forceStop.unref();
+          active.once("exit", () => clearTimeout(forceStop));
+        } else {
+          void active.terminate();
+        }
       }
     },
   };
