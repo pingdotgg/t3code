@@ -1,3 +1,5 @@
+import type { ScheduledTask } from "@t3tools/contracts";
+import { selectScheduledTaskGateBadge } from "@t3tools/client-runtime/scheduled-task-gate";
 import { msg, plural, part, select } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -170,4 +172,25 @@ export function formatNextScheduledTaskRun(
     ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),
   });
   return resolve(msg`Next run ${{ date }} at ${{ time }}`);
+}
+
+export function formatScheduledTaskGateStatus(
+  task: Pick<
+    ScheduledTask,
+    "gateScript" | "lastGateOutcome" | "lastGateOutputPreview" | "gateSkippedCount"
+  >,
+  resolve: MessageResolver = m,
+): string | null {
+  const badge = selectScheduledTaskGateBadge(task);
+  if (badge === null) return null;
+  switch (badge.kind) {
+    case "failed":
+      return resolve(msg("Gate failed"));
+    case "triggered":
+      return resolve(msg("Gate triggered"));
+    case "skipped":
+      return resolve(msg`Skipped ${{ count: badge.skippedCount }}× (0 tokens)`);
+    case "active":
+      return resolve(msg("Gate active"));
+  }
 }

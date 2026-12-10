@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  shouldIncludeDeviceInstructions,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -124,5 +125,37 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+
+  it("omits device instructions for non-device subagents while preserving them for device tasks and root threads", () => {
+    assert.isTrue(
+      shouldIncludeDeviceInstructions({
+        hasDeviceCapability: true,
+        isSubagent: false,
+        taskText: "Fix a lint error.",
+      }),
+    );
+    assert.isFalse(
+      shouldIncludeDeviceInstructions({
+        hasDeviceCapability: true,
+        isSubagent: true,
+        taskText: "Fix a lint error.",
+        title: "Lint cleanup",
+      }),
+    );
+    assert.isTrue(
+      shouldIncludeDeviceInstructions({
+        hasDeviceCapability: true,
+        isSubagent: true,
+        taskText: "Open the iOS simulator via device_open with hostId=mac.",
+      }),
+    );
+    assert.isFalse(
+      shouldIncludeDeviceInstructions({
+        hasDeviceCapability: false,
+        isSubagent: true,
+        taskText: "Open the iOS simulator via device_open.",
+      }),
+    );
   });
 });

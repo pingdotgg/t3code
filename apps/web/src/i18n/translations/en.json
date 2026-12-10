@@ -18378,6 +18378,10 @@
   "b8a4f85c2d1fe38e": ["Could not load scheduled tasks: ", ["environments"]],
   "8e9ec7138b378b59": ["No tasks on ", ["environments"]],
   "ee29435a561b86a5": "Not scheduled",
+  "13ce6c0e941af539": "Gate failed",
+  "ee386faa980190ef": ["Skipped ", ["count"], "× (0 tokens)"],
+  "9d9f3f0ddce33c62": "Gate triggered",
+  "7f870031c3df1836": "Gate active",
   "91c0fe1419e4a850": "in under a minute",
   "7137f6f0bd5b92f5": ["in ", ["minutes"], "m"],
   "6a7f69bef2f46ade": ["in ", ["hours"], "h"],
@@ -18458,6 +18462,16 @@
   "5c0fceefa6b12b2c": "This environment runs an older T3 Code. Update it to schedule a one-time task, or pick another schedule.",
   "99799e968e7056d2": "Checkout path is required",
   "cab08d42617e77cc": "Enter the path of the checkout to run in.",
+  "99123ce67e918294": "Gate script unavailable",
+  "c741813dfc03e80f": "This environment cannot save a gate script. Clear the gate script before saving.",
+  "594ebd2dd5148571": "Invalid gate timeout",
+  "e378d039aff3e652": [
+    "Enter whole seconds from ",
+    ["min"],
+    " to ",
+    ["max"],
+    ", or leave it blank."
+  ],
   "e9cb2528597b7ea5": "Could not save scheduled task",
   "9c285087ff3b7120": "Edit task",
   "0bb229440fb631b5": "New task",
@@ -18468,6 +18482,11 @@
   "855b8ea5de8616f2": "Checkout path",
   "86d681e02962bb29": "Prompt",
   "e5e19dc51cb59522": "What should the agent do each time this runs?",
+  "9667350e243c260a": "Zero-token gate script",
+  "fd57ce952a2aa416": "optional",
+  "beec0ed021d5f8fd": "Clear gate script",
+  "dd3f1fcb77acd9f5": "Gate timeout",
+  "e67a7b7982e15fc2": ["seconds, ", ["min"], "–", ["max"]],
   "01782108a7ae1111": [
     ["webhookDenial"],
     " Switch this task to a time or an interval, or turn it off, to save it."
@@ -18549,6 +18568,15 @@
   "5a3f881a6bc1c4ff": "Create a new worktree",
   "3b91d2c532294f88": "Use the project checkout",
   "08dfe6dcf5ae8c40": "Use a specific checkout",
+  "5d32be1a3b5ab234": [
+    "Shell command run before waking the model. Exit 0 with empty output skips the run (0 tokens); JSON written to ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "T3_GATE_STATE_FILE"
+    },
+    " persists across ticks."
+  ],
   "038b86fd8ba9a6aa": "This task uses a legacy interval below one minute. Saving updates it to at least one minute.",
   "2f3f300a16007bd8": "Schedule",
   "ce1b005dfc83db03": "At a time",

@@ -99,6 +99,7 @@ import type {
   ResolvedMcpServer,
   RuntimeMode,
 } from "@t3tools/contracts";
+import { shouldIncludeDeviceInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
@@ -2393,6 +2394,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
+        const deviceInstructionsLatchedThreads = yield* Ref.make(new Set<string>());
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
@@ -8678,6 +8680,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
+            const hasDeviceCapability = mcpSession?.capabilities?.has("device") ?? false;
+            const deviceToolsLatched = (yield* Ref.get(deviceInstructionsLatchedThreads)).has(
+              threadId,
+            );
+            const deviceToolsAvailable =
+              (hasDeviceCapability && deviceToolsLatched) ||
+              shouldIncludeDeviceInstructions({
+                hasDeviceCapability,
+                isSubagent: turnInput.appThread.lineage.relationshipToParent === "subagent",
+                taskText: turnInput.message.text,
+                title: turnInput.appThread.title,
+              });
+            if (deviceToolsAvailable && !deviceToolsLatched) {
+              yield* Ref.update(deviceInstructionsLatchedThreads, (current) =>
+                current.has(threadId) ? current : new Set(current).add(threadId),
+              );
+            }
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               models,
@@ -8688,7 +8707,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               hasT3Mcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
-              deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
+              deviceToolsAvailable,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),

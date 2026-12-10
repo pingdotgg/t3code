@@ -18597,6 +18597,10 @@
   "b8a4f85c2d1fe38e": ["No se pudieron cargar las tareas programadas: ", ["environments"]],
   "8e9ec7138b378b59": ["No hay tareas en ", ["environments"]],
   "ee29435a561b86a5": "No programada",
+  "13ce6c0e941af539": "Error en el filtro",
+  "ee386faa980190ef": ["Omitida ", ["count"], "× (0 tokens)"],
+  "9d9f3f0ddce33c62": "Filtro activado",
+  "7f870031c3df1836": "Filtro activo",
   "91c0fe1419e4a850": "en menos de un minuto",
   "7137f6f0bd5b92f5": ["en ", ["minutes"], " min"],
   "6a7f69bef2f46ade": ["en ", ["hours"], " h"],
@@ -18677,6 +18681,16 @@
   "5c0fceefa6b12b2c": "Este entorno ejecuta una versión antigua de T3 Code. Actualízalo para programar una tarea única o elige otra programación.",
   "99799e968e7056d2": "Se requiere la ruta del checkout",
   "cab08d42617e77cc": "Introduce la ruta del checkout donde ejecutar.",
+  "99123ce67e918294": "Script de filtro no disponible",
+  "c741813dfc03e80f": "Este entorno no puede guardar un script de filtro. Borra el script de filtro antes de guardar.",
+  "594ebd2dd5148571": "Tiempo de espera del filtro no válido",
+  "e378d039aff3e652": [
+    "Introduce segundos enteros del ",
+    ["min"],
+    " al ",
+    ["max"],
+    ", o déjalo en blanco."
+  ],
   "e9cb2528597b7ea5": "No se pudo guardar la tarea programada",
   "9c285087ff3b7120": "Editar tarea",
   "0bb229440fb631b5": "Nueva tarea",
@@ -18687,6 +18701,11 @@
   "855b8ea5de8616f2": "Ruta del checkout",
   "86d681e02962bb29": "Prompt",
   "e5e19dc51cb59522": "¿Qué debe hacer el agente cada vez que se ejecute?",
+  "9667350e243c260a": "Script de filtro sin tokens",
+  "fd57ce952a2aa416": "opcional",
+  "beec0ed021d5f8fd": "Borrar script de filtro",
+  "dd3f1fcb77acd9f5": "Tiempo de espera del filtro",
+  "e67a7b7982e15fc2": ["segundos, ", ["min"], "–", ["max"]],
   "01782108a7ae1111": [
     ["webhookDenial"],
     " Cambia esta tarea a una hora o un intervalo, o desactívala, para guardarla."
@@ -18768,6 +18787,15 @@
   "5a3f881a6bc1c4ff": "Crear un worktree nuevo",
   "3b91d2c532294f88": "Usar el checkout del proyecto",
   "08dfe6dcf5ae8c40": "Usar un checkout concreto",
+  "5d32be1a3b5ab234": [
+    "Comando de shell que se ejecuta antes de activar el modelo. Un código de salida 0 sin salida omite la ejecución (0 tokens); el JSON escrito en ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "T3_GATE_STATE_FILE"
+    },
+    " se conserva entre ejecuciones."
+  ],
   "038b86fd8ba9a6aa": "Esta tarea usa un intervalo antiguo de menos de un minuto. Al guardar se actualiza a un minuto como mínimo.",
   "2f3f300a16007bd8": "Programación",
   "ce1b005dfc83db03": "A una hora",

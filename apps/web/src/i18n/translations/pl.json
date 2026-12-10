@@ -20032,6 +20032,10 @@
   "b8a4f85c2d1fe38e": ["Nie udało się wczytać zaplanowanych zadań: ", ["environments"]],
   "8e9ec7138b378b59": ["Brak zadań na ", ["environments"]],
   "ee29435a561b86a5": "Nie zaplanowano",
+  "13ce6c0e941af539": "Błąd bramki",
+  "ee386faa980190ef": ["Pominięto ", ["count"], "× (0 tokenów)"],
+  "9d9f3f0ddce33c62": "Bramka wyzwolona",
+  "7f870031c3df1836": "Bramka aktywna",
   "91c0fe1419e4a850": "za niecałą minutę",
   "7137f6f0bd5b92f5": ["za ", ["minutes"], " min"],
   "6a7f69bef2f46ade": ["za ", ["hours"], " godz."],
@@ -20114,6 +20118,10 @@
   "5c0fceefa6b12b2c": "To środowisko uruchamia starszy T3 Code. Zaktualizuj go, aby zaplanować zadanie jednorazowe, lub wybierz inny harmonogram.",
   "99799e968e7056d2": "Ścieżka checkoutu jest wymagana",
   "cab08d42617e77cc": "Podaj ścieżkę checkoutu, w którym uruchamiać.",
+  "99123ce67e918294": "Skrypt bramki niedostępny",
+  "c741813dfc03e80f": "To środowisko nie może zapisać skryptu bramki. Wyczyść skrypt bramki przed zapisaniem.",
+  "594ebd2dd5148571": "Nieprawidłowy limit czasu bramki",
+  "e378d039aff3e652": ["Podaj pełne sekundy od ", ["min"], " do ", ["max"], " albo zostaw puste."],
   "e9cb2528597b7ea5": "Nie udało się zapisać zaplanowanego zadania",
   "9c285087ff3b7120": "Edytuj zadanie",
   "0bb229440fb631b5": "Nowe zadanie",
@@ -20124,6 +20132,11 @@
   "855b8ea5de8616f2": "Ścieżka checkoutu",
   "86d681e02962bb29": "Prompt",
   "e5e19dc51cb59522": "Co agent ma robić przy każdym uruchomieniu?",
+  "9667350e243c260a": "Skrypt bramki bez tokenów",
+  "fd57ce952a2aa416": "opcjonalne",
+  "beec0ed021d5f8fd": "Wyczyść skrypt bramki",
+  "dd3f1fcb77acd9f5": "Limit czasu bramki",
+  "e67a7b7982e15fc2": ["sekundy, ", ["min"], "–", ["max"]],
   "01782108a7ae1111": [
     ["webhookDenial"],
     " Przełącz to zadanie na godzinę lub interwał albo je wyłącz, aby je zapisać."
@@ -20207,6 +20220,15 @@
   "5a3f881a6bc1c4ff": "Utwórz nowy worktree",
   "3b91d2c532294f88": "Użyj checkoutu projektu",
   "08dfe6dcf5ae8c40": "Użyj konkretnego checkoutu",
+  "5d32be1a3b5ab234": [
+    "Polecenie powłoki uruchamiane przed wybudzeniem modelu. Kod wyjścia 0 z pustym wynikiem pomija uruchomienie (0 tokenów); dane JSON zapisane w ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "T3_GATE_STATE_FILE"
+    },
+    " zachowują stan między cyklami."
+  ],
   "038b86fd8ba9a6aa": "To zadanie używa starszego interwału poniżej minuty. Zapisanie zaktualizuje go do co najmniej minuty.",
   "2f3f300a16007bd8": "Harmonogram",
   "ce1b005dfc83db03": "O stałej godzinie",

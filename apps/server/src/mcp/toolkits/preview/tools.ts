@@ -158,6 +158,11 @@ export const PreviewSnapshotTool = safeBrowserTool(
           description: "Write PNG, return `screenshotPath`.",
         }),
       ),
+      full: Schema.optional(
+        Schema.Boolean.annotate({
+          description: "True for full snapshot instead of diff.",
+        }),
+      ),
     }),
     success: Schema.Union([PreviewAutomationSnapshot, PreviewAutomationSnapshotMetadata]),
     failure: PreviewToolFailure,

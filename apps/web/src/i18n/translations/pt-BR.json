@@ -18627,6 +18627,10 @@
   "b8a4f85c2d1fe38e": ["Não foi possível carregar as tarefas agendadas: ", ["environments"]],
   "8e9ec7138b378b59": ["Nenhuma tarefa em ", ["environments"]],
   "ee29435a561b86a5": "Não agendada",
+  "13ce6c0e941af539": "Falha no gate",
+  "ee386faa980190ef": ["Pulada ", ["count"], "× (0 tokens)"],
+  "9d9f3f0ddce33c62": "Gate acionado",
+  "7f870031c3df1836": "Gate ativo",
   "91c0fe1419e4a850": "em menos de um minuto",
   "7137f6f0bd5b92f5": ["em ", ["minutes"], " min"],
   "6a7f69bef2f46ade": ["em ", ["hours"], " h"],
@@ -18707,6 +18711,16 @@
   "5c0fceefa6b12b2c": "Este ambiente roda uma versão antiga do T3 Code. Atualize-o para agendar uma tarefa única ou escolha outro agendamento.",
   "99799e968e7056d2": "O caminho do checkout é obrigatório",
   "cab08d42617e77cc": "Informe o caminho do checkout em que executar.",
+  "99123ce67e918294": "Script de gate indisponível",
+  "c741813dfc03e80f": "Este ambiente não pode salvar um script de gate. Limpe o script de gate antes de salvar.",
+  "594ebd2dd5148571": "Tempo limite do gate inválido",
+  "e378d039aff3e652": [
+    "Informe segundos inteiros de ",
+    ["min"],
+    " a ",
+    ["max"],
+    " ou deixe em branco."
+  ],
   "e9cb2528597b7ea5": "Não foi possível salvar a tarefa agendada",
   "9c285087ff3b7120": "Editar tarefa",
   "0bb229440fb631b5": "Nova tarefa",
@@ -18717,6 +18731,11 @@
   "855b8ea5de8616f2": "Caminho do checkout",
   "86d681e02962bb29": "Prompt",
   "e5e19dc51cb59522": "O que o agente deve fazer a cada execução?",
+  "9667350e243c260a": "Script de gate sem tokens",
+  "fd57ce952a2aa416": "opcional",
+  "beec0ed021d5f8fd": "Limpar script de gate",
+  "dd3f1fcb77acd9f5": "Tempo limite do gate",
+  "e67a7b7982e15fc2": ["segundos, ", ["min"], "–", ["max"]],
   "01782108a7ae1111": [
     ["webhookDenial"],
     " Mude esta tarefa para um horário ou intervalo, ou desative-a, para salvá-la."
@@ -18798,6 +18817,15 @@
   "5a3f881a6bc1c4ff": "Criar um novo worktree",
   "3b91d2c532294f88": "Usar o checkout do projeto",
   "08dfe6dcf5ae8c40": "Usar um checkout específico",
+  "5d32be1a3b5ab234": [
+    "Comando de shell executado antes de acionar o modelo. Sair com código 0 e saída vazia pula a execução (0 tokens); o JSON gravado em ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "T3_GATE_STATE_FILE"
+    },
+    " persiste entre execuções."
+  ],
   "038b86fd8ba9a6aa": "Esta tarefa usa um intervalo legado abaixo de um minuto. Salvar o atualiza para pelo menos um minuto.",
   "2f3f300a16007bd8": "Agendamento",
   "ce1b005dfc83db03": "Em um horário",

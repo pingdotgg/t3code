@@ -240,6 +240,7 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
+  shouldIncludeDeviceInstructions,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -2710,6 +2711,21 @@ const subagentInstructions =
       },
     });
 
+// Device notes reach a subagent only once its session latched them, so the check runs per start.
+const makeSubagentInstructionsHook =
+  (browser: boolean, device: boolean | (() => boolean)): HookCallback =>
+  (input, toolUseId, options) => {
+    const sections = [
+      ...(browser ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
+      ...((typeof device === "function" ? device() : device)
+        ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
+        : []),
+    ];
+    return sections.length === 0
+      ? Promise.resolve({})
+      : subagentInstructions(sections.join("\n\n"))(input, toolUseId, options);
+  };
+
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -2731,6 +2747,8 @@ export function makeClaudeQueryOptions(input: {
   readonly browserToolsAvailable?: boolean;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
+  /** Opt in to injecting device instructions on native `SubagentStart` hooks. */
+  readonly includeSubagentDeviceInstructions?: boolean | (() => boolean);
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2836,6 +2854,10 @@ export function makeClaudeQueryOptions(input: {
   const browserInstructions =
     input.mcpServers !== undefined && input.browserToolsAvailable === true;
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+  const subagentDeviceHook =
+    deviceInstructions &&
+    (input.includeSubagentDeviceInstructions === true ||
+      typeof input.includeSubagentDeviceInstructions === "function");
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
@@ -2907,21 +2929,17 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(subagentDeviceHook || browserInstructions || input.onStop !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions || browserInstructions
+            ...(subagentDeviceHook || browserInstructions
               ? {
                   SubagentStart: [
                     {
                       hooks: [
-                        subagentInstructions(
-                          [
-                            ...(browserInstructions ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
-                            ...(deviceInstructions
-                              ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
-                              : []),
-                          ].join("\n\n"),
+                        makeSubagentInstructionsHook(
+                          browserInstructions,
+                          subagentDeviceHook ? input.includeSubagentDeviceInstructions! : false,
                         ),
                       ],
                     },
@@ -4392,6 +4410,7 @@ export function claudeEffectiveQueryPolicyKey(
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
+  deviceToolsAvailable?: boolean,
 ): string {
   return JSON.stringify({
     workspace,
@@ -4404,6 +4423,8 @@ export function claudeEffectiveQueryPolicyKey(
     mcpServers: mcpOverrides.mcpServers,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
+    // Device instructions and SubagentStart hook load at process start, so flipping false -> true reopens.
+    ...(deviceToolsAvailable === true ? { deviceToolsAvailable: true } : {}),
   });
 }
 
@@ -6062,6 +6083,7 @@ interface ClaudeLiveQueryContext {
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
   readonly queryPolicyKeyWithoutWorkspace: string;
+  readonly deviceToolsAvailable: boolean;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -6991,6 +7013,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             current.has(nativeThreadId) ? current : new Set(current).add(nativeThreadId),
           );
         const pdfBudgets = new Map<string, ReturnType<typeof makeClaudeAttachmentBudget>>();
+        // Latch once true per native session so follow-up turns never flip systemPrompt or subagent hooks off.
+        const deviceInstructionsLatchedThreads = new Set<string>();
+        const subagentDeviceHookLatchedThreads = new Set<string>();
         // Digests of MCP app notes already in each native session's history, by key. Cleared when it
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
@@ -7426,6 +7451,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (sessionCronNativeThreads.delete(fromId)) sessionCronNativeThreads.add(toId);
           if (possibleEarlyWakeNativeThreads.delete(fromId)) {
             possibleEarlyWakeNativeThreads.add(toId);
+          }
+          if (deviceInstructionsLatchedThreads.delete(fromId)) {
+            deviceInstructionsLatchedThreads.add(toId);
+          }
+          if (subagentDeviceHookLatchedThreads.delete(fromId)) {
+            subagentDeviceHookLatchedThreads.add(toId);
           }
           const signInPrefix = mcpSignInKey(fromId, "");
           const rekeyedSignIns: Array<string> = [];
@@ -14923,6 +14954,30 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          const hasDeviceCapability = mcpSession?.capabilities?.has("device") === true;
+          const deviceToolsAvailable =
+            (hasDeviceCapability && deviceInstructionsLatchedThreads.has(nativeThreadId)) ||
+            shouldIncludeDeviceInstructions({
+              hasDeviceCapability,
+              isSubagent: turnInput.appThread.lineage.relationshipToParent === "subagent",
+              taskText: turnInput.message.text,
+              title: turnInput.appThread.title,
+            });
+          const shouldLatchSubagentDeviceHook = shouldIncludeDeviceInstructions({
+            hasDeviceCapability,
+            isSubagent: true,
+            taskText: turnInput.message.text,
+            title: turnInput.appThread.title,
+          });
+          const latchDeviceInstructions = (active: ClaudeLiveQueryContext) => {
+            if (!active.deviceToolsAvailable) return;
+            if (deviceToolsAvailable) {
+              deviceInstructionsLatchedThreads.add(active.nativeThreadId);
+            }
+            if (shouldLatchSubagentDeviceHook) {
+              subagentDeviceHookLatchedThreads.add(active.nativeThreadId);
+            }
+          };
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
           const onStop: HookCallback = (hookInput) =>
@@ -14954,10 +15009,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             queryPolicy,
             mcpOverrides,
             turnInput.runtimePolicy.workspace,
+            deviceToolsAvailable,
           );
           const queryPolicyKeyWithoutWorkspace = claudeEffectiveQueryPolicyKey(
             queryPolicy,
             mcpOverrides,
+            undefined,
+            false,
           );
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
@@ -14983,10 +15041,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // The wake is already in flight on the process's model; this applies to later wakes.
               yield* applySelectionBeforeWake(existing, continuationSelection);
             }
+            latchDeviceInstructions(existing);
             return existing;
           }
-          // A changed folder list alone must not end background work, including a finished task
-          // whose notification has not arrived yet; a later process picks the folders up.
+          // A changed folder list or device-instruction toggle alone must not end background work,
+          // including a finished task whose notification has not arrived yet; a later process picks it up.
           const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
@@ -15101,6 +15160,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 );
             }
             if ((yield* Ref.get(queryContext)) === existing && !existing.stopping) {
+              latchDeviceInstructions(existing);
               return existing;
             }
           }
@@ -15181,6 +15241,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          let liveContext: ClaudeLiveQueryContext | undefined;
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -15215,7 +15276,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
             browserToolsAvailable: mcpSession?.capabilities?.has("preview") === true,
-            deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+            deviceToolsAvailable,
+            includeSubagentDeviceInstructions: () =>
+              subagentDeviceHookLatchedThreads.has(liveContext?.nativeThreadId ?? nativeThreadId),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}
@@ -15298,6 +15361,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             queryPolicyKeyWithoutWorkspace,
+            deviceToolsAvailable,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,
@@ -15331,6 +15395,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             emittedMessageUuids: new Set(),
             transcriptPath: undefined,
           };
+          liveContext = context;
           // One step, so the replaced process cannot exit between the install and the handoff.
           yield* Ref.update(queryContext, (replaced) => {
             if (replaced !== null) {
@@ -15342,6 +15407,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return context;
           });
+          latchDeviceInstructions(context);
           if (shouldResume) {
             yield* markOpenedNativeThread(nativeThreadId);
           }

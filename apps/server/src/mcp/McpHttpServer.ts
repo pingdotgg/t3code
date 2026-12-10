@@ -56,6 +56,12 @@ import {
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import {
+  computeCompactUnifiedDiff,
+  extractSnapshotRefPrefix,
+  normalizeSnapshotForDiff,
+  snapshotToDiffLines,
+} from "./previewSnapshotDiff.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -751,6 +757,9 @@ const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
   }).pipe(Effect.as(result));
 });
 
+const MAX_SNAPSHOT_DIFF_CACHE_ENTRIES = 256;
+const SNAPSHOT_UNCHANGED_TEXT = "No changes since last snapshot.";
+
 const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot")(function* () {
   const server = yield* McpServer.McpServer;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -760,6 +769,33 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
   >();
   const built = yield* decodeAsAdvertised(PreviewSnapshotToolkit);
   const tool = PreviewSnapshotTool;
+  const lastSnapshots = new Map<
+    string,
+    {
+      readonly url: string;
+      readonly normalizedText: string;
+      readonly normalizedLines: ReadonlyArray<string>;
+      readonly rawLines: ReadonlyArray<string>;
+      readonly refPrefix: string | null;
+    }
+  >();
+  const rememberSnapshot = (
+    key: string,
+    entry: {
+      readonly url: string;
+      readonly normalizedText: string;
+      readonly normalizedLines: ReadonlyArray<string>;
+      readonly rawLines: ReadonlyArray<string>;
+      readonly refPrefix: string | null;
+    },
+  ) => {
+    lastSnapshots.delete(key);
+    lastSnapshots.set(key, entry);
+    for (const oldest of lastSnapshots.keys()) {
+      if (lastSnapshots.size <= MAX_SNAPSHOT_DIFF_CACHE_ENTRIES) break;
+      lastSnapshots.delete(oldest);
+    }
+  };
   yield* server.addTool({
     tool: new McpSchema.Tool({
       name: tool.name,
@@ -783,103 +819,214 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
           fiber.context,
           McpInvocationContext.McpInvocationContext,
         );
-        return built.handle("preview_snapshot", payload).pipe(
-          Stream.unwrap,
-          Stream.run(Sink.last()),
-          Effect.flatMap(Effect.fromOption),
-          Effect.provideService(PreviewAutomationBroker.PreviewAutomationBroker, broker),
-          Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-          Effect.flatMap(({ encodedResult }) =>
-            Effect.gen(function* () {
-              const snapshot = encodedResult as SnapshotMetadata & {
-                readonly url: string;
-                readonly screenshot: {
-                  readonly mimeType?: "image/png";
-                  readonly data?: string;
-                  readonly width: number;
-                  readonly height: number;
-                };
-                readonly fullScreenshot?: { readonly data: string };
-              };
-              const { screenshot, fullScreenshot, ...page } = snapshot;
-              const includeImage = payload?.includeImage === true;
-              const needsPixels = payload?.save === true || includeImage;
-              if (needsPixels && (screenshot.mimeType !== "image/png" || !screenshot.data)) {
-                return yield* new OrchestratorMcpFailure({
-                  code: "invalid_request",
-                  message: "Preview snapshot did not contain requested PNG pixels.",
-                });
-              }
-              const png =
-                needsPixels && screenshot.data
-                  ? new Uint8Array(Buffer.from(screenshot.data, "base64"))
-                  : undefined;
-              const screenshotPath =
-                payload?.save === true && png
-                  ? yield* saveScreenshot(
-                      snapshot.url,
-                      fullScreenshot
-                        ? new Uint8Array(Buffer.from(fullScreenshot.data, "base64"))
-                        : png,
-                    )
-                  : undefined;
-              // Providers replay images on later requests, and some reject them; include images only when requested.
-              if (screenshotPath !== undefined && !includeImage) {
-                const saved = {
-                  url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
-                  screenshotPath,
-                };
-                return new McpSchema.CallToolResult({
-                  isError: false,
-                  structuredContent: saved,
-                  content: [{ type: "text", text: encodeJsonText(saved) }],
-                });
-              }
-              const metadata = {
-                ...page,
-                screenshot: {
-                  mimeType: "image/png" as const,
-                  width: screenshot.width,
-                  height: screenshot.height,
-                },
-                ...(screenshotPath === undefined ? {} : { screenshotPath }),
-              };
-              const bounded = boundSnapshotMetadata(metadata);
-              return new McpSchema.CallToolResult({
-                isError: false,
-                structuredContent:
-                  bounded.omitted.length === 0
-                    ? bounded.value
-                    : { ...bounded.value, omitted: bounded.omitted },
-                content: [
-                  {
-                    type: "text",
-                    text: encodeJsonText({
+        const readActiveProviderThreadId =
+          invocation.thread !== undefined
+            ? threads.getThreadShell(invocation.thread.threadId).pipe(
+                Effect.map((shell) => shell?.activeProviderThreadId ?? null),
+                Effect.orElseSucceed(() => null),
+              )
+            : Effect.succeed(null);
+        return readActiveProviderThreadId.pipe(
+          Effect.flatMap((activeProviderThreadId) =>
+            built.handle("preview_snapshot", payload).pipe(
+              Stream.unwrap,
+              Stream.run(Sink.last()),
+              Effect.flatMap(Effect.fromOption),
+              Effect.provideService(PreviewAutomationBroker.PreviewAutomationBroker, broker),
+              Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+              Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+              Effect.flatMap(({ encodedResult }) =>
+                Effect.gen(function* () {
+                  const snapshot = encodedResult as SnapshotMetadata & {
+                    readonly url: string;
+                    readonly screenshot: {
+                      readonly mimeType?: "image/png";
+                      readonly data?: string;
+                      readonly width: number;
+                      readonly height: number;
+                    };
+                    readonly fullScreenshot?: { readonly data: string };
+                  };
+                  const { screenshot, fullScreenshot, ...page } = snapshot;
+                  const includeImage = payload?.includeImage === true;
+                  const needsPixels = payload?.save === true || includeImage;
+                  if (needsPixels && (screenshot.mimeType !== "image/png" || !screenshot.data)) {
+                    return yield* new OrchestratorMcpFailure({
+                      code: "invalid_request",
+                      message: "Preview snapshot did not contain requested PNG pixels.",
+                    });
+                  }
+                  const png =
+                    needsPixels && screenshot.data
+                      ? new Uint8Array(Buffer.from(screenshot.data, "base64"))
+                      : undefined;
+                  const screenshotPath =
+                    payload?.save === true && png
+                      ? yield* saveScreenshot(
+                          snapshot.url,
+                          fullScreenshot
+                            ? new Uint8Array(Buffer.from(fullScreenshot.data, "base64"))
+                            : png,
+                        )
+                      : undefined;
+                  // Providers replay images on later requests, and some reject them; include images only when requested.
+                  if (screenshotPath !== undefined && !includeImage) {
+                    const saved = {
                       url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
-                    }),
-                  },
-                  { type: "text", text: bounded.text },
-                  ...(bounded.omitted.length === 0
-                    ? []
-                    : [
-                        {
-                          type: "text" as const,
-                          text: `Snapshot text was bounded. Omitted: ${bounded.omitted.join("; ")}.`,
+                      screenshotPath,
+                    };
+                    return new McpSchema.CallToolResult({
+                      isError: false,
+                      structuredContent: saved,
+                      content: [{ type: "text", text: encodeJsonText(saved) }],
+                    });
+                  }
+                  const metadata = {
+                    ...page,
+                    screenshot: {
+                      mimeType: "image/png" as const,
+                      width: screenshot.width,
+                      height: screenshot.height,
+                    },
+                    ...(screenshotPath === undefined ? {} : { screenshotPath }),
+                  };
+                  const bounded = boundSnapshotMetadata(metadata);
+                  // Include providerSessionId and activeProviderThreadId (captured before the snapshot call)
+                  // so a fresh context (including multi-thread sessions like Codex) or provider switch gets a full baseline.
+                  const sessionScope =
+                    invocation.thread !== undefined
+                      ? `${invocation.thread.threadId}:${invocation.thread.providerSessionId}:${activeProviderThreadId ?? ""}`
+                      : invocation.requestNamespace;
+                  const cacheKey = `${sessionScope}:${typeof payload?.tabId === "string" ? payload.tabId : "default"}`;
+                  const previous = lastSnapshots.get(cacheKey);
+                  const currentRefPrefix = extractSnapshotRefPrefix(bounded.value);
+                  const normalizedValue =
+                    currentRefPrefix !== null
+                      ? normalizeSnapshotForDiff(bounded.value)
+                      : bounded.value;
+                  const normalizedText =
+                    normalizedValue === bounded.value
+                      ? bounded.text
+                      : encodeJsonText(normalizedValue);
+                  const rawLines = snapshotToDiffLines(bounded.value);
+                  const normalizedLines =
+                    normalizedValue === bounded.value
+                      ? rawLines
+                      : snapshotToDiffLines(normalizedValue);
+                  rememberSnapshot(cacheKey, {
+                    url: snapshot.url,
+                    normalizedText,
+                    normalizedLines,
+                    rawLines,
+                    refPrefix: currentRefPrefix,
+                  });
+                  const wantFull = payload?.full === true;
+                  const identityText = encodeJsonText({
+                    url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
+                  });
+                  const omittedContent =
+                    bounded.omitted.length === 0
+                      ? []
+                      : [
+                          {
+                            type: "text" as const,
+                            text: `Snapshot text was bounded. Omitted: ${bounded.omitted.join("; ")}.`,
+                          },
+                        ];
+                  const imageContent =
+                    includeImage && png
+                      ? [{ type: "image" as const, data: png, mimeType: "image/png" as const }]
+                      : [];
+                  const refPrefixNote =
+                    currentRefPrefix !== null && currentRefPrefix !== previous?.refPrefix
+                      ? `Updated ref prefix: ${currentRefPrefix} (replace ${previous?.refPrefix ?? "previous ref prefix"} with ${currentRefPrefix} for aria-ref locators).`
+                      : null;
+
+                  if (!wantFull && previous !== undefined && previous.url === snapshot.url) {
+                    if (previous.normalizedText === normalizedText) {
+                      const unchangedText =
+                        refPrefixNote === null
+                          ? SNAPSHOT_UNCHANGED_TEXT
+                          : `${SNAPSHOT_UNCHANGED_TEXT} ${refPrefixNote}`;
+                      return new McpSchema.CallToolResult({
+                        isError: false,
+                        structuredContent: {
+                          url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
+                          screenshot: metadata.screenshot,
+                          ...(screenshotPath === undefined ? {} : { screenshotPath }),
+                          unchanged: true,
+                          diff: unchangedText,
+                          ...(currentRefPrefix === null ? {} : { refPrefix: currentRefPrefix }),
+                          ...(bounded.omitted.length === 0 ? {} : { omitted: bounded.omitted }),
                         },
-                      ]),
-                  ...(includeImage && png
-                    ? [{ type: "image" as const, data: png, mimeType: "image/png" as const }]
-                    : []),
-                ],
-              });
-            }),
+                        content: [
+                          { type: "text", text: identityText },
+                          { type: "text", text: unchangedText },
+                          ...omittedContent,
+                          ...imageContent,
+                        ],
+                      });
+                    }
+                    const rawDiff = computeCompactUnifiedDiff(
+                      previous.normalizedLines,
+                      normalizedLines,
+                      {
+                        previousDisplay: previous.rawLines,
+                        currentDisplay: rawLines,
+                      },
+                    );
+                    const diff =
+                      rawDiff === null
+                        ? null
+                        : refPrefixNote === null
+                          ? rawDiff
+                          : `# ${refPrefixNote}\n${rawDiff}`;
+                    if (diff !== null && utf8Length(diff) < utf8Length(bounded.text)) {
+                      return new McpSchema.CallToolResult({
+                        isError: false,
+                        structuredContent: {
+                          url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
+                          screenshot: metadata.screenshot,
+                          ...(screenshotPath === undefined ? {} : { screenshotPath }),
+                          diff,
+                          ...(currentRefPrefix === null ? {} : { refPrefix: currentRefPrefix }),
+                          ...(bounded.omitted.length === 0 ? {} : { omitted: bounded.omitted }),
+                        },
+                        content: [
+                          { type: "text", text: identityText },
+                          { type: "text", text: diff },
+                          ...omittedContent,
+                          ...imageContent,
+                        ],
+                      });
+                    }
+                  }
+
+                  return new McpSchema.CallToolResult({
+                    isError: false,
+                    structuredContent:
+                      bounded.omitted.length === 0
+                        ? bounded.value
+                        : { ...bounded.value, omitted: bounded.omitted },
+                    content: [
+                      {
+                        type: "text",
+                        text: identityText,
+                      },
+                      { type: "text", text: bounded.text },
+                      ...omittedContent,
+                      ...imageContent,
+                    ],
+                  });
+                }),
+              ),
+              Effect.provide(saveServices),
+              Effect.matchCauseEffect({
+                onFailure: previewSnapshotFailure,
+                onSuccess: Effect.succeed,
+              }),
+            ),
           ),
-          Effect.provide(saveServices),
-          Effect.matchCauseEffect({
-            onFailure: previewSnapshotFailure,
-            onSuccess: Effect.succeed,
-          }),
         );
       }),
   });

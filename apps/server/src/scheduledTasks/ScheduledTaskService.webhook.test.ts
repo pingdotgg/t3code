@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type ManagedPolicyDocument,
@@ -12,13 +13,16 @@ import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -106,6 +110,7 @@ const withService = <A, E>(
     readonly sql?: SqlClient.SqlClient;
     readonly workers?: Map<string, Effect.Effect<void>>;
     readonly policy?: ManagedPolicyDocument;
+    readonly enableGateExecution?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -185,6 +190,14 @@ const withService = <A, E>(
         Effect.succeed({ relayHookBaseUrl: options.relayHookBaseUrl ?? null }),
       ),
       ManagedPolicy.layerTest(options.policy),
+      ...(options.enableGateExecution === true
+        ? [
+            NodeServices.layer,
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              get: () => Effect.succeedSome({ workspaceRoot: process.cwd() } as never),
+            }),
+          ]
+        : []),
     );
     return yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
@@ -902,4 +915,275 @@ it.effect("checks filters after the signature and max age, and runs only matchin
       ]);
     }),
   ),
+);
+
+it.effect(
+  "marks gate-skipped webhook deliveries as filtered and skips re-running gate on crash recovery",
+  () =>
+    withService(
+      ({ service, launches, sql }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* webhookTaskInput({
+              gateScript: "exit 0",
+            }),
+          );
+          yield* waitForSpan(
+            service.triggerWebhook(requestFor(task)),
+            "ScheduledTaskService.runWebhookDelivery",
+          );
+          assert.equal(yield* Queue.size(launches), 0);
+          const { deliveries } = yield* service.listWebhookDeliveries({
+            id: task.id,
+            acceptAnyOutcome: true,
+          });
+          assert.lengthOf(deliveries, 1);
+          assert.equal(deliveries[0]?.outcome, "filtered");
+          assert.equal(deliveries[0]?.error, "Skipped by gate script.");
+
+          // Simulate crash recovery of an already-dispatched 'running' pending row after restart:
+          // even though gateScript exits 0 with empty stdout, recovery must NOT re-run the gate.
+          const deliveryId = "delivery:recovered-running";
+          yield* sql`
+          INSERT INTO scheduled_task_webhook_deliveries (
+            delivery_id, task_id, received_at, method, query, headers_json, body,
+            body_bytes, body_truncated, outcome, signature_verified, missing_fields_json, rendered_prompt, error
+          ) VALUES (
+            ${deliveryId}, ${task.id}, '2026-09-09T00:00:00.000Z', 'POST', '', '{}', '{}',
+            2, 0, 'accepted', 0, '[]', NULL, NULL
+          )
+        `;
+          yield* sql`
+          INSERT INTO scheduled_task_webhook_pending (
+            delivery_id, task_id, coalesce_key, due_at, state, task_json, request_json, delivery_ids_json
+          ) VALUES (
+            ${deliveryId}, ${task.id}, 'k', 0, 'running',
+            ${JSON.stringify(task)},
+            ${JSON.stringify({
+              method: "POST",
+              path: `/api/hooks/${task.id}`,
+              query: "",
+              headers: { "content-type": "application/json" },
+              bodyText: '{"pull_request":{"url":"https://github.com/org/repo/pull/99"}}',
+            })},
+            ${JSON.stringify([deliveryId])}
+          )
+        `;
+          const restartedWorkers = new Map<string, Effect.Effect<void>>();
+          yield* withService(
+            ({ launches: recoveredLaunches }) =>
+              Effect.gen(function* () {
+                yield* restartedWorkers.get("webhook-coalescing")!;
+                const recoveredLaunch = yield* Queue.take(recoveredLaunches);
+                assert.include(recoveredLaunch.initialMessage?.text ?? "", "pull/99");
+              }),
+            { sql, workers: restartedWorkers, enableGateExecution: true },
+          );
+        }),
+      { enableGateExecution: true },
+    ),
+);
+
+it.effect(
+  "preserves gate-augmented prompt and gate state across crash recovery of a running webhook delivery",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-webhook-gate-crash-" });
+      const gateRunsFile = path.join(tempDir, "gate-runs.log");
+      const launchGate = yield* Deferred.make<void>();
+      const workers = new Map<string, Effect.Effect<void>>();
+      yield* withService(
+        ({ service, launches, sql }) =>
+          Effect.gen(function* () {
+            const script = `printf 'run\\n' >> "${gateRunsFile}"; printf '{"cursor":42}' > "$T3_GATE_STATE_FILE"; echo "gate-alert-42"`;
+            const { task } = yield* service.upsert(
+              yield* webhookTaskInput({
+                schedule: {
+                  type: "webhook",
+                  dedupe: {
+                    coalesceKey: "{{headers.content-type}}",
+                    coalesceWindowSeconds: 10,
+                  },
+                },
+                gateScript: script,
+              }),
+            );
+            yield* service.triggerWebhook(requestFor(task));
+            yield* TestClock.adjust("10 seconds");
+            yield* workers.get("webhook-coalescing")!;
+
+            // Launch is parked right after markStarted persisted the running gate snapshot.
+            const firstLaunch = yield* Queue.take(launches);
+            const firstPrompt = firstLaunch.initialMessage?.text ?? "";
+            assert.include(firstPrompt, "gate-alert-42");
+            assert.include(firstPrompt, "pull/45");
+
+            const [pendingBeforeCrash] = yield* sql<{
+              readonly state: string;
+              readonly dispatch_prompt: string | null;
+              readonly gate_outcome_json: string | null;
+            }>`
+              SELECT state, dispatch_prompt, gate_outcome_json
+              FROM scheduled_task_webhook_pending
+            `;
+            assert.equal(pendingBeforeCrash?.state, "running");
+            assert.equal(pendingBeforeCrash?.dispatch_prompt, firstPrompt);
+            assert.include(pendingBeforeCrash?.gate_outcome_json ?? "", '\\"cursor\\":42');
+            const [taskBeforeCrash] = yield* sql<{
+              readonly last_run_status: string;
+              readonly gate_state_json: string | null;
+            }>`
+              SELECT last_run_status, gate_state_json
+              FROM scheduled_tasks
+              WHERE task_id = ${task.id}
+            `;
+            assert.equal(taskBeforeCrash?.last_run_status, "running");
+            assert.isNull(taskBeforeCrash?.gate_state_json ?? null);
+
+            // Restart against the same SQLite database before markCompleted runs (hard crash).
+            const recoveredDone = yield* Deferred.make<void>();
+            const recoveryTracer = Tracer.make({
+              span: (options) => {
+                const span = new Tracer.NativeSpan(options);
+                const end = span.end.bind(span);
+                span.end = (...args) => {
+                  end(...args);
+                  if (span.name === "ScheduledTaskService.dispatchPendingWebhook") {
+                    Deferred.doneUnsafe(recoveredDone, Effect.void);
+                  }
+                };
+                return span;
+              },
+            });
+            const restartedWorkers = new Map<string, Effect.Effect<void>>();
+            yield* withService(
+              ({ service: recoveredService, launches: recoveredLaunches }) =>
+                Effect.gen(function* () {
+                  yield* restartedWorkers.get("webhook-coalescing")!;
+                  const recoveredLaunch = yield* Queue.take(recoveredLaunches);
+                  yield* Deferred.await(recoveredDone);
+                  assert.equal(recoveredLaunch.initialMessage?.text, firstPrompt);
+                  const [recoveredTask] = (yield* recoveredService.list()).tasks;
+                  assert.equal(recoveredTask?.lastRunStatus, "succeeded");
+                  assert.equal(recoveredTask?.runCount, 1);
+                  assert.equal(recoveredTask?.lastGateOutcome, "triggered");
+                  assert.equal(recoveredTask?.lastGateOutputPreview, "gate-alert-42");
+                  const [taskAfterRecovery] = yield* sql<{
+                    readonly gate_state_json: string | null;
+                  }>`
+                    SELECT gate_state_json
+                    FROM scheduled_tasks
+                    WHERE task_id = ${task.id}
+                  `;
+                  assert.equal(taskAfterRecovery?.gate_state_json, '{"cursor":42}');
+                  assert.equal(
+                    (yield* sql`SELECT * FROM scheduled_task_webhook_pending`).length,
+                    0,
+                  );
+                }),
+              { sql, workers: restartedWorkers, enableGateExecution: true },
+            ).pipe(Effect.withTracer(recoveryTracer));
+
+            // Gate script ran only once; crash recovery replayed the persisted gate result.
+            const runs = (yield* fs.readFileString(gateRunsFile)).trim().split("\n");
+            assert.lengthOf(runs, 1);
+
+            yield* Deferred.succeed(launchGate, undefined);
+          }),
+        { workers, gate: launchGate, enableGateExecution: true },
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "completes stale recovered webhook delivery without overwriting cleared gate_state_json after gateScript clear and re-add",
+  () =>
+    Effect.gen(function* () {
+      const launchGate = yield* Deferred.make<void>();
+      const workers = new Map<string, Effect.Effect<void>>();
+      yield* withService(
+        ({ service, launches, sql }) =>
+          Effect.gen(function* () {
+            const script = `printf '{"cursor":42}' > "$T3_GATE_STATE_FILE"; echo "gate-alert-42"`;
+            const baseInput = yield* webhookTaskInput({
+              schedule: {
+                type: "webhook",
+                dedupe: {
+                  coalesceKey: "{{headers.content-type}}",
+                  coalesceWindowSeconds: 10,
+                },
+              },
+              gateScript: script,
+            });
+            const { task } = yield* service.upsert(baseInput);
+            yield* service.triggerWebhook(requestFor(task));
+            yield* TestClock.adjust("10 seconds");
+            yield* workers.get("webhook-coalescing")!;
+
+            // Delivery is parked in 'running' with expectedGateGeneration = 0 and cursor 42.
+            yield* Queue.take(launches);
+
+            const recoveredDone = yield* Deferred.make<void>();
+            const recoveryTracer = Tracer.make({
+              span: (options) => {
+                const span = new Tracer.NativeSpan(options);
+                const end = span.end.bind(span);
+                span.end = (...args) => {
+                  end(...args);
+                  if (span.name === "ScheduledTaskService.dispatchPendingWebhook") {
+                    Deferred.doneUnsafe(recoveredDone, Effect.void);
+                  }
+                };
+                return span;
+              },
+            });
+            const restartedWorkers = new Map<string, Effect.Effect<void>>();
+            yield* withService(
+              ({ service: recoveredService, launches: recoveredLaunches }) =>
+                Effect.gen(function* () {
+                  // Before stale recovery completes, clear and re-add the same gateScript text.
+                  yield* recoveredService.upsert({
+                    ...baseInput,
+                    id: task.id,
+                    gateScript: null,
+                  });
+                  yield* recoveredService.upsert({
+                    ...baseInput,
+                    id: task.id,
+                    gateScript: script,
+                  });
+
+                  yield* restartedWorkers.get("webhook-coalescing")!;
+                  yield* Queue.take(recoveredLaunches);
+                  yield* Deferred.await(recoveredDone);
+
+                  const [recoveredTask] = (yield* recoveredService.list()).tasks;
+                  assert.equal(recoveredTask?.lastRunStatus, "succeeded");
+                  assert.equal(recoveredTask?.runCount, 1);
+                  assert.isNull(recoveredTask?.lastGateOutcome ?? null);
+                  const [taskAfterRecovery] = yield* sql<{
+                    readonly gate_state_json: string | null;
+                    readonly gate_generation: number;
+                  }>`
+                    SELECT gate_state_json, gate_generation
+                    FROM scheduled_tasks
+                    WHERE task_id = ${task.id}
+                  `;
+                  assert.isNull(taskAfterRecovery?.gate_state_json ?? null);
+                  assert.equal(taskAfterRecovery?.gate_generation, 2);
+                  assert.equal(
+                    (yield* sql`SELECT * FROM scheduled_task_webhook_pending`).length,
+                    0,
+                  );
+                }),
+              { sql, workers: restartedWorkers, enableGateExecution: true },
+            ).pipe(Effect.withTracer(recoveryTracer));
+
+            yield* Deferred.succeed(launchGate, undefined);
+          }),
+        { workers, gate: launchGate, enableGateExecution: true },
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
