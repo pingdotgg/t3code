@@ -3145,6 +3145,45 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each(["/opt/bin/claude-agent-acp", "/opt/bin/qoder-agent-acp"])(
+    "follows standard v2 subagent updates from a local agent at %s",
+    (commandPath) =>
+      Effect.gen(function* () {
+        const session = yield* openClaudeReplaySession(
+          [
+            ...claudeFrames.open,
+            ...claudeFrames.prompt(1),
+            ...claudeChild,
+            claudeFrames.update("child-1", {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "child-reply",
+              content: { type: "text", text: "Found the regression." },
+            }),
+            claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "idle"),
+            claudeFrames.idle("end_turn"),
+          ],
+          undefined,
+          true,
+          { source: "local", commandPath },
+        );
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const events = yield* session.until((event) => event.type === "turn.terminal");
+        assert.notInclude(JSON.stringify(events), "Unsupported ACP update");
+        const child = events.findLast((event) => event.type === "subagent.updated");
+        if (child?.type !== "subagent.updated") throw new Error("Missing subagent update");
+        assert.equal(child.subagent.prompt, "Review the code");
+        assert.isTrue(
+          events.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.threadId === child.subagent.childThreadId &&
+              event.message.text === "Found the regression.",
+          ),
+          "the child's reply lands in its own thread",
+        );
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.effect.each([
     { stopReason: "refusal", childUpdate: "state_update" },
     { stopReason: "max_tokens", childUpdate: "subagent_update" },
