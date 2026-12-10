@@ -70,21 +70,25 @@ internal class LiveVoiceRecorder(
         capture = LivePcmCapture(
           object : PcmCaptureSource {
             override val capacityBytes = capacity
+
             override fun start() {
               recorder.startRecording()
               check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 "The microphone could not start."
               }
             }
+
             override suspend fun read(buffer: ByteArray, blocking: Boolean) = recorder.read(
               buffer,
               0,
               buffer.size,
               if (blocking) AudioRecord.READ_BLOCKING else AudioRecord.READ_NON_BLOCKING
             )
+
             override fun stop() {
               if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
             }
+
             override fun release() {
               try {
                 recorder.release()

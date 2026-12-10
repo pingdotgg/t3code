@@ -1,12 +1,19 @@
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
-import { hideToast, showToast } from "../../ui/uikit.ts";
+import { showToast } from "../../ui/uikit.ts";
+
+export interface ThreadUndoClaim {
+  readonly isCurrent: () => boolean;
+  readonly finish: () => void;
+}
 
 type UndoNotice = {
   readonly action: "Settled" | "Snoozed" | "Unpinned";
-  readonly claim: ReturnType<typeof ThreadUndo.begin>;
+  readonly count?: number;
+  readonly sequence?: number;
+  readonly claim: ThreadUndoClaim;
   readonly undo: () => Promise<void>;
 };
 
@@ -16,8 +23,45 @@ const MESSAGES: Record<UndoNotice["action"], string> = {
   Unpinned: msg("Unpinned thread"),
 };
 
+function noticeMessage(action: UndoNotice["action"], count: number): string {
+  if (count <= 1) return m(MESSAGES[action]);
+  if (action === "Settled") {
+    return m(
+      msg`${plural(
+        { count },
+        {
+          one: part`Settled ${{ count }} thread`,
+          other: part`Settled ${{ count }} threads`,
+        },
+      )}`,
+    );
+  }
+  if (action === "Snoozed") {
+    return m(
+      msg`${plural(
+        { count },
+        {
+          one: part`Snoozed ${{ count }} thread`,
+          other: part`Snoozed ${{ count }} threads`,
+        },
+      )}`,
+    );
+  }
+  return m(
+    msg`${plural(
+      { count },
+      {
+        one: part`Unpinned ${{ count }} thread`,
+        other: part`Unpinned ${{ count }} threads`,
+      },
+    )}`,
+  );
+}
+
 let notice: UndoNotice | null = null;
+let latestPublishedSequence = 0;
 let expiry: ReturnType<typeof setTimeout> | undefined;
+let hideNoticeToast = () => {};
 
 function dismiss() {
   const previous = notice;
@@ -29,17 +73,22 @@ function dismiss() {
 ThreadUndo.subscribe(() => {
   if (notice !== null && !notice.claim.isCurrent()) {
     dismiss();
-    hideToast();
+    hideNoticeToast();
   }
 });
 
 /** apps/mobile's undo notice: a toast for five seconds, until a newer action replaces it. */
 export function showThreadUndoNotice(options: UndoNotice) {
-  if (!options.claim.isCurrent()) return;
+  const sequence = options.sequence ?? ThreadUndo.nextSequence();
+  if (!options.claim.isCurrent() || sequence < latestPublishedSequence) {
+    options.claim.finish();
+    return;
+  }
+  latestPublishedSequence = sequence;
   dismiss();
   notice = options;
-  showToast({
-    message: m(MESSAGES[options.action]),
+  hideNoticeToast = showToast({
+    message: noticeMessage(options.action, options.count ?? 1),
     actionTitle: m(msg("Undo")),
     onAction: () => {
       if (notice !== options || !options.claim.isCurrent()) return;
@@ -53,6 +102,6 @@ export function showThreadUndoNotice(options: UndoNotice) {
   expiry = setTimeout(() => {
     if (notice !== options) return;
     dismiss();
-    hideToast();
+    hideNoticeToast();
   }, 5_000);
 }
