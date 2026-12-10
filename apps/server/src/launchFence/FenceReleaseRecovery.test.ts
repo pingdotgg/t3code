@@ -639,7 +639,7 @@ it.effect("requeues a persisted unread steer after release", () =>
 );
 
 it.effect(
-  "reconciles an unstarted unattended run at boot and leaves a durable start for release",
+  "reconciles an unstarted unattended run at boot, starts nothing while closed and leaves a durable start for release",
   () =>
     Effect.gen(function* () {
       const { hold, fence } = yield* fixture;
@@ -668,19 +668,23 @@ it.effect(
 
       yield* Ref.set(hold, closed);
       yield* recovery.recover.pipe(Effect.provideService(LaunchFence, fence));
-      const effects = yield* outbox.listByCommandId(
+      const resendEffects = outbox.listByCommandId(
         CommandId.make(`command:restart-resend:${run!.id}`),
       );
       assert.deepEqual(
-        effects.map(({ status, request, attemptCount }) => [status, request, attemptCount]),
+        (yield* resendEffects).map(({ status, request, attemptCount }) => [
+          status,
+          request,
+          attemptCount,
+        ]),
         [["pending", { type: "provider-turn.start", runId: run!.id }, 0]],
       );
 
-      yield* Ref.set(hold, null);
       const starts = yield* Ref.make<EffectOutbox.OrchestrationEffectV2[]>([]);
-      yield* EffectWorker.OrchestrationEffectWorkerV2.use((worker) => worker.drain()).pipe(
+      const drain = EffectWorker.OrchestrationEffectWorkerV2.use((worker) => worker.drain()).pipe(
         Effect.provide(
           EffectWorker.layer.pipe(
+            Layer.provide(Layer.succeed(LaunchFence, fence)),
             Layer.provide(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox)),
             Layer.provide(
               Layer.mock(EffectWorker.OrchestrationEffectExecutorV2)({
@@ -693,6 +697,13 @@ it.effect(
           ),
         ),
       );
+      yield* drain;
+      assert.deepEqual(yield* Ref.get(starts), []);
+      assert.equal((yield* resendEffects)[0]?.status, "pending");
+
+      yield* Ref.set(hold, null);
+      yield* TestClock.adjust("5 seconds");
+      yield* drain;
       assert.deepEqual(
         (yield* Ref.get(starts)).map(({ threadId, request }) => [threadId, request]),
         [[threadId, { type: "provider-turn.start", runId: run!.id }]],
