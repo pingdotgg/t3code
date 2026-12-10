@@ -5155,6 +5155,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.equal(node?.parentNodeId, subagent?.subagent.id);
         // A settled turn's run stays closed, and a later turn never adopts the request.
         assert.equal(node?.runId, launchTurnEnds ? null : launch.runId);
+        // Its root still names the attempt that launched the subagent.
+        assert.equal(node?.rootNodeId, launch.rootNodeId);
         assert.equal(item?.runId, node?.runId);
         assert.equal(request.providerTurnId === null, launchTurnEnds);
         assert.equal(pending.threadId, launchTurnEnds ? harness.threadId : undefined);
@@ -5276,66 +5278,90 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           agentID: CHILD_TASK_ID,
         });
         assert.isUndefined(pending, "Never raised an approval request");
-        assert.equal((yield* Fiber.join(answer))?.behavior, "deny");
+        // A request that names no running agent is denied too, so the reason is the proof.
+        assert.deepInclude(yield* Fiber.join(answer), {
+          behavior: "deny",
+          message:
+            "This tool requires approval in Plan mode, but approvals are disabled for this thread.",
+        });
       }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
     );
 
-    it.effect.each(["the subagent ends", "its query exits"] as const)(
-      "closes a pending approval when %s",
-      (ending) =>
-        Effect.gen(function* () {
-          const harness = yield* makeWakeHarness;
-          yield* startTurn(harness, 1);
-          yield* harness.offerAndWait(childStarted);
-          // A question asked during the turn stays open past it, so it belongs to no turn.
-          const question = yield* ask(harness, harness.getOpenedOptions()!.canUseTool, {
-            agentID: CHILD_TASK_ID,
-            toolUseID: "toolu-child-question",
-            question: true,
-          });
-          assert.deepEqual(
-            [question.pending?.runtimeRequest.providerTurnId, question.pending?.threadId],
-            [null, harness.threadId],
-          );
-          yield* endLaunchTurn(harness);
-          const { answer, pending } = yield* ask(harness, harness.getOpenedOptions()!.canUseTool, {
-            agentID: CHILD_TASK_ID,
-          });
-          assert.isDefined(pending);
-          if (pending === undefined) return;
+    it.effect.each([
+      "the subagent ends",
+      "a later turn launches it again",
+      "its query exits",
+    ] as const)("closes a pending approval when %s", (ending) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* startTurn(harness, 1);
+        yield* harness.offerAndWait(childStarted);
+        // A question asked during the turn stays open past it, so it belongs to no turn.
+        const question = yield* ask(harness, harness.getOpenedOptions()!.canUseTool, {
+          agentID: CHILD_TASK_ID,
+          toolUseID: "toolu-child-question",
+          question: true,
+        });
+        assert.deepEqual(
+          [question.pending?.runtimeRequest.providerTurnId, question.pending?.threadId],
+          [null, harness.threadId],
+        );
+        yield* endLaunchTurn(harness);
+        const { answer, pending } = yield* ask(harness, harness.getOpenedOptions()!.canUseTool, {
+          agentID: CHILD_TASK_ID,
+        });
+        assert.isDefined(pending);
+        if (pending === undefined) return;
 
-          if (ending === "the subagent ends") {
-            yield* harness.offerAndWait(
-              taskFrame("task_notification", 12, { status: "stopped", summary: "Stopped" }),
-            );
-          } else {
-            yield* Queue.shutdown(harness.sdkMessages);
-          }
-          // Nobody cancelled: other agents keep running, so Claude is not told to stop.
-          const denial = yield* Fiber.join(answer);
-          assert.equal(denial?.behavior, "deny");
-          assert.notProperty(denial, "interrupt");
-          assert.equal((yield* Fiber.join(question.answer))?.behavior, "deny");
-          const closed = yield* Queue.takeN(harness.runtimeRequestReceipts, 2);
-          assert.sameMembers(
-            closed.map((event) => event.runtimeRequest.id),
-            [pending.runtimeRequest.id, question.pending!.runtimeRequest.id],
+        let relaunch: Effect.Success<ReturnType<typeof startTurn>> | undefined;
+        if (ending === "the subagent ends") {
+          yield* harness.offerAndWait(
+            taskFrame("task_notification", 12, { status: "stopped", summary: "Stopped" }),
           );
-          // Without the thread the session cannot store a request that has no provider turn.
-          for (const event of closed) {
-            assert.deepEqual(
-              [event.runtimeRequest.status, event.threadId],
-              ["cancelled", harness.threadId],
-            );
-          }
-          const late = yield* Effect.exit(
-            harness.runtime.respondToRuntimeRequest({
-              requestId: pending.runtimeRequest.id,
-              decision: "accept",
-            }),
+        } else if (ending === "a later turn launches it again") {
+          // The request belongs to the first launch, whose policy the new one does not keep.
+          relaunch = yield* startTurn(harness, 2);
+          yield* harness.offerAndWait(
+            taskFrame("task_started", 13, { tool_use_id: "toolu-approval-send", prompt: "Go on" }),
           );
-          assert.isTrue(Exit.isFailure(late), "a closed request still took an answer");
-        }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
+        } else {
+          yield* Queue.shutdown(harness.sdkMessages);
+        }
+        // Nobody cancelled: other agents keep running, so Claude is not told to stop.
+        const denial = yield* Fiber.join(answer);
+        assert.equal(denial?.behavior, "deny");
+        assert.notProperty(denial, "interrupt");
+        assert.equal((yield* Fiber.join(question.answer))?.behavior, "deny");
+        const closed = yield* Queue.takeN(harness.runtimeRequestReceipts, 2);
+        assert.sameMembers(
+          closed.map((event) => event.runtimeRequest.id),
+          [pending.runtimeRequest.id, question.pending!.runtimeRequest.id],
+        );
+        // Without the thread the session cannot store a request that has no provider turn.
+        for (const event of closed) {
+          assert.deepEqual(
+            [event.runtimeRequest.status, event.threadId],
+            ["cancelled", harness.threadId],
+          );
+        }
+        const late = yield* Effect.exit(
+          harness.runtime.respondToRuntimeRequest({
+            requestId: pending.runtimeRequest.id,
+            decision: "accept",
+          }),
+        );
+        assert.isTrue(Exit.isFailure(late), "a closed request still took an answer");
+        if (relaunch === undefined) return;
+        const again = yield* ask(harness, harness.getOpenedOptions()!.canUseTool, {
+          agentID: CHILD_TASK_ID,
+          toolUseID: "toolu-child-again",
+          question: true,
+        });
+        assert.equal(
+          artifactsOf(harness, again.pending!.runtimeRequest.id).node?.rootNodeId,
+          relaunch.rootNodeId,
+        );
+      }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
     );
 
     it.effect("ties each workflow request to the member that progress reports running", () =>
@@ -5368,7 +5394,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           taskFrame("task_started", 20, { ...workflowTask, workflow_name: "review" }),
         );
         // Claude names a member only once it runs; C is still waiting for a slot.
-        yield* harness.offerAndWait(progress(21, [memberA, memberB, { label: "C" }]));
+        // D has a start time but no state Claude is known to send, which only displays as running.
+        const memberD = { label: "D", agentId: "member-d", startedAt: 3, state: "other" };
+        yield* harness.offerAndWait(progress(21, [memberA, memberB, { label: "C" }, memberD]));
         yield* endLaunchTurn(harness);
 
         // Members reuse tool use ids, so both ask with the same one.
@@ -5384,6 +5412,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.equal(artifactsOf(harness, requestB).item?.appName, "B");
         // Nobody takes C's open slot, and the coordinator itself runs no tools.
         yield* denied(harness, canUseTool, { agentID: "member-c" });
+        yield* denied(harness, canUseTool, { agentID: "member-d" });
         yield* denied(harness, canUseTool, { agentID: workflowTask.task_id });
 
         // With no turn running, A finishes: only A's request closes.
@@ -5393,6 +5422,20 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.deepEqual([closed.id, closed.status], [requestA, "cancelled"]);
         yield* harness.runtime.respondToRuntimeRequest({ requestId: requestB, decision: "accept" });
         assert.equal((yield* Fiber.join(b.answer))?.behavior, "allow");
+
+        // B's start does not carry over to a new attempt; that one needs its own `start`.
+        const retriedB = { ...memberB, attempt: 2, agentId: "member-b2", startedAt: 9 };
+        const settledA = { ...memberA, state: "done" };
+        yield* harness.offerAndWait(progress(23, [settledA, { ...retriedB, state: undefined }]));
+        yield* denied(harness, canUseTool, { agentID: "member-b" });
+        yield* denied(harness, canUseTool, { agentID: "member-b2" });
+        yield* harness.offerAndWait(progress(24, [settledA, retriedB]));
+        assert.isDefined((yield* ask(harness, canUseTool, { agentID: "member-b2" })).pending);
+        // Nor does it come back with the member once another one held the slot.
+        const replaced = { ...retriedB, agentId: "member-b3", state: undefined };
+        yield* harness.offerAndWait(progress(25, [settledA, replaced]));
+        yield* harness.offerAndWait(progress(26, [settledA, { ...retriedB, state: undefined }]));
+        yield* denied(harness, canUseTool, { agentID: "member-b2" });
       }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
     );
   });
