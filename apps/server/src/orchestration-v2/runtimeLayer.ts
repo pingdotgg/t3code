@@ -126,7 +126,7 @@ export const layerProjectService = ProjectService.layer.pipe(
   ),
 );
 
-export const layerViewedImageSnapshot = ViewedImageSnapshot.layer.pipe(
+const layerViewedImageSnapshot = ViewedImageSnapshot.layer.pipe(
   Layer.provide(Layer.mergeAll(ProjectionStore.layer, ProjectStore.layer)),
 );
 

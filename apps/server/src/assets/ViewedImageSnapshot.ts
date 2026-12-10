@@ -23,7 +23,7 @@ import { inferImageExtension, SAFE_IMAGE_FILE_EXTENSIONS } from "../imageMime.ts
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { resolveCanonicalMediaFilePath } from "./AssetAccess.ts";
-import { openMediaFile, readMediaFileBytes } from "./MediaFile.ts";
+import { openMediaFile } from "./MediaFile.ts";
 
 const SNAPSHOT_TIMEOUT = "1 second";
 const VIEWED_IMAGE_SNAPSHOT_MAX_BYTES = 25 * 1024 * 1024;
@@ -51,15 +51,6 @@ function normalizeViewedImagePath(rawPath: string): string | null {
   return /[\r\n\0]/.test(candidate) ? null : stripSlashPrefixedWindowsDrive(candidate);
 }
 
-function isFileMissingError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  if ("code" in error && error.code === "ENOENT") return true;
-  if ("reason" in error && typeof error.reason === "object" && error.reason !== null) {
-    if ("_tag" in error.reason && error.reason._tag === "NotFound") return true;
-  }
-  return "cause" in error ? isFileMissingError(error.cause) : false;
-}
-
 export const layer = Layer.effect(
   ViewedImageSnapshot,
   Effect.gen(function* () {
@@ -70,7 +61,7 @@ export const layer = Layer.effect(
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const random = yield* SecureRandom.SecureRandom;
-    const mediaServices = yield* Effect.context<
+    const mediaContext = yield* Effect.context<
       | ServerConfig.ServerConfig
       | FileSystem.FileSystem
       | Path.Path
@@ -99,7 +90,7 @@ export const layer = Layer.effect(
         rawPath: normalizedPath,
         resolveWorkspaceRoot: resolveThreadWorkspaceRoot(threadId),
       }).pipe(
-        Effect.provideContext(mediaServices),
+        Effect.provideContext(mediaContext),
         Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
         Effect.provideService(HostProcess.Platform, platform),
         Effect.provideService(HostProcess.Environment, environment),
@@ -113,14 +104,22 @@ export const layer = Layer.effect(
 
       const bytes = yield* openMediaFile(canonicalFile).pipe(
         Effect.flatMap((file) =>
-          file === null
+          file === null ||
+          file.info.size === 0n ||
+          file.info.size > BigInt(VIEWED_IMAGE_SNAPSHOT_MAX_BYTES)
             ? Effect.succeed(null)
-            : readMediaFileBytes(canonicalFile, file, VIEWED_IMAGE_SNAPSHOT_MAX_BYTES),
+            : Effect.promise(() => file.handle.readFile().catch(() => null)),
         ),
         Effect.scoped,
-        Effect.catchIf(isFileMissingError, () => Effect.succeed(null)),
       );
-      if (bytes === null || timedOut.value) return null;
+      if (
+        bytes === null ||
+        bytes.byteLength === 0 ||
+        bytes.byteLength > VIEWED_IMAGE_SNAPSHOT_MAX_BYTES ||
+        timedOut.value
+      ) {
+        return null;
+      }
 
       const attachmentId = createViewedImageAttachmentId(threadId, extension, bytes);
       if (attachmentId === null) return null;
@@ -174,7 +173,7 @@ export const layer = Layer.effect(
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("Failed to snapshot viewed image", {
+              Effect.logDebug("Failed to snapshot viewed image", {
                 threadId: input.threadId,
                 cause,
               }).pipe(Effect.as(null)),
@@ -194,10 +193,9 @@ export const layer = Layer.effect(
         const attachmentId = Exit.isSuccess(awaited.value) ? awaited.value.value : null;
         if (key !== undefined && attachmentId !== null) {
           capturedIds.delete(key);
-          while (capturedIds.size >= MAX_CAPTURED_ENTRIES) {
+          if (capturedIds.size >= MAX_CAPTURED_ENTRIES) {
             const oldest = capturedIds.keys().next().value;
-            if (oldest === undefined) break;
-            capturedIds.delete(oldest);
+            if (oldest !== undefined) capturedIds.delete(oldest);
           }
           capturedIds.set(key, { attachmentId, path: normalizedPath });
         }
