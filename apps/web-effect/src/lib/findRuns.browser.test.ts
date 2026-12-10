@@ -1,0 +1,46 @@
+import {
+  countThreadSearchOccurrences,
+  findThreadSearchOccurrences,
+} from "@t3tools/shared/threadSearch";
+import { expect, it } from "vite-plus/test";
+
+import { collectFindRuns, findRangesIn, findRunRange } from "./findRuns.ts";
+import { markdownFindText } from "./wordsMarkdown.ts";
+
+const scope = (html: string) => {
+  const element = document.createElement("div");
+  element.innerHTML = html;
+  document.body.append(element);
+  return element;
+};
+
+it("finds a phrase across a CRLF and highlights the node's own text (#49190)", () => {
+  const element = scope("<p></p>");
+  element.querySelector("p")?.append("first\r\nneedle");
+  expect(findRangesIn(element, "first needle").map(String)).toEqual(["first\r\nneedle"]);
+  element.remove();
+});
+
+it("finds a search snippet's phrase across a message's repeated spaces, as apps/web (#51477)", () => {
+  const element = scope('<span style="white-space: pre-wrap">Please deploy  Café today</span>');
+  expect(findRangesIn(element, "deploy Café").map(String)).toEqual(["deploy  Café"]);
+  element.remove();
+});
+
+it("counts an off-screen piece's phrase across repeated spaces, but not across two blocks, as apps/web (#51477)", () => {
+  const count = (markdown: string, query: string) =>
+    countThreadSearchOccurrences(markdownFindText(markdown), query);
+  expect(count("Please deploy  Café today", "deploy Café")).toBe(1);
+  expect(count("deploy\n\nCafé", "deploy Café")).toBe(0);
+});
+
+it("reads collapsed spaces as shown for file find and highlights the original text, as apps/web (#50965)", () => {
+  const element = scope("<p>alpha   beta\n\tgamma</p>");
+  const [run] = collectFindRuns(element, true);
+  expect(run?.text).toBe("alpha beta gamma");
+  const offset = run ? findThreadSearchOccurrences(run.text, "beta gamma")[0] : undefined;
+  expect(run && offset !== undefined && String(findRunRange(run, offset, 10))).toBe(
+    "beta\n\tgamma",
+  );
+  element.remove();
+});

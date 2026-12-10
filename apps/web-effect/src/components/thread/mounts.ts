@@ -19,9 +19,8 @@ import {
   transitionThreadHistoryAutoLoad,
 } from "@t3tools/client-runtime/state/threads";
 import { MessagesSquare, Quote, Volume2 } from "lucide";
-import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 
-import { collectFindRuns, findRunRange, revealFolded } from "../../lib/findRuns.ts";
+import { findRangesIn, revealFolded } from "../../lib/findRuns.ts";
 import {
   captureAssistantTextSelection,
   resolveAssistantCitationRange,
@@ -70,12 +69,7 @@ function rowRanges(row: Element, query: string): Array<Range> {
   const ranges: Array<Range> = [];
   for (const scope of row.querySelectorAll("[data-thread-find-text]")) {
     if (scope.parentElement?.closest("[data-thread-find-text]")) continue;
-    for (const run of collectFindRuns(scope)) {
-      for (const offset of findThreadSearchOccurrences(run.text, query)) {
-        const range = findRunRange(run, offset, query.length);
-        if (range) ranges.push(range);
-      }
-    }
+    ranges.push(...findRangesIn(scope, query));
   }
   return ranges;
 }

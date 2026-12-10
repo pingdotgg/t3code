@@ -1,23 +1,12 @@
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
-
-/**
- * A text node's offset for `offset` characters into its searchable text: each CRLF outside `pre`
- * is one space there but two code units in the node, as apps/web's threadFindHighlights.
- */
-export function findTextNodeOffset(value: string, offset: number): number {
-  let raw = offset;
-  for (let index = value.indexOf("\r\n"); index !== -1 && index < raw;) {
-    raw++;
-    index = value.indexOf("\r\n", index + 2);
-  }
-  return raw;
-}
+import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 
 interface FindRunNode {
   readonly node: Node;
   readonly start: number;
   readonly end: number;
-  readonly crlf: boolean;
+  /** The DOM offset of each character of the node's shown text, when the two differ in length. */
+  readonly domOffsets: ReadonlyArray<number> | null;
 }
 
 /** A stretch of shown text that a phrase can match inside, with the text nodes that hold it. */
@@ -26,8 +15,44 @@ export interface FindRun {
   readonly nodes: ReadonlyArray<FindRunNode>;
 }
 
-/** One element's shown text as runs, as apps/web's: a phrase can cross inline elements, not blocks. */
-export function collectFindRuns(scope: Element): Array<FindRun> {
+const COLLAPSIBLE_SPACE = /[ \t\n\r\f]/;
+
+// Spaces collapse unless white-space preserves them; a detached element has no style and collapses.
+const collapsesSpaces = (element: Element | null) =>
+  element !== null && !/^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(element).whiteSpace);
+
+// A text node's shown text: line breaks read as spaces, and collapsed space runs as one space.
+function shownText(value: string, collapse: boolean, afterSpace: boolean) {
+  let text = "";
+  const domOffsets: Array<number> = [];
+  let space = afterSpace;
+  for (let index = 0; index < value.length; index++) {
+    const domOffset = index;
+    let char = value.charAt(index);
+    if (char === "\r" && value.charAt(index + 1) === "\n") {
+      index++;
+      char = "\n";
+    }
+    if (collapse && COLLAPSIBLE_SPACE.test(char)) {
+      if (space) continue;
+      space = true;
+      char = " ";
+    } else {
+      space = false;
+      if (char === "\n") char = " ";
+    }
+    text += char;
+    domOffsets.push(domOffset);
+  }
+  domOffsets.push(value.length);
+  return { text, domOffsets: text.length === value.length ? null : domOffsets };
+}
+
+/**
+ * One element's shown text as runs, as apps/web's: a phrase can cross inline elements, not blocks.
+ * `collapseSpaces` reads whitespace runs as the one space the browser shows.
+ */
+export function collectFindRuns(scope: Element, collapseSpaces = false): Array<FindRun> {
   const runs: Array<FindRun> = [];
   let text = "";
   let nodes: Array<FindRunNode> = [];
@@ -49,8 +74,21 @@ export function collectFindRuns(scope: Element): Array<FindRun> {
     if (node.nodeType === Node.TEXT_NODE) {
       const value = node.nodeValue ?? "";
       const start = text.length;
-      text += inPre ? value : value.replace(/\r?\n/g, " ");
-      nodes.push({ node, start, end: text.length, crlf: !inPre && value.includes("\r\n") });
+      const afterSpace = text.endsWith(" ");
+      const collapse =
+        collapseSpaces &&
+        !inPre &&
+        (/[\t\r\f]|[ \n]{2}/.test(value) ||
+          (afterSpace && COLLAPSIBLE_SPACE.test(value.charAt(0)))) &&
+        collapsesSpaces(node.parentElement);
+      if (inPre || (!collapse && !value.includes("\r\n"))) {
+        text += inPre ? value : value.replace(/\n/g, " ");
+        nodes.push({ node, start, end: text.length, domOffsets: null });
+      } else {
+        const shown = shownText(value, collapse, afterSpace);
+        text += shown.text;
+        nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
+      }
     }
     for (const child of node.childNodes) visit(child, inPre || tag === "pre");
     if (block) flush();
@@ -80,13 +118,28 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
   const end = nodes[nodeAt(offset + length, startIndex, true)];
   if (!start || !end) return null;
   const domOffset = (entry: FindRunNode, position: number) =>
-    entry.crlf
-      ? findTextNodeOffset(entry.node.nodeValue ?? "", position - entry.start)
-      : position - entry.start;
+    entry.domOffsets?.[position - entry.start] ?? position - entry.start;
   const range = new Range();
   range.setStart(start.node, domOffset(start, offset));
   range.setEnd(end.node, domOffset(end, offset + length));
   return range;
+}
+
+/**
+ * The query's ranges in one scope's text runs, as apps/web collectThreadFindRanges. Whitespace in
+ * the query matches any run of it, as a message search snippet collapses it.
+ */
+export function findRangesIn(scope: Element, query: string): Array<Range> {
+  const ranges: Array<Range> = [];
+  for (const run of collectFindRuns(scope)) {
+    const lengths: Array<number> = [];
+    const offsets = findThreadSearchOccurrences(run.text, query, lengths);
+    for (const [index, offset] of offsets.entries()) {
+      const range = findRunRange(run, offset, lengths[index] ?? query.length);
+      if (range) ranges.push(range);
+    }
+  }
+  return ranges;
 }
 
 // apps/web threadFindHighlights: what hides a match is a `hidden` element or a collapsed fold

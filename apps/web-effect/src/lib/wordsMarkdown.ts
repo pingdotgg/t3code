@@ -406,17 +406,18 @@ function renderedText(node: Node): string {
  * targets or rendered math. `userMessage` reads it as a sent message does, a single `~` as text.
  */
 /**
- * The text find reads from `markdown` once drawn, one line per block, for a piece of a split file
- * outside the DOM. Chips and labels drawing adds are missing; a mounted piece's own count wins.
+ * The text find reads from `markdown` once drawn, for a piece of a split file outside the DOM.
+ * Blocks are joined by "\0", not whitespace, so query spaces never match across blocks. Chips and
+ * labels drawing adds are missing; a mounted piece's own count wins.
  */
 export function markdownFindText(markdown: string, footnotes?: FootnoteMode): string {
   if (typeof document === "undefined") return markdown;
   const root = document.createElement("div");
   root.innerHTML = renderUncachedWordsHtml(markdown, false, false, true, false, false);
   if (footnotes) applyFootnoteMode(root, footnotes);
-  return collectFindRuns(root)
+  return collectFindRuns(root, true)
     .map((run) => run.text)
-    .join("\n");
+    .join("\0");
 }
 
 /**
