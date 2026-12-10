@@ -41,7 +41,7 @@ function SelectionIconAction({
   disabled = false,
   onClick,
 }: {
-  readonly icon: LucideIcon;
+  readonly icon: LucideIcon | string;
   readonly label: string;
   readonly tooltip: ReactNode;
   readonly disabled?: boolean;
@@ -59,7 +59,11 @@ function SelectionIconAction({
             onClick={onClick}
             className="flex h-full w-[25px] cursor-pointer items-center justify-center text-foreground outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64"
           >
-            <Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+            {typeof Icon === "string" ? (
+              <span aria-hidden="true">{Icon}</span>
+            ) : (
+              <Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+            )}
           </button>
         }
       />
@@ -79,7 +83,7 @@ export function AssistantSelectionToolbar({
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
-  onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  onCite?: (citation: AssistantCitation, sourceAnchor?: AssistantCitationSourceAnchor) => boolean;
   /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
   onAskInSideChat?: (citation: AssistantCitation) => boolean;
   /** Reads a reply aloud from the start of the selection. */
@@ -226,6 +230,52 @@ export function AssistantSelectionToolbar({
     actionsRef.current = actions;
     const focusActions = (event: KeyboardEvent) => {
       const toolbar = toolbarRef.current;
+      // Read the live range: the first keystroke can precede the toolbar's scheduled paint.
+      if (
+        onCite &&
+        !saveEditorOpenRef.current &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.repeat &&
+        event.key.trim() &&
+        Array.from(event.key).length === 1 &&
+        !event
+          .composedPath()
+          .some((node) =>
+            (node as HTMLElement).matches?.(
+              "input, textarea, select, button, [role=textbox], [role=dialog], [contenteditable]:not([contenteditable=false])",
+            ),
+          )
+      ) {
+        const captured = captureAssistantTextSelection(viewport, view.getSelection());
+        const id = captured?.source.dataset.assistantCitationSource;
+        if (
+          captured &&
+          id &&
+          captured.selector.text.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH &&
+          onCite(
+            {
+              version: 1,
+              ...threadRef,
+              messageId: MessageId.make(id),
+              ...captured.selector,
+              comment: event.key,
+            },
+            { source: captured.source, range: captured.range, viewport },
+          )
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          view.getSelection()?.removeAllRanges();
+          actions.cancel();
+          clear();
+          return;
+        }
+      }
       if (
         event.key !== "Tab" ||
         event.shiftKey ||
@@ -254,7 +304,7 @@ export function AssistantSelectionToolbar({
       actions.dispose();
       actionsRef.current = null;
     };
-  }, [backgroundThread, threadRef, view, viewport]);
+  }, [backgroundThread, onCite, threadRef, view, viewport]);
 
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
@@ -263,6 +313,12 @@ export function AssistantSelectionToolbar({
     setSaveEditorOpen(false);
     actionsRef.current?.cancel();
     setSelection(null);
+  };
+  const addFeedback = (comment: string) => {
+    if (tooLong || !onCite?.(withAssistantCitationComment(selection.citation, comment))) return;
+    if (viewport?.contains(view.getSelection()?.anchorNode ?? null))
+      view.getSelection()?.removeAllRanges();
+    dismiss();
   };
   const openSaveEditor = () => {
     saveEditorOpenRef.current = true;
@@ -351,6 +407,24 @@ export function AssistantSelectionToolbar({
               tooltip={gt`Save snippet`}
               onClick={openSaveEditor}
             />
+            {onCite ? (
+              <>
+                <SelectionIconAction
+                  icon="👍"
+                  disabled={tooLong}
+                  label={gt`This part is good`}
+                  tooltip={gt`This part is good`}
+                  onClick={() => addFeedback(gt`This part is good.`)}
+                />
+                <SelectionIconAction
+                  icon="❌"
+                  disabled={tooLong}
+                  label={gt`Request deletion`}
+                  tooltip={gt`Request deletion`}
+                  onClick={() => addFeedback(gt`Delete this part.`)}
+                />
+              </>
+            ) : null}
             {onAskInSideChat ? (
               <SelectionIconAction
                 icon={MessagesSquareIcon}

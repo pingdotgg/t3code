@@ -1,7 +1,7 @@
 import "~/index.css";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
-import { commands, page } from "vite-plus/test/browser";
+import { expect, it, vi } from "vite-plus/test";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 
@@ -38,4 +38,39 @@ it("opens selection actions at the release point of a multiline drag", async () 
   const releaseY = rect.top + rect.height / 2;
   expect(releaseY - pill.bottom).toBeGreaterThan(0);
   expect(releaseY - pill.bottom).toBeLessThan(12);
+});
+
+it.each([
+  ["This part is good", "This part is good."],
+  ["Request deletion", "Delete this part."],
+  ["type", "G"],
+])("adds the selected passage and comment for %s", async (action, comment) => {
+  const viewport = document.createElement("div");
+  const onCite = vi.fn(() => true);
+  await using screen = await render(
+    <>
+      <p data-assistant-citation-source="message-2">
+        A <span>passage</span> to annotate.
+      </p>
+      <AssistantSelectionToolbar
+        viewport={viewport}
+        onCite={onCite}
+        threadRef={{ environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") }}
+      />
+    </>,
+    { container: viewport },
+  );
+  await screen.getByText("passage", { exact: true }).dblClick();
+  if (action === "type") {
+    await userEvent.keyboard("G");
+    expect(onCite).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "passage", comment }),
+      expect.objectContaining({ viewport }),
+    );
+  } else {
+    await page.getByRole("button", { name: action, exact: true }).click();
+    expect(onCite).toHaveBeenCalledWith(expect.objectContaining({ text: "passage", comment }));
+  }
+  expect(onCite).toHaveBeenCalledTimes(1);
+  expect(viewport.textContent).toContain("A passage to annotate.");
 });
