@@ -56,12 +56,18 @@ const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
       clearTimeout(timer);
       reject(new Error(`The app exited (code ${code}, signal ${signal}) before DevTools opened.`));
     };
+    const onError = (error: Error) => {
+      clearTimeout(timer);
+      child.off("exit", onExit);
+      reject(error);
+    };
     const timer = setTimeout(() => {
       child.off("exit", onExit);
       reject(new Error(`DevTools did not open within ${STEP_TIMEOUT_MS}ms.`));
     }, STEP_TIMEOUT_MS);
     child.stderr?.on("data", onData);
     child.once("exit", onExit);
+    child.once("error", onError);
   });
 
 let step = "launching the app";
@@ -130,7 +136,7 @@ try {
   process.exitCode = 1;
 } finally {
   await browser?.close().catch(() => {});
-  if (child && child.exitCode === null && child.signalCode === null) {
+  if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
     // Let the app quit cleanly, but a hung app never does; kill it so the job does not wait.
     const exited = new Promise((resolve) => child?.once("exit", resolve));
     child.kill("SIGTERM");
