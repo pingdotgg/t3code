@@ -1,7 +1,8 @@
+import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import type { PullRequestDiffResult } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { msg, select } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import {
@@ -118,7 +119,10 @@ export function combinePullRequestDiffPages(
     cache.set(page.result, value);
     return value;
   });
-  const files = parsed.flatMap((page) => (page.kind === "files" ? page.files : []));
+  const files = orderDiffFilesForReview(
+    parsed.flatMap((page) => (page.kind === "files" ? page.files : [])),
+    (file) => file.path,
+  );
   if (files.length === 0) return parsed[0] ?? { kind: "empty" };
   return {
     kind: "files",
@@ -130,10 +134,14 @@ export function combinePullRequestDiffPages(
       pages.some((page) => page.result.truncated) ||
       parsed.some((page) => page.kind === "raw" || (page.kind === "files" && page.notice !== null))
         ? resolve(
-            msg(
-              "Some file contents are unavailable. Open the {term, select, mr {merge request} cr {change request} other {pull request}} on its provider to see the full changes.",
+            msg`Some file contents are unavailable. Open the ${select(
               { term: changeRequestTermKind(terminology) },
-            ),
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )} on its provider to see the full changes.`,
           )
         : null,
   };

@@ -137,7 +137,7 @@ const make = Effect.gen(function* () {
       checkedAccount = true;
       if (result.missing || result.error !== null || result.accountKey === null) {
         // A large account's full history can outlast the read deadlines; try a narrower range.
-        span = Math.max(CURSOR_MIN_FETCH_SPAN_MS, (range.untilMs - range.sinceMs) / 2);
+        span = Math.max(CURSOR_MIN_FETCH_SPAN_MS, Math.floor((range.untilMs - range.sinceMs) / 2));
         fetchSpans.set(credentialKey, span);
         if (widened) {
           // The span before widening just worked: keep going with it instead of failing.

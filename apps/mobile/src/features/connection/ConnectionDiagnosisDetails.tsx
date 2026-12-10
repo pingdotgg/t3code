@@ -12,7 +12,8 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import Constants from "expo-constants";
 import { AsyncResult } from "effect/reactivity";
-import { Linking, View } from "react-native";
+import { View } from "react-native";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -69,9 +70,9 @@ export function ConnectionDiagnosisDetails(props: {
             )}
           >
             {hop.result === "failed"
-              ? gt("{mark}  {hop} · Failed", { mark: HOP_MARK[hop.result], hop: hop.label })
+              ? gt`${{ mark: HOP_MARK[hop.result] }}  ${{ hop: hop.label }} · Failed`
               : hop.result === "unchecked"
-                ? gt("{mark}  {hop} · Not checked", { mark: HOP_MARK[hop.result], hop: hop.label })
+                ? gt`${{ mark: HOP_MARK[hop.result] }}  ${{ hop: hop.label }} · Not checked`
                 : `${HOP_MARK[hop.result]}  ${hop.label}`}
           </Text>
         ))}
@@ -90,7 +91,7 @@ export function ConnectionDiagnosisDetails(props: {
         {diagnosis.facts.map(([label, value]) => `${label}: ${value}`).join("\n")}
       </Text>
       <Button
-        label={gt("Copy diagnostics")}
+        label={gt`Copy diagnostics`}
         icon="doc.on.doc"
         onPress={() => {
           copyTextWithHaptic(connectionDiagnosisText(props.hostLabel, diagnosis), {
@@ -100,10 +101,10 @@ export function ConnectionDiagnosisDetails(props: {
       />
       {moreInfoUrl ? (
         <Button
-          label={gt("More info")}
+          label={gt`More info`}
           icon="safari"
           tone="secondary"
-          onPress={() => void Linking.openURL(moreInfoUrl).catch(() => undefined)}
+          onPress={() => void tryOpenExternalUrl(moreInfoUrl)}
         />
       ) : null}
     </View>

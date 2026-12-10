@@ -1,0 +1,510 @@
+import { msg } from "gt-i18n";
+import type { EnvironmentId, ProjectEntry, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { fileBasename } from "@t3tools/shared/path";
+import { AsyncResult } from "effect/reactivity";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import {
+  createListDataSource,
+  List,
+  type ListItem,
+  type ListRenderers,
+  Text,
+  View,
+} from "nitro-ui-renderer";
+
+import type { DetailRoutes } from "../../routes.ts";
+import { useMessages } from "../../i18n/messages.ts";
+import { useInspectorPane } from "../../navigation/splitView.ts";
+import { useFilesystemReadAccess } from "../../state/filesystem.ts";
+import { formatQueryError } from "../../state/forge.ts";
+import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
+import { projectEnvironment } from "../../state/projects.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { fileIconName, Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { useTheme } from "../../ui/theme.ts";
+import { ListMessage } from "../forge/ForgeUI.tsx";
+import {
+  ancestorDirectories,
+  buildFileTree,
+  flattenFileTree,
+  type FileTreeNode,
+} from "./fileTree.logic.ts";
+import { useThreadWorkspace } from "./threadWorkspace.ts";
+
+const SEARCH_LIMIT = 200;
+
+type Rows = {
+  entry: {
+    readonly node: FileTreeNode;
+    readonly depth: number;
+    readonly expanded: boolean;
+    readonly loading: boolean;
+    readonly selected: boolean;
+  };
+  note: { readonly text: string };
+  message: { readonly icon: string; readonly title: string; readonly detail: string };
+};
+
+interface FileTreeHandlers {
+  readonly onToggleDirectory: (path: string, expand: boolean) => void;
+  readonly onOpenFile: (path: string) => void;
+}
+
+const FileTreeHandlersContext = createContext<FileTreeHandlers>({
+  onToggleDirectory: () => {},
+  onOpenFile: () => {},
+});
+
+function EntryRow(props: Rows["entry"]) {
+  const theme = useTheme();
+  const handlers = useContext(FileTreeHandlersContext);
+  const { node, depth, expanded, loading, selected } = props;
+  const directory = node.kind === "directory";
+  return (
+    <View layout={{ paddingHorizontal: 8 }}>
+      <Pressable
+        onPress={() => {
+          if (directory) {
+            handlers.onToggleDirectory(node.path, !expanded);
+          } else {
+            handlers.onOpenFile(node.path);
+          }
+        }}
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          minHeight: Platform.OS === "android" ? 48 : 46,
+          paddingLeft: 8 + depth * 18,
+          paddingRight: 8,
+        }}
+        style={{
+          background: selected ? theme.splitSelection : theme.screenClear,
+          cornerRadius: 12,
+          cornerCurve: "continuous",
+        }}
+      >
+        {directory ? (
+          <Icon
+            name={expanded ? "chevron.down" : "chevron.right"}
+            size={12}
+            color={theme.iconMuted}
+          />
+        ) : (
+          <View layout={{ width: 12 }} />
+        )}
+        <Icon
+          name={directory ? "folder" : fileIconName(node.path)}
+          size={17}
+          color={theme.iconSubtle}
+        />
+        <Text
+          fontSize={14}
+          fontWeight={selected ? "bold" : "medium"}
+          color={selected ? theme.foreground : node.ignored ? theme.tertiary : theme.secondary}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          layout={{ flex: 1 }}
+        >
+          {node.name}
+        </Text>
+        {directory && expanded && loading ? (
+          <ActivityIndicator layout={{ width: 16, height: 16 }} />
+        ) : null}
+      </Pressable>
+    </View>
+  );
+}
+
+function Note(props: Rows["note"]) {
+  const theme = useTheme();
+  return (
+    <Text
+      fontSize={13}
+      color={theme.secondary}
+      numberOfLines={0}
+      layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 12, paddingBottom: 12 }}
+    >
+      {props.text}
+    </Text>
+  );
+}
+
+const renderers: ListRenderers<Rows> = {
+  entry: ({ item }) => <EntryRow {...item.data} />,
+  note: ({ item }) => <Note {...item.data} />,
+  message: ({ item }) => <ListMessage {...item.data} />,
+};
+
+/**
+ * apps/mobile's thread Files browser: inline expandable workspace tree with leading directory
+ * chevrons, folders first, and live workspace-wide search. Reading needs the session's file access.
+ */
+export function ThreadFilesScreen() {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const params = useRoute().params as DetailRoutes["ThreadFiles"];
+  return (
+    <ThreadFilesBrowser
+      environmentId={params.environmentId}
+      threadId={params.threadId}
+      initialDirectory={params.directory ?? ""}
+      onOpenFile={(path) =>
+        navigation.push("ThreadFile", {
+          environmentId: params.environmentId,
+          threadId: params.threadId,
+          path,
+        })
+      }
+    />
+  );
+}
+
+/**
+ * Thread Files browser rendered inside the native Inspector (3rd Split column on wide screens or
+ * bottom sheet on compact/Duo unfolded portrait). Keeps directory expansion state inline.
+ */
+export function ThreadFilesInspectorPane(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly initialDirectory?: string;
+  readonly selectedPath?: string | null;
+  readonly onSelectFile: (path: string) => void;
+}) {
+  const inspectorPane = useInspectorPane();
+  return (
+    <ThreadFilesBrowser
+      environmentId={props.environmentId}
+      threadId={props.threadId}
+      initialDirectory={props.initialDirectory ?? ""}
+      selectedPath={props.selectedPath ?? null}
+      onOpenFile={(path) => {
+        if (inspectorPane?.presentedInSheet) {
+          inspectorPane.closeAndRun(() => props.onSelectFile(path));
+        } else {
+          props.onSelectFile(path);
+        }
+      }}
+    />
+  );
+}
+
+function initialExpandedSet(
+  initialDirectory: string,
+  selectedPath: string | null | undefined,
+): ReadonlySet<string> {
+  const expanded = new Set<string>();
+  for (const dir of ancestorDirectories(selectedPath)) expanded.add(dir);
+  if (initialDirectory !== "") {
+    for (const dir of ancestorDirectories(`${initialDirectory}/_`)) expanded.add(dir);
+  }
+  return expanded;
+}
+
+function ThreadFilesBrowser(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly initialDirectory: string;
+  readonly selectedPath?: string | null;
+  readonly onOpenFile: (path: string) => void;
+}) {
+  const theme = useTheme();
+  const inspectorPane = useInspectorPane();
+  const insets = useSafeArea("left", "right");
+  const [threadRef] = useState<ScopedThreadRef>(() => ({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  }));
+  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const m = useMessages();
+  const access = useFilesystemReadAccess(props.environmentId);
+  const [query, setQuery] = useState("");
+  const search = query.trim().slice(0, 256);
+  const readable = access.canReadFiles ? cwd : null;
+  const workspaceKey = `${props.environmentId}:${readable ?? ""}`;
+
+  const [treeState, setTreeState] = useState(() => ({
+    workspaceKey,
+    revealedSelectedPath: props.selectedPath ?? null,
+    expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
+    directoryEntries: new Map<string, ReadonlyArray<ProjectEntry>>() as ReadonlyMap<
+      string,
+      ReadonlyArray<ProjectEntry>
+    >,
+    loadingDirectories: new Set<string>() as ReadonlySet<string>,
+  }));
+  if (treeState.workspaceKey !== workspaceKey) {
+    setTreeState({
+      workspaceKey,
+      revealedSelectedPath: props.selectedPath ?? null,
+      expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
+      directoryEntries: new Map(),
+      loadingDirectories: new Set(),
+    });
+  } else if (treeState.revealedSelectedPath !== (props.selectedPath ?? null)) {
+    const ancestors = ancestorDirectories(props.selectedPath);
+    const nextExpanded = new Set(treeState.expandedPaths);
+    for (const dir of ancestors) nextExpanded.add(dir);
+    setTreeState({
+      ...treeState,
+      revealedSelectedPath: props.selectedPath ?? null,
+      expandedPaths: nextExpanded,
+    });
+  }
+  const { expandedPaths, directoryEntries, loadingDirectories } = treeState;
+  const loadedDirsRef = useRef<Set<string>>(new Set());
+  const pendingDirsRef = useRef<Map<string, AbortController>>(new Map());
+  const activeWorkspaceRef = useRef(workspaceKey);
+
+  // Abort pending listings and clear loaded-dir cache when workspace changes or unmounts.
+  useEffect(() => {
+    activeWorkspaceRef.current = workspaceKey;
+    const loaded = loadedDirsRef.current;
+    const pending = pendingDirsRef.current;
+    return () => {
+      for (const controller of pending.values()) controller.abort();
+      pending.clear();
+      loaded.clear();
+    };
+  }, [workspaceKey]);
+
+  const loadDirectory = (directoryPath: string, force = false) => {
+    if (readable === null || directoryPath === "") return;
+    if (!force && loadedDirsRef.current.has(directoryPath)) return;
+    if (pendingDirsRef.current.has(directoryPath)) return;
+
+    const controller = new AbortController();
+    pendingDirsRef.current.set(directoryPath, controller);
+    setTreeState((current) => {
+      const loading = new Set(current.loadingDirectories);
+      loading.add(directoryPath);
+      return { ...current, loadingDirectories: loading };
+    });
+
+    const atom = projectEnvironment.listEntries({
+      environmentId: props.environmentId,
+      input: { cwd: readable, directoryPath },
+    });
+    if (force) appAtomRegistry.refresh(atom);
+
+    void executeAtomQuery(appAtomRegistry, atom, {
+      signal: controller.signal,
+      reportFailure: false,
+      reportDefect: false,
+    }).then((res) => {
+      if (controller.signal.aborted || activeWorkspaceRef.current !== workspaceKey) return;
+      pendingDirsRef.current.delete(directoryPath);
+      if (res._tag === "Success") {
+        loadedDirsRef.current.add(directoryPath);
+      }
+      setTreeState((current) => {
+        const loading = new Set(current.loadingDirectories);
+        loading.delete(directoryPath);
+        if (res._tag !== "Success") {
+          return { ...current, loadingDirectories: loading };
+        }
+        const entries = new Map(current.directoryEntries);
+        entries.set(directoryPath, res.value.entries);
+        return { ...current, directoryEntries: entries, loadingDirectories: loading };
+      });
+    });
+  };
+
+  // Load any expanded directories that haven't been fetched yet.
+  useEffect(() => {
+    for (const dir of expandedPaths) {
+      loadDirectory(dir);
+    }
+  });
+
+  const rootAtom =
+    readable === null
+      ? null
+      : projectEnvironment.listEntries({
+          environmentId: props.environmentId,
+          input: { cwd: readable, directoryPath: "" },
+        });
+  const searchAtom =
+    readable === null || search === ""
+      ? null
+      : projectEnvironment.searchEntries({
+          environmentId: props.environmentId,
+          input: { cwd: readable, query: search, limit: SEARCH_LIMIT },
+        });
+  const rootResult = useOptionalAtomValue(rootAtom);
+  const searchResult = useOptionalAtomValue(searchAtom);
+  const [rows] = useState(() => createListDataSource<Rows>());
+
+  const handlers: FileTreeHandlers = {
+    onToggleDirectory: (path, expand) => {
+      if (expand) loadDirectory(path);
+      setTreeState((current) => {
+        const next = new Set(current.expandedPaths);
+        if (expand) next.add(path);
+        else next.delete(path);
+        return { ...current, expandedPaths: next };
+      });
+    },
+    onOpenFile: props.onOpenFile,
+  };
+
+  // The native List owns its rows outside React.
+  useEffect(() => {
+    const message = (icon: string, title: string, detail = ""): ListItem<Rows> => ({
+      type: "message",
+      key: "message",
+      data: { icon, title, detail },
+    });
+    if (!access.canReadFiles) {
+      rows.replaceData([
+        access.isPending
+          ? message("ellipsis", m(msg("Checking file access...")))
+          : message(
+              "lock",
+              m(msg("Files unavailable")),
+              access.error ?? m(msg("This connection cannot read host files.")),
+            ),
+      ]);
+      return;
+    }
+    if (cwd === null) {
+      rows.replaceData([
+        message(
+          "folder",
+          m(msg("Files unavailable")),
+          m(msg("This thread does not have an active workspace path.")),
+        ),
+      ]);
+      return;
+    }
+
+    const activeResult = search !== "" ? searchResult : rootResult;
+    if (activeResult === null || activeResult._tag === "Initial") {
+      rows.replaceData([
+        message("ellipsis", search === "" ? m(msg("Loading files…")) : m(msg("Searching files…"))),
+      ]);
+      return;
+    }
+
+    const activeValue = AsyncResult.getOrElse(activeResult, () => null);
+    if (activeValue === null) {
+      rows.replaceData([
+        message(
+          "exclamationmark.triangle",
+          m(msg("Couldn't load files")),
+          activeResult._tag === "Failure" ? formatQueryError(activeResult.cause) : "",
+        ),
+      ]);
+      return;
+    }
+
+    const merged = new Map<string, ProjectEntry>();
+    if (search !== "") {
+      for (const entry of activeValue.entries) merged.set(entry.path, entry);
+    } else {
+      for (const entry of activeValue.entries) merged.set(entry.path, entry);
+      for (const entries of directoryEntries.values()) {
+        for (const entry of entries) merged.set(entry.path, entry);
+      }
+    }
+
+    const tree = buildFileTree([...merged.values()]);
+    const searchResultPaths =
+      search !== "" ? new Set(activeValue.entries.map((entry) => entry.path)) : null;
+    const visibleNodes = flattenFileTree({
+      nodes: tree,
+      expanded: expandedPaths,
+      searchResultPaths,
+    });
+
+    const items: Array<ListItem<Rows>> = visibleNodes.map(({ node, depth }) => ({
+      type: "entry",
+      key: node.path,
+      data: {
+        node,
+        depth,
+        expanded: search !== "" ? node.kind === "directory" : expandedPaths.has(node.path),
+        loading: loadingDirectories.has(node.path),
+        selected: node.kind === "file" && node.path === props.selectedPath,
+      },
+    }));
+
+    if (items.length === 0) {
+      items.push(
+        search === ""
+          ? message("folder", m(msg("This folder is empty")))
+          : message("magnifyingglass", m(msg("No matching files"))),
+      );
+    }
+    if (activeValue.truncated) {
+      items.push({
+        type: "note",
+        key: "truncated",
+        data: {
+          text:
+            search === ""
+              ? m(msg("This folder has more entries than can be listed."))
+              : m(msg("Showing the first matches. Refine the search to narrow them.")),
+        },
+      });
+    }
+    rows.replaceData(items);
+  }, [
+    access.canReadFiles,
+    access.isPending,
+    access.error,
+    cwd,
+    rootResult,
+    searchResult,
+    search,
+    directoryEntries,
+    expandedPaths,
+    loadingDirectories,
+    rows,
+    m,
+    props.selectedPath,
+  ]);
+
+  const refresh = () => {
+    if (rootAtom !== null) appAtomRegistry.refresh(rootAtom);
+    if (searchAtom !== null) appAtomRegistry.refresh(searchAtom);
+    for (const dir of expandedPaths) loadDirectory(dir, true);
+  };
+
+  const title =
+    props.initialDirectory !== "" && inspectorPane === null
+      ? fileBasename(props.initialDirectory)
+      : m(msg({ context: "screen title, workspace files" })`Files`);
+  const subtitle =
+    props.initialDirectory !== "" && inspectorPane === null
+      ? `${projectName} · ${props.initialDirectory}`
+      : projectName;
+
+  return (
+    <FileTreeHandlersContext.Provider value={handlers}>
+      <View
+        layout={{ flex: 1 }}
+        style={{ background: inspectorPane !== null ? theme.sheet : theme.screen }}
+      >
+        <NavigationBar
+          title={{ text: title, subtitle }}
+          search={{ placeholder: m(msg("Search files")), onChange: setQuery, debounceMs: 200 }}
+        />
+        <List
+          dataSource={rows}
+          renderers={renderers}
+          estimatedItemSize={Platform.OS === "android" ? 48 : 46}
+          contentPadding={{ left: insets.left, right: insets.right, top: 8, bottom: 16 }}
+          refreshControl={{ refreshing: false, onRefresh: refresh }}
+          layout={{ flex: 1 }}
+        />
+      </View>
+    </FileTreeHandlersContext.Provider>
+  );
+}
