@@ -1688,11 +1688,17 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
   },
 );
 
+interface AntigravityChildrenAtWork {
+  readonly atWork: ReadonlyArray<string>;
+  readonly parked: ReadonlyArray<string>;
+  readonly ended: ReadonlyArray<string>;
+}
+
 /**
- * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them:
- * a child is done, or waits for guidance, once its message or idle notice is in the parent's
- * inbox or its record says it was killed. Returns the launching tool call ids of children with neither; none when the
- * records prove nothing.
+ * agy 1.5 children outlive their launch call and report no end: one is done once its message or idle
+ * notice is in the parent's inbox or its record says killed. `atWork` holds the launch ids of the rest,
+ * `parked` those of live swarm workers on `swarm_wait`, and `ended` those whose records say every
+ * worker was killed or stopped. All are empty when the records prove nothing.
  */
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
   function* (input: {
@@ -1700,21 +1706,67 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     readonly rootSessionId: string;
     readonly toolCallIds: ReadonlyArray<string>;
     readonly childSessionIds?: ReadonlyMap<string, string>;
+    readonly parkedChildrenOnly?: boolean;
+    readonly parkedTaskIds?: ReadonlyArray<string>;
   }) {
-    if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return [];
-    const read = async (): Promise<ReadonlyArray<string>> => {
+    const nothing: AntigravityChildrenAtWork = { atWork: [], parked: [], ended: [] };
+    if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return nothing;
+    const read = async (): Promise<AntigravityChildrenAtWork> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return [];
-      const detachedChildIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
+      if (profileRoot === undefined) return nothing;
+      const detachedChildIds =
+        input.parkedChildrenOnly === true
+          ? undefined
+          : await listDetachedChildIds(profileRoot, input.rootSessionId);
       const swarmMembers = await readDiskSwarmMembersByConversationId(
         profileRoot,
         input.rootSessionId,
       );
-      if (detachedChildIds === undefined && swarmMembers.size === 0) return [];
+      if (detachedChildIds === undefined && swarmMembers.size === 0) return nothing;
+      const taskIdsByChildSessionId = new Map<string, Array<string>>();
+      if (input.childSessionIds !== undefined) {
+        for (const [taskId, childSessionId] of input.childSessionIds) {
+          if (!input.toolCallIds.includes(taskId)) continue;
+          const list = taskIdsByChildSessionId.get(childSessionId);
+          if (list === undefined) taskIdsByChildSessionId.set(childSessionId, [taskId]);
+          else list.push(taskId);
+        }
+      }
+      const directTaskIds = (childId: string) => [
+        ...(input.toolCallIds.includes(`swarm:${childId}`) ? [`swarm:${childId}`] : []),
+        ...(taskIdsByChildSessionId.get(childId) ?? []),
+      ];
+      const launchTaskIds = (messages: ReadonlyArray<ChildMessage>) =>
+        messages.flatMap((message) => {
+          const launch = detachedLaunchCall(message, input.rootSessionId);
+          return launch !== undefined && input.toolCallIds.includes(launch.id) ? [launch.id] : [];
+        });
+      const directIds = new Set(
+        [...taskIdsByChildSessionId.values()]
+          .flat()
+          .concat(input.toolCallIds.filter((taskId) => taskId.startsWith("swarm:"))),
+      );
+      // A dead worker's inbox only matters for a task no worker is directly known for.
+      let launchLookups = input.toolCallIds.some((taskId) => !directIds.has(taskId))
+        ? MAX_DETACHED_CHILDREN
+        : 0;
+      const ended = new Set<string>();
+      const markEnded = async (childId: string) => {
+        const direct = directTaskIds(childId);
+        if (direct.length === 0 && launchLookups > 0) {
+          launchLookups -= 1;
+          direct.push(...launchTaskIds(await readInbox(profileRoot, childId).catch(() => [])));
+        }
+        for (const taskId of direct) ended.add(taskId);
+      };
+      const parkedTaskIds = new Set(input.parkedTaskIds);
       const childIds = new Set<string>();
       let swarmCount = 0;
       for (const [convId, member] of swarmMembers) {
-        if (member.killed || member.parked || member.stopped) continue;
+        if (member.killed || member.stopped) {
+          await markEnded(convId);
+          continue;
+        }
         if (swarmCount >= MAX_DETACHED_CHILDREN) break;
         swarmCount += 1;
         childIds.add(convId);
@@ -1734,27 +1786,23 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         }
         return reported;
       };
-      const taskIdsByChildSessionId = new Map<string, Array<string>>();
-      if (input.childSessionIds !== undefined) {
-        for (const [taskId, childSessionId] of input.childSessionIds) {
-          if (!input.toolCallIds.includes(taskId)) continue;
-          const list = taskIdsByChildSessionId.get(childSessionId);
-          if (list === undefined) taskIdsByChildSessionId.set(childSessionId, [taskId]);
-          else list.push(taskId);
-        }
-      }
       const atWork = new Set<string>();
+      const parked = new Set<string>();
       for (const childId of childIds) {
         const swarmMember = swarmMembers.get(childId);
-        if (
-          swarmMember !== undefined &&
-          (swarmMember.killed || swarmMember.parked || swarmMember.stopped)
-        ) {
-          continue;
-        }
+        if (swarmMember !== undefined && (swarmMember.killed || swarmMember.stopped)) continue;
+        const matched = swarmMember?.parked === true ? parked : atWork;
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
-        if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
+        if (subagent?.state === "SUBAGENT_STATE_KILLED") {
+          await markEnded(childId);
+          continue;
+        }
+        const direct = directTaskIds(childId);
+        // A parked worker the roster does not list (unreadable or malformed) proves nothing.
+        if (swarmMember === undefined && direct.some((taskId) => parkedTaskIds.has(taskId))) {
+          continue;
+        }
         let childMessages: ReadonlyArray<ChildMessage> | undefined;
         // Swarm workers report board notices into the coordinator inbox while still active;
         // live roster state in members.json takes precedence over historical inbox entries.
@@ -1772,17 +1820,8 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             }
           }
         }
-        let matchedDirectly = false;
-        const directTaskId = `swarm:${childId}`;
-        if (input.toolCallIds.includes(directTaskId)) {
-          atWork.add(directTaskId);
-          matchedDirectly = true;
-        }
-        for (const taskId of taskIdsByChildSessionId.get(childId) ?? []) {
-          atWork.add(taskId);
-          matchedDirectly = true;
-        }
-        if (swarmMember !== undefined && matchedDirectly) continue;
+        for (const taskId of direct) matched.add(taskId);
+        if (swarmMember !== undefined && direct.length > 0) continue;
         if (childMessages === undefined) {
           try {
             childMessages = await readInbox(profileRoot, childId);
@@ -1792,24 +1831,34 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         }
         for (const message of childMessages) {
           const launch = detachedLaunchCall(message, input.rootSessionId);
-          if (launch !== undefined && input.toolCallIds.includes(launch.id)) {
-            atWork.add(launch.id);
-          }
+          if (launch === undefined || !input.toolCallIds.includes(launch.id)) continue;
+          if (
+            swarmMember === undefined &&
+            (launch.name === "swarm" || parkedTaskIds.has(launch.id))
+          )
+            continue;
+          matched.add(launch.id);
         }
       }
-      return [...atWork];
+      // One launch can add several workers; the task is at work while any of them is.
+      return {
+        atWork: [...atWork],
+        parked: [...parked].filter((taskId) => !atWork.has(taskId)),
+        ended: [...ended].filter((taskId) => !atWork.has(taskId) && !parked.has(taskId)),
+      };
     };
     return yield* Effect.tryPromise({
       try: read,
       catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-    }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    }).pipe(Effect.orElseSucceed(() => nothing));
   },
 );
 
 /**
- * `invoke_subagent` children of the session still at work, keyed by their launching tool call id.
- * Children outlive T3's process and the run that launched them; agy resumes them after a restart
- * and wakes them on `send_message`, so a later run adopts them from these records.
+ * `invoke_subagent` children and swarm workers of the session still alive, keyed by their launching
+ * tool call id. Children outlive T3's process and the run that launched them; agy resumes them after
+ * a restart and wakes them on `send_message` or a board post, so a later run adopts them from these
+ * records. `parked` marks a launch whose workers all wait on `swarm_wait`.
  */
 export const readAntigravityDetachedChildrenAtWork = Effect.fn(
   "readAntigravityDetachedChildrenAtWork",
@@ -1821,24 +1870,43 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       readonly childSessionId: string;
       readonly title: string;
       readonly prompt: string;
+      parked: boolean;
     }> = [];
     const profileRoot = await antigravityProfileRoot(input.profileDirectory);
     if (profileRoot === undefined) return children;
     const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
     if (childIds === undefined || childIds.length === 0) return children;
+    const swarmMembers = await readDiskSwarmMembersByConversationId(
+      profileRoot,
+      input.rootSessionId,
+    );
+    const launchIds = new Map<string, (typeof children)[number]>();
     let reported: ReadonlyMap<string | undefined, number> | undefined;
     for (const childId of childIds) {
       const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
-      reported ??= await readLastReportTimes(profileRoot, input.rootSessionId);
+      // A swarm worker posts board notices while it works, so the roster decides for it, not the inbox.
+      const swarmMember = swarmMembers.get(childId);
+      if (swarmMember?.killed || swarmMember?.stopped) continue;
       const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
       if (childInbox === undefined) continue;
-      if (!instructedSinceReport(reported, childId, childInbox, input.rootSessionId)) continue;
+      if (swarmMember === undefined) {
+        reported ??= await readLastReportTimes(profileRoot, input.rootSessionId);
+        if (!instructedSinceReport(reported, childId, childInbox, input.rootSessionId)) continue;
+      }
+      const launchName = swarmMember === undefined ? "invoke_subagent" : "swarm";
       const launchMessage = childInbox.find(
-        (message) => detachedLaunchCall(message, input.rootSessionId)?.name === "invoke_subagent",
+        (message) => detachedLaunchCall(message, input.rootSessionId)?.name === launchName,
       );
       const call = launchMessage?.sourceMetadata?.tool?.toolCall;
       if (launchMessage === undefined || call === undefined) continue;
+      const parked = swarmMember?.parked === true;
+      // One `swarm add` can launch several workers that share a task; it is parked only if all are.
+      const sibling = launchIds.get(call.id);
+      if (sibling !== undefined) {
+        sibling.parked &&= parked;
+        continue;
+      }
       const args =
         call.argumentsJson === undefined
           ? undefined
@@ -1849,11 +1917,14 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
           prompt: launchMessage.content ?? "",
         },
       ];
-      children.push({
+      const child = {
         nativeTaskId: call.id,
         childSessionId: childId,
         ...describeAntigravitySubagentLaunches(launches),
-      });
+        parked,
+      };
+      launchIds.set(call.id, child);
+      children.push(child);
     }
     return children;
   };

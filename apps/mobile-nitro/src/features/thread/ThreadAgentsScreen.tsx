@@ -63,6 +63,7 @@ import { type Theme, useTheme } from "../../ui/theme.ts";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
+import { subagentStatusLabel } from "./threadAgentsPresentation.ts";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 
@@ -318,7 +319,9 @@ function AgentRow(props: {
             {title}
           </Text>
           <Text fontSize={12} fontWeight="medium" color={color}>
-            {summarizeSubagentStatuses([row.status], m)}
+            {row.status === "idle" && row.rawSubagent?.parked === true
+              ? subagentStatusLabel("waiting", m)
+              : summarizeSubagentStatuses([row.status], m)}
           </Text>
           {row.subagent?.remoteChild === undefined ? null : (
             <Text
