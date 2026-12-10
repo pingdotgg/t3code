@@ -4612,7 +4612,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   -- Work rows come from the fold index alone, so their tool output stays on disk.
                   -- Planning reads tool details only for the few rows it asks for below.
                   CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
-                  CASE WHEN item.type = 'notification' AND json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.source.kind') END AS notification_source_kind
+                  CASE WHEN item.type = 'notification' THEN (
+                    SELECT CASE WHEN json_valid(notice.payload_json)
+                      THEN json_extract(notice.payload_json, '$.source.kind') END
+                    FROM orchestration_v2_projection_turn_items AS notice WHERE notice.rowid = item.rowid
+                  ) END AS notification_source_kind
                 FROM json_each(${encodeIdList(completedRunIds)}) AS wanted
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
                   INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
@@ -4832,7 +4836,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       OR (type = 'error' AND status = 'failed' AND parent_item_id IS NULL))
                 ), work_segments AS (
                   SELECT item_rowid, ordinal, turn_item_id, run_id, type, attempt_id,
-                    MAX(CASE WHEN type = 'user_message' THEN ordinal ELSE 0 END)
+                    -- Mirrors planDeferredWorkGroups: a steer or a system notification starts a segment.
+                    MAX(CASE WHEN type = 'user_message'
+                      OR (type = 'notification' AND (
+                        SELECT CASE WHEN json_valid(notice.payload_json)
+                          THEN json_extract(notice.payload_json, '$.source.kind') END
+                        FROM orchestration_v2_projection_turn_items AS notice
+                        WHERE notice.rowid = item.item_rowid
+                      ) = 'system')
+                      THEN ordinal ELSE 0 END)
                       OVER (PARTITION BY run_id ORDER BY ordinal) AS segment,
                     CASE WHEN status = 'completed' AND ${foldableWork}
                       AND type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
