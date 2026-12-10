@@ -2,6 +2,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyProviderInstanceSettings,
+  brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
@@ -121,6 +122,41 @@ describe("isProviderInstancePickerReady", () => {
     expect(ready({ ...failed, modelsRetained: true })).toBe(true);
     expect(ready(failed)).toBe(false);
     expect(ready({ ...failed, status: "warning", auth: { status: "unknown" } })).toBe(false);
+  });
+});
+
+describe("brandProviderInstanceEntries", () => {
+  const acpProvider = () =>
+    provider({ provider: ProviderDriverKind.make("acpRegistry"), instanceId: "acp" });
+  const settings = (config: Record<string, unknown>) => ({
+    providerInstances: {
+      [ProviderInstanceId.make("acp")]: {
+        driver: ProviderDriverKind.make("acpRegistry"),
+        enabled: true,
+        config,
+      },
+    },
+  });
+  const icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/kimi.svg";
+
+  it("keeps agent identity for a local command that carries one", () => {
+    const [entry] = brandProviderInstanceEntries(
+      deriveProviderInstanceEntries([acpProvider()]),
+      settings({ source: "local", agentId: "kimi", registryIconUrl: icon }),
+    );
+
+    expect(entry?.acpRegistryAgentId).toBe("kimi");
+    expect(entry?.acpRegistryIconUrl).toBe(icon);
+  });
+
+  it("leaves a manual local command unbranded", () => {
+    const [entry] = brandProviderInstanceEntries(
+      deriveProviderInstanceEntries([acpProvider()]),
+      settings({ source: "local" }),
+    );
+
+    expect(entry?.acpRegistryAgentId).toBeUndefined();
+    expect(entry?.acpRegistryIconUrl).toBeUndefined();
   });
 });
 

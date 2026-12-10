@@ -170,19 +170,17 @@ function applyProviderInstanceBranding(
     explicitInstance.config !== null && typeof explicitInstance.config === "object"
       ? (explicitInstance.config as Readonly<Record<string, unknown>>)
       : null;
-  if (config?.source === "local") {
-    return { ...entry, acpRegistryAgentId: undefined, acpRegistryIconUrl: undefined };
-  }
   const agentId = config?.agentId;
   const iconUrl = config?.registryIconUrl;
+  const brandedAgentId = typeof agentId === "string" && agentId.trim() ? agentId.trim() : undefined;
+  const brandedIconUrl = typeof iconUrl === "string" && iconUrl.trim() ? iconUrl.trim() : undefined;
+  if (config?.source === "local") {
+    return { ...entry, acpRegistryAgentId: brandedAgentId, acpRegistryIconUrl: brandedIconUrl };
+  }
   return {
     ...entry,
-    ...(typeof agentId === "string" && agentId.trim()
-      ? { acpRegistryAgentId: agentId.trim() }
-      : {}),
-    ...(typeof iconUrl === "string" && iconUrl.trim()
-      ? { acpRegistryIconUrl: iconUrl.trim() }
-      : {}),
+    ...(brandedAgentId === undefined ? {} : { acpRegistryAgentId: brandedAgentId }),
+    ...(brandedIconUrl === undefined ? {} : { acpRegistryIconUrl: brandedIconUrl }),
   };
 }
 

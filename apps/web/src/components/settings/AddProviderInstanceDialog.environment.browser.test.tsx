@@ -1,4 +1,9 @@
-import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  type AcpLocalCommandSuggestion,
+  type AcpRegistrySearchAgent,
+} from "@t3tools/contracts";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -27,6 +32,17 @@ const preparedAgent = vi.hoisted((): AcpRegistrySearchAgent => ({
   distribution: "binary",
   integrity: "sha256",
 }));
+
+const detectedLocalCommands = vi.hoisted((): ReadonlyArray<AcpLocalCommandSuggestion> => [
+  {
+    id: "kimi",
+    label: "Kimi",
+    command: "kimi",
+    args: ["--acp"],
+    icon: "https://cdn.agentclientprotocol.com/registry/v1/latest/kimi.svg",
+    source: "registry",
+  },
+]);
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
@@ -69,6 +85,14 @@ vi.mock(import("./AcpRegistrySearchStep"), async (original) => ({
       </button>
     </div>
   )) as never,
+}));
+vi.mock(import("./DetectedLocalAcpCommands"), async (original) => ({
+  ...(await original()),
+  useDetectedLocalAcpCommands: (() => ({
+    data: { commands: detectedLocalCommands },
+    isPending: false,
+    error: null,
+  })) as never,
 }));
 vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
   ...(await original()),
@@ -235,5 +259,23 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
     expect(signInStep()).toBeNull();
+  });
+
+  it("prefills a detected local command with its icon without saving it", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Show more");
+    await click("Use local command");
+    const detectedRow = [...document.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Kimi"),
+    );
+    expect(detectedRow, "detected Kimi row").toBeDefined();
+    expect(detectedRow!.querySelector('[data-slot="acp-icon-fallback"], img')).not.toBeNull();
+    await act(async () => detectedRow!.click());
+
+    expect(input("#add-provider-acpRegistry-manual-commandPath").value).toBe("kimi");
+    expect(input('input[aria-label="Argument 1"]').value).toBe("--acp");
+    expect(input("#add-provider-label").value).toBe("Kimi");
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
   });
 });
