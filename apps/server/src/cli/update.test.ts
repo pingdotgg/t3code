@@ -279,6 +279,35 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "repoints a Windows launcher written through the physical path of a linked home",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const physicalHome = path.join(root, "physical");
+        const linkedHome = path.join(root, "linked");
+        const physicalVersions = path.join(physicalHome, "runtime", "versions");
+        yield* fs.makeDirectory(physicalVersions, { recursive: true });
+        yield* fs.symlink(physicalHome, linkedHome);
+        const launchedAs = path.join(physicalVersions, "1.0.0", "t3.exe");
+        const targetEntryPath = path.join(linkedHome, "runtime", "versions", "2.0.0", "t3.exe");
+        const shim = path.join(root, "bin", "t3.cmd");
+        yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+        yield* fs.writeFileString(shim, `@echo off\r\n"${launchedAs}" %*`);
+
+        const repointed = yield* repointLauncher({
+          launchedAs,
+          baseDir: linkedHome,
+          targetEntryPath,
+        }).pipe(Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shim) }));
+
+        assert.equal(Option.getOrUndefined(repointed), shim);
+        assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "finds the script that ran this executable and rewrites it, keeping aliases and arguments",
     () =>
       Effect.gen(function* () {
