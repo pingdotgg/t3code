@@ -401,6 +401,18 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* A custom project icon colour keeps its hue but clamps lightness like the presets do: about the
+   Tailwind 600 shade in light themes and 400 in dark, where chroma is also capped near the 400
+   median so saturated picks don't glare. Set `--project-icon-hex` alongside. */
+@utility project-icon-custom-color {
+  color: var(--project-icon-hex);
+  color: oklch(from var(--project-icon-hex) min(l, 0.58) c h);
+
+  @variant dark {
+    color: oklch(from var(--project-icon-hex) max(l, 0.72) min(c, 0.17) h);
+  }
+}
+
 @utility surface-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));

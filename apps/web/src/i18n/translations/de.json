@@ -23284,5 +23284,10 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "3d822fc3cab69701": "Verwende eine Hex-Farbe wie #FF6B35",
+  "899e14262b23f0c3": "Hex-Farbe",
+  "363baef66bc6a7bd": "Beliebige Hex-Farbe",
+  "e25a7a45eabb4287": "Eigene Farbe",
+  "4ff38d60cf81a7e3": "Farbe auswählen"
 }

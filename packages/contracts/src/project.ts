@@ -73,7 +73,7 @@ export const ProjectTrackedFolders = Schema.Array(ProjectTrackedFolder).check(
   Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX),
 );
 
-export const ProjectIconColor = Schema.Literals([
+export const ProjectIconPresetColor = Schema.Literals([
   "gray",
   "red",
   "orange",
@@ -93,6 +93,15 @@ export const ProjectIconColor = Schema.Literals([
   "pink",
   "rose",
 ]);
+export type ProjectIconPresetColor = typeof ProjectIconPresetColor.Type;
+
+/** A custom colour, stored as lowercase `#rrggbb`. */
+export const ProjectIconHexColor = Schema.TemplateLiteral(["#", Schema.String]).check(
+  Schema.isPattern(/^#[0-9a-f]{6}$/),
+);
+export type ProjectIconHexColor = typeof ProjectIconHexColor.Type;
+
+export const ProjectIconColor = Schema.Union([ProjectIconPresetColor, ProjectIconHexColor]);
 export type ProjectIconColor = typeof ProjectIconColor.Type;
 
 const ProjectLucideIconName = TrimmedNonEmptyString.check(

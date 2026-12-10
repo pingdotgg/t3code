@@ -24848,5 +24848,10 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "3d822fc3cab69701": "Użyj koloru szesnastkowego, np. #FF6B35",
+  "899e14262b23f0c3": "Kolor szesnastkowy",
+  "363baef66bc6a7bd": "Dowolny kolor szesnastkowy",
+  "e25a7a45eabb4287": "Własny kolor",
+  "4ff38d60cf81a7e3": "Wybierz kolor"
 }

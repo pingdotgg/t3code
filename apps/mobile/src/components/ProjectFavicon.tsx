@@ -68,11 +68,14 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
       : null;
 
   if (symbol !== null) {
+    const symbolColors = projectIconColorClassNames(symbol.color);
     return (
       <SymbolView
         name={symbol.name}
         size={size}
-        tintColorClassName={projectIconColorClassNames(symbol.color).tint}
+        {...(symbolColors.custom
+          ? { tintColor: symbolColors.custom.foreground }
+          : { tintColorClassName: symbolColors.tint })}
         type="monochrome"
       />
     );
@@ -157,6 +160,7 @@ function ProjectIconGlyphView(props: { readonly glyph: ProjectIconGlyph; readonl
     <View
       className={colors.background}
       style={{
+        backgroundColor: colors.custom?.background,
         width: size,
         height: size,
         borderRadius: size * 0.25,
@@ -169,6 +173,7 @@ function ProjectIconGlyphView(props: { readonly glyph: ProjectIconGlyph; readonl
         numberOfLines={1}
         className={`font-mono ${colors.text}`}
         style={{
+          color: colors.custom?.foreground,
           fontWeight: "700",
           fontSize: size * (countGlyphs(glyph.text) === 1 ? 0.6 : 0.515625),
           lineHeight: size,

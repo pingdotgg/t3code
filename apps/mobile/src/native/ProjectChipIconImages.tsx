@@ -144,13 +144,13 @@ function MonogramTile(props: { readonly text: string; readonly color: ProjectIco
         width={TILE_SIZE}
         height={TILE_SIZE}
         rx={TILE_SIZE * 0.25}
-        fill={String(background.backgroundColor)}
+        fill={classNames.custom?.background ?? String(background.backgroundColor)}
       />
       <Text
         x={TILE_SIZE / 2}
         y={TILE_SIZE / 2 + fontSize * 0.36}
         textAnchor="middle"
-        fill={String(foreground.color)}
+        fill={classNames.custom?.foreground ?? String(foreground.color)}
         fontFamily={typeof foreground.fontFamily === "string" ? foreground.fontFamily : undefined}
         fontWeight="700"
         fontSize={fontSize}

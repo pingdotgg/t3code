@@ -1,6 +1,11 @@
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts";
+import {
+  type ProjectIconColor,
+  type ProjectIconOverride,
+  ProjectIconPresetColor,
+} from "@t3tools/contracts";
 import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
+import { clampHexLightness } from "@t3tools/shared/projectIconColor";
 import { projectMonogram } from "@t3tools/shared/projectMonogram";
 import type { AppSymbolName } from "../components/ui/AppSymbol";
 
@@ -18,9 +23,9 @@ function projectMonogramColor(projectName: string): ProjectIconColor {
   const seed = projectName.normalize("NFKC").trim().toLowerCase() || "project";
   let index = 0;
   for (const glyph of seed) {
-    index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % ProjectIconColor.literals.length;
+    index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % ProjectIconPresetColor.literals.length;
   }
-  return ProjectIconColor.literals[index] ?? "blue";
+  return ProjectIconPresetColor.literals[index] ?? "blue";
 }
 
 export function projectAutoMonogram(projectTitle: string): ProjectIconGlyph | null {
@@ -80,7 +85,7 @@ export function resolveProjectChipIcon(
 }
 
 const PROJECT_ICON_COLOR_CLASSES: Record<
-  ProjectIconColor,
+  ProjectIconPresetColor,
   { readonly text: string; readonly tint: string; readonly background: string }
 > = {
   gray: { text: "text-gray-500", tint: "accent-gray-500", background: "bg-gray-500/15" },
@@ -111,6 +116,23 @@ const PROJECT_ICON_COLOR_CLASSES: Record<
   rose: { text: "text-rose-500", tint: "accent-rose-500", background: "bg-rose-500/15" },
 };
 
-export function projectIconColorClassNames(color: ProjectIconColor) {
-  return PROJECT_ICON_COLOR_CLASSES[color];
+// The presets use Tailwind 500 in both appearances; a custom colour keeps its hue but has its
+// lightness clamped into the same band so very dark or very light picks stay legible.
+const CUSTOM_COLOR_LIGHTNESS = { min: 0.6, max: 0.78 } as const;
+
+export function projectIconColorClassNames(color: ProjectIconColor): {
+  readonly text: string;
+  readonly tint: string;
+  readonly background: string;
+  /** Set for a custom colour, which can't be a static class name. */
+  readonly custom?: { readonly foreground: string; readonly background: string };
+} {
+  if (!color.startsWith("#")) return PROJECT_ICON_COLOR_CLASSES[color as ProjectIconPresetColor];
+  const foreground = clampHexLightness(color as `#${string}`, CUSTOM_COLOR_LIGHTNESS);
+  return {
+    text: "",
+    tint: "",
+    background: "",
+    custom: { foreground, background: `${foreground}26` },
+  };
 }

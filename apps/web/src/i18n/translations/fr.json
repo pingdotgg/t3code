@@ -23320,5 +23320,10 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "3d822fc3cab69701": "Utilisez une couleur hexadécimale comme #FF6B35",
+  "899e14262b23f0c3": "Couleur hexadécimale",
+  "363baef66bc6a7bd": "N’importe quelle couleur hexadécimale",
+  "e25a7a45eabb4287": "Couleur personnalisée",
+  "4ff38d60cf81a7e3": "Choisir une couleur"
 }

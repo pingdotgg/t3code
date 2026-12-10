@@ -22913,5 +22913,10 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "3d822fc3cab69701": "Use a hex color like #FF6B35",
+  "899e14262b23f0c3": "Hex color",
+  "363baef66bc6a7bd": "Any hex color",
+  "e25a7a45eabb4287": "Custom color",
+  "4ff38d60cf81a7e3": "Pick a color"
 }

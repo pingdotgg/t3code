@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { ProjectIconColor } from "@t3tools/contracts";
+import { type ProjectIconColor, ProjectIconPresetColor } from "@t3tools/contracts";
+import { clampHexLightness } from "@t3tools/shared/projectIconColor";
 import {
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
@@ -304,7 +305,7 @@ export function useTheme(): Theme {
 }
 
 // apps/mobile's project monogram colors: Tailwind 500, on a 15% tint of itself.
-const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
+const PROJECT_ICON_COLORS: Record<ProjectIconPresetColor, string> = {
   gray: "#6b7280",
   red: "#ef4444",
   orange: "#f97316",
@@ -326,21 +327,26 @@ const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
 };
 
 /** apps/mobile's projectMonogramColor: a stable hue from the project's name. */
-function projectMonogramColor(title: string): ProjectIconColor {
+function projectMonogramColor(title: string): ProjectIconPresetColor {
   // Same mapping as en-US, but Hermes on Android routes the locale-aware call through Java (~5 ms each).
   const seed = title.normalize("NFKC").trim().toLowerCase() || "project";
   let index = 0;
   for (const glyph of seed) {
-    index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % ProjectIconColor.literals.length;
+    index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % ProjectIconPresetColor.literals.length;
   }
-  return ProjectIconColor.literals[index] ?? "blue";
+  return ProjectIconPresetColor.literals[index] ?? "blue";
 }
 
 export function projectChipColors(
   title: string,
   color?: ProjectIconColor,
 ): { background: string; foreground: string } {
-  const foreground = PROJECT_ICON_COLORS[color ?? projectMonogramColor(title)];
+  const chosen = color ?? projectMonogramColor(title);
+  // Like apps/mobile: presets are Tailwind 500 in both appearances, and a custom colour keeps its
+  // hue with lightness clamped into the same band.
+  const foreground = chosen.startsWith("#")
+    ? clampHexLightness(chosen as `#${string}`, { min: 0.6, max: 0.78 })
+    : PROJECT_ICON_COLORS[chosen as ProjectIconPresetColor];
   return { background: `${foreground}26`, foreground };
 }
 

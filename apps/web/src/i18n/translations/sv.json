@@ -23054,5 +23054,10 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "3d822fc3cab69701": "Använd en hexfärg som #FF6B35",
+  "899e14262b23f0c3": "Hexfärg",
+  "363baef66bc6a7bd": "Valfri hexfärg",
+  "e25a7a45eabb4287": "Egen färg",
+  "4ff38d60cf81a7e3": "Välj en färg"
 }

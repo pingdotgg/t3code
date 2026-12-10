@@ -1,5 +1,5 @@
 import type { ProjectIconColor } from "@t3tools/contracts";
-import { projectIconColorClassName } from "../projectIconColors";
+import { projectIconColorProps } from "../projectIconColors";
 import { cn } from "~/lib/utils";
 
 const monogramSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -13,6 +13,7 @@ export function ProjectMonogram({
   readonly color: ProjectIconColor;
   readonly className?: string | undefined;
 }) {
+  const colorProps = projectIconColorProps(color);
   // Wrap the tile to avoid menu/button SVG margin trimming.
   return (
     <span
@@ -24,9 +25,10 @@ export function ProjectMonogram({
         viewBox="0 0 16 16"
         className={cn(
           "size-full overflow-hidden rounded-[25%] font-mono select-none",
-          projectIconColorClassName(color),
+          colorProps.className,
         )}
         style={{
+          ...colorProps.style,
           backgroundColor: "color-mix(in srgb, currentColor 14%, transparent)",
         }}
       >

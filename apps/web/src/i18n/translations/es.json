@@ -23213,5 +23213,10 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "3d822fc3cab69701": "Usa un color hexadecimal como #FF6B35",
+  "899e14262b23f0c3": "Color hexadecimal",
+  "363baef66bc6a7bd": "Cualquier color hexadecimal",
+  "e25a7a45eabb4287": "Color personalizado",
+  "4ff38d60cf81a7e3": "Elegir un color"
 }

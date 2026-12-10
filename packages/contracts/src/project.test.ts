@@ -56,3 +56,16 @@ effectIt.effect("an icon kind from a newer server shows the default icon", () =>
     assert.strictEqual(broken._tag, "Failure");
   }),
 );
+
+effectIt.effect("project icons take a preset or a lowercase #rrggbb colour", () =>
+  Effect.gen(function* () {
+    const custom = yield* decodeReceivedIcon({ kind: "monogram", text: "KB", color: "#ff6b35" });
+    assert.deepStrictEqual(custom, { kind: "monogram", text: "KB", color: "#ff6b35" });
+    const preset = yield* decodeReceivedIcon({ kind: "lucide", name: "rocket", color: "rose" });
+    assert.deepStrictEqual(preset, { kind: "lucide", name: "rocket", color: "rose" });
+    for (const color of ["#FF6B35", "#f63", "ff6b35", "chartreuse"]) {
+      const exit = yield* Effect.exit(decodeReceivedIcon({ kind: "lucide", name: "x", color }));
+      assert.strictEqual(exit._tag, "Failure", color);
+    }
+  }),
+);
