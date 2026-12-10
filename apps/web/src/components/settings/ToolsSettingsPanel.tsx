@@ -807,30 +807,26 @@ function AgentMcpServerRows({
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const isOff = (name: string) =>
     isAgentMcpServerOff({ disabledAgentMcpServers: serversOff, mcpServers: configs }, name);
+  // The dimmed row and "Turn on" carry the off state; status text would widen the action column.
   const turnedOff = (name: string) => (
-    <span className="inline-flex items-center gap-2">
-      <span className="text-xs leading-5 text-muted-foreground">
-        <T context="an MCP server agents no longer load">Turned off</T>
-      </span>
-      <EditControl lockedReason={undefined} disabledReason={editDisabledReason}>
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
-          disabled={!canSwitch}
-          onClick={() =>
-            void updateSettings({
-              environmentId,
-              input: {
-                patch: { disabledAgentMcpServers: serversOff.filter((off) => off !== name) },
-              },
-            })
-          }
-        >
-          <T context="lets agents load an MCP server again">Turn on</T>
-        </Button>
-      </EditControl>
-    </span>
+    <EditControl lockedReason={undefined} disabledReason={editDisabledReason}>
+      <Button
+        size="sm"
+        variant="outline"
+        aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
+        disabled={!canSwitch}
+        onClick={() =>
+          void updateSettings({
+            environmentId,
+            input: {
+              patch: { disabledAgentMcpServers: serversOff.filter((off) => off !== name) },
+            },
+          })
+        }
+      >
+        <T context="lets agents load an MCP server again">Turn on</T>
+      </Button>
+    </EditControl>
   );
   const section = (children: ReactNode, filter?: ReactNode) => (
     <SettingsSection
