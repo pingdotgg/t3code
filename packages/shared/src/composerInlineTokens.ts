@@ -48,7 +48,8 @@ const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
 // Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`) or wrapping parentheses (`([a.md](a.md))`).
 // Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
-const FILE_LINK_TRAILING_CHARS = "*~.,!?;:)";
+const MENTION_TRAILING_CHARS = ".,!?;:…’”»";
+const FILE_LINK_TRAILING_CHARS = `*~)${MENTION_TRAILING_CHARS}`;
 const FILE_LINK_OPEN_REGEX = new RegExp(
   `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
   "gu",
@@ -58,10 +59,9 @@ const FILE_LINK_DESTINATION_REGEX = new RegExp(
   "uy",
 );
 const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
-const MENTION_TRAILING_CHARS = ".,!?;:…’”»";
 // One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
-  `^(?:[${FILE_LINK_TRAILING_CHARS}${MENTION_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
+  `^(?:[${FILE_LINK_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
   "u",
 );
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/;
