@@ -166,5 +166,10 @@ export function desktopGatewayPlatform(): GatewayPlatform | undefined {
         url,
         protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols,
       ),
+    // The desktop app serves this path on its own origin, through the profile.
+    nativeUrl: (profileId, url) => {
+      const { pathname, search } = new URL(url);
+      return `${window.location.origin}/.gateway/${profileId}${pathname}${search}`;
+    },
   };
 }

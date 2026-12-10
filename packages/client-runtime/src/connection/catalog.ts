@@ -27,6 +27,8 @@ export const GatewayTransport = Schema.Struct({
    * that trusts it. Saved with the route. Only the person changes it, never a retry.
    */
   grant: Schema.Literals(["pairing", "proxy"]),
+  /** The person signed out here. The address is kept, without a sign-in or a T3 credential. */
+  signedOut: Schema.optionalKey(Schema.Literal(true)),
 });
 export type GatewayTransport = typeof GatewayTransport.Type;
 

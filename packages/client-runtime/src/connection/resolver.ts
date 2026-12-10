@@ -152,15 +152,23 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
       });
     }
     if (profile.gateway !== undefined) {
-      if (Option.isNone(yield* GatewayAccess)) {
+      const platform = Option.getOrUndefined(yield* GatewayAccess);
+      if (platform === undefined) {
         return yield* new ConnectionBlockedError({
           reason: "unsupported",
           ...translatableDetail(msg("This app cannot sign in through an organization's gateway.")),
           hop: "device",
         });
       }
+      if (profile.gateway.signedOut === true) {
+        return yield* new ConnectionBlockedError({
+          reason: "authentication",
+          ...translatableDetail(msg("You signed out of this environment.")),
+          hop: "device",
+        });
+      }
       // Before the first request, so every one of them to this host rides the profile.
-      pinGatewayProfile(profile.httpBaseUrl, profile.gateway.profileId);
+      pinGatewayProfile(platform, profile.httpBaseUrl, profile.gateway.profileId);
       // Asked with no T3 credential, the gateway shows its hand: a redirect, a login page or
       // its own refusal all mean its sign-in ended, whatever the T3 credential is worth.
       const probe = yield* probeGateway(profile.httpBaseUrl).pipe(

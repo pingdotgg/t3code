@@ -28,7 +28,11 @@ import {
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
-import { formatElapsedDurationLabel, formatExpiresInLabel } from "../../timestampFormat";
+import {
+  formatElapsedDurationLabel,
+  formatExpiresInLabel,
+  formatUpcomingTimestamp,
+} from "../../timestampFormat";
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import {
   canRevokeOtherClients,
@@ -495,6 +499,31 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   );
 });
 
+// Device, how it got access, who it is, and until when, then the row's action.
+const CLIENT_COLUMNS_CLASSNAME =
+  "flex flex-col gap-3 sm:grid sm:grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,11rem)_8.5rem_4.5rem] sm:items-center sm:gap-3";
+
+function ConnectedClientColumns() {
+  return (
+    <div className="hidden px-3 pt-2.5 pb-1 text-2xs font-medium text-muted-foreground sm:block sm:px-4">
+      <div className={CLIENT_COLUMNS_CLASSNAME}>
+        <span>
+          <T context="column heading: the device that has access">Device</T>
+        </span>
+        <span>
+          <T context="column heading: how a device got access">How</T>
+        </span>
+        <span>
+          <T context="column heading: the person signed in on a device">Who</T>
+        </span>
+        <span>
+          <T context="column heading: when a device's access ends">Until</T>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 type ConnectedClientListRowProps = {
   clientSession: ServerClientSessionRecord;
   revokingClientSessionId: string | null;
@@ -533,11 +562,23 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
     clientSession.client.label ??
     ([clientSession.client.os, clientSession.client.browser].filter(Boolean).join(" · ") ||
       clientSession.subject);
+  const { proxySignIn } = clientSession;
+  const how = proxySignIn
+    ? gt({ context: "how a device got access: through the company sign-in" })`Sign-in`
+    : gt({ context: "how a device got access: with a pairing code" })`Paired`;
+  const who = proxySignIn?.who ?? gt({ context: "no person belongs to a paired device" })`n/a`;
+  const until = formatUpcomingTimestamp(
+    proxySignIn?.accessUntil ?? clientSession.expiresAt,
+    timestampFormat,
+    nowMs,
+    undefined,
+    m,
+  );
 
   return (
     <div className={ITEM_ROW_CLASSNAME}>
-      <div className={ITEM_ROW_INNER_CLASSNAME}>
-        <div className="min-w-0 flex-1 space-y-1">
+      <div className={CLIENT_COLUMNS_CLASSNAME}>
+        <div className="min-w-0 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <ConnectionStatusDot
               tooltipText={statusTooltip}
@@ -560,7 +601,25 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
             ) : null}
             <AccessScopeSummary scopes={clientSession.scopes} label={gt`Client scopes`} />
           </p>
+          {/* Narrow screens have no room for columns, so the same three facts share a line. */}
+          <p className="truncate text-xs text-muted-foreground sm:hidden">
+            {[how, proxySignIn?.who, gt`until ${{ time: until }}`]
+              .filter((value) => value !== undefined)
+              .join(" · ")}
+          </p>
         </div>
+        <span className="hidden text-xs text-foreground sm:block">{how}</span>
+        {proxySignIn ? (
+          <SharedTooltipTrigger
+            render={<span className="hidden truncate text-xs text-foreground sm:block" />}
+            label={proxySignIn.who}
+          >
+            {who}
+          </SharedTooltipTrigger>
+        ) : (
+          <span className="hidden text-xs text-muted-foreground sm:block">{who}</span>
+        )}
+        <span className="hidden text-xs text-muted-foreground tabular-nums sm:block">{until}</span>
         <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
           {!clientSession.current ? (
             <Button
@@ -896,6 +955,7 @@ export const PairingClientsList = memo(function PairingClientsList({
         />
       ))}
 
+      {clientSessions.length > 0 ? <ConnectedClientColumns /> : null}
       {clientSessions.map((clientSession) => (
         <ConnectedClientListRow
           key={clientSession.sessionId}

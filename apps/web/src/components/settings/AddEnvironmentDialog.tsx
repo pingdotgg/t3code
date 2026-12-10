@@ -151,8 +151,10 @@ export function AddEnvironmentDialog({
   const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
-  // A machine chosen elsewhere is already known, so only its pairing code is asked for.
-  const initialRemoteStep: RemoteStep = prefill ? { kind: "code" } : { kind: "address" };
+  // A machine chosen elsewhere is already known, so only its pairing code is asked for. One
+  // behind a gateway is reached through its sign-in first, which the address step starts.
+  const initialRemoteStep: RemoteStep =
+    prefill && prefill.gateway === undefined ? { kind: "code" } : { kind: "address" };
   const [remoteStep, setRemoteStep] = useState<RemoteStep>(initialRemoteStep);
   // A pairing link the gateway stopped. Its code is kept here, never in the sign-in's address.
   const [signInOffered, setSignInOffered] = useState(false);
@@ -288,11 +290,13 @@ export function AddEnvironmentDialog({
             title: gt`Route added`,
             description: gt`${{ environment: routeTarget.label }} now has another way to connect.`,
           }
-        : {
-            type: "success",
-            title: gt`Backend added`,
-            description: gt`The environment is saved and will reconnect on app startup.`,
-          },
+        : prefill?.gateway !== undefined
+          ? { type: "success", title: gt`Signed in to ${{ environment: prefill.label }}` }
+          : {
+              type: "success",
+              title: gt`Backend added`,
+              description: gt`The environment is saved and will reconnect on app startup.`,
+            },
     );
   };
   const expectedEnvironment = () => {
@@ -913,9 +917,13 @@ export function AddEnvironmentDialog({
           <DialogDescription>
             {routeTarget
               ? gt`Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.`
-              : prefill
-                ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
-                : gt`Pair another environment to this client.`}
+              : prefill?.gateway === "switch-account"
+                ? gt`Sign in as another account. What this device stored for the current one is cleared.`
+                : prefill?.gateway !== undefined
+                  ? gt`Sign in through your organization to reach this machine again.`
+                  : prefill
+                    ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                    : gt`Pair another environment to this client.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

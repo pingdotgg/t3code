@@ -8,6 +8,10 @@ export {
   GatewayAccess,
   gatewayFetch,
   type GatewayPlatform,
+  type GatewayRecovery,
+  gatewayRecovery,
+  gatewayRecoveryText,
+  gatewayRoute,
   gatewayWebSocketConstructor,
   normalizeGatewayOrigin,
 } from "./gateway.ts";

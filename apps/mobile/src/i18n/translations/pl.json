@@ -15204,5 +15204,19 @@
   "b7ce03409962678d": "To środowisko wymaga kodu parowania.",
   "f9264ad6b688d0ec": "To urządzenie nie mogło podpisać żądania logowania.",
   "cba87e4248ff1bf9": "To środowisko nie jest osiągane przez bramę organizacji.",
-  "6a3c7ca0d802e498": "Nie udało się wyczyścić danych zapisanych przez to urządzenie dla tego środowiska. Spróbuj ponownie."
+  "6a3c7ca0d802e498": "Nie udało się wyczyścić danych zapisanych przez to urządzenie dla tego środowiska. Spróbuj ponownie.",
+  "678c11e3ac94be2a": ["Logowanie firmowe do ", ["host"], " wygasło"],
+  "b823e585a161353a": ["Odmowa dostępu dla tego konta na ", ["host"]],
+  "a11de86c538a47d5": [["host"], " akceptuje tylko logowanie firmowe"],
+  "6e21c977ffd358a0": ["Zaloguj się ponownie, aby połączyć się z ", ["host"], "."],
+  "545ad769500de738": "Przełącz się na konto z dostępem lub poproś o niego administratora.",
+  "18ff789dc5f40cda": "Logowanie firmowe wygasło.",
+  "d99136a4ca38b013": "Odmowa dostępu",
+  "b439f527c95fbb52": "Odmowa dostępu dla tego konta.",
+  "17d92bc7d0d96b75": "Przełącz konto",
+  "001e9940713697a4": "Parowanie tego urządzenia zostało zakończone.",
+  "db4804c2122ac711": "Sparuj ponownie",
+  "6ac112d1fd762a45": "Wylogowano",
+  "eed4e37d77bf78f7": "Wylogowano z tego środowiska.",
+  "71a71ba8a26ac81b": "Zaloguj się"
 }

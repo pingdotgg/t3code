@@ -13963,5 +13963,19 @@
   "b7ce03409962678d": "Den här miljön behöver en parkopplingskod.",
   "f9264ad6b688d0ec": "Den här enheten kunde inte signera inloggningsbegäran.",
   "cba87e4248ff1bf9": "Den här miljön nås inte via en organisations gateway.",
-  "6a3c7ca0d802e498": "Det gick inte att rensa det som den här enheten lagrat för den här miljön. Försök igen."
+  "6a3c7ca0d802e498": "Det gick inte att rensa det som den här enheten lagrat för den här miljön. Försök igen.",
+  "678c11e3ac94be2a": ["Din företagsinloggning för ", ["host"], " har upphört"],
+  "b823e585a161353a": ["Åtkomst nekad för det här kontot på ", ["host"]],
+  "a11de86c538a47d5": [["host"], " godkänner bara din företagsinloggning"],
+  "6e21c977ffd358a0": ["Logga in igen för att nå ", ["host"], "."],
+  "545ad769500de738": "Byt till ett konto som har åtkomst eller be din administratör om det.",
+  "18ff789dc5f40cda": "Din företagsinloggning har upphört.",
+  "d99136a4ca38b013": "Åtkomst nekad",
+  "b439f527c95fbb52": "Åtkomst nekad för det här kontot.",
+  "17d92bc7d0d96b75": "Byt konto",
+  "001e9940713697a4": "Den här enhetens parkoppling har upphört.",
+  "db4804c2122ac711": "Parkoppla igen",
+  "6ac112d1fd762a45": "Utloggad",
+  "eed4e37d77bf78f7": "Du har loggat ut från den här miljön.",
+  "71a71ba8a26ac81b": "Logga in"
 }

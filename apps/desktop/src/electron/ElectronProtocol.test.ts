@@ -34,6 +34,11 @@ import * as ElectronDialog from "./ElectronDialog.ts";
 
 const layerProtocol = ElectronProtocol.layer.pipe(Layer.provide(NodeServices.layer));
 
+const NO_GATEWAY = {
+  prefix: "/.gateway/",
+  serve: () => Promise.resolve(new Response(null, { status: 404 })),
+};
+
 const frontendLayer = (settings = DesktopAppSettings.layerTest()) =>
   DesktopCustomFrontend.layer.pipe(
     Layer.provideMerge(settings),
@@ -70,6 +75,7 @@ describe("ElectronProtocol", () => {
       yield* protocol.registerDesktopProtocol({
         scheme: "t3code",
         custom: () => undefined,
+        gateway: NO_GATEWAY,
         assetDirectory: directory,
         clerkFrontendApiHostname: undefined,
       });
@@ -128,6 +134,7 @@ describe("ElectronProtocol", () => {
           scheme: "t3code",
           assetDirectory: directory,
           custom: frontend.current,
+          gateway: NO_GATEWAY,
           clerkFrontendApiHostname: undefined,
         });
         const document = () =>
@@ -170,6 +177,7 @@ describe("ElectronProtocol", () => {
         yield* protocol.registerDesktopProtocol({
           scheme: "t3code",
           custom: frontend.current,
+          gateway: NO_GATEWAY,
           assetDirectory: directory,
           clerkFrontendApiHostname: undefined,
         });
@@ -272,6 +280,7 @@ describe("ElectronProtocol", () => {
           yield* protocol.registerDesktopProtocol({
             scheme: "t3code-dev",
             custom: () => undefined,
+            gateway: NO_GATEWAY,
             targetOrigin: new URL("http://127.0.0.1:3773/"),
             clerkFrontendApiHostname: "clerk.t3.codes",
           });

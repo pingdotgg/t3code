@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { gatewayNativeUrl } from "../connection/gateway.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
@@ -57,12 +58,19 @@ function parseAssetCollectionKey(
   }
 }
 
-export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
+/** The asset's own address, for a browser that signs in to a gateway itself: a preview tab. */
+export function resolveBrowserAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
   try {
     return new URL(relativeUrl, httpBaseUrl).toString();
   } catch {
     return null;
   }
+}
+
+/** The address an asset loads from: behind a company gateway, through that route's sign-in. */
+export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
+  const url = resolveBrowserAssetUrl(httpBaseUrl, relativeUrl);
+  return url === null ? null : gatewayNativeUrl(url);
 }
 
 export const EMPTY_ASSET_URL_ATOM = Atom.make(AsyncResult.initial<never, never>(false)).pipe(

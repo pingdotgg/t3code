@@ -6,6 +6,7 @@ import {
   type LinkedThreadOpen,
   resolveLinkedThreadOpen,
 } from "@t3tools/client-runtime/linked-thread";
+import type { GatewayRecovery } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -161,6 +162,11 @@ export interface AddEnvironmentPrefill {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly host: string | null;
+  /**
+   * Set for a machine behind a company gateway whose sign-in needs the person. The dialog then
+   * starts at the address and signs in first, in place of asking for a pairing code.
+   */
+  readonly gateway?: GatewayRecovery["action"];
 }
 
 export const addEnvironmentPrefillAtom = Atom.make<AddEnvironmentPrefill | null>(null).pipe(

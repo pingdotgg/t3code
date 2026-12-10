@@ -14121,5 +14121,19 @@
   "b7ce03409962678d": "Este entorno necesita un código de emparejamiento.",
   "f9264ad6b688d0ec": "Este dispositivo no pudo firmar la solicitud de inicio de sesión.",
   "cba87e4248ff1bf9": "Este entorno no se alcanza a través de la pasarela de una organización.",
-  "6a3c7ca0d802e498": "No se pudo borrar lo que este dispositivo guardó para este entorno. Vuelve a intentarlo."
+  "6a3c7ca0d802e498": "No se pudo borrar lo que este dispositivo guardó para este entorno. Vuelve a intentarlo.",
+  "678c11e3ac94be2a": ["Tu inicio de sesión de empresa para ", ["host"], " ha terminado"],
+  "b823e585a161353a": ["Acceso denegado para esta cuenta en ", ["host"]],
+  "a11de86c538a47d5": [["host"], " solo acepta tu inicio de sesión de empresa"],
+  "6e21c977ffd358a0": ["Vuelve a iniciar sesión para acceder a ", ["host"], "."],
+  "545ad769500de738": "Cambia a una cuenta con acceso o pídeselo a tu administrador.",
+  "18ff789dc5f40cda": "Tu inicio de sesión de empresa ha terminado.",
+  "d99136a4ca38b013": "Acceso denegado",
+  "b439f527c95fbb52": "Acceso denegado para esta cuenta.",
+  "17d92bc7d0d96b75": "Cambiar de cuenta",
+  "001e9940713697a4": "El emparejamiento de este dispositivo ha terminado.",
+  "db4804c2122ac711": "Volver a emparejar",
+  "6ac112d1fd762a45": "Sesión cerrada",
+  "eed4e37d77bf78f7": "Cerraste sesión en este entorno.",
+  "71a71ba8a26ac81b": "Iniciar sesión"
 }

@@ -66,9 +66,21 @@ and the T3 session are two credentials and stay apart.
   response body and pauses a socket. A dropped profile ends everything in flight through it.
   Electron's session `fetch` fails without a status when told not to follow a redirect, so the
   profile's requests use `net.request`, which reports one.
+- **What takes only an address goes through `resolveAssetUrl`.** An image or media element, a
+  download and an upload with progress cannot use a message port. The platform's `nativeUrl`
+  gives them an address that loads through the profile: on desktop, `/.gateway/<profile>/…` on
+  the app's own origin, answered by the main process. An address built by hand from
+  `httpBaseUrl` loads outside the profile and gets the gateway's login page. A preview tab is
+  a browser of its own and takes the asset's real address (`resolveBrowserAssetUrl`).
 - **A gateway route shares nothing.** No address is learned over it, and its credential never
   travels to another route. A redirect or a sign-in refusal blocks the route and is never
   reported as a pairing problem.
+- **Only the person recovers a gateway route.** `gatewayRecovery` names the one action for a
+  failed route. A lapsed sign-in is resumed in the saved profile. Anything that needs a new T3
+  session (another account, a pairing the host ended, signing in after signing out) goes
+  through setup again: a new profile beside the old one, which replaces the route only once it
+  works. Nothing opens a sign-in by itself. Signing out keeps the address, marked, so the row
+  can offer to sign in again.
 
 ## Transport health and data freshness are separate
 

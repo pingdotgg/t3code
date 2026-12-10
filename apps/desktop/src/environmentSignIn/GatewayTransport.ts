@@ -134,6 +134,67 @@ export async function serveGatewayHttp(
   }
 }
 
+/**
+ * Where the app window loads what takes only an address: an image or media element, a
+ * download, an upload that reports progress. `/.gateway/<profile>/<path>` on the app's own
+ * origin is `<path>` on the profile's origin.
+ */
+export const GATEWAY_NATIVE_PATH = "/.gateway/";
+
+// The app's own origin and what its page says about itself are not the machine's to know.
+const isWithheldNativeHeader = (name: string) =>
+  WITHHELD_REQUEST_HEADERS.has(name) ||
+  name === "origin" ||
+  name === "referer" ||
+  name === "connection" ||
+  name === "content-length" ||
+  name === "accept-encoding" ||
+  name === "upgrade-insecure-requests" ||
+  name.startsWith("sec-fetch-");
+
+/** Answers one native load from the app window through the profile its path names. */
+export async function serveGatewayNativeLoad(
+  request: Request,
+  profiles: Pick<GatewayProfiles["Service"], "use" | "originOf">,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const [profileId = "", ...path] = url.pathname.slice(GATEWAY_NATIVE_PATH.length).split("/");
+  const origin = profiles.originOf(profileId);
+  const use =
+    origin === undefined || !HTTP_METHODS.has(request.method)
+      ? undefined
+      : profiles.use(profileId, `${origin}/${path.join("/")}${url.search}`);
+  if (use === undefined) return new Response(null, { status: 404 });
+  const abort = new AbortController();
+  request.signal.addEventListener("abort", () => abort.abort(), { once: true });
+  const stopWaitingForDiscard = use.onDiscard(() => abort.abort());
+  try {
+    const response = await use.fetch({
+      method: request.method,
+      headers: [...request.headers].filter(([name]) => !isWithheldNativeHeader(name)),
+      ...(request.method === "GET" || request.method === "HEAD"
+        ? {}
+        : { body: new Uint8Array(await request.arrayBuffer()) }),
+      redirect: "manual",
+      signal: abort.signal,
+    });
+    // The gateway asking for its login. An image that followed it would load the login page
+    // outside the profile, so the load fails here and the route's own check reports it.
+    if (response.status >= 300 && response.status < 400) {
+      return new Response(null, { status: 401 });
+    }
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: responseHeaders(response),
+    });
+  } catch {
+    return new Response(null, { status: 502 });
+  } finally {
+    stopWaitingForDiscard();
+  }
+}
+
 const socketData = (data: unknown, isBinary: boolean): string | Uint8Array => {
   const bytes = Array.isArray(data)
     ? Buffer.concat(data)

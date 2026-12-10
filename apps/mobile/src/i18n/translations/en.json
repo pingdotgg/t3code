@@ -13898,5 +13898,19 @@
   "b7ce03409962678d": "This environment needs a pairing code.",
   "f9264ad6b688d0ec": "This device could not sign the sign-in request.",
   "cba87e4248ff1bf9": "This environment is not reached through an organization's gateway.",
-  "6a3c7ca0d802e498": "Could not clear what this device stored for this environment. Try again."
+  "6a3c7ca0d802e498": "Could not clear what this device stored for this environment. Try again.",
+  "678c11e3ac94be2a": ["Your company sign-in for ", ["host"], " ended"],
+  "b823e585a161353a": ["Access denied for this account on ", ["host"]],
+  "a11de86c538a47d5": [["host"], " only accepts your company sign-in"],
+  "6e21c977ffd358a0": ["Sign in again to reach ", ["host"], "."],
+  "545ad769500de738": "Switch to an account that has access, or ask your administrator for it.",
+  "18ff789dc5f40cda": "Your company sign-in ended.",
+  "d99136a4ca38b013": "Access denied",
+  "b439f527c95fbb52": "Access denied for this account.",
+  "17d92bc7d0d96b75": "Switch account",
+  "001e9940713697a4": "This device's pairing ended.",
+  "db4804c2122ac711": "Pair again",
+  "6ac112d1fd762a45": "Signed out",
+  "eed4e37d77bf78f7": "You signed out of this environment.",
+  "71a71ba8a26ac81b": "Sign in"
 }

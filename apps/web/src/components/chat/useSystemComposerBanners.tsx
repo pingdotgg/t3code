@@ -14,6 +14,7 @@ import {
 import { WifiOffIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
+import { useGatewayRecovery } from "../../connection/useGatewayRecovery";
 import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import {
@@ -144,6 +145,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     handleDisconnectActiveEnvironment,
   );
   const autoBalanceUpdateBanner = useAutoBalanceUpdateBanner(autoUpdateEnvironments);
+  const gatewayRecovery = useGatewayRecovery(activeEnvironment);
   const versionMismatch = resolveServerConfigVersionMismatch(serverConfig, messages);
   const versionMismatchServerName =
     hasMultipleRegisteredEnvironments && activeThreadEnvironmentId !== null
@@ -199,7 +201,29 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       activeEnvironmentUnavailableState !== null &&
       unavailableConnection !== null &&
       !suppressUnavailableBanner;
-    if (showUnavailableBanner) {
+    // A sign-in only the person can renew: the thread and what they typed stay as they are.
+    if (gatewayRecovery !== null && activeEnvironment !== null) {
+      items.push({
+        id: `environment-sign-in:${activeEnvironment.environmentId}`,
+        variant: "warning",
+        group: "environment",
+        icon: <WifiOffIcon />,
+        title: gatewayRecovery.notice,
+        actions: (
+          <>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={gatewayRecovery.running}
+              onClick={() => void gatewayRecovery.run()}
+            >
+              {gatewayRecovery.button}
+            </Button>
+            {disconnectAction}
+          </>
+        ),
+      });
+    } else if (showUnavailableBanner) {
       items.push({
         id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,
         variant: unavailableConnection.phase === "error" ? "error" : "warning",

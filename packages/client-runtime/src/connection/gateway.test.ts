@@ -26,6 +26,7 @@ import {
   gatewayFetch,
   type GatewayPlatform,
   gatewayProfileIdFor,
+  gatewayRecovery,
   normalizeGatewayOrigin,
   sweepGatewayProfiles,
 } from "./gateway.ts";
@@ -371,6 +372,29 @@ describe("signing in through a company gateway", () => {
         gateway: { profileId: signIn.profileId, grant: "pairing" },
         credential: { _tag: "BearerConnectionCredential", token: "paired-token" },
       });
+
+      // A lapsed company sign-in is resumed in place. A pairing the host ended, or a host
+      // that now wants the company's identity, takes a new T3 session: setup again.
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const entry = (yield* SubscriptionRef.get(registry.entries)).get(ENVIRONMENT_ID)!;
+      const offered = (
+        failureCause: "gateway_sign_in_required" | "session_revoked" | "proxy_required",
+      ) => {
+        const recovery = gatewayRecovery(entry, { phase: "error", failureCause });
+        return recovery === null ? null : `${recovery.action} by ${recovery.through}`;
+      };
+      assert.deepStrictEqual(
+        [
+          offered("gateway_sign_in_required"),
+          offered("session_revoked"),
+          offered("proxy_required"),
+        ],
+        ["sign-in-again by resume", "pair-again by setup", "sign-in-again by setup"],
+      );
+      assert.isNull(gatewayRecovery(entry, { phase: "error", failureCause: "timeout" }));
+      assert.isNull(
+        gatewayRecovery(entry, { phase: "connected", failureCause: "session_revoked" }),
+      );
     }).pipe(Effect.provide(layerOnboarding(gateway, saved)));
   });
 
@@ -593,10 +617,64 @@ describe("signing in through a company gateway", () => {
         Option.none(),
       );
       assert.deepStrictEqual(cleared, [ENVIRONMENT_ID]);
-      // The address stays saved, switched off, for the next sign-in.
+      // The address stays saved, switched off, and says what brings it back.
+      const entry = Effect.map(SubscriptionRef.get(registry.entries), (entries) =>
+        entries.get(ENVIRONMENT_ID)!,
+      );
+      const off = yield* entry;
+      assert.strictEqual(off.enabled, false);
+      assert.deepStrictEqual(gatewayRecovery(off, { phase: "available" }), {
+        action: "sign-in",
+        through: "setup",
+        httpBaseUrl: "https://box.corp.example/",
+      });
+
+      // Signing in is setup again for the saved machine: a new sign-in, and the route is on.
+      const again = Option.getOrThrow(
+        yield* onboarding.beginGateway({
+          host: "box.corp.example",
+          expectedEnvironmentId: ENVIRONMENT_ID,
+        }),
+      );
+      yield* onboarding.completeGateway(again, { kind: "proxy" });
+      const on = yield* entry;
+      assert.deepStrictEqual(
+        [on.enabled, gatewayRecovery(on, { phase: "available" }), gateway.profiles()],
+        [true, null, [again.profileId]],
+      );
+    }).pipe(Effect.provide(layerOnboarding(gateway, [], cleared)));
+  });
+
+  it.effect("clears the last person's data when setup signs in someone else", () => {
+    const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+      yield* onboarding.completeGateway(Option.getOrThrow(yield* begin()), { kind: "proxy" });
+      const setUpAgain = Effect.gen(function* () {
+        const signIn = Option.getOrThrow(
+          yield* onboarding.beginGateway({
+            host: "box.corp.example",
+            expectedEnvironmentId: ENVIRONMENT_ID,
+          }),
+        );
+        yield* onboarding.completeGateway(signIn, { kind: "proxy" });
+      });
+
+      // The same person again: nothing of theirs is cleared.
+      yield* setUpAgain;
+      assert.deepStrictEqual(cleared, []);
+
+      // Switch account: the access denied to one person is asked for as another.
+      gateway.signInAs("principal-bob");
+      yield* setUpAgain;
+      assert.deepStrictEqual(cleared, [ENVIRONMENT_ID]);
+      const saved = Option.getOrThrow(
+        yield* credentials.get("bearer:environment-box:https://box.corp.example"),
+      );
       assert.strictEqual(
-        (yield* SubscriptionRef.get(registry.entries)).get(ENVIRONMENT_ID)?.enabled,
-        false,
+        saved._tag === "ProxyConnectionCredential" ? saved.principalId : null,
+        "principal-bob",
       );
     }).pipe(Effect.provide(layerOnboarding(gateway, [], cleared)));
   });

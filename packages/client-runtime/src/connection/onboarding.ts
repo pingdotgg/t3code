@@ -52,6 +52,7 @@ import {
   commitGatewayProfile,
   discardGatewayProfile,
   GatewayAccess,
+  gatewayRoute,
   throughGatewayProfile,
   normalizeGatewayOrigin,
   presentGatewaySignIn,
@@ -197,7 +198,7 @@ export class ConnectionOnboarding extends Context.Service<
     /**
      * Switches a gateway route off and removes its sign-in, its T3 credential and what it
      * cached. `revoked`: the host was told. `signInRemoved`: the platform deleted the gateway's
-     * sign-in; signing out again retries it. Other apps' company sign-in is untouched.
+     * sign-in; the profile sweep retries it. Other apps' company sign-in is untouched.
      */
     readonly signOutGateway: (
       environmentId: EnvironmentId,
@@ -576,11 +577,32 @@ const completeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.com
   function* (signIn: GatewaySignIn, grant: GatewayGrant) {
     const platform = yield* Effect.fromOption(yield* GatewayAccess, gatewayUnsupportedError);
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
     // The T3 exchange rides the same sign-in the person just completed.
     const registration = yield* gatewayRegistration(signIn, grant).pipe(
       throughGatewayProfile(platform, signIn.profileId),
     );
     const environmentId = registration.target.environmentId;
+    const previous = Option.getOrUndefined(
+      yield* credentials.get(registration.target.connectionId),
+    );
+    const next = registration.credential;
+    if (
+      previous?._tag === "ProxyConnectionCredential" &&
+      next._tag === "ProxyConnectionCredential" &&
+      previous.principalId !== next.principalId
+    ) {
+      // Another person now. What the last one left here is cleared first, or nothing is saved
+      // and the session just issued is ended.
+      yield* forgetPrivateData(environmentId).pipe(
+        Effect.tapError(() =>
+          revokeProxyCredential(signIn.httpBaseUrl, next).pipe(
+            throughGatewayProfile(platform, signIn.profileId),
+            Effect.ignore,
+          ),
+        ),
+      );
+    }
     // Route, credential and profile are saved together or not at all.
     const registered = yield* Effect.uninterruptible(
       registry
@@ -588,7 +610,7 @@ const completeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.com
         .pipe(
           Effect.tap((saved) =>
             saved
-              ? commitGatewayProfile(signIn.httpBaseUrl, signIn.profileId)
+              ? commitGatewayProfile(platform, signIn.httpBaseUrl, signIn.profileId)
               : discardGatewayProfile(platform, signIn.profileId),
           ),
         ),
@@ -607,12 +629,8 @@ const savedGatewayRoute = Effect.fn("clientRuntime.connection.onboarding.savedGa
   function* (environmentId: EnvironmentId) {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
-    for (const route of saved === undefined ? [] : connectionRoutes(saved)) {
-      const profile = Option.getOrUndefined(route.profile);
-      if (profile?._tag === "BearerConnectionProfile" && profile.gateway !== undefined) {
-        return { profile, gateway: profile.gateway };
-      }
-    }
+    const route = saved === undefined ? undefined : gatewayRoute(saved);
+    if (route !== undefined) return route;
     return yield* new ConnectionBlockedError({
       reason: "configuration",
       ...translatableDetail(
@@ -651,7 +669,9 @@ const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resum
     const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
     const { profile, gateway } = yield* savedGatewayRoute(input.environmentId);
     // Signing out removed the route's sign-in and its credential. There is nothing to resume.
-    if (Option.isNone(yield* credentials.get(profile.connectionId))) return "signed-out" as const;
+    if (gateway.signedOut === true || Option.isNone(yield* credentials.get(profile.connectionId))) {
+      return "signed-out" as const;
+    }
     const outcome = yield* Effect.gen(function* () {
       let probe = yield* probeGateway(profile.httpBaseUrl);
       if (probe._tag === "SignInRequired") {
@@ -720,6 +740,7 @@ const signOutGatewayRoute = Effect.fn("clientRuntime.connection.onboarding.signO
           )
         : false;
     yield* credentials.remove(profile.connectionId);
+    yield* registry.markGatewaySignedOut(environmentId);
     const signInRemoved = yield* discardGatewayProfile(platform, gateway.profileId);
     return { revoked, signInRemoved };
   },
@@ -1075,15 +1096,9 @@ export const make = Effect.gen(function* () {
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     ),
-    completeGateway: Effect.fnUntraced(
-      function* (signIn, grant) {
-        return yield* completeGatewaySignIn(signIn, grant);
-      },
-      Effect.provideService(GatewayAccess, gateway),
-      Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
-      Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-    ),
+    completeGateway: Effect.fnUntraced(function* (signIn, grant) {
+      return yield* completeGatewaySignIn(signIn, grant);
+    }, provideGatewayServices),
     cancelGateway: Effect.fn("ConnectionOnboarding.cancelGateway")(function* (signIn) {
       if (Option.isSome(gateway)) yield* discardGatewayProfile(gateway.value, signIn.profileId);
     }),

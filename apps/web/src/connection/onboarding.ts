@@ -97,3 +97,27 @@ export const cancelGatewaySignIn = createRuntimeCommand(connectionAtomRuntime, {
       Effect.flatMap((onboarding) => onboarding.cancelGateway(signIn)),
     ),
 });
+
+/** Signs in again on a saved gateway route. Only a person's action may start it. */
+export const resumeGatewaySignIn = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:gateway-resume",
+  scheduler: onboardingScheduler,
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: ConnectionOnboarding.GatewayResumeInput) => JSON.stringify(input),
+  },
+  execute: (input: ConnectionOnboarding.GatewayResumeInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.resumeGateway(input)),
+    ),
+});
+
+export const signOutGatewayRoute = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:gateway-sign-out",
+  scheduler: onboardingScheduler,
+  concurrency: { mode: "singleFlight", key: (environmentId: EnvironmentId) => environmentId },
+  execute: (environmentId: EnvironmentId) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.signOutGateway(environmentId)),
+    ),
+});

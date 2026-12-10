@@ -14101,5 +14101,19 @@
   "b7ce03409962678d": "Este ambiente precisa de um código de pareamento.",
   "f9264ad6b688d0ec": "Este dispositivo não conseguiu assinar a solicitação de login.",
   "cba87e4248ff1bf9": "Este ambiente não é acessado pelo gateway de uma organização.",
-  "6a3c7ca0d802e498": "Não foi possível limpar o que este dispositivo armazenou para este ambiente. Tente novamente."
+  "6a3c7ca0d802e498": "Não foi possível limpar o que este dispositivo armazenou para este ambiente. Tente novamente.",
+  "678c11e3ac94be2a": ["Seu login da empresa em ", ["host"], " terminou"],
+  "b823e585a161353a": ["Acesso negado para esta conta em ", ["host"]],
+  "a11de86c538a47d5": [["host"], " só aceita o login da empresa"],
+  "6e21c977ffd358a0": ["Entre novamente para acessar ", ["host"], "."],
+  "545ad769500de738": "Troque para uma conta com acesso ou peça ao administrador.",
+  "18ff789dc5f40cda": "Seu login da empresa terminou.",
+  "d99136a4ca38b013": "Acesso negado",
+  "b439f527c95fbb52": "Acesso negado para esta conta.",
+  "17d92bc7d0d96b75": "Trocar de conta",
+  "001e9940713697a4": "O pareamento deste dispositivo terminou.",
+  "db4804c2122ac711": "Parear novamente",
+  "6ac112d1fd762a45": "Sessão encerrada",
+  "eed4e37d77bf78f7": "Você saiu deste ambiente.",
+  "71a71ba8a26ac81b": "Entrar"
 }

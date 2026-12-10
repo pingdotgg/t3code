@@ -1,5 +1,6 @@
 import type { EnvironmentId, ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -13,6 +14,7 @@ import { translatableDetail } from "../errors/translatable.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import { mapRemoteEnvironmentError } from "./errors.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
+import type { EnvironmentConnectionPresentation } from "./presentation.ts";
 import { connectionRoutes } from "./routes.ts";
 
 /**
@@ -45,6 +47,12 @@ export interface GatewayPlatform {
     url: string,
     protocols?: string | Array<string>,
   ) => Socket.WebSocketLike;
+  /**
+   * The address that loads `url` through the profile for what takes only an address: an image
+   * or media element, a download, an upload that reports progress. Absent where the platform's
+   * own loaders already use the profile.
+   */
+  readonly nativeUrl?: (profileId: string, url: string) => string;
 }
 
 /** None where the platform cannot pass a gateway, such as a browser tab. */
@@ -55,27 +63,44 @@ export class GatewayAccess extends Context.Reference<Option.Option<GatewayPlatfo
 
 // Requests are made all over a client and know only a URL, so which profile carries one is
 // decided by its host. A gateway route is HTTPS and owns its host, so nothing else can match.
-const profileIdsByHost = new Map<string, string>();
+const pinsByHost = new Map<
+  string,
+  { readonly profileId: string; readonly platform: GatewayPlatform }
+>();
 // Sign-ins under way. No saved route names their profile yet, and the sweep leaves them alone.
 const provisionalProfileIds = new Set<string>();
 
-export function pinGatewayProfile(httpBaseUrl: string, profileId: string): void {
-  profileIdsByHost.set(new URL(httpBaseUrl).host, profileId);
+export function pinGatewayProfile(
+  platform: GatewayPlatform,
+  httpBaseUrl: string,
+  profileId: string,
+): void {
+  pinsByHost.set(new URL(httpBaseUrl).host, { profileId, platform });
 }
 
 function unpinGatewayProfile(profileId: string): void {
-  for (const [host, pinned] of profileIdsByHost) {
-    if (pinned === profileId) profileIdsByHost.delete(host);
+  for (const [host, pinned] of pinsByHost) {
+    if (pinned.profileId === profileId) pinsByHost.delete(host);
   }
+}
+
+function gatewayPinFor(url: string | URL) {
+  if (pinsByHost.size === 0 || !URL.canParse(url)) return undefined;
+  const parsed = new URL(url);
+  return parsed.protocol === "https:" || parsed.protocol === "wss:"
+    ? pinsByHost.get(parsed.host)
+    : undefined;
 }
 
 /** The profile that carries a request to `url`, if a gateway route owns its host. */
 export function gatewayProfileIdFor(url: string | URL): string | undefined {
-  if (profileIdsByHost.size === 0 || !URL.canParse(url)) return undefined;
-  const parsed = new URL(url);
-  return parsed.protocol === "https:" || parsed.protocol === "wss:"
-    ? profileIdsByHost.get(parsed.host)
-    : undefined;
+  return gatewayPinFor(url)?.profileId;
+}
+
+/** Where an image, media element, download or upload loads `url` from. See `nativeUrl`. */
+export function gatewayNativeUrl(url: string): string {
+  const pin = gatewayPinFor(url);
+  return pin?.platform.nativeUrl?.(pin.profileId, url) ?? url;
 }
 
 /** `fetch` for a client runtime: a request to a gateway route's host rides that route's profile. */
@@ -168,6 +193,91 @@ export const probeGateway = Effect.fn("clientRuntime.connection.gateway.probe")(
   );
 });
 
+/** The route of a saved environment that passes a company gateway, if it has one. */
+export function gatewayRoute(entry: ConnectionCatalogEntry) {
+  for (const route of connectionRoutes(entry)) {
+    const profile = Option.getOrUndefined(route.profile);
+    if (profile?._tag === "BearerConnectionProfile" && profile.gateway !== undefined) {
+      return { profile, gateway: profile.gateway };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * What only the person can do to get a gateway route working again. `resume` signs in on the
+ * saved route and keeps it. `setup` takes them through adding the address again, which stages
+ * a new sign-in beside the old one and replaces the route once it works.
+ */
+export interface GatewayRecovery {
+  readonly action: "sign-in-again" | "switch-account" | "pair-again" | "sign-in";
+  readonly through: "resume" | "setup";
+  readonly httpBaseUrl: string;
+}
+
+export function gatewayRecovery(
+  entry: ConnectionCatalogEntry,
+  connection: Pick<EnvironmentConnectionPresentation, "phase" | "failureCause">,
+): GatewayRecovery | null {
+  const route = gatewayRoute(entry);
+  if (route === undefined) return null;
+  const { httpBaseUrl } = route.profile;
+  if (route.gateway.signedOut === true) return { action: "sign-in", through: "setup", httpBaseUrl };
+  if (!entry.enabled || connection.phase === "connected") return null;
+  const paired = route.gateway.grant === "pairing";
+  switch (connection.failureCause) {
+    case "gateway_sign_in_required":
+      return { action: "sign-in-again", through: "resume", httpBaseUrl };
+    // A paired route cannot turn into a signed-in one in place: its T3 session is replaced.
+    case "proxy_sign_in_required":
+      return { action: "sign-in-again", through: paired ? "setup" : "resume", httpBaseUrl };
+    case "proxy_required":
+      return { action: "sign-in-again", through: "setup", httpBaseUrl };
+    case "proxy_access_denied":
+      return { action: "switch-account", through: "setup", httpBaseUrl };
+    case "session_expired":
+    case "session_revoked":
+      return paired
+        ? { action: "pair-again", through: "setup", httpBaseUrl }
+        : { action: "sign-in-again", through: "resume", httpBaseUrl };
+    default:
+      return null;
+  }
+}
+
+/** `status` stands where a row says Connected, `notice` in a chat, `button` on the control. */
+export function gatewayRecoveryText(
+  recovery: GatewayRecovery,
+  resolve: M = mFallback,
+): { readonly status: string | null; readonly notice: string; readonly button: string } {
+  switch (recovery.action) {
+    case "sign-in-again":
+      return {
+        status: null,
+        notice: resolve(msg("Your company sign-in ended.")),
+        button: resolve(msg("Sign in again")),
+      };
+    case "switch-account":
+      return {
+        status: resolve(msg("Access denied")),
+        notice: resolve(msg("Access denied for this account.")),
+        button: resolve(msg("Switch account")),
+      };
+    case "pair-again":
+      return {
+        status: null,
+        notice: resolve(msg("This device's pairing ended.")),
+        button: resolve(msg("Pair again")),
+      };
+    case "sign-in":
+      return {
+        status: resolve(msg("Signed out")),
+        notice: resolve(msg("You signed out of this environment.")),
+        button: resolve(msg({ context: "button, start a company sign-in" })`Sign in`),
+      };
+  }
+}
+
 const platformError = () =>
   new ConnectionBlockedError({
     reason: "configuration",
@@ -205,9 +315,13 @@ export const presentGatewaySignIn = (
 ) => fromPlatform("present", () => platform.present(profileId, returnUrl));
 
 /** The profile now belongs to a saved route, which the sweep reads from the registry. */
-export const commitGatewayProfile = (httpBaseUrl: string, profileId: string) =>
+export const commitGatewayProfile = (
+  platform: GatewayPlatform,
+  httpBaseUrl: string,
+  profileId: string,
+) =>
   Effect.sync(() => {
-    pinGatewayProfile(httpBaseUrl, profileId);
+    pinGatewayProfile(platform, httpBaseUrl, profileId);
     provisionalProfileIds.delete(profileId);
   });
 
@@ -237,7 +351,10 @@ export const sweepGatewayProfiles = Effect.fn("clientRuntime.connection.gateway.
       .flatMap(connectionRoutes)
       .flatMap((route) => {
         const profile = Option.getOrUndefined(route.profile);
-        return profile?._tag === "BearerConnectionProfile" && profile.gateway !== undefined
+        // A signed-out route keeps its address, not its sign-in: that profile is swept too.
+        return profile?._tag === "BearerConnectionProfile" &&
+          profile.gateway !== undefined &&
+          profile.gateway.signedOut !== true
           ? [profile.gateway.profileId]
           : [];
       })

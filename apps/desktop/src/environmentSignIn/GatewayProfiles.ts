@@ -77,6 +77,8 @@ export class GatewayProfiles extends Context.Service<
     readonly use: (profileId: string, url: string) => GatewayProfileUse | undefined;
     /** The newest profile whose origin `url` is on, for main-process sockets that know only a URL. */
     readonly ownerOf: (url: string) => string | undefined;
+    /** The one origin a live profile reaches. */
+    readonly originOf: (profileId: string) => string | undefined;
   }
 >()("@t3tools/desktop/environmentSignIn/GatewayProfiles") {}
 
@@ -209,6 +211,7 @@ export const make = Effect.gen(function* () {
       }
       return owner;
     },
+    originOf: (profileId) => origins.get(profileId),
   });
 });
 
@@ -218,4 +221,5 @@ export const layer = Layer.effect(GatewayProfiles, make);
 export const layerTest = Layer.mock(GatewayProfiles)({
   use: () => undefined,
   ownerOf: () => undefined,
+  originOf: () => undefined,
 });

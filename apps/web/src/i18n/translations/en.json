@@ -22933,5 +22933,50 @@
   "58d53a38712b173d": "Pairing code needed",
   "44535d698c6cdb89": "Signs you in with your company account",
   "b55c4d86905fe4d2": "Sign in to continue",
-  "6a3c7ca0d802e498": "Could not clear what this device stored for this environment. Try again."
+  "6a3c7ca0d802e498": "Could not clear what this device stored for this environment. Try again.",
+  "678c11e3ac94be2a": ["Your company sign-in for ", ["host"], " ended"],
+  "b823e585a161353a": ["Access denied for this account on ", ["host"]],
+  "a11de86c538a47d5": [["host"], " only accepts your company sign-in"],
+  "6e21c977ffd358a0": ["Sign in again to reach ", ["host"], "."],
+  "545ad769500de738": "Switch to an account that has access, or ask your administrator for it.",
+  "18ff789dc5f40cda": "Your company sign-in ended.",
+  "d99136a4ca38b013": "Access denied",
+  "b439f527c95fbb52": "Access denied for this account.",
+  "17d92bc7d0d96b75": "Switch account",
+  "001e9940713697a4": "This device's pairing ended.",
+  "db4804c2122ac711": "Pair again",
+  "6ac112d1fd762a45": "Signed out",
+  "eed4e37d77bf78f7": "You signed out of this environment.",
+  "71a71ba8a26ac81b": "Sign in",
+  "601a76e530f7c5ff": [
+    "Use ",
+    ["environment"],
+    " as a different account?\nYou signed in as someone else. What this device stored for the last account is cleared."
+  ],
+  "0bf62ec4a057e34d": "Could not sign in",
+  "7d808d9357dcc88d": ["Signed in to ", ["environment"]],
+  "1fb2198628b39ade": "Sign in as another account. What this device stored for the current one is cleared.",
+  "e4ad7babca4fecbd": "Sign in through your organization to reach this machine again.",
+  "8c043cde381bf9f9": "Sign-in",
+  "935710a837e386d0": "Paired",
+  "71d0ed983d46bcb1": "n/a",
+  "c63e0724ea81fa5f": ["until ", ["time"]],
+  "b16ef92b21de1062": "Device",
+  "39c97d8a089b115c": "How",
+  "feecc7ee6fa830e4": "Who",
+  "cee6a5019bf48380": "Until",
+  "1938bd55c89b26c4": "Could not sign out",
+  "10abf83a56a63e73": "Removed from this device",
+  "db46bdfebbad4a5c": "Signed out on this device",
+  "76187e9aeac2a1fd": [
+    ["environment"],
+    " may still list this session. Revoke it there in Settings > Sharing & access."
+  ],
+  "89505ba9d7c084f2": [["environment"], " is switched off. Sign in to use it again."],
+  "4aec2cbbf606a492": [
+    "Sign out of ",
+    ["environment"],
+    "?\nThis switches it off and removes its sign-in, credentials, and cached threads from this device. This does not sign you out of your company account."
+  ],
+  "1d3935102f67b5c4": "Sign out…"
 }

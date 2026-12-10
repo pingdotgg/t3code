@@ -23242,5 +23242,50 @@
   "58d53a38712b173d": "Código de pareamento necessário",
   "44535d698c6cdb89": "Faz login com sua conta da empresa",
   "b55c4d86905fe4d2": "Entre para continuar",
-  "6a3c7ca0d802e498": "Não foi possível limpar o que este dispositivo armazenou para este ambiente. Tente novamente."
+  "6a3c7ca0d802e498": "Não foi possível limpar o que este dispositivo armazenou para este ambiente. Tente novamente.",
+  "678c11e3ac94be2a": ["Seu login da empresa em ", ["host"], " terminou"],
+  "b823e585a161353a": ["Acesso negado para esta conta em ", ["host"]],
+  "a11de86c538a47d5": [["host"], " só aceita o login da empresa"],
+  "6e21c977ffd358a0": ["Entre novamente para acessar ", ["host"], "."],
+  "545ad769500de738": "Troque para uma conta com acesso ou peça ao administrador.",
+  "18ff789dc5f40cda": "Seu login da empresa terminou.",
+  "d99136a4ca38b013": "Acesso negado",
+  "b439f527c95fbb52": "Acesso negado para esta conta.",
+  "17d92bc7d0d96b75": "Trocar de conta",
+  "001e9940713697a4": "O pareamento deste dispositivo terminou.",
+  "db4804c2122ac711": "Parear novamente",
+  "6ac112d1fd762a45": "Sessão encerrada",
+  "eed4e37d77bf78f7": "Você saiu deste ambiente.",
+  "71a71ba8a26ac81b": "Entrar",
+  "601a76e530f7c5ff": [
+    "Usar ",
+    ["environment"],
+    " com outra conta?\nVocê entrou como outra pessoa. O que este dispositivo guardou para a última conta é apagado."
+  ],
+  "0bf62ec4a057e34d": "Não foi possível entrar",
+  "7d808d9357dcc88d": ["Conectado a ", ["environment"]],
+  "1fb2198628b39ade": "Entre com outra conta. O que este dispositivo guardou para a atual é apagado.",
+  "e4ad7babca4fecbd": "Entre pela sua organização para acessar esta máquina novamente.",
+  "8c043cde381bf9f9": "Login",
+  "935710a837e386d0": "Pareado",
+  "71d0ed983d46bcb1": "n/d",
+  "c63e0724ea81fa5f": ["até ", ["time"]],
+  "b16ef92b21de1062": "Dispositivo",
+  "39c97d8a089b115c": "Como",
+  "feecc7ee6fa830e4": "Quem",
+  "cee6a5019bf48380": "Até",
+  "1938bd55c89b26c4": "Não foi possível sair",
+  "10abf83a56a63e73": "Removido deste dispositivo",
+  "db46bdfebbad4a5c": "Sessão encerrada neste dispositivo",
+  "76187e9aeac2a1fd": [
+    ["environment"],
+    " ainda pode listar esta sessão. Revogue-a lá em Configurações > Compartilhamento e acesso."
+  ],
+  "89505ba9d7c084f2": [["environment"], " está desligado. Entre para usá-lo novamente."],
+  "4aec2cbbf606a492": [
+    "Sair de ",
+    ["environment"],
+    "?\nIsso o desliga e remove seu login, credenciais e threads em cache deste dispositivo. Isso não encerra a sessão da sua conta da empresa."
+  ],
+  "1d3935102f67b5c4": "Sair…"
 }

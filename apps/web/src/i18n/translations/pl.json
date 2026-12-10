@@ -24867,5 +24867,53 @@
   "58d53a38712b173d": "Wymagany kod parowania",
   "44535d698c6cdb89": "Loguje Cię kontem firmowym",
   "b55c4d86905fe4d2": "Zaloguj się, aby kontynuować",
-  "6a3c7ca0d802e498": "Nie udało się wyczyścić danych zapisanych przez to urządzenie dla tego środowiska. Spróbuj ponownie."
+  "6a3c7ca0d802e498": "Nie udało się wyczyścić danych zapisanych przez to urządzenie dla tego środowiska. Spróbuj ponownie.",
+  "678c11e3ac94be2a": ["Logowanie firmowe do ", ["host"], " wygasło"],
+  "b823e585a161353a": ["Odmowa dostępu dla tego konta na ", ["host"]],
+  "a11de86c538a47d5": [["host"], " akceptuje tylko logowanie firmowe"],
+  "6e21c977ffd358a0": ["Zaloguj się ponownie, aby połączyć się z ", ["host"], "."],
+  "545ad769500de738": "Przełącz się na konto z dostępem lub poproś o niego administratora.",
+  "18ff789dc5f40cda": "Logowanie firmowe wygasło.",
+  "d99136a4ca38b013": "Odmowa dostępu",
+  "b439f527c95fbb52": "Odmowa dostępu dla tego konta.",
+  "17d92bc7d0d96b75": "Przełącz konto",
+  "001e9940713697a4": "Parowanie tego urządzenia zostało zakończone.",
+  "db4804c2122ac711": "Sparuj ponownie",
+  "6ac112d1fd762a45": "Wylogowano",
+  "eed4e37d77bf78f7": "Wylogowano z tego środowiska.",
+  "71a71ba8a26ac81b": "Zaloguj się",
+  "601a76e530f7c5ff": [
+    "Używać ",
+    ["environment"],
+    " jako inne konto?\nZalogowano jako ktoś inny. Dane zapisane na tym urządzeniu dla poprzedniego konta zostaną usunięte."
+  ],
+  "0bf62ec4a057e34d": "Nie udało się zalogować",
+  "7d808d9357dcc88d": ["Zalogowano do ", ["environment"]],
+  "1fb2198628b39ade": "Zaloguj się na inne konto. Dane zapisane na tym urządzeniu dla bieżącego konta zostaną usunięte.",
+  "e4ad7babca4fecbd": "Zaloguj się przez swoją organizację, aby ponownie połączyć się z tym komputerem.",
+  "8c043cde381bf9f9": "Logowanie",
+  "935710a837e386d0": "Sparowano",
+  "71d0ed983d46bcb1": "n/d",
+  "c63e0724ea81fa5f": ["do ", ["time"]],
+  "b16ef92b21de1062": "Urządzenie",
+  "39c97d8a089b115c": "Jak",
+  "feecc7ee6fa830e4": "Kto",
+  "cee6a5019bf48380": "Do",
+  "1938bd55c89b26c4": "Nie udało się wylogować",
+  "10abf83a56a63e73": "Usunięto z tego urządzenia",
+  "db46bdfebbad4a5c": "Wylogowano na tym urządzeniu",
+  "76187e9aeac2a1fd": [
+    ["environment"],
+    " może nadal pokazywać tę sesję. Cofnij ją tam w Ustawienia > Udostępnianie i dostęp."
+  ],
+  "89505ba9d7c084f2": [
+    ["environment"],
+    " jest wyłączone. Zaloguj się, aby znów z niego korzystać."
+  ],
+  "4aec2cbbf606a492": [
+    "Wylogować z ",
+    ["environment"],
+    "?\nŚrodowisko zostanie wyłączone, a jego logowanie, dane uwierzytelniające i wątki z pamięci podręcznej zostaną usunięte z tego urządzenia. Nie wylogowuje to z konta firmowego."
+  ],
+  "1d3935102f67b5c4": "Wyloguj…"
 }

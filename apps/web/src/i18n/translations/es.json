@@ -23234,5 +23234,51 @@
   "58d53a38712b173d": "Se necesita un código de emparejamiento",
   "44535d698c6cdb89": "Inicia sesión con tu cuenta de empresa",
   "b55c4d86905fe4d2": "Inicia sesión para continuar",
-  "6a3c7ca0d802e498": "No se pudo borrar lo que este dispositivo guardó para este entorno. Vuelve a intentarlo."
+  "6a3c7ca0d802e498": "No se pudo borrar lo que este dispositivo guardó para este entorno. Vuelve a intentarlo.",
+  "678c11e3ac94be2a": ["Tu inicio de sesión de empresa para ", ["host"], " ha terminado"],
+  "b823e585a161353a": ["Acceso denegado para esta cuenta en ", ["host"]],
+  "a11de86c538a47d5": [["host"], " solo acepta tu inicio de sesión de empresa"],
+  "6e21c977ffd358a0": ["Vuelve a iniciar sesión para acceder a ", ["host"], "."],
+  "545ad769500de738": "Cambia a una cuenta con acceso o pídeselo a tu administrador.",
+  "18ff789dc5f40cda": "Tu inicio de sesión de empresa ha terminado.",
+  "d99136a4ca38b013": "Acceso denegado",
+  "b439f527c95fbb52": "Acceso denegado para esta cuenta.",
+  "17d92bc7d0d96b75": "Cambiar de cuenta",
+  "001e9940713697a4": "El emparejamiento de este dispositivo ha terminado.",
+  "db4804c2122ac711": "Volver a emparejar",
+  "6ac112d1fd762a45": "Sesión cerrada",
+  "eed4e37d77bf78f7": "Cerraste sesión en este entorno.",
+  "71a71ba8a26ac81b": "Iniciar sesión",
+  "601a76e530f7c5ff": [
+    "¿Usar ",
+    ["environment"],
+    " con otra cuenta?\nIniciaste sesión como otra persona. Se borra lo que este dispositivo guardó para la última cuenta."
+  ],
+  "0bf62ec4a057e34d": "No se pudo iniciar sesión",
+  "7d808d9357dcc88d": ["Sesión iniciada en ", ["environment"]],
+  "1fb2198628b39ade": "Inicia sesión con otra cuenta. Se borra lo que este dispositivo guardó para la actual.",
+  "e4ad7babca4fecbd": "Inicia sesión a través de tu organización para volver a acceder a esta máquina.",
+  "8c043cde381bf9f9": "Inicio de sesión",
+  "935710a837e386d0": "Emparejado",
+  "71d0ed983d46bcb1": "n/d",
+  "c63e0724ea81fa5f": ["hasta ", ["time"]],
+  "b16ef92b21de1062": "Dispositivo",
+  "39c97d8a089b115c": "Cómo",
+  "feecc7ee6fa830e4": "Quién",
+  "cee6a5019bf48380": "Hasta",
+  "1938bd55c89b26c4": "No se pudo cerrar sesión",
+  "10abf83a56a63e73": "Quitado de este dispositivo",
+  "db46bdfebbad4a5c": "Sesión cerrada en este dispositivo",
+  "76187e9aeac2a1fd": [
+    "Puede que ",
+    ["environment"],
+    " aún muestre esta sesión. Revócala allí en Ajustes > Compartir y acceso."
+  ],
+  "89505ba9d7c084f2": [["environment"], " está apagado. Inicia sesión para volver a usarlo."],
+  "4aec2cbbf606a492": [
+    "¿Cerrar sesión en ",
+    ["environment"],
+    "?\nEsto lo apaga y quita su inicio de sesión, credenciales e hilos en caché de este dispositivo. No cierra la sesión de tu cuenta de empresa."
+  ],
+  "1d3935102f67b5c4": "Cerrar sesión…"
 }

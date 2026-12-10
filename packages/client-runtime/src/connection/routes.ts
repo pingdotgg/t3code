@@ -103,6 +103,22 @@ export function entryWithLabel(
   return routes === null ? entry : entryWithRoutes(entry, routes);
 }
 
+/** A gateway route after sign-out: kept, and marked. Any other route is returned as it is. */
+export function routeAfterGatewaySignOut(route: ConnectionRoute): ConnectionRoute {
+  const profile = Option.getOrUndefined(route.profile);
+  return profile?._tag === "BearerConnectionProfile" && profile.gateway !== undefined
+    ? {
+        ...route,
+        profile: Option.some(
+          new BearerConnectionProfile({
+            ...profile,
+            gateway: { ...profile.gateway, signedOut: true },
+          }),
+        ),
+      }
+    : route;
+}
+
 export function routeHttpBaseUrl(route: ConnectionRoute): string | null {
   if (route.target._tag === "PrimaryConnectionTarget") return route.target.httpBaseUrl;
   const profile = Option.getOrNull(route.profile);

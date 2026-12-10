@@ -57,6 +57,7 @@ import {
   mergeLearnedRoutes,
   routesAfterRemoving,
   routesAfterSignOut,
+  routeAfterGatewaySignOut,
   routesWithLabel,
   upsertRoute,
   type ReportedEndpoint,
@@ -167,6 +168,10 @@ export class EnvironmentRegistry extends Context.Service<
       | PlatformEnvironmentRemovalError
       | ConnectionBlockedError
     >;
+    /** Marks an environment's gateway routes as signed out. The addresses stay saved. */
+    readonly markGatewaySignedOut: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>;
     /** Applies the name a connected server reports for itself, without reconnecting. */
     readonly followServerLabel: (
       environmentId: EnvironmentId,
@@ -1120,6 +1125,19 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const markGatewaySignedOut = Effect.fn("EnvironmentRegistry.markGatewaySignedOut")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (entry === undefined) return;
+        yield* replaceRoutesLocked(entry, connectionRoutes(entry).map(routeAfterGatewaySignOut));
+      }).pipe(Effect.uninterruptible),
+    );
+  });
+
   const followServerLabel = Effect.fn("EnvironmentRegistry.followServerLabel")(function* (
     environmentId: EnvironmentId,
     reported: string,
@@ -1373,6 +1391,7 @@ export const make = Effect.gen(function* () {
     removeRoute,
     reorderRoutes,
     followServerLabel,
+    markGatewaySignedOut,
     removeRelayEnvironments,
     retryNow,
     setEnabled,

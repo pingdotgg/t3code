@@ -23341,5 +23341,50 @@
   "58d53a38712b173d": "Code d’appairage requis",
   "44535d698c6cdb89": "Vous connecte avec votre compte d’entreprise",
   "b55c4d86905fe4d2": "Se connecter pour continuer",
-  "6a3c7ca0d802e498": "Impossible d’effacer ce que cet appareil a stocké pour cet environnement. Réessayez."
+  "6a3c7ca0d802e498": "Impossible d’effacer ce que cet appareil a stocké pour cet environnement. Réessayez.",
+  "678c11e3ac94be2a": ["Votre connexion d’entreprise pour ", ["host"], " a pris fin"],
+  "b823e585a161353a": ["Accès refusé pour ce compte sur ", ["host"]],
+  "a11de86c538a47d5": [["host"], " n’accepte que votre connexion d’entreprise"],
+  "6e21c977ffd358a0": ["Reconnectez-vous pour accéder à ", ["host"], "."],
+  "545ad769500de738": "Passez à un compte qui a accès, ou demandez-le à votre administrateur.",
+  "18ff789dc5f40cda": "Votre connexion d’entreprise a pris fin.",
+  "d99136a4ca38b013": "Accès refusé",
+  "b439f527c95fbb52": "Accès refusé pour ce compte.",
+  "17d92bc7d0d96b75": "Changer de compte",
+  "001e9940713697a4": "L’appairage de cet appareil a pris fin.",
+  "db4804c2122ac711": "Appairer à nouveau",
+  "6ac112d1fd762a45": "Déconnecté",
+  "eed4e37d77bf78f7": "Vous vous êtes déconnecté de cet environnement.",
+  "71a71ba8a26ac81b": "Se connecter",
+  "601a76e530f7c5ff": [
+    "Utiliser ",
+    ["environment"],
+    " avec un autre compte ?\nVous vous êtes connecté en tant que quelqu’un d’autre. Ce que cet appareil a stocké pour le dernier compte est effacé."
+  ],
+  "0bf62ec4a057e34d": "Connexion impossible",
+  "7d808d9357dcc88d": ["Connecté à ", ["environment"]],
+  "1fb2198628b39ade": "Connectez-vous avec un autre compte. Ce que cet appareil a stocké pour le compte actuel est effacé.",
+  "e4ad7babca4fecbd": "Connectez-vous via votre organisation pour accéder de nouveau à cette machine.",
+  "8c043cde381bf9f9": "Connexion",
+  "935710a837e386d0": "Appairé",
+  "71d0ed983d46bcb1": "n/a",
+  "c63e0724ea81fa5f": ["jusqu’à ", ["time"]],
+  "b16ef92b21de1062": "Appareil",
+  "39c97d8a089b115c": "Comment",
+  "feecc7ee6fa830e4": "Qui",
+  "cee6a5019bf48380": "Jusqu’à",
+  "1938bd55c89b26c4": "Déconnexion impossible",
+  "10abf83a56a63e73": "Retiré de cet appareil",
+  "db46bdfebbad4a5c": "Déconnecté sur cet appareil",
+  "76187e9aeac2a1fd": [
+    ["environment"],
+    " peut encore afficher cette session. Révoquez-la là-bas dans Réglages > Partage et accès."
+  ],
+  "89505ba9d7c084f2": [["environment"], " est éteint. Connectez-vous pour l’utiliser de nouveau."],
+  "4aec2cbbf606a492": [
+    "Se déconnecter de ",
+    ["environment"],
+    " ?\nCela l’éteint et retire sa connexion, ses identifiants et ses fils en cache de cet appareil. Cela ne vous déconnecte pas de votre compte d’entreprise."
+  ],
+  "1d3935102f67b5c4": "Se déconnecter…"
 }

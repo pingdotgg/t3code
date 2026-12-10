@@ -369,8 +369,9 @@ export function toDesktopPairingLinkRecord(pairingLink: AuthPairingLink): Server
 export function toDesktopClientSessionRecord(
   clientSession: AuthClientSession,
 ): ServerClientSessionRecord {
+  const { proxySignIn, ...session } = clientSession;
   return {
-    ...clientSession,
+    ...session,
     scopes: clientSession.permissions ?? clientSession.scopes,
     issuedAt: DateTime.formatIso(clientSession.issuedAt),
     expiresAt: DateTime.formatIso(clientSession.expiresAt),
@@ -378,6 +379,14 @@ export function toDesktopClientSessionRecord(
       clientSession.lastConnectedAt === null
         ? null
         : DateTime.formatIso(clientSession.lastConnectedAt),
+    ...(proxySignIn === undefined
+      ? {}
+      : {
+          proxySignIn: {
+            who: proxySignIn.label ?? proxySignIn.principalId,
+            accessUntil: DateTime.formatIso(proxySignIn.accessUntil),
+          },
+        }),
   };
 }
 

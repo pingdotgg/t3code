@@ -23305,5 +23305,52 @@
   "58d53a38712b173d": "Kopplungscode erforderlich",
   "44535d698c6cdb89": "Meldet dich mit deinem Firmenkonto an",
   "b55c4d86905fe4d2": "Anmelden, um fortzufahren",
-  "6a3c7ca0d802e498": "Was dieses Gerät für diese Umgebung gespeichert hat, konnte nicht gelöscht werden. Versuche es erneut."
+  "6a3c7ca0d802e498": "Was dieses Gerät für diese Umgebung gespeichert hat, konnte nicht gelöscht werden. Versuche es erneut.",
+  "678c11e3ac94be2a": ["Deine Firmenanmeldung für ", ["host"], " ist abgelaufen"],
+  "b823e585a161353a": ["Zugriff für dieses Konto auf ", ["host"], " verweigert"],
+  "a11de86c538a47d5": [["host"], " akzeptiert nur deine Firmenanmeldung"],
+  "6e21c977ffd358a0": ["Melde dich erneut an, um ", ["host"], " zu erreichen."],
+  "545ad769500de738": "Wechsle zu einem Konto mit Zugriff oder bitte deinen Administrator darum.",
+  "18ff789dc5f40cda": "Deine Firmenanmeldung ist abgelaufen.",
+  "d99136a4ca38b013": "Zugriff verweigert",
+  "b439f527c95fbb52": "Zugriff für dieses Konto verweigert.",
+  "17d92bc7d0d96b75": "Konto wechseln",
+  "001e9940713697a4": "Die Kopplung dieses Geräts wurde beendet.",
+  "db4804c2122ac711": "Erneut koppeln",
+  "6ac112d1fd762a45": "Abgemeldet",
+  "eed4e37d77bf78f7": "Du hast dich von dieser Umgebung abgemeldet.",
+  "71a71ba8a26ac81b": "Anmelden",
+  "601a76e530f7c5ff": [
+    ["environment"],
+    " mit einem anderen Konto verwenden?\nDu hast dich als jemand anderes angemeldet. Was dieses Gerät für das letzte Konto gespeichert hat, wird gelöscht."
+  ],
+  "0bf62ec4a057e34d": "Anmeldung fehlgeschlagen",
+  "7d808d9357dcc88d": ["Bei ", ["environment"], " angemeldet"],
+  "1fb2198628b39ade": "Melde dich mit einem anderen Konto an. Was dieses Gerät für das aktuelle Konto gespeichert hat, wird gelöscht.",
+  "e4ad7babca4fecbd": "Melde dich über deine Organisation an, um diesen Rechner wieder zu erreichen.",
+  "8c043cde381bf9f9": "Anmeldung",
+  "935710a837e386d0": "Gekoppelt",
+  "71d0ed983d46bcb1": "k. A.",
+  "c63e0724ea81fa5f": ["bis ", ["time"]],
+  "b16ef92b21de1062": "Gerät",
+  "39c97d8a089b115c": "Wie",
+  "feecc7ee6fa830e4": "Wer",
+  "cee6a5019bf48380": "Bis",
+  "1938bd55c89b26c4": "Abmeldung fehlgeschlagen",
+  "10abf83a56a63e73": "Von diesem Gerät entfernt",
+  "db46bdfebbad4a5c": "Auf diesem Gerät abgemeldet",
+  "76187e9aeac2a1fd": [
+    ["environment"],
+    " führt diese Sitzung möglicherweise noch auf. Widerrufe sie dort unter Einstellungen > Freigabe & Zugriff."
+  ],
+  "89505ba9d7c084f2": [
+    ["environment"],
+    " ist ausgeschaltet. Melde dich an, um es wieder zu verwenden."
+  ],
+  "4aec2cbbf606a492": [
+    "Von ",
+    ["environment"],
+    " abmelden?\nDadurch wird es ausgeschaltet, und seine Anmeldung, Anmeldedaten und zwischengespeicherten Threads werden von diesem Gerät entfernt. Dein Firmenkonto bleibt angemeldet."
+  ],
+  "1d3935102f67b5c4": "Abmelden…"
 }

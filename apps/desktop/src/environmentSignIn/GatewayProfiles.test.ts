@@ -16,6 +16,7 @@ import {
   type GatewayPort,
   type GatewayUpstreamSocket,
   serveGatewayHttp,
+  serveGatewayNativeLoad,
   serveGatewaySocket,
 } from "./GatewayTransport.ts";
 
@@ -328,6 +329,60 @@ describe("gateway transport", () => {
           assert.deepStrictEqual(refusedWindow.events, [{ t: "error" }]);
         }
         assert.lengthOf(browser.requests, 1);
+      }),
+    ),
+  );
+
+  it.effect("loads an image or takes an upload on the app's own origin, through the profile", () =>
+    withProfile(({ profiles, profileId, browser }) =>
+      Effect.promise(async () => {
+        const app = (path: string, init?: RequestInit) =>
+          serveGatewayNativeLoad(new Request(`t3code://app/.gateway/${path}`, init), profiles);
+        browser.answerWith(
+          async () =>
+            new Response("png", {
+              status: 206,
+              headers: { "content-type": "image/png", "set-cookie": "session=rotated" },
+            }),
+        );
+        const image = await app(`${profileId}/api/assets/a%20b.png?ticket=t`, {
+          headers: { range: "bytes=0-2", cookie: "from=page", referer: "t3code://app/" },
+        });
+        assert.deepStrictEqual(
+          [image.status, [...image.headers], await image.text()],
+          [206, [["content-type", "image/png"]], "png"],
+        );
+        const [load] = browser.requests;
+        assert.deepStrictEqual(
+          [load?.profileId, load?.url, load?.init.redirect, load?.init.headers],
+          [
+            profileId,
+            `${ORIGIN}/api/assets/a%20b.png?ticket=t`,
+            "manual",
+            [["range", "bytes=0-2"]],
+          ],
+        );
+
+        await app(`${profileId}/api/uploads?ticket=u`, { method: "POST", body: "bytes" });
+        const upload = browser.requests.at(-1)?.init;
+        assert.deepStrictEqual(
+          [upload?.method, new TextDecoder().decode(upload?.body as Uint8Array)],
+          ["POST", "bytes"],
+        );
+
+        // A gateway asking for its login fails the load. Nothing follows it out of the profile.
+        browser.answerWith(
+          async () => new Response(null, { status: 302, headers: { location: "https://login/" } }),
+        );
+        const challenged = await app(`${profileId}/api/assets/a.png`);
+        assert.deepStrictEqual([challenged.status, [...challenged.headers]], [401, []]);
+
+        // A path cannot name another host, and a profile that is gone loads nothing.
+        const sent = browser.requests.length;
+        await app(`${profileId}//login.corp.example/steal`);
+        assert.strictEqual(browser.requests.at(-1)?.url, `${ORIGIN}//login.corp.example/steal`);
+        assert.strictEqual((await app("missing/api/assets/a.png")).status, 404);
+        assert.lengthOf(browser.requests, sent + 1);
       }),
     ),
   );

@@ -23075,5 +23075,50 @@
   "58d53a38712b173d": "Parkopplingskod krävs",
   "44535d698c6cdb89": "Loggar in dig med ditt företagskonto",
   "b55c4d86905fe4d2": "Logga in för att fortsätta",
-  "6a3c7ca0d802e498": "Det gick inte att rensa det som den här enheten lagrat för den här miljön. Försök igen."
+  "6a3c7ca0d802e498": "Det gick inte att rensa det som den här enheten lagrat för den här miljön. Försök igen.",
+  "678c11e3ac94be2a": ["Din företagsinloggning för ", ["host"], " har upphört"],
+  "b823e585a161353a": ["Åtkomst nekad för det här kontot på ", ["host"]],
+  "a11de86c538a47d5": [["host"], " godkänner bara din företagsinloggning"],
+  "6e21c977ffd358a0": ["Logga in igen för att nå ", ["host"], "."],
+  "545ad769500de738": "Byt till ett konto som har åtkomst eller be din administratör om det.",
+  "18ff789dc5f40cda": "Din företagsinloggning har upphört.",
+  "d99136a4ca38b013": "Åtkomst nekad",
+  "b439f527c95fbb52": "Åtkomst nekad för det här kontot.",
+  "17d92bc7d0d96b75": "Byt konto",
+  "001e9940713697a4": "Den här enhetens parkoppling har upphört.",
+  "db4804c2122ac711": "Parkoppla igen",
+  "6ac112d1fd762a45": "Utloggad",
+  "eed4e37d77bf78f7": "Du har loggat ut från den här miljön.",
+  "71a71ba8a26ac81b": "Logga in",
+  "601a76e530f7c5ff": [
+    "Använda ",
+    ["environment"],
+    " med ett annat konto?\nDu loggade in som någon annan. Det som den här enheten har sparat för det förra kontot rensas."
+  ],
+  "0bf62ec4a057e34d": "Det gick inte att logga in",
+  "7d808d9357dcc88d": ["Inloggad på ", ["environment"]],
+  "1fb2198628b39ade": "Logga in med ett annat konto. Det som den här enheten har sparat för det nuvarande rensas.",
+  "e4ad7babca4fecbd": "Logga in via din organisation för att nå den här datorn igen.",
+  "8c043cde381bf9f9": "Inloggning",
+  "935710a837e386d0": "Parkopplad",
+  "71d0ed983d46bcb1": "saknas",
+  "c63e0724ea81fa5f": ["till ", ["time"]],
+  "b16ef92b21de1062": "Enhet",
+  "39c97d8a089b115c": "Hur",
+  "feecc7ee6fa830e4": "Vem",
+  "cee6a5019bf48380": "Till",
+  "1938bd55c89b26c4": "Det gick inte att logga ut",
+  "10abf83a56a63e73": "Borttagen från den här enheten",
+  "db46bdfebbad4a5c": "Utloggad på den här enheten",
+  "76187e9aeac2a1fd": [
+    ["environment"],
+    " kan fortfarande visa den här sessionen. Återkalla den där i Inställningar > Delning och åtkomst."
+  ],
+  "89505ba9d7c084f2": [["environment"], " är avstängd. Logga in för att använda den igen."],
+  "4aec2cbbf606a492": [
+    "Logga ut från ",
+    ["environment"],
+    "?\nDen stängs av och dess inloggning, autentiseringsuppgifter och cachade trådar tas bort från den här enheten. Du loggas inte ut från ditt företagskonto."
+  ],
+  "1d3935102f67b5c4": "Logga ut…"
 }
