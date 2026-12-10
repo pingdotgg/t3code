@@ -782,7 +782,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         images.push(part.image);
       } else {
         for (const image of extractInlineMarkdownImages(part.text)) {
-          const href = image.url;
+          const href = part.imageHrefByUrl?.get(image.url) ?? image.url;
           if (seenNested.has(href)) continue;
           seenNested.add(href);
           const resolved = resolveMessageMedia(href, image.alt, mediaContext);
@@ -800,7 +800,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
             });
           }
           if (resolved.kind === "environment-image" || resolved.kind === "direct-image") {
-            images.push(image);
+            images.push(href === image.url ? image : { ...image, url: href });
           }
         }
       }

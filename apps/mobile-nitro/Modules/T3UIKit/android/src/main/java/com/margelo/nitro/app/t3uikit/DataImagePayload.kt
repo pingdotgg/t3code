@@ -11,17 +11,22 @@ internal fun decodeDataImage(url: String): ByteArray? {
   if (meta.endsWith(";base64", ignoreCase = true)) {
     return Base64.decode(Uri.decode(payload), Base64.DEFAULT)
   }
+  val literalPercent = meta.substringBefore(';').equals("image/svg+xml", ignoreCase = true)
   val encoded = payload.toByteArray(Charsets.UTF_8)
   val decoded = ByteArray(encoded.size)
   var read = 0
   var written = 0
   while (read < encoded.size) {
     if (encoded[read] == '%'.code.toByte()) {
-      if (read + 2 >= encoded.size) return null
-      val high = encoded[read + 1].toInt().toChar().digitToIntOrNull(16) ?: return null
-      val low = encoded[read + 2].toInt().toChar().digitToIntOrNull(16) ?: return null
-      decoded[written++] = ((high shl 4) or low).toByte()
-      read += 3
+      val high = encoded.getOrNull(read + 1)?.toInt()?.toChar()?.digitToIntOrNull(16)
+      val low = encoded.getOrNull(read + 2)?.toInt()?.toChar()?.digitToIntOrNull(16)
+      if (high == null || low == null) {
+        if (!literalPercent) return null
+        decoded[written++] = encoded[read++]
+      } else {
+        decoded[written++] = ((high shl 4) or low).toByte()
+        read += 3
+      }
     } else {
       decoded[written++] = encoded[read++]
     }

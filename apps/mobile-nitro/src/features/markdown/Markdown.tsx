@@ -177,6 +177,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
           <MarkdownText
             key={`md:${part.line}`}
             text={part.text}
+            authoredImageHrefByUrl={part.imageHrefByUrl}
             streaming={props.streaming === true && index === parts.length - 1}
             onLinkPress={props.onLinkPress}
             linkMenusJson={props.linkMenusJson}
@@ -196,6 +197,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
 
 const MarkdownText = memo(function MarkdownText(props: {
   readonly text: string;
+  readonly authoredImageHrefByUrl?: ReadonlyMap<string, string> | undefined;
   readonly streaming?: boolean | undefined;
   readonly onLinkPress?: ((url: string, video?: MarkdownImage) => void) | undefined;
   readonly linkMenusJson?: string | undefined;
@@ -227,8 +229,14 @@ const MarkdownText = memo(function MarkdownText(props: {
     embeddedLinksJson,
     joinLinksJson(props.linksJson ?? "", markdownLinksJson(preparedText, fileLinkColor(theme))),
   );
-  const { onLinkPress, onLinkMenuAction, onImagePress, onTaskListItemPress, onBlockSlotsLayout } =
-    props;
+  const {
+    onLinkPress,
+    onLinkMenuAction,
+    onImagePress,
+    onTaskListItemPress,
+    onBlockSlotsLayout,
+    authoredImageHrefByUrl,
+  } = props;
   const imagePress = onImagePress ?? onLinkPress;
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
@@ -248,7 +256,10 @@ const MarkdownText = memo(function MarkdownText(props: {
         });
       }
       if (imagePress !== undefined) {
-        view.setOnImagePress((url) => imagePress(imageHrefByUrl.get(url) ?? url));
+        view.setOnImagePress((url) => {
+          const href = imageHrefByUrl.get(url) ?? url;
+          imagePress(authoredImageHrefByUrl?.get(href) ?? href);
+        });
       }
       if (onTaskListItemPress !== undefined) {
         view.setOnTaskListItemPress(onTaskListItemPress);
@@ -271,6 +282,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       onLinkMenuAction,
       imagePress,
       imageHrefByUrl,
+      authoredImageHrefByUrl,
       videoByAlias,
       fileHrefByAlias,
       onTaskListItemPress,

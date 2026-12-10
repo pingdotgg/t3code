@@ -379,7 +379,12 @@ export interface MarkdownImage {
 
 /** `line` is where the part starts in the document, which keys it. */
 export type MarkdownPart =
-  | { readonly kind: "markdown"; readonly line: number; readonly text: string }
+  | {
+      readonly kind: "markdown";
+      readonly line: number;
+      readonly text: string;
+      readonly imageHrefByUrl?: ReadonlyMap<string, string>;
+    }
   | {
       readonly kind: "image";
       readonly line: number;
@@ -801,19 +806,27 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   for (const [index, partIndex] of retainedTables.entries()) {
     const part = parts[partIndex];
     if (part?.kind !== "markdown") continue;
+    const imageHrefByUrl = new Map<string, string>();
     const [bom, text] = splitLeadingBom(
       rewriteImageUrls(
         part.text,
         hiddenImageUrls,
         false,
-        undefined,
+        (href, rendered, serialized) => {
+          if (href !== rendered) imageHrefByUrl.set(rendered, href);
+          if (href !== serialized) imageHrefByUrl.set(serialized, href);
+        },
         undefined,
         undefined,
         definitions,
       ),
     );
     const prefix = references[index]!.length === 0 ? "" : `${references[index]!.join("\n")}\n\n`;
-    parts[partIndex] = { ...part, text: `${bom}${prefix}${text}` };
+    parts[partIndex] = {
+      ...part,
+      text: `${bom}${prefix}${text}`,
+      ...(imageHrefByUrl.size > 0 ? { imageHrefByUrl } : {}),
+    };
   }
   return parts;
 });

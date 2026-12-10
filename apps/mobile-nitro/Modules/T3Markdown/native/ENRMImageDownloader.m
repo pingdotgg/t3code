@@ -19,7 +19,7 @@ static int T3MarkdownHexDigit(unsigned char byte)
   return byte >= 'a' && byte <= 'f' ? byte - 'a' + 10 : -1;
 }
 
-static NSData *T3MarkdownDataImagePayload(NSString *payload)
+static NSData *T3MarkdownDataImagePayload(NSString *payload, BOOL literalPercent)
 {
   NSData *encoded = [payload dataUsingEncoding:NSUTF8StringEncoding];
   const unsigned char *bytes = (const unsigned char *)encoded.bytes;
@@ -28,12 +28,15 @@ static NSData *T3MarkdownDataImagePayload(NSString *payload)
   NSUInteger written = 0;
   for (NSUInteger read = 0; read < encoded.length; read++) {
     if (bytes[read] == '%') {
-      if (read + 2 >= encoded.length) return nil;
-      int high = T3MarkdownHexDigit(bytes[read + 1]);
-      int low = T3MarkdownHexDigit(bytes[read + 2]);
-      if (high < 0 || low < 0) return nil;
-      output[written++] = (high << 4) | low;
-      read += 2;
+      int high = read + 2 < encoded.length ? T3MarkdownHexDigit(bytes[read + 1]) : -1;
+      int low = read + 2 < encoded.length ? T3MarkdownHexDigit(bytes[read + 2]) : -1;
+      if (high < 0 || low < 0) {
+        if (!literalPercent) return nil;
+        output[written++] = bytes[read];
+      } else {
+        output[written++] = (high << 4) | low;
+        read += 2;
+      }
     } else {
       output[written++] = bytes[read];
     }
@@ -54,9 +57,11 @@ static UIImage *T3MarkdownLoadLocalImage(NSString *url)
   if (comma.location == NSNotFound) return nil;
   NSString *meta = [[url substringToIndex:comma.location] lowercaseString];
   NSString *payload = [[[url substringFromIndex:comma.location + 1] componentsSeparatedByString:@"#"] firstObject];
-  NSData *bytes = T3MarkdownDataImagePayload(payload);
+  BOOL base64 = [[meta componentsSeparatedByString:@";"] containsObject:@"base64"];
+  BOOL svgText = !base64 && [[[meta componentsSeparatedByString:@";"] firstObject] isEqualToString:@"data:image/svg+xml"];
+  NSData *bytes = T3MarkdownDataImagePayload(payload, svgText);
   if (bytes == nil) return nil;
-  NSData *data = [[meta componentsSeparatedByString:@";"] containsObject:@"base64"]
+  NSData *data = base64
     ? [[NSData alloc] initWithBase64EncodedData:bytes options:0]
     : bytes;
   return T3MarkdownDecodeImage(data);

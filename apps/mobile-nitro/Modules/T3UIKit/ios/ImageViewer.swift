@@ -154,7 +154,11 @@ final class T3NativeImageViewer: NSObject {
     failedLoads.remove(index)
     let title = titles[index]
     loads[index] = Task { @MainActor [self] in
-      defer { loads[index] = nil }
+      var retryReplacement = false
+      defer {
+        loads[index] = nil
+        if retryReplacement, !finished { load(index, retry: true) }
+      }
       do {
         let file = try await Self.prepareFile(url: url, title: title)
         guard !finished, !Task.isCancelled else { Self.remove(file); return }
@@ -164,7 +168,10 @@ final class T3NativeImageViewer: NSObject {
         if isNearCurrent(index) { decode(index) }
       } catch {
         guard !finished, !Task.isCancelled else { return }
-        if let next = pendingUrls.removeValue(forKey: index) { urls[index] = next }
+        if let next = pendingUrls.removeValue(forKey: index) {
+          urls[index] = next
+          retryReplacement = true
+        }
         failedLoads.insert(index)
         controller?.setFailed(at: index, retryable: true)
       }
@@ -193,8 +200,10 @@ final class T3NativeImageViewer: NSObject {
     let task = Task { @MainActor [self] in
       await previous?.value
       var settled = false
+      var retryReplacement = false
       defer {
         decodes[index] = nil
+        if retryReplacement, !finished { load(index, retry: true) }
         // Paged away and back while this run waited: it was cancelled, so the page asks again.
         if !settled, !finished, isNearCurrent(index), !decoded.contains(index) { decode(index) }
       }
@@ -222,7 +231,10 @@ final class T3NativeImageViewer: NSObject {
         // A thumbnail cannot establish that the downloaded original is an image.
         Self.remove(file)
         files[index] = nil
-        if let next = pendingUrls.removeValue(forKey: index) { urls[index] = next }
+        if let next = pendingUrls.removeValue(forKey: index) {
+          urls[index] = next
+          retryReplacement = true
+        }
         failedLoads.insert(index)
         controller?.setFailed(at: index, retryable: true)
       }

@@ -219,6 +219,14 @@ describe("markdownParts", () => {
   });
 
   it("finds only referenced definitions despite caption entities and escaped or Unicode labels", () => {
+    const quoted = "> [a\n> b]\n\n- Result\n\n  | Link |\n  | --- |\n  | [Guide][g] |";
+    expect(
+      markdownReferenceDefinitionsForFragments(
+        `${quoted}\n\n![Outside](./outside.png)\n\n[a b]: /a\n[g]: /guide\n[unused]: /unused`,
+        [quoted],
+      ),
+    ).toEqual([["[a b]: /a", "[g]: /guide"]]);
+
     const source =
       "[plain]: ./plain.png\n[Revenue &amp; cost]: ./entity.png\n[café]: ./unicode.png\n[escaped\\]]: ./escaped.png";
     const fragments = [
@@ -937,6 +945,15 @@ describe("markdownLinksJson", () => {
 
 describe("native table preparation", () => {
   it("keeps tables inside bullet and ordered list items with or without a blank line", () => {
+    const completed = "- Item\n\n  | Name |\n  | --- |\n  Alice |\n  | Bob |";
+    const normalized = markdownForNativeRendering(completed);
+    expect(normalized).toContain("  | Alice |");
+    expect(normalized).toContain("  | Bob |");
+    expect(markdownForNativeRendering(normalized)).toBe(normalized);
+    expect(
+      markdownForNativeRendering("- Item\n\n  | A | B |\n  | --- | --- |\n  Alice | Bo"),
+    ).toContain("  Alice | Bo");
+
     const sameLine = "1. Name | Value\n   --- | ---\n   Alice | 1";
     expect(nativeMarkdownDocument(sameLine).text).toBe(sameLine);
     for (const marker of ["-", "3."]) {

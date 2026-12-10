@@ -666,6 +666,7 @@ private constructor(
       val line = lines[index]
       val next = lines.getOrNull(index + 1) ?: return false
       val header = tableHeader(line) ?: return false
+      if (startsBlock(header.text.trim()) || htmlBlockEnd(listOf(header.text), 0) != 0) return false
       if (indentation(next) - maxOf(minIndent, header.content) !in 0..3) return false
       val delimiter = next.trim()
       val separators = splitTableRow(delimiter)

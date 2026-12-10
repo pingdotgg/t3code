@@ -5,6 +5,7 @@ import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUr
 import { buildMessageImageGallery, resolveMessageMedia } from "./messageImageSource.ts";
 import {
   nativeMarkdownDocument,
+  extractInlineMarkdownImages,
   markdownParts,
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
@@ -47,6 +48,29 @@ it("keeps a signed table image associated with its original gallery entry per re
   expect(
     gallery.indexByUrl.get(hrefByRendered.get(duplicate.image.url) ?? duplicate.image.url),
   ).toBe(0);
+
+  for (const spelling of ["./R&D.png", "./R\\\\D.png"]) {
+    const original = `- Results\n\n  | Plot |\n  | --- |\n  | ![Plot][p] |\n\n![Outside](./outside.png)\n\n<details>\n[p]: ${spelling}\n</details>`;
+    const fragment = markdownParts(original)[0];
+    if (fragment?.kind !== "markdown") throw new Error("Missing retained table");
+    const plot = extractInlineMarkdownImages(fragment.text)
+      .map((image) => ({ ...image, url: fragment.imageHrefByUrl?.get(image.url) ?? image.url }))
+      .find((image) => image.alt === "Plot");
+    if (!plot) throw new Error("Missing reference image");
+    const fragmentDocument = nativeMarkdownDocument(fragment.text);
+    for (const href of fragmentDocument.imageHrefByUrl.values()) {
+      if (fragment.imageHrefByUrl?.has(href))
+        expect(fragment.imageHrefByUrl.get(href)).toBe(plot.url);
+    }
+    const resolved = resolveMessageMedia(plot.url, plot.alt, baseContext);
+    expect(resolved.kind).toBe("environment-image");
+    if (resolved.kind !== "environment-image") throw new Error("Missing workspace image");
+    expect(resolved.resource.path).toContain(plot.url.replace(/^\.\//, ""));
+    expect(resolved.resource.path).not.toContain("&amp;");
+    expect(
+      rewriteInlineMarkdownImageUrls(original, new Map([[plot.url, "https://signed.test/plot"]])),
+    ).toContain("![Plot](<https://signed.test/plot>)");
+  }
   const refreshed = new Map<string, string>();
   rewriteInlineMarkdownImageUrls(
     source,

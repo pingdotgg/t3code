@@ -762,9 +762,7 @@ export function markdownReferenceDefinitionsForFragments(
     const identifiers = new Set(
       [...labels].every((label) => /^[a-z0-9_-]+$/i.test(label))
         ? [...labels].map((label) => label.toLowerCase())
-        : parse([...labels].map((label) => `[${label}]: /`).join("\n"))
-            .children.filter((node) => node.type === "definition")
-            .map((node) => node.identifier),
+        : firstDefinitions.keys(),
     );
     const candidates = [...identifiers]
       .flatMap((identifier) => {
@@ -942,12 +940,16 @@ function transformNativeMarkdown(
             const rowEnd = row.position?.end.offset;
             if (rowStart === undefined || rowEnd === undefined) continue;
             const raw = source.slice(rowStart, rowEnd);
+            const trimmed = raw.trimEnd();
             if (
               !raw.includes("|") ||
-              (row !== child.children[0] && /^(?:\d+[.)][ \t]|`{3,})/.test(raw))
+              (row !== child.children[0] &&
+                (/^(?:\d+[.)][ \t]|`{3,})/.test(raw) ||
+                  (!raw.startsWith("|") &&
+                    trimmed.endsWith("|") &&
+                    !isEscaped(trimmed, trimmed.length - 1))))
             ) {
               tableEdits.push({ start: rowStart, end: rowStart, content: "| " });
-              const trimmed = raw.trimEnd();
               if (!trimmed.endsWith("|") || isEscaped(trimmed, trimmed.length - 1))
                 tableEdits.push({ start: rowEnd, end: rowEnd, content: " |" });
             }
