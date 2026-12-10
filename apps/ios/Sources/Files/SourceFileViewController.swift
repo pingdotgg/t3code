@@ -759,16 +759,29 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return updated == nil ? nil : String(localized: "Updated")
     }
 
+    private var fileLocation: String {
+        let path = displayPath
+        if WorkspaceFiles.isAbsolute(path) {
+            return path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).dropLast().last.map(String.init) ?? checkoutName
+        }
+        // An editor can move between tool stacks. Only name a project that still owns this checkout.
+        guard let chat = (navigationController as? ThreadTools)?.source, chat.environment.id == files.environment.id,
+              chat.cwd.utf8.elementsEqual(files.cwd.utf8), chat.thread == nil || chat.thread?.projectId == chat.project.id,
+              !chat.project.title.isEmpty else { return checkoutName }
+        return chat.project.title
+    }
+
     var fileSubtitle: String {
-        if let fileStatus { return fileStatus }
-        return displayPath.split(whereSeparator: { $0 == "/" || $0 == "\\" }).dropLast().last.map(String.init) ?? checkoutName
+        let location = fileLocation
+        if let fileStatus { return edit == nil ? "\(fileStatus) · \(location)" : "\(location) · \(fileStatus)" }
+        return location
     }
 
     private func updateFileStatus() {
         if #available(iOS 26, *), let tools = navigationController as? ThreadTools {
             tools.updateMachineSubtitle(self)
-        } else if fileStatus != nil {
-            readingStatus.text = fileStatus
+        } else if edit != nil || fileStatus != nil {
+            readingStatus.text = "\(machine) · \(fileSubtitle)"
             return
         }
         if edit != nil { readingStatus.text = nil }
@@ -1208,11 +1221,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             file.text.insertBlock(source)
             file.text.scrollRangeToVisible(file.text.selectedRange)
         }
-        action.subtitle = "\(file.machine) · \(file.displayPath)" + (file.text.selectedLine.map { ":\($0)" } ?? "")
+        action.subtitle = "\(file.machine) · \(file.fileLocation) · \(file.displayPath)" + (file.text.selectedLine.map { ":\($0)" } ?? "")
         return action
     }
 
     private func configureEditorButtons() {
+        updateFileStatus()
         refreshAgentActivity()
         (saveButton.customView as? UIButton)?.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             done(self?.copyActions ?? [])

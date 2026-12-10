@@ -194,6 +194,7 @@ struct ProviderCatalog: Equatable, Sendable {
     private let projectScriptOverrides: [String: JSON]
     let addProjectBaseDirectory: String?
     let newProjectsRoot: String?
+    let offeredSourceControlProviders: [String: Bool]
     let scratchWorkspaceRoot: String?
     let projectSettingsFolded: Bool
     let guestSharingEnabled: Bool
@@ -284,6 +285,7 @@ struct ProviderCatalog: Equatable, Sendable {
         useRemoteBase = settings["newWorktreesStartFromOrigin"].bool ?? true
         addProjectBaseDirectory = settings["addProjectBaseDirectory"].string
         newProjectsRoot = config["newProjectsRoot"].string
+        offeredSourceControlProviders = settings["offeredSourceControlProviders"].object?.compactMapValues(\.bool) ?? [:]
         scratchWorkspaceRoot = config["scratchWorkspaceRoot"].string
         projectSettingsFolded = settings["projectSettingsFolded"].bool == true
         let snapshots = config["providers"].array ?? []

@@ -113,6 +113,7 @@
 "Access" = "Acceso";
 "Access changed. Check the list again." = "Los permisos han cambiado. Vuelve a revisar la lista.";
 "Access for agents on %@" = "Acceso para los agentes de %@";
+"Access token" = "Token de acceso";
 "Accessibility" = "Accesibilidad";
 "Account" = "Cuenta";
 "Account name" = "Nombre de la cuenta";
@@ -120,6 +121,7 @@
 "Activity" = "Actividad";
 "Activity included in the report" = "Actividad incluida en el informe";
 "Add account" = "Añadir cuenta";
+"Add host" = "Añadir host";
 "Add repository" = "Añadir repositorio";
 "Add route" = "Añadir ruta";
 "Add" = "Añadir";
@@ -195,6 +197,7 @@
 "Answer questions" = "Responder preguntas";
 "Answered %@" = "Respuesta «%@»";
 "Answers" = "Respuestas";
+"API token" = "Token de API";
 "App switcher" = "Selector de apps";
 "Appearance" = "Apariencia";
 "Append" = "Añadir al final";
@@ -226,6 +229,7 @@
 "Assignees" = "Asignados";
 "Ask anything" = "Pregunta lo que quieras";
 "Assistant quote" = "Cita del asistente";
+"Atlassian account email" = "Correo de la cuenta de Atlassian";
 "Attach" = "Adjuntar";
 "Attach output to chat" = "Adjuntar salida al chat";
 "Attach up to 100 files per message." = "Adjunta hasta 100 archivos por mensaje.";
@@ -430,6 +434,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "No se pudo obtener un código de emparejamiento. Introduce un código de ese equipo.";
 "Could not load linked machines." = "No se pudieron cargar los equipos vinculados.";
 "Could not load linked machines. Close this request and try again." = "No se pudieron cargar los equipos vinculados. Cierra esta solicitud y vuelve a intentarlo.";
+"Could not open the sign-in page." = "No se pudo abrir la página de inicio de sesión.";
 "Could not send feedback to OpenAI." = "No se pudieron enviar los comentarios a OpenAI.";
 "Could not verify the saved credential." = "No se pudo verificar la credencial guardada.";
 "Couldn’t add repository" = "No se pudo añadir el repositorio";
@@ -439,6 +444,7 @@
 "Couldn’t verify the update. Check the installed version." = "No se pudo verificar la actualización. Comprueba la versión instalada.";
 "Create a credential" = "Crear una credencial";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Crea un vínculo en «Compartir y acceso» en el otro equipo y pega aquí el código.";
+"Create a token" = "Crear un token";
 "Current branch %@" = "Rama actual %@";
 "Custom instructions" = "Instrucciones personalizadas";
 "Delete thread…" = "Eliminar hilo…";
@@ -648,12 +654,14 @@
 "Enter a path on the host. This connection cannot list folders." = "Escribe una ruta del host. Esta conexión no puede listar carpetas.";
 "Enter a reason for this answer." = "Indica el motivo de esta respuesta.";
 "Enter a T3 Code pairing link or server address." = "Introduce un enlace de emparejamiento de T3 Code o la dirección del servidor.";
+"Enter a valid host name." = "Introduce un nombre de host válido.";
 "Enter an absolute folder path." = "Escribe la ruta absoluta de una carpeta.";
 "Enter an address to open a tab on the host." = "Escribe una dirección para abrir una pestaña en el host.";
 "Enter an HTTP or HTTPS address." = "Introduce una URL http o https.";
 "Enter at least one minute." = "Introduce un intervalo de al menos un minuto.";
 "Enter the absolute path of a folder on the host." = "Escribe la ruta absoluta de una carpeta del host.";
 "Enter the code" = "Introduce el código";
+"Enter the code on GitHub to approve this machine." = "Introduce el código en GitHub para autorizar este equipo.";
 "Enter the pairing code from T3 Code." = "Introduce el código de emparejamiento de T3 Code.";
 "Enter this code on the sign-in page." = "Introduce este código en la página de inicio de sesión.";
 "Environments" = "Entornos";
@@ -773,6 +781,7 @@
 "Hide viewed files" = "Ocultar archivos vistos";
 "Home" = "Inicio";
 "Hook file" = "Archivo de hook";
+"Host name" = "Nombre del host";
 "Hourly usage" = "Uso por hora";
 "Idle" = "Inactivo";
 "Ignore whitespace" = "Ocultar cambios de espacios en blanco";
@@ -803,6 +812,7 @@
 "Insert at cursor" = "Insertar en la posición del cursor";
 "Insert in Terminal…" = "Insertar en Terminal…";
 "Insert new line" = "Insertar salto de línea";
+"Install on an organization" = "Instalar en una organización";
 "Install the latest compatible version. The host last reported %@." = "Se instalará la última versión compatible. La última versión que indicó el servidor fue %@.";
 "Installed %@" = "Versión instalada %@";
 "Instructions after the move" = "Instrucciones tras el traslado";
@@ -1245,6 +1255,7 @@
 "References" = "Referencias";
 "Recent lines only" = "Solo las últimas líneas";
 "Refresh" = "Actualizar";
+"Refresh and try again." = "Actualiza la vista e inténtalo de nuevo.";
 "Refresh limits" = "Actualizar límites";
 "Refresh provider and models" = "Actualizar proveedor y modelos";
 "Refresh the pull request and check your draft comments." = "Actualiza la pull request y revisa los borradores de comentarios.";
@@ -1540,6 +1551,7 @@
 "Share…" = "Compartir…";
 "Shift-Command-Return uses the other delivery option for one message." = "Mayús-Comando-Intro usa la otra opción de envío solo para este mensaje.";
 "Shift-Return inserts a new line." = "Mayús-Intro inserta un salto de línea.";
+"Show in Add project" = "Mostrar en Añadir proyecto";
 "Show machine warning" = "Ver aviso del equipo";
 "Show" = "Mostrar";
 "Show all" = "Mostrar todas";
@@ -1576,6 +1588,7 @@
 "Sign out" = "Cerrar sesión";
 "Sign out of T3 Connect?" = "¿Cerrar sesión en T3 Connect?";
 "Sign out?" = "¿Cerrar sesión?";
+"Sign-in did not finish." = "No se completó el inicio de sesión.";
 "Signature verification is off." = "La verificación de firmas está desactivada.";
 "Signature verification is on." = "La verificación de firmas está activada.";
 "Signed in" = "Sesión iniciada";
@@ -1605,6 +1618,7 @@
 "Sort" = "Orden";
 "Sort by" = "Ordenar por";
 "Source" = "Código fuente";
+"Source control providers" = "Proveedores de control de versiones";
 "Square brackets" = "Corchetes";
 "Squash" = "Combinar commits";
 "Squash and merge" = "Squash y fusionar";
@@ -1614,6 +1628,7 @@
 "Start a new worktree from" = "Base del nuevo worktree";
 "Start a thread" = "Iniciar un hilo";
 "Start a thread on the first run" = "Crear un hilo en la primera ejecución";
+"Start again" = "Volver a empezar";
 "Start agent" = "Iniciar agente";
 "Start on the first run" = "Iniciar en la primera ejecución";
 "Start side chat" = "Iniciar chat lateral";
@@ -1926,6 +1941,7 @@
 "Choose one or more machines" = "Elige uno o varios equipos";
 "Ultrafast" = "Ultrarrápida";
 "Unarchive" = "Desarchivar";
+"Unavailable" = "No disponible";
 "Uncached input" = "Entrada sin caché";
 "Uncommitted" = "Sin commit";
 "Uncommitted changes" = "Cambios sin commit";
@@ -2014,6 +2030,7 @@
 "Use request fields such as {{body.issue.title}} in the prompt." = "Usa campos de la solicitud como {{body.issue.title}} en el prompt.";
 "Use T3 Connect" = "Usar T3 Connect";
 "Use the full sign-in page to finish signing in." = "Usa la página completa de inicio de sesión para terminar.";
+"Use the GitHub app for higher API limits." = "Usa la aplicación de GitHub para aumentar los límites de la API.";
 "Use the keyboard button to type in the selected field." = "Usa el botón del teclado para escribir en el campo seleccionado.";
 "Use This Checkout" = "Usar este checkout";
 "Use this link" = "Usar este vínculo";

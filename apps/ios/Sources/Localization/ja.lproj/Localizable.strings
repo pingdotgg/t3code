@@ -113,6 +113,7 @@
 "Access" = "アクセス";
 "Access changed. Check the list again." = "アクセス権が変更されました。リストをもう一度確認してください。";
 "Access for agents on %@" = "%@ 上のエージェントのアクセス権";
+"Access token" = "アクセストークン";
 "Accessibility" = "アクセシビリティ";
 "Account" = "アカウント";
 "Account name" = "アカウント名";
@@ -120,6 +121,7 @@
 "Activity" = "アクティビティ";
 "Activity included in the report" = "レポートに含まれるアクティビティ";
 "Add account" = "アカウントを追加";
+"Add host" = "ホストを追加";
 "Add repository" = "リポジトリを追加";
 "Add route" = "ルートを追加";
 "Add" = "追加";
@@ -195,6 +197,7 @@
 "Answer questions" = "質問に回答";
 "Answered %@" = "「%@」と回答";
 "Answers" = "回答";
+"API token" = "API トークン";
 "App switcher" = "アプリスイッチャー";
 "Appearance" = "外観";
 "Append" = "末尾に追加";
@@ -226,6 +229,7 @@
 "Assignees" = "担当者";
 "Ask anything" = "何でも質問";
 "Assistant quote" = "アシスタントの返信からの引用";
+"Atlassian account email" = "Atlassian アカウントのメールアドレス";
 "Attach" = "添付";
 "Attach output to chat" = "出力をチャットに添付";
 "Attach up to 100 files per message." = "添付ファイルは1通につき100個までです。";
@@ -430,6 +434,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "ペアリングコードを取得できませんでした。リンク先のマシンで取得したコードを入力してください。";
 "Could not load linked machines." = "リンク済みのマシンを読み込めませんでした。";
 "Could not load linked machines. Close this request and try again." = "リンク済みのマシンを読み込めませんでした。このリクエストを閉じて、もう一度お試しください。";
+"Could not open the sign-in page." = "サインインページを開けませんでした。";
 "Could not send feedback to OpenAI." = "OpenAI にフィードバックを送信できませんでした。";
 "Could not verify the saved credential." = "保存済みの認証情報を確認できませんでした。";
 "Couldn’t add repository" = "リポジトリを追加できませんでした";
@@ -439,6 +444,7 @@
 "Couldn’t verify the update. Check the installed version." = "更新を確認できませんでした。インストール済みのバージョンを確認してください。";
 "Create a credential" = "認証情報を作成";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "もう一方のマシンの「共有とアクセス」でリンクを作成し、そのコードをここに貼り付けてください。";
+"Create a token" = "トークンを作成";
 "Current branch %@" = "現在のブランチ %@";
 "Custom instructions" = "カスタム指示";
 "Delete thread…" = "スレッドを削除…";
@@ -648,12 +654,14 @@
 "Enter a path on the host. This connection cannot list folders." = "ホスト上のパスを入力してください。この接続ではフォルダを一覧表示できません。";
 "Enter a reason for this answer." = "回答の理由を入力してください。";
 "Enter a T3 Code pairing link or server address." = "T3 Code のペアリングリンクまたはサーバーアドレスを入力してください。";
+"Enter a valid host name." = "有効なホスト名を入力してください。";
 "Enter an absolute folder path." = "フォルダの絶対パスを入力してください。";
 "Enter an address to open a tab on the host." = "アドレスを入力するとホストでタブが開きます。";
 "Enter an HTTP or HTTPS address." = "http または https の URL を入力してください。";
 "Enter at least one minute." = "1 分以上の間隔を入力してください。";
 "Enter the absolute path of a folder on the host." = "ホスト上のフォルダの絶対パスを入力してください。";
 "Enter the code" = "コードを入力";
+"Enter the code on GitHub to approve this machine." = "GitHub でコードを入力して、このマシンを承認してください。";
 "Enter the pairing code from T3 Code." = "T3 Code のペアリングコードを入力してください。";
 "Enter this code on the sign-in page." = "サインインページでこのコードを入力してください。";
 "Environments" = "環境";
@@ -773,6 +781,7 @@
 "Hide viewed files" = "確認済みファイルを非表示";
 "Home" = "ホーム";
 "Hook file" = "フックファイル";
+"Host name" = "ホスト名";
 "Hourly usage" = "時間別の使用量";
 "Idle" = "アイドル";
 "Ignore whitespace" = "空白の変更を非表示";
@@ -803,6 +812,7 @@
 "Insert at cursor" = "カーソル位置に挿入";
 "Insert in Terminal…" = "ターミナルに挿入…";
 "Insert new line" = "改行を挿入";
+"Install on an organization" = "組織にインストール";
 "Install the latest compatible version. The host last reported %@." = "互換性のある最新バージョンをインストールします。ホストが最後に報告したバージョンは %@ です。";
 "Installed %@" = "インストール済み %@";
 "Instructions after the move" = "移動後の指示";
@@ -1245,6 +1255,7 @@
 "References" = "参照";
 "Recent lines only" = "末尾の行のみ";
 "Refresh" = "更新";
+"Refresh and try again." = "更新してからもう一度お試しください。";
 "Refresh limits" = "上限を更新";
 "Refresh provider and models" = "プロバイダーとモデルを更新";
 "Refresh the pull request and check your draft comments." = "プルリクエストを更新し、コメントの下書きを確認してください。";
@@ -1540,6 +1551,7 @@
 "Share…" = "共有…";
 "Shift-Command-Return uses the other delivery option for one message." = "Shift-Command-Return で今回のみ別の送信方法を使います。";
 "Shift-Return inserts a new line." = "Shift-Return で改行を挿入します。";
+"Show in Add project" = "「プロジェクトを追加」に表示";
 "Show machine warning" = "マシンの警告を表示";
 "Show" = "表示";
 "Show all" = "すべて表示";
@@ -1576,6 +1588,7 @@
 "Sign out" = "サインアウト";
 "Sign out of T3 Connect?" = "T3 Connect からサインアウトしますか？";
 "Sign out?" = "サインアウトしますか？";
+"Sign-in did not finish." = "サインインが完了しませんでした。";
 "Signature verification is off." = "署名検証はオフです。";
 "Signature verification is on." = "署名検証はオンです。";
 "Signed in" = "サインイン済み";
@@ -1605,6 +1618,7 @@
 "Sort" = "並べ替え";
 "Sort by" = "並べ替え";
 "Source" = "ソース";
+"Source control providers" = "ソース管理プロバイダ";
 "Square brackets" = "角かっこ";
 "Squash" = "コミットをまとめる";
 "Squash and merge" = "スカッシュしてマージ";
@@ -1614,6 +1628,7 @@
 "Start a new worktree from" = "新しいワークツリーの作成元";
 "Start a thread" = "スレッドを開始";
 "Start a thread on the first run" = "初回実行時にスレッドを開始";
+"Start again" = "最初からやり直す";
 "Start agent" = "エージェントを開始";
 "Start on the first run" = "初回実行時に開始";
 "Start side chat" = "サイドチャットを開始";
@@ -1926,6 +1941,7 @@
 "Choose one or more machines" = "マシンを1台以上選択";
 "Ultrafast" = "超高速";
 "Unarchive" = "アーカイブ解除";
+"Unavailable" = "利用できません";
 "Uncached input" = "キャッシュされていない入力";
 "Uncommitted" = "未コミット";
 "Uncommitted changes" = "未コミットの変更";
@@ -2014,6 +2030,7 @@
 "Use request fields such as {{body.issue.title}} in the prompt." = "プロンプトに {{body.issue.title}} などのリクエストフィールドを使えます。";
 "Use T3 Connect" = "T3 Connect を使う";
 "Use the full sign-in page to finish signing in." = "サインインページを開いてサインインを完了してください。";
+"Use the GitHub app for higher API limits." = "GitHub アプリを使うと API の利用上限が上がります。";
 "Use the keyboard button to type in the selected field." = "キーボードボタンで選択した欄に入力します。";
 "Use This Checkout" = "このチェックアウトを使用";
 "Use this link" = "このリンクを使用";

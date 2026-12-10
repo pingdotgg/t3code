@@ -113,6 +113,7 @@
 "Access" = "访问权限";
 "Access changed. Check the list again." = "访问权限已更改。请重新检查列表。";
 "Access for agents on %@" = "%@ 上智能体的访问权限";
+"Access token" = "访问令牌";
 "Accessibility" = "无障碍";
 "Account" = "账户";
 "Account name" = "账户名称";
@@ -120,6 +121,7 @@
 "Activity" = "活动";
 "Activity included in the report" = "报告中包含的活动";
 "Add account" = "添加账户";
+"Add host" = "添加主机";
 "Add repository" = "添加仓库";
 "Add route" = "添加线路";
 "Add" = "添加";
@@ -195,6 +197,7 @@
 "Answer questions" = "回答问题";
 "Answered %@" = "已回答“%@”";
 "Answers" = "回答";
+"API token" = "API 令牌";
 "App switcher" = "App 切换器";
 "Appearance" = "外观";
 "Append" = "追加";
@@ -226,6 +229,7 @@
 "Assignees" = "受理人";
 "Ask anything" = "问点什么";
 "Assistant quote" = "助手回复摘录";
+"Atlassian account email" = "Atlassian 账户邮箱";
 "Attach" = "添加附件";
 "Attach output to chat" = "将输出附加到聊天";
 "Attach up to 100 files per message." = "每条消息最多可附加 100 个文件。";
@@ -430,6 +434,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "无法获取配对码。请输入从那台机器获取的配对码。";
 "Could not load linked machines." = "无法加载已关联的机器。";
 "Could not load linked machines. Close this request and try again." = "无法加载已关联的机器。请关闭此请求后重试。";
+"Could not open the sign-in page." = "无法打开登录页。";
 "Could not send feedback to OpenAI." = "无法向 OpenAI 发送反馈。";
 "Could not verify the saved credential." = "无法验证已保存的凭据。";
 "Couldn’t add repository" = "无法添加仓库";
@@ -439,6 +444,7 @@
 "Couldn’t verify the update. Check the installed version." = "无法确认是否已更新。请检查已安装的版本。";
 "Create a credential" = "创建凭据";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "请在另一台机器的“共享与访问”中创建关联，然后将配对码粘贴到这里。";
+"Create a token" = "创建令牌";
 "Current branch %@" = "当前分支 %@";
 "Custom instructions" = "自定义说明";
 "Delete thread…" = "删除对话…";
@@ -648,12 +654,14 @@
 "Enter a path on the host. This connection cannot list folders." = "输入主机上的路径。此连接无法列出文件夹。";
 "Enter a reason for this answer." = "请输入选择此答案的原因。";
 "Enter a T3 Code pairing link or server address." = "请输入 T3 Code 配对链接或服务器地址。";
+"Enter a valid host name." = "请输入有效的主机名。";
 "Enter an absolute folder path." = "请输入文件夹的绝对路径。";
 "Enter an address to open a tab on the host." = "输入地址以在主机上打开标签页。";
 "Enter an HTTP or HTTPS address." = "请输入 http 或 https URL。";
 "Enter at least one minute." = "请输入至少一分钟的间隔。";
 "Enter the absolute path of a folder on the host." = "请输入主机上文件夹的绝对路径。";
 "Enter the code" = "输入验证码";
+"Enter the code on GitHub to approve this machine." = "在 GitHub 上输入代码以批准这台机器。";
 "Enter the pairing code from T3 Code." = "请输入 T3 Code 中的配对码。";
 "Enter this code on the sign-in page." = "请在登录页面输入此代码。";
 "Environments" = "环境";
@@ -773,6 +781,7 @@
 "Hide viewed files" = "隐藏已查看的文件";
 "Home" = "主屏幕";
 "Hook file" = "钩子文件";
+"Host name" = "主机名";
 "Hourly usage" = "每小时用量";
 "Idle" = "闲置";
 "Ignore whitespace" = "隐藏空白字符改动";
@@ -803,6 +812,7 @@
 "Insert at cursor" = "在光标处插入";
 "Insert in Terminal…" = "插入到终端…";
 "Insert new line" = "插入换行";
+"Install on an organization" = "为组织安装";
 "Install the latest compatible version. The host last reported %@." = "将安装最新的兼容版本。主机上次报告的版本为 %@。";
 "Installed %@" = "已安装 %@";
 "Instructions after the move" = "迁移后的指令";
@@ -1245,6 +1255,7 @@
 "References" = "引用";
 "Recent lines only" = "仅显示最近几行";
 "Refresh" = "刷新";
+"Refresh and try again." = "请刷新后重试。";
 "Refresh limits" = "刷新限制";
 "Refresh provider and models" = "刷新提供商和模型";
 "Refresh the pull request and check your draft comments." = "请刷新拉取请求并检查评论草稿。";
@@ -1540,6 +1551,7 @@
 "Share…" = "分享…";
 "Shift-Command-Return uses the other delivery option for one message." = "按 Shift-Command-回车 仅对此条消息使用另一种发送方式。";
 "Shift-Return inserts a new line." = "按 Shift-回车 换行。";
+"Show in Add project" = "在“添加项目”中显示";
 "Show machine warning" = "显示主机警告";
 "Show" = "显示";
 "Show all" = "全部显示";
@@ -1576,6 +1588,7 @@
 "Sign out" = "退出登录";
 "Sign out of T3 Connect?" = "退出 T3 Connect？";
 "Sign out?" = "退出登录？";
+"Sign-in did not finish." = "登录未完成。";
 "Signature verification is off." = "签名验证已关闭。";
 "Signature verification is on." = "签名验证已开启。";
 "Signed in" = "已登录";
@@ -1605,6 +1618,7 @@
 "Sort" = "排序";
 "Sort by" = "排序方式";
 "Source" = "源码";
+"Source control providers" = "源代码管理提供商";
 "Square brackets" = "方括号";
 "Squash" = "压缩提交";
 "Squash and merge" = "压缩并合并";
@@ -1614,6 +1628,7 @@
 "Start a new worktree from" = "新工作树的基准";
 "Start a thread" = "发起会话";
 "Start a thread on the first run" = "首次运行时新建会话";
+"Start again" = "重新开始";
 "Start agent" = "启动智能体";
 "Start on the first run" = "首次运行时开始";
 "Start side chat" = "发起侧聊";
@@ -1926,6 +1941,7 @@
 "Choose one or more machines" = "选择一台或多台机器";
 "Ultrafast" = "极速";
 "Unarchive" = "取消归档";
+"Unavailable" = "不可用";
 "Uncached input" = "未缓存的输入";
 "Uncommitted" = "未提交的更改";
 "Uncommitted changes" = "未提交的更改";
@@ -2014,6 +2030,7 @@
 "Use request fields such as {{body.issue.title}} in the prompt." = "在提示词中使用 {{body.issue.title}} 等请求字段。";
 "Use T3 Connect" = "使用 T3 Connect";
 "Use the full sign-in page to finish signing in." = "请在完整的登录页面上完成登录。";
+"Use the GitHub app for higher API limits." = "使用 GitHub 应用可提高 API 限额。";
 "Use the keyboard button to type in the selected field." = "使用键盘按钮在所选字段中输入。";
 "Use This Checkout" = "使用此工作副本";
 "Use this link" = "使用此关联";

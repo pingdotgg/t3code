@@ -113,6 +113,7 @@
 "Access" = "액세스";
 "Access changed. Check the list again." = "접근 권한이 변경되었습니다. 목록을 다시 확인하세요.";
 "Access for agents on %@" = "%@에서 실행되는 에이전트의 접근 권한";
+"Access token" = "액세스 토큰";
 "Accessibility" = "접근성";
 "Account" = "계정";
 "Account name" = "계정 이름";
@@ -120,6 +121,7 @@
 "Activity" = "활동";
 "Activity included in the report" = "보고서에 포함된 활동";
 "Add account" = "계정 추가";
+"Add host" = "호스트 추가";
 "Add repository" = "저장소 추가";
 "Add route" = "경로 추가";
 "Add" = "추가";
@@ -195,6 +197,7 @@
 "Answer questions" = "질문에 답변";
 "Answered %@" = "답변 “%@”";
 "Answers" = "답변";
+"API token" = "API 토큰";
 "App switcher" = "앱 전환기";
 "Appearance" = "모양";
 "Append" = "끝에 추가";
@@ -226,6 +229,7 @@
 "Assignees" = "담당자";
 "Ask anything" = "무엇이든 물어보세요";
 "Assistant quote" = "어시스턴트 답변 인용";
+"Atlassian account email" = "Atlassian 계정 이메일";
 "Attach" = "첨부";
 "Attach output to chat" = "채팅에 출력 첨부";
 "Attach up to 100 files per message." = "메시지당 파일을 최대 100개까지 첨부할 수 있습니다.";
@@ -430,6 +434,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "페어링 코드를 가져올 수 없습니다. 해당 기기에서 받은 코드를 입력하세요.";
 "Could not load linked machines." = "연결된 기기를 불러올 수 없습니다.";
 "Could not load linked machines. Close this request and try again." = "연결된 기기를 불러올 수 없습니다. 이 요청을 닫고 다시 시도하세요.";
+"Could not open the sign-in page." = "로그인 페이지를 열 수 없습니다.";
 "Could not send feedback to OpenAI." = "OpenAI에 의견을 보내지 못했습니다.";
 "Could not verify the saved credential." = "저장된 자격 증명을 확인할 수 없습니다.";
 "Couldn’t add repository" = "저장소를 추가할 수 없습니다";
@@ -439,6 +444,7 @@
 "Couldn’t verify the update. Check the installed version." = "업데이트 여부를 확인하지 못했습니다. 설치된 버전을 확인하세요.";
 "Create a credential" = "자격 증명 만들기";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "다른 기기의 ‘공유 및 액세스’에서 링크를 만든 후 여기에 코드를 붙여 넣으세요.";
+"Create a token" = "토큰 만들기";
 "Current branch %@" = "현재 브랜치 %@";
 "Custom instructions" = "사용자 지정 지침";
 "Delete thread…" = "스레드 삭제…";
@@ -648,12 +654,14 @@
 "Enter a path on the host. This connection cannot list folders." = "호스트의 경로를 입력하세요. 이 연결에서는 폴더 목록을 볼 수 없습니다.";
 "Enter a reason for this answer." = "이 답변의 이유를 입력하세요.";
 "Enter a T3 Code pairing link or server address." = "T3 Code 페어링 링크 또는 서버 주소를 입력하세요.";
+"Enter a valid host name." = "유효한 호스트 이름을 입력하세요.";
 "Enter an absolute folder path." = "폴더의 절대 경로를 입력하세요.";
 "Enter an address to open a tab on the host." = "주소를 입력하면 호스트에서 탭이 열립니다.";
 "Enter an HTTP or HTTPS address." = "http 또는 https URL을 입력하세요.";
 "Enter at least one minute." = "1분 이상의 간격을 입력하세요.";
 "Enter the absolute path of a folder on the host." = "호스트에 있는 폴더의 절대 경로를 입력하세요.";
 "Enter the code" = "코드 입력";
+"Enter the code on GitHub to approve this machine." = "GitHub에 코드를 입력해 이 기기를 승인하세요.";
 "Enter the pairing code from T3 Code." = "T3 Code의 페어링 코드를 입력하세요.";
 "Enter this code on the sign-in page." = "로그인 페이지에 이 코드를 입력하세요.";
 "Environments" = "환경";
@@ -773,6 +781,7 @@
 "Hide viewed files" = "확인한 파일 숨기기";
 "Home" = "홈";
 "Hook file" = "훅 파일";
+"Host name" = "호스트 이름";
 "Hourly usage" = "시간별 사용량";
 "Idle" = "유휴";
 "Ignore whitespace" = "공백 변경 숨기기";
@@ -803,6 +812,7 @@
 "Insert at cursor" = "커서 위치에 삽입";
 "Insert in Terminal…" = "터미널에 삽입…";
 "Insert new line" = "줄바꿈 삽입";
+"Install on an organization" = "조직에 설치";
 "Install the latest compatible version. The host last reported %@." = "호환되는 최신 버전을 설치합니다. 호스트가 마지막으로 보고한 버전은 %@입니다.";
 "Installed %@" = "설치된 버전 %@";
 "Instructions after the move" = "이동 후 지침";
@@ -1245,6 +1255,7 @@
 "References" = "참조";
 "Recent lines only" = "최근 줄만 표시";
 "Refresh" = "새로 고침";
+"Refresh and try again." = "새로 고친 후 다시 시도하세요.";
 "Refresh limits" = "한도 새로 고침";
 "Refresh provider and models" = "제공업체 및 모델 새로 고침";
 "Refresh the pull request and check your draft comments." = "풀 리퀘스트를 새로고침하고 댓글 초안을 확인하세요.";
@@ -1540,6 +1551,7 @@
 "Share…" = "공유…";
 "Shift-Command-Return uses the other delivery option for one message." = "Shift-Command-Return을 누르면 이번 메시지만 다른 방식으로 보냅니다.";
 "Shift-Return inserts a new line." = "Shift-Return으로 줄을 바꿉니다.";
+"Show in Add project" = "프로젝트 추가에 표시";
 "Show machine warning" = "머신 경고 보기";
 "Show" = "표시";
 "Show all" = "모두 표시";
@@ -1576,6 +1588,7 @@
 "Sign out" = "로그아웃";
 "Sign out of T3 Connect?" = "T3 Connect에서 로그아웃할까요?";
 "Sign out?" = "로그아웃할까요?";
+"Sign-in did not finish." = "로그인이 완료되지 않았습니다.";
 "Signature verification is off." = "서명 확인이 꺼져 있습니다.";
 "Signature verification is on." = "서명 확인이 켜져 있습니다.";
 "Signed in" = "로그인됨";
@@ -1605,6 +1618,7 @@
 "Sort" = "정렬 순서";
 "Sort by" = "정렬 기준";
 "Source" = "소스";
+"Source control providers" = "소스 제어 제공자";
 "Square brackets" = "대괄호";
 "Squash" = "커밋 합치기";
 "Squash and merge" = "스쿼시 후 병합";
@@ -1614,6 +1628,7 @@
 "Start a new worktree from" = "새 워크트리의 기준 브랜치";
 "Start a thread" = "스레드 시작";
 "Start a thread on the first run" = "첫 실행 시 스레드 시작";
+"Start again" = "다시 시작";
 "Start agent" = "에이전트 시작";
 "Start on the first run" = "첫 실행 시 시작";
 "Start side chat" = "사이드 채팅 시작";
@@ -1926,6 +1941,7 @@
 "Choose one or more machines" = "기기를 하나 이상 선택하세요";
 "Ultrafast" = "매우 빠름";
 "Unarchive" = "보관 해제";
+"Unavailable" = "사용할 수 없음";
 "Uncached input" = "캐시되지 않은 입력";
 "Uncommitted" = "커밋되지 않음";
 "Uncommitted changes" = "커밋하지 않은 변경 사항";
@@ -2014,6 +2030,7 @@
 "Use request fields such as {{body.issue.title}} in the prompt." = "프롬프트에 {{body.issue.title}} 같은 요청 필드를 사용하세요.";
 "Use T3 Connect" = "T3 Connect 사용";
 "Use the full sign-in page to finish signing in." = "전체 로그인 페이지에서 로그인을 완료하세요.";
+"Use the GitHub app for higher API limits." = "GitHub 앱을 사용하면 API 한도가 늘어납니다.";
 "Use the keyboard button to type in the selected field." = "키보드 버튼을 눌러 선택한 필드에 입력하세요.";
 "Use This Checkout" = "이 체크아웃 사용";
 "Use this link" = "이 연결 사용";

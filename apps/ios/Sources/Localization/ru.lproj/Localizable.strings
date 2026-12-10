@@ -113,6 +113,7 @@
 "Access" = "Доступ";
 "Access changed. Check the list again." = "Права доступа изменились. Проверьте список ещё раз.";
 "Access for agents on %@" = "Права агентов на компьютере %@";
+"Access token" = "Токен доступа";
 "Accessibility" = "Доступность";
 "Account" = "Аккаунт";
 "Account name" = "Название аккаунта";
@@ -120,6 +121,7 @@
 "Activity" = "Активность";
 "Activity included in the report" = "Действия в отчёте";
 "Add account" = "Добавить аккаунт";
+"Add host" = "Добавить хост";
 "Add repository" = "Добавить репозиторий";
 "Add route" = "Добавить маршрут";
 "Add" = "Добавить";
@@ -195,6 +197,7 @@
 "Answer questions" = "Ответить на вопросы";
 "Answered %@" = "Ответ «%@»";
 "Answers" = "Ответы";
+"API token" = "Токен API";
 "App switcher" = "Переключатель приложений";
 "Appearance" = "Оформление";
 "Append" = "Добавить в конец";
@@ -226,6 +229,7 @@
 "Assignees" = "Исполнители";
 "Ask anything" = "Спросите что угодно";
 "Assistant quote" = "Цитата из ответа ассистента";
+"Atlassian account email" = "Электронная почта аккаунта Atlassian";
 "Attach" = "Прикрепить";
 "Attach output to chat" = "Прикрепить вывод к чату";
 "Attach up to 100 files per message." = "К сообщению можно прикрепить до 100 файлов.";
@@ -430,6 +434,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "Не удалось получить код сопряжения. Введите код с того компьютера.";
 "Could not load linked machines." = "Не удалось загрузить список привязанных компьютеров.";
 "Could not load linked machines. Close this request and try again." = "Не удалось загрузить список привязанных компьютеров. Закройте этот запрос и повторите попытку.";
+"Could not open the sign-in page." = "Не удалось открыть страницу входа.";
 "Could not send feedback to OpenAI." = "Не удалось отправить отзыв в OpenAI.";
 "Could not verify the saved credential." = "Не удалось проверить сохранённые данные доступа.";
 "Couldn’t add repository" = "Не удалось добавить репозиторий";
@@ -439,6 +444,7 @@
 "Couldn’t verify the update. Check the installed version." = "Не удалось подтвердить обновление. Проверьте установленную версию.";
 "Create a credential" = "Создать данные доступа";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "На другом компьютере создайте привязку в разделе «Общий доступ» и вставьте её код сюда.";
+"Create a token" = "Создать токен";
 "Current branch %@" = "Текущая ветка %@";
 "Custom instructions" = "Свои инструкции";
 "Delete thread…" = "Удалить ветку…";
@@ -648,12 +654,14 @@
 "Enter a path on the host. This connection cannot list folders." = "Введите путь на хосте. Это подключение не позволяет просматривать список папок.";
 "Enter a reason for this answer." = "Укажите причину такого ответа.";
 "Enter a T3 Code pairing link or server address." = "Введите ссылку для сопряжения T3 Code или адрес сервера.";
+"Enter a valid host name." = "Введите допустимое имя хоста.";
 "Enter an absolute folder path." = "Введите абсолютный путь к папке.";
 "Enter an address to open a tab on the host." = "Введите адрес, чтобы открыть вкладку на хосте.";
 "Enter an HTTP or HTTPS address." = "Введите URL с http или https.";
 "Enter at least one minute." = "Введите интервал не меньше одной минуты.";
 "Enter the absolute path of a folder on the host." = "Введите абсолютный путь к папке на хосте.";
 "Enter the code" = "Введите код";
+"Enter the code on GitHub to approve this machine." = "Введите код на GitHub, чтобы разрешить доступ этому компьютеру.";
 "Enter the pairing code from T3 Code." = "Введите код сопряжения из T3 Code.";
 "Enter this code on the sign-in page." = "Введите этот код на странице входа.";
 "Environments" = "Окружения";
@@ -773,6 +781,7 @@
 "Hide viewed files" = "Скрыть просмотренные файлы";
 "Home" = "Экран «Домой»";
 "Hook file" = "Файл хука";
+"Host name" = "Имя хоста";
 "Hourly usage" = "Использование по часам";
 "Idle" = "Простаивает";
 "Ignore whitespace" = "Скрыть изменения пробелов";
@@ -803,6 +812,7 @@
 "Insert at cursor" = "Вставить в позицию курсора";
 "Insert in Terminal…" = "Вставить в Терминал…";
 "Insert new line" = "Вставить перенос строки";
+"Install on an organization" = "Установить для организации";
 "Install the latest compatible version. The host last reported %@." = "Будет установлена последняя совместимая версия. В прошлый раз хост сообщил о версии %@.";
 "Installed %@" = "Установлена версия %@";
 "Instructions after the move" = "Инструкции после переноса";
@@ -1245,6 +1255,7 @@
 "References" = "Ссылки";
 "Recent lines only" = "Последние строки";
 "Refresh" = "Обновить";
+"Refresh and try again." = "Обновите страницу и повторите попытку.";
 "Refresh limits" = "Обновить лимиты";
 "Refresh provider and models" = "Обновить провайдера и модели";
 "Refresh the pull request and check your draft comments." = "Обновите пул-реквест и проверьте черновики комментариев.";
@@ -1540,6 +1551,7 @@
 "Share…" = "Поделиться…";
 "Shift-Command-Return uses the other delivery option for one message." = "Shift-Command-Return меняет способ отправки только для этого сообщения.";
 "Shift-Return inserts a new line." = "Shift-Return вставляет перенос строки.";
+"Show in Add project" = "Показывать при добавлении проекта";
 "Show machine warning" = "Показать предупреждение компьютера";
 "Show" = "Показать";
 "Show all" = "Показать все";
@@ -1576,6 +1588,7 @@
 "Sign out" = "Выйти";
 "Sign out of T3 Connect?" = "Выйти из T3 Connect?";
 "Sign out?" = "Выйти из аккаунта?";
+"Sign-in did not finish." = "Вход не завершён.";
 "Signature verification is off." = "Проверка подписи отключена.";
 "Signature verification is on." = "Проверка подписи включена.";
 "Signed in" = "Вход выполнен";
@@ -1605,6 +1618,7 @@
 "Sort" = "Сортировка";
 "Sort by" = "Сортировать по";
 "Source" = "Источник";
+"Source control providers" = "Сервисы контроля версий";
 "Square brackets" = "Квадратные скобки";
 "Squash" = "Объединить коммиты";
 "Squash and merge" = "Squash и слияние";
@@ -1614,6 +1628,7 @@
 "Start a new worktree from" = "Основа нового рабочего дерева";
 "Start a thread" = "Начать тред";
 "Start a thread on the first run" = "Создать тред при первом запуске";
+"Start again" = "Начать заново";
 "Start agent" = "Запуск агента";
 "Start on the first run" = "Начать при первом запуске";
 "Start side chat" = "Начать боковой чат";
@@ -1926,6 +1941,7 @@
 "Choose one or more machines" = "Выберите один или несколько компьютеров";
 "Ultrafast" = "Сверхбыстрая";
 "Unarchive" = "Разархивировать";
+"Unavailable" = "Недоступно";
 "Uncached input" = "Ввод без кеша";
 "Uncommitted" = "Без коммита";
 "Uncommitted changes" = "Изменения без коммита";
@@ -2014,6 +2030,7 @@
 "Use request fields such as {{body.issue.title}} in the prompt." = "Используйте в запросе поля вроде {{body.issue.title}}.";
 "Use T3 Connect" = "Использовать T3 Connect";
 "Use the full sign-in page to finish signing in." = "Завершите вход на полной странице авторизации.";
+"Use the GitHub app for higher API limits." = "Приложение GitHub повышает лимиты API.";
 "Use the keyboard button to type in the selected field." = "Нажмите кнопку клавиатуры для ввода в выбранное поле.";
 "Use This Checkout" = "Использовать эту рабочую копию";
 "Use this link" = "Использовать эту привязку";

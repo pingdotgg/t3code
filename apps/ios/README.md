@@ -79,7 +79,7 @@ Open **Agents** to see work in progress. A linked agent’s conversation opens i
 
 Choose **Find in thread** to search a chat. The search field stays above the messages in that pane. You can review a request while Find stays open. Check the machine name before you respond. When you switch chats and return, Find can restore the query, options and selected match. Each machine remembers up to 32 searches in memory. Quitting clears them. Close Find to return to the composer.
 
-If an MCP server needs access, tap **Sign in** in the conversation. Check the machine and server names, then tap **Open sign-in page**. After approval, copy the final browser address even if the page cannot load. Paste it in the private field and tap **Finish sign-in**. Keep that address out of chat. **Don’t ask again** stops automatic reminders for that server on the selected machine.
+If an MCP server needs access, tap **Sign in** in the conversation. Check the machine and server names, then tap **Open sign-in page**. After approval, copy the final browser address even if the page cannot load. Paste it in the private field and tap **Finish sign-in**. Keep that address out of chat. If the host asks for a new attempt, tap **Start again** to get a new link. **Don’t ask again** stops automatic reminders for that server on the selected machine.
 
 Tap **Secret request** in the conversation or above the composer. Check which machine asked for it. Enter the value in the private form. If the host offers a configured 1Password account, you can choose it and enter a reference for a single value. The usual request gives the agent a one-use reference. A file request lets the agent’s commands read the values from private files for up to 24 hours. Closing the form or sending the app to the background clears the fields. Tap **Decline** to refuse a request.
 
@@ -115,7 +115,7 @@ The app also checks when you return, reconnect or start editing. If the checkout
 
 The editor keeps a protected copy as you type. After an interruption, tap the file path beside the pencil above the composer or see **Drafts and recovery copies** in **Files** for that checkout. If there are several drafts, tap the count beside the file path or hold the filename to choose a path. The editor restores your selection and reading position. If the editor is still in memory, the shortcut also keeps Undo when you return from another tool. With write access, you can continue editing offline and save when the machine reconnects. For drafts from earlier builds, open the original file once and tap **Draft**. A successful first save clears the local copy if you have no newer edits. Save before you quit because the last edit may still be writing.
 
-The default option is **Save checked edits**. Tap **Save** or press Command-S. The app reads the file again and keeps a local backup. The host checks the original before replacement. If the file changed, compare it with your draft. If the app cannot confirm an earlier save, **Save…** offers **Save This File Once** to check and retry this file.
+Check the machine and project under the filename. Tap the filename to check the branch or copy the checkout path. The default option is **Save checked edits**. Tap **Save** or press Command-S. The app reads the file again and keeps a local backup. The host checks the original before replacement. If the file changed, compare it with your draft. If the app cannot confirm an earlier save, **Save…** offers **Save This File Once** to check and retry this file.
 
 For a shared project, open **Save Options** from the filename and choose **Save copies only**. Use **Save a Copy…** for a new file on the host or **Save to Files** to export. The app also protects the original while it sees an agent working in this checkout.
 
@@ -197,6 +197,10 @@ A checked save requires a regular file and matching content. The saved text must
 - On supported hosts, **Triage an issue** opens a diagnostic draft in **No project**. Review the draft before sending.
 
 In **Settings → Server settings → Providers and limits**, select a provider to manage its account when the host supports it. Claude accounts use a folder where you have already signed in on the host.
+
+Open **Settings → Server settings → Source control providers** on the machine where you want to clone a repository. Choose a provider and turn on **Show in Add project**. Use **Add host** for a private GitHub server. Check the machine and host name before saving a token. Tap a saved entry to replace or remove it.
+
+If the host offers **T3 Code for GitHub**, tap **Sign in**, copy the code and open GitHub in your browser. Approve the machine there. Return to check the account or cancel the attempt. You can also sign out or install the app on an organization. A saved personal token takes priority over the GitHub app.
 
 Open **Settings → This device** to check the connection, change the app language or clear offline previews without removing drafts. **Diagnostics** shows the exact report before you copy or share it. You can include server resource use if your connection allows it. Swipe left on a server in Settings to remove its local sessions, drafts, recovery copies, reading positions and cached previews. Recent conversations can include sensitive text. iOS can evict the preview cache.
 

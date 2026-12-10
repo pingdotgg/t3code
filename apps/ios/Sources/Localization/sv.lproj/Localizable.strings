@@ -113,6 +113,7 @@
 "Access" = "Åtkomst";
 "Access changed. Check the list again." = "Behörigheterna har ändrats. Kontrollera listan igen.";
 "Access for agents on %@" = "Åtkomst för agenter på %@";
+"Access token" = "Åtkomsttoken";
 "Accessibility" = "Tillgänglighet";
 "Account" = "Konto";
 "Account name" = "Kontonamn";
@@ -120,6 +121,7 @@
 "Activity" = "Aktivitet";
 "Activity included in the report" = "Aktivitet i rapporten";
 "Add account" = "Lägg till konto";
+"Add host" = "Lägg till värd";
 "Add repository" = "Lägg till repo";
 "Add route" = "Lägg till rutt";
 "Add" = "Lägg till";
@@ -195,6 +197,7 @@
 "Answer questions" = "Svara på frågor";
 "Answered %@" = "Svar ”%@”";
 "Answers" = "Svar";
+"API token" = "API-token";
 "App switcher" = "Appväxlare";
 "Appearance" = "Utseende";
 "Append" = "Lägg till sist";
@@ -226,6 +229,7 @@
 "Assignees" = "Tilldelade";
 "Ask anything" = "Fråga vad som helst";
 "Assistant quote" = "Citat från assistenten";
+"Atlassian account email" = "E-postadress för Atlassian-kontot";
 "Attach" = "Bifoga";
 "Attach output to chat" = "Bifoga utdata i chatten";
 "Attach up to 100 files per message." = "Bifoga upp till 100 filer per meddelande.";
@@ -430,6 +434,7 @@
 "Could not get a pairing code. Enter a code from that machine." = "Det gick inte att hämta en parkopplingskod. Ange en kod från den andra datorn.";
 "Could not load linked machines." = "Det gick inte att läsa in länkade datorer.";
 "Could not load linked machines. Close this request and try again." = "Det gick inte att läsa in länkade datorer. Stäng den här begäran och försök igen.";
+"Could not open the sign-in page." = "Det gick inte att öppna inloggningssidan.";
 "Could not send feedback to OpenAI." = "Det gick inte att skicka synpunkter till OpenAI.";
 "Could not verify the saved credential." = "Det gick inte att verifiera de sparade inloggningsuppgifterna.";
 "Couldn’t add repository" = "Det gick inte att lägga till repot";
@@ -439,6 +444,7 @@
 "Couldn’t verify the update. Check the installed version." = "Det gick inte att bekräfta uppdateringen. Kontrollera vilken version som är installerad.";
 "Create a credential" = "Skapa inloggningsuppgifter";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Skapa en länk under Delning och åtkomst på den andra datorn och klistra sedan in koden här.";
+"Create a token" = "Skapa en token";
 "Current branch %@" = "Aktuell gren %@";
 "Custom instructions" = "Egna instruktioner";
 "Delete thread…" = "Radera tråd…";
@@ -648,12 +654,14 @@
 "Enter a path on the host. This connection cannot list folders." = "Ange en sökväg på värddatorn. Den här anslutningen kan inte lista mappar.";
 "Enter a reason for this answer." = "Ange en anledning till svaret.";
 "Enter a T3 Code pairing link or server address." = "Ange en parkopplingslänk för T3 Code eller en serveradress.";
+"Enter a valid host name." = "Ange ett giltigt värdnamn.";
 "Enter an absolute folder path." = "Ange en absolut sökväg till mappen.";
 "Enter an address to open a tab on the host." = "Ange en adress för att öppna en flik på värddatorn.";
 "Enter an HTTP or HTTPS address." = "Ange en http- eller https-URL.";
 "Enter at least one minute." = "Ange ett intervall på minst en minut.";
 "Enter the absolute path of a folder on the host." = "Ange den absoluta sökvägen till en mapp på värddatorn.";
 "Enter the code" = "Ange koden";
+"Enter the code on GitHub to approve this machine." = "Ange koden på GitHub för att godkänna den här datorn.";
 "Enter the pairing code from T3 Code." = "Ange parkopplingskoden från T3 Code.";
 "Enter this code on the sign-in page." = "Ange den här koden på inloggningssidan.";
 "Environments" = "Miljöer";
@@ -773,6 +781,7 @@
 "Hide viewed files" = "Dölj sedda filer";
 "Home" = "Hem";
 "Hook file" = "Hook-fil";
+"Host name" = "Värdnamn";
 "Hourly usage" = "Användning per timme";
 "Idle" = "Inaktiv";
 "Ignore whitespace" = "Dölj ändringar av blanksteg";
@@ -803,6 +812,7 @@
 "Insert at cursor" = "Infoga vid markören";
 "Insert in Terminal…" = "Infoga i Terminal…";
 "Insert new line" = "Infoga radbrytning";
+"Install on an organization" = "Installera för en organisation";
 "Install the latest compatible version. The host last reported %@." = "Den senaste kompatibla versionen installeras. Värddatorn rapporterade senast %@.";
 "Installed %@" = "Installerad version %@";
 "Instructions after the move" = "Instruktioner efter flytten";
@@ -1245,6 +1255,7 @@
 "References" = "Referenser";
 "Recent lines only" = "Endast senaste raderna";
 "Refresh" = "Uppdatera";
+"Refresh and try again." = "Uppdatera och försök igen.";
 "Refresh limits" = "Uppdatera gränser";
 "Refresh provider and models" = "Uppdatera leverantör och modeller";
 "Refresh the pull request and check your draft comments." = "Uppdatera pull requesten och kontrollera dina kommentarsutkast.";
@@ -1540,6 +1551,7 @@
 "Share…" = "Dela…";
 "Shift-Command-Return uses the other delivery option for one message." = "Skift-Kommando-Retur använder det andra sändningsalternativet för ett enda meddelande.";
 "Shift-Return inserts a new line." = "Skift-Retur infogar en radbrytning.";
+"Show in Add project" = "Visa i Lägg till projekt";
 "Show machine warning" = "Visa datorvarning";
 "Show" = "Visa";
 "Show all" = "Visa alla";
@@ -1576,6 +1588,7 @@
 "Sign out" = "Logga ut";
 "Sign out of T3 Connect?" = "Logga ut från T3 Connect?";
 "Sign out?" = "Logga ut?";
+"Sign-in did not finish." = "Inloggningen slutfördes inte.";
 "Signature verification is off." = "Signaturverifiering är avstängd.";
 "Signature verification is on." = "Signaturverifiering är på.";
 "Signed in" = "Inloggad";
@@ -1605,6 +1618,7 @@
 "Sort" = "Sortering";
 "Sort by" = "Sortera efter";
 "Source" = "Källa";
+"Source control providers" = "Leverantörer av versionshantering";
 "Square brackets" = "Hakparenteser";
 "Squash" = "Slå ihop incheckningar";
 "Squash and merge" = "Squasha och merga";
@@ -1614,6 +1628,7 @@
 "Start a new worktree from" = "Utgångspunkt för ny worktree";
 "Start a thread" = "Starta en tråd";
 "Start a thread on the first run" = "Starta en tråd vid första körningen";
+"Start again" = "Börja om";
 "Start agent" = "Starta agent";
 "Start on the first run" = "Starta vid första körningen";
 "Start side chat" = "Starta sidochatt";
@@ -1926,6 +1941,7 @@
 "Choose one or more machines" = "Välj en eller flera datorer";
 "Ultrafast" = "Ultrasnabb";
 "Unarchive" = "Avarkivera";
+"Unavailable" = "Inte tillgänglig";
 "Uncached input" = "Ej cachade indata";
 "Uncommitted" = "Ej committat";
 "Uncommitted changes" = "Ändringar utan commit";
@@ -2014,6 +2030,7 @@
 "Use request fields such as {{body.issue.title}} in the prompt." = "Använd anropsfält som {{body.issue.title}} i instruktionen.";
 "Use T3 Connect" = "Använd T3 Connect";
 "Use the full sign-in page to finish signing in." = "Slutför inloggningen på den fullständiga inloggningssidan.";
+"Use the GitHub app for higher API limits." = "Använd GitHub-appen för att få högre API-gränser.";
 "Use the keyboard button to type in the selected field." = "Använd tangentbordsknappen för att skriva i det valda fältet.";
 "Use This Checkout" = "Använd den här arbetskopian";
 "Use this link" = "Använd den här länken";

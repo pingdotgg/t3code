@@ -39,6 +39,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
     private var query: String { (repository.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     private var rows: [Row] = []
     private let newProjectsRoot: String?
+    private let offeredProviders: [String: Bool]
     private var requestedDirectory: String?
     private var resolvedDirectory: String?
     private var entries: [HostFolder.Entry] = []
@@ -62,6 +63,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         choosingFolder = replacingFolder != nil
         self.onComplete = onComplete
         newProjectsRoot = catalog?.newProjectsRoot
+        offeredProviders = catalog?.offeredSourceControlProviders ?? [:]
         var choices = [String(localized: "Folder"), String(localized: "New")]
         if canCreate && permissions.contains("source-control:write") && permissions.contains("orchestration:read") {
             choices.append(String(localized: "Clone"))
@@ -311,9 +313,9 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         do {
             let result = try await rpc.call("server.discoverSourceControl")
             let actions = (result["sourceControlProviders"].array ?? []).compactMap { provider -> UIAction? in
-                guard provider["status"] == "available", provider["auth"]["status"] != "unauthenticated",
-                      let kind = provider["kind"].string, let label = provider["label"].string else { return nil }
-                return UIAction(title: label) { [weak self] _ in self?.lookup(provider: kind) }
+                guard let host = SourceControlProvider(provider), host.offered(in: offeredProviders),
+                      host.available, provider["auth"]["status"] != "unauthenticated" else { return nil }
+                return UIAction(title: host.label) { [weak self] _ in self?.lookup(provider: host.kind) }
             }
             if !actions.isEmpty { return actions }
             return [UIAction(title: String(localized: "No providers available. Enter a Git URL."), attributes: .disabled) { _ in }]

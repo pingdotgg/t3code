@@ -140,6 +140,10 @@ final class ServerSettingsViewController: SettingsList {
                 page(String(localized: "Providers and limits"), "cpu") { [weak self] _ in self?.providerSections() ?? [] },
                 page(String(localized: "Threads"), "bubble.left.and.bubble.right") { [weak self] _ in self?.threads() ?? [] },
                 page(String(localized: "Worktrees and Git"), "arrow.triangle.branch") { [weak self] _ in self?.worktrees() ?? [] },
+                Row(String(localized: "Source control providers"), symbol: "externaldrive.connected.to.line.below", accessory: .disclosure) { [weak self] in
+                    guard let self else { return }
+                    navigationController?.pushViewController(SourceControlSettings(self), animated: true)
+                },
                 page(String(localized: "Server controls"), "server.rack") { [weak self] _ in self?.serverControls() ?? [] }
             ]
             if workspace != nil, environment.permissions.contains("orchestration:read"),
@@ -161,6 +165,7 @@ final class ServerSettingsViewController: SettingsList {
         }
         sections = result
         (active as? SettingsPane)?.rebuild()
+        (active as? SourceControlSettings)?.render()
         (active as? ProviderAccountViewController)?.render()
         (active as? ClaudeAccountEditor)?.update()
     }
@@ -196,16 +201,21 @@ final class ServerSettingsViewController: SettingsList {
         write(["patch": .object([key: value])])
     }
 
-    func write(_ input: JSON?, onSuccess: (() -> Void)? = nil) {
+    func write(_ input: JSON?, whileActive source: RPCSubscription? = nil, onSuccess: (() -> Void)? = nil) {
         guard writable, let input else { render(); return }
         saving = true
-        if pending != nil { render() }
+        if pending != nil || source != nil { render() }
         Task {
             defer { saving = false; pending = nil; render() }
             do {
-                config["settings"] = try await rpc.call("server.updateSettings", input)
+                let result = try await rpc.call("server.updateSettings", input, whileActive: source)
+                if let source, updateSource != source { throw RPCSubscription.changed }
+                config["settings"] = result
                 onSuccess?()
-            } catch { (active as? SettingsList)?.failure(error.localizedDescription) }
+            } catch {
+                let message = source == nil ? error.localizedDescription : String(localized: "Could not confirm the change. Refresh and check access.")
+                (active as? SettingsList)?.failure(message)
+            }
         }
     }
 

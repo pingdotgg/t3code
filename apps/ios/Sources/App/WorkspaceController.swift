@@ -545,6 +545,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             self?.pendingProject = id
             self?.openPendingProject()
         }
+        let machine = MachineInbox.name(environment, among: sessions?.machines.map(\.environment) ?? [])
+        form.navigationItem.setTitle(String(localized: "Add project"), machine: machine)
         present(UINavigationController(rootViewController: form), animated: true)
     }
 

@@ -72,6 +72,12 @@ private final class MCPSignInViewController: UIViewController {
     private var signInURL: URL?
     private var request: Task<Void, Never>?
     private lazy var open = promptButton(String(localized: "Open sign-in page")) { [weak self] in self?.submit(.start) }
+    private lazy var restart = promptButton(String(localized: "Start again")) { [weak self] in
+        guard let self, request == nil else { return }
+        signInURL = nil
+        address.text = nil
+        submit(.start)
+    }
     private lazy var finish = promptButton(String(localized: "Finish sign-in"), primary: true) { [weak self] in self?.submit(.finish) }
     private lazy var dismissServer = promptButton(String(localized: "Don’t ask again")) { [weak self] in self?.confirmDismissal() }
     private let address = UITextField()
@@ -110,7 +116,7 @@ private final class MCPSignInViewController: UIViewController {
         address.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         address.returnKeyType = .done
         address.addAction(UIAction { [weak self] _ in self?.submit(.finish) }, for: .editingDidEndOnExit)
-        let stack = UIStackView(arrangedSubviews: [instructions, open, address, finish, error, dismissServer])
+        let stack = UIStackView(arrangedSubviews: [instructions, open, address, finish, error, restart, dismissServer])
         stack.axis = .vertical
         stack.spacing = 16
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -154,14 +160,18 @@ private final class MCPSignInViewController: UIViewController {
 
     private func update() {
         navigationController?.isModalInPresentation = request != nil
+        error.isHidden = error.text?.isEmpty != false
+        // A rejected callback may require a fresh authorization URL. A corrected paste can still finish this attempt.
+        open.isHidden = signInURL != nil && !error.isHidden
         open.isEnabled = request == nil
+        restart.isHidden = signInURL == nil
+        restart.isEnabled = request == nil
         address.isEnabled = request == nil
         address.isHidden = signInURL == nil
         finish.isHidden = signInURL == nil
         finish.isEnabled = request == nil && (1...16_384).contains(callback.utf16.count)
         dismissServer.isHidden = chat?.workspace?.environment.permissions.contains("settings:write") != true
         dismissServer.isEnabled = request == nil
-        error.isHidden = error.text?.isEmpty != false
     }
 
     private func confirmDismissal() {
@@ -237,7 +247,16 @@ private final class MCPSignInViewController: UIViewController {
                 close()
             } catch {
                 guard !Task.isCancelled else { return }
-                self.error.text = String(localized: "Check the connection and try signing in again.")
+                // Only the typed MCP failure promises a displayable detail without credentials.
+                if let failure = (error as? RPCError)?.detail, failure["_tag"] == "ProviderMcpSignInError",
+                   failure["server"].string?.utf8.elementsEqual(target.server.utf8) == true,
+                   let detail = failure["detail"].string, !detail.isEmpty {
+                    self.error.text = visibleApprovalText(detail)
+                } else if (error as? URLError)?.code == .badURL {
+                    self.error.text = String(localized: "Could not open the sign-in page.")
+                } else {
+                    self.error.text = String(localized: "Check the connection and try signing in again.")
+                }
                 UIAccessibility.post(notification: .announcement, argument: self.error.text)
             }
         }
