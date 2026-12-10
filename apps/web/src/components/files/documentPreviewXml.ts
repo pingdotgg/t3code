@@ -37,6 +37,7 @@ const namespacePrefixes: Record<string, string> = {
   "http://www.w3.org/ns/SMIL": "smil",
   "http://www.w3.org/ns/ttml": "ttml",
   "http://www.w3.org/2006/04/ttaf1": "ttml",
+  "http://www.w3.org/2006/10/ttaf1": "ttml",
   "http://www.idpf.org/2007/ops": "epub",
   "http://www.w3.org/XML/1998/namespace": "xml",
   "urn:oasis:names:tc:opendocument:xmlns:container": "",
@@ -146,6 +147,8 @@ export function text(node: XmlNode): string {
   if (node.name === "text:s") return " ".repeat(repeat(node.attrs["text:c"], 100));
   if (node.name === "text:tab") return "\t";
   if (node.name === "text:line-break") return "\n";
+  // An XHTML line break, as in an EPUB heading or contents label, also separates words.
+  if (node.name === "br") return "\n";
   return node.name === "#text" ? node.text : node.children.map(text).join("");
 }
 export function archivePath(base: string, href: string): string | null {
