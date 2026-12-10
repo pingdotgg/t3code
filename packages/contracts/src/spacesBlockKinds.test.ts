@@ -206,4 +206,13 @@ describe("spaceMovesAllowed", () => {
     expect(spaceMovesAllowed(moved, [])).toBe(true);
     expect(spaceMovesAllowed([{ depth: 1, type: "synced_block" }], ["synced_block"])).toBe(false);
   });
+
+  it("refuses a moved subtree that would nest column lists", () => {
+    const moved = [
+      { depth: 1, type: "toggle" },
+      { depth: 2, type: "column_list" },
+    ];
+    expect(spaceMovesAllowed(moved, ["column", "column_list"])).toBe(false);
+    expect(spaceMovesAllowed(moved, [])).toBe(true);
+  });
 });

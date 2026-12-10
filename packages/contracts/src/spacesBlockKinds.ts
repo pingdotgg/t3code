@@ -218,8 +218,11 @@ export function spaceMovesAllowed(
   ancestorTypes: readonly string[],
 ): boolean {
   const synced = ancestorTypes.includes("synced_block");
+  const inColumn = ancestorTypes.includes("column");
   return moved.every(({ depth, type }) =>
-    depth === 1 ? spaceNestingAllowed(type, ancestorTypes) : !synced || spaceAllowedInSynced(type),
+    depth === 1
+      ? spaceNestingAllowed(type, ancestorTypes)
+      : (!synced || spaceAllowedInSynced(type)) && (!inColumn || type !== "column_list"),
   );
 }
 

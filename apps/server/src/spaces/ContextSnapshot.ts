@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- snapshot hashes use the platform SHA-256 implementation.
+// oxlint-disable effecttsgo/node-builtin-import -- snapshot hashes use the platform SHA-256 implementation.
 import * as NodeCrypto from "node:crypto";
 import {
   SPACE_CONTEXT_LIMITS,
@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlError from "effect/sql/SqlError";
 import * as BlockKinds from "./BlockKinds.ts";
+import { snapshotLine } from "./blockText.ts";
 import * as BlockStore from "./BlockStore.ts";
 import * as PageStore from "./PageStore.ts";
 import * as ReferenceStore from "./ReferenceStore.ts";
@@ -192,13 +193,16 @@ export const capture = Effect.fn("SpacesContextSnapshot.capture")(function* (
     const original = ref ? yield* SyncedBlocks.resolveSource(ref.content.sourceBlockId) : undefined;
     const line = database
       ? `[database ${database.content.databaseId} "${clip(named?.title ?? "", 200, 800).text}"]`
-      : BlockKinds.strictTabsBlock(value) || BlockKinds.strictSyncedBlock(value)
+      : BlockKinds.strictTabsBlock(value) ||
+          BlockKinds.strictSyncedBlock(value) ||
+          BlockKinds.strictColumnListBlock(value) ||
+          BlockKinds.strictColumnBlock(value)
         ? undefined
         : ref
           ? original?.status === "found"
             ? `[synced from ${clip(original.page.title, 100, 400).text}]`
             : "[synced block unavailable]"
-          : blockText(value);
+          : (snapshotLine(value) ?? blockText(value));
     const next = clip(
       line === undefined ? text : `${text}${lines > 0 ? "\n" : ""}${line}`,
       SPACE_CONTEXT_LIMITS.maxTextChars,

@@ -2,13 +2,12 @@ import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { searchText } from "./blockText.ts";
 import { byteLength, ensureSearchLimit, searchLimits } from "./CorePolicy.ts";
 import type { SummaryRow } from "./PageStore.ts";
 import * as SpacesSql from "./SpacesSql.ts";
 
-const known = Schema.is(C.SpaceKnownBlock);
-const tabPane = Schema.is(C.SpaceTabPaneBlock);
-const decodeKnown = Schema.decodeUnknownSync(C.SpaceKnownBlock);
+const isBlock = Schema.is(C.SpaceBlock);
 const parseJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
 export const literalQuery = Effect.fnUntraced(function* (query: string, prefix = false) {
@@ -55,14 +54,7 @@ export const writeBlock = Effect.fn("SpacesSearch.writeBlock")(function* (
   block: C.SpaceBlock | null,
 ) {
   const sql = yield* SpacesSql.SpacesSql;
-  let text: string | undefined;
-  if (block !== null && tabPane(block)) text = block.content.title;
-  else if (block !== null && known(block)) {
-    const content = decodeKnown(block).content;
-    if ("runs" in content) text = content.runs.map((run) => run.text).join("");
-    else if ("text" in content) text = content.text;
-    else if ("caption" in content) text = content.caption?.map((run) => run.text).join("");
-  }
+  const text = block === null ? undefined : searchText(block);
   if (text === undefined) {
     if (block === null) yield* sql`DELETE FROM spaces_search_docs WHERE source_id=${id}`;
     else yield* clearText(pageId, id);
@@ -146,7 +138,8 @@ export const advance = Effect.fn("SpacesSearch.advance")(function* () {
     }>`SELECT payload,deleted FROM spaces_blocks WHERE block_id=${row.block_id}`;
     if (!body) return "storage";
     const value: unknown = body.deleted ? null : parseJson(body.payload);
-    if (known(value) || tabPane(value)) yield* writeBlock(row.page_id, row.block_id, value);
+    if (value !== null && isBlock(value) && searchText(value) !== undefined)
+      yield* writeBlock(row.page_id, row.block_id, value);
     else if (body.deleted) yield* writeBlock(row.page_id, row.block_id, null);
     else yield* clearText(row.page_id, row.block_id);
     consumed++;
