@@ -626,6 +626,30 @@ it.effect("providers: variables, custom models, terminal sign-in and usage sourc
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("providers: an HTTP usage source saves in browsers without URL.parse (#51636)", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("providers");
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const parse = URL.parse;
+        Reflect.deleteProperty(URL, "parse");
+        return parse;
+      }),
+      (parse) => Effect.sync(() => Object.assign(URL, { parse })),
+    );
+    yield* play.click(HtmlLocator.role("button", { name: "Add HTTP source" }));
+    yield* play.type(HtmlLocator.label("Endpoint URL"), "https://quota.example.com");
+    yield* play
+      .expect(
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-footer"),
+          HtmlLocator.role("button", { name: "Add source" }),
+        ),
+      )
+      .toBeDisabled(false);
+  }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+);
+
 const savedEnvironment = (id: string, label: string) => ({
   environmentId: EnvironmentId.make(id),
   label,

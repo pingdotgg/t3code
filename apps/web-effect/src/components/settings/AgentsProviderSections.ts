@@ -21,6 +21,7 @@ import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
+import { parseUrl } from "@t3tools/shared/url";
 import { Check, EllipsisVertical, Info, RefreshCw, Server } from "lucide";
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
@@ -216,7 +217,7 @@ function canSaveUsageDraft(draft: UsageSourceDraft): boolean {
     return (
       url.length > 0 && (draft.keyReference !== null || Redacted.value(draft.key).trim() !== "")
     );
-  const endpoint = URL.parse(url);
+  const endpoint = parseUrl(url);
   return (
     endpoint !== null &&
     /^https?:$/.test(endpoint.protocol) &&
