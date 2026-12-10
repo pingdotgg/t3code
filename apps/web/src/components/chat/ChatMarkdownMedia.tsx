@@ -42,6 +42,8 @@ export function markdownImageCopy(alt: string, src: string, title: string | unde
     .replaceAll("\\", "\\\\")
     .replaceAll("[", "\\[")
     .replaceAll("]", "\\]")
+    // Alt text is plain, so its emphasis and code marks were literal.
+    .replace(/[*_`~]/g, "\\$&")
     .replace(CHARACTER_REFERENCE, "\\&");
   const titleSuffix =
     title === undefined
