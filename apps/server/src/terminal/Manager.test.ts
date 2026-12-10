@@ -2137,6 +2137,22 @@ it.layer(
     }),
   );
 
+  it.effect("gives terminal shells a UTF-8 character locale when the server has none", () =>
+    Effect.gen(function* () {
+      // launchd and systemd start the background service with no LANG or LC_*.
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: { PATH: "/usr/bin:/bin", TEST_TERMINAL_KEEP: "keep-me" },
+      });
+      yield* manager.open(openInput());
+      const env = ptyAdapter.spawnInputs[0]?.env;
+      expect(env).toBeDefined();
+      if (!env) return;
+
+      const characterLocale = env.LC_ALL || env.LC_CTYPE || env.LANG;
+      expect(characterLocale).toMatch(/UTF-?8/i);
+    }).pipe(Effect.provide(layerWithHostPlatform("darwin"))),
+  );
+
   it.effect("strips AppImage runtime env from terminal sessions", () =>
     Effect.gen(function* () {
       const appDir = "/tmp/.mount_T3Codeabc123";
