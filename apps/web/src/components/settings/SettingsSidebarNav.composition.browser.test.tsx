@@ -53,3 +53,53 @@ it("ignores composing keys in the search", async () => {
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
   );
 });
+
+it("navigates from a section label in the compact search overlay and closes on blank space or Escape", async () => {
+  setup();
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(640, 800);
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" />
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+  await page.getByRole("button", { name: "Search settings" }).click();
+  await expect.element(page.getByRole("combobox", { name: "Search settings" })).toHaveFocus();
+
+  await page.getByText("Appearance").click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
+  );
+  await expect.element(page.getByRole("button", { name: "Search settings" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Search settings" }).click();
+  await page.getByRole("heading", { name: "Agents" }).click();
+  await expect.element(page.getByRole("button", { name: "Search settings" })).toBeVisible();
+
+  let documentEscapes = 0;
+  const countEscape = (event: KeyboardEvent) => {
+    if (event.key === "Escape") documentEscapes += 1;
+  };
+  document.addEventListener("keydown", countEscape);
+  using _listener = {
+    [Symbol.dispose]: () => document.removeEventListener("keydown", countEscape),
+  };
+  const searchButton = page.getByRole("button", { name: "Search settings" });
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await searchButton.click();
+  await search.fill("theme");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(searchButton).toHaveFocus();
+  expect(documentEscapes).toBe(0);
+
+  await page.viewport(1280, 800);
+  await search.click();
+  await userEvent.keyboard("{Escape}");
+  expect(documentEscapes).toBe(1);
+});
