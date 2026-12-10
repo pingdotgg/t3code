@@ -147,6 +147,8 @@ export function text(node: XmlNode): string {
   if (node.name === "text:s") return " ".repeat(repeat(node.attrs["text:c"], 100));
   if (node.name === "text:tab") return "\t";
   if (node.name === "text:line-break") return "\n";
+  // An XHTML line break, as in an EPUB heading or contents label, also separates words.
+  if (node.name === "br") return "\n";
   return node.name === "#text" ? node.text : node.children.map(text).join("");
 }
 export function archivePath(base: string, href: string): string | null {
