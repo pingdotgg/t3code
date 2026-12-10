@@ -901,7 +901,8 @@ function markdownLinkTailScanner(markdown: string) {
 // link's opening parenthesis while that parenthesis counts toward this depth.
 const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
-const EXPLICIT_SPACED_PATH_PREFIX = /^(?:\/(?![/\\])|~[\\/]|[A-Za-z]:[\\/]|\.\.?[\\/])/;
+const EXPLICIT_SPACED_PATH_PREFIX =
+  /^(?:\/(?![/\\])|~[\\/]|[A-Za-z]:[\\/]|\.\.?[\\/]|file:\/\/\/)/i;
 
 function hasTrailingUnescapedBackslash(value: string): boolean {
   let count = 0;
@@ -939,7 +940,7 @@ export function spacedFilePathDestinationEnd(
   start: number,
 ): { readonly hrefEnd: number; readonly end: number } | null {
   if (markdown[start] === "<" || markdown[start] === "#") return null;
-  const prefix = EXPLICIT_SPACED_PATH_PREFIX.exec(markdown.slice(start, start + 3))?.[0];
+  const prefix = EXPLICIT_SPACED_PATH_PREFIX.exec(markdown.slice(start, start + 8))?.[0];
   // Backslashes after `C:`, `.\` or `~\` are separators, not escapes.
   const isWindows =
     prefix !== undefined && (prefix.endsWith("\\") || (prefix.length === 3 && prefix[1] === ":"));
