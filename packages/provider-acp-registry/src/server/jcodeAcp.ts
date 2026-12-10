@@ -56,14 +56,28 @@ export const jcodeOffers = (
     meta.jcode.extensions.includes(extension),
   );
 
+// supportsNativeResume stays off: it cuts the idle release to 2 minutes, and jcode loses a
+// background completion that arrives after session/close. providerCanRollbackConversation
+// stays off: jcode cannot truncate a session over ACP, so rollback replays the kept turns.
 const jcodeAcpCapabilities = {
   ...AcpProviderCapabilitiesV2,
+  // session/fork copies the source session's whole history (jcode's `/split`), so it forks
+  // the head only. Forking from an earlier turn keeps the portable fallback.
+  threads: {
+    ...AcpProviderCapabilitiesV2.threads,
+    canForkThread: true,
+  },
   turns: {
     ...AcpProviderCapabilitiesV2.turns,
     // Withdrawn per session when jcode does not list `steer`.
     supportsActiveSteering: true,
     activeSteeringAcceptsAttachments: true,
     activeSteeringInterruptsTools: false,
+  },
+  // `t3_background_wait` marks tasks jcode reports through `_jcode/background_task`.
+  tools: {
+    ...AcpProviderCapabilitiesV2.tools,
+    supportsBackgroundWait: true,
   },
   subagents: {
     ...AcpProviderCapabilitiesV2.subagents,
@@ -480,6 +494,11 @@ export function makeJcodeAcpFlavor(options: {
     enablePostSettleContinuation: (initializeResult: AcpSchema.InitializeResponse) =>
       jcodeOffers(initializeResult, "background_tasks"),
     subagentsReportAfterPrompt: true,
+    awaitsReportedBackgroundTasks: true,
+    // PromptResponse.usage covers this prompt's model calls; totalTokens = input + output +
+    // cachedRead + cachedWrite, so inputTokens leaves the cache out (jcode src/cli/acp/turn_state.rs).
+    reportsPerTurnPromptUsage: true,
+    promptUsageInputExcludesCache: true,
     registerExtensions,
     extractSubagentUpdate,
   } satisfies Partial<AcpAdapterV2Flavor>;
