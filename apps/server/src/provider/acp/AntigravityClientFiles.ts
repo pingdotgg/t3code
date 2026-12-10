@@ -135,9 +135,7 @@ const isVerifiedRootIntact = Effect.fn("AntigravityClientFiles.isVerifiedRootInt
  * bounded single-line regular file, the backing directory must be registered under its common
  * directory's `worktrees`, and its `gitdir` backlink must name this exact `.git` file.
  */
-export const resolveGitWorktreeDirectory = Effect.fn(
-  "AntigravityClientFiles.resolveGitWorktreeDirectory",
-)(
+const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGitWorktreeDirectory")(
   function* (input: {
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
