@@ -66,6 +66,20 @@ const INTERRUPT_TIMEOUT = Duration.seconds(1);
 const PROCESS_QUERY_TIMEOUT = Duration.seconds(3);
 const TASKKILL_TIMEOUT = Duration.seconds(5);
 
+// Other CODEX_* variables can move state, managed config, sandbox mode, or auth endpoints outside the private home.
+const PASSTHROUGH_CODEX_ENV = new Set([
+  "CODEX_API_KEY",
+  "CODEX_ACCESS_TOKEN",
+  "CODEX_CA_CERTIFICATE",
+]);
+
+const withoutCodexOverrides = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(
+    Object.entries(environment).filter(
+      ([key]) => !/^CODEX_/i.test(key) || PASSTHROUGH_CODEX_ENV.has(key.toUpperCase()),
+    ),
+  );
+
 /** What one provider instance needs to run Codex: its binary, environment and account home layout. */
 export interface CodexCliRuntime {
   readonly executablePath: string;
@@ -79,11 +93,17 @@ export interface CodexCliStopAllResult {
   readonly residualPids: ReadonlyArray<number>;
 }
 
+/** One OS process table row; `startedAt` (epoch ms) tells a recorded process from a reused PID. */
+export interface CodexCliProcessInfo {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly startedAt: number;
+}
+
 /** OS process operations for Global Stop tree kill, survivor rescan, and owner-only token dirs. */
 export interface CodexCliProcessControl {
-  readonly listDescendantPids: (
-    rootPids: ReadonlyArray<number>,
-  ) => Effect.Effect<ReadonlyArray<number>>;
+  /** None when the process table cannot be read. */
+  readonly listProcesses: () => Effect.Effect<Option.Option<ReadonlyArray<CodexCliProcessInfo>>>;
   readonly killProcessTree: (pid: number) => Effect.Effect<void>;
   readonly isProcessAlive: (pid: number) => Effect.Effect<boolean>;
   readonly restrictOwnerOnly: (targetPath: string) => Effect.Effect<void, CodexCliError>;
@@ -159,6 +179,7 @@ const ThreadTurns = Schema.Struct({
 const Win32ProcessRow = Schema.Struct({
   ProcessId: Schema.Number,
   ParentProcessId: Schema.Number,
+  StartedAt: Schema.Number,
 });
 const decodeWin32ProcessList = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Union([Win32ProcessRow, Schema.Array(Win32ProcessRow)])),
@@ -191,33 +212,46 @@ function cliHomeDirectory(path: Path.Path, stateDir: string, instanceId: string)
   return path.join(stateDir, "codex-cli", "home", safeId);
 }
 
+/**
+ * Descendants of `parents`, each with its recorded start time. A child older than its parent is skipped
+ * because its parent link names an earlier process with the same PID, and a parent whose PID now belongs
+ * to a different process is not walked.
+ */
 function collectDescendants(
-  rootPids: ReadonlyArray<number>,
-  rows: ReadonlyArray<{ readonly pid: number; readonly ppid: number }>,
+  parents: ReadonlyArray<CodexCliProcessInfo>,
+  rows: ReadonlyArray<CodexCliProcessInfo>,
   selfPid: number,
-): ReadonlyArray<number> {
-  const childrenByParent = new Map<number, Array<number>>();
-  for (const row of rows) {
-    if (!Number.isInteger(row.pid) || row.pid <= 0 || row.pid === selfPid) continue;
+): ReadonlyArray<CodexCliProcessInfo> {
+  const valid = rows.filter(
+    (row) => Number.isInteger(row.pid) && row.pid > 0 && row.pid !== selfPid,
+  );
+  const byPid = new Map(valid.map((row) => [row.pid, row]));
+  const childrenByParent = new Map<number, Array<CodexCliProcessInfo>>();
+  for (const row of valid) {
     const list = childrenByParent.get(row.ppid);
-    if (list === undefined) childrenByParent.set(row.ppid, [row.pid]);
-    else list.push(row.pid);
+    if (list === undefined) childrenByParent.set(row.ppid, [row]);
+    else list.push(row);
   }
-  const roots = new Set(rootPids.filter((pid) => Number.isInteger(pid) && pid > 0));
-  const visited = new Set<number>(roots);
-  const queue = [...roots];
-  const descendants: Array<number> = [];
-  while (queue.length > 0) {
-    const parent = queue.shift()!;
-    for (const child of childrenByParent.get(parent) ?? []) {
-      if (visited.has(child)) continue;
-      visited.add(child);
+  const visited = new Set(parents.map((parent) => parent.pid));
+  const queue = parents.filter((parent) => {
+    const current = byPid.get(parent.pid);
+    return current === undefined || current.startedAt === parent.startedAt;
+  });
+  const descendants: Array<CodexCliProcessInfo> = [];
+  for (let index = 0; index < queue.length; index += 1) {
+    const parent = queue[index]!;
+    for (const child of childrenByParent.get(parent.pid) ?? []) {
+      if (visited.has(child.pid) || child.startedAt < parent.startedAt) continue;
+      visited.add(child.pid);
       descendants.push(child);
       queue.push(child);
     }
   }
   return descendants;
 }
+
+const isSameProcess = (rows: ReadonlyArray<CodexCliProcessInfo>, recorded: CodexCliProcessInfo) =>
+  rows.some((row) => row.pid === recorded.pid && row.startedAt === recorded.startedAt);
 
 const makeDefaultProcessControl = (input: {
   readonly platform: NodeJS.Platform;
@@ -226,10 +260,17 @@ const makeDefaultProcessControl = (input: {
   readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly selfPid: number;
 }): CodexCliProcessControl => {
-  const runOutput = (command: string, args: ReadonlyArray<string>, timeout: Duration.Input) =>
+  const runOutput = (
+    command: string,
+    args: ReadonlyArray<string>,
+    timeout: Duration.Input,
+    env?: Record<string, string>,
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const handle = yield* input.spawner.spawn(ChildProcess.make(command, args));
+        const handle = yield* input.spawner.spawn(
+          ChildProcess.make(command, args, env === undefined ? {} : { env, extendEnv: true }),
+        );
         const [stdout] = yield* Effect.all(
           [
             handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -291,9 +332,7 @@ const makeDefaultProcessControl = (input: {
       }),
     );
 
-  const listDescendantPids: CodexCliProcessControl["listDescendantPids"] = (rootPids) => {
-    const validRoots = rootPids.filter((pid) => Number.isInteger(pid) && pid > 0);
-    if (validRoots.length === 0) return Effect.succeed([]);
+  const listProcesses: CodexCliProcessControl["listProcesses"] = () => {
     if (input.platform === "win32") {
       return runOutput(
         "powershell.exe",
@@ -301,31 +340,38 @@ const makeDefaultProcessControl = (input: {
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress",
+          "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{n='StartedAt';e={if ($_.CreationDate) { [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }}} | ConvertTo-Json -Compress",
         ],
         PROCESS_QUERY_TIMEOUT,
       ).pipe(
-        Effect.map((output) => {
-          const decoded = decodeWin32ProcessList(output.trim());
-          if (Option.isNone(decoded)) return [];
-          const rows = Array.isArray(decoded.value) ? decoded.value : [decoded.value];
-          return collectDescendants(
-            validRoots,
-            rows.map((row) => ({ pid: row.ProcessId, ppid: row.ParentProcessId })),
-            input.selfPid,
-          );
-        }),
+        Effect.map((output) =>
+          decodeWin32ProcessList(output.trim()).pipe(
+            Option.map((decoded) =>
+              (Array.isArray(decoded) ? decoded : [decoded]).map((row) => ({
+                pid: row.ProcessId,
+                ppid: row.ParentProcessId,
+                startedAt: row.StartedAt,
+              })),
+            ),
+          ),
+        ),
       );
     }
-    return runOutput("ps", ["-eo", "pid=,ppid="], PROCESS_QUERY_TIMEOUT).pipe(
+    // The C locale keeps lstart in the fixed "Wed Dec 10 13:56:24 2026" form that Date.parse reads.
+    return runOutput("ps", ["-A", "-o", "pid=,ppid=,lstart="], PROCESS_QUERY_TIMEOUT, {
+      LC_ALL: "C",
+    }).pipe(
       Effect.map((output) => {
-        const rows: Array<{ readonly pid: number; readonly ppid: number }> = [];
+        const rows: Array<CodexCliProcessInfo> = [];
         for (const line of output.split(/\r?\n/u)) {
-          const match = /^\s*(\d+)\s+(\d+)\s*$/u.exec(line);
-          if (!match) continue;
-          rows.push({ pid: Number(match[1]), ppid: Number(match[2]) });
+          if (line.trim() === "") continue;
+          const match = /^\s*(\d+)\s+(\d+)\s+(\S.*?)\s*$/u.exec(line);
+          const startedAt = match ? Date.parse(match[3]!) : Number.NaN;
+          // One unreadable row could hide a recorded process, so the whole table counts as unreadable.
+          if (!match || Number.isNaN(startedAt)) return Option.none();
+          rows.push({ pid: Number(match[1]), ppid: Number(match[2]), startedAt });
         }
-        return collectDescendants(validRoots, rows, input.selfPid);
+        return rows.length > 0 ? Option.some(rows) : Option.none();
       }),
     );
   };
@@ -392,7 +438,7 @@ const makeDefaultProcessControl = (input: {
     }
   });
 
-  return { listDescendantPids, killProcessTree, isProcessAlive, restrictOwnerOnly };
+  return { listProcesses, killProcessTree, isProcessAlive, restrictOwnerOnly };
 };
 
 const interruptActiveTurns = Effect.fn("CodexCliSessions.interruptActiveTurns")(function* (
@@ -649,7 +695,6 @@ export const make = Effect.fn("CodexCliSessions.make")(function* (
     Effect.suspend(() => {
       if (session.stopping) return Deferred.await(session.stopped);
       session.stopping = true;
-      let outcome: CodexCliStopResult = { stopped: true, residualPids: [] };
       return Effect.gen(function* () {
         yield* Deferred.succeed(session.stopRequested, undefined);
         // Step 1: interrupt any in-flight Codex turns first.
@@ -662,15 +707,28 @@ export const make = Effect.fn("CodexCliSessions.make")(function* (
           );
         }
 
-        // Snapshot all tracked root PIDs and their current descendants before tree-killing.
-        const rootPids = [session.appServerPid, session.terminalPid].filter(
-          (pid): pid is number => typeof pid === "number" && pid > 0,
-        );
-        const initialDescendants = yield* processControl.listDescendantPids(rootPids);
-        const recordedPids = new Set<number>([...rootPids, ...initialDescendants]);
+        // Node holds a running child's process handle, so a running app server's PID cannot be reused yet.
+        const appServerRunning =
+          session.handle !== undefined &&
+          (yield* session.handle.isRunning.pipe(Effect.orElseSucceed(() => false)));
+        // Snapshot the tracked roots and their descendants, with start times, before tree-killing.
+        const rootPids = [
+          appServerRunning ? session.appServerPid : null,
+          session.terminalPid,
+        ].filter((pid): pid is number => typeof pid === "number" && pid > 0);
+        const snapshot = yield* processControl.listProcesses();
+        const recorded = Option.match(snapshot, {
+          onNone: () => [],
+          onSome: (rows) => {
+            const roots = rows.filter(
+              (row) => rootPids.includes(row.pid) && row.pid !== process.pid,
+            );
+            return [...roots, ...collectDescendants(roots, rows, process.pid)];
+          },
+        });
 
         // Step 2: tree-kill the app server and close the TUI terminal via T3's terminal kill path.
-        if (session.appServerPid !== null) {
+        if (appServerRunning && session.appServerPid !== null) {
           yield* processControl.killProcessTree(session.appServerPid).pipe(Effect.ignore);
         }
         if (session.handle !== undefined) {
@@ -688,23 +746,31 @@ export const make = Effect.fn("CodexCliSessions.make")(function* (
             );
         }
 
-        // Step 3: rescan recorded PIDs (and any surviving descendants), force-kill survivors, and report residuals.
-        const extraDescendants = yield* processControl.listDescendantPids([...recordedPids]);
-        for (const pid of extraDescendants) recordedPids.add(pid);
-
-        const survivors: Array<number> = [];
-        for (const pid of recordedPids) {
-          if (yield* processControl.isProcessAlive(pid)) {
-            survivors.push(pid);
-          }
-        }
-        for (const pid of survivors) {
-          yield* processControl.killProcessTree(pid).pipe(Effect.ignore);
-        }
+        // Step 3: force-kill recorded processes the table still shows with the same start time, plus children
+        // they (even dead ones) spawned since; a reused PID is never killed and anything unverifiable is
+        // reported, not killed.
+        const rescan = yield* processControl.listProcesses();
         const residualPids: Array<number> = [];
-        for (const pid of survivors) {
-          if (yield* processControl.isProcessAlive(pid)) {
-            residualPids.push(pid);
+        if (Option.isSome(snapshot) && Option.isSome(rescan)) {
+          const survivors = [
+            ...recorded.filter((entry) => isSameProcess(rescan.value, entry)),
+            ...collectDescendants(recorded, rescan.value, process.pid),
+          ];
+          for (const survivor of survivors) {
+            yield* processControl.killProcessTree(survivor.pid).pipe(Effect.ignore);
+          }
+          const after = yield* processControl.listProcesses();
+          for (const survivor of survivors) {
+            if (Option.isNone(after) || isSameProcess(after.value, survivor)) {
+              residualPids.push(survivor.pid);
+            }
+          }
+        } else {
+          const candidates = Option.isSome(snapshot)
+            ? recorded.map((entry) => entry.pid)
+            : rootPids;
+          for (const pid of candidates) {
+            if (yield* processControl.isProcessAlive(pid)) residualPids.push(pid);
           }
         }
         residualPids.sort((a, b) => a - b);
@@ -722,9 +788,23 @@ export const make = Effect.fn("CodexCliSessions.make")(function* (
         if (session.started) {
           yield* audit(session, reason, residualPids.length > 0 ? { residualPids } : undefined);
         }
-        outcome = { stopped: true, residualPids };
-        return outcome;
-      }).pipe(Effect.ensuring(Deferred.succeed(session.stopped, outcome)));
+        return { stopped: true, residualPids } satisfies CodexCliStopResult;
+      }).pipe(
+        // Waiters get the real result; a failed stop drops the session and reports its roots as remaining.
+        Effect.onExit((exit) =>
+          Effect.suspend(() => {
+            if (Exit.isSuccess(exit)) return Deferred.succeed(session.stopped, exit.value);
+            if (sessions.get(session.key) === session) sessions.delete(session.key);
+            const releaseScope = Scope.close(session.scope, Exit.void).pipe(Effect.ignoreCause);
+            const residualPids = [session.appServerPid, session.terminalPid].filter(
+              (pid): pid is number => typeof pid === "number" && pid > 0,
+            );
+            return releaseScope.pipe(
+              Effect.andThen(Deferred.succeed(session.stopped, { stopped: false, residualPids })),
+            );
+          }),
+        ),
+      );
     }).pipe(Effect.uninterruptible);
 
   /** Ends a session from a watcher that lives inside the scope the stop closes. */
@@ -1014,7 +1094,7 @@ export const make = Effect.fn("CodexCliSessions.make")(function* (
     const port = yield* net.reserveLoopbackPort("127.0.0.1").pipe(launchFailed);
     const url = `ws://127.0.0.1:${port}`;
     const environment = {
-      ...runtime.environment,
+      ...withoutCodexOverrides(runtime.environment),
       CODEX_HOME: cliHomePath,
       [CODEX_WORKSPACE_ROOT_ENV]: workspaceRoot,
     };
