@@ -80,6 +80,13 @@ describe("chat canvas layout", () => {
     expect(result.chat).toEqual(resolve(1000, null).chat);
     expect(result.frame!.x).toBe(12);
     expect(result.frame!.y + result.frame!.height).toBeLessThanOrEqual(708);
+    const { frame } = resolveChatCanvasLayout({
+      container: { width: 1100, height: 650 },
+      preview: { ...preview, width: 700, position: { x: 388, y: 12 } },
+      composerHeight: 180,
+      findBar: { left: 808, right: 1088, bottom: 68 },
+    });
+    expect(frame).toEqual({ x: 96, y: 12, width: 700, height: 438 });
   });
 });
 
