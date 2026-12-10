@@ -1379,6 +1379,14 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       });
       return;
     }
+    // The dialog already told the user these copies stay; skip RPCs that cannot succeed.
+    const reachableServerEnvironmentIds = serverProfileData.environmentIds.filter(
+      (environmentId) => !disconnectedServerEnvironmentIds.includes(environmentId),
+    );
+    if (previewBridge === null && reachableServerEnvironmentIds.length === 0) {
+      forgetProfile(id);
+      return;
+    }
     setProfileRemovalError(null);
     setProfileRemovalInFlight(true);
     try {
@@ -1386,13 +1394,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
         previewBridge,
         environmentsReady ? environments.map((environment) => environment.environmentId) : [],
         id,
-        {
-          ...serverProfileData,
-          // The dialog already told the user these copies stay; skip RPCs that cannot succeed.
-          environmentIds: serverProfileData.environmentIds.filter(
-            (environmentId) => !disconnectedServerEnvironmentIds.includes(environmentId),
-          ),
-        },
+        { ...serverProfileData, environmentIds: reachableServerEnvironmentIds },
       );
       if (failed.length > 0) {
         setProfileRemovalError({
