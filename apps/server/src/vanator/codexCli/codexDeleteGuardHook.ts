@@ -40,7 +40,7 @@ function commandOf(toolInput: unknown): string | undefined {
   return Array.isArray(command) ? command.join(" ") : undefined;
 }
 
-export function formatCodexDenyReply(reason: string): string {
+function formatCodexDenyReply(reason: string): string {
   const reply = JSON.stringify({
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
@@ -60,7 +60,7 @@ export function formatCodexDenyReply(reason: string): string {
  * Known limitation: Codex's `write_stdin` into an already-running command never triggers
  * PreToolUse, so this guard cannot inspect deletes typed into a long-lived shell session.
  */
-export function evaluateCodexPreToolUse(input: {
+function evaluateCodexPreToolUse(input: {
   readonly payload: string;
   readonly workspaceRoot: string | undefined;
   readonly platform: NodeJS.Platform;
