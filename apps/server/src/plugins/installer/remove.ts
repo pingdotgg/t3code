@@ -3,14 +3,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { setPluginEnabled } from "../enablement/setPluginEnabled.ts";
+import { holdServerOwnershipLock } from "../../serverOwnership.ts";
+import { requestUninstall } from "../enablement/commands.ts";
 import { isPluginId } from "../host/manifest.ts";
 import { readRegistry, updateRegistry } from "../host/registryFile.ts";
-import { resolveRefreshHostVersion } from "../hostVersion.ts";
 import { pluginDataDir, pluginLockfileSnapshotPath, pluginPackageDir } from "../paths.ts";
 import { acquirePluginInstallLock, moveInstalledPackage, resolveInstallHome } from "./installer.ts";
 
-class InvalidPluginIdError extends Schema.TaggedError<
+export class InvalidPluginIdError extends Schema.TaggedError<
   InvalidPluginIdError,
   { readonly brand: unique symbol }
 >()("InvalidPluginIdError", {}) {
@@ -19,7 +19,7 @@ class InvalidPluginIdError extends Schema.TaggedError<
   }
 }
 
-class PluginNotInstalledError extends Schema.TaggedError<
+export class PluginNotInstalledError extends Schema.TaggedError<
   PluginNotInstalledError,
   { readonly brand: unique symbol }
 >()("PluginNotInstalledError", { pluginId: Schema.String }) {
@@ -28,55 +28,26 @@ class PluginNotInstalledError extends Schema.TaggedError<
   }
 }
 
-export const removeInstalledPlugin = Effect.fn("PluginInstaller.remove")(function* (
+export const removePluginPackage = Effect.fn("PluginInstaller.removePackage")(function* <E = never>(
   pluginId: string,
-  locationOrBaseDir?:
-    | string
-    | {
-        readonly baseDir: string;
-        readonly stateDir: string;
-        readonly disable: (
-          pluginId: string,
-        ) => ReturnType<
-          (typeof import("../host/PluginHost.ts").PluginHost)["Service"]["setEnabled"]
-        >;
-      },
+  { baseDir, stateDir }: { readonly baseDir: string; readonly stateDir: string },
+  disable?: () => Effect.Effect<void, E, FileSystem.FileSystem | Path.Path>,
 ) {
   if (!isPluginId(pluginId)) return yield* new InvalidPluginIdError();
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const runtime = typeof locationOrBaseDir === "object" ? locationOrBaseDir : undefined;
-  const location =
-    typeof locationOrBaseDir === "object"
-      ? locationOrBaseDir
-      : yield* resolveInstallHome(locationOrBaseDir).pipe(
-          Effect.map(({ home, stateDir }) => ({ baseDir: home.baseDir, stateDir })),
-        );
-  const { stateDir } = location;
-  if (!(yield* fs.exists(location.baseDir)))
-    return yield* new PluginNotInstalledError({ pluginId });
-  yield* acquirePluginInstallLock(location.baseDir, stateDir);
+  if (!(yield* fs.exists(baseDir))) return yield* new PluginNotInstalledError({ pluginId });
+  yield* acquirePluginInstallLock(baseDir, stateDir);
 
   const { plugins } = yield* readRegistry(stateDir);
   const record = plugins.find((plugin) => plugin.id === pluginId);
   if (record === undefined) return yield* new PluginNotInstalledError({ pluginId });
-  if (record.status === "enabled") {
-    if (runtime === undefined) {
-      yield* setPluginEnabled(
-        pluginId,
-        false,
-        resolveRefreshHostVersion(),
-        typeof locationOrBaseDir === "string" ? locationOrBaseDir : undefined,
-      );
-    } else {
-      yield* runtime.disable(pluginId);
-    }
-  }
+  if (record.status === "enabled" && disable !== undefined) yield* disable();
 
   // Retain the staged package if a failed registry write also prevents its restoration.
   let keepStaging = false;
   const staging = yield* Effect.acquireRelease(
-    fs.makeTempDirectory({ directory: location.baseDir, prefix: ".plugin-remove-" }),
+    fs.makeTempDirectory({ directory: baseDir, prefix: ".plugin-remove-" }),
     (dir) => (keepStaging ? Effect.void : fs.remove(dir, { recursive: true }).pipe(Effect.orDie)),
   );
   const packageDir = pluginPackageDir(stateDir, pluginId);
@@ -103,4 +74,24 @@ export const removeInstalledPlugin = Effect.fn("PluginInstaller.remove")(functio
   yield* fs.remove(pluginLockfileSnapshotPath(stateDir, pluginId), { force: true });
 
   return { removed: true, dataDirPreserved: pluginDataDir(stateDir, pluginId) } as const;
+}, Effect.scoped);
+
+export const removeInstalledPlugin = Effect.fn("PluginInstaller.remove")(function* (
+  pluginId: string,
+  cliBaseDir?: string,
+) {
+  if (!isPluginId(pluginId)) return yield* new InvalidPluginIdError();
+  const {
+    home: { baseDir },
+    stateDir,
+    serverRuntimeStatePath,
+  } = yield* resolveInstallHome(cliBaseDir);
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(baseDir))) return yield* new PluginNotInstalledError({ pluginId });
+
+  const ownership = yield* holdServerOwnershipLock(serverRuntimeStatePath).pipe(Effect.result);
+  if (ownership._tag === "Success")
+    return yield* removePluginPackage(pluginId, { baseDir, stateDir });
+  if (ownership.failure._tag !== "ServerAlreadyRunningError") return yield* ownership.failure;
+  return yield* requestUninstall(stateDir, pluginId);
 }, Effect.scoped);

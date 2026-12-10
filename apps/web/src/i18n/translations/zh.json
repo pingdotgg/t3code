@@ -8335,6 +8335,7 @@
   "416115cbf9fc7fda": ["Open plugin ", ["title"]],
   "ebf33274ee2bbd52": "插件",
   "44b0f2aa247282ee": "This plugin does not render custom main view content.",
+  "4aa4f56db11ff432": "会话不存在或已删除",
   "7ab0453d63f95c27": ["插件“", ["title"], "”发生错误"],
   "eae0d21276da2bc1": "Refresh 在启动时禁用了此插件。",
   "1d6c21904e0a9c5a": "已从侧边栏隐藏以保证 Refresh 正常使用。可在插件设置中查看详情。",

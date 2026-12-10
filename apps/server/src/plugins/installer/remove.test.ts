@@ -86,7 +86,7 @@ export function activate(ctx) {
         }
       });
 
-      const runtime = PluginHost.layer.pipe(
+      const runtime = PluginHost.layerOffline.pipe(
         Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
         Layer.provideMerge(HostVersion.layer("0.1.0")),
       );

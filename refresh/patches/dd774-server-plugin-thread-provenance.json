@@ -1,0 +1,7 @@
+{
+  "id": "dd774-server-plugin-thread-provenance",
+  "upstreamPath": "apps/server/src/orchestration-v2/ThreadManagementService.ts",
+  "summary": "Strip plugin origin from client thread creation commands.",
+  "reason": "Only the plugin host can stamp plugin creation provenance.",
+  "exitCondition": "Remove when upstream native threads support server-stamped plugin provenance in the thread read model."
+}

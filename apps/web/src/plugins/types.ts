@@ -23,6 +23,7 @@ export interface PluginSlotProps {
   readonly title: string;
   readonly apiBaseUrl: string;
   readonly fetch: PluginFetch;
+  readonly openThread: (threadId: string) => Promise<boolean>;
 }
 
 export interface PluginFetchInit {

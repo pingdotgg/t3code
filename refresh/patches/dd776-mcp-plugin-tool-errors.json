@@ -1,0 +1,7 @@
+{
+  "id": "dd776-mcp-plugin-tool-errors",
+  "upstreamPath": "apps/server/src/mcp/McpHttpServer.ts",
+  "summary": "Map plugin tool call failures to MCP tool results.",
+  "reason": "Refresh agent sessions need to receive plugin validation, handler, and timeout failures as tool results.",
+  "exitCondition": "Remove when the built-in MCP endpoint can map mounted plugin tool failures to tool results."
+}

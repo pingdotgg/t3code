@@ -1,0 +1,7 @@
+{
+  "id": "dd771-server-plugin-tools-layer",
+  "upstreamPath": "apps/server/src/server.ts",
+  "summary": "Share one plugin tool registry between the Refresh plugin host and the MCP endpoint.",
+  "reason": "Plugin registration and lifecycle cleanup must update the same registry that serves agent requests.",
+  "exitCondition": "Remove when upstream supplies a shared plugin-tool registry layer for host and MCP routes."
+}

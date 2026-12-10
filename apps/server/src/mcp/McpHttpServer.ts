@@ -43,6 +43,7 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as PluginTools from "../plugins/tools/PluginTools.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -1684,6 +1685,59 @@ export const layerTools = Layer.mergeAll(
   layerMessageToolkit,
 );
 
+const pluginToolDescriptors = (plugins: PluginTools.PluginTools["Service"]) =>
+  Array.from(Ref.getUnsafe(plugins.registry), ([name, { tool }]) => ({
+    name,
+    description: tool.description,
+    inputSchema: tool.inputSchema,
+  }));
+
+const pluginToolCaller = Effect.map(
+  McpInvocationContext.McpInvocationContext,
+  ({ client, thread }) => (client === undefined ? thread : undefined),
+);
+
+const layerPluginTools = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const plugins = yield* PluginTools.PluginTools;
+    yield* plugins.connectMcp({
+      isBuiltIn: (name) => server.tools.some(({ tool }) => tool.name === name),
+      listChanged: server.notifications["notifications/tools/list_changed"]({}),
+    });
+    yield* McpServer.registerToolSource({
+      owns: (name) => name.startsWith("plugin_"),
+      list: Effect.map(pluginToolCaller, (thread) =>
+        thread === undefined
+          ? []
+          : pluginToolDescriptors(plugins).map((tool) => new McpSchema.Tool(tool)),
+      ),
+      call: Effect.fn("McpHttpServer.callPluginTool")(function* (name, args) {
+        const thread = yield* pluginToolCaller;
+        if (thread === undefined) return yield* new Cause.NoSuchElementError();
+        return yield* plugins.call(name, args, { threadId: thread.threadId }).pipe(
+          Effect.match({
+            onFailure: (error) =>
+              new McpSchema.CallToolResult({
+                isError: true,
+                content: [{ type: "text", text: error.message }],
+              }),
+            onSuccess: (result) =>
+              new McpSchema.CallToolResult({
+                content: [
+                  {
+                    type: "text",
+                    text: typeof result === "string" ? result : encodeJsonText(result.json),
+                  },
+                ],
+              }),
+          }),
+        );
+      }),
+    });
+  }),
+).pipe(Layer.provide(McpServer.McpServer.layer));
+
 const enabledWhenFallbackClient = {
   protocolVersion: "2025-06-18",
   capabilities: {},
@@ -1708,14 +1762,17 @@ const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const plugins = yield* Effect.serviceOption(PluginTools.PluginTools);
     return McpToolExposure.make(
-      () =>
-        server.tools.map(({ tool, annotations }) => ({
+      () => [
+        ...server.tools.map(({ tool, annotations }) => ({
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
           isEnabled: () => isToolRegistrationEnabled(annotations),
         })),
+        ...Option.match(plugins, { onNone: () => [], onSome: pluginToolDescriptors }),
+      ],
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),
@@ -1949,7 +2006,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerPluginTools).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );

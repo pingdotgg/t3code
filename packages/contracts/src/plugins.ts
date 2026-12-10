@@ -71,6 +71,16 @@ export const PluginConfigWriteResponse = Schema.Struct({
 });
 export type PluginConfigWriteResponse = typeof PluginConfigWriteResponse.Type;
 
+export const PluginLifecycle = Schema.Struct({
+  activateTimeoutMs: Schema.optionalKey(
+    Schema.Number.check(Schema.isBetween({ minimum: 1_000, maximum: 60_000 })),
+  ),
+  disposeTimeoutMs: Schema.optionalKey(
+    Schema.Number.check(Schema.isBetween({ minimum: 100, maximum: 10_000 })),
+  ),
+});
+export type PluginLifecycle = typeof PluginLifecycle.Type;
+
 export const RefreshPluginManifest = Schema.Struct({
   id: TrimmedNonEmptyString,
   title: TrimmedNonEmptyString,
@@ -79,6 +89,7 @@ export const RefreshPluginManifest = Schema.Struct({
   client: Schema.optionalKey(Schema.String),
   slots: Schema.Array(PluginSlotKind),
   configSchema: Schema.optionalKey(PluginConfigSchema),
+  lifecycle: Schema.optionalKey(PluginLifecycle),
   permissions: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type RefreshPluginManifest = typeof RefreshPluginManifest.Type;

@@ -1,10 +1,9 @@
-import { pluginApiRoutePath } from "@t3tools/contracts";
 import { T } from "gt-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
-import { pluginFetch, recordPluginRenderError, usePluginHostSnapshot } from "./pluginHostStore";
+import { pluginSlotProps, recordPluginRenderError, usePluginHostSnapshot } from "./pluginHostStore";
 import type { LoadedPluginEntry } from "./types";
 
 let mountedPluginIds: ReadonlyArray<string> = [];
@@ -86,7 +85,6 @@ export function resetPluginKeepAliveForTests(): void {
 
 export function PluginMainSlotContent({ plugin }: { readonly plugin: LoadedPluginEntry }) {
   const MainSlot = plugin.module?.slots?.main;
-  const apiBaseUrl = pluginApiRoutePath(plugin.pluginId);
   return (
     <PluginErrorBoundary
       pluginId={plugin.pluginId}
@@ -94,12 +92,7 @@ export function PluginMainSlotContent({ plugin }: { readonly plugin: LoadedPlugi
       onError={(error) => recordPluginRenderError(plugin, error)}
     >
       {MainSlot !== undefined ? (
-        <MainSlot
-          pluginId={plugin.pluginId}
-          title={plugin.title}
-          apiBaseUrl={apiBaseUrl}
-          fetch={pluginFetch(plugin.pluginId)}
-        />
+        <MainSlot {...pluginSlotProps(plugin)} />
       ) : (
         <div
           data-plugin-main-empty={plugin.pluginId}

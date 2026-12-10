@@ -1,0 +1,29 @@
+{
+  "name": "@refresh-fixtures/m1c-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "refresh": "^0.1.0"
+  },
+  "refresh": {
+    "id": "fixture.m1c",
+    "title": "M1c Fixture Plugin",
+    "server": "./server.mjs",
+    "slots": [],
+    "configSchema": {
+      "region": {
+        "type": "enum",
+        "label": "Region",
+        "options": [
+          "cn",
+          "us"
+        ],
+        "default": "cn"
+      },
+      "limit": {
+        "type": "number",
+        "label": "Limit"
+      }
+    }
+  }
+}

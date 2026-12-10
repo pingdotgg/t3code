@@ -1,0 +1,7 @@
+{
+  "id": "dd771-mcp-plugin-tools",
+  "upstreamPath": "apps/server/src/mcp/McpHttpServer.ts",
+  "summary": "Expose the Refresh registry through the built-in MCP tool source and tool search.",
+  "reason": "Agent sessions need to discover and call Refresh plugin tools using their existing MCP credentials.",
+  "exitCondition": "Remove when the built-in endpoint supports mounting plugin-defined tool sources and searching their current tools."
+}

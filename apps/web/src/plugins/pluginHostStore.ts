@@ -7,6 +7,7 @@ import {
   type PluginHostAction,
   type PluginRenderFailure,
   type EnvironmentId,
+  pluginApiRoutePath,
   pluginConfigEndpointPath,
   pluginHostActionPath,
   PluginStatus,
@@ -21,6 +22,11 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
 import { toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
+import {
+  openPluginThread,
+  type OpenPluginThreadContext,
+  type PluginThreadRouteParams,
+} from "./openThread";
 import { createPluginFetch, fetchPluginText, importPluginModule } from "./pluginHttp";
 
 import {
@@ -32,6 +38,7 @@ import {
   type PluginHostErrorRecord,
   type PluginHostSnapshot,
   type PluginSlotComponent,
+  type PluginSlotProps,
 } from "./types";
 
 interface RawPluginDescriptor {
@@ -73,12 +80,14 @@ const RawPluginsResponseSchema = Schema.Struct({
 const decodeRawPluginsResponse = Schema.decodeUnknownSync(RawPluginsResponseSchema);
 
 export interface PluginHostOverrides {
+  readonly environmentId?: EnvironmentId | null;
   readonly fetchPlugins?: () => Promise<RawPluginsResponse>;
   readonly importModule?: (clientUrl: string) => Promise<unknown>;
   readonly readConfig?: (pluginId: string) => Promise<PluginConfigValues>;
   readonly writeConfig?: (pluginId: string, values: PluginConfigValues) => Promise<void>;
   readonly performAction?: (pluginId: string, action: PluginHostAction) => Promise<void>;
   readonly reportRenderFailure?: (pluginId: string, failure: PluginRenderFailure) => Promise<void>;
+  readonly readThreadShell?: OpenPluginThreadContext["readShell"];
 }
 
 const INITIAL_SNAPSHOT: PluginHostSnapshot = {
@@ -96,6 +105,7 @@ let overrides: PluginHostOverrides = {};
 let hostEnvironmentId: EnvironmentId | null = null;
 let hostConnected = false;
 let openPluginSettings: (() => void) | undefined;
+let navigateToPluginThread: ((params: PluginThreadRouteParams) => Promise<unknown>) | undefined;
 const listeners = new Set<() => void>();
 const toastedPluginIds = new Set<string>();
 const activePluginToastIds = new Set<ReturnType<typeof toastManager.add>>();
@@ -194,13 +204,34 @@ function connectedPluginEnvironment() {
 
 const pluginFetches = new Map<string, PluginFetch>();
 
-export function pluginFetch(pluginId: string): PluginFetch {
+function pluginFetch(pluginId: string): PluginFetch {
   let fetch = pluginFetches.get(pluginId);
   if (fetch === undefined) {
     fetch = (path, init) => createPluginFetch(connectedPluginEnvironment(), pluginId)(path, init);
     pluginFetches.set(pluginId, fetch);
   }
   return fetch;
+}
+
+function openHostPluginThread(threadId: string): Promise<boolean> {
+  return openPluginThread(threadId, {
+    environmentId: overrides.environmentId ?? hostEnvironmentId,
+    ...(navigateToPluginThread === undefined ? {} : { navigate: navigateToPluginThread }),
+    ...(overrides.readThreadShell === undefined ? {} : { readShell: overrides.readThreadShell }),
+    onToast: (toastId) => {
+      activePluginToastIds.add(toastId);
+    },
+  });
+}
+
+export function pluginSlotProps(plugin: LoadedPluginEntry): PluginSlotProps {
+  return {
+    pluginId: plugin.pluginId,
+    title: plugin.title,
+    apiBaseUrl: pluginApiRoutePath(plugin.pluginId),
+    fetch: pluginFetch(plugin.pluginId),
+    openThread: openHostPluginThread,
+  };
 }
 
 async function defaultFetchPlugins(): Promise<RawPluginsResponse> {
@@ -528,6 +559,8 @@ export function useLoadPluginHost(): void {
       setSnapshot(INITIAL_SNAPSHOT);
     }
     openPluginSettings = () => void router.navigate({ to: "/settings/plugins" });
+    navigateToPluginThread = (params) =>
+      router.navigate({ to: "/$environmentId/$threadId", params });
     if (connected && !hostConnected && snapshot.status !== "idle") {
       void reloadPlugins();
     } else if (connected || overrides.fetchPlugins) {
@@ -572,6 +605,7 @@ export function resetPluginHostForTests(): void {
   hostConnected = false;
   pendingRenderReports.clear();
   openPluginSettings = undefined;
+  navigateToPluginThread = undefined;
   clearPluginErrorToasts();
   setSnapshot(INITIAL_SNAPSHOT);
 }

@@ -1,0 +1,7 @@
+{
+  "id": "dd770-server-text-generation",
+  "upstreamPath": "apps/server/src/server.ts",
+  "summary": "Provide the native text generation service and settings to the Refresh plugin host.",
+  "reason": "Let plugins generate text through the same routing and quota fallback as native callers.",
+  "exitCondition": "Remove when upstream exposes the shared text generation service through a plugin host capability."
+}

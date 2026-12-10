@@ -1,0 +1,7 @@
+{
+  "id": "dd769-server-plugin-threads",
+  "upstreamPath": "apps/server/src/server.ts",
+  "summary": "Provide the native thread facade to the Refresh plugin host.",
+  "reason": "Plugin turns share the server's thread launch and management services.",
+  "exitCondition": "Remove when upstream exposes native thread lifecycle services through its plugin host."
+}

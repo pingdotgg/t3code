@@ -1,0 +1,7 @@
+{
+  "id": "dd767-mcp-plugin-tool-registry",
+  "upstreamPath": "apps/server/src/mcp/McpHttpServer.ts",
+  "summary": "Mount the Refresh plugin tool registry in the built-in MCP tool layer.",
+  "reason": "The plugin host and the built-in endpoint need the same registry for plugin-owned tools.",
+  "exitCondition": "Remove when upstream exposes a tool registration layer for plugins."
+}

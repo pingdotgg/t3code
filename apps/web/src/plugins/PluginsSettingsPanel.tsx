@@ -1,5 +1,4 @@
 import {
-  pluginApiRoutePath,
   type PluginConfigField,
   type PluginConfigSchema,
   type PluginConfigValue,
@@ -29,7 +28,7 @@ import { ensureLocalApi } from "../localApi";
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import { PluginErrorDetails, PluginSafeModeMessage } from "./PluginErrorDetails";
 import {
-  pluginFetch,
+  pluginSlotProps,
   isPluginUnhealthy,
   performPluginAction,
   readPluginConfig,
@@ -315,7 +314,6 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
   }
 
   const ConfigSlot = isHealthyEnabled ? plugin.module?.slots?.config : undefined;
-  const apiBaseUrl = pluginApiRoutePath(plugin.pluginId);
   const slotsLabel = plugin.declaredSlots.length > 0 ? plugin.declaredSlots.join(", ") : gt`None`;
 
   return (
@@ -446,12 +444,7 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
                   slot="config"
                   onError={(error) => recordPluginRenderError(plugin, error)}
                 >
-                  <ConfigSlot
-                    pluginId={plugin.pluginId}
-                    title={plugin.title}
-                    apiBaseUrl={apiBaseUrl}
-                    fetch={pluginFetch(plugin.pluginId)}
-                  />
+                  <ConfigSlot {...pluginSlotProps(plugin)} />
                 </PluginErrorBoundary>
               </div>
             ) : null}
