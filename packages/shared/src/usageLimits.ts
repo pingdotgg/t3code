@@ -912,42 +912,51 @@ interface TimedShare {
   readonly durationMs: number;
 }
 
-// Pooled quota is spendable from any member but expires at that member's reset. At the pool's
-// sustainable rate it is ahead when it would run dry before a refill and under when quota would
-// expire unspent. The floor is the least it can have left now; one member reduces to paceOf.
+// Pooled quota is spendable from any member until that member's reset discards it. Spending at the
+// pool's sustainable rate, soonest-expiring first, until every member has reset: the pool is ahead
+// when it runs dry and under when quota expires unspent. One member reduces to paceOf.
 function poolPace(shares: readonly TimedShare[], now: number) {
-  if (shares.length === 0) return null;
+  // A passed reset leaves a stale reading; judge pace again once the member reports.
+  if (shares.length === 0 || shares.some((share) => share.resetAt <= now)) return null;
   const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0);
-  const timed = shares
-    .map((share) => {
-      // A passed reset already refilled the member, whatever its last reading says.
-      const behind =
-        share.resetAt > now ? 0 : Math.floor((now - share.resetAt) / share.durationMs) + 1;
-      const capacity = (share.weight * 100) / totalWeight;
-      const used = behind > 0 ? 0 : share.usedPercent;
-      return {
-        capacity,
-        remaining: (capacity * (100 - used)) / 100,
-        at: Math.min(share.resetAt + behind * share.durationMs, now + share.durationMs),
-        rate: capacity / share.durationMs,
-      };
-    })
-    .sort((left, right) => left.at - right.at);
-  const rate = timed.reduce((sum, share) => sum + share.rate, 0);
-  const left = timed.reduce((sum, share) => sum + share.remaining, 0);
-  let floor = 0;
-  let expiring = 0;
+  const members = shares.map((share) => {
+    const capacity = (share.weight * 100) / totalWeight;
+    return {
+      capacity,
+      durationMs: share.durationMs,
+      balance: (capacity * (100 - share.usedPercent)) / 100,
+      resetAt: Math.min(share.resetAt, now + share.durationMs),
+    };
+  });
+  const rate = members.reduce((sum, member) => sum + member.capacity / member.durationMs, 0);
+  const left = members.reduce((sum, member) => sum + member.balance, 0);
+  const horizon = Math.max(...members.map((member) => member.resetAt));
+  let time = now;
   let refilled = 0;
-  let wastes = false;
-  for (const share of timed) {
-    const spendable = rate * (share.at - now);
-    floor = Math.max(floor, spendable - refilled);
-    expiring += share.remaining;
-    if (expiring - spendable > 5) wastes = true;
-    refilled += share.capacity;
+  let floor = 0;
+  let short = 0;
+  let wasted = 0;
+  for (;;) {
+    members.sort((a, b) => a.resetAt - b.resetAt);
+    const next = members[0]!;
+    if (next.resetAt > horizon) break;
+    let need = rate * (next.resetAt - time);
+    for (const member of members) {
+      const spent = Math.min(member.balance, need);
+      member.balance -= spent;
+      need -= spent;
+    }
+    short += need;
+    floor = Math.max(floor, rate * (next.resetAt - now) - refilled);
+    wasted += next.balance;
+    refilled += next.capacity;
+    time = next.resetAt;
+    next.balance = next.capacity;
+    next.resetAt += next.durationMs;
   }
-  const pace: LimitPace = left - floor < -5 ? "ahead" : wastes ? "under" : "on";
-  return { pace, floorPercent: Math.round(Math.min(100, floor)) };
+  const pace: LimitPace = short > 5 ? "ahead" : wasted > 5 ? "under" : "on";
+  // The mark sits below the reading by the slack the pool can spend, or above it by its shortfall.
+  return { pace, floorPercent: Math.round(Math.min(100, short > 0 ? left + short : floor)) };
 }
 
 /** One redeemable reset as clients offer it; `input` already names the chosen credit. */

@@ -894,44 +894,59 @@ describe("pools", () => {
       }
     }
 
-    // A hub that drains accounts in reset order leaves the later one untouched at even pace.
     for (const { members, pace, floor } of [
+      // A hub that drains accounts in reset order leaves the later one untouched at even pace.
       {
         members: [
-          [0, "2026-09-08T18:00:00.000Z"],
-          [50, "2026-09-05T06:00:00.000Z"],
+          { ...weekly, usedPercent: 0, resetsAt: "2026-09-08T18:00:00.000Z" },
+          { ...weekly, usedPercent: 50, resetsAt: "2026-09-05T06:00:00.000Z" },
         ],
         pace: "on",
         floor: 25,
       },
       {
         members: [
-          [60, "2026-09-10T00:00:00.000Z"],
-          [100, "2026-09-06T12:00:00.000Z"],
-        ],
-        pace: "ahead",
-        floor: 43,
-      },
-      {
-        members: [
-          [0, "2026-09-07T12:00:00.000Z"],
-          [0, "2026-09-04T00:00:00.000Z"],
+          { ...weekly, usedPercent: 0, resetsAt: "2026-09-07T12:00:00.000Z" },
+          { ...weekly, usedPercent: 0, resetsAt: "2026-09-04T00:00:00.000Z" },
         ],
         pace: "under",
         floor: 7,
       },
-      // A reset that already passed has refilled, whatever the last reading says.
+      // Quota that expires tomorrow cannot carry the pool to the other account's reset.
       {
         members: [
-          [50, "2026-09-06T00:00:00.000Z"],
-          [100, "2026-09-02T12:00:00.000Z"],
+          { ...weekly, usedPercent: 20, resetsAt: "2026-09-04T12:00:00.000Z" },
+          { ...weekly, usedPercent: 100, resetsAt: "2026-09-09T12:00:00.000Z" },
         ],
-        pace: "on",
-        floor: 36,
+        pace: "ahead",
+        floor: 61,
+      },
+      // The five-hour member refills three times before the daily one resets.
+      {
+        members: [
+          { ...window, usedPercent: 0, resetsAt: "2026-09-03T13:40:00.000Z" },
+          {
+            ...window,
+            usedPercent: 0,
+            windowDurationMins: 1440,
+            resetsAt: "2026-09-04T04:40:00.000Z",
+          },
+        ],
+        pace: "under",
+        floor: 51,
+      },
+      // A reset that already passed leaves a stale reading, so the pool waits for a fresh one.
+      {
+        members: [
+          { ...weekly, usedPercent: 50, resetsAt: "2026-09-06T00:00:00.000Z" },
+          { ...weekly, usedPercent: 100, resetsAt: "2026-09-02T12:00:00.000Z" },
+        ],
+        pace: null,
+        floor: null,
       },
     ] as const) {
       const [pooled] = collectLimitPools(
-        members.map(([usedPercent, resetsAt], index) => ({
+        members.map((member, index) => ({
           key: `drained-${index}`,
           driver: claude,
           displayName: `Drained ${index}`,
@@ -943,7 +958,7 @@ describe("pools", () => {
           redeem: null,
           limits: {
             checkedAt,
-            windows: [{ ...weekly, usedPercent, resetsAt }],
+            windows: [member],
           },
         })),
         now,
