@@ -323,10 +323,7 @@ export function placementWindows(
   if (routed.length > 0) {
     const scored = routed.map((account) => {
       const windows = modelUsageWindows(
-        {
-          driver: account.driver,
-          usageLimits: account.usageLimits,
-        } as ServerProvider,
+        { driver: account.driver, usageLimits: account.usageLimits },
         selection.model.includes("/")
           ? selection.model.split("/").slice(1).join("/")
           : selection.model,
