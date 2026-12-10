@@ -191,6 +191,9 @@ export function useWelcomeSetup({
   // The flow and operation ids each agent's current sign-in and install starts return.
   const heldFlowsRef = useRef(new Map<ProviderInstanceId, Promise<string | null>>());
   const heldInstallsRef = useRef(new Map<ProviderInstanceId, Promise<string | null>>());
+  // Each agent's sign-in start that has not answered yet, and its stop still running.
+  const pendingFlowsRef = useRef(new Map<ProviderInstanceId, Promise<string | null>>());
+  const stopsRef = useRef(new Map<ProviderInstanceId, Promise<string | null>>());
   // Set once the page unmounts, so no sign-in starts on its behalf afterwards.
   const closedRef = useRef(false);
   // The sign-in method the user picked under Other ways to sign in.
@@ -386,8 +389,11 @@ export function useWelcomeSetup({
     });
     const runningId = (result: Awaited<typeof request>) =>
       result._tag === "Success" && isAuthRunning(result.value) ? result.value.flowId : null;
-    heldFlowsRef.current.set(instanceId, request.then(runningId));
+    const held = request.then(runningId);
+    heldFlowsRef.current.set(instanceId, held);
+    pendingFlowsRef.current.set(instanceId, held);
     const result = await request;
+    if (pendingFlowsRef.current.get(instanceId) === held) pendingFlowsRef.current.delete(instanceId);
     setStartingSignIn((current) => withId(current, instanceId, false));
     // A stop during the start already waited for this flow and stopped it.
     if (attemptOf(instanceId) !== attempt) return;
@@ -406,23 +412,39 @@ export function useWelcomeSetup({
   };
 
   // Resolves with why the running sign-in did not stop, or null once nothing runs.
-  const cancelRunningSignIn = async (instanceId: ProviderInstanceId) => {
+  // Waits for an earlier stop, so a second click cannot start while the first sign-in still starts.
+  const cancelRunningSignIn = (instanceId: ProviderInstanceId) => {
     attemptsRef.current.set(instanceId, attemptOf(instanceId) + 1);
-    const starting = heldFlowsRef.current.get(instanceId);
+    const starting = pendingFlowsRef.current.get(instanceId);
+    pendingFlowsRef.current.delete(instanceId);
     heldFlowsRef.current.delete(instanceId);
-    const state = readAuth(instanceId);
-    // A sign-in still starting shows no flow yet; its start answers with the one to stop.
-    const flowId =
-      (state !== null && isAuthRunning(state) ? state.flowId : null) || ((await starting) ?? null);
-    if (!flowId) return null;
-    const result = await stopUnlessHeld(
-      () => heldFlowsRef.current.get(instanceId),
-      flowId,
-      () => cancelAuth({ environmentId, input: { instanceId, flowId } }),
-    );
-    return result === undefined || result._tag === "Success" || isAtomCommandInterrupted(result)
-      ? null
-      : (commandFailureMessage(result) ?? gt`Could not sign in. Try again.`);
+    const earlier = stopsRef.current.get(instanceId);
+    const stopping = (async () => {
+      await earlier;
+      // A sign-in still starting shows no flow yet; its start answers with the one to stop.
+      const started = (await starting) ?? null;
+      const state = readAuth(instanceId);
+      const flowId =
+        state !== null && isAuthRunning(state)
+          ? state.flowId
+          : state?.flowId === started
+            ? null
+            : started;
+      if (!flowId) return null;
+      const result = await stopUnlessHeld(
+        () => heldFlowsRef.current.get(instanceId),
+        flowId,
+        () => cancelAuth({ environmentId, input: { instanceId, flowId } }),
+      );
+      return result === undefined || result._tag === "Success" || isAtomCommandInterrupted(result)
+        ? null
+        : (commandFailureMessage(result) ?? gt`Could not sign in. Try again.`);
+    })();
+    stopsRef.current.set(instanceId, stopping);
+    void stopping.then(() => {
+      if (stopsRef.current.get(instanceId) === stopping) stopsRef.current.delete(instanceId);
+    });
+    return stopping;
   };
 
   // Resolves true once nothing runs in the app and the agent is still open; a failure shows on the row.
