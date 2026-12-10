@@ -7,7 +7,7 @@ import {
   type UiSurface,
 } from "@t3tools/contracts";
 
-import { hiddenSettingRowIds } from "./components/settings/managedPolicyEdit.logic";
+import { hiddenSettingRowIds } from "./plana/companyPolicy.logic";
 
 export interface UiSurfaces {
   readonly visible: (surface: UiSurface) => boolean;

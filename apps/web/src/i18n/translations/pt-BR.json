@@ -9209,22 +9209,7 @@
   "c99ddd7befe319d0": ["Saved the policy for ", ["organization"]],
   "479399190a553894": "Organização",
   "a96c8598ac960564": "Descartar alterações",
-  "205893bb09e22321": "Edit company policy",
   "0846be9859422699": "Save policy",
-  "b68b48e00ebf9580": [
-    "Editing the policy for ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " (version",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    "). Saved changes reach everyone in the organization. Rows the policy can't set are dimmed."
-  ],
   "1381f649a54865d2": "Nome",
   "0df7409935f71813": "Shown on every setting the policy locks.",
   "da4322cd004fd20e": "Organization name",
@@ -9305,7 +9290,6 @@
   "0e0d566b2967f9a0": "The T3 Chat account link tab.",
   "5f22769ea6e0ca23": "Clientes móveis",
   "4eea8b3319acab27": "The mobile clients tab in the account menu.",
-  "6d3b4c97176f5fce": "Organization admins manage their organization here after choosing Edit company policy at the top of Settings.",
   "0232524d6f27437d": "Pin a provider",
   "6d888da071961105": "No provider is pinned.",
   "68a76cecbc1e0b6d": "Adicionar variável",
@@ -21183,7 +21167,6 @@
   "aa30e856573729b0": "Blocos de código, diffs, pré-visualizações de arquivos e o terminal.",
   "08b028810a47dcf4": "Tipografia",
   "a1fdf30827883729": ["Família de ", ["title"]],
-  "41455f3acdf7c6c2": "The organization's policy can't set this.",
   "f185179de4cad4e1": [
     "Não foi possível encontrar a versão mais recente de ",
     ["label"],
@@ -21410,9 +21393,6 @@
     ["idleMinutes"],
     " min de inatividade"
   ],
-  "b0c56c28315d4004": "Policy rule",
-  "b55e418d7ea48186": "Default",
-  "5308bf90f08146cb": "Hide from users",
   "d0e96f3fe761fab8": "Endpoint de API personalizado",
   "8666717172688da8": "Verificando o status do provedor",
   "e855a298a345f695": "Aguardando o servidor informar os detalhes de instalação e autenticação.",

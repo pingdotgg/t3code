@@ -230,7 +230,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     const initialLinearFrameKey = frameKey(initialLinearFrame);
 
     // Make Linear active; Notion is in the background.
-    const unsubActiveLinear = registry.subscribe(atoms.activePageTracker(poolKeyLinear), () => {});
+    const deactivateLinear = atoms.activatePage(registry, poolKeyLinear);
     expect(registry.get(atoms.appChanges(ENV_ID))).toBe(0);
 
     // pagesChanged for "linear" bumps appChanges and refreshes active Linear in place (without evicting it).
@@ -264,8 +264,8 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     });
 
     // Switch active page to Notion; Linear is now in the background.
-    unsubActiveLinear();
-    const unsubActiveNotion = registry.subscribe(atoms.activePageTracker(poolKeyNotion), () => {});
+    deactivateLinear();
+    const deactivateNotion = atoms.activatePage(registry, poolKeyNotion);
 
     // pagesChanged for "linear" marks background Linear stale without bumping its refreshGeneration.
     atoms.applyPagesChanged(registry, ENV_ID, { app: "linear" });
@@ -274,9 +274,8 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     expect(registry.get(atoms.refreshGeneration(poolKeyLinear))).toBe(1);
 
     // Revisiting Linear clears stale and bumps refreshGeneration to trigger silent refresh.
-    unsubActiveNotion();
-    registry.refresh(atoms.activePageTracker(poolKeyLinear));
-    const unsubActiveLinear2 = registry.subscribe(atoms.activePageTracker(poolKeyLinear), () => {});
+    deactivateNotion();
+    const deactivateLinear2 = atoms.activatePage(registry, poolKeyLinear);
     expect(registry.get(atoms.stalePages)).not.toContain(poolKeyLinear);
     expect(registry.get(atoms.refreshGeneration(poolKeyLinear))).toBe(2);
 
@@ -302,7 +301,7 @@ describe("createMcpAppPagesAtoms openedPage & framePool", () => {
     unsubOpenNotion0();
     unsubOpenLinear1();
     unsubOpenLinear2();
-    unsubActiveLinear2();
+    deactivateLinear2();
     registry.dispose();
   });
 });

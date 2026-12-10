@@ -1,11 +1,8 @@
 import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 
 const CLIENT_SETTINGS_STORAGE_KEY = "t3code:client-settings:v1";
-const CLIENT_SETTINGS_EXPLICIT_KEYS_STORAGE_KEY = "t3code:client-settings-explicit-keys:v1";
-const ExplicitClientSettingKeysSchema = Schema.Array(Schema.String);
 
 function hasWindow(): boolean {
   return typeof window !== "undefined";
@@ -27,48 +24,13 @@ export function writeBrowserClientSettings(settings: ClientSettings): void {
   setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, ClientSettingsSchema);
 }
 
-export function readBrowserClientSettingsExplicitKeys(): ReadonlyArray<string> {
-  if (!hasWindow()) {
-    return [];
-  }
-  try {
-    return (
-      getLocalStorageItem(
-        CLIENT_SETTINGS_EXPLICIT_KEYS_STORAGE_KEY,
-        ExplicitClientSettingKeysSchema,
-      ) ?? []
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function writeBrowserClientSettingsExplicitKeys(keys: ReadonlySet<string>): void {
-  if (!hasWindow()) {
-    return;
-  }
-  try {
-    setLocalStorageItem(
-      CLIENT_SETTINGS_EXPLICIT_KEYS_STORAGE_KEY,
-      [...keys],
-      ExplicitClientSettingKeysSchema,
-    );
-  } catch {
-    // Ignore storage quota/availability errors for auxiliary explicit-key tracking.
-  }
-}
-
 /** Storage events fire only for other tabs' writes; a null key means storage was cleared. */
 export function subscribeBrowserClientSettingsWrites(onChange: () => void): () => void {
   if (!hasWindow()) {
     return () => undefined;
   }
   const handleStorage = (event: StorageEvent) => {
-    if (
-      event.key === CLIENT_SETTINGS_STORAGE_KEY ||
-      event.key === CLIENT_SETTINGS_EXPLICIT_KEYS_STORAGE_KEY ||
-      event.key === null
-    ) {
+    if (event.key === CLIENT_SETTINGS_STORAGE_KEY || event.key === null) {
       onChange();
     }
   };

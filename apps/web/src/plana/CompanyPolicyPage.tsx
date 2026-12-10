@@ -1,5 +1,7 @@
+import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
+  CLERK_ORG_ADMIN_ROLE,
   EnvironmentTheme,
   ProviderDriverKind,
   UiSurface,
@@ -11,10 +13,10 @@ import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var, msg } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
 import { runtimeModeConfig, runtimeModeOptions } from "../components/chat/runtimeModeConfig";
-import { policyEntry, withPolicyEntry } from "../components/settings/managedPolicyEdit.logic";
 import {
   SettingsPageContainer,
   SettingsRow,
@@ -29,21 +31,62 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select";
+import { Spinner } from "../components/ui/spinner";
 import { Switch } from "../components/ui/switch";
 import { Textarea } from "../components/ui/textarea";
+import { toastManager } from "../components/ui/toast";
 import { Toggle } from "../components/ui/toggle";
 import { useCustomThemes } from "../hooks/useCustomThemes";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { serializeThemeFile, type ThemeDefinition } from "../themePalette";
-import { useCompanyPolicy } from "./CompanyPolicyEditing";
 import {
+  policyDocumentProblem,
+  policyEntry,
   toggleAllowedDriver,
   withLimits,
+  withPolicyEntry,
   withProviderInstance,
   withPublishedTheme,
   withUi,
+  type CompanyPolicyState,
+  type ControlPlaneConnection,
   type RemoteAuditRow,
 } from "./companyPolicy.logic";
+import {
+  fetchCompanyPolicy,
+  PolicyControlPlaneError,
+  saveCompanyPolicy,
+} from "./companyPolicyState";
+import { resolvePolicyApiUrl } from "./policyApiUrl";
+
+interface AdminOrganization {
+  readonly id: string;
+  readonly name: string;
+}
+
+interface CompanyPolicySession {
+  readonly organization: AdminOrganization;
+  readonly conn: ControlPlaneConnection;
+  readonly saved: CompanyPolicyState;
+  readonly document: ManagedPolicyDocument;
+}
+
+const isPolicyControlPlaneError = Schema.is(PolicyControlPlaneError);
+
+const reportPolicyError = (
+  title: string,
+  description: string,
+  action?: { readonly label: string; readonly onClick: () => void },
+) =>
+  toastManager.add({
+    type: "error",
+    title,
+    description,
+    data: { fullDescription: true },
+    ...(action === undefined
+      ? {}
+      : { actionProps: { children: action.label, onClick: action.onClick } }),
+  });
 
 const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
 
@@ -104,24 +147,260 @@ const SURFACE_LABELS = {
 
 const UNSET = "__unset";
 
-/** Policy parts with no upstream Settings row: look, limits, provider pins, history. */
+/** Policy management page consolidated at `/settings/organization`. */
 export function CompanyPolicyPage(): ReactNode {
-  const { session, update } = useCompanyPolicy();
-  if (session === null) {
+  const apiUrl = resolvePolicyApiUrl();
+  if (apiUrl === null || !hasCloudPublicConfig()) {
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">
-          <T>
-            Organization admins manage their organization here after choosing Edit company policy at
-            the top of Settings.
-          </T>
+          <T>This page is not available.</T>
         </p>
       </SettingsPageContainer>
     );
   }
+  return <ClerkCompanyPolicyPage apiUrl={apiUrl} />;
+}
+
+function ClerkCompanyPolicyPage(props: { readonly apiUrl: string }): ReactNode {
+  const gt = useGT();
+  const clerk = useClerk();
+  const { isLoaded, isSignedIn, orgId: activeOrgId } = useAuth();
+  const { userMemberships } = useOrganizationList({
+    userMemberships: { infinite: true, pageSize: 100 },
+  });
+  const { hasNextPage, isFetching, fetchNext } = userMemberships;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pages through Clerk's membership list until every organization is loaded
+  useEffect(() => {
+    if (hasNextPage && !isFetching) fetchNext?.();
+  }, [hasNextPage, isFetching, fetchNext]);
+
+  const organizations: ReadonlyArray<AdminOrganization> = (userMemberships.data ?? [])
+    .filter((membership) => membership.role === CLERK_ORG_ADMIN_ROLE)
+    .map((membership) => ({ id: membership.organization.id, name: membership.organization.name }));
+
+  const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
+  const [session, setSession] = useState<CompanyPolicySession | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const requestGeneration = useRef(0);
+  const attemptedOrgId = useRef<string | null>(null);
+
+  const selectedOrg =
+    organizations.find((org) => org.id === selectedOrgId) ??
+    organizations.find((org) => org.id === activeOrgId) ??
+    organizations[0];
+
+  const makeConnection = (organization: AdminOrganization): ControlPlaneConnection => ({
+    apiUrl: props.apiUrl,
+    orgId: organization.id,
+    getBearerToken: async () => {
+      if (!clerk.session) return null;
+      const previousOrgId = clerk.organization?.id ?? null;
+      // Clerk JS ignores `organizationId` for template tokens, so temporarily activate `organization`.
+      const switched = previousOrgId !== organization.id;
+      if (switched) {
+        await clerk.setActive({ organization: organization.id });
+      }
+      const restorePreviousOrg = async () => {
+        if (switched && previousOrgId !== null && clerk.session) {
+          await clerk.setActive({ organization: previousOrgId }).catch(() => undefined);
+        }
+      };
+      try {
+        const token = (await clerk.session?.getToken(resolveRelayClerkTokenOptions())) ?? null;
+        await restorePreviousOrg();
+        return token;
+      } catch (error) {
+        await restorePreviousOrg();
+        throw error;
+      }
+    },
+  });
+
+  const load = async (organization: AdminOrganization) => {
+    const generation = requestGeneration.current + 1;
+    requestGeneration.current = generation;
+    const conn = makeConnection(organization);
+    setBusy(true);
+    setLoadError(null);
+    try {
+      const saved = await fetchCompanyPolicy(conn);
+      if (requestGeneration.current !== generation) return;
+      setBusy(false);
+      setSession({
+        organization,
+        conn,
+        saved,
+        document: saved.document,
+      });
+    } catch (error) {
+      if (requestGeneration.current !== generation) return;
+      const message = error instanceof Error ? error.message : String(error);
+      setBusy(false);
+      setLoadError(message);
+      reportPolicyError(gt`Could not load the company policy`, message);
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the selected organization's policy from the control plane
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn || selectedOrg === undefined) return;
+    if (attemptedOrgId.current === selectedOrg.id) return;
+    attemptedOrgId.current = selectedOrg.id;
+    void load(selectedOrg);
+  });
+
+  if (!isLoaded || !isSignedIn || organizations.length === 0) {
+    return (
+      <SettingsPageContainer>
+        <p className="text-sm text-muted-foreground">
+          <T>Your organization has not made any settings pages available here.</T>
+        </p>
+      </SettingsPageContainer>
+    );
+  }
+
+  if (session === null) {
+    return (
+      <SettingsPageContainer>
+        {loadError !== null ? (
+          <div className="flex items-center gap-3">
+            <p className="text-sm text-destructive-foreground">{loadError}</p>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => selectedOrg && void load(selectedOrg)}
+            >
+              <T>Try again</T>
+            </Button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Spinner className="size-4" />
+            <T>Loading…</T>
+          </div>
+        )}
+      </SettingsPageContainer>
+    );
+  }
+
+  const update: Update = (change) => {
+    if (busy) return;
+    setSession((current) =>
+      current === null ? null : { ...current, document: change(current.document) },
+    );
+  };
+
+  const dirty = JSON.stringify(session.document) !== JSON.stringify(session.saved.document);
+  const problem = policyDocumentProblem(session.document);
+
+  const save = async () => {
+    const generation = requestGeneration.current + 1;
+    requestGeneration.current = generation;
+    setBusy(true);
+    const { organization, conn, saved, document } = session;
+    try {
+      const nextSaved = await saveCompanyPolicy({
+        conn,
+        document,
+        etag: saved.etag,
+        previousAuditEntries: saved.auditEntries,
+      });
+      if (requestGeneration.current !== generation) return;
+      setBusy(false);
+      setSession({
+        organization,
+        conn,
+        saved: nextSaved,
+        document: nextSaved.document,
+      });
+      toastManager.add({
+        type: "success",
+        title: gt`Saved the policy for ${{ organization: organization.name }}`,
+      });
+    } catch (error) {
+      if (requestGeneration.current !== generation) return;
+      setBusy(false);
+      const conflict = isPolicyControlPlaneError(error) && error.conflict === true;
+      reportPolicyError(
+        gt`Policy not saved`,
+        error instanceof Error ? error.message : String(error),
+        conflict ? { label: gt`Reload`, onClick: () => void load(organization) } : undefined,
+      );
+    }
+  };
+
   const { document } = session;
   return (
     <SettingsPageContainer>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card/50 px-3 py-2">
+        <div className="flex items-center gap-2">
+          {organizations.length > 1 ? (
+            <Select
+              disabled={busy || dirty}
+              value={session.organization.id}
+              onValueChange={(id) => {
+                const organization = organizations.find((org) => org.id === id);
+                if (organization) {
+                  setSelectedOrgId(organization.id);
+                  attemptedOrgId.current = organization.id;
+                  void load(organization);
+                }
+              }}
+            >
+              <SelectTrigger size="xs" aria-label={gt`Organization`}>
+                <span>{session.organization.name}</span>
+              </SelectTrigger>
+              <SelectPopup>
+                {organizations.map((org) => (
+                  <SelectItem key={org.id} value={org.id}>
+                    {org.name}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          ) : (
+            <span className="text-sm font-medium">{session.organization.name}</span>
+          )}
+          <span className="text-xs text-muted-foreground">v{session.saved.version}</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {dirty ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              onClick={() =>
+                setSession((current) =>
+                  current === null ? null : { ...current, document: current.saved.document },
+                )
+              }
+            >
+              {gt`Discard changes`}
+            </Button>
+          ) : (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void load(session.organization)}
+            >
+              {gt`Reload`}
+            </Button>
+          )}
+          <Button
+            size="xs"
+            disabled={busy || !dirty || problem !== undefined}
+            onClick={() => void save()}
+          >
+            <T>Save policy</T>
+          </Button>
+        </div>
+      </div>
+      {problem !== undefined ? (
+        <p className="text-sm text-destructive-foreground">{problem}</p>
+      ) : null}
       <OrganizationSection document={document} update={update} />
       <LookSection document={document} update={update} />
       <HiddenSurfacesSection document={document} update={update} />

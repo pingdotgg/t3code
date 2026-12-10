@@ -6,11 +6,11 @@ import { CheckIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { DESKTOP_DOWNLOAD_URL } from "~/branding";
+import { isManualPairingAllowed } from "~/hostedPairing";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { useAppName } from "../hooks/useAppName";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
-import { resolveCurrentHostedEmptyMode } from "../plana/hostedEmptyMode.logic";
 import { PlanaHostedEmptyState } from "../plana/PlanaHostedEmptyState";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
@@ -21,11 +21,31 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { SidebarInset } from "./ui/sidebar";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
+type HostedEmptyMode =
+  | "local-off"
+  | "plana-unconfigured"
+  | "plana-hosted"
+  | "t3-connect"
+  | "manual-pairing";
+
+export function resolveHostedEmptyMode(input: {
+  readonly cloudEnabled: boolean;
+  readonly localEnvironmentOff: boolean;
+  readonly manualPairingAllowed: boolean;
+}): HostedEmptyMode {
+  if (input.localEnvironmentOff) return "local-off";
+  if (!input.manualPairingAllowed) {
+    return input.cloudEnabled ? "plana-hosted" : "plana-unconfigured";
+  }
+  return input.cloudEnabled ? "t3-connect" : "manual-pairing";
+}
+
 /** Home screen for the hosted app before any computer is added. */
 export function HostedEmptyState() {
-  const mode = resolveCurrentHostedEmptyMode({
+  const mode = resolveHostedEmptyMode({
     cloudEnabled: hasCloudPublicConfig(),
     localEnvironmentOff: isLocalEnvironmentDisabled(),
+    manualPairingAllowed: isManualPairingAllowed(),
   });
   const appName = useAppName();
 

@@ -2,7 +2,6 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
-import { useManagedPolicyEditor } from "./managedPolicyEdit";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
 import {
@@ -914,9 +913,6 @@ function DeviceIntegrationControls({
     "hub" | "check" | "agent" | "update-hub" | "update-agent" | null
   >(null);
   const { busy } = deviceHubReadiness(state);
-  const editingPolicy = useManagedPolicyEditor() !== null;
-  const policyDeviceSupport = useScopedSettings((settings) => settings.enableDeviceSupport);
-  const policyAgentAccess = useScopedSettings((settings) => settings.enableAgentDeviceAccess);
 
   const update = async (
     kind: NonNullable<typeof pending>,
@@ -1028,25 +1024,21 @@ function DeviceIntegrationControls({
             {pending === "hub" ? <DeviceHubSetupStatus state={state} pending compact /> : null}
             <ScopedSwitch
               settingKeys={["enableDeviceSupport"]}
-              checked={editingPolicy ? policyDeviceSupport : enabled}
+              checked={enabled}
               disabled={
-                editingPolicy
-                  ? false
-                  : !canConfigure ||
-                    projectScope ||
-                    !loaded ||
-                    !environmentId ||
-                    busy ||
-                    pending !== null
+                !canConfigure ||
+                projectScope ||
+                !loaded ||
+                !environmentId ||
+                busy ||
+                pending !== null
               }
               aria-label={gt`Device hub`}
               onCheckedChange={(checked) =>
-                editingPolicy
-                  ? updateSettings({ enableDeviceSupport: Boolean(checked) })
-                  : void update("hub", {
-                      enabled: Boolean(checked),
-                      ...(checked ? {} : { agentAccessEnabled: false }),
-                    })
+                void update("hub", {
+                  enabled: Boolean(checked),
+                  ...(checked ? {} : { agentAccessEnabled: false }),
+                })
               }
             />
           </>
@@ -1071,18 +1063,16 @@ function DeviceIntegrationControls({
             {pending === "agent" ? <AgentDeviceSetupStatus state={state} pending compact /> : null}
             <ScopedSwitch
               settingKeys={["enableAgentDeviceAccess"]}
-              checked={editingPolicy ? policyAgentAccess : agentAccessEnabled}
+              checked={agentAccessEnabled}
               disabled={
-                editingPolicy
-                  ? false
-                  : !canConfigure ||
-                    connectedEnvironments.length === 0 ||
-                    (!projectScope && (!loaded || !anyHubEnabled || busy)) ||
-                    pending !== null
+                !canConfigure ||
+                connectedEnvironments.length === 0 ||
+                (!projectScope && (!loaded || !anyHubEnabled || busy)) ||
+                pending !== null
               }
               aria-label={gt`Agent device access`}
               onCheckedChange={(checked) =>
-                projectScope || editingPolicy
+                projectScope
                   ? updateSettings({ enableAgentDeviceAccess: Boolean(checked) })
                   : void update("agent", { agentAccessEnabled: Boolean(checked) })
               }

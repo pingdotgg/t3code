@@ -255,23 +255,14 @@ it("uses the environment's model preferences after migration, including empty li
   expect(merged.providerModelPreferences).toEqual({});
 });
 
-it("keeps an explicitly chosen built-in default value across reload over a policy default", async () => {
-  const storage = new Map<string, string>();
-  const target = new EventTarget();
-  vi.stubGlobal(
-    "window",
-    Object.assign(target, {
-      localStorage: {
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => storage.set(key, value),
-        removeItem: (key: string) => storage.delete(key),
-      },
-    }),
-  );
+it("applies unlocked policy defaults while preserving non-default user values and enforcing locks across reload", async () => {
   appAtomRegistry.set(server.policy, {
     organization: "Plana",
     lockedSettings: [],
-    clientSettings: { language: { value: "sv", locked: false } },
+    clientSettings: {
+      language: { value: "sv", locked: false },
+      toolCallVisibility: { value: "hideAll", locked: true },
+    },
   });
   try {
     let durable = DEFAULT_CLIENT_SETTINGS;
@@ -282,16 +273,18 @@ it("keeps an explicitly chosen built-in default value across reload over a polic
 
     await ensureClientSettingsHydrated();
     expect(getClientSettings().language).toBe("sv");
+    expect(getClientSettings().toolCallVisibility).toBe("hideAll");
 
-    await persistClientSettingsPatch({ language: "en" });
-    expect(getClientSettings().language).toBe("en");
+    // Non-default user override persists across reload; locked writes are dropped.
+    await persistClientSettingsPatch({ language: "de", toolCallVisibility: "showAll" });
+    expect(getClientSettings().language).toBe("de");
+    expect(getClientSettings().toolCallVisibility).toBe("hideAll");
 
-    // Simulate reload: in-memory state resets, durable settings + explicit keys remain in storage.
     __resetClientSettingsPersistenceForTests();
     await ensureClientSettingsHydrated();
-    expect(getClientSettings().language).toBe("en");
+    expect(getClientSettings().language).toBe("de");
+    expect(getClientSettings().toolCallVisibility).toBe("hideAll");
   } finally {
     appAtomRegistry.set(server.policy, undefined);
-    vi.unstubAllGlobals();
   }
 });

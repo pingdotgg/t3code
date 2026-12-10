@@ -105,7 +105,7 @@ vi.mock("../state/use-atom-command", () => ({
   },
 }));
 
-import { HostedEmptyState } from "./HostedEmptyState";
+import { HostedEmptyState, resolveHostedEmptyMode } from "./HostedEmptyState";
 import { SidebarProvider } from "./ui/sidebar";
 
 function HostedEmptyStateHarness() {
@@ -278,5 +278,27 @@ describe("HostedEmptyState", () => {
 
     await page.getByRole("button", { name: "Sign out" }).click();
     expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ localEnvironmentOff: true, cloudEnabled: false, manualPairingAllowed: false }, "local-off"],
+    [{ localEnvironmentOff: true, cloudEnabled: true, manualPairingAllowed: false }, "local-off"],
+    [{ localEnvironmentOff: true, cloudEnabled: false, manualPairingAllowed: true }, "local-off"],
+    [{ localEnvironmentOff: true, cloudEnabled: true, manualPairingAllowed: true }, "local-off"],
+    [
+      { localEnvironmentOff: false, cloudEnabled: false, manualPairingAllowed: false },
+      "plana-unconfigured",
+    ],
+    [
+      { localEnvironmentOff: false, cloudEnabled: true, manualPairingAllowed: false },
+      "plana-hosted",
+    ],
+    [
+      { localEnvironmentOff: false, cloudEnabled: false, manualPairingAllowed: true },
+      "manual-pairing",
+    ],
+    [{ localEnvironmentOff: false, cloudEnabled: true, manualPairingAllowed: true }, "t3-connect"],
+  ] as const)("resolves mode %o -> %s", (input, expected) => {
+    expect(resolveHostedEmptyMode(input)).toBe(expected);
   });
 });

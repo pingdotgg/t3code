@@ -9125,22 +9125,7 @@
   "c99ddd7befe319d0": ["Sparade policyn för ", ["organization"]],
   "479399190a553894": "Organisation",
   "a96c8598ac960564": "Kasta ändringar",
-  "205893bb09e22321": "Redigera företagets policy",
   "0846be9859422699": "Spara policy",
-  "b68b48e00ebf9580": [
-    "Redigerar policyn för ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " (version",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    "). Sparade ändringar når alla i organisationen. Rader som policyn inte kan styra är nedtonade."
-  ],
   "1381f649a54865d2": "Namn",
   "0df7409935f71813": "Visas på varje inställning som policyn låser.",
   "da4322cd004fd20e": "Organisationens namn",
@@ -9221,7 +9206,6 @@
   "0e0d566b2967f9a0": "Fliken för T3 Chat-kontokoppling.",
   "5f22769ea6e0ca23": "Mobilklienter",
   "4eea8b3319acab27": "Fliken för mobilklienter i kontomenyn.",
-  "6d3b4c97176f5fce": "Organisationens administratörer hanterar organisationen här efter att ha valt Redigera företagets policy högst upp i Inställningar.",
   "0232524d6f27437d": "Fäst en leverantör",
   "6d888da071961105": "Ingen leverantör är fäst.",
   "68a76cecbc1e0b6d": "Lägg till variabel",
@@ -21057,7 +21041,6 @@
   "aa30e856573729b0": "Kodblock, diffar, förhandsvisningar av filer och terminalen.",
   "08b028810a47dcf4": "Typografi",
   "a1fdf30827883729": ["Teckensnittsfamilj för ", ["title"]],
-  "41455f3acdf7c6c2": "Organisationens policy kan inte styra det här.",
   "f185179de4cad4e1": [
     "Kunde inte hitta den senaste versionen av ",
     ["label"],
@@ -21275,9 +21258,6 @@
     ["idleMinutes"],
     " inaktiva min"
   ],
-  "b0c56c28315d4004": "Policyregel",
-  "b55e418d7ea48186": "Standard",
-  "5308bf90f08146cb": "Dölj för användare",
   "d0e96f3fe761fab8": "Anpassad API-slutpunkt",
   "8666717172688da8": "Kontrollerar leverantörsstatus",
   "e855a298a345f695": "Väntar på att servern rapporterar detaljer om installation och autentisering.",

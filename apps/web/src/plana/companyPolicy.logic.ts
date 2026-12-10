@@ -1,10 +1,14 @@
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { settingsHoldCredential } from "@t3tools/client-runtime/settings-credentials";
 import {
+  ClientSettingsSchema,
   EnvironmentTheme,
   ManagedPolicyDocument,
   ProviderDriverKind,
+  ServerSettings,
+  type AuditLogEntry,
   type ManagedPolicyLimits,
+  type ManagedPolicySetting,
   type ManagedPolicyUi,
   type ManagedProviderInstance,
 } from "@t3tools/contracts";
@@ -12,14 +16,122 @@ import {
   validateManagedClientSettings,
   validateManagedServerSettings,
 } from "@t3tools/shared/managedPolicySettings";
-import type { AuditLogEntry } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
-import type { ManagedSettingRef } from "../components/settings/managedPolicyEdit.logic";
+import type { SettingsSearchItemId } from "../components/settings/settingsSearch";
 import { m } from "../i18n/messages";
-import { CLIENT_SETTING_ADMIN, SERVER_SETTING_ADMIN } from "./policyAdminSettings";
+
+type AdminTable<Fields> = { readonly [Key in keyof Fields]?: SettingsSearchItemId };
+
+export const SERVER_SETTING_ADMIN = {
+  responseStreamingMode: "response-streaming",
+  enableProviderUpdateChecks: "provider-update-checks",
+  continueThreadsAfterServerUpdate: "continue-threads-after-server-update",
+  keepAwakeWhileAgentsWork: "keep-awake-while-agents-work",
+  requireConnectDeviceApproval: "connect-device-approval",
+  enableAgentBrowserAccess: "agent-browser-access",
+  defaultAutoPull: "automatic-pull",
+  defaultRuntimeMode: "default-permissions",
+  enableAgentDeviceAccess: "agent-device-access",
+  enableDeviceSupport: "device-hub",
+  idleCompaction: "compact-idle-threads",
+  snoozeLimitedThreads: "snooze-limited-threads",
+  autoResumeLimitedThreads: "auto-resume-limited-threads",
+  guestSharingEnabled: "guest-links",
+  linkedEnvironmentsEnabled: "linked-environments-beta",
+  workflowsEnabled: "workflows-beta",
+  promptSuggestionsEnabled: "prompt-suggestions-beta",
+  mcpGatewayEnabled: "mcp-gateway-beta",
+  backgroundActivity: "background-activity",
+  newWorktreesStartFromOrigin: "start-from-origin",
+  branchNamingMode: "worktree-branch-naming",
+  removeAgentCreditsOnMerge: "remove-agent-credits-on-merge",
+  reviewGuidesEnabled: "review-guides",
+} satisfies AdminTable<typeof ServerSettings.fields>;
+
+export const CLIENT_SETTING_ADMIN = {
+  notificationMode: "thread-notifications",
+  chatWidth: "chat-width",
+  confirmThreadArchive: "archive-confirmation",
+  confirmThreadDelete: "delete-confirmation",
+  fontFamilySans: "interface-font",
+  sendShortcut: "send-shortcut",
+  followUpBehavior: "follow-up-behavior",
+  proactivePanelsEnabled: "proactive-panels",
+  showSkillsInSlashMenu: "skills-in-slash-menu",
+  toolCallVisibility: "tool-call-visibility",
+  sidebarRowLayout: "sidebar-row-layout",
+  timestampFormat: "time-format",
+  language: "language",
+} satisfies AdminTable<typeof ClientSettingsSchema.fields>;
+
+const CLIENT_SETTING_PATHS_BY_ROW: ReadonlyMap<string, ReadonlyArray<string>> = (() => {
+  const byRow = new Map<string, Array<string>>();
+  for (const [key, rowId] of Object.entries(CLIENT_SETTING_ADMIN)) {
+    const existing = byRow.get(rowId);
+    if (existing) existing.push(key);
+    else byRow.set(rowId, [key]);
+  }
+  return byRow;
+})();
+
+export function clientSettingPathsForRow(rowId: string | undefined): ReadonlyArray<string> {
+  return rowId === undefined ? [] : (CLIENT_SETTING_PATHS_BY_ROW.get(rowId) ?? []);
+}
+
+/** The Settings rows a policy's `ui.hiddenSettings` hides. */
+export function hiddenSettingRowIds(hiddenSettings: ReadonlyArray<string>): ReadonlySet<string> {
+  const tables: ReadonlyArray<Readonly<Record<string, SettingsSearchItemId>>> = [
+    SERVER_SETTING_ADMIN,
+    CLIENT_SETTING_ADMIN,
+  ];
+  return new Set(
+    hiddenSettings.flatMap((key) =>
+      tables.flatMap((table) => {
+        const rowId = table[key];
+        return rowId ? [rowId] : [];
+      }),
+    ),
+  );
+}
+
+type ManagedSettingScope = "server" | "client";
+
+/** A top-level setting a policy manages: `settings.<key>` or `clientSettings.<key>`. */
+export interface ManagedSettingRef {
+  readonly scope: ManagedSettingScope;
+  readonly key: string;
+}
+
+const policyField = (scope: ManagedSettingScope) =>
+  scope === "server" ? ("settings" as const) : ("clientSettings" as const);
+
+export function policyEntry(
+  document: ManagedPolicyDocument,
+  ref: ManagedSettingRef,
+): ManagedPolicySetting | undefined {
+  return document[policyField(ref.scope)]?.[ref.key];
+}
+
+/** Sets one setting's entry, or removes it with `undefined` so users choose for themselves. */
+export function withPolicyEntry(
+  document: ManagedPolicyDocument,
+  ref: ManagedSettingRef,
+  entry: ManagedPolicySetting | undefined,
+): ManagedPolicyDocument {
+  const field = policyField(ref.scope);
+  // A hand-written policy may manage one field of the setting; this entry replaces those too.
+  const rest = Object.fromEntries(
+    Object.entries(document[field] ?? {}).filter(
+      ([path]) => path !== ref.key && !path.startsWith(`${ref.key}.`),
+    ),
+  );
+  const next = entry === undefined ? rest : { ...rest, [ref.key]: entry };
+  const { [field]: _old, ...others } = document;
+  return Object.keys(next).length === 0 ? others : { ...others, [field]: next };
+}
 
 /** A change to some fields, where `undefined` removes one. */
 export type FieldPatch<A> = { readonly [K in keyof A]?: A[K] | undefined };
@@ -41,27 +153,6 @@ export interface CompanyPolicyState {
   readonly etag: string;
   readonly version: number;
   readonly auditEntries: ReadonlyArray<RemoteAuditRow>;
-}
-
-const SETTING_BY_ROW = new Map<string, ManagedSettingRef>([
-  ...Object.entries(SERVER_SETTING_ADMIN).map(
-    ([key, rowId]) => [rowId, { scope: "server", key }] as const,
-  ),
-  ...Object.entries(CLIENT_SETTING_ADMIN).map(
-    ([key, rowId]) => [rowId, { scope: "client", key }] as const,
-  ),
-]);
-const SETTING_BY_KEY = new Map<string, ManagedSettingRef>(
-  [...SETTING_BY_ROW.values()].map((ref) => [ref.key, ref]),
-);
-
-/** The setting an admin manages from a Settings row, or null when that row isn't manageable. */
-export function settingForRow(rowId: string | undefined): ManagedSettingRef | null {
-  return rowId === undefined ? null : (SETTING_BY_ROW.get(rowId) ?? null);
-}
-
-export function settingForKey(key: string): ManagedSettingRef | null {
-  return SETTING_BY_KEY.get(key) ?? null;
 }
 
 function compactSection<T extends Record<string, unknown>>(

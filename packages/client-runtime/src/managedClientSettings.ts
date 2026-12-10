@@ -13,25 +13,39 @@ import * as Schema from "effect/Schema";
 const encodeClientSettingsSync = Schema.encodeSync(ClientSettingsSchema);
 const decodeClientSettingsExit = Schema.decodeUnknownExit(ClientSettingsSchema);
 
-const isExplicitlyPersistedKey = (
-  persistedKeys: ReadonlySet<string> | undefined,
-  path: string,
-): boolean => {
-  if (persistedKeys === undefined) return false;
-  const head = path.split(".")[0];
-  return persistedKeys.has(path) || (head !== undefined && persistedKeys.has(head));
+const getNestedPath = (tree: unknown, segments: ReadonlyArray<string>): unknown => {
+  let current = tree;
+  for (const segment of segments) {
+    if (!isPlainRecord(current)) return undefined;
+    current = current[segment];
+  }
+  return current;
+};
+
+const jsonEquals = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return (
+      left.length === right.length && left.every((item, index) => jsonEquals(item, right[index]))
+    );
+  }
+  if (isPlainRecord(left) && isPlainRecord(right)) {
+    const leftKeys = Object.keys(left);
+    if (leftKeys.length !== Object.keys(right).length) return false;
+    return leftKeys.every((key) => Object.hasOwn(right, key) && jsonEquals(left[key], right[key]));
+  }
+  return false;
 };
 
 /**
- * Resolve effective `ClientSettings`: built-in, then policy defaults for keys the user has not
- * saved, then the user's own values, then policy locks.
+ * Resolve effective `ClientSettings`: built-in, then policy defaults for keys still at the
+ * built-in default, then the user's own values, then policy locks.
  */
 export function applyManagedClientSettings(input: {
   readonly persisted: ClientSettings;
-  readonly persistedKeys?: ReadonlySet<string> | undefined;
   readonly policy: Pick<ManagedPolicySummary, "clientSettings"> | undefined;
 }): ClientSettings {
-  const { persisted, persistedKeys, policy } = input;
+  const { persisted, policy } = input;
   const managedEntries = policy?.clientSettings;
   if (managedEntries === undefined || Object.keys(managedEntries).length === 0) {
     return persisted;
@@ -58,8 +72,14 @@ export function applyManagedClientSettings(input: {
   };
 
   for (const [path, setting] of Object.entries(managedEntries)) {
-    if (setting.locked || isExplicitlyPersistedKey(persistedKeys, path)) continue;
-    addOverlay(path.split("."), setting.value, false);
+    if (setting.locked) continue;
+    const segments = path.split(".");
+    if (
+      !jsonEquals(getNestedPath(currentEncoded, segments), getNestedPath(builtInEncoded, segments))
+    ) {
+      continue;
+    }
+    addOverlay(segments, setting.value, false);
   }
   for (const [path, setting] of Object.entries(managedEntries)) {
     if (!setting.locked) continue;

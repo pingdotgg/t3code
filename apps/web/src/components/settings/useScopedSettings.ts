@@ -23,7 +23,6 @@ import { readEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
-import { useManagedPolicyEditor, useManagedPolicyWrite } from "./managedPolicyEdit";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import {
   createScopedSettingsWriter,
@@ -46,16 +45,12 @@ export function useScopedSettings<T = UnifiedSettings>(
   selector?: (settings: UnifiedSettings) => T,
 ): T {
   const { target } = useSettingsScope();
-  const editor = useManagedPolicyEditor();
-  const merged = useMergedSettings(target?.settings ?? DEFAULT_SERVER_SETTINGS, selector);
-  if (editor === null) return merged;
-  return selector ? selector(editor.settings) : (editor.settings as T);
+  return useMergedSettings(target?.settings ?? DEFAULT_SERVER_SETTINGS, selector);
 }
 
 export function useScopedSettingsMixed(keys: readonly (keyof ServerSettings)[]): boolean {
   const { targets } = useSettingsScope();
-  const editor = useManagedPolicyEditor();
-  return editor === null && scopedSettingsAreMixed(targets, keys);
+  return scopedSettingsAreMixed(targets, keys);
 }
 
 export function useScopedSettingSource(keys: readonly (keyof ServerSettings)[]) {
@@ -147,16 +142,13 @@ function useRunScopedPlan() {
 export function useUpdateScopedSettings() {
   const { scope, environments, deviceOnly } = useSettingsScope();
   const run = useRunScopedPlan();
-  const writePolicy = useManagedPolicyWrite();
   /** `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. */
   return (patch: ScopedSettingsPatch, options?: { readonly onFailed?: () => void }) =>
-    writePolicy
-      ? writePolicy(patch)
-      : run(
-          environments,
-          (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly }),
-          options?.onFailed,
-        );
+    run(
+      environments,
+      (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly }),
+      options?.onFailed,
+    );
 }
 
 export function useClearScopedSettings() {

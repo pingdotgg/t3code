@@ -70,8 +70,9 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { resolvePolicyApiUrl } from "../../plana/policyApiUrl";
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
-import { useManagedPolicyEditor } from "./managedPolicyEdit";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -155,7 +156,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const { settingsSectionVisible } = usePrimaryUiSurfaces();
-  const policyEditing = useManagedPolicyEditor() !== null;
+  const showOrganizationSettings = hasCloudPublicConfig() && resolvePolicyApiUrl() !== null;
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroups(
@@ -166,7 +167,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       ...group,
       paths: group.paths.filter(
         (path) =>
-          policyEditing || (settingsSectionVisible(path) && path !== "/settings/organization"),
+          settingsSectionVisible(path) &&
+          (path !== "/settings/organization" || showOrganizationSettings),
       ),
     }))
     .filter((group) => group.paths.length > 0);

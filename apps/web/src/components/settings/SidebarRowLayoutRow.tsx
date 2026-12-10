@@ -59,6 +59,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 
 import { cn } from "~/lib/utils";
+import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
@@ -105,12 +106,9 @@ import {
 } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
-function useSaveLayout() {
-  const updateSettings = useUpdateScopedSettings();
-  return (layout: SidebarRowLayout) =>
-    updateSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
+function saveLayout(layout: SidebarRowLayout) {
+  updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
 }
 
 function useItemLabel() {
@@ -123,9 +121,8 @@ export function SidebarRowLayoutRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const isDefault = isDefaultSidebarRowLayout(
-    resolveSidebarRowLayout(useScopedSettings((settings) => settings.sidebarRowLayout)),
+    resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
   );
-  const saveLayout = useSaveLayout();
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
@@ -199,9 +196,8 @@ function SidebarRowLayoutEditor({
   const gt = useGT();
   const label = useItemLabel();
   const layout = resolveSidebarRowLayout(
-    useScopedSettings((settings) => settings.sidebarRowLayout),
+    useClientSettings((settings) => settings.sidebarRowLayout),
   );
-  const saveLayout = useSaveLayout();
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -565,7 +561,6 @@ function useFormLabel() {
 function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken; name: string }) {
   const gt = useGT();
   const formLabel = useFormLabel();
-  const saveLayout = useSaveLayout();
   return (
     <Menu>
       <MenuTrigger
@@ -703,7 +698,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const environments = useEnvironmentIdentities();
   const machines = useEnvironmentMachines();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
-  const timestampFormat = useScopedSettings((settings) => settings.timestampFormat);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
   const [several, setSeveral] = useState<boolean | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
@@ -882,7 +877,6 @@ function ItemFace(props: { token: SidebarRowToken }) {
 function RowHeightChoice(props: { layout: SidebarRowLayout }) {
   const gt = useGT();
   const fixed = props.layout.keepLines.length > 0;
-  const saveLayout = useSaveLayout();
   const setFixed = (kept: boolean) =>
     saveLayout(
       setSidebarRowLineKept(setSidebarRowLineKept(props.layout, "middle", kept), "bottom", kept),
