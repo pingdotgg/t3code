@@ -76,7 +76,9 @@ final class ToolPane: UIViewController {
         switcher.isHidden = !needsSwitcher
         bottom?.isActive = false
         bottom = tools.view.bottomAnchor.constraint(equalTo: needsSwitcher ? switcher.topAnchor : view.bottomAnchor)
-        bottom?.isActive = true
+        // A fold can remove the tools before changing the switcher. Reattach
+        // activates this constraint when the views share a parent again.
+        bottom?.isActive = tools.view.superview === view
     }
 
     private func addButton(_ title: String, symbol: String, id: String, active: Bool, run: @escaping () -> Void) {
