@@ -3253,17 +3253,14 @@ export const NewThreadViewNoDeps = Html.component({
             : null) ??
           currentRef(h.queries));
     const branchQuery = model.branchQuery.trim();
-    const normalizedBranchQuery = branchQuery.toLowerCase();
-    const sanitizedBranchQuery = sanitizeNewRefName(normalizedBranchQuery);
+    const sanitizedBranchQuery = sanitizeNewRefName(branchQuery);
     const branchMatches =
-      normalizedBranchQuery.length === 0
+      branchQuery.length === 0
         ? model.refs
         : model.refs.filter(
             (ref) =>
-              refSearchMatches(ref.name, normalizedBranchQuery) ||
-              (sanitizedBranchQuery.length > 0 &&
-                sanitizedBranchQuery !== normalizedBranchQuery &&
-                refSearchMatches(ref.name, sanitizedBranchQuery)),
+              refSearchMatches(ref.name, branchQuery) ||
+              (sanitizedBranchQuery.length > 0 && refSearchMatches(ref.name, sanitizedBranchQuery)),
           );
     // apps/web offers a new ref while picking the checkout's branch, not a worktree's base.
     const newRefName = sanitizeNewRefName(branchQuery);

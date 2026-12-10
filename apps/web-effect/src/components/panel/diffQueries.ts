@@ -502,11 +502,11 @@ export function filterBaseRefChoices(
   choices: ReadonlyArray<BaseRefChoice>,
   query: string,
 ): ReadonlyArray<BaseRefChoice> {
-  const normalizedQuery = query.trim();
-  if (normalizedQuery.length === 0) return choices;
+  const trimmed = query.trim();
+  if (trimmed.length === 0) return choices;
   return choices.filter((choice) =>
     [choice.label, choice.local ?? "", choice.remote ?? ""].some((name) =>
-      refSearchMatches(name, normalizedQuery),
+      refSearchMatches(name, trimmed),
     ),
   );
 }

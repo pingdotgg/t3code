@@ -13,4 +13,15 @@ describe("filterBaseRefChoices", () => {
       ["κόσμος"],
     );
   });
+
+  it("finds a branch typed with a decomposed accent", () => {
+    const choices = buildBaseRefChoices(
+      [{ name: "fix/caf\u00e9", remoteName: null }],
+      [{ name: "origin/main", remoteName: "origin" }],
+    );
+    assert.deepStrictEqual(
+      filterBaseRefChoices(choices, "cafe\u0301").map((choice) => choice.label),
+      ["fix/caf\u00e9"],
+    );
+  });
 });
