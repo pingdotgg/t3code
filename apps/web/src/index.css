@@ -2746,18 +2746,9 @@ code {
   position: relative;
 }
 
-/* On iOS WebKit, keep composer scroll gestures contained and prevent automatic focus zoom
-   (< 16 px) on both the editor and its sibling placeholder across landscape phones and iPads,
-   leaving desktop and Android untouched. */
+/* Keep composer scroll gestures from chaining into the pinned iOS shell. */
 html[data-ios-viewport] .composer-tiptap {
   overscroll-behavior: contain;
-}
-
-@media (pointer: coarse) {
-  html[data-ios-viewport] .composer-tiptap,
-  html[data-ios-viewport] [data-chat-composer-form] .text-placeholder {
-    font-size: var(--font-size-prompt-touch, 16px);
-  }
 }
 
 /* Tiptap's injected base CSS disables ligatures; match sent messages.
