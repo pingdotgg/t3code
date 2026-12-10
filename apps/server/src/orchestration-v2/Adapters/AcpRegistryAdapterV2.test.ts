@@ -3185,7 +3185,7 @@ describe("AcpRegistryAdapterV2", () => {
   );
 
   it.effect(
-    "links a child announced without state or a named sender, and does not cancel it on unknown",
+    "links a child announced without state or a named sender, and ends it only on idle",
     () =>
       Effect.gen(function* () {
         const session = yield* openClaudeReplaySession(
@@ -3208,6 +3208,11 @@ describe("AcpRegistryAdapterV2", () => {
               content: { type: "text", text: "Tests pass." },
             }),
             claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "unknown"),
+            claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "_working"),
+            claudeFrames.update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "session_info_update",
+              title: "before child idle",
+            }),
             claudeFrames.update("child-1", {
               sessionUpdate: "state_update",
               state: "idle",
@@ -3220,19 +3225,21 @@ describe("AcpRegistryAdapterV2", () => {
           { source: "local", commandPath: "/opt/bin/qoder-agent-acp" },
         );
         yield* session.runtime.startTurn(session.turnInput(1));
-        const events = yield* session.until((event) => event.type === "turn.terminal");
+        const beforeIdle = yield* session.throughMarker("before child idle");
+        assert.isFalse(
+          beforeIdle.some(
+            (event) => event.type === "subagent.updated" && event.subagent.status !== "running",
+          ),
+          "unknown and unrecognized states do not end the child",
+        );
+        const events = [
+          ...beforeIdle,
+          ...(yield* session.until((event) => event.type === "turn.terminal")),
+        ];
         const child = events.findLast((event) => event.type === "subagent.updated");
         if (child?.type !== "subagent.updated") throw new Error("Missing subagent update");
         assert.equal(child.subagent.prompt, "Check the tests");
-        assert.isFalse(
-          events.some(
-            (event) =>
-              event.type === "subagent.updated" &&
-              event.subagent.status !== "running" &&
-              event.subagent.status !== "completed",
-          ),
-          "an unknown state is not a cancellation",
-        );
+        assert.equal(child.subagent.status, "completed");
         assert.isTrue(
           events.some(
             (event) =>

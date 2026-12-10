@@ -40,8 +40,9 @@ export function extractAcpV2SubagentSessionEvent(
     const child = decodeChildState(update.raw);
     if (Option.isNone(child)) return;
     const { sessionId, state } = child.value;
-    // Without a state, or with "unknown" (not an outcome in ACP), only the parent link changes.
-    if (state == null || state.state === "unknown") {
+    // Only running, requires_action and idle report activity; any other state (none, "unknown",
+    // an agent's own value) changes just the parent link.
+    if (state == null || !["running", "requires_action", "idle"].includes(state.state)) {
       return { type: "state", childSessionId: sessionId, parentSessionId: notification.sessionId };
     }
     const unfinishedMessage = acpUnfinishedStopMessage(state.stopReason);
