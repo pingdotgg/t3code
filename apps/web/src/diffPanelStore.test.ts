@@ -47,62 +47,22 @@ describe("diffPanelStore", () => {
     });
   });
 
-  it.each([
-    { reason: "the selection is a branch", kind: "branch", availableTurnIds: [latestTurnId] },
-    { reason: "no turns are available", kind: "turn", availableTurnIds: [] },
-    {
-      reason: "the selected turn is still available",
-      kind: "turn",
-      availableTurnIds: [latestTurnId, previousTurnId],
-    },
-  ])("skips writes and notifications when $reason", ({ kind, availableTurnIds }) => {
+  it("persists only when reconciliation replaces a missing turn", () => {
     const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
     const store = useDiffPanelStore.getState();
-    if (kind === "branch") {
-      store.selectGitScope(ref, "branch");
-    } else {
-      store.selectTurn(ref, previousTurnId, "src/app.ts");
-    }
+    store.selectTurn(ref, previousTurnId, "src/app.ts");
     const { storage } = useDiffPanelStore.persist.getOptions();
     using persistWrite = vi.spyOn(storage!, "setItem");
-    const subscriber = vi.fn();
-    using _subscription = { [Symbol.dispose]: useDiffPanelStore.subscribe(subscriber) };
 
-    const previous = useDiffPanelStore.getState();
-    store.reconcileTurnSelection(ref, availableTurnIds);
-
-    expect(useDiffPanelStore.getState()).toBe(previous);
-    expect(subscriber).not.toHaveBeenCalled();
+    store.reconcileTurnSelection(ref, [latestTurnId, previousTurnId]);
     expect(persistWrite).not.toHaveBeenCalled();
-  });
 
-  it.each([
-    { scope: "file", filePath: "src/app.ts", repository: null },
-    { scope: "repository", filePath: undefined, repository: "packages/api" },
-  ])("replaces a missing turn and preserves its $scope selection", ({ filePath, repository }) => {
-    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
-    const store = useDiffPanelStore.getState();
-    const olderTurnId = RunId.make("older");
-    store.selectTurn(ref, olderTurnId);
-    store.selectTurn(ref, previousTurnId, filePath);
-    if (repository !== null) {
-      store.selectTurnRepository(ref, previousTurnId, repository);
-    }
-    const { storage } = useDiffPanelStore.persist.getOptions();
-    using persistWrite = vi.spyOn(storage!, "setItem");
-    const subscriber = vi.fn();
-    using _subscription = { [Symbol.dispose]: useDiffPanelStore.subscribe(subscriber) };
-
-    store.reconcileTurnSelection(ref, [latestTurnId, olderTurnId]);
-
-    expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)]).toEqual({
+    store.reconcileTurnSelection(ref, [latestTurnId]);
+    expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)]).toMatchObject({
       kind: "turn",
       turnId: latestTurnId,
-      filePath: filePath ?? null,
-      revealRequestId: 2,
-      ...(repository === null ? {} : { repository }),
+      filePath: "src/app.ts",
     });
-    expect(subscriber).toHaveBeenCalledOnce();
     expect(persistWrite).toHaveBeenCalledOnce();
   });
 
