@@ -85,6 +85,8 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
   readonly liveSources?: ReadonlyArray<Effect.Effect<PluginLiveSource>>;
   readonly board?: NonNullable<Parameters<typeof PluginCards.make>[0]>["board"];
   readonly runsSource?: NonNullable<Parameters<typeof PluginCards.make>[0]>["runsSource"];
+  readonly summary?: NonNullable<Parameters<typeof PluginCards.make>[0]>["summary"];
+  readonly runner?: Layer.Layer<ProcessRunner.ProcessRunner>;
 }) {
   const cards = new Map<string, ResolvedPluginCard | null>();
   const resolves = yield* Queue.unbounded<string>();
@@ -121,6 +123,7 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
       options?.decisionSource === undefined ? null : Effect.succeed(options.decisionSource),
     board: options?.board ?? null,
     ...(options?.runsSource === undefined ? {} : { runsSource: options.runsSource }),
+    ...(options?.summary === undefined ? {} : { summary: options.summary }),
   }).pipe(
     options?.cliSessions === undefined
       ? (effect) => effect
@@ -129,7 +132,7 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
       Layer.mergeAll(
         threadCommands,
         Layer.mock(PluginThreadIndex.PluginThreadIndex)({}),
-        Layer.mock(ProcessRunner.ProcessRunner)({}),
+        options?.runner ?? Layer.mock(ProcessRunner.ProcessRunner)({}),
         Layer.mock(ThreadManagementService.ThreadManagementService)({}),
         NodeServices.layer,
       ),
@@ -610,6 +613,103 @@ const subscribeStates = (service: PluginCards.PluginCards["Service"]) =>
     );
     return states;
   });
+
+it.live(
+  "publishes the dp summary fixture and refreshes the subscribed live state when it changes",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-plugin-cards-summary-" });
+      const dp = `${dir}/dp`;
+      yield* fs.copyFile(`${import.meta.dirname}/../runs/fixtures/fake-dp.sh`, dp);
+      yield* fs.chmod(dp, 0o755);
+      const fixture = yield* fs.readFileString(
+        `${import.meta.dirname}/../summary/fixtures/summary.json`,
+      );
+      yield* fs.writeFileString(`${dir}/1.out`, fixture);
+      yield* fs.writeFileString(
+        `${dir}/2.out`,
+        fixture.replace("Pick a rollout window", "Confirm the rollout"),
+      );
+      yield* fs.writeFileString(`${dir}/next`, "1\n");
+      const { service } = yield* makeHarness({
+        summary: { identity: { machine: "laptop", account: "biruk" }, pollInterval: "1 second" },
+        runner: Layer.provide(ProcessRunner.layer, NodeServices.layer),
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          PATH: `${dir}:/usr/bin:/bin`,
+          FAKE_DP_DIR: dir,
+        }),
+        Effect.provideService(HostProcess.HomeDirectory, dir),
+      );
+      const states = yield* subscribeStates(service);
+      const first = yield* Queue.take(states);
+      const populated = first.summary === undefined ? yield* Queue.take(states) : first;
+      assert.deepStrictEqual(
+        populated.summary?.attention.map(({ level, kind, text }) => [level, kind, text]),
+        [
+          ["urgent", "needs-you", "Pick a rollout window"],
+          ["warn", "allowance", "Team allowance may run out before reset"],
+        ],
+      );
+      assert.deepStrictEqual(
+        populated.summary?.allowance.map(({ warning }) => warning),
+        ["early"],
+      );
+      assert.deepStrictEqual(
+        populated.summary?.pauseCandidates.map(({ initiative }) => initiative),
+        ["rollout", "reporting"],
+      );
+      assert.deepStrictEqual(populated.summary?.counts, {
+        needsYou: 1,
+        openPairs: 2,
+        running: 3,
+        queued: 4,
+      });
+      assert.deepStrictEqual(
+        populated.summary?.machines.map(({ machine, reachable }) => [machine, reachable]),
+        [
+          ["devbox", true],
+          ["worker", false],
+        ],
+      );
+      assert.strictEqual(
+        (yield* Queue.take(states)).summary?.attention[0]?.text,
+        "Confirm the rollout",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each(["omitted", "null"] as const)(
+  "leaves the summary out and never runs dp when configuration is %s",
+  (configuration) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-plugin-cards-without-summary-" });
+      yield* fs.copyFile(`${import.meta.dirname}/../runs/fixtures/fake-dp.sh`, `${dir}/dp`);
+      yield* fs.chmod(`${dir}/dp`, 0o755);
+      const calls: ReadonlyArray<string>[] = [];
+      const { service } = yield* makeHarness({
+        ...(configuration === "null" ? { summary: null } : {}),
+        runner: Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.sync(() => {
+              calls.push(input.args);
+              throw new Error("Unexpected dp call");
+            }),
+        }),
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, { PATH: dir, FAKE_DP_DIR: dir }),
+        Effect.provideService(HostProcess.HomeDirectory, dir),
+      );
+      const states = yield* subscribeStates(service);
+      const first = yield* Queue.take(states);
+      assert.strictEqual(Object.hasOwn(first, "summary"), false);
+      yield* TestClock.adjust("11 minutes");
+      assert.deepStrictEqual(calls, []);
+      assert.strictEqual(yield* Queue.size(states), 0);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it.effect("carries dispatch closures, read time and read failure into the live state", () =>
   Effect.gen(function* () {

@@ -71,7 +71,7 @@ const textOrNull = (value: string | null | undefined) => value || null;
 type ReadinessServices = FileSystem.FileSystem | Path.Path | ProcessRunner.ProcessRunner;
 
 const probe = Effect.fn("DispatchReadiness.probe")(function* (): Effect.fn.Return<
-  Omit<PluginDispatchReadiness, "checkedAt">,
+  Omit<PluginDispatchReadiness, "checkedAt" | "steering">,
   never,
   ReadinessServices
 > {
@@ -86,7 +86,6 @@ const probe = Effect.fn("DispatchReadiness.probe")(function* (): Effect.fn.Retur
     return {
       ...unchecked,
       dp: { ...dp, status: "missing" },
-      steering: { available: false, reason: "dp-missing" },
     };
   }
 
@@ -101,7 +100,6 @@ const probe = Effect.fn("DispatchReadiness.probe")(function* (): Effect.fn.Retur
         version,
         detail: "detail" in catalog ? catalog.detail : null,
       },
-      steering: { available: false, reason: "dp-incompatible" },
     };
   }
 
@@ -117,19 +115,10 @@ const probe = Effect.fn("DispatchReadiness.probe")(function* (): Effect.fn.Retur
         version,
         detail: "detail" in caps ? caps.detail : null,
       },
-      steering: {
-        available: false,
-        reason: caps.kind === "failed" ? "terminal-unavailable" : "dp-incompatible",
-      },
     };
   }
 
   const tabs = caps.value;
-  const reason = !tabs.available
-    ? "terminal-unavailable"
-    : !tabs.claude_found
-      ? "tool-missing"
-      : null;
   return {
     dp: { ...dp, status: "ok", version },
     tmux: {
@@ -139,7 +128,6 @@ const probe = Effect.fn("DispatchReadiness.probe")(function* (): Effect.fn.Retur
     },
     claude: { found: tabs.claude_found, version: textOrNull(tabs.claude_version) },
     messaging: { usable: tabs.messaging.usable, reason: textOrNull(tabs.messaging.reason) },
-    steering: { available: reason === null, reason },
   };
 });
 
@@ -150,10 +138,14 @@ export const makeDispatchReadiness = Effect.fn("DispatchReadiness.make")(functio
   const clock = yield* Clock.Clock;
   const ttl = Duration.fromInputUnsafe(options.ttl);
   const signals = yield* PubSub.unbounded<void>();
-  const compute = Effect.gen(function* () {
+  const compute = Effect.gen(function* (): Effect.fn.Return<
+    PluginDispatchReadiness,
+    never,
+    ReadinessServices
+  > {
     const value = yield* probe();
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    return { ...value, checkedAt };
+    return { ...value, checkedAt, steering: { available: false, reason: null } };
   }).pipe(Effect.provideContext(services));
 
   let cached: { readonly value: PluginDispatchReadiness; readonly completedAt: bigint } | undefined;

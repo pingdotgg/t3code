@@ -14658,5 +14658,18 @@
   "040f892963e8ebb9": "Terminées",
   "00beba02fd524160": "Le checkout de cette initiative a changé pendant que la boîte de dialogue était ouverte, donc la commande ci-dessus est périmée. Fermez-la et examinez la carte actualisée.",
   "12b1dfe832588037": "RuCode n’a pas pu confirmer si dispatch l’a clôturée. La carte ne se déplace que lorsque dispatch consigne la clôture.",
-  "558a9d0b38fa9258": "Preuve"
+  "558a9d0b38fa9258": "Preuve",
+  "46b04f51c3e1304c": "Résumé de Dispatch",
+  "1e92f58cf665b4cc": "Mis à jour {age}",
+  "7492a40b003f9553": "Copie en cache de {environment}",
+  "5e66c9e2849a8514": "Obsolète",
+  "33c749a7b6dbb6e9": "À surveiller",
+  "2501b118423bf287": "Quota hebdomadaire",
+  "b9723155ed067e42": "{account} · Utilisation inconnue",
+  "067a30561d354055": "{account} · {percent} utilisés",
+  "e1e5018bcc44a955": "Épuisement à {time}",
+  "1d65d341448a2c18": "Épuisement à {time} (encore {hours, number} h)",
+  "c47f78d396bd0e2f": "Tâches à mettre en pause",
+  "f90c73e672077379": "{initiative} · {rate}/h",
+  "505ec216f2877ad1": "{needsYou} à traiter · {openPairs, plural, one {{openPairs} paire ouverte} other {{openPairs} paires ouvertes}} · {running} en cours · {queued} en attente"
 }

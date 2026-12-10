@@ -97,6 +97,8 @@ import {
 } from "./board/useReopenInitiative";
 import { useBoardEnvironments, useInitiativeBoard, type BoardEnvironmentLive } from "./liveAtoms";
 import { boardIsLoading } from "./liveStateIndex";
+import { DispatchSummarySection } from "./summary/DispatchSummarySection";
+import { pickSummary } from "./summary/summary.logic";
 
 function BoardFrame({
   title,
@@ -408,6 +410,11 @@ function BoardKanbanScreen({
     state,
   }));
   const notices = boardNotices(known, nowMs);
+  const summary = pickSummary(
+    known
+      .filter(({ environmentId }) => connected.includes(environmentId))
+      .map(({ state, ...environment }) => ({ ...environment, summary: state?.summary })),
+  );
   const boards = new Map<EnvironmentId, PluginBoardState | undefined>(
     environments.map(({ environmentId, state }) => [environmentId, state?.board]),
   );
@@ -637,6 +644,7 @@ function BoardKanbanScreen({
           ))}
         </div>
       ) : null}
+      {summary === null ? null : <DispatchSummarySection selection={summary} nowMs={nowMs} />}
       {loading ? (
         <BoardSkeleton />
       ) : empty ? (

@@ -64,6 +64,7 @@ import { makeRunsSource, type RunsSource } from "../runs/runsSource.ts";
 import { runAttentionTransitions } from "../runs/runState.ts";
 import { makeSteeringQueue } from "../runs/steeringQueue.ts";
 import { pluginCardSources } from "../sources/index.ts";
+import { makeDispatchSummary } from "../summary/dispatchSummary.ts";
 import type {
   PluginCardRef,
   PluginCardSource,
@@ -275,6 +276,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
   readonly runs?: { readonly stateDir: string; readonly initiativesRoot: string } | null;
   /** Serves the live state's runs in place of the source `runs` builds. */
   readonly runsSource?: Effect.Effect<Pick<RunsSource, "snapshot" | "changes">>;
+  readonly summary?: Parameters<typeof makeDispatchSummary>[0] | null;
   /** Where the board's placements persist, and the settings its quiet window follows. */
   readonly board?: {
     readonly placementPath: string;
@@ -555,6 +557,9 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
   const liveRuns =
     options?.runsSource === undefined ? (runs?.source ?? null) : yield* options.runsSource;
 
+  const summaryOptions = options?.summary ?? null;
+  const summary = summaryOptions === null ? null : yield* makeDispatchSummary(summaryOptions);
+
   const boardOptions = options?.board ?? null;
   const board =
     boardOptions === null
@@ -595,7 +600,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
   const refreshLive = liveRefreshPermit
     .withPermits(1)(
       Effect.gen(function* () {
-        const [fragments, decisionFragment, runsFragment] = yield* Effect.all(
+        const [fragments, decisionFragment, runsFragment, summaryFragment] = yield* Effect.all(
           [
             Effect.forEach(
               liveSources,
@@ -612,6 +617,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
                   null,
                   "runs",
                 ),
+            summary?.current ?? Effect.succeed(null),
           ],
           { concurrency: "unbounded" },
         );
@@ -666,6 +672,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
             ? {}
             : { cliSessions: cliSessions.toSorted(byId((session) => session.threadId)) }),
           ...(runsFragment === null ? {} : { runs: sortedRuns, dispatch: runsFragment.dispatch }),
+          ...(summaryFragment === null ? {} : { summary: summaryFragment }),
           ...(closedFragments.length === 0
             ? {}
             : {
@@ -698,6 +705,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
       ...liveSources.map((source) => source.changes),
       ...(decisionSource === null ? [] : [decisionSource.changes]),
       ...(liveRuns === null ? [] : [liveRuns.changes]),
+      ...(summary === null ? [] : [summary.changes]),
       ...(board === null ? [] : [board.settingsChanges]),
     ],
     { concurrency: "unbounded" },
@@ -813,6 +821,7 @@ export const layer = Layer.effect(
     const { stateDir } = yield* ServerConfig.ServerConfig;
     return yield* make({
       runs: { stateDir, initiativesRoot: yield* dispatchInitiativesRoot },
+      summary: {},
       board: {
         placementPath: boardPlacementPath(stateDir),
         settings: yield* ServerSettings.ServerSettingsService,

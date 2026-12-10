@@ -14658,5 +14658,18 @@
   "040f892963e8ebb9": "Erledigt",
   "00beba02fd524160": "Der Checkout dieser Initiative hat sich geändert, während der Dialog offen war, daher ist der obige Befehl veraltet. Schließe dies und prüfe die aktualisierte Karte.",
   "12b1dfe832588037": "RuCode konnte nicht bestätigen, ob Dispatch sie geschlossen hat. Die Karte wird erst verschoben, wenn Dispatch das Schließen festhält.",
-  "558a9d0b38fa9258": "Nachweis"
+  "558a9d0b38fa9258": "Nachweis",
+  "46b04f51c3e1304c": "Dispatch-Übersicht",
+  "1e92f58cf665b4cc": "Aktualisiert {age}",
+  "7492a40b003f9553": "Zwischengespeicherte Kopie von {environment}",
+  "5e66c9e2849a8514": "Nicht aktuell",
+  "33c749a7b6dbb6e9": "Handlungsbedarf",
+  "2501b118423bf287": "Wochenkontingent",
+  "b9723155ed067e42": "{account} · Verbrauch unbekannt",
+  "067a30561d354055": "{account} · {percent} verbraucht",
+  "e1e5018bcc44a955": "Aufgebraucht um {time}",
+  "1d65d341448a2c18": "Aufgebraucht um {time} (noch {hours, number} Std.)",
+  "c47f78d396bd0e2f": "Was sich pausieren lässt",
+  "f90c73e672077379": "{initiative} · {rate}/Std.",
+  "505ec216f2877ad1": "{needsYou} für dich offen · {openPairs, plural, one {{openPairs} offenes Paar} other {{openPairs} offene Paare}} · {running} aktiv · {queued} in der Warteschlange"
 }

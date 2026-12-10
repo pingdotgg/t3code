@@ -12,6 +12,11 @@ environments. Its columns are **Parked**, **Later**, **Next**, **Now** and **Don
 environment and project filters to narrow the view, or select a card to see its waves, parts, spend
 and the decisions waiting on you.
 
+The devbox summary at the top of the Board shows what needs you, how much of your weekly allowance
+you've used and when it may run out, and which work you could pause. It comes from the connected
+machine that keeps the summary. If the Board uses a cached copy, it shows the environment that
+supplied it.
+
 A card appears in **Next** when a chat starts planning an initiative. To bring an existing open
 initiative onto the Board, choose **Add initiative**, find it and choose **Add to Next**. Use
 **Remove from board** in a card's actions menu to take it off the Board without closing the
@@ -65,7 +70,7 @@ dialog was open, close the dialog and review the refreshed card.
 ## Watch a run
 
 On web and desktop, open the driver or supervisor's thread. The bar above the conversation shows
-the run's status, how much it has spent against its budget, and a **Message supervisor** button.
+the run's status and how much it has spent against its budget.
 In a wide window the status card floats at the top right of the chat. In a narrow one, select the
 status badge to open it. The card also lists flags and the supervisor's last check-in.
 
@@ -73,10 +78,9 @@ The status says what the run needs from you:
 
 - **Running** is normal. A count such as "2 flags" means dispatch raised something worth a look.
 - **Waiting on you** means a decision is yours. The status card shows the supervisor's question
-  with a **Reply** button, which quotes the question in the composer addressed to the supervisor.
+  and a **Reply** button that quotes it in the composer.
 - **Rate-limited** means Claude's usage window on that environment is spent. The run can't answer
-  until the window resets, and the status shows the reset time when it is known. A message you send
-  is still delivered, but nothing acts on it until then.
+  until the window resets. The status shows the reset time when it is known.
 - **Degraded** means the run reported a problem. **Done** and **Closed** mean it has ended.
 - **Offline** and **Reconnecting** mean RuCode cannot reach the environment. The run is shown dimmed
   as it was last seen, and it may have moved on. Choose **Retry now** in the banner above the
@@ -88,35 +92,18 @@ the run at that point. A "~" before an amount means the spend is an estimate.
 
 ## Steer a run
 
-The composer in a run sends your message to the run, not to a new turn. The **To** switch picks
-the recipient. It starts on **Supervisor**, which reads your message at its next check-in.
-Choose **Driver** to go around the supervisor; it won't see that message.
+The Run page no longer sends messages to terminal-hosted pairs. Earlier queued messages show as
+**Failed**. For a terminal-hosted pair, use **Open in terminal** to copy the command for attaching
+to the session. If you started the pair from a RuCode chat, open its **Driver** or **Supervisor**
+thread and send your message there.
 
-Only text, images and files can be sent, with up to 4 attachments of 5 MB or less each. A message
-that starts with `/` or `!` can't be sent, because slash commands and shell commands can't be sent
-to a terminal session.
+The Run page composer reports that steering is unavailable. It also shows when the pair is
+closed, the environment is offline, dispatch is missing, too old or unreadable, or Claude is
+signed out.
 
-A sent message shows its state under it:
-
-- **Queued** waits until the session is idle. You can cancel it.
-- **Sending** is on its way.
-- **Delivered** means the session received it.
-- **Couldn't confirm it arrived** means RuCode doesn't know. Check the session, then retry.
-- **Failed** gives the reason, such as the session being mid-turn, waiting on the terminal, or
-  someone typing in it. Retry sends it again.
-- **Later messages are blocked until the session restarts** means the message is stuck. Cancel it,
-  or choose **Open in terminal** to copy the command that attaches to the session, and restart it.
-
-If RuCode can't confirm a message was queued, sending it again won't duplicate it. On the phone
-the retry button is **Send again**.
-
-The composer says why it can't send when the pair is closed, the environment is offline, dispatch
-is missing or too old there, Claude is signed out there, or the environment can't run terminal
-sessions or Claude Code.
-
-To end a run and keep its initiative open, choose **Close pair…** from the menu above its conversation. It
-sends the supervisor a request, with an optional reason. The supervisor can close only a finished
-pair: one whose driver wrote its done file and whose parts are all recorded as merged.
+To end a run and keep its initiative open, choose **Close pair…** from the menu above its
+conversation. You can include a reason. Dispatch can close a finished pair once the driver has
+written its done file and all parts are recorded as merged.
 
 ## On the phone
 
@@ -126,12 +113,9 @@ is on the phone.
 Open a run's driver or supervisor thread and its Run page opens first. It shows the same status,
 flags, budget and **Waiting on you** questions with **Reply**. A **Driver** and **Supervisor
 check-ins** switch shows each session's activity. The **Open run** button in a thread's header
-leads back to the page. The composer is addressed **To: Supervisor** by default, with the same
-delivery states: messages that haven't been delivered stay listed with **Cancel** or **Send
-again** where they apply.
+leads back to the page. Earlier messages are still listed there.
 
-Use a computer to close a pair, take over a session, open it in a terminal, send attachments, or
-restart a session after a message gets stuck.
+Use a computer to close a pair, take over a session, or open it in a terminal.
 
 When a run needs a decision or degrades, your phone gets an alert if
 [mobile notifications](mobile-notifications.md) are on. Tap it to open the run.

@@ -19,7 +19,7 @@ const fakeDp = `${import.meta.dirname}/fixtures/fake-dp.sh`;
 const catalogCall = "catalog\t--json\n";
 const capsCall = "tab\tcaps\t--json\n";
 const bothCalls = catalogCall + capsCall;
-const ready = { available: true, reason: null };
+const steeringUnavailable = { available: false, reason: null };
 const caps = {
   type: "tab-caps",
   v: 1,
@@ -108,7 +108,7 @@ it.layer(services)("dispatch readiness", (it) => {
         tmux: { available: false, version: null, reason: null },
         claude: { found: false, version: null },
         messaging: { usable: false, reason: null },
-        steering: { available: false, reason: "dp-missing" },
+        steering: steeringUnavailable,
       });
       expect(yield* f.calls).toBe("");
     }),
@@ -126,7 +126,7 @@ it.layer(services)("dispatch readiness", (it) => {
         path: installed.path,
       });
       expect((yield* missingReadiness.current).dp).toMatchObject({ status: "missing", path: null });
-      expect((yield* installedReadiness.current).steering).toEqual(ready);
+      expect((yield* installedReadiness.current).steering).toEqual(steeringUnavailable);
       expect(yield* installed.calls).toBe(bothCalls);
       expect(yield* missing.calls).toBe("");
     }),
@@ -148,7 +148,7 @@ it.layer(services)("dispatch readiness", (it) => {
         tmux: { available: true, version: "3.8", reason: "ok" },
         claude: { found: true, version: "2.1.332" },
         messaging: { usable: false, reason: "probe_not_passed" },
-        steering: ready,
+        steering: steeringUnavailable,
       });
       expect(yield* f.calls).toBe(bothCalls);
     }),
@@ -175,7 +175,7 @@ it.layer(services)("dispatch readiness", (it) => {
           detail: null,
         });
         expect(value.messaging).toEqual({ usable: true, reason: "probe_passed" });
-        expect(value.steering).toEqual(ready);
+        expect(value.steering).toEqual(steeringUnavailable);
         expect(yield* f.calls).toBe(bothCalls);
       }),
   );
@@ -211,16 +211,16 @@ it.layer(services)("dispatch readiness", (it) => {
         version,
         minimumVersion: "0.81.0",
       });
-      expect(value.steering).toEqual({ available: false, reason: "dp-incompatible" });
+      expect(value.steering).toEqual(steeringUnavailable);
       expect(yield* f.calls).toBe(catalogCall);
     }),
   );
 
   it.effect.each([
-    ["tmux is unavailable with Claude installed", false, true, "terminal-unavailable"],
-    ["both tmux and Claude are unavailable", false, false, "terminal-unavailable"],
-    ["Claude is missing with tmux installed", true, false, "tool-missing"],
-  ] as const)("disables steering when %s", ([, available, found, reason]) =>
+    ["tmux is unavailable with Claude installed", false, true],
+    ["both tmux and Claude are unavailable", false, false],
+    ["Claude is missing with tmux installed", true, false],
+  ] as const)("disables steering when %s", ([, available, found]) =>
     Effect.gen(function* () {
       const f = yield* fixture();
       yield* f.script(
@@ -243,7 +243,7 @@ it.layer(services)("dispatch readiness", (it) => {
         reason: available ? "ok" : "tmux_missing",
       });
       expect(value.claude).toEqual({ found, version: found ? "2.1.332" : null });
-      expect(value.steering).toEqual({ available: false, reason });
+      expect(value.steering).toEqual(steeringUnavailable);
       expect(yield* f.calls).toBe(bothCalls);
     }),
   );
@@ -263,7 +263,7 @@ it.layer(services)("dispatch readiness", (it) => {
       const readiness = yield* f.make();
       const value = yield* readiness.current;
       expect(value.dp).toMatchObject({ status: "incompatible", version: "0.81.0" });
-      expect(value.steering).toEqual({ available: false, reason: "dp-incompatible" });
+      expect(value.steering).toEqual(steeringUnavailable);
       expect(yield* f.calls).toBe(bothCalls);
     }),
   );
@@ -284,7 +284,7 @@ it.layer(services)("dispatch readiness", (it) => {
         detail: "caps failed",
       });
       expect(value.tmux).toEqual({ available: false, version: null, reason: null });
-      expect(value.steering).toEqual({ available: false, reason: "terminal-unavailable" });
+      expect(value.steering).toEqual(steeringUnavailable);
       expect(yield* f.calls).toBe(bothCalls);
     }),
   );
@@ -328,7 +328,7 @@ it.layer(services)("dispatch readiness", (it) => {
       expect(yield* f.calls).toBe(catalogCall);
       const refreshed = yield* readiness.refresh;
       expect(refreshed.checkedAt).toBe("1970-01-01T00:01:00.000Z");
-      expect(refreshed.steering).toEqual(ready);
+      expect(refreshed.steering).toEqual(steeringUnavailable);
       yield* TestClock.adjust("9 minutes");
       expect((yield* readiness.current).checkedAt).toBe("1970-01-01T00:01:00.000Z");
       expect((yield* readiness.current).dp.status).toBe("ok");
@@ -352,7 +352,7 @@ it.layer(services)("dispatch readiness", (it) => {
 
       for (const fiber of [first, second, forced]) {
         const value = yield* Fiber.join(fiber);
-        expect(value.steering).toEqual(ready);
+        expect(value.steering).toEqual(steeringUnavailable);
         expect(value.checkedAt).toBe("1970-01-01T00:10:00.000Z");
       }
       expect((yield* readiness.current).checkedAt).toBe("1970-01-01T00:10:00.000Z");
@@ -402,7 +402,7 @@ it.layer(services)("dispatch readiness", (it) => {
       yield* Fiber.interrupt(first);
       expect(Exit.hasInterrupts(yield* Fiber.await(waiter))).toBe(true);
       yield* gate.release;
-      expect((yield* readiness.current).steering).toEqual(ready);
+      expect((yield* readiness.current).steering).toEqual(steeringUnavailable);
       expect(yield* f.calls).toBe(bothCalls);
     }),
   );

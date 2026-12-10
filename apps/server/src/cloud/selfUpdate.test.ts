@@ -380,13 +380,17 @@ it.layer(NodeServices.layer)("server self update", (it) => {
   );
 
   it.effect.each([
-    { name: "a thread is working", workingThreads: 1, runningParts: 0 },
+    { name: "one thread is waiting on background work", workingThreads: 1, runningParts: 0 },
     { name: "dispatch parts are running", workingThreads: 0, runningParts: 2 },
   ])("refuses an update while $name, unless forced", ({ workingThreads, runningParts }) =>
     Effect.gen(function* () {
       const work = { workingThreads, runningParts };
       const { selfUpdate, order } = yield* makeHarness({ work });
-      for (const input of [{ targetVersion: "1.1.0" }, { targetVersion: "1.1.0", force: false }]) {
+      for (const input of [
+        { targetVersion: "1.1.0" },
+        { targetVersion: "1.1.0", force: false },
+        { targetVersion: "1.1.0", stageOnly: false },
+      ]) {
         const error = yield* selfUpdate.update(input).pipe(Effect.flip);
         expect(error.reason).toBe("Work is running on this server.");
         expect(error.workInProgress).toEqual(work);
@@ -428,6 +432,61 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
+  it.effect.each([
+    { name: "a thread is waiting on background work", workingThreads: 1, runningParts: 0 },
+    { name: "a dispatch part is running", workingThreads: 0, runningParts: 1 },
+  ])("refuses a desktop stage-only update while $name unless forced", (work) =>
+    Effect.gen(function* () {
+      let runs = 0;
+      const { selfUpdate } = yield* makeHarness({
+        mode: "desktop",
+        work: { workingThreads: work.workingThreads, runningParts: work.runningParts },
+        desktopAppUpdate: {
+          available: true,
+          run: () =>
+            Effect.sync(() => {
+              runs += 1;
+              return { targetVersion: "1.2.0", method: "desktop-app" as const };
+            }),
+          commit: () => Effect.never,
+        },
+      });
+      const request = { targetVersion: "1.1.0", stageOnly: true };
+      for (const input of [request, { ...request, force: false }]) {
+        const error = yield* selfUpdate.update(input).pipe(Effect.flip);
+        expect(error.reason).toBe("Work is running on this server.");
+        expect(error.workInProgress).toEqual({
+          workingThreads: work.workingThreads,
+          runningParts: work.runningParts,
+        });
+        expect(runs).toBe(0);
+      }
+      expect(yield* selfUpdate.update({ ...request, force: true })).toEqual({
+        targetVersion: "1.2.0",
+        method: "desktop-app",
+      });
+      expect(runs).toBe(1);
+    }),
+  );
+
+  it.effect("allows a desktop stage-only update while idle", () =>
+    Effect.gen(function* () {
+      const { selfUpdate } = yield* makeHarness({
+        mode: "desktop",
+        work: { workingThreads: 0, runningParts: 0 },
+        desktopAppUpdate: {
+          available: true,
+          run: () => Effect.succeed({ targetVersion: "1.2.0", method: "desktop-app" }),
+          commit: () => Effect.never,
+        },
+      });
+      expect(yield* selfUpdate.update({ targetVersion: "1.1.0", stageOnly: true })).toEqual({
+        targetVersion: "1.2.0",
+        method: "desktop-app",
+      });
+    }),
+  );
+
   it.effect("updates without asking when nothing is working", () =>
     Effect.gen(function* () {
       const { selfUpdate, order } = yield* makeHarness({
@@ -438,12 +497,18 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
-  it.effect("stages a runtime while work is running", () =>
+  it.effect.each([
+    { name: "without force", flags: {} },
+    { name: "with force disabled", flags: { force: false } },
+    { name: "with force enabled", flags: { force: true } },
+  ])("stages a boot-service runtime while work is running $name", ({ flags }) =>
     Effect.gen(function* () {
       const { selfUpdate, order } = yield* makeHarness({
-        work: { workingThreads: 3, runningParts: 1 },
+        work: { workingThreads: 1, runningParts: 0 },
       });
-      expect(yield* selfUpdate.update({ targetVersion: "1.1.0", stageOnly: true })).toEqual({
+      expect(
+        yield* selfUpdate.update({ targetVersion: "1.1.0", stageOnly: true, ...flags }),
+      ).toEqual({
         targetVersion: "1.1.0",
         method: "boot-service",
       });

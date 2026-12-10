@@ -1,3 +1,4 @@
+import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,15 +34,26 @@ const make = Effect.gen(function* () {
     ),
     Effect.map(
       (states) =>
-        states.filter((state) =>
-          state.runs.some(
-            (run) =>
-              run.status === "preparing" ||
-              run.status === "starting" ||
-              run.status === "running" ||
-              run.status === "waiting",
-          ),
-        ).length,
+        states.filter(({ runs, providerThreads, turnItems }) => {
+          if (
+            runs.some(
+              (run) =>
+                run.status === "preparing" ||
+                run.status === "starting" ||
+                run.status === "running" ||
+                run.status === "waiting",
+            )
+          ) {
+            return true;
+          }
+          const latestRun = runs.reduce<(typeof runs)[number] | null>(
+            (latest, run) => (latest === null || run.ordinal > latest.ordinal ? run : latest),
+            null,
+          );
+          return (
+            derivePendingBackgroundWork({ latestRun, runs, providerThreads, turnItems }).length > 0
+          );
+        }).length,
     ),
     // An unreadable database must not block the update that may repair it.
     Effect.catch((cause) =>
