@@ -22,6 +22,7 @@ import { projectFavicon } from "./DataProjectFavicon.ts";
 import { withProjectGroupingOverride, type DataProjectGroup } from "./DataProjectGroups.ts";
 import { projectScopeMembers, scopedDataPatch } from "./DataProjectScope.ts";
 import { GetArchiveSnapshot } from "../../queries/settings/GetArchiveSnapshot.ts";
+import { moveProjectDraftSessions } from "../newThread/draftSession.ts";
 import {
   ArchiveSnapshotArgs,
   archiveSnapshotArgs,
@@ -150,6 +151,8 @@ class ChangeProjects extends Command.Service<ChangeProjects>()("settingsData/Cha
 class RemoveProjects extends Command.Service<RemoveProjects>()("settingsData/RemoveProjects", {
   args: {
     projects: Schema.Array(ScopedProjectRef),
+    /** A checkout the project keeps, which the removed ones' drafts move to. */
+    kept: Schema.NullOr(ScopedProjectRef),
     leftGroup: Schema.Boolean,
   },
   success: ProjectsSettingsMessage,
@@ -157,10 +160,19 @@ class RemoveProjects extends Command.Service<RemoveProjects>()("settingsData/Rem
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
-      return ({ projects, leftGroup }) =>
-        Effect.forEach(projects, (project) => api.deleteProject(project), {
-          discard: true,
-        }).pipe(
+      return ({ projects, kept, leftGroup }) =>
+        Effect.forEach(
+          projects,
+          (project) =>
+            api
+              .deleteProject(project)
+              .pipe(
+                Effect.andThen(
+                  kept === null ? Effect.void : moveProjectDraftSessions(project, kept),
+                ),
+              ),
+          { discard: true },
+        ).pipe(
           Effect.match({
             onSuccess: () => ProjectsSettingsMessage.SucceededRemoveMembers({ leftGroup }),
             onFailure: (error) =>
@@ -429,6 +441,7 @@ export const ProjectsSettings = Html.component({
         const group = selectedGroup($.model, $.props);
         if (group === null || $.model.busy) return $.model;
         const members = group.members.filter((member) => memberIds.includes(member.id));
+        const keptMember = group.members.find((member) => !memberIds.includes(member.id));
         const m = messagesFor($.reads.i18n.locale);
         const { confirmationMessage, isWholeGroup } = planProjectRemoval(
           {
@@ -452,6 +465,10 @@ export const ProjectsSettings = Html.component({
             environmentId: member.environmentId,
             projectId: member.id,
           })),
+          kept:
+            keptMember === undefined
+              ? null
+              : { environmentId: keptMember.environmentId, projectId: keptMember.id },
           leftGroup: isWholeGroup,
         };
         return $.evolve({

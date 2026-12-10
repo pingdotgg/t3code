@@ -1,9 +1,10 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type ScopedProjectRef, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { ModelChoice, RuntimeModeValue } from "../../domain/composer/composerSchemas.ts";
-import { storedJson } from "../../lib/storage.ts";
+import { storedJson, storedKeys } from "../../lib/storage.ts";
 import { DraftId } from "../../routes.ts";
 
 /** "previous" reuses the project's most recently updated worktree, as apps/web's picker offers. */
@@ -55,3 +56,29 @@ export const DRAFT_SESSION_STORAGE_PREFIX = "t3code.effect.draftSession.";
 export const draftComposerKey = (draftId: DraftId) => `draft:${draftId}`;
 export const draftSessionStore = (draftId: DraftId) =>
   storedJson(`${DRAFT_SESSION_STORAGE_PREFIX}${draftId}`, DraftSession);
+
+/**
+ * apps/web's checkout removal: every draft of the removed checkout, including one per thread
+ * group, moves to a checkout the project keeps, on that machine as picked.
+ */
+export const moveProjectDraftSessions = (from: ScopedProjectRef, to: ScopedProjectRef) =>
+  Effect.forEach(
+    storedKeys().filter((key) => key.startsWith(DRAFT_SESSION_STORAGE_PREFIX)),
+    (key) => {
+      const store = storedJson(key, DraftSession);
+      return Effect.flatMap(store.get, (session) =>
+        Option.isSome(session) &&
+        session.value.environmentId === from.environmentId &&
+        session.value.projectId === from.projectId
+          ? store.set({
+              ...session.value,
+              environmentId: to.environmentId,
+              projectId: to.projectId,
+              environmentSelection: "manual",
+              loadBalancedEnvironmentId: null,
+            })
+          : Effect.void,
+      );
+    },
+    { discard: true },
+  );
