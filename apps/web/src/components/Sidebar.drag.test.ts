@@ -5,7 +5,7 @@ import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
   restrictBelowSidebarLabel,
-  restrictCarriedRowsToScrollArea,
+  restrictCarriedRowsToScrollContent,
 } from "./Sidebar.drag";
 import {
   resolveSidebarDropTarget,
@@ -498,28 +498,33 @@ describe("carried group rows", () => {
     right: 260,
     width: 260,
   });
-  const apply = (y: number, carriedHeight: number) =>
-    restrictCarriedRowsToScrollArea(
+  // A 416px viewport at y=100 over 520px of content; the heading starts at y=442.
+  const apply = (y: number, scrollTop: number, carriedHeight = 74) =>
+    restrictCarriedRowsToScrollContent(
       {
         transform: { ...stationary, y },
         containerNodeRect: null,
-        draggingNodeRect: rect(400, 36),
+        draggingNodeRect: rect(442, 36),
         activatorEvent: null,
         active: null,
         activeNodeRect: null,
         over: null,
         overlayNodeRect: null,
-        scrollableAncestors: [],
-        scrollableAncestorRects: [rect(0, 956)],
+        scrollableAncestors: [{ scrollTop } as Element],
+        scrollableAncestorRects: [rect(100, 416)],
         windowRect: null,
       },
-      carriedHeight,
+      { height: carriedHeight, contentHeight: 520 },
     );
 
-  // regression: #52953 members carried below the viewport grew its scroll range without limit
-  it("stops the heading where its members reach the viewport bottom", () => {
-    expect(apply(600, 74).y).toBe(956 - 74 - 436);
-    expect(apply(100, 74).y).toBe(100);
-    expect(apply(600, 0).y).toBe(600);
+  // regression: #52953 members carried past the content end grew the scroll range without limit
+  it("stops the heading where its members reach the end of the scroll content", () => {
+    expect(apply(200, 0).y).toBe(620 - 74 - 478);
+    expect(apply(200, 104).y).toBe(516 - 74 - 478);
+  });
+
+  it("lets a group whose members already run past the fold follow the pointer", () => {
+    expect(apply(40, 0).y).toBe(40);
+    expect(apply(-40, 0).y).toBe(-40);
   });
 });

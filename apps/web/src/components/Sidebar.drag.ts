@@ -80,15 +80,25 @@ export function restrictBelowSidebarLabel(
   return transform.y < minimumY ? { ...transform, y: minimumY } : transform;
 }
 
-/** Keeps the rows a lifted group heading carries inside the scroll viewport. */
-export function restrictCarriedRowsToScrollArea(
-  { transform, draggingNodeRect, scrollableAncestorRects }: Parameters<Modifier>[0],
-  carriedHeight: number,
+/**
+ * Keeps the rows a lifted group heading carries above the end of the scroll content, measured at
+ * pickup. Carried rows past it grow the scroll range, and autoscroll then chases them without end.
+ */
+export function restrictCarriedRowsToScrollContent(
+  {
+    transform,
+    draggingNodeRect,
+    scrollableAncestors,
+    scrollableAncestorRects,
+  }: Parameters<Modifier>[0],
+  carried: { height: number; contentHeight: number } | null,
 ) {
+  const scroller = scrollableAncestors[0];
   const bounds = scrollableAncestorRects[0];
-  if (!bounds || !draggingNodeRect || carriedHeight <= 0) return transform;
-  // Carried rows below the viewport grow its scroll range, and autoscroll then chases them.
-  const maximumY = bounds.bottom - carriedHeight - draggingNodeRect.bottom;
+  if (!carried || !scroller || !bounds || !draggingNodeRect) return transform;
+  // Modifiers see the on-screen offset; dnd-kit adds the scroll delta afterwards.
+  const contentBottom = bounds.top + carried.contentHeight - scroller.scrollTop;
+  const maximumY = contentBottom - carried.height - draggingNodeRect.bottom;
   return transform.y > maximumY ? { ...transform, y: maximumY } : transform;
 }
 

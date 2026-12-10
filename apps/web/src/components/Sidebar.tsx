@@ -235,7 +235,7 @@ import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
   restrictBelowSidebarLabel,
-  restrictCarriedRowsToScrollArea,
+  restrictCarriedRowsToScrollContent,
 } from "./Sidebar.drag";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
@@ -1113,7 +1113,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
   const dragLabelOffsetRef = useRef(0);
-  const dragCarriedHeightRef = useRef(0);
+  const dragCarriedRef = useRef<{ height: number; contentHeight: number } | null>(null);
   const listMotionRef = useRef<ReturnType<typeof createSidebarListMotion> | null>(null);
   const shiftGuardRef = useRef<ReturnType<typeof createSidebarShiftGuard> | null>(null);
   const [dragState, setDragState] = useState<{
@@ -1867,12 +1867,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const restrictBelowPins: Modifier = (args) =>
     restrictBelowSidebarLabel(args, dragLabelOffsetRef.current);
   const restrictCarriedRows: Modifier = (args) =>
-    restrictCarriedRowsToScrollArea(args, dragCarriedHeightRef.current);
+    restrictCarriedRowsToScrollContent(args, dragCarriedRef.current);
   const dndModifiers = [
     restrictToVerticalAxis,
-    restrictCarriedRows,
     restrictBelowPins,
     restrictToFirstScrollableAncestor,
+    // Last: keeping the heading on screen must not push its members past the content end.
+    restrictCarriedRows,
   ];
   const attachListMotionRef = (node: HTMLUListElement) => {
     threadListRef.current = node;
@@ -2178,8 +2179,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const heading = draggedGroup
       ? list?.querySelector(`[data-sidebar-row="${CSS.escape(activeKey)}"]`)?.closest("li")
       : null;
-    let carriedHeight = 0;
-    if (heading) {
+    let carried = null;
+    if (heading && viewport) {
       const members = new Set(groupOutlines.get(activeKey)!.members.map(threadShellKey));
       let last: Element = heading;
       for (
@@ -2189,9 +2190,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ) {
         last = row;
       }
-      carriedHeight = last.getBoundingClientRect().bottom - heading.getBoundingClientRect().bottom;
+      carried = {
+        height: last.getBoundingClientRect().bottom - heading.getBoundingClientRect().bottom,
+        contentHeight: viewport.scrollHeight,
+      };
     }
-    dragCarriedHeightRef.current = carriedHeight;
+    dragCarriedRef.current = carried;
     setDragState({
       activeKey,
       activeSection,
