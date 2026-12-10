@@ -59,6 +59,8 @@ describe("keybinding rows match apps/web", () => {
       const search = (query: string) =>
         filterKeybindingRows(custom, query, french, MAC).map((row) => row.command);
       assert.deepStrictEqual(search("latérale"), ["sidebar.toggle"]);
+      // Typed without accents too.
+      assert.deepStrictEqual(search("laterale"), ["sidebar.toggle"]);
       assert.deepStrictEqual(search("personnalisé"), ["chat.new"]);
       assert.isTrue(commandMatchesQuery("sidebar.toggle", "latérale", french));
     }).pipe(Effect.ensuring(loadLocale("en"))),

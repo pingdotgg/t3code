@@ -18,6 +18,7 @@ import {
   parseKeybindingWhenExpression,
   resolveShortcutForComposerModifier,
 } from "@t3tools/shared/keybindings";
+import { foldSearchText } from "@t3tools/shared/path";
 
 // Ported from apps/web/src/components/settings/KeybindingsSettings.logic.ts and keybindings.ts.
 
@@ -452,9 +453,9 @@ export function filterKeybindingRows(
   );
 }
 
-// Labels and queries can arrive decomposed (macOS input, pasted text), so "é" must match "é".
+// Queries often omit accents and labels can arrive decomposed, so "creer" and "cre\u0301er" match "Créer".
 function matchesSearchQuery(text: string, query: string): boolean {
-  return text.normalize("NFC").toLowerCase().includes(query.trim().normalize("NFC").toLowerCase());
+  return foldSearchText(text).includes(foldSearchText(query.trim()));
 }
 
 export const commandMatchesQuery = (command: string, query: string, resolve: M = mFallback) =>
