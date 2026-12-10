@@ -33,6 +33,8 @@ import * as ServerConfig from "./config.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { flushCompileCache } from "./compileCache.ts";
 import * as Keybindings from "./keybindings.ts";
+import * as FenceReleaseRecovery from "./launchFence/FenceReleaseRecovery.ts";
+import { LaunchFence } from "./launchFence/LaunchFence.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -444,6 +446,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   const legacyV1ThreadImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const providerRuntimeRecovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const fence = yield* LaunchFence;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const agentAwarenessRelay = yield* AgentAwarenessRelay.AgentAwarenessRelay;
   const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
@@ -540,10 +543,18 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           ),
         ),
       ),
+      // Process-loss reconciliation retires stale effects before the worker can claim them.
       recover: runStartupPhase("orchestration-v2.recovery", providerRuntimeRecovery.recover),
       recoverDelegatedTasks: runStartupPhase(
         "orchestration-v2.delegated-tasks.recover",
-        orchestrator.recoverDelegatedTasks,
+        Effect.gen(function* () {
+          const initiallyHeld = (yield* fence.read) !== null;
+          if (!initiallyHeld) yield* orchestrator.recoverDelegatedTasks;
+          yield* FenceReleaseRecovery.start({
+            initiallyHeld,
+            recover: orchestrator.recoverDelegatedTasks,
+          });
+        }),
       ),
       startEffectWorker: runStartupPhase(
         "orchestration-v2.effect-worker.start",

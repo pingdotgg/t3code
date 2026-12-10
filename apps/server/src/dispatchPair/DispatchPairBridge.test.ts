@@ -467,6 +467,61 @@ it.effect("launches both seats and writes an accepted receipt for each as operat
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("keeps a fenced launch pending and writes one receipt after release", () =>
+  Effect.gen(function* () {
+    const intent = launch("l-fenced", "driver", 1);
+    const pending = [pair([intent])];
+    const refusals = yield* Queue.unbounded<string>();
+    const starts: Array<string> = [];
+    let fenceClosed = true;
+    const { bridge, next, receipts, executed } = yield* setup({
+      pending,
+      history: pending,
+      execute: (row) =>
+        Effect.gen(function* () {
+          if (fenceClosed) {
+            yield* Queue.offer(refusals, row.id);
+            return outcome(null);
+          }
+          starts.push(row.id);
+          return outcome("accepted", {
+            threadId: "thread-fenced-driver",
+            messageId: "message-fenced-driver",
+            providerSessionId: "session-fenced-driver",
+            delivery: "started",
+          });
+        }),
+    });
+
+    expect(yield* next(3)).toEqual(["read", "history", "execute l-fenced"]);
+    expect(yield* Queue.take(refusals)).toBe("l-fenced");
+    yield* bridge.kick;
+    expect(yield* next(2)).toEqual(["read", "execute l-fenced"]);
+    expect(yield* Queue.take(refusals)).toBe("l-fenced");
+    expect(starts).toEqual([]);
+    expect(receipts).toEqual([]);
+
+    fenceClosed = false;
+    yield* bridge.kick;
+    expect(yield* next(3)).toEqual(["read", "execute l-fenced", "receipt l-fenced accepted"]);
+    yield* bridge.kick;
+    expect(yield* next(1)).toEqual(["read"]);
+    yield* bridge.kick;
+    expect(yield* next(1)).toEqual(["read"]);
+    expect(starts).toEqual(["l-fenced"]);
+    expect(executed).toHaveLength(3);
+    expect(receipts.map((written) => written.receipt)).toEqual([
+      receipt("l-fenced", "accepted", {
+        thread_id: "thread-fenced-driver",
+        message_id: "message-fenced-driver",
+        provider_session_id: "session-fenced-driver",
+        delivery: "started",
+        at: "1970-01-01T00:00:00.000Z",
+      }),
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect(
   "holds a role's deliveries until its launch is accepted, then runs them in seq order one at a time",
   () =>
