@@ -4,6 +4,7 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getDesktopUpdateNotAppliedRetryVersion,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -88,5 +89,29 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+});
+
+describe("getDesktopUpdateNotAppliedRetryVersion", () => {
+  const notApplied = { ...baseState, notAppliedVersion: "1.1.0" };
+
+  it("keeps a failed install retryable when the recheck fails", () => {
+    expect(
+      getDesktopUpdateNotAppliedRetryVersion({
+        ...notApplied,
+        status: "error",
+        errorContext: "check",
+        message: "network timeout",
+      }),
+    ).toBe("1.1.0");
+  });
+
+  it("drops it once a check finds nothing to retry or updates are off", () => {
+    expect(getDesktopUpdateNotAppliedRetryVersion({ ...notApplied, status: "up-to-date" })).toBe(
+      null,
+    );
+    expect(getDesktopUpdateNotAppliedRetryVersion({ ...notApplied, status: "disabled" })).toBe(
+      null,
+    );
   });
 });

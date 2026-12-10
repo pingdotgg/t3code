@@ -16,6 +16,7 @@ import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   canCheckForUpdate,
+  getDesktopUpdateNotAppliedRetryVersion,
   getArm64IntelBuildWarningDescription,
   getDesktopUpdateActionError,
   getDesktopUpdateButtonTooltip,
@@ -264,7 +265,7 @@ function SidebarUpdateControl() {
     run,
     isDownloading,
     showCheckIcon,
-    hasNotAppliedUpdate: state?.notAppliedVersion !== undefined && canCheckForUpdate(state),
+    hasNotAppliedUpdate: getDesktopUpdateNotAppliedRetryVersion(state) !== null,
   });
   const idleTooltip =
     !showUpdateDetails && !showCheckIcon
