@@ -2,7 +2,6 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
 import {
   canPromoteThreadToWorktree,
-  isThreadIdleForWorktreePromotion,
   supportsThreadWorktreePromotion,
 } from "@t3tools/client-runtime/state/models";
 import {
@@ -406,9 +405,6 @@ export function createThreadWorktree(
     worktreePath: target.worktreePath,
   });
   if (supportsPromotion) {
-    if (shell === null || !isThreadIdleForWorktreePromotion(shell)) {
-      return Promise.resolve(null);
-    }
     return promoteThreadToWorktree(target, input);
   }
   const trimmedBase = input.baseBranch?.trim() ?? "";
