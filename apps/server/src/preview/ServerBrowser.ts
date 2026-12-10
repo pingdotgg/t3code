@@ -2863,7 +2863,10 @@ const make = Effect.gen(function* () {
           .catch(constVoid);
       };
       show("move");
-      await sleepUntil(Date.now() + AGENT_CURSOR_MOVE_MS);
+      // A recording dispatches only once its cursor glide lands, so the video and the page agree.
+      await sleepUntil(
+        Date.now() + (encoder ? ServerBrowserPage.RECORDING_CURSOR_GLIDE_MS : AGENT_CURSOR_MOVE_MS),
+      );
       if (phase !== "click") return;
       show("click");
       await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
