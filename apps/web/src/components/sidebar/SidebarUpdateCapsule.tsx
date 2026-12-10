@@ -139,11 +139,7 @@ export function SidebarUpdateCapsule({
             <button
               type="button"
               aria-label={
-                view.machineProgress
-                  ? `${view.machineProgress.unit}: ${view.label}`
-                  : view.slow
-                    ? `${view.label} ${view.slow.status} ${view.slow.elapsed}`
-                    : view.label
+                view.slow ? `${view.label} ${view.slow.status} ${view.slow.elapsed}` : view.label
               }
               className="absolute inset-0 cursor-pointer rounded-full outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset"
             />

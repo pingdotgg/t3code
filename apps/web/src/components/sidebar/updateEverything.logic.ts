@@ -628,7 +628,7 @@ export function describeUpdateCapsule(
   const done = machines.filter(({ status }) => status === "done").length;
   const progress = (): UpdateCapsuleView => ({
     tone: "default",
-    label: resolve(msg`${{ done }} of ${{ total: machines.length }} updated`),
+    label: resolve(msg`${{ done }} of ${{ total: machines.length }} machines updated`),
     machineProgress: {
       unit: resolve(msg("Machines")),
       count: `${done}/${machines.length}`,
