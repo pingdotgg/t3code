@@ -51,6 +51,7 @@ import {
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
 import {
+  asKnownContextRecord,
   fileContextReference,
   imageContextReference,
   terminalContextDraftFromRecord,
@@ -301,8 +302,9 @@ export async function rewindToMessage(input: {
     );
     // Terminal excerpts go back as drafts; one the draft already holds keeps its chip.
     const terminalContexts: TerminalContextDraft[] = [];
-    for (const record of message.context?.records ?? []) {
-      if (record.kind !== "terminal") continue;
+    for (const candidate of message.context?.records ?? []) {
+      const record = asKnownContextRecord(candidate);
+      if (record?.kind !== "terminal") continue;
       const held = [...(draft?.terminalContexts ?? []), ...terminalContexts];
       const imported = terminalContextDraftFromRecord(record, input.threadId);
       const kept = held.find(
