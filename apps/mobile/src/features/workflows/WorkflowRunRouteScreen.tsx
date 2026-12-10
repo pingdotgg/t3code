@@ -13,6 +13,7 @@ import {
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowQuestion } from "@t3tools/contracts";
+import { markdownPlainText } from "@t3tools/shared/markdownPlainText";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, Var, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -35,7 +36,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   Card,
   Facts,
-  plain,
   reportFailure,
   useWorkflowThreadOpener,
   workflowRunFeedOf,
@@ -112,7 +112,7 @@ function QuestionCard(props: {
       )}
       <Text className="font-t3-medium text-base text-foreground">{view.title}</Text>
       {view.body === null ? null : (
-        <Text className="text-sm text-foreground-secondary">{plain(view.body)}</Text>
+        <Text className="text-sm text-foreground-secondary">{markdownPlainText(view.body)}</Text>
       )}
       {view.links.map((link) => (
         <Button
