@@ -540,6 +540,42 @@ it.effect.each([
           );
         }
       }
+      // The client follows the task's Stop with one on its child. A child that already
+      // finished keeps its place in recency order and still records that Stop reached it.
+      if (type === "subagent.stop" && childState === "idle") {
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("settle-orphan-child"),
+          threadId: childThreadId,
+        });
+        const settledChild = yield* orchestrator.getThreadProjection(childThreadId);
+        assert.isNotNull(settledChild.thread.settledAt);
+        const eventStore = yield* EventStore.EventStoreV2;
+        const afterSequence = yield* eventStore.latestSequence({ threadId: childThreadId });
+        yield* TestClock.adjust("1 day");
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("stop-orphan-child"),
+          threadId: childThreadId,
+        });
+        const written = yield* eventStore
+          .read({ threadId: childThreadId, afterSequence })
+          .pipe(Stream.runCollect);
+        assert.deepEqual(
+          written.map(({ event }) => [
+            event.type,
+            event.type === "turn-item.updated" ? event.payload.type : null,
+          ]),
+          [["turn-item.updated", "run_interrupt_request"]],
+        );
+        const stoppedChild = yield* orchestrator.getThreadProjection(childThreadId);
+        assert.deepEqual(stoppedChild.thread.settledAt, settledChild.thread.settledAt);
+        assert.deepEqual(stoppedChild.thread.updatedAt, settledChild.thread.updatedAt);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadShell(childThreadId))?.updatedAt,
+          settledChild.thread.updatedAt,
+        );
+      }
     }).pipe(Effect.provide(layerTest)),
 );
 
