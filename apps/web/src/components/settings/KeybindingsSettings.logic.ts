@@ -14,6 +14,7 @@ import {
   parseKeybindingWhenExpression,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
+import { foldSearchText } from "@t3tools/shared/path";
 import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -391,9 +392,9 @@ export function buildKeybindingRows(
   return rowsWithConflicts;
 }
 
-// Labels and queries can arrive decomposed (macOS input, pasted text), so "é" must match "e\u0301".
+// Queries often omit accents and labels can arrive decomposed, so "creer" and "cre\u0301er" match "Créer".
 function matchesSearchQuery(text: string, query: string): boolean {
-  return text.normalize("NFC").toLowerCase().includes(query.trim().normalize("NFC").toLowerCase());
+  return foldSearchText(text).includes(foldSearchText(query.trim()));
 }
 
 export function commandMatchesQuery(
@@ -491,6 +492,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "composer.sendAlternate": msg("Composer: Opposite Queue or Steer Action"),
   "composer.sendBackground": msg("Composer: Start in Background"),
   "composer.sendAndNewThread": msg("Composer: Send and Start New Thread"),
+  "composer.sendAndNextThread": msg("Composer: Send and Go to Next Thread"),
   "composer.dictation": msg("Composer: Start or Finish Dictation"),
   "thread.steerQueuedMessage": msg("Queue: Send First Queued Message"),
   "thread.editQueuedMessage": msg("Queue: Edit Last Queued Message"),

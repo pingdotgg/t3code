@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Hands a real file on disk to a real desktop browser.
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Hands a real file on disk to a real desktop browser; a fake timer holds a profile removal open.
 import * as NodeEvents from "node:events";
 
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
@@ -194,6 +194,43 @@ describe("ServerBrowserContexts", () => {
       force: true,
     });
     await pool.close();
+  });
+
+  it("close waits for an in-flight profile clear to finish", async () => {
+    vi.useFakeTimers();
+    try {
+      launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts(options());
+      await pool.contextFor("work-team");
+      const order: string[] = [];
+      launches.rm.mockImplementationOnce(async () => {
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- fake timer, advanced below; lets close() settle first if it does not wait for the clear
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        order.push("removed");
+      });
+      const clearing = pool.clearProfile("work-team");
+      const closing = pool.close().then(() => order.push("closed"));
+      await vi.advanceTimersByTimeAsync(10);
+      await Promise.all([clearing, closing]);
+      expect(order).toEqual(["removed", "closed"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never launches a profile queued behind a clear once the pool is closing", async () => {
+    launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+    const configuration = options();
+    const pool = new ServerBrowserContexts(configuration);
+    await pool.contextFor("work-team");
+    const clearing = pool.clearProfile("work-team");
+    const reopening = pool.contextFor("work-team");
+    const closing = pool.close();
+    await expect(reopening).rejects.toThrow("The preview browser is closed.");
+    await Promise.all([clearing, closing]);
+    expect(configuration.executable).toHaveBeenCalledOnce();
+    expect(launches.mkdir).toHaveBeenCalledOnce();
+    expect(launches.persistent).toHaveBeenCalledOnce();
   });
 
   it.each([undefined, "default"])(

@@ -7,6 +7,7 @@ import {
 import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import {
@@ -15,6 +16,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import * as Schema from "effect/Schema";
+import type { AsyncResult } from "effect/reactivity";
 import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   GitCommandError,
@@ -721,10 +723,12 @@ export type PullRequestLinkSubject =
 const LINK_EXCERPT_LENGTH = 280;
 
 /** The words of a markdown body, without markup, HTML or images, for a short preview. */
-function markdownExcerpt(body: string): string | null {
+function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
   const words: string[] = [];
-  const visit = (node: Nodes) => {
-    if (node.type === "text") words.push(node.value);
+  const visit = (node: Nodes, inCode = false) => {
+    if (node.type === "text") {
+      words.push(githubEmoji && !inCode ? expandGithubEmojiAliases(node.value) : node.value);
+    }
     if (node.type === "element" && (node.tagName === "br" || node.tagName === "img"))
       words.push(" ");
     if (node.type === "element" && node.tagName === "pre") return;
@@ -744,7 +748,8 @@ function markdownExcerpt(body: string): string | null {
         }
       }
     }
-    if ("children" in node) for (const child of node.children) visit(child);
+    const code = inCode || (node.type === "element" && node.tagName === "code");
+    if ("children" in node) for (const child of node.children) visit(child, code);
   };
   visit(markdownTree(body, { skipHtml: true }));
   const text = words.join("").replace(/\s+/gu, " ").trim();
@@ -787,7 +792,11 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    excerpt: markdownExcerpt(found.body),
+    // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
+    excerpt: markdownExcerpt(
+      found.body,
+      sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
+    ),
   };
 }
 
@@ -1795,6 +1804,40 @@ export function resolveDisplayedPullRequestDetail(input: {
   return link !== undefined && (link.authority ?? link.host) === input.reference.host.toLowerCase()
     ? input.cached
     : null;
+}
+
+export type PullRequestActivityTab = "summary" | "guide" | "timeline" | "code";
+
+export function pullRequestTabUsesActivity(tab: PullRequestActivityTab): boolean {
+  return tab !== "guide";
+}
+
+export function shouldLoadPullRequestActivity(input: {
+  readonly activeTab: PullRequestActivityTab;
+  readonly mountedTabs?: ReadonlySet<PullRequestActivityTab> | null;
+  readonly activityIntent?: boolean;
+  readonly backgroundThread?: boolean;
+  readonly hasTimelineReveal?: boolean;
+}): boolean {
+  if (input.backgroundThread === true) return false;
+  if (input.hasTimelineReveal === true || input.activityIntent === true) return true;
+  if (pullRequestTabUsesActivity(input.activeTab)) return true;
+  if (input.mountedTabs != null) {
+    for (const mounted of input.mountedTabs) {
+      if (pullRequestTabUsesActivity(mounted)) return true;
+    }
+  }
+  return false;
+}
+
+export function shouldRefreshPullRequestActivityRead(
+  result: AsyncResult.AsyncResult<unknown, unknown>,
+  staleTimeMs: number,
+  now = Date.now(),
+): boolean {
+  if (result.waiting) return false;
+  if (result._tag === "Failure") return true;
+  return result._tag === "Success" && now - result.timestamp >= staleTimeMs;
 }
 
 const OBSERVATION_STAMPS = new Set(["observedAt", "readAt"]);
