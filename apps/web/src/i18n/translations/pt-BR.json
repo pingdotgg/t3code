@@ -23229,5 +23229,16 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "e2bf7fb4d916ce9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread não foi alterada"],
+        "other": [["count"], " threads não foram alteradas"]
+      }
+    ]
+  ],
+  "5057684b70e9b2f4": "A máquina delas não está conectada. Tente de novo quando ela voltar."
 }

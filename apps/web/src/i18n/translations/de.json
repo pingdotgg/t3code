@@ -23292,5 +23292,16 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "e2bf7fb4d916ce9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread wurde nicht geändert"],
+        "other": [["count"], " Threads wurden nicht geändert"]
+      }
+    ]
+  ],
+  "5057684b70e9b2f4": "Ihr Rechner ist nicht verbunden. Versuche es erneut, sobald er wieder da ist."
 }

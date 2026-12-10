@@ -4,8 +4,8 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
-import type { ThreadGroup } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
 import { useState } from "react";
 import { create } from "zustand";
@@ -16,6 +16,7 @@ import {
   useThreadShells,
   useDelegatedUnderParent,
 } from "../state/entities";
+import { readEnvironmentScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { Button } from "./ui/button";
@@ -124,7 +125,26 @@ function ThreadGroupDialog({ request }: { request: Request }) {
       request.kind === "add"
         ? request.threads
         : shells.filter((thread) => thread.group?.id === request.group.id);
-    await setGroups(targets.map((thread) => ({ thread, group: target })));
+    // A member on a machine that is not connected (a sleeping devbox) cannot change now;
+    // the rest still move, and it keeps the group until its machine is back.
+    const reachable = targets.filter((thread) =>
+      readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope),
+    );
+    await setGroups(reachable.map((thread) => ({ thread, group: target })));
+    const skipped = targets.length - reachable.length;
+    if (skipped > 0) {
+      toastManager.add({
+        type: "warning",
+        title: gt`${plural(
+          { count: skipped },
+          {
+            one: part`${{ count: skipped }} thread was not changed`,
+            other: part`${{ count: skipped }} threads were not changed`,
+          },
+        )}`,
+        description: gt`Their machine is not connected. Try again once it is back.`,
+      });
+    }
     close();
   };
 

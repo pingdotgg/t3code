@@ -24856,5 +24856,18 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "e2bf7fb4d916ce9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek nie został zmieniony"],
+        "few": [["count"], " wątki nie zostały zmienione"],
+        "many": [["count"], " wątków nie zostało zmienionych"],
+        "other": [["count"], " wątku nie zmieniono"]
+      }
+    ]
+  ],
+  "5057684b70e9b2f4": "Ich maszyna nie jest połączona. Spróbuj ponownie, gdy wróci."
 }

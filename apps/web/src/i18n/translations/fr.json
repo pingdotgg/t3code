@@ -23328,5 +23328,16 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "e2bf7fb4d916ce9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil n’a pas été modifié"],
+        "other": [["count"], " fils n’ont pas été modifiés"]
+      }
+    ]
+  ],
+  "5057684b70e9b2f4": "Leur machine n’est pas connectée. Réessaie quand elle sera de retour."
 }

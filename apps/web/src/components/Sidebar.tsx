@@ -3861,7 +3861,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           <SidebarThreadGroup
                             key={outline.id}
                             outline={outline}
-                            canEdit={canOperateThreads(outline.members)}
+                            canEdit={outline.members.some((member) => canOperateThreads([member]))}
                             canSettle={canOperateThreads(outline.members, true)}
                             canPin={
                               pinTargets.length > 0 &&
@@ -3926,7 +3926,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               const members = threads.filter(
                                 (t) => t.group?.id === outline.group.id && t.archivedAt === null,
                               );
-                              if (checkThreadOperations(members))
+                              // Members on a machine that is not connected stay as they are;
+                              // the dialog changes the rest and says how many it skipped.
+                              const reachable = members.filter((member) =>
+                                canOperateThreads([member]),
+                              );
+                              if (checkThreadOperations(reachable.length > 0 ? reachable : members))
                                 openThreadGroupDialog({
                                   kind,
                                   group: outline.group,

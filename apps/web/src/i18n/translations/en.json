@@ -22921,5 +22921,16 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "e2bf7fb4d916ce9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread was not changed"],
+        "other": [["count"], " threads were not changed"]
+      }
+    ]
+  ],
+  "5057684b70e9b2f4": "Their machine is not connected. Try again once it is back."
 }
