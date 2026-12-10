@@ -23794,5 +23794,8 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "29ee35713cee48e3": "T3 home folder",
+  "8b35b7b136a8eba8": ["Effective folder: ", ["location"]],
+  "dbd9b8eb2fa45903": "Absolute folder on the host for new worktrees. Leave empty to use the environment’s location."
 }

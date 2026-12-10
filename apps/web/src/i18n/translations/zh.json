@@ -22054,5 +22054,8 @@
   ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "215ec8bfe5df602c": "仍在把技能说明插入这条消息。",
-  "3f03e263cdc77407": "说明出现在草稿中后请再次发送。"
+  "3f03e263cdc77407": "说明出现在草稿中后请再次发送。",
+  "29ee35713cee48e3": "T3 home folder",
+  "8b35b7b136a8eba8": ["Effective folder: ", ["location"]],
+  "dbd9b8eb2fa45903": "Absolute folder on the host for new worktrees. Leave empty to use the environment’s location."
 }

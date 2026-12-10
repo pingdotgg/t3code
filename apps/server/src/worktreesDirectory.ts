@@ -5,6 +5,7 @@ import * as Path from "effect/Path";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
+import { makeResolveWorktreeLocation, makeWorktreeOwnership } from "./worktreeOwnership.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServerSettings from "./serverSettings.ts";
 
@@ -17,7 +18,8 @@ export function resolveWorktreesDirectory(
 ): string | null {
   if (setting === "") return defaultDir;
   const expanded = expandHomePath(setting, home);
-  if (!path.isAbsolute(expanded)) return null;
+  if (expanded.includes("\0") || !path.isAbsolute(expanded)) return null;
+  if (path.sep === "\\" && path.parse(expanded).root.length === 1) return null;
   const resolved = path.resolve(expanded);
   return isFilesystemRoot(resolved, path) ? null : resolved;
 }
@@ -44,23 +46,15 @@ export function managedWorktreesDirectories(
   return [...directories];
 }
 
-// Client paths/branches are untrusted; recreate only real paths matching managed-folder/repo/branch.
+// Client paths are untrusted. Limit recreation to legacy managed paths and recorded checkouts.
 export const makeIsManagedWorktreePath = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const ownership = yield* makeWorktreeOwnership;
 
-  // Match Git's symlink-following location: nearest real ancestor plus missing path components.
-  const realLocation = (target: string): Effect.Effect<string> =>
-    fileSystem.realPath(target).pipe(
-      Effect.catch(() => {
-        const parent = path.dirname(target);
-        return parent === target
-          ? Effect.succeed(target)
-          : Effect.map(realLocation(parent), (real) => path.join(real, path.basename(target)));
-      }),
-    );
+  const realLocation = yield* makeResolveWorktreeLocation;
 
   return Effect.fn("worktreesDirectory.isManagedWorktreePath")(function* (worktreePath: string) {
     // git resolves a relative path against the project, not the server cwd.
@@ -83,7 +77,7 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
       realLocation,
     );
     const candidate = yield* realLocation(worktreePath);
-    return roots.some((root) => {
+    const legacy = roots.some((root) => {
       if (isFilesystemRoot(root, path)) return false;
       const relative = path.relative(root, candidate);
       const segments = relative.split(path.sep);
@@ -93,5 +87,9 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
         segments.every((segment) => segment !== "" && segment !== "..")
       );
     });
+    if (legacy) return true;
+    // A recorded path can be recreated after cleanup. An existing replacement is left alone.
+    const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
+    return !exists && (yield* ownership.read(worktreePath)) !== null;
   });
 });
