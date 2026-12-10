@@ -204,7 +204,7 @@ export function usageRow<Msg>(h: Html.H<Msg>, m: M, row: Row, onPress?: Msg) {
     h.span
       .class(
         // Text-only rows span the bar column so they never widen the shared value column.
-        "text-end font-medium tabular-nums",
+        "text-end font-medium whitespace-nowrap tabular-nums",
         row.fill === null && "col-span-2",
         row.tone === "error"
           ? "text-error-foreground"

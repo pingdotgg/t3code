@@ -280,7 +280,7 @@ export const MachineLoadSection = Html.component({
       .class(SECTION, SECTION_RULE)
       .children(
         h.div
-          .class("grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs")
+          .class("grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] gap-x-3 text-xs")
           .children(
             machineLoadRows(m, model.sample, pressure).map((row) =>
               usageRow<MachineLoadMessage>(h, m, row),
