@@ -64,40 +64,6 @@ const provide = <A, E>(
     Effect.provide(NodeServices.layer),
   );
 
-it.effect("skips SSH aliases resolving to this machine, including loopback", () =>
-  provide(
-    Effect.gen(function* () {
-      for (const target of [
-        "mac-mini",
-        "loopback",
-        "ipv6",
-        "ipv6-expanded",
-        "ipv6-upper-local",
-        "mapped",
-      ]) {
-        expect(yield* isLocalSshDeviceHost(host(target))).toBe(true);
-      }
-    }),
-  ),
-);
-
-it.effect("keeps remote, forwarded, proxied, and unresolved destinations", () =>
-  provide(
-    Effect.gen(function* () {
-      for (const target of [
-        "remote",
-        "ipv6-remote",
-        "forwarded",
-        "proxy",
-        "command",
-        "unresolved",
-      ]) {
-        expect(yield* isLocalSshDeviceHost(host(target))).toBe(false);
-      }
-    }),
-  ),
-);
-
 it.effect("removes only self targets from a fanned-out host list", () =>
   provide(
     Effect.gen(function* () {

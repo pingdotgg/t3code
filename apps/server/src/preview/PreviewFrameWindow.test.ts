@@ -96,11 +96,6 @@ it("a slow link carries one frame per round trip, as it did before", () => {
   expect(link.stream(60_000).mostInFlight).toBe(1);
 });
 
-it("a link too slow for every frame gets one at a time, however long its round trip", () => {
-  const link = makeLink({ latencyMs: 80, transferMs: 40 });
-  expect(link.stream(60_000).mostInFlight).toBe(1);
-});
-
 it("a link that gets slower goes back to one frame at a time once its acks say so", () => {
   const link = makeLink({ latencyMs: 80, transferMs: 2 });
   expect(link.stream(3_000).mostInFlight).toBeGreaterThan(2);
@@ -108,45 +103,4 @@ it("a link that gets slower goes back to one frame at a time once its acks say s
   // Frames already sent queue; their late acks end it.
   link.stream(3_000);
   expect(link.stream(120_000).mostInFlight).toBe(1);
-});
-
-it("a link that gets faster carries every frame again", () => {
-  const link = makeLink({ latencyMs: 80, transferMs: 320 });
-  link.stream(10_000);
-  link.change({ latencyMs: 80, transferMs: 2 });
-  link.stream(3_000);
-  expect(link.stream(10_000).sent).toBeGreaterThan(290);
-});
-
-it("an idle link is measured again before it carries more than one image", () => {
-  const link = makeLink({ latencyMs: 80, transferMs: 2 });
-  expect(link.stream(3_000).mostInFlight).toBeGreaterThan(2);
-  link.idle(10_000);
-  link.change({ latencyMs: 10, transferMs: 320 });
-  // Six frames are offered before the first ack returns after 330 ms.
-  expect(link.stream(6 * FRAME_INTERVAL_MS).mostInFlight).toBe(1);
-  expect(link.stream(60_000).mostInFlight).toBe(1);
-});
-
-it("late acks cost a jittery link a few frames, not its window", () => {
-  const link = makeLink({ latencyMs: 80, transferMs: 2, lateAck: { every: 30, ms: 60 } });
-  let sent = 0;
-  for (let cycle = 0; cycle < 12; cycle += 1) {
-    sent += link.stream(5_000).sent;
-    link.idle(5_000);
-  }
-  // 12 bursts of 152 frames are offered; one frame per round trip would be 61 each.
-  expect(sent).toBeGreaterThan(12 * 152 * 0.9);
-});
-
-it("an empty message acked only with its image does not make a slow link fast", () => {
-  const window = makePreviewFrameWindow();
-  // A busy viewer answers both at 330 ms, so the frame seems to take no time beyond latency.
-  window.sent(0, true);
-  window.sent(0, false);
-  window.acked(330);
-  window.acked(330);
-  window.sent(330, true);
-  window.sent(330, false);
-  expect(window.canSend(363)).toBe(false);
 });

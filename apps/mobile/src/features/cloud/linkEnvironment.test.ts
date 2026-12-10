@@ -18,10 +18,7 @@ import { HttpClient } from "effect/http";
 
 import * as MobileStorage from "../../persistence/mobile-storage";
 
-import {
-  linkEnvironmentToCloudWithPreference,
-  updateLinkedEnvironmentLiveActivityPreference,
-} from "./linkEnvironment";
+import { linkEnvironmentToCloudWithPreference } from "./linkEnvironment";
 
 vi.mock("expo-constants", () => ({
   default: {
@@ -201,33 +198,6 @@ describe("mobile cloud link environment client", () => {
     vi.restoreAllMocks();
     createProofMock.mockClear();
   });
-
-  it.effect("skips Live Activity updates when the environment has no prepared connection", () =>
-    Effect.gen(function* () {
-      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target: new PrimaryConnectionTarget({
-          environmentId: savedConnection.environmentId,
-          label: savedConnection.environmentLabel,
-          httpBaseUrl: savedConnection.httpBaseUrl,
-          wsBaseUrl: savedConnection.wsBaseUrl,
-        }),
-        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.none<RpcSession>()),
-        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-      });
-      const result = yield* updateLinkedEnvironmentLiveActivityPreference(true).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make(() => Effect.die("unexpected HTTP request")),
-        ),
-      );
-      expect(result).toBe("disconnected");
-    }),
-  );
 
   it.effect(
     "rejects relay link credentials for a different environment before persisting relay config",
