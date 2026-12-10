@@ -14145,5 +14145,8 @@
       "v": "v"
     },
     " % utilisé à ce stade"
+  ],
+  "7a101aceb8045610": [
+    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
   ]
 }
