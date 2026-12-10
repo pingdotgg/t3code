@@ -5236,8 +5236,11 @@ function claudeAskRuleGrantKey(
     return [toolName, rule.source, rule.toolName, rule.ruleContent ?? ""].join("\u0000");
   }
   // The CLI sends a plain ask-rule prompt as decision_reason_type "rule" without naming the rule,
-  // and the SDK forwards it undeclared in its types.
-  return "decisionReasonType" in callbackOptions && callbackOptions.decisionReasonType === "rule"
+  // and the SDK forwards it undeclared in its types. Only an MCP tool's name identifies its rule;
+  // other tools' rules carry content (such as a Bash prefix) the grant cannot tell apart.
+  return toolName.startsWith("mcp__") &&
+    "decisionReasonType" in callbackOptions &&
+    callbackOptions.decisionReasonType === "rule"
     ? `${toolName}\u0000rule`
     : undefined;
 }
