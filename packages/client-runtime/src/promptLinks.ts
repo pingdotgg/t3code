@@ -42,7 +42,13 @@ function repositoryUrlOf(value: string): string {
   if (commit !== null) {
     const url = new URL(value);
     const depth = commit.link.repository.split("/").length;
-    return `${url.origin}/${url.pathname.split("/").filter(Boolean).slice(0, depth).join("/")}`;
+    const repositoryUrl = `${url.origin}/${url.pathname.split("/").filter(Boolean).slice(0, depth).join("/")}`;
+    // Only a move to another host applies, as from Cursor Origin's web pages to its git host. A
+    // same-host page route could cut a repository path that contains `src/branch/`.
+    const gitHostUrl = sourceControlClients.repositoryUrlFromPage(repositoryUrl);
+    return gitHostUrl !== null && new URL(gitHostUrl).host !== url.host
+      ? gitHostUrl
+      : repositoryUrl;
   }
   return sourceControlClients.repositoryUrlFromPage(value) ?? value;
 }
