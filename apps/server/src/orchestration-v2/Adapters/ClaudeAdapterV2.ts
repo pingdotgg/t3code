@@ -10454,13 +10454,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     if (subagent === undefined || uuid === undefined || shownUuids.has(uuid)) {
                       continue;
                     }
+                    // Project: tool calls and non-whitespace text blocks; whitespace-only
+                    // text blocks no-op after the trim() guard in projectSubagentTranscriptLine.
+                    yield* projectSubagentTranscriptLine(subagentProjectionTarget(subagent), line);
+                    // Track the forked skill's last reply independently of projection: every
+                    // text-bearing assistant line (including whitespace-only) replaces the
+                    // tracked reply so a later reply replaces an earlier one. Tool-only lines
+                    // keep the earlier report.
                     if (
-                      (yield* projectSubagentTranscriptLine(
-                        subagentProjectionTarget(subagent),
-                        line,
-                      )) &&
                       isClaudeTranscriptConversationLine(line) &&
-                      line.type === "assistant"
+                      line.type === "assistant" &&
+                      line.message.content.some((part) => part.type === "text")
                     ) {
                       const messageId =
                         typeof line.message.id === "string" ? line.message.id : null;
