@@ -28,7 +28,7 @@ const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace T3 -PassThru -
  * Each command writes a line to stdout once it holds its inhibitor, holds it until it exits, and
  * exits on its own if the server dies.
  */
-export function inhibitorCommand(
+function inhibitorCommand(
   platform: NodeJS.Platform,
   serverPid: number,
   isWsl: boolean,
@@ -62,7 +62,14 @@ export function inhibitorCommand(
         stdin: "ignore",
       };
     case "linux": {
-      const hold = ["sh", "-c", 'echo && exec tail --pid="$0" -f /dev/null', String(serverPid)];
+      // Not `tail --pid -f /dev/null`: uutils tail (Ubuntu 25.10+) inotify-watches /dev/null
+      // and wakes on every write to it by any process.
+      const hold = [
+        "sh",
+        "-c",
+        'echo && while kill -0 "$0" 2>/dev/null; do sleep 5; done',
+        String(serverPid),
+      ];
       // KDE handles the lid itself by asking logind to suspend, which a logind sleep block refuses.
       // PowerDevil's own inhibitor blocks only idle sleep, like caffeinate -i.
       if (env.XDG_CURRENT_DESKTOP?.split(":").includes("KDE")) {

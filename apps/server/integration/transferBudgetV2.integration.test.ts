@@ -102,9 +102,18 @@ const CLIENT_BOUNDED_OPT_INS = {
   compactTurnItems: "1",
   dedupeBodies: "1",
   compactIds: "1",
+  compactItemBodies: "1",
+  pruneOffWindowMessages: "1",
   deferWork: "1",
+  deferTurns: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
-const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Required<
+const CLIENT_HISTORY_OPT_INS = {
+  dedupeBodies: "1",
+  compactIds: "1",
+  compactItemBodies: "1",
+  deferWork: "1",
+  deferTurns: "1",
+} satisfies Required<
   Omit<
     typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
     "cursor" | "throughEntryId" | "view" | "detach"
@@ -113,20 +122,29 @@ const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Req
 const CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",
   omitOlderSettled: "1",
+  compactShell: "1",
+  compactIds: "1",
 } satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
 const CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
   acceptBoundedSnapshot: true,
   acceptDeferredWork: true,
+  acceptDeferredTurns: true,
   acceptCompactTurnItems: true,
   acceptCompactIds: true,
   acceptDedupedBodies: true,
+  acceptTextDeltas: true,
+  acceptCompactItemBodies: true,
+  acceptPrunedOffWindowMessages: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
   omitOlderSettled: true,
+  compactShell: true,
+  compactIds: true,
+  acceptShellDeltas: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeShellInput, ShellResumeField>>;
 const query = (optIns: Readonly<Record<string, string>>) => new URLSearchParams(optIns).toString();
 const CLIENT_BOUNDED_QUERY = query(CLIENT_BOUNDED_OPT_INS);
@@ -365,7 +383,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           assert.equal(decodedThread.projection.turnItems.length, TRANSFER_HISTORY_TURN_COUNT * 6);
           assert.notInclude(Buffer.from(threadSnapshot.decodedBody).toString(), "digest=");
           const shellSnapshot = yield* measureHttpGet({
-            url: `${base}/api/orchestration/shell`,
+            url: `${base}/api/orchestration/shell?${CLIENT_SHELL_QUERY}`,
             headers: { [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION) },
           });
           assert.equal(shellSnapshot.status, 200);
@@ -400,8 +418,26 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           // shells are skipped, so a turn split across batches may never yield an item at
           // the last sequence. Wait for the final shell instead.
           const finalShell = yield* projection.getThreadShell(THREAD_ID);
-          const shellTerminal = (item: StreamItem) =>
-            item.kind === "thread.updated" && NodeUtil.isDeepStrictEqual(item.thread, finalShell);
+          if (finalShell === null) return yield* Effect.die("Expected final thread shell");
+          const initialShell = decodedShell.threads[0];
+          if (initialShell === undefined) return yield* Effect.die("Expected initial thread shell");
+          const makeShellTerminal = () => {
+            let current = initialShell;
+            return (item: StreamItem) => {
+              if (item.kind === "thread.updated" && item.thread.id === THREAD_ID) {
+                current = item.thread;
+              } else if (item.kind === "thread.patched" && item.threadId === THREAD_ID) {
+                const patched: Record<string, unknown> = { ...current };
+                for (const [key, value] of Object.entries(item.patch)) {
+                  if (value !== undefined) patched[key] = value;
+                }
+                current = patched as typeof current;
+              } else {
+                return false;
+              }
+              return NodeUtil.isDeepStrictEqual(current, finalShell);
+            };
+          };
           const liveTurn = yield* collectUntil(tq, threadTerminal);
           yield* collectUntil(ttq, threadTerminal);
           // A direct check, so live dedupe stays guarded however small the turn gets.
@@ -414,7 +450,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           );
           assert.equal(liveAnswer.length, 1);
           assert.equal(liveAnswer[0]!.textOmitted, true);
-          for (const queue of [sq, ssq]) yield* collectUntil(queue, shellTerminal);
+          for (const queue of [sq, ssq]) yield* collectUntil(queue, makeShellTerminal());
           const measuredTurnWebSocket = difference(thread.recorder.totals(), threadBefore);
           const measuredTurnShellWebSocket = difference(shell.recorder.totals(), shellBefore);
           const measuredTurnSecondClientWebSocket = difference(
@@ -441,6 +477,8 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           const reconnectShell = { ...resumedShell.recorder.totals(), mode: shellMode };
           const reconnectSqlStatements = counter.count() - reconnectSqlStart;
           assert.equal(threadMode, "snapshot");
+          assert.equal(shellMode, "replay");
+          assert.equal(reconnectShell.messages, 1);
 
           const get = (path: string) =>
             measureHttpGet({
@@ -525,7 +563,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             return yield* Effect.die("Expected the finished long turn to defer its work");
           const longTurnWorkPage = yield* readHistoryPage(
             workAnchor.item.deferredWork.cursor,
-            `view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&compactIds=1`,
+            `view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1`,
             true,
           );
           // Mobile opens a thread over the socket alone.
