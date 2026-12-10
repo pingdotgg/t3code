@@ -60,6 +60,27 @@ describe("T3 device instructions", () => {
     },
   );
 
+  it("leave preview routing out when the session has no browser access", () => {
+    const withoutBrowser = [
+      t3OrchestrationSystemPrompt(true, false, false) ?? "",
+      t3AcpPromptWithInstructions({
+        prompt: "Inspect the page.",
+        state: {
+          interactionMode: "default",
+          hasT3Mcp: true,
+          hasDeviceTools: false,
+          hasBrowserTools: false,
+        },
+      }),
+    ];
+    for (const text of withoutBrowser) {
+      assert.include(text, "html_preview");
+      assert.notInclude(text, "preview_*");
+      assert.notInclude(text, "preview tools only");
+    }
+    assert.include(t3OrchestrationSystemPrompt(true, false, true), "preview_*");
+  });
+
   it("send a provider's own guidance to a conversation that already had the rest", () => {
     const providerRun = (providerInstructionsDelivered: boolean) =>
       t3OrchestrationPrompt({
