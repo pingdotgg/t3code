@@ -10,11 +10,6 @@ export const EnvironmentWakeTarget = Schema.Struct({
 });
 export type EnvironmentWakeTarget = typeof EnvironmentWakeTarget.Type;
 
-const retainIdleTunnelRpc = Rpc.make("retainIdleTunnel", {
-  payload: EnvironmentWakeTarget,
-  success: Schema.Boolean,
-});
-
 /**
  * `linked`: the relay holds an environment link for this account's sandbox environment.
  * Otherwise `linkGrant` is a single-use grant the sandbox's server links the account with.
@@ -120,13 +115,6 @@ const ensureSandboxRpc = Rpc.make("ensureSandbox", {
 export const SandboxAccountRequest = Schema.Struct({ userId: TrimmedNonEmptyString });
 export type SandboxAccountRequest = typeof SandboxAccountRequest.Type;
 
-/** @deprecated Use `SandboxAccountRequest`. */
-export type SandboxRestartRequest = SandboxAccountRequest;
-/** @deprecated Use `SandboxAccountRequest`. */
-export type SandboxDeleteRequest = SandboxAccountRequest;
-/** @deprecated Use `SandboxAccountRequest`. */
-export type SandboxKeepAwakeRequest = SandboxAccountRequest;
-
 /** Reboots the account's own sandbox, which restarts the server its image starts. */
 const restartSandboxRpc = Rpc.make("restartSandbox", {
   payload: SandboxAccountRequest,
@@ -157,7 +145,6 @@ const probeBootPhaseRpc = Rpc.make("probeBootPhase", {
  * deletion, keep-awake, boot-phase probe and idle-tunnel retention calls, made over a Cloudflare service binding.
  */
 export class EnvironmentWakeRpcs extends RpcGroup.make(
-  retainIdleTunnelRpc,
   ensureSandboxRpc,
   restartSandboxRpc,
   deleteSandboxRpc,

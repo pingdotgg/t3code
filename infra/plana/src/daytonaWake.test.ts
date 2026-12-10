@@ -1,6 +1,5 @@
 import * as Daytona from "@alchemy.run/daytona";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
 import { EnvironmentWakeRpcs, SANDBOX_BOOT_STATUS_PATH } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Alchemy from "alchemy";
@@ -25,7 +24,10 @@ class BackupUnavailable extends Schema.TaggedError<BackupUnavailable>()("BackupU
 class FileNotFound extends Schema.TaggedError<FileNotFound>()("FileNotFound", {
   path: Schema.String,
 }) {}
-class DaytonaUnavailable extends Schema.TaggedError<DaytonaUnavailable>()("DaytonaUnavailable", {}) {}
+class DaytonaUnavailable extends Schema.TaggedError<DaytonaUnavailable>()(
+  "DaytonaUnavailable",
+  {},
+) {}
 
 const FAKE_RUNTIME_CONTEXT = {
   Type: "test",
@@ -225,28 +227,9 @@ describe("daytonaWake", () => {
         Layer.provide(Layer.succeed(HttpClient.HttpClient, inMemoryHttpClient)),
         Layer.provide(RpcSerialization.layerNdjson),
       );
-      const client = yield* RpcClient.make(EnvironmentWakeRpcs).pipe(Effect.provide(clientProtocol));
-
-      expect(
-        yield* client.retainIdleTunnel({
-          userId: USER_ID,
-          environmentId: EnvironmentId.make("env-laptop"),
-        }),
-      ).toBe(false);
-      expect(
-        yield* client.retainIdleTunnel({
-          userId: USER_ID,
-          environmentId: ENVIRONMENT_ID,
-        }),
-      ).toBe(true);
-      state.findFails = true;
-      expect(
-        yield* client.retainIdleTunnel({
-          userId: USER_ID,
-          environmentId: ENVIRONMENT_ID,
-        }),
-      ).toBe(true);
-      state.findFails = false;
+      const client = yield* RpcClient.make(EnvironmentWakeRpcs).pipe(
+        Effect.provide(clientProtocol),
+      );
 
       yield* client.keepSandboxAwake({ userId: USER_ID });
       expect(state.idleResets).toBe(1);
@@ -255,81 +238,97 @@ describe("daytonaWake", () => {
     }).pipe(Effect.scoped);
   });
 
-  it.effect("creates one sandbox with one input, links via t3 connect --grant, and supports concurrent ensures", () => {
-    const { state, handlers } = makeDaytona();
-    return Effect.gen(function* () {
-      const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
-      const results = yield* Effect.all(
-        [
-          rpc.ensureSandbox({ userId: USER_ID, orgId: "org_acme", linked: false, linkGrant: "grant-1" }),
-          rpc.ensureSandbox({ userId: USER_ID, orgId: "org_acme", linked: false, linkGrant: "grant-1" }),
-        ],
-        { concurrency: "unbounded" },
-      );
-      expect(results).toEqual([
-        { status: "starting", environmentId: ENVIRONMENT_ID },
-        { status: "starting", environmentId: ENVIRONMENT_ID },
-      ]);
-      expect(state.getOrCreates).toHaveLength(2);
-      expect(state.getOrCreates[1]).toEqual(state.getOrCreates[0]);
-      expect(state.getOrCreates[0]).toMatchObject({
-        name: ENVIRONMENT_ID,
-        input: {
-          regionId: "earth",
-          persistent: true,
-          labels: {
-            "plana.org_id": "org_acme",
-            "t3.environment_id": ENVIRONMENT_ID,
-            "t3.user_id": USER_ID,
+  it.effect(
+    "creates one sandbox with one input, links via t3 connect --grant, and supports concurrent ensures",
+    () => {
+      const { state, handlers } = makeDaytona();
+      return Effect.gen(function* () {
+        const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+        const results = yield* Effect.all(
+          [
+            rpc.ensureSandbox({
+              userId: USER_ID,
+              orgId: "org_acme",
+              linked: false,
+              linkGrant: "grant-1",
+            }),
+            rpc.ensureSandbox({
+              userId: USER_ID,
+              orgId: "org_acme",
+              linked: false,
+              linkGrant: "grant-1",
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(results).toEqual([
+          { status: "starting", environmentId: ENVIRONMENT_ID },
+          { status: "starting", environmentId: ENVIRONMENT_ID },
+        ]);
+        expect(state.getOrCreates).toHaveLength(2);
+        expect(state.getOrCreates[1]).toEqual(state.getOrCreates[0]);
+        expect(state.getOrCreates[0]).toMatchObject({
+          name: ENVIRONMENT_ID,
+          input: {
+            regionId: "earth",
+            persistent: true,
+            labels: {
+              "plana.org_id": "org_acme",
+              "t3.environment_id": ENVIRONMENT_ID,
+              "t3.user_id": USER_ID,
+            },
+            env: {
+              T3CODE_ENVIRONMENT_ID: ENVIRONMENT_ID,
+              T3CODE_RELAY_URL: "https://relay.example.com",
+              T3CODE_RELAY_POLICY: "1",
+              PLANA_BACKUP_CREDENTIALS_URL:
+                "https://policy.example.com/v1/sandbox-backup-credentials",
+            },
           },
-          env: {
-            T3CODE_ENVIRONMENT_ID: ENVIRONMENT_ID,
-            T3CODE_RELAY_URL: "https://relay.example.com",
-            T3CODE_RELAY_POLICY: "1",
-            PLANA_BACKUP_CREDENTIALS_URL:
-              "https://policy.example.com/v1/sandbox-backup-credentials",
-          },
-        },
-      });
-      const token = state.getOrCreates[0]!.input!.env!.PLANA_BACKUP_TOKEN!;
-      expect(yield* verifySandboxBackupToken(BACKUP_KEY, token)).toBe(ENVIRONMENT_ID);
-      expect(state.execs[0]).toEqual([
-        "t3",
-        "connect",
-        "--grant",
-        "grant-1",
-        "--json",
-        "--base-dir",
-        BASE_DIR,
-      ]);
-    }).pipe(Effect.provide(handlers), Effect.scoped);
-  });
+        });
+        const token = state.getOrCreates[0]!.input!.env!.PLANA_BACKUP_TOKEN!;
+        expect(yield* verifySandboxBackupToken(BACKUP_KEY, token)).toBe(ENVIRONMENT_ID);
+        expect(state.execs[0]).toEqual([
+          "t3",
+          "connect",
+          "--grant",
+          "grant-1",
+          "--json",
+          "--base-dir",
+          BASE_DIR,
+        ]);
+      }).pipe(Effect.provide(handlers), Effect.scoped);
+    },
+  );
 
-  it.effect("wakes linked sandboxes with resumeSandbox when paused and startSandbox when stopped", () => {
-    const { state, handlers } = makeDaytona();
-    return Effect.gen(function* () {
-      const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
+  it.effect(
+    "wakes linked sandboxes with resumeSandbox when paused and startSandbox when stopped",
+    () => {
+      const { state, handlers } = makeDaytona();
+      return Effect.gen(function* () {
+        const rpc = yield* RpcTest.makeClient(EnvironmentWakeRpcs);
 
-      state.found = "paused";
-      expect(yield* rpc.ensureSandbox({ userId: USER_ID, linked: true })).toEqual({
-        status: "ready",
-        environmentId: ENVIRONMENT_ID,
-      });
-      expect(state.resumes).toBe(1);
-      expect(state.starts).toBe(0);
-      expect(state.getOrCreates).toHaveLength(0);
-      expect(state.waitedRunning).toEqual(["sbx_acme_1"]);
+        state.found = "paused";
+        expect(yield* rpc.ensureSandbox({ userId: USER_ID, linked: true })).toEqual({
+          status: "ready",
+          environmentId: ENVIRONMENT_ID,
+        });
+        expect(state.resumes).toBe(1);
+        expect(state.starts).toBe(0);
+        expect(state.getOrCreates).toHaveLength(0);
+        expect(state.waitedRunning).toEqual(["sbx_acme_1"]);
 
-      state.found = "stopped";
-      expect(yield* rpc.ensureSandbox({ userId: USER_ID, linked: true })).toEqual({
-        status: "ready",
-        environmentId: ENVIRONMENT_ID,
-      });
-      expect(state.resumes).toBe(1);
-      expect(state.starts).toBe(1);
-      expect(state.waitedRunning).toEqual(["sbx_acme_1", "sbx_acme_1"]);
-    }).pipe(Effect.provide(handlers), Effect.scoped);
-  });
+        state.found = "stopped";
+        expect(yield* rpc.ensureSandbox({ userId: USER_ID, linked: true })).toEqual({
+          status: "ready",
+          environmentId: ENVIRONMENT_ID,
+        });
+        expect(state.resumes).toBe(1);
+        expect(state.starts).toBe(1);
+        expect(state.waitedRunning).toEqual(["sbx_acme_1", "sbx_acme_1"]);
+      }).pipe(Effect.provide(handlers), Effect.scoped);
+    },
+  );
 
   it.effect("probes boot phase natively via files.readText without spawning a shell", () => {
     const { state, handlers } = makeDaytona();
@@ -381,9 +380,7 @@ describe("daytonaWake", () => {
         reason: "restart_failed",
       });
 
-      const missingOrg = yield* Effect.result(
-        rpc.ensureSandbox({ userId: USER_ID, linked: true }),
-      );
+      const missingOrg = yield* Effect.result(rpc.ensureSandbox({ userId: USER_ID, linked: true }));
       expect(Result.isFailure(missingOrg) && missingOrg.failure).toMatchObject({
         _tag: "SandboxEnsureRpcError",
         reason: "ensure_failed",

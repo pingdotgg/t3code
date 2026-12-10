@@ -760,10 +760,6 @@
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
     },
-    "./planaPolicyToken": {
-      "types": "./src/planaPolicyToken.ts",
-      "import": "./src/planaPolicyToken.ts"
-    },
     "./planaTheme": {
       "types": "./src/planaTheme.ts",
       "import": "./src/planaTheme.ts"

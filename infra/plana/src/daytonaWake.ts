@@ -4,14 +4,10 @@ import type * as Daytona from "@alchemy.run/daytona";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   EnvironmentWakeRpcs,
-  type EnvironmentWakeTarget,
   SANDBOX_BOOT_STATUS_PATH,
   type SandboxAccountRequest,
-  type SandboxDeleteRequest,
   type SandboxEnsureErrorReason,
   type SandboxEnsureRequest,
-  type SandboxKeepAwakeRequest,
-  type SandboxRestartRequest,
   SandboxEnsureRpcError,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
@@ -94,8 +90,7 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
 
   const provideRuntime = <A, E>(
     effect: Effect.Effect<A, E, Alchemy.RuntimeContext>,
-  ): Effect.Effect<A, E> =>
-    Effect.provideService(effect, Alchemy.RuntimeContext, runtimeContext);
+  ): Effect.Effect<A, E> => Effect.provideService(effect, Alchemy.RuntimeContext, runtimeContext);
 
   const getOrCreate = Effect.fn("DaytonaWake.getOrCreate")(function* (input: {
     readonly userId: string;
@@ -117,9 +112,7 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
         return yield* client.waitUntilRunning(found.sandbox.sandboxId);
       }
       if (found.status === "stopped") {
-        yield* found.sandbox
-          .startSandbox()
-          .pipe(Effect.catchTags({ Conflict: () => Effect.void }));
+        yield* found.sandbox.startSandbox().pipe(Effect.catchTags({ Conflict: () => Effect.void }));
         return yield* client.waitUntilRunning(found.sandbox.sandboxId);
       }
       if (found.status !== "running") {
@@ -212,7 +205,7 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
     }),
 
     restartSandbox: Effect.fn("SandboxWakeWorker.restartSandbox")(function* (
-      request: SandboxRestartRequest,
+      request: SandboxAccountRequest,
     ) {
       const environmentId = sandboxEnvironmentIdForUser(request.userId);
       if (provisioning === undefined) {
@@ -231,7 +224,7 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
     }),
 
     deleteSandbox: Effect.fn("SandboxWakeWorker.deleteSandbox")(function* (
-      request: SandboxDeleteRequest,
+      request: SandboxAccountRequest,
     ) {
       const environmentId = sandboxEnvironmentIdForUser(request.userId);
       yield* Effect.gen(function* () {
@@ -255,7 +248,7 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
     }),
 
     keepSandboxAwake: Effect.fn("SandboxWakeWorker.keepSandboxAwake")(function* (
-      request: SandboxKeepAwakeRequest,
+      request: SandboxAccountRequest,
     ) {
       if (provisioning === undefined) return;
       const environmentId = sandboxEnvironmentIdForUser(request.userId);
@@ -281,22 +274,6 @@ export const makeDaytonaWakeHandlers = (options: DaytonaWakeHandlersOptions) => 
       }).pipe(
         provideRuntime,
         Effect.orElseSucceed(() => null),
-      );
-    }),
-
-    retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (
-      target: EnvironmentWakeTarget,
-    ) {
-      if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return false;
-      return yield* client.find(target.environmentId).pipe(
-        Effect.map((found) => found !== undefined),
-        provideRuntime,
-        Effect.catch((cause) =>
-          Effect.logWarning("Sandbox lookup failed; retaining the idle tunnel", {
-            environmentId: target.environmentId,
-            cause,
-          }).pipe(Effect.as(true)),
-        ),
       );
     }),
   });

@@ -3,13 +3,11 @@ import { EnvironmentId } from "@t3tools/contracts";
 import {
   type EnvironmentWakeTarget,
   EnvironmentWakeRpcs,
-  type SandboxDeleteRequest,
+  type SandboxAccountRequest,
   SandboxEnsureErrorReason as ContractSandboxEnsureErrorReason,
   type SandboxEnsureRequest,
   type SandboxEnsureResult,
   type SandboxEnsureRpcError,
-  type SandboxKeepAwakeRequest,
-  type SandboxRestartRequest,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Alchemy from "alchemy";
@@ -61,16 +59,16 @@ export class SandboxEnsureError extends Schema.TaggedError<SandboxEnsureError>()
 
 export interface SandboxRpcClient {
   readonly keepSandboxAwake: (
-    request: SandboxKeepAwakeRequest,
+    request: SandboxAccountRequest,
   ) => Effect.Effect<void, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
   readonly ensureSandbox: (
     request: SandboxEnsureRequest,
   ) => Effect.Effect<SandboxEnsureResult, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
   readonly restartSandbox: (
-    request: SandboxRestartRequest,
+    request: SandboxAccountRequest,
   ) => Effect.Effect<void, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
   readonly deleteSandbox: (
-    request: SandboxDeleteRequest,
+    request: SandboxAccountRequest,
   ) => Effect.Effect<void, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
 }
 
@@ -92,10 +90,10 @@ export class SandboxClient extends Context.Service<
       request: SandboxEnsureRequest,
     ) => Effect.Effect<SandboxEnsureResult, SandboxEnsureError>;
     readonly restartSandbox: (
-      request: SandboxRestartRequest,
+      request: SandboxAccountRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
     readonly deleteSandbox: (
-      request: SandboxDeleteRequest,
+      request: SandboxAccountRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
     /** Schedules an effect to outlive the current HTTP response (via `ctx.waitUntil` in Workers). */
     readonly background: (effect: Effect.Effect<void>) => Effect.Effect<void>;
