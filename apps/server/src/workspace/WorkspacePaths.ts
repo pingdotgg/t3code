@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { routineSpan } from "@t3tools/shared/observability";
 
 export class WorkspaceRootNotExistsError extends Schema.TaggedError<WorkspaceRootNotExistsError>()(
   "WorkspaceRootNotExistsError",
@@ -174,37 +175,39 @@ const make = Effect.gen(function* () {
   });
 
   const resolveRelativePathWithinRoot: WorkspacePaths["Service"]["resolveRelativePathWithinRoot"] =
-    Effect.fn("WorkspacePaths.resolveRelativePathWithinRoot")(function* (input) {
-      if (path.isAbsolute(input.relativePath)) {
-        return yield* new WorkspacePathOutsideRootError({
-          workspaceRoot: input.workspaceRoot,
-          relativePath: input.relativePath,
-        });
-      }
+    Effect.fn("WorkspacePaths.resolveRelativePathWithinRoot", { attributes: routineSpan })(
+      function* (input) {
+        if (path.isAbsolute(input.relativePath)) {
+          return yield* new WorkspacePathOutsideRootError({
+            workspaceRoot: input.workspaceRoot,
+            relativePath: input.relativePath,
+          });
+        }
 
-      const absolutePath = path.resolve(input.workspaceRoot, input.relativePath);
-      // Only the host separator becomes `/`: on POSIX `\` is a file name character.
-      const relativeToRoot = path
-        .relative(input.workspaceRoot, absolutePath)
-        .replaceAll(path.sep, "/");
-      if (
-        relativeToRoot.length === 0 ||
-        relativeToRoot === "." ||
-        relativeToRoot.startsWith("../") ||
-        relativeToRoot === ".." ||
-        path.isAbsolute(relativeToRoot)
-      ) {
-        return yield* new WorkspacePathOutsideRootError({
-          workspaceRoot: input.workspaceRoot,
-          relativePath: input.relativePath,
-        });
-      }
+        const absolutePath = path.resolve(input.workspaceRoot, input.relativePath);
+        // Only the host separator becomes `/`: on POSIX `\` is a file name character.
+        const relativeToRoot = path
+          .relative(input.workspaceRoot, absolutePath)
+          .replaceAll(path.sep, "/");
+        if (
+          relativeToRoot.length === 0 ||
+          relativeToRoot === "." ||
+          relativeToRoot.startsWith("../") ||
+          relativeToRoot === ".." ||
+          path.isAbsolute(relativeToRoot)
+        ) {
+          return yield* new WorkspacePathOutsideRootError({
+            workspaceRoot: input.workspaceRoot,
+            relativePath: input.relativePath,
+          });
+        }
 
-      return {
-        absolutePath,
-        relativePath: relativeToRoot,
-      };
-    });
+        return {
+          absolutePath,
+          relativePath: relativeToRoot,
+        };
+      },
+    );
 
   return WorkspacePaths.of({ normalizeWorkspaceRoot, resolveRelativePathWithinRoot });
 });

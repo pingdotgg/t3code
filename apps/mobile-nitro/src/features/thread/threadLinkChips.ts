@@ -1,11 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import {
-  flattenThemeColor,
-  isDarkThemeColor,
-  themeAccentWithContrast,
-} from "@t3tools/shared/mobileTheme";
 import { threadLinkRefs } from "@t3tools/shared/threadLinks";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -17,10 +12,13 @@ import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
-import { type Theme, useTheme } from "../../ui/theme.ts";
+import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
+import { useTheme } from "../../ui/theme.ts";
 import {
   FALLBACK_THREAD_TITLE,
   liveThreadLinkMarkdown,
+  messageChipColor,
+  messageTextColor,
   THREAD_CHIP_ACCENT,
   threadLinkEntries,
   threadLinkKey,
@@ -28,34 +26,6 @@ import {
 } from "./threadLinkChips.logic.ts";
 
 export { hasThreadLinks } from "@t3tools/shared/threadLinks";
-
-const chipColors = new WeakMap<Theme, Map<string, string>>();
-
-/** apps/mobile's contextChipAccent for an assistant message: `accent`, readable on its surface. */
-export function messageChipColor(theme: Theme, accent: string): string {
-  let colors = chipColors.get(theme);
-  if (colors === undefined) {
-    colors = new Map();
-    chipColors.set(theme, colors);
-  }
-  let color = colors.get(accent);
-  if (color === undefined) {
-    const v = theme.variables;
-    const darkText = isDarkThemeColor(v["--color-md-body"]);
-    const surfaces = (
-      [
-        ["--color-user-bubble", "--color-user-bubble-foreground"],
-        ["--color-thread-canvas", "--color-md-body"],
-        ["--color-composer-surface", "--color-foreground"],
-      ] as const
-    )
-      .filter(([, text]) => isDarkThemeColor(v[text]) === darkText)
-      .map(([surface]) => flattenThemeColor(v[surface], v["--color-screen"]));
-    color = themeAccentWithContrast(accent, surfaces, 5);
-    colors.set(accent, color);
-  }
-  return color;
-}
 
 const decodeThreadKey = Schema.decodeUnknownSync(Schema.Tuple([EnvironmentId, ThreadId]));
 const decodeTitlesKey = Schema.decodeUnknownSync(Schema.Array(Schema.String));
@@ -120,6 +90,7 @@ const threadLinkTitlesAtom = Atom.family((key: string) => {
 export function useThreadLinkChips(
   text: string,
   environmentId: EnvironmentId,
+  variant?: MarkdownStyleVariant,
 ): { readonly text: string; readonly linksJson: string } {
   const theme = useTheme();
   const typography = useAppearanceTypography();
@@ -134,9 +105,9 @@ export function useThreadLinkChips(
   return useMemo(() => {
     const live = liveThreadLinkMarkdown(text, environmentId, titles, m);
     const entries = threadLinkEntries(live, {
-      color: messageChipColor(theme, THREAD_CHIP_ACCENT),
+      color: messageChipColor(theme, THREAD_CHIP_ACCENT, messageTextColor(theme, variant)),
       fontFamily: medium === regular ? "" : medium,
     });
     return { text: live, linksJson: entries.length === 0 ? "" : JSON.stringify(entries) };
-  }, [text, environmentId, titles, m, theme, regular, medium]);
+  }, [text, environmentId, titles, m, theme, variant, regular, medium]);
 }
