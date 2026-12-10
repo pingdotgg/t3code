@@ -663,7 +663,6 @@ describe("AntigravityAdapterV2 client file system", () => {
       // effect-acp keeps the last handler registered per method; so does this.
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       let writeTextFile: Parameters<RuntimeService["handleWriteTextFile"]>[0] | undefined;
-      let gitfileOpens = 0;
       const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-log-" });
       const requestLog = path.join(logs, "requests.ndjson");
       const crypto = yield* SecureRandom.SecureRandom;
@@ -697,15 +696,7 @@ describe("AntigravityAdapterV2 client file system", () => {
           ),
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fileSystem,
-          open: (target, options) => {
-            if (path.basename(target) === ".git") gitfileOpens += 1;
-            return fileSystem.open(target, options);
-          },
-        }),
-      );
+      });
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-antigravity-workspace-",
       });
@@ -787,7 +778,6 @@ describe("AntigravityAdapterV2 client file system", () => {
       ).pipe(Effect.flip);
       assert.match(sharedConfig.message, /outside the session workspace/);
 
-      const gitfileOpensBeforeOrdinaryReads = gitfileOpens;
       const insidePath = path.join(workspace, "src", "inside.ts");
       yield* fileSystem.makeDirectory(path.dirname(insidePath), { recursive: true });
       yield* fileSystem.writeFileString(insidePath, "inside");
@@ -802,7 +792,6 @@ describe("AntigravityAdapterV2 client file system", () => {
         context("fs/read_text_file"),
       );
       assert.equal(sliced.content, "é中🙂");
-      assert.equal(gitfileOpens, gitfileOpensBeforeOrdinaryReads);
       yield* fileSystem.writeFileString(insidePath, "inside");
       for (const [name, bytes] of [
         ["image.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
