@@ -38,16 +38,31 @@ const TAILSCALE_TARGETS = [
 ] as const;
 
 describe("resolveRemoteOpenState", () => {
-  it("keeps exec behavior for a loopback primary target", () => {
+  it.each(["http://127.0.0.1:8000", "http://127.1.2.3:8000"])(
+    "keeps exec behavior for a loopback primary target at %s",
+    (httpBaseUrl) => {
+      expect(
+        resolveRemoteOpenState({
+          target: primaryTarget(httpBaseUrl),
+          routes: [],
+          isDesktopRenderer: false,
+          remoteOpenTargets: TAILSCALE_TARGETS,
+          hostEnvironmentId: null,
+        }),
+      ).toEqual({ mode: "local-exec" });
+    },
+  );
+
+  it("does not treat a 127.x-prefixed hostname as loopback", () => {
     expect(
       resolveRemoteOpenState({
-        target: primaryTarget("http://127.0.0.1:8000"),
+        target: primaryTarget("http://127.0.0.1.example.com:8000"),
         routes: [],
         isDesktopRenderer: false,
         remoteOpenTargets: TAILSCALE_TARGETS,
         hostEnvironmentId: null,
-      }),
-    ).toEqual({ mode: "local-exec" });
+      }).mode,
+    ).toBe("remote-links");
   });
 
   it("uses deep links for a primary target reached over the network", () => {
