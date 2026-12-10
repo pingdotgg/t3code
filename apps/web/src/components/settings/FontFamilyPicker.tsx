@@ -1,8 +1,6 @@
-import { useLegendListRef } from "~/hooks/useLegendListRef";
-import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { T, useGT } from "gt-react";
 import { CheckIcon } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   displayFontFamily,
   isMonospaceFamily,
@@ -13,12 +11,12 @@ import {
   ComboboxEmpty,
   ComboboxSearchInput,
   ComboboxItem,
-  ComboboxListVirtualized,
   ComboboxPopup,
   ComboboxTrigger,
 } from "../ui/combobox";
 import { SelectButton } from "../ui/select";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 
 const DEFAULT_FONT_VALUE = "__default__";
 
@@ -110,18 +108,13 @@ export function FontFamilyPicker({
     // oxlint-disable-next-line react/set-state-in-effect -- Base UI needs one closed commit first to record the popup's entrance style.
     if (openAfterMount) setOpen(true);
   }, [openAfterMount]);
-  const listRef = useRef<LegendListRef | null>(null);
-  const [listHeight, setListHeight] = useState(288);
-  const handleMetricsChange = () => {
-    const metrics = listRef.current?.getState();
-    if (metrics) setListHeight(Math.min(metrics.contentLength, 288));
-  };
-  const scrollRef = useLegendListRef(listRef, handleMetricsChange);
+  const combobox = useVirtualizedCombobox();
   const enumeration = useFontEnumeration();
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (nextOpen) setQuery("");
+    else combobox.clearHighlight();
   };
 
   const families = enumeration.status === "granted" ? enumeration.families : [];
@@ -179,7 +172,7 @@ export function FontFamilyPicker({
     );
   };
 
-  const extraData = { items, selectedValue, defaultFamily };
+  const extraData = { selectedValue, defaultFamily };
 
   return (
     <Combobox
@@ -193,9 +186,8 @@ export function FontFamilyPicker({
       onValueChange={(next) => {
         if (typeof next === "string") handlePick(next);
       }}
-      onItemHighlighted={(_value, eventDetails) => {
-        if (!open || eventDetails.index < 0 || eventDetails.reason !== "keyboard") return;
-        void listRef.current?.scrollIndexIntoView?.({ index: eventDetails.index, animated: false });
+      onItemHighlighted={(value, eventDetails) => {
+        combobox.onItemHighlighted(open, value, eventDetails);
       }}
     >
       <ComboboxTrigger aria-label={ariaLabel} render={<SelectButton size="sm" />}>
@@ -213,26 +205,15 @@ export function FontFamilyPicker({
           </ComboboxEmpty>
           {/* Short windows cap the popup; every level down to the list must shrink or rows are clipped unreachably. */}
           <div className="relative flex min-h-0 max-h-72 w-full flex-1 flex-col overflow-hidden">
-            <ComboboxListVirtualized className="flex min-h-0 flex-col">
-              <LegendList<string>
-                ref={scrollRef}
-                data={items}
-                dataKey={query}
-                initialScrollOffset={0}
-                // Base UI selects virtualized rows by index; rerender surviving items when filtering changes
-                // their indices.
-                extraData={extraData}
-                keyExtractor={(item) => item}
-                renderItem={({ item, index }) => renderItem(item, index)}
-                estimatedItemSize={30}
-                drawDistance={360}
-                onScroll={handleMetricsChange}
-                onLayout={handleMetricsChange}
-                onReady={handleMetricsChange}
-                className="min-h-0"
-                style={{ height: listHeight }}
-              />
-            </ComboboxListVirtualized>
+            <VirtualizedComboboxList
+              items={items}
+              controller={combobox}
+              extraData={extraData}
+              renderItem={renderItem}
+              estimatedItemSize={30}
+              initialSelectedIndex={items.indexOf(selectedValue)}
+              searchQuery={query}
+            />
           </div>
         </div>
       </ComboboxPopup>
