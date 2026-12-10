@@ -17,7 +17,6 @@ Plana runs T3 Code as a hosted product. Keep upstream merges cheap and the fork 
 
 ## Fork invariants & upstream sync
 
-- Read [.grafts/plana/graft.md](.grafts/plana/graft.md) for fork invariants, proof tests, anchor map, and upstream sync rules.
+- Read [.grafts/plana/graft.md](.grafts/plana/graft.md) for fork scope, invariants, proof tests, anchor map, and upstream sync rules.
 - Read [docs/operations/07_plana-mcp-apps.md](docs/operations/07_plana-mcp-apps.md) for the cross-repo contract when authoring Executor MCP apps (sidebar `list_items`, in-place `ui/notifications/tool-result` updates, and `McpServer.event` live refresh).
-- Mobile (`apps/mobile`) is out of scope unless shared contract/runtime changes require updates.
 - Before finishing fork changes, verify affected invariants in `.grafts/plana/graft.md` and run `vp run check:changed`.

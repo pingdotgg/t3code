@@ -25,7 +25,8 @@ The rule for the fork is to build on upstream, not around it (see `PLANA.md`). U
 features (managed policy, settings locks, the MCP app frame, the relay) wherever they exist. Where
 Plana needs a missing capability, add a clean seam directly in upstream rather than wrapping it in
 scripts; keep Plana-specific UI and logic in fork-owned paths wired through those thin seams.
-Mobile is out of scope: only shared code forces changes under `apps/mobile`.
+Plana ships only the hosted web app and Daytona sandboxes; other upstream clients and auth flows
+change only when shared code forces it.
 
 What the fork adds:
 
