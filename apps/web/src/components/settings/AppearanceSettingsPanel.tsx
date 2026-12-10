@@ -1,7 +1,9 @@
-import type { CSSProperties } from "react";
-import { useState } from "react";
+import type { ChangeEvent, CSSProperties } from "react";
+import { useRef, useState } from "react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
+  clampChatBackgroundOpacity,
+  clampChatBackgroundOverlay,
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
   type ChatWidth,
@@ -9,12 +11,23 @@ import {
   type EffortDisplay,
   type EnvironmentIdentificationMode,
   MAX_APPEARANCE_CONTRAST,
+  MAX_CHAT_BACKGROUND_OPACITY,
+  MAX_CHAT_BACKGROUND_OVERLAY,
   MAX_GLASS_OPACITY,
   MAX_PANEL_ANIMATION_DURATION_MS,
   MIN_APPEARANCE_CONTRAST,
+  MIN_CHAT_BACKGROUND_OPACITY,
+  MIN_CHAT_BACKGROUND_OVERLAY,
   MIN_GLASS_OPACITY,
   MIN_PANEL_ANIMATION_DURATION_MS,
 } from "@t3tools/contracts/settings";
+import {
+  CHAT_BACKGROUND_ACCEPT,
+  removeChatBackgroundImage,
+  saveChatBackgroundImage,
+  useChatBackgroundImage,
+} from "../../chatBackgroundImage";
+import { cn } from "../../lib/utils";
 import {
   resolveSidebarStageBackdropVariant,
   type SidebarStageBackdropVariant,
@@ -24,8 +37,10 @@ import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ThemeLibrary } from "./ThemeSettings";
 import {
   SettingResetButton,
@@ -109,6 +124,9 @@ export function AppearanceSettingsPanel() {
   const m = useMessages();
   const customThemes = useCustomThemes();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
+  const backgroundFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isSavingBackgroundImage, setIsSavingBackgroundImage] = useState(false);
+  const chatBackgroundImage = useChatBackgroundImage();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const environmentStageLabel = useEnvironmentStageLabel();
@@ -154,6 +172,67 @@ export function AppearanceSettingsPanel() {
     "--settings-slider-progress": `${panelAnimationDurationRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - panelAnimationDurationRatio}rem`,
   } as CSSProperties;
+  const chatBackgroundOpacity = clampChatBackgroundOpacity(settings.chatBackgroundOpacity);
+  const chatBackgroundOpacityRatio =
+    (chatBackgroundOpacity - MIN_CHAT_BACKGROUND_OPACITY) /
+    (MAX_CHAT_BACKGROUND_OPACITY - MIN_CHAT_BACKGROUND_OPACITY);
+  const chatBackgroundOpacitySliderStyle = {
+    "--settings-slider-progress": `${chatBackgroundOpacityRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - chatBackgroundOpacityRatio}rem`,
+  } as CSSProperties;
+  const chatBackgroundOverlay = clampChatBackgroundOverlay(settings.chatBackgroundOverlay);
+  const chatBackgroundOverlayRatio =
+    (chatBackgroundOverlay - MIN_CHAT_BACKGROUND_OVERLAY) /
+    (MAX_CHAT_BACKGROUND_OVERLAY - MIN_CHAT_BACKGROUND_OVERLAY);
+  const chatBackgroundOverlaySliderStyle = {
+    "--settings-slider-progress": `${chatBackgroundOverlayRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - chatBackgroundOverlayRatio}rem`,
+  } as CSSProperties;
+
+  const handleBackgroundImageFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file || isSavingBackgroundImage) return;
+    setIsSavingBackgroundImage(true);
+    const result = await saveChatBackgroundImage(file);
+    setIsSavingBackgroundImage(false);
+    if (!result.ok) {
+      const errorCopy =
+        result.reason === "unsupported-type"
+          ? {
+              title: gt`Unsupported image format`,
+              description: gt`Choose a PNG, JPEG, or WebP image.`,
+            }
+          : result.reason === "too-large"
+            ? {
+                title: gt`Image is too large`,
+                description: gt`Choose an image of 15 MB or smaller.`,
+              }
+            : result.reason === "decode-failed"
+              ? {
+                  title: gt`Couldn’t read image`,
+                  description: gt`The selected file could not be decoded as an image.`,
+                }
+              : {
+                  title: gt`Couldn’t save background image`,
+                  description: gt`Try again.`,
+                };
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: errorCopy.title,
+          description: errorCopy.description,
+        }),
+      );
+      return;
+    }
+    updateSettings({ chatBackgroundImageEnabled: true });
+  };
+
+  const handleRemoveBackgroundImage = async () => {
+    await removeChatBackgroundImage();
+    updateSettings({ chatBackgroundImageEnabled: false });
+  };
 
   return (
     <SettingsPageContainer>
@@ -265,6 +344,154 @@ export function AppearanceSettingsPanel() {
                 style={glassOpacitySliderStyle}
                 type="range"
                 value={settings.glassOpacity}
+              />
+            </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("chat-background-image")}
+          description={gt`Show a local image behind the chat area. Kept on this device across themes.`}
+          control={
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={backgroundFileInputRef}
+                accept={CHAT_BACKGROUND_ACCEPT}
+                aria-label={gt`Choose background image`}
+                className="hidden"
+                type="file"
+                onChange={(event) => void handleBackgroundImageFileChange(event)}
+              />
+              {chatBackgroundImage.hasImage && chatBackgroundImage.objectUrl ? (
+                <>
+                  <img
+                    alt=""
+                    aria-hidden="true"
+                    className="size-8 shrink-0 rounded-md border border-border object-cover"
+                    src={chatBackgroundImage.objectUrl}
+                  />
+                  <Switch
+                    aria-label={gt`Show background image`}
+                    checked={settings.chatBackgroundImageEnabled}
+                    onCheckedChange={(checked) =>
+                      updateSettings({ chatBackgroundImageEnabled: Boolean(checked) })
+                    }
+                  />
+                </>
+              ) : null}
+              <Button
+                disabled={isSavingBackgroundImage}
+                size="xs"
+                variant="outline"
+                onClick={() => backgroundFileInputRef.current?.click()}
+              >
+                {gt`Choose image…`}
+              </Button>
+              {chatBackgroundImage.hasImage ? (
+                <Button
+                  disabled={isSavingBackgroundImage}
+                  size="xs"
+                  variant="ghost-destructive"
+                  onClick={() => void handleRemoveBackgroundImage()}
+                >
+                  {gt`Remove image`}
+                </Button>
+              ) : null}
+            </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("setting-chat-background-opacity")}
+          description={gt`Adjust how visible the background image is behind the chat.`}
+          resetAction={
+            chatBackgroundOpacity !== DEFAULT_UNIFIED_SETTINGS.chatBackgroundOpacity ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset background opacity to default`}
+                onClick={() =>
+                  updateSettings({
+                    chatBackgroundOpacity: DEFAULT_UNIFIED_SETTINGS.chatBackgroundOpacity,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div
+              className={cn(
+                "flex w-full items-center gap-3 sm:w-52",
+                !chatBackgroundImage.hasImage && "opacity-50",
+              )}
+            >
+              <output
+                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                htmlFor="chat-background-opacity"
+              >
+                {chatBackgroundOpacity}%
+              </output>
+              <input
+                aria-label={gt`Background opacity`}
+                className="settings-slider min-w-0 flex-1"
+                disabled={!chatBackgroundImage.hasImage}
+                id="chat-background-opacity"
+                max={MAX_CHAT_BACKGROUND_OPACITY}
+                min={MIN_CHAT_BACKGROUND_OPACITY}
+                onChange={(event) => {
+                  const next = clampChatBackgroundOpacity(Number(event.currentTarget.value));
+                  updateSettings({ chatBackgroundOpacity: next });
+                }}
+                step={5}
+                style={chatBackgroundOpacitySliderStyle}
+                type="range"
+                value={chatBackgroundOpacity}
+              />
+            </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("setting-chat-background-overlay")}
+          description={gt`Darken the background image to keep chat text readable.`}
+          resetAction={
+            chatBackgroundOverlay !== DEFAULT_UNIFIED_SETTINGS.chatBackgroundOverlay ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset background overlay to default`}
+                onClick={() =>
+                  updateSettings({
+                    chatBackgroundOverlay: DEFAULT_UNIFIED_SETTINGS.chatBackgroundOverlay,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div
+              className={cn(
+                "flex w-full items-center gap-3 sm:w-52",
+                !chatBackgroundImage.hasImage && "opacity-50",
+              )}
+            >
+              <output
+                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                htmlFor="chat-background-overlay"
+              >
+                {chatBackgroundOverlay}%
+              </output>
+              <input
+                aria-label={gt`Background overlay`}
+                className="settings-slider min-w-0 flex-1"
+                disabled={!chatBackgroundImage.hasImage}
+                id="chat-background-overlay"
+                max={MAX_CHAT_BACKGROUND_OVERLAY}
+                min={MIN_CHAT_BACKGROUND_OVERLAY}
+                onChange={(event) => {
+                  const next = clampChatBackgroundOverlay(Number(event.currentTarget.value));
+                  updateSettings({ chatBackgroundOverlay: next });
+                }}
+                step={5}
+                style={chatBackgroundOverlaySliderStyle}
+                type="range"
+                value={chatBackgroundOverlay}
               />
             </div>
           }
