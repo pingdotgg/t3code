@@ -429,7 +429,30 @@ describe("question answer paths", () => {
       const config = yield* ServerConfig.ServerConfig;
       const drawing =
         '<draw:custom-shape text:anchor-type="as-char"><svg:desc>Dock map</svg:desc></draw:custom-shape>';
+      const ops = "http://www.idpf.org/2007/ops";
+      const math = "http://www.w3.org/1998/Math/MathML";
       const cases = [
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
+            "a.xhtml": [
+              `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="${ops}"><body>`,
+              "<p>Before <epub:switch>",
+              `<epub:case required-namespace="${math}" required-modules="extra">skip modules</epub:case>`,
+              `<epub:case required-namespace="${math}"><math xmlns="${math}"><mi>x</mi></math></epub:case>`,
+              `<epub:case required-namespace="${math}">skip second case</epub:case>`,
+              "<epub:default>skip math fallback</epub:default></epub:switch> after</p>",
+              '<p><epub:switch><epub:case required-namespace="urn:unsupported">skip unsupported</epub:case>',
+              "<epub:default>Fallback</epub:default></epub:switch></p>",
+              "</body></html>",
+            ].join(""),
+          },
+          expected: ["Before x after\nFallback"],
+          absent: ["skip "],
+        },
         {
           ext: "epub",
           bounded: true,
