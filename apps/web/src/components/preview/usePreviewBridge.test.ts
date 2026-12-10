@@ -30,7 +30,7 @@ function state(navStatus: DesktopPreviewTabState["navStatus"]): DesktopPreviewTa
 }
 
 describe("buildReportInput", () => {
-  it("reports title changes at the same URL without repeating unrelated desktop updates", () => {
+  it("reports title and history changes at the same URL without repeating unrelated desktop updates", () => {
     const threadId = ThreadId.make("thread-1");
     const tabId = "tab-1";
     const url = "http://localhost:3000/app";
@@ -38,6 +38,8 @@ describe("buildReportInput", () => {
       lastReportedUrl: null as string | null,
       lastReportedKind: null as DesktopPreviewTabState["navStatus"]["kind"] | null,
       lastReportedTitle: null as string | null,
+      lastReportedCanGoBack: null as boolean | null,
+      lastReportedCanGoForward: null as boolean | null,
     };
     const report = (nextState: DesktopPreviewTabState) => {
       const result = buildReportInput({ threadId, tabId, state: nextState, ...lastReport });
@@ -61,5 +63,12 @@ describe("buildReportInput", () => {
         updatedAt: "2026-08-09T00:00:01.000Z",
       }),
     ).toBeNull();
+
+    const pushed = { ...retitled, canGoBack: true };
+    expect(report(pushed)).toEqual({ _tag: "Success", url, title: "Updated title" });
+    expect(report(pushed)).toBeNull();
+    const withForward = { ...pushed, canGoForward: true };
+    expect(report(withForward)).toEqual({ _tag: "Success", url, title: "Updated title" });
+    expect(report(withForward)).toBeNull();
   });
 });

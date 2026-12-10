@@ -57,6 +57,8 @@ export function usePreviewBridge(input: {
   const lastReportedUrl = useRef<string | null>(null);
   const lastReportedKind = useRef<DesktopPreviewTabState["navStatus"]["kind"] | null>(null);
   const lastReportedTitle = useRef<string | null>(null);
+  const lastReportedCanGoBack = useRef<boolean | null>(null);
+  const lastReportedCanGoForward = useRef<boolean | null>(null);
   const lastDesktopNavStatus = useRef<DesktopPreviewTabState["navStatus"] | null>(null);
   const captureActivity = useRef<ReturnType<typeof createCaptureActivity> | null>(null);
   const handleStateChange = useEffectEvent(
@@ -78,11 +80,15 @@ export function usePreviewBridge(input: {
         lastReportedUrl: lastReportedUrl.current,
         lastReportedKind: lastReportedKind.current,
         lastReportedTitle: lastReportedTitle.current,
+        lastReportedCanGoBack: lastReportedCanGoBack.current,
+        lastReportedCanGoForward: lastReportedCanGoForward.current,
       });
       if (!reported || serverDriven) return;
       lastReportedUrl.current = reported.lastReportedUrl;
       lastReportedKind.current = reported.lastReportedKind;
       lastReportedTitle.current = reported.lastReportedTitle;
+      lastReportedCanGoBack.current = reported.lastReportedCanGoBack;
+      lastReportedCanGoForward.current = reported.lastReportedCanGoForward;
       void reportStatus({
         environmentId: stableThreadRef.environmentId,
         input: reported.input,
@@ -95,6 +101,8 @@ export function usePreviewBridge(input: {
     lastReportedUrl.current = null;
     lastReportedKind.current = null;
     lastReportedTitle.current = null;
+    lastReportedCanGoBack.current = null;
+    lastReportedCanGoForward.current = null;
     lastDesktopNavStatus.current = null;
     const activity = createCaptureActivity(runtimeTabId);
     captureActivity.current = activity;
@@ -168,13 +176,26 @@ export function buildReportInput(args: {
   readonly lastReportedUrl: string | null;
   readonly lastReportedKind: DesktopPreviewTabState["navStatus"]["kind"] | null;
   readonly lastReportedTitle: string | null;
+  readonly lastReportedCanGoBack: boolean | null;
+  readonly lastReportedCanGoForward: boolean | null;
 }): {
   readonly input: PreviewReportStatusInput;
   readonly lastReportedUrl: string;
   readonly lastReportedKind: DesktopPreviewTabState["navStatus"]["kind"];
   readonly lastReportedTitle: string;
+  readonly lastReportedCanGoBack: boolean;
+  readonly lastReportedCanGoForward: boolean;
 } | null {
-  const { threadId, tabId, state, lastReportedUrl, lastReportedKind, lastReportedTitle } = args;
+  const {
+    threadId,
+    tabId,
+    state,
+    lastReportedUrl,
+    lastReportedKind,
+    lastReportedTitle,
+    lastReportedCanGoBack,
+    lastReportedCanGoForward,
+  } = args;
   const status = state.navStatus;
   if (status.kind === "Idle") return null;
 
@@ -182,7 +203,9 @@ export function buildReportInput(args: {
     status.kind !== "LoadFailed" &&
     status.kind === lastReportedKind &&
     status.url === lastReportedUrl &&
-    status.title === lastReportedTitle;
+    status.title === lastReportedTitle &&
+    state.canGoBack === lastReportedCanGoBack &&
+    state.canGoForward === lastReportedCanGoForward;
   if (sameAsLast) return null;
 
   const base = {
@@ -199,5 +222,7 @@ export function buildReportInput(args: {
     lastReportedUrl: status.url,
     lastReportedKind: status.kind,
     lastReportedTitle: status.title,
+    lastReportedCanGoBack: state.canGoBack,
+    lastReportedCanGoForward: state.canGoForward,
   };
 }
