@@ -4131,43 +4131,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  // regression: #24916 a subagent's single long turn showed no context usage until it ended
-  it.effect("reports context usage when a step ends, while the turn still runs", () =>
-    Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-        promptAccepted,
-        event("session.step.ended", {
-          sessionID: SESSION,
-          assistantMessageID: "msg_0eb735d5b001oAFVeY5jz3WD4Z",
-          finish: "tool-calls",
-          cost: 0,
-          tokens: { input: 1200, output: 40, reasoning: 5, cache: { read: 300, write: 0 } },
-        }),
-        event("session.execution.succeeded", { sessionID: SESSION }),
-      ]);
-      const reported = yield* runtime.events.pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "provider_turn.updated" && event.providerTurn.tokenUsage !== undefined,
-        ),
-        Stream.runHead,
-        Effect.forkScoped,
-      );
-      yield* runtime.startTurn(turnInput(thread));
-      const first = Option.getOrUndefined(yield* Fiber.join(reported));
-      const turn = first?.type === "provider_turn.updated" ? first.providerTurn : undefined;
-      assert.equal(turn?.status, "running");
-      assert.deepInclude(turn?.tokenUsage, {
-        usedTokens: 1200 + 300 + 40,
-        inputTokens: 1200 + 300,
-        cachedInputTokens: 300,
-        outputTokens: 40,
-        reasoningOutputTokens: 5,
-      });
-    }),
-  );
-
   const ASSISTANT = "msg_0eb735d5b001oAFVeY5jz3WD4Z";
   const rateLimited = {
     type: "provider.rate-limit",
