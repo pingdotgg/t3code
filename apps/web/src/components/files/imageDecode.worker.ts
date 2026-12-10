@@ -30,8 +30,9 @@ function validateTiffMetadata(bytes: ArrayBuffer) {
       if (!width) throw new PreviewError({ code: "tiff-metadata-type" });
       const length = values * width;
       const start = length > 4 ? view.getUint32(entry + 8, littleEndian) : entry + 8;
-      // The decoder retains a separate array or string for every tag, including aliases.
-      allocation += values * Math.max(16, width);
+      // The decoder retains a separate value for every tag, including aliases:
+      // JS strings or arrays for ASCII and rationals, typed arrays otherwise.
+      allocation += 64 + values * ([2, 5, 10].includes(type) ? 16 : width);
       if (start + length > bytes.byteLength || allocation > 8 * 1024 * 1024)
         throw new PreviewError({ code: "tiff-metadata-truncated" });
       if (tag === 0x8769 || tag === 0x8825) {
