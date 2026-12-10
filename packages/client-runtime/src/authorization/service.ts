@@ -737,7 +737,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     const openSocket = Effect.fnUntraced(function* (
       issued: IssuedDpopToken,
       timeoutMs?: number,
-    ): Effect.fn.Return<OpenSocketResult> {
+    ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
       staleRelayDescriptor = false;
       const socket = createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(Effect.result);
       const known = directDescriptor ?? issued.descriptor;
@@ -753,20 +753,17 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         yield* Fiber.interrupt(reading);
         return Result.fail(opened.failure);
       }
-      const descriptorResult = yield* Fiber.join(reading).pipe(Effect.result);
-      if (Result.isFailure(descriptorResult)) {
-        return Result.fail(descriptorResult.failure);
-      }
-      if (descriptorResult.success.environmentId !== input.expectedEnvironmentId) {
+      const descriptor = yield* Fiber.join(reading);
+      if (descriptor.environmentId !== input.expectedEnvironmentId) {
         staleRelayDescriptor = true;
         return Result.fail(
           environmentMismatchError({
             expected: input.expectedEnvironmentId,
-            actual: descriptorResult.success.environmentId,
+            actual: descriptor.environmentId,
           }),
         );
       }
-      return Result.succeed(authorized(issued.token, opened.success, descriptorResult.success));
+      return Result.succeed(authorized(issued.token, opened.success, descriptor));
     });
     let selected = yield* getDpopToken(input);
     if (selected.fromCache) {

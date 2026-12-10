@@ -464,8 +464,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       handled = updated === undefined ? undefined : fingerprint;
       if (updated === undefined) return false;
       if (Option.isSome(updated)) {
+        if (!(yield* isLiveLease(lease))) return true;
         yield* Ref.set(currentEntry, updated.value);
-        if (requestUpgrade && (yield* isLiveLease(lease))) {
+        if (requestUpgrade) {
           yield* requestBetterRouteCheck(lease);
         }
       }

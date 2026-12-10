@@ -382,11 +382,8 @@ const make = Effect.gen(function* () {
         description: "This sign-in link names an unknown app. Start the sign-in again from it.",
       });
     }
-    if (client.peerLink && !(yield* linksEnabled)) {
-      return yield* new McpOAuthPageError({
-        description:
-          'Linked environments is off on that machine. Turn it on in its Settings → Labs, or without a desktop, set "linkedEnvironmentsEnabled": true in userdata/settings.json in its T3 home (~/.t3 by default).',
-      });
+    if (client.peerLink && linksDisabled !== undefined) {
+      return yield* new McpOAuthPageError({ description: linksDisabled });
     }
     const redirectUri = request.redirect_uri;
     if (
@@ -473,11 +470,8 @@ const make = Effect.gen(function* () {
   });
 
   const approve: McpOAuth["Service"]["approve"] = Effect.fn("McpOAuth.approve")(function* (input) {
-    if (input.authorization.client.peerLink && !(yield* linksEnabled)) {
-      return yield* new McpOAuthPageError({
-        description:
-          'Linked environments is off on that machine. Turn it on in its Settings → Labs, or without a desktop, set "linkedEnvironmentsEnabled": true in userdata/settings.json in its T3 home (~/.t3 by default).',
-      });
+    if (input.authorization.client.peerLink && linksDisabled !== undefined) {
+      return yield* new McpOAuthPageError({ description: linksDisabled });
     }
     const { decision } = input;
     // Read before the approver is checked: "revoke all others" then ends this sign-in whether
@@ -574,7 +568,7 @@ const make = Effect.gen(function* () {
         pending.resource !== urls.resource ||
         !sameResource(urls, token.resource) ||
         !(yield* pkceVerifies(verifier, pending.codeChallenge)) ||
-        (pending.peerLink && !(yield* linksEnabled))
+        (pending.peerLink && linksDisabled !== undefined)
       ) {
         return yield* fail("invalid_grant", "The authorization code is invalid or expired.");
       }

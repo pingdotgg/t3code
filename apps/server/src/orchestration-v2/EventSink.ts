@@ -117,7 +117,6 @@ export interface EventSinkV2Shape {
     >;
     /** Return no events unless this holds at commit time. */
     readonly onlyIf?: Effect.Effect<boolean>;
-    readonly unlessThreadDeleted?: boolean;
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -134,14 +133,12 @@ export interface EventSinkV2Shape {
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
     readonly onlyIf?: Effect.Effect<boolean>;
-    readonly unlessThreadDeleted?: boolean;
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
-    readonly unlessThreadDeleted?: boolean;
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
@@ -164,7 +161,6 @@ export interface EventSinkV2Shape {
   >;
   /** Commits only if the expected attempt and ordinal still own the provider thread, protecting newer attempts. */
   readonly writeIfProviderThreadOwner: (input: {
-    readonly unlessThreadDeleted?: boolean;
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly providerThreadId: ProviderThreadId;
@@ -502,19 +498,6 @@ const layerBase: Layer.Layer<
       );
     });
 
-    // Runs inside each provider event write, under that write's span.
-    const hasDeletedThread = Effect.fnUntraced(function* (threadIds: ReadonlyArray<ThreadId>) {
-      const unique = Array.from(new Set(threadIds));
-      if (unique.length === 0) return false;
-      const rows = yield* sql`
-        SELECT 1 FROM orchestration_v2_projection_threads
-        WHERE thread_id IN ${sql.in(unique)}
-          AND deleted_at IS NOT NULL
-        LIMIT 1
-      `;
-      return rows.length > 0;
-    });
-
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
         Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd">,
@@ -527,14 +510,10 @@ const layerBase: Layer.Layer<
 
       const batch = yield* CurrentProviderBatch;
       if (batch !== undefined) batch.eventCount += input.events.length;
-      const targetThreadIds = projectedThreadIds(input.events);
       const { committed } = yield* commitThenPublish(
-        targetThreadIds,
+        projectedThreadIds(input.events),
         Effect.gen(function* () {
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
-            return { committed: [], outcomes: [] };
-          }
-          if (input.unlessThreadDeleted === true && (yield* hasDeletedThread(targetThreadIds))) {
             return { committed: [], outcomes: [] };
           }
           // Check ownership in the same transaction that claims the native session.
@@ -590,16 +569,9 @@ const layerBase: Layer.Layer<
           "orchestration_v2.thread_id": input.threadId,
         });
 
-        const targetThreadIds = [input.threadId, ...projectedThreadIds(input.events)];
         return yield* commitThenPublish(
-          targetThreadIds,
+          [input.threadId, ...projectedThreadIds(input.events)],
           Effect.gen(function* () {
-            if (input.unlessThreadDeleted === true && (yield* hasDeletedThread(targetThreadIds))) {
-              return {
-                committed: false as const,
-                storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
-              };
-            }
             const rows = yield* sql<{
               readonly status: string;
               readonly active_attempt_id: string | null;
@@ -679,16 +651,9 @@ const layerBase: Layer.Layer<
         "orchestration_v2.expected_last_run_ordinal": input.expectedLastRunOrdinal,
       });
 
-      const targetThreadIds = projectedThreadIds(input.events);
       return yield* commitThenPublish(
-        targetThreadIds,
+        projectedThreadIds(input.events),
         Effect.gen(function* () {
-          if (input.unlessThreadDeleted === true && (yield* hasDeletedThread(targetThreadIds))) {
-            return {
-              committed: false as const,
-              storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
-            };
-          }
           const rows = yield* sql<{
             readonly active_attempt_id: string | null;
             readonly last_run_ordinal: number | null;

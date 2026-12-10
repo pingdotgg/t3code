@@ -17832,7 +17832,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.unarchive": {
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
-        const archivedThreadIds: Array<ThreadId> = [command.threadId];
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
         for (const threadId of cascadeIds) {
           const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
@@ -17860,19 +17859,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             events,
             effects,
           );
-          archivedThreadIds.push(threadId);
-        }
-        if (command.type === "thread.archive") {
-          cancelUnsettledEffects = {
-            threadIds: archivedThreadIds,
-            effectTypes: [
-              "provider-runtime.continue",
-              "provider-turn.start",
-              "provider-turn.restart",
-              "provider-thread.rollback",
-            ],
-            reason: "Thread archived.",
-          };
         }
         break;
       }
