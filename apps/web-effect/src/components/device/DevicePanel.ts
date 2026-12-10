@@ -28,6 +28,7 @@ import {
 } from "./deviceLogic.ts";
 import { DeviceHostUpdates, DeviceSetup } from "./DeviceSetup.ts";
 import { DeviceWorkspace } from "./DeviceWorkspace.ts";
+import { trackingUserDeviceOpen } from "./agentOpenedDevices.ts";
 import { DeviceTabTarget } from "./deviceTarget.ts";
 
 export const DevicePanelProps = Schema.Struct({
@@ -116,8 +117,11 @@ class OpenDevice extends Command.Service<OpenDevice>()("t3/device/OpenDevice", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DeviceApi.DeviceApi;
+      // The new session's snapshot arrives before `open` resolves; this picker reveals it, and
+      // a picker closed meanwhile keeps it closed, so the open finishes even after an unmount.
       return ({ threadId, key, ...target }) =>
-        api.open({ threadId, ...target }).pipe(
+        trackingUserDeviceOpen({ threadId, ...target }, api.open({ threadId, ...target })).pipe(
+          Effect.uninterruptible,
           Effect.match({
             onSuccess: (session) =>
               DevicePanelMessage.SucceededOpenDevice({

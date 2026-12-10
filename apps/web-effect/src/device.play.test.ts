@@ -13,8 +13,10 @@ import * as Schema from "effect/Schema";
 
 import { DiffView, DiffViewProps } from "./components/DiffView.ts";
 import {
+  freshDeviceSessions,
   pendingAgentDevicesAtom,
   QueueAgentDevice,
+  trackingUserDeviceOpen,
 } from "./components/device/agentOpenedDevices.ts";
 import { DevicePanel, DevicePanelProps } from "./components/device/DevicePanel.ts";
 import { I18n } from "./i18n/I18n.ts";
@@ -161,6 +163,36 @@ it.effect(
       assert.include(values.get("t3code:right-panel-state:v2"), JSON.stringify(key));
     }).pipe(Effect.scoped, Effect.provide(layerWith()));
   },
+);
+
+it.effect("a device the picker is opening is not taken as one the agent opened", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread-1");
+    const [device] = DeviceApiFixtures.MEMORY_DEVICE_STATE.devices;
+    assert.isDefined(device);
+    const started = {
+      ...DeviceApiFixtures.MEMORY_DEVICE_STATE,
+      sessions: [
+        {
+          threadId,
+          hostId: device.hostId,
+          deviceId: device.id,
+          platform: device.platform,
+          openedAt: "2026-12-09T10:00:00.000Z",
+        },
+      ],
+    };
+    const fresh = (tracked: boolean) => {
+      const baselines = new Map();
+      freshDeviceSessions(baselines, memoryEnvironmentId, DeviceApiFixtures.MEMORY_DEVICE_STATE);
+      const read = Effect.sync(() => freshDeviceSessions(baselines, memoryEnvironmentId, started));
+      return tracked
+        ? trackingUserDeviceOpen({ threadId, hostId: device.hostId, deviceId: device.id }, read)
+        : read;
+    };
+    assert.lengthOf(yield* fresh(false), 1);
+    assert.lengthOf(yield* fresh(true), 0);
+  }),
 );
 
 // apps/web's openDevice saves the tab in its store at once, so a reload keeps it.

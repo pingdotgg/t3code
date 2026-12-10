@@ -95,13 +95,37 @@ type AgentOpenedDevice = typeof AgentOpenedDevice.Type;
 const sessionKey = (session: DeviceServiceState["sessions"][number]) =>
   `${session.threadId}:${session.hostId}:${session.deviceId}:${session.openedAt}`;
 
+const userDeviceOpenKey = (threadId: string, hostId: string, deviceId: string) =>
+  `${threadId}\u0000${hostId}\u0000${deviceId}`;
+
+/** Device opens the Device picker started; the picker reveals these itself, if still open. */
+const userDeviceOpens = new Map<string, number>();
+
+/** Marks a device the picker is opening for the life of `open`, so it isn't taken as the agent's. */
+export const trackingUserDeviceOpen = <A, E, R>(
+  target: { readonly threadId: string; readonly hostId: string; readonly deviceId: string },
+  open: Effect.Effect<A, E, R>,
+) => {
+  const key = userDeviceOpenKey(target.threadId, target.hostId, target.deviceId);
+  return Effect.acquireUseRelease(
+    Effect.sync(() => userDeviceOpens.set(key, (userDeviceOpens.get(key) ?? 0) + 1)),
+    () => open,
+    () =>
+      Effect.sync(() => {
+        const count = (userDeviceOpens.get(key) ?? 1) - 1;
+        if (count > 0) userDeviceOpens.set(key, count);
+        else userDeviceOpens.delete(key);
+      }),
+  );
+};
+
 /**
  * apps/web's applyDeviceSnapshot: the device sessions started since the environment's last
  * snapshot. The first snapshot is a baseline, so a reload never reopens tabs the user closed,
  * and baselines outlive a disconnect, so a device an agent opened meanwhile still shows. A
  * session without its device listed yet stays out of the baseline, so a later snapshot opens it.
  */
-function freshDeviceSessions(
+export function freshDeviceSessions(
   baselines: Map<EnvironmentId, ReadonlySet<string>>,
   environmentId: EnvironmentId,
   state: DeviceServiceState,
@@ -117,6 +141,11 @@ function freshDeviceSessions(
   return state.sessions.flatMap((session) => {
     const device = deviceFor(session);
     if (previous.has(sessionKey(session)) || device === undefined) return [];
+    // A booted AVD or Expo simulator gets a new id; `openedAs` keeps the one the picker asked for.
+    const requested = session.openedAs ?? session.deviceId;
+    if (userDeviceOpens.has(userDeviceOpenKey(session.threadId, session.hostId, requested))) {
+      return [];
+    }
     return [
       {
         thread: { environmentId, threadId: ThreadId.make(session.threadId) },
