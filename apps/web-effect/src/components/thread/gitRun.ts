@@ -431,7 +431,7 @@ export class OpenChangedFile extends Command.Service<OpenChangedFile>()(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
       return ({ editor, path }) =>
-        api.openInEditor({ cwd: path, editor }).pipe(
+        api.openInEditor({ cwd: path, editor, exactPath: true }).pipe(
           Effect.match({
             onSuccess: () => OpenFileMessage.OpenedChangedFile(),
             onFailure: (error) =>

@@ -1,11 +1,14 @@
 import { GitRefName, ThreadId } from "@t3tools/contracts";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { Story } from "effect/ui/testing";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import { serverConfig } from "../../../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../../services/T3Server.test-fixtures.ts";
+import * as ThreadApi from "../../../services/ThreadApi.ts";
+import * as ThreadApiFixtures from "../../../services/ThreadApi.test-fixtures.ts";
 import { OpenChangedFile } from "../gitRun.ts";
 import { RepositoryRow, RepositoryRowEvents } from "./RepositoryRow.ts";
 
@@ -42,5 +45,22 @@ it.effect("opens a commit dialog's changed file in the editor the card picked", 
       .expectExact(OpenChangedFile.make({ editor: "zed", path: "/workspace/api/src/index.ts" }))
       .resolve(OpenChangedFile, { _tag: "FailedOpenChangedFile", message: "no zed" })
       .emitted(RepositoryRowEvents.FailedAction({ message: "no zed" }));
+  }),
+);
+
+it.effect("opens a changed file named like `notes:12` as that file, not line 12 (#52094)", () =>
+  Effect.gen(function* () {
+    const base = yield* Effect.provide(ThreadApi.ThreadApi, ThreadApiFixtures.makeMemory());
+    const opened: Array<{ readonly cwd: string; readonly exactPath?: boolean }> = [];
+    const api = Layer.succeed(ThreadApi.ThreadApi, {
+      ...base,
+      openInEditor: (input) => Effect.sync(() => void opened.push(input)),
+    });
+    yield* OpenChangedFile.make({ editor: "zed", path: "/workspace/api/notes:12" }).effect.pipe(
+      Effect.provide(OpenChangedFile.layer.pipe(Layer.provide(api))),
+    );
+    assert.deepStrictEqual(opened, [
+      { cwd: "/workspace/api/notes:12", editor: "zed", exactPath: true },
+    ]);
   }),
 );

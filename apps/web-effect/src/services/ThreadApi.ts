@@ -639,6 +639,8 @@ export class ThreadApi extends Context.Service<
     readonly openInEditor: (input: {
       readonly cwd: string;
       readonly editor: EditorId;
+      /** Opens `cwd` as named, rather than reading a trailing `:12` as a line to go to. */
+      readonly exactPath?: boolean;
     }) => Effect.Effect<void, ThreadDetailsData.DetailsActionError>;
     /** The task folder a thread's worktree belongs to, with each repository's worktree. */
     readonly taskFolder: (
@@ -1717,9 +1719,13 @@ const make = Effect.gen(function* () {
           (cause) => new ThreadDetailsData.DetailsActionError({ action: "listRefs", cause }),
         ),
       ),
-    openInEditor: ({ cwd, editor }) =>
+    openInEditor: ({ cwd, editor, exactPath }) =>
       Effect.flatMap(rpc.client, (client) =>
-        client[WS_METHODS.shellOpenInEditor]({ cwd, editor }),
+        client[WS_METHODS.shellOpenInEditor]({
+          cwd,
+          editor,
+          ...(exactPath === true ? { position: {} } : {}),
+        }),
       ).pipe(
         Effect.mapError(
           (cause) => new ThreadDetailsData.DetailsActionError({ action: "openInEditor", cause }),
