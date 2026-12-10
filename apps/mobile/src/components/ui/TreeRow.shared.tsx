@@ -8,6 +8,7 @@ import type { TreeBranchProps, TreeRowProps } from "./TreeRow.types";
 
 const PAD_X = 16;
 const PAD_Y = 12;
+const DISCLOSURE_SIZE = 14;
 /** The leading column, wide enough for a status dot's halo. */
 const MARK = 16;
 const MARK_GAP = 8;
@@ -23,6 +24,10 @@ const HALF_STROKE = 0.5;
 const MARK_CENTER = MARK / 2 - HALF_STROKE;
 const TITLE_CLASS = "font-t3-medium";
 const ZERO_WIDTH_SPACE = String.fromCharCode(0x200b);
+
+export const TREE_PAD_X = PAD_X;
+export const TREE_PAD_Y = PAD_Y;
+export const TREE_DISCLOSURE_SIZE = DISCLOSURE_SIZE;
 
 /** Where row text starts, for content under a row that aligns with its title. */
 export const TREE_TEXT_INSET = PAD_X + MARK + MARK_GAP;
@@ -106,7 +111,7 @@ export function TreeRowDisclosure(props: Pick<TreeRowProps, "disclosure">) {
   return (
     <SymbolView
       name={props.disclosure ?? "chevron.right"}
-      size={14}
+      size={DISCLOSURE_SIZE}
       tintColorClassName="accent-chevron"
       type="monochrome"
       weight="semibold"
@@ -120,7 +125,11 @@ export function TreeRowBody(props: TreeRowProps & { readonly controls: ReactNode
   return (
     <View
       className="flex-row"
-      style={{ paddingVertical: PAD_Y, paddingRight: PAD_X, paddingLeft: indentOf(level) }}
+      style={{
+        paddingVertical: PAD_Y,
+        paddingRight: PAD_X,
+        paddingLeft: indentOf(level),
+      }}
     >
       <TreeRowLeading
         leading={props.leading}
