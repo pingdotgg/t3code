@@ -17685,6 +17685,7 @@
   "c684ff9c409fc8c0": "Secreto de cliente",
   "2645be659a9140fb": "Emisor, si no es el del servidor",
   "7cdd2d273988c65d": "Endpoint de token, si no está en la dirección del emisor",
+  "ef9d2fa913e924e7": "Este servidor MCP ya no existe.",
   "27b44316eab62b46": "Añadir servidor",
   "47ad995f980033f7": "T3 Code ya tiene un servidor con este nombre.",
   "d5ae1220fef464ca": "Usa letras minúsculas, dígitos, - y _, empezando por una letra.",
