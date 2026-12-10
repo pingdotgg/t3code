@@ -146,6 +146,7 @@ interface WatchLife {
   readonly longestQuietMs: number;
   readonly wakes: number;
   readonly reads: number;
+  readonly outageWarned: boolean;
 }
 
 const lifeKeyOf = (threadId: string, link: ThreadPullRequestLink, watch: ThreadPullRequestWatch) =>
@@ -265,6 +266,7 @@ export const make = Effect.gen(function* () {
       longestQuietMs: 0,
       wakes: 0,
       reads: 0,
+      outageWarned: false,
     };
     lives.set(lifeKey(target), life);
     return life;
@@ -299,7 +301,7 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => reportEnd(lifeKey(target), lifeOf(target), reason));
 
   const readFailures = new Map<string, number>();
-  /** Consecutive host failures that keep the watch, so a long outage still reaches the agent once. */
+  /** Consecutive host failures that keep the watch, so a long outage still reaches each watch once. */
   const outages = new Map<string, number>();
   /** The last sweep's groups, whose pull requests get host change feeds. */
   let currentGroups: ReadonlyArray<WatchGroup> = [];
@@ -386,14 +388,25 @@ export const make = Effect.gen(function* () {
   };
 
   const warnOutage = (target: WatchTarget) =>
-    record(target, target.watch, {
-      text: `T3 Code has failed to read pull request #${target.link.number} (${target.link.url}) from the host ${READ_FAILURE_LIMIT} times in a row. It is still watching and wakes you as usual once the host answers again. Check the pull request yourself if you need its state now.`,
-      notification: {
-        source: { kind: "monitor" },
-        outcome: "failed",
-        summary: `#${target.link.number}: cannot read it, still watching`,
-      },
-    }).pipe(Effect.tap(() => woke(target)));
+    Effect.suspend(() =>
+      lifeOf(target).outageWarned
+        ? Effect.void
+        : record(target, target.watch, {
+            text: `T3 Code has failed to read pull request #${target.link.number} (${target.link.url}) from the host ${READ_FAILURE_LIMIT} times in a row. It is still watching and wakes you as usual once the host answers again. Check the pull request yourself if you need its state now.`,
+            notification: {
+              source: { kind: "monitor" },
+              outcome: "failed",
+              summary: `#${target.link.number}: cannot read it, still watching`,
+            },
+          }).pipe(
+            Effect.tap(() => woke(target)),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                lives.set(lifeKey(target), { ...lifeOf(target), outageWarned: true });
+              }),
+            ),
+          ),
+    );
 
   const readRemarks = Effect.fn("PullRequestWatchReactor.readRemarks")(
     function* (
@@ -694,7 +707,7 @@ export const make = Effect.gen(function* () {
         readFailures.delete(group.key);
         const outage = (outages.get(group.key) ?? 0) + 1;
         outages.set(group.key, outage);
-        if (outage === READ_FAILURE_LIMIT) yield* eachTarget(unended, warnOutage);
+        if (outage >= READ_FAILURE_LIMIT) yield* eachTarget(unended, warnOutage);
         return yield* Effect.failCause(detailRead.cause);
       }
       const failures = (readFailures.get(group.key) ?? 0) + 1;
@@ -718,6 +731,7 @@ export const make = Effect.gen(function* () {
         ...life,
         headSha,
         reads: life.reads + 1,
+        outageWarned: false,
         ...(pushed
           ? { pushedAt: now, longestQuietMs: Math.max(life.longestQuietMs, now - life.pushedAt) }
           : {}),
