@@ -451,6 +451,57 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       }),
   );
 
+  it.effect("writes a guide for a pull request on the proxy host its remote is rewritten to", () =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const proxyUrl = "https://github.proxy.test/acme/app.git";
+      yield* git(repositories.workspace, [
+        "remote",
+        "set-url",
+        "origin",
+        ACME_APP.locator.remoteUrl,
+      ]);
+      yield* git(repositories.workspace, [
+        "config",
+        `url.${proxyUrl}.insteadOf`,
+        ACME_APP.locator.remoteUrl,
+      ]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      // The proxy is not reachable from a test; its fetches read the local remote instead.
+      const offlineDriver = {
+        ...driver,
+        execute: (call: GitVcsDriver.ExecuteGitInput) =>
+          driver.execute(
+            call.args[0] === "fetch"
+              ? {
+                  ...call,
+                  args: call.args.map((arg) => (arg === "origin" ? repositories.remote : arg)),
+                }
+              : call,
+          ),
+      };
+      const stored = yield* Deferred.make<void>();
+      const context = yield* Layer.build(
+        makeLayer({
+          ...repositories,
+          stored,
+          locator: ACME_APP.locator,
+          generate: () => Effect.succeed({ stops: [] }),
+        }).pipe(Layer.provide(Layer.succeed(GitVcsDriver.GitVcsDriver, offlineDriver))),
+      );
+      const service = Context.get(
+        context,
+        PullRequestReviewGuideService.PullRequestReviewGuideService,
+      );
+      const proxied = { ...reference, host: "github.proxy.test" };
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, proxied);
+      const result = yield* runs.settled(service, proxied);
+      assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
+      assert.strictEqual(result.guide?.headSha, repositories.headSha);
+    }),
+  );
+
   it.effect("keeps excerpts despite the checkout's diff driver and a failing hook", () =>
     Effect.gen(function* () {
       const repositories = yield* makeRepositories;

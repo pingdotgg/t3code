@@ -95,12 +95,45 @@ const make = Effect.gen(function* () {
     return { key, workspaceRoot: project.workspaceRoot, identity: project.repositoryIdentity };
   });
 
+  // The identity keeps a remote's URL from before `url.<base>.insteadOf`, but a remote rewritten
+  // to a proxy or mirror is read from the rewritten host, so its pull requests carry that host.
+  const rewrittenRepositories = (
+    workspaceRoot: string,
+    identity: RepositoryIdentity | null | undefined,
+  ) =>
+    identity == null
+      ? Effect.succeed([])
+      : git
+          .execute({
+            operation: "PullRequestReviewGuideService.rewrittenRemoteUrl",
+            cwd: workspaceRoot,
+            args: ["remote", "get-url", "--", identity.locator.remoteName],
+          })
+          .pipe(
+            Effect.map((result) => {
+              const url = withoutRemoteUrlCredentials(result.stdout.split("\n")[0]?.trim() ?? "");
+              if (url.length === 0 || url === identity.locator.remoteUrl) return [];
+              const { origin: _origin, ...primary } = identity;
+              return ownPullRequestRepositories({
+                ...primary,
+                canonicalKey: sourceControlDefinitions.repositoryKeyFromRemote(url),
+              }).map((candidate) => ({ ...candidate, locator: identity.locator }));
+            }),
+            Effect.orElseSucceed(() => []),
+          );
+
   const requireOwnRepository = Effect.fn("PullRequestReviewGuideService.requireOwnRepository")(
-    function* (key: ThreadPullRequestKey, identity: RepositoryIdentity | null | undefined) {
-      const own = ownPullRequestRepositories(identity).find(
-        (candidate) =>
-          candidate.key.host === key.host && candidate.key.repository === key.repository,
-      );
+    function* (
+      key: ThreadPullRequestKey,
+      workspaceRoot: string,
+      identity: RepositoryIdentity | null | undefined,
+    ) {
+      const matches = (candidate: {
+        readonly key: Pick<ThreadPullRequestKey, "host" | "repository">;
+      }) => candidate.key.host === key.host && candidate.key.repository === key.repository;
+      const own =
+        ownPullRequestRepositories(identity).find(matches) ??
+        (yield* rewrittenRepositories(workspaceRoot, identity)).find(matches);
       if (own === undefined) {
         return yield* new PullRequestOperationError({
           operation: "generateReviewGuide",
@@ -458,7 +491,7 @@ const make = Effect.gen(function* () {
       });
     }
     const { key, workspaceRoot, identity } = yield* keyFor(input);
-    const locator = yield* requireOwnRepository(key, identity);
+    const locator = yield* requireOwnRepository(key, workspaceRoot, identity);
     const runKey = keyString(key);
     yield* pullRequests.invalidate({ reference: input });
     const [detail, stored] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
