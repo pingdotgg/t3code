@@ -21,17 +21,16 @@ workflow_changes = "push"
 ignore = [".github/**", "docs/custom-fork.md"]
 
 [[patch]]
-id = "account-fallback"
-summary = "Move sends and usage-limited threads to another account with usage left"
+id = "usage-windows"
+summary = "Read usage windows per model and count 99.5% as spent, as placement ranks them"
 paths = [
-  "apps/server/src/orchestration-v2/**",
   "apps/server/src/serverSettings*.ts",
   "packages/contracts/src/settings.ts",
   "packages/shared/src/serverSettings.ts",
   "packages/shared/src/usageLimits*.ts",
   "apps/web/src/components/chat/ComposerUsageLimits.tsx",
 ]
-tests = ["apps/server/src/orchestration-v2/*.test.ts", "packages/shared/src/usageLimits.test.ts"]
+tests = ["packages/shared/src/usageLimits.test.ts"]
 
 [[patch]]
 id = "placement-profiles"
