@@ -24852,5 +24852,13 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "852239e45326ba69": [["route"], ", logowanie przez T3 Connect"],
+  "ec18078e9988dd87": [
+    "Albo sparuj adres ",
+    ["route"],
+    " bezpośrednio: użyj Dodaj trasę z linkiem parowania z ",
+    ["host"],
+    "."
+  ]
 }

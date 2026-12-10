@@ -23324,5 +23324,13 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "852239e45326ba69": [["route"], ", connecté via T3 Connect"],
+  "ec18078e9988dd87": [
+    "Ou associez directement l'adresse ",
+    ["route"],
+    " : utilisez Ajouter une route avec un lien d'association de ",
+    ["host"],
+    "."
+  ]
 }

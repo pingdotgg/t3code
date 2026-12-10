@@ -13881,5 +13881,13 @@
       "v": "v"
     },
     "% used by now"
+  ],
+  "852239e45326ba69": [["route"], ", signed in through T3 Connect"],
+  "ec18078e9988dd87": [
+    "Or pair the ",
+    ["route"],
+    " address directly: use Add route with a pairing link from ",
+    ["host"],
+    "."
   ]
 }

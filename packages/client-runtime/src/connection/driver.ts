@@ -16,11 +16,12 @@ import type {
   ConnectionAttemptStage,
   PreparedConnection,
 } from "./model.ts";
-import { ConnectionTransientError } from "./model.ts";
+import { ConnectionBlockedError, ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
+  connectionRouteKind,
   connectionRoutes,
   routeEntry,
   routeHttpBaseUrl,
@@ -93,6 +94,19 @@ export class ConnectionDriver extends Context.Service<
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
+/** Names the route when it is not T3 Connect's own but failed on T3 Connect signing it in. */
+function withSignInRoute(
+  error: ConnectionAttemptError,
+  route: ConnectionRoute,
+): ConnectionAttemptError {
+  if (route.target._tag === "RelayConnectionTarget") return error;
+  if (error.hop !== "relay" && error.hop !== "tunnel") return error;
+  const kind = connectionRouteKind(route);
+  return error._tag === "ConnectionBlockedError"
+    ? new ConnectionBlockedError({ ...error, route: kind })
+    : new ConnectionTransientError({ ...error, route: kind });
+}
+
 export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
   checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
@@ -115,6 +129,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     const result = yield* connectRoute(route).pipe(
       Scope.provide(routeScope),
       Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(routeScope, exit))),
+      Effect.mapError((error) => withSignInRoute(error, route)),
       Effect.result,
     );
     if (result._tag === "Failure") {

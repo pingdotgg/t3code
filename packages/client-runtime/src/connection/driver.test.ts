@@ -100,6 +100,8 @@ describe("ConnectionDriver", () => {
       });
       const route = diagnosis?.facts.find(([label]) => label === "Route")?.[1];
       expect(route).toContain("Tailscale");
+      expect(failure.detail).toBe(notLinked.detail);
+      expect(diagnosis?.steps.at(-1)).toContain("Add route");
     }),
   );
   it.effect("a silent route's network failure does not hide an answered route's refusal", () =>

@@ -14145,5 +14145,13 @@
       "v": "v"
     },
     " % utilisé à ce stade"
+  ],
+  "852239e45326ba69": [["route"], ", connecté via T3 Connect"],
+  "ec18078e9988dd87": [
+    "Ou associez directement l'adresse ",
+    ["route"],
+    " : utilisez Ajouter une route avec un lien d'association de ",
+    ["host"],
+    "."
   ]
 }

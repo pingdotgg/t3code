@@ -82,6 +82,17 @@ export type ConnectionBlockedReason = typeof ConnectionBlockedReason.Type;
 export const ConnectionHop = Schema.Literals(["device", "relay", "tunnel", "server"]);
 export type ConnectionHop = typeof ConnectionHop.Type;
 
+export const ConnectionRouteKind = Schema.Literals([
+  "relay",
+  "loopback",
+  "lan",
+  "tailnet",
+  "vpn",
+  "public",
+  "ssh",
+]);
+export type ConnectionRouteKind = typeof ConnectionRouteKind.Type;
+
 /** The relay's endpoint failures plus the causes the client can name from other errors. */
 export const ConnectionFailureCause = Schema.Literals([
   ...RelayEnvironmentEndpointFailure.literals,
@@ -107,6 +118,8 @@ const ConnectionFailureFields = {
   hop: Schema.optionalKey(ConnectionHop),
   via: Schema.optionalKey(Schema.Literals(["relay", "direct"])),
   failureCause: Schema.optionalKey(ConnectionFailureCause),
+  /** A route other than T3 Connect that failed on a T3 Connect hop, because it signs in through T3 Connect. */
+  route: Schema.optionalKey(ConnectionRouteKind),
   httpStatus: Schema.optionalKey(Schema.Number),
 };
 

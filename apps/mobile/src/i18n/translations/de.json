@@ -14138,5 +14138,13 @@
       "v": "v"
     },
     " % sollten jetzt verbraucht sein"
+  ],
+  "852239e45326ba69": [["route"], ", angemeldet über T3 Connect"],
+  "ec18078e9988dd87": [
+    "Oder kopple die ",
+    ["route"],
+    "-Adresse direkt: Nutze „Route hinzufügen“ mit einem Kopplungslink von ",
+    ["host"],
+    "."
   ]
 }

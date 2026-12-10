@@ -11,6 +11,7 @@ import type {
   ConnectionHop,
   SupervisorConnectionState,
 } from "./model.ts";
+import { connectionRouteKindLabel } from "./routes.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -259,6 +260,13 @@ function steps(
           msg("Check that this device is signed in to the same T3 Connect account as the host."),
         ),
         resolve(msg`On ${{ host }}, open Settings > Sharing & access and turn T3 Connect on.`),
+        ...(failure?.route !== undefined && failure.route !== "relay"
+          ? [
+              resolve(
+                msg`Or pair the ${{ route: connectionRouteKindLabel(failure.route, resolve) }} address directly: use Add route with a pairing link from ${{ host }}.`,
+              ),
+            ]
+          : []),
       ];
     case "tunnel_pending":
       return [resolve(msg("Wait a minute. T3 Code retries on its own.")), checkHost];
@@ -473,9 +481,17 @@ export function presentConnectionDiagnosis(
       ? null
       : DateTime.formatIso(DateTime.makeUnsafe(input.state.retryAt)),
   );
+  const signInRoute =
+    failure?.route !== undefined && failure.route !== "relay"
+      ? connectionRouteKindLabel(failure.route, resolve)
+      : null;
   add(
     resolve(msg({ context: "diagnostics field label" })`Route`),
-    relayPath ? "T3 Connect" : resolve(msg({ context: "connection route" })`Direct`),
+    signInRoute !== null
+      ? resolve(msg`${{ route: signInRoute }}, signed in through T3 Connect`)
+      : relayPath
+        ? "T3 Connect"
+        : resolve(msg({ context: "connection route" })`Direct`),
   );
   add(resolve(msg("App version")), input.clientVersion);
   add(resolve(msg("Host version")), input.serverVersion);

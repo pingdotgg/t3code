@@ -14104,5 +14104,13 @@
       "v": "v"
     },
     "% a estas alturas"
+  ],
+  "852239e45326ba69": [["route"], ", con inicio de sesión a través de T3 Connect"],
+  "ec18078e9988dd87": [
+    "O empareja directamente la dirección de ",
+    ["route"],
+    ": usa Añadir ruta con un enlace de emparejamiento de ",
+    ["host"],
+    "."
   ]
 }

@@ -23288,5 +23288,13 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "852239e45326ba69": [["route"], ", angemeldet über T3 Connect"],
+  "ec18078e9988dd87": [
+    "Oder kopple die ",
+    ["route"],
+    "-Adresse direkt: Nutze „Route hinzufügen“ mit einem Kopplungslink von ",
+    ["host"],
+    "."
+  ]
 }

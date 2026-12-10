@@ -15187,5 +15187,13 @@
       "v": "v"
     },
     "% wykorzystano do tej pory"
+  ],
+  "852239e45326ba69": [["route"], ", logowanie przez T3 Connect"],
+  "ec18078e9988dd87": [
+    "Albo sparuj adres ",
+    ["route"],
+    " bezpośrednio: użyj Dodaj trasę z linkiem parowania z ",
+    ["host"],
+    "."
   ]
 }

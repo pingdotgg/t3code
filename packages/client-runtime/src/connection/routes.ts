@@ -14,6 +14,7 @@ import {
 } from "./catalog.ts";
 import {
   BearerConnectionTarget,
+  type ConnectionRouteKind,
   type ConnectionTarget,
   type PreparedConnection,
   PrimaryConnectionTarget,
@@ -23,14 +24,7 @@ import {
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-export type ConnectionRouteKind =
-  | "relay"
-  | "loopback"
-  | "lan"
-  | "tailnet"
-  | "vpn"
-  | "public"
-  | "ssh";
+export type { ConnectionRouteKind } from "./model.ts";
 
 const RELAY_ROUTE_ID = "relay";
 
@@ -250,7 +244,33 @@ const T3_CONNECT_NAME = "T3 Connect";
 
 /** @public */
 export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mFallback): string {
-  switch (connectionRouteKind(route)) {
+  const kind = connectionRouteKind(route);
+  switch (kind) {
+    case "tailnet":
+      // Tailscale Serve answers over HTTPS on the machine's name; the same machine's
+      // plain address is another route, so the two are told apart.
+      return routeHttpBaseUrl(route)?.startsWith("https:") === true
+        ? resolve(msg("Tailscale HTTPS"))
+        : connectionRouteKindLabel(kind, resolve);
+    case "ssh": {
+      const profile = Option.getOrNull(route.profile);
+      return profile?._tag === "SshConnectionProfile"
+        ? `SSH ${profile.target.username ? `${profile.target.username}@` : ""}${profile.target.hostname}`
+        : connectionRouteKindLabel(kind, resolve);
+    }
+    case "public":
+      return routeHostname(route) ?? connectionRouteKindLabel(kind, resolve);
+    default:
+      return connectionRouteKindLabel(kind, resolve);
+  }
+}
+
+/** A route's name from its kind alone. */
+export function connectionRouteKindLabel(
+  kind: ConnectionRouteKind,
+  resolve: M = mFallback,
+): string {
+  switch (kind) {
     case "relay":
       return T3_CONNECT_NAME;
     case "loopback":
@@ -258,21 +278,13 @@ export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mF
     case "lan":
       return "LAN";
     case "tailnet":
-      // Tailscale Serve answers over HTTPS on the machine's name; the same machine's
-      // plain address is another route, so the two are told apart.
-      return routeHttpBaseUrl(route)?.startsWith("https:") === true
-        ? resolve(msg("Tailscale HTTPS"))
-        : "Tailscale";
+      return "Tailscale";
     case "vpn":
       return "VPN";
-    case "ssh": {
-      const profile = Option.getOrNull(route.profile);
-      return profile?._tag === "SshConnectionProfile"
-        ? `SSH ${profile.target.username ? `${profile.target.username}@` : ""}${profile.target.hostname}`
-        : "SSH";
-    }
+    case "ssh":
+      return "SSH";
     case "public":
-      return routeHostname(route) ?? resolve(msg("Remote link"));
+      return resolve(msg("Remote link"));
   }
 }
 
