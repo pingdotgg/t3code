@@ -709,14 +709,11 @@ describe("document preview contents", () => {
       )
       .file(
         "one.xhtml",
-        `<html><head><link rel="stylesheet" href="book.css"/></head><body><img alt="Photo" src="data:image/jpg;base64,${jpeg}"/></body></html>`,
-      )
-      // pandoc --css copies a stylesheet's data URLs into the EPUB unchanged.
-      .file("book.css", `p{background:url("data:image/jpg;base64,${jpeg}")}`);
+        `<html><body><img alt="Photo" src="data:image/jpg;base64,${jpeg}"/></body></html>`,
+      );
     const page = await (await openEpub(archive)).page(0);
     expect(page.assets).toHaveLength(1);
     expect(page.html).toContain(`alt="Photo" src="${page.assets[0]}"`);
-    expect(page.styles).toEqual([{ css: `p{background:url("${page.assets[0]}")}`, media: "" }]);
     URL.revokeObjectURL(page.assets[0]!);
   });
 

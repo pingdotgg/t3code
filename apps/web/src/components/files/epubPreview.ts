@@ -556,13 +556,9 @@ export async function openEpub(archive: JSZip) {
       const header = /^data:([\w.+-]+\/[\w.+-]+)?(?:;[\w.+-]+=[\w.+-]+)*;base64,/i.exec(source);
       if (!header) return "";
       const declared = header[1]?.toLowerCase();
+      const legacy = kind === "font" ? legacyFonts : legacyImages;
       const expectedMime =
-        declared &&
-        (Object.hasOwn(legacyFonts, declared) && kind === "font"
-          ? legacyFonts[declared]
-          : Object.hasOwn(legacyImages, declared) && kind === "raster"
-            ? legacyImages[declared]
-            : declared);
+        declared && (Object.hasOwn(legacy, declared) ? legacy[declared] : declared);
       if (expectedMime && !Object.values(kind === "font" ? fonts : images).includes(expectedMime))
         return "";
       const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${source}`;
