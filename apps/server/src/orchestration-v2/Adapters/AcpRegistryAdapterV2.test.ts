@@ -2378,6 +2378,76 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #52414 claude-agent-acp 0.116 publishes each session_message on both sessions
+  it.effect("completes a v2 subagent whose reply is also published on the parent session", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const message = (sessionId: string, messageId: string, from: string, to: string) =>
+        update(sessionId, {
+          sessionUpdate: "session_message",
+          messageId,
+          senderSessionId: from,
+          recipientSessionId: to,
+          content: [{ type: "text", text: messageId }],
+        });
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "child-1",
+            title: "Read package name",
+            description: "general-purpose",
+            state: { state: "running" },
+          }),
+          update("child-1", { sessionUpdate: "state_update", state: "running" }),
+          message(CLAUDE_ROOT_SESSION, "delegate", CLAUDE_ROOT_SESSION, "child-1"),
+          message("child-1", "delegate", CLAUDE_ROOT_SESSION, "child-1"),
+          update("child-1", {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "read-1",
+            name: "Read",
+            title: "Read package.json",
+            kind: "read",
+            status: "pending",
+            rawInput: { file_path: "package.json" },
+          }),
+          update("child-1", {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "read-1",
+            status: "completed",
+          }),
+          message("child-1", "reply", "child-1", CLAUDE_ROOT_SESSION),
+          message(CLAUDE_ROOT_SESSION, "reply", "child-1", CLAUDE_ROOT_SESSION),
+          claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "idle"),
+          update("child-1", {
+            sessionUpdate: "state_update",
+            state: "idle",
+            stopReason: "end_turn",
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "agent_message_chunk",
+            messageId: "root-reply",
+            content: { type: "text", text: "Done." },
+          }),
+          claudeFrames.idle("end_turn"),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/qoder-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const terminal = events.at(-1);
+      if (terminal?.type !== "turn.terminal") throw new Error("Missing root terminal");
+      const cards = events.flatMap((event) => (event.type === "subagent.updated" ? [event] : []));
+      assert.deepEqual([...new Set(cards.map((event) => event.subagent.id))].length, 1);
+      assert.equal(cards.at(-1)?.subagent.status, "completed");
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #38599 Hermes replies on its own when a background process it started exits
   it.effect.each([{ launch: "a wrapper", commandPath: "node", commandArgs: ["hermes-acp.mjs"] }])(
     "does not drop Hermes' reply after a background process finishes ($launch)",

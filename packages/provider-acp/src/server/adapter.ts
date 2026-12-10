@@ -5911,7 +5911,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!followsAgentWorkState || flavor.extractSubagentSessionEvent === undefined)
             return false;
           const root = yield* Ref.get(activeSessionId);
-          const event = flavor.extractSubagentSessionEvent(notification);
+          const extracted = flavor.extractSubagentSessionEvent(notification);
+          // A message counts as a delegation only to an announced child; an agent can also
+          // publish the child's reply on the parent session, addressed to the parent.
+          const event =
+            extracted?.type === "delegation" && !nativeChildren.has(extracted.childSessionId)
+              ? undefined
+              : extracted;
           if (event !== undefined) {
             if (yield* Ref.get(stoppedRunQuarantine)) return true;
             const known = nativeChildren.has(event.childSessionId);
