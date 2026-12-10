@@ -1,4 +1,4 @@
-import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
@@ -96,7 +96,7 @@ const CURRENCY_AMOUNT_QUERY = new RegExp(
  * (`$5-10`, `$1,000+`, `$20/month`, `$3/1M`, `$8/user/month`) and the punctuation after
  * one (`$10k.`, `($5)`). Partial forms (`$5-`, `$20/`) match so the menu doesn't flash.
  */
-export function isCurrencyAmountQuery(query: string): boolean {
+function isCurrencyAmountQuery(query: string): boolean {
   return CURRENCY_AMOUNT_QUERY.test(query);
 }
 
@@ -114,6 +114,26 @@ export function detectComposerPullRequestTrigger(token: string, cursor: number) 
     kind: "pull-request" as const,
     query,
     rangeStart: cursor - query.length - 1,
+    rangeEnd: cursor,
+  };
+}
+
+// Skill chips also start right after full-width punctuation, as in `请用，$review`.
+const SKILL_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
+  "u",
+);
+
+/** The skill trigger in a word, `null` for a money amount, or `undefined` when the word has none. */
+export function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
+  const match = SKILL_TRIGGER_PATTERN.exec(token);
+  if (!match) return undefined;
+  const query = match[1] ?? "";
+  if (isCurrencyAmountQuery(query)) return null;
+  return {
+    kind: "skill" as const,
+    query,
+    rangeStart: tokenStart + match.index,
     rangeEnd: cursor,
   };
 }
@@ -143,16 +163,8 @@ export function detectComposerTrigger(
   }
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
-  const skillPrefix = /^\p{Sc}/u.exec(token);
-  if (skillPrefix) {
-    if (isCurrencyAmountQuery(token.slice(skillPrefix[0].length))) return null;
-    return {
-      kind: "skill",
-      query: token.slice(skillPrefix[0].length),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
+  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
+  if (skillTrigger !== undefined) return skillTrigger;
   if (!token.startsWith("@") || isLineReferenceQuery(token.slice(1))) {
     return null;
   }
