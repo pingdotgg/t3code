@@ -14666,5 +14666,18 @@
   "040f892963e8ebb9": "Done",
   "00beba02fd524160": "This initiative's checkout changed while the dialog was open, so the command above is out of date. Close this and review the refreshed card.",
   "12b1dfe832588037": "RuCode could not confirm whether dispatch closed it. The card moves only when dispatch records the close.",
-  "558a9d0b38fa9258": "Evidence"
+  "558a9d0b38fa9258": "Evidence",
+  "46b04f51c3e1304c": "Dispatch summary",
+  "1e92f58cf665b4cc": "Updated {age}",
+  "7492a40b003f9553": "Cached copy from {environment}",
+  "5e66c9e2849a8514": "Out of date",
+  "33c749a7b6dbb6e9": "Attention",
+  "2501b118423bf287": "Weekly allowance",
+  "b9723155ed067e42": "{account} · Usage unknown",
+  "067a30561d354055": "{account} · {percent} used",
+  "e1e5018bcc44a955": "Runs out {time}",
+  "1d65d341448a2c18": "Runs out {time} ({hours, number} h left)",
+  "c47f78d396bd0e2f": "What to pause",
+  "f90c73e672077379": "{initiative} · {rate}/h",
+  "505ec216f2877ad1": "{needsYou} waiting on you · {openPairs, plural, one {{openPairs} open pair} other {{openPairs} open pairs}} · {running} running · {queued} queued"
 }

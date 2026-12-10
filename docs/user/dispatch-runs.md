@@ -12,6 +12,11 @@ environments. Its columns are **Parked**, **Later**, **Next**, **Now** and **Don
 environment and project filters to narrow the view, or select a card to see its waves, parts, spend
 and the decisions waiting on you.
 
+The devbox summary at the top of the Board shows what needs you, how much of your weekly allowance
+you've used and when it may run out, and which work you could pause. It comes from the connected
+machine that keeps the summary. If the Board uses a cached copy, it shows the environment that
+supplied it.
+
 A card appears in **Next** when a chat starts planning an initiative. To bring an existing open
 initiative onto the Board, choose **Add initiative**, find it and choose **Add to Next**. Use
 **Remove from board** in a card's actions menu to take it off the Board without closing the
