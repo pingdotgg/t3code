@@ -23062,5 +23062,13 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "688fefe633059e3b": "Godkännanden",
+  "1bdc3bbdc8c4156a": "Granska väntande kommando- och verktygsgodkännanden för den här tråden.",
+  "3522482a4c0254c3": "Inga väntande godkännanden för den här tråden.",
+  "882dd1aee28939f2": "Öppna panelen Godkännanden",
+  "acfc90c26bddb665": "Visa godkännanden i högerpanelen",
+  "b267a237fd59811f": "Öppnar en dedikerad flik för Godkännanden i högerpanelen när ett kommando eller verktyg kräver ditt godkännande, i stället för att visa kontrollerna direkt i tidslinjen.",
+  "6e891178988c6dbd": "Återställ godkännanden i högerpanelen till standard",
+  "7898d627cbee5c5a": "godkännanden högerpanel sidopanel kommando behörigheter öppna automatiskt"
 }

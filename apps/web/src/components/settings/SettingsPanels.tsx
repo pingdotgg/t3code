@@ -600,6 +600,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.proactivePanelsEnabled !== DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled
       ? [gt`Open subagents, pull requests, and changes panels proactively`]
       : []),
+    ...(settings.approvalsInRightPanel !== DEFAULT_UNIFIED_SETTINGS.approvalsInRightPanel
+      ? [gt`Show approvals in right panel`]
+      : []),
     ...(settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu
       ? [gt`Show skills in slash menu`]
       : []),
@@ -742,6 +745,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
       diffLayout: DEFAULT_UNIFIED_SETTINGS.diffLayout,
       proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
+      approvalsInRightPanel: DEFAULT_UNIFIED_SETTINGS.approvalsInRightPanel,
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
@@ -1863,6 +1867,31 @@ export function DiffsSettingsPanel() {
                 updateSettings({ proactivePanelsEnabled: Boolean(checked) })
               }
               aria-label={gt`Open subagents, pull requests, and changes panels proactively`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("approvals-in-right-panel")}
+          description={gt`Open a dedicated Approvals tab in the right panel whenever a command or tool needs your approval, instead of expanding approval controls inline in the timeline.`}
+          resetAction={
+            settings.approvalsInRightPanel !== DEFAULT_UNIFIED_SETTINGS.approvalsInRightPanel ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset approvals in right panel to default`}
+                onClick={() =>
+                  updateSettings({
+                    approvalsInRightPanel: DEFAULT_UNIFIED_SETTINGS.approvalsInRightPanel,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.approvalsInRightPanel}
+              onCheckedChange={(checked) =>
+                updateSettings({ approvalsInRightPanel: Boolean(checked) })
+              }
+              aria-label={gt`Show approvals in right panel`}
             />
           }
         />

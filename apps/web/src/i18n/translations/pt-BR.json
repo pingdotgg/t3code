@@ -23229,5 +23229,13 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "688fefe633059e3b": "Aprovações",
+  "1bdc3bbdc8c4156a": "Revise aprovações pendentes de comandos e ferramentas nesta conversa.",
+  "3522482a4c0254c3": "Nenhuma aprovação pendente nesta conversa.",
+  "882dd1aee28939f2": "Abrir painel de Aprovações",
+  "acfc90c26bddb665": "Mostrar aprovações no painel direito",
+  "b267a237fd59811f": "Abre uma aba dedicada de Aprovações no painel direito sempre que um comando ou ferramenta precisar da sua aprovação, em vez de expandir os controles na linha do tempo.",
+  "6e891178988c6dbd": "Redefinir aprovações no painel direito para o padrão",
+  "7898d627cbee5c5a": "aprovações painel direito barra lateral comando aprovação permissões abrir automaticamente"
 }
