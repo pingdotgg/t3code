@@ -34,6 +34,7 @@ import { toastManager } from "../ui/toast";
 import { incompleteListings } from "../device/DeviceSetup";
 import { DeviceHostEditor } from "./DeviceHostEditor";
 import {
+  deviceHostRemoved,
   updateDeviceHosts,
   groupDeviceHosts,
   type DeviceHostGroup,
@@ -55,7 +56,6 @@ import {
   updateSimlockDeviceHosts,
   type SimlockTokenEntry,
 } from "./simlockDeviceHostsSettings.logic";
-import { deviceHostConnectionKey } from "./deviceHostConnectionChecks";
 import { useHostConnectionChecks } from "./useHostConnectionChecks";
 
 const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (environmentId) =>
@@ -626,15 +626,13 @@ export function DeviceSourcesSettings(props: {
           isNew={editing.original === null}
           removed={
             editing.original !== null &&
-            members.length > 0 &&
-            !members.some(
-              (member) =>
-                (!editing.only || editing.only.has(member.environmentId)) &&
-                (member.settings?.deviceHosts ?? []).some(
-                  (host) =>
-                    host.id === editing.host.id ||
-                    deviceHostConnectionKey(host) === deviceHostConnectionKey(editing.host),
-                ),
+            deviceHostRemoved(
+              members.flatMap((member) =>
+                member.settings && (!editing.only || editing.only.has(member.environmentId))
+                  ? [member.settings.deviceHosts ?? []]
+                  : [],
+              ),
+              editing.original,
             )
           }
           targets={targets}
