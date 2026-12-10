@@ -10,18 +10,9 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
-import {
-  ArrowUpRightIcon,
-  ChevronRightIcon,
-  EllipsisIcon,
-  FilePlusIcon,
-  FolderInputIcon,
-  LinkIcon,
-  PanelRightIcon,
-  Share2Icon,
-  Trash2Icon,
-} from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import type { ScopedThreadRef } from "@t2code/contracts";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -35,21 +26,19 @@ import { useEnvironment } from "../state/environments";
 import { spacesEnvironment, useSpacesAvailability } from "../state/spaces";
 import { Button } from "../components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
-import { toastManager } from "../components/ui/toast";
 import { cn } from "../lib/utils";
 import { useRelativeTimeState } from "../hooks/useRelativeTimeState";
-import { useMainAppThreadRef, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { RowPeekContext } from "./databases/row/rowPeekContext";
 import { SpacePinButton } from "./SpacePinButton";
 import { SpacePageShareStatus } from "./SpacePageShareStatus";
 import { SpaceCommentsButton } from "./comments/SpaceCommentsButton";
-import { openSpacePageShareDialog } from "./spacePageShareDialogState";
 import { SpacesUnavailable } from "./SpacesUnavailable";
 import { SpaceDocumentSurface } from "./SpaceDocumentSurface";
 import { SpaceTitleSkeleton } from "./SpaceSkeletons";
-import { SpacePageToolbarSlotProvider } from "./SpacePageToolbarSlot";
+import { SpacePageMenu } from "./SpacePageMenu";
+import { usePageFullWidth } from "./pageWidth";
+import type { SpaceSavedHistoryHandle } from "./savedHistory";
 import type { SpaceRecoveryHandle } from "./SpaceRecoveryControls";
 import type { SpaceStructureHandle } from "./SpaceStructureControls";
 
@@ -120,6 +109,7 @@ function SpacePageSurfaceBody(props: SpacePageSurfaceProps) {
 
   const availability = useSpacesAvailability(props.target.environmentId);
   const router = useRouter();
+  const history = useRef<SpaceSavedHistoryHandle>(null);
   const current = () => {
     if (!canBrowseSpaces(availability)) return false;
     if (props.peek) return props.peek.isOpen(props.target.pageId);
@@ -168,12 +158,13 @@ function SpacePageSurfaceBody(props: SpacePageSurfaceProps) {
       data-space-comments-wide=""
       className="@container/space-page flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
     >
-      <SpacePageMetadata {...props}>
+      <SpacePageMetadata {...props} history={history} onOpenPage={openSource}>
         <SpaceDocumentSurface
           key={JSON.stringify([props.target.environmentId, props.target.pageId])}
           target={props.target}
           current={current}
           onOpenSource={openSource}
+          historyRef={history}
         />
       </SpacePageMetadata>
     </section>
@@ -183,12 +174,10 @@ function SpacePageSurfaceBody(props: SpacePageSurfaceProps) {
 function PageBar({
   fullPage,
   breadcrumb,
-  toolbarSlot,
   children,
 }: {
   fullPage: boolean;
   breadcrumb?: ReactNode;
-  toolbarSlot: (element: HTMLElement | null) => void;
   children?: ReactNode;
 }) {
   return (
@@ -199,19 +188,25 @@ function PageBar({
       )}
     >
       <div className="min-w-0 flex-1">{breadcrumb}</div>
-      <div className="flex shrink-0 items-center gap-1">
-        <div ref={toolbarSlot} className="flex items-center gap-1" />
-        {children}
-      </div>
+      <div className="flex shrink-0 items-center gap-1">{children}</div>
     </header>
   );
 }
 
-function PageColumn({ fullPage, children }: { fullPage: boolean; children: ReactNode }) {
+function PageColumn({
+  fullPage,
+  fullWidth,
+  children,
+}: {
+  fullPage: boolean;
+  fullWidth: boolean;
+  children: ReactNode;
+}) {
   return (
     <div
       className={cn(
-        "mx-auto w-full min-w-0 max-w-3xl px-4 has-[[data-space-database-page]]:max-w-none",
+        "mx-auto w-full min-w-0 px-4 has-[[data-space-database-page]]:max-w-none",
+        fullWidth ? "max-w-none" : "max-w-3xl",
         fullPage ? "py-10 sm:px-12" : "py-6 sm:px-12",
       )}
     >
@@ -244,8 +239,14 @@ function SpacePageMetadata({
   fullPage = false,
   threadRef,
   peek,
+  history,
+  onOpenPage,
   children,
-}: SpacePageSurfaceProps & { children: ReactNode }) {
+}: SpacePageSurfaceProps & {
+  history: RefObject<SpaceSavedHistoryHandle | null>;
+  onOpenPage: (target: SpacePageNavigationTarget) => void;
+  children: ReactNode;
+}) {
   const gt = useGT();
 
   const availability = useSpacesAvailability(target.environmentId);
@@ -281,13 +282,11 @@ function SpacePageMetadata({
     setLocationOwner(owner);
   }
   const query = useEnvironmentQuery(owner.query);
-  const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
+  const [fullWidth] = usePageFullWidth(target.pageId);
   const router = useRouter();
   const locationState = useRouterState({ select: (state) => state.location.state });
   const structure = useRef<SpaceStructureHandle>(null);
   const recovery = useRef<SpaceRecoveryHandle>(null);
-  const mainAppThreadRef = useMainAppThreadRef();
-  const navigateToMainApp = useNavigateToMainApp();
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- apply current location to the persisted panel hint and canonical route.
   useEffect(() => {
     const current = query.isSuccess && !query.isPending ? query.data?.current() : null;
@@ -356,16 +355,16 @@ function SpacePageMetadata({
   if (!canBrowseSpaces(availability)) return <SpacesUnavailable availability={availability} />;
   if (query.error)
     return (
-      <SpacePageToolbarSlotProvider value={toolbarSlot}>
-        <PageBar fullPage={fullPage} toolbarSlot={setToolbarSlot} />
-        <PageColumn fullPage={fullPage}>
+      <>
+        <PageBar fullPage={fullPage} />
+        <PageColumn fullPage={fullPage} fullWidth={fullWidth}>
           <p role="alert">{query.error}</p>
           <Button variant="outline" size="sm" onClick={query.refresh}>
             <T>Retry</T>
           </Button>
           {children}
         </PageColumn>
-      </SpacePageToolbarSlotProvider>
+      </>
     );
   const current = query.isSuccess ? query.data?.current() : null;
   // Edits to the title and icon check the last good location, so a refetch in flight does not drop them.
@@ -373,9 +372,9 @@ function SpacePageMetadata({
   // Same element positions as the loaded page, so the document below never remounts when the location arrives.
   if (!current)
     return (
-      <SpacePageToolbarSlotProvider value={toolbarSlot}>
-        <PageBar fullPage={fullPage} toolbarSlot={setToolbarSlot} />
-        <PageColumn fullPage={fullPage}>
+      <>
+        <PageBar fullPage={fullPage} />
+        <PageColumn fullPage={fullPage} fullWidth={fullWidth}>
           {null}
           <div className="group/icon" role="status" aria-label={gt`Loading page`}>
             <SpaceTitleSkeleton />
@@ -383,7 +382,7 @@ function SpacePageMetadata({
           {null}
           <div className="mt-4">{children}</div>
         </PageColumn>
-      </SpacePageToolbarSlotProvider>
+      </>
     );
   const { page, space, ancestors } = current;
   // A row has no place in the page tree: it lives in its database, on the page that hosts it.
@@ -392,10 +391,9 @@ function SpacePageMetadata({
   const crumb = "truncate rounded-sm hover:text-foreground";
   const focusTitle = locationState.focusTitle === page.id && page.title === "";
   return (
-    <SpacePageToolbarSlotProvider value={toolbarSlot}>
+    <>
       <PageBar
         fullPage={fullPage}
-        toolbarSlot={setToolbarSlot}
         breadcrumb={
           <nav
             aria-label={gt`Page location`}
@@ -438,105 +436,21 @@ function SpacePageMetadata({
         <SpaceCommentsButton environmentId={target.environmentId} pageId={page.id} />
         <SpacePageShareStatus environmentId={target.environmentId} pageId={page.id} />
         <SpacePinButton environmentId={target.environmentId} page={page} />
-        <Menu>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <MenuTrigger
-                  render={<Button variant="ghost" size="icon-sm" aria-label={gt`More actions`} />}
-                />
-              }
-            >
-              <EllipsisIcon />
-            </TooltipTrigger>
-            <TooltipPopup side="bottom">
-              <T>More actions</T>
-            </TooltipPopup>
-          </Tooltip>
-          <MenuPopup align="end">
-            {version === 2 && !isRow ? (
-              <>
-                <MenuItem onClick={() => structure.current?.openMove()}>
-                  <FolderInputIcon />
-                  <T>Move to…</T>
-                </MenuItem>
-                <MenuItem onClick={() => structure.current?.openChild()}>
-                  <FilePlusIcon />
-                  <T>Add sub-page</T>
-                </MenuItem>
-              </>
-            ) : null}
-            <MenuItem
-              onClick={() => {
-                const href = router.buildLocation({
-                  to: "/spaces/$environmentId/$spaceId/$pageId",
-                  params: resolvedTarget,
-                  search: target.blockId ? { block: target.blockId } : {},
-                }).href;
-                void navigator.clipboard
-                  .writeText(new URL(href, window.location.origin).toString())
-                  .then(
-                    () => toastManager.add({ type: "success", title: gt`Link copied` }),
-                    () => toastManager.add({ type: "error", title: gt`Couldn't copy link` }),
-                  );
-              }}
-            >
-              <LinkIcon />
-              <T>Copy link</T>
-            </MenuItem>
-            <MenuItem
-              onClick={() =>
-                openSpacePageShareDialog({ environmentId: target.environmentId, pageId: page.id })
-              }
-            >
-              <Share2Icon />
-              <T>Share…</T>
-            </MenuItem>
-            {fullPage && mainAppThreadRef ? (
-              <MenuItem
-                onClick={() => {
-                  const live = liveLocation();
-                  if (!live) return;
-                  useRightPanelStore
-                    .getState()
-                    .openSpacePage(mainAppThreadRef, { ...target, spaceId: live.page.spaceId });
-                  void navigateToMainApp();
-                }}
-              >
-                <PanelRightIcon />
-                <T>Open beside chat</T>
-              </MenuItem>
-            ) : null}
-            {!fullPage && !peek ? (
-              <MenuItem
-                render={
-                  <Link
-                    to="/spaces/$environmentId/$spaceId/$pageId"
-                    params={resolvedTarget}
-                    search={target.blockId ? { block: target.blockId } : {}}
-                  />
-                }
-              >
-                <ArrowUpRightIcon />
-                <T>Open as full page</T>
-              </MenuItem>
-            ) : null}
-            {version === 2 ? (
-              <>
-                <MenuItem onClick={() => recovery.current?.trash()}>
-                  <Trash2Icon />
-                  <T>Move to trash</T>
-                </MenuItem>
-                <MenuSeparator />
-                <MenuItem onClick={() => recovery.current?.openTrash()}>
-                  <T>View trash</T>
-                </MenuItem>
-              </>
-            ) : null}
-          </MenuPopup>
-        </Menu>
+        <SpacePageMenu
+          target={resolvedTarget}
+          page={page}
+          isRow={isRow}
+          isV2={version === 2}
+          fullPage={fullPage}
+          peek={peek !== undefined}
+          history={history}
+          structure={structure}
+          recovery={recovery}
+          liveSpaceId={() => liveLocation()?.page.spaceId ?? null}
+          onOpenPage={onOpenPage}
+        />
       </PageBar>
-      <PageColumn fullPage={fullPage}>
+      <PageColumn fullPage={fullPage} fullWidth={fullWidth}>
         {version === 2 ? (
           <Suspense fallback={null}>
             {isRow ? null : (
@@ -616,6 +530,6 @@ function SpacePageMetadata({
         ) : null}
         <div className="mt-4">{children}</div>
       </PageColumn>
-    </SpacePageToolbarSlotProvider>
+    </>
   );
 }

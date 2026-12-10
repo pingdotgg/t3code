@@ -28,7 +28,7 @@ export function SpacePinButton({
   if (!capability?.features?.pins) return null;
   const pinned = page.isPinned === true;
   const command = pinned ? spacesEnvironment.removePin : spacesEnvironment.addPin;
-  const label = pinned ? "Unpin page" : "Pin page";
+  const label = pinned ? gt`Remove from Favorites` : gt`Add to Favorites`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -48,7 +48,7 @@ export function SpacePinButton({
                 if (result._tag === "Success") {
                   registry.update(spacesEnvironment.changed(environmentId), (v) => v + 1);
                   registry.update(spacesEnvironment.libraryChanged(environmentId), (v) => v + 1);
-                } else toastManager.add({ type: "error", title: gt`Couldn't update pin` });
+                } else toastManager.add({ type: "error", title: gt`Couldn't update favorites` });
                 setPending(false);
               });
             }}

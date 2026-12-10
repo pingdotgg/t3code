@@ -3,6 +3,7 @@ import { SpaceId, SpacePageId, type SpacePageSummary } from "@t2code/contracts/s
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { PAGE_WIDTH_STORAGE_KEY } from "./pageWidth";
 
 import { render } from "../../test/render";
 
@@ -103,5 +104,30 @@ describe("SpacePageSurface", () => {
       .not.toBeInTheDocument();
     expect(screen.getByTestId("document").element()).toBe(loading);
     expect(mocks.documentMounted).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows one page menu in the header and drops the column cap for a full-width page", async () => {
+    setup();
+    mocks.query = {
+      isSuccess: true,
+      isPending: false,
+      error: null,
+      data: { current: () => ({ page, space, ancestors: [] }) },
+    };
+    using _storage = {
+      [Symbol.dispose]: () => localStorage.removeItem(PAGE_WIDTH_STORAGE_KEY),
+    };
+    await using screen = await render(<SpacePageSurface target={target} fullPage />);
+    await expect.element(screen.getByRole("button", { name: "More actions" })).toBeVisible();
+    expect(
+      screen.container.querySelectorAll("header button[aria-label='More actions']"),
+    ).toHaveLength(1);
+    const column = () => screen.getByTestId("document").element().closest(".mx-auto");
+    expect(column()?.classList).toContain("max-w-3xl");
+
+    localStorage.setItem(PAGE_WIDTH_STORAGE_KEY, JSON.stringify([page.id]));
+    await screen.rerender(<SpacePageSurface target={target} fullPage />);
+    await vi.waitFor(() => expect(column()?.classList).toContain("max-w-none"));
+    expect(column()?.classList).not.toContain("max-w-3xl");
   });
 });
