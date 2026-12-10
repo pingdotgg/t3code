@@ -9,9 +9,14 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
+  MAX_CHAT_BACKGROUND_OPACITY,
+  MAX_CHAT_BACKGROUND_OVERLAY,
+  MIN_CHAT_BACKGROUND_OPACITY,
+  MIN_CHAT_BACKGROUND_OVERLAY,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -22,6 +27,7 @@ import {
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
+const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
@@ -341,3 +347,45 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("chat background settings", () => {
+  it("applies defaults and clamps opacity and overlay readability floor on decode", () => {
+    expect(decodeClientSettings({})).toMatchObject({
+      chatBackgroundImageEnabled: false,
+      chatBackgroundOpacity: 40,
+      chatBackgroundOverlay: 60,
+    });
+
+    expect(
+      decodeClientSettings({
+        chatBackgroundImageEnabled: true,
+        chatBackgroundOpacity: -25,
+        chatBackgroundOverlay: 0,
+      }),
+    ).toMatchObject({
+      chatBackgroundImageEnabled: true,
+      chatBackgroundOpacity: MIN_CHAT_BACKGROUND_OPACITY,
+      chatBackgroundOverlay: MIN_CHAT_BACKGROUND_OVERLAY,
+    });
+
+    expect(
+      decodeClientSettings({
+        chatBackgroundOpacity: 145,
+        chatBackgroundOverlay: 100,
+      }),
+    ).toMatchObject({
+      chatBackgroundOpacity: MAX_CHAT_BACKGROUND_OPACITY,
+      chatBackgroundOverlay: MAX_CHAT_BACKGROUND_OVERLAY,
+    });
+
+    expect(
+      decodeClientSettingsPatch({
+        chatBackgroundOpacity: 42.6,
+        chatBackgroundOverlay: 12,
+      }),
+    ).toEqual({
+      chatBackgroundOpacity: 43,
+      chatBackgroundOverlay: MIN_CHAT_BACKGROUND_OVERLAY,
+    });
+  });
+});
