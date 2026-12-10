@@ -153,7 +153,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const mcp = yield* McpServer.McpServer;
-      const alwaysLoad = mcp.tools
+      const alwaysLoad = McpHttpServer.advertisedTools(mcp)
         .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
         .map(({ tool }) => [tool.name, tool._meta]);
       expect(alwaysLoad).toEqual([
@@ -175,7 +175,7 @@ it.effect("agent context matches the committed budget", () =>
       // The model sees these fields. outputSchema and annotations are protocol metadata.
       mcpToolListJsonBytes: utf8Bytes(
         JSON.stringify(
-          mcp.tools
+          McpHttpServer.advertisedTools(mcp)
             // No agent in a thread is offered these, so they cost no agent any context.
             .filter(({ annotations }) => {
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);

@@ -1,10 +1,20 @@
-import { parseGoalCommand } from "@t3tools/contracts";
+import {
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type ThreadId,
+  parseGoalCommand,
+} from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import * as JsonSchema from "effect/JsonSchema";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaRepresentation from "effect/SchemaRepresentation";
+
+import { isActiveRun } from "./CommandPolicy.ts";
+import { contextBoundaryOrdinal } from "./contextBoundary.ts";
+import type * as ProjectionStore from "./ProjectionStore.ts";
+import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
 type OutputSchema = Readonly<Record<string, Schema.Json>>;
 
@@ -99,3 +109,53 @@ export const checkOutput = Effect.fn("runOutput.checkOutput")(function* (
       })
     : Result.succeed(parsed.success);
 });
+
+/**
+ * Resolves the run a thread's next `t3_submit_output` call would answer: the active run when it
+ * declared an `outputSchema`, otherwise the newest completed run that still owes one and has not
+ * been cleared by a fresh-context boundary.
+ */
+export const expectedOutputRun = Effect.fn("runOutput.expectedOutputRun")(function* <E>(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  readTurnItems: () => Effect.Effect<OrchestrationV2ThreadProjection["turnItems"], E>,
+) {
+  const active = runs
+    .filter(isActiveRun)
+    .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+  if (active?.outputSchema !== undefined) {
+    return { active, run: active };
+  }
+  // A turn that ended without its result still owes it: the agent may have ended it to wait
+  // for something, and answer from the turn that woke it. Only the newest started run asked for
+  // one can owe it, and only while the agent's conversation still reaches it.
+  const asked = runs
+    .filter(
+      (candidate) =>
+        candidate.outputSchema !== undefined &&
+        candidate.status !== "queued" &&
+        !cancelledBeforeStart(candidate),
+    )
+    .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+  const owing = asked?.status === "completed" && asked.output === undefined ? asked : undefined;
+  const forgotten =
+    owing !== undefined &&
+    runs.some((later) => later.freshContext === true && later.ordinal > owing.ordinal) &&
+    contextBoundaryOrdinal({ runs, turnItems: yield* readTurnItems() }) > owing.ordinal;
+  return { active, run: forgotten ? undefined : owing };
+});
+
+/** True while the thread's active turn or an unfulfilled earlier turn expects `t3_submit_output`. */
+export const threadExpectsStructuredOutput = Effect.fn("runOutput.threadExpectsStructuredOutput")(
+  function* (
+    projections: Pick<ProjectionStore.ProjectionStoreV2["Service"], "getThreadRecords">,
+    threadId: ThreadId,
+  ) {
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    const { run } = yield* expectedOutputRun(runs, () =>
+      projections
+        .getThreadRecords(threadId, ["turnItems"])
+        .pipe(Effect.map(({ turnItems }) => turnItems)),
+    );
+    return run?.outputSchema !== undefined;
+  },
+);

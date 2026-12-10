@@ -64,6 +64,12 @@ export async function loadMcpBridge(
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
     readonly inputSchema?: Record<string, unknown>;
+    readonly extraTools?: ReadonlyArray<{
+      readonly name: string;
+      readonly description: string;
+      readonly annotations?: { readonly readOnlyHint?: boolean };
+      readonly _meta?: Record<string, unknown>;
+    }>;
   } = {},
 ) {
   const handlers = new Map<string, AgentStartHook>();
@@ -90,6 +96,7 @@ export async function loadMcpBridge(
       annotations: { readOnlyHint: false },
     },
     { name: "preview_snapshot", description: "Inspect the collaborative browser." },
+    ...(options.extraTools ?? []),
   ].map((tool) => ({
     ...tool,
     inputSchema: options.inputSchema ?? { type: "object", properties: {} },

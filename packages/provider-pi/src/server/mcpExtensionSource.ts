@@ -1,4 +1,5 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
+import { SUBMIT_OUTPUT_TOOL_NAME } from "@t3tools/provider-core/server/mcpSession";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -68,6 +69,7 @@ type McpTool = {
   readonly inputSchema?: Record<string, unknown>;
   readonly annotations?: { readonly readOnlyHint?: boolean };
   readonly outputSchema?: Record<string, unknown>;
+  readonly _meta?: Record<string, unknown>;
 };
 
 function env(name: string): string | undefined {
@@ -529,9 +531,11 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // bridge as the credential owner: mcp.json overrides native registrations.
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
   const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
+  const eagerTools = new Set<string>();
   const ALIAS_PREFIX = "mcp__t3_code__";
   let deferOptionalTools = supportsExposure;
-  const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
+  const isDeferred = (name: string) =>
+    deferOptionalTools && !directTools.has(name) && !eagerTools.has(name);
   // An alias follows its public tool: gone when --exclude-tools removed it,
   // off while a direct one is off.
   const followsPublicTool = (
@@ -605,6 +609,15 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       const signal = AbortSignal.timeout(10_000);
       await client.connect(signal);
       catalog = await client.listTools(signal);
+      eagerTools.clear();
+      for (const tool of catalog) {
+        if (
+          tool.name === ${JSON.stringify(SUBMIT_OUTPUT_TOOL_NAME)} &&
+          tool._meta?.["anthropic/alwaysLoad"] === true
+        ) {
+          eagerTools.add(tool.name);
+        }
+      }
       registerTools();
     })();
     started = attempt;

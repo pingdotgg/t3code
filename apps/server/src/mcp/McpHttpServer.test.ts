@@ -8,14 +8,18 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DeviceId,
   EnvironmentId,
+  MessageId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   PreviewTabId,
   ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
+  RunId,
   RuntimeMode,
   ThreadId,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -73,6 +77,11 @@ import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
@@ -2216,4 +2225,304 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "exposes t3_submit_output eagerly on structured-output turns and leaves ordinary turns unchanged",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const schema = {
+          type: "object",
+          properties: { ok: { type: "boolean" } },
+          required: ["ok"],
+        };
+        const structuredThread = ThreadId.make("thread-structured-output");
+        const ordinaryThread = ThreadId.make("thread-ordinary");
+        const makeRun = (
+          id: string,
+          ordinal: number,
+          overrides: Partial<OrchestrationV2Run> = {},
+        ): OrchestrationV2Run =>
+          ({
+            id: RunId.make(id),
+            threadId: structuredThread,
+            ordinal,
+            status: "running",
+            userMessageId: MessageId.make(`msg-${id}`),
+            ...overrides,
+          }) as OrchestrationV2Run;
+        let structuredRuns: ReadonlyArray<OrchestrationV2Run> = [
+          makeRun("run-structured", 1, { status: "running", outputSchema: schema }),
+        ];
+        let structuredTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = [];
+        const submitted: Array<string> = [];
+
+        const threadScope = (
+          targetThreadId: ThreadId,
+          providerSessionId: string,
+        ): McpInvocationContext.McpThreadInvocationScope => ({
+          environmentId,
+          requestNamespace: providerSessionId,
+          thread: {
+            threadId: targetThreadId,
+            providerSessionId,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"] as const),
+          issuedAt: 1,
+        });
+        const outsideScope: McpInvocationContext.McpInvocationScope = {
+          environmentId,
+          requestNamespace: "client:outside",
+          thread: undefined,
+          client: { sessionId: "outside", label: "Outside", access: "full-access" },
+          capabilities: new Set(["orchestration"] as const),
+          issuedAt: 1,
+        };
+        const scopes = new Map<string, McpInvocationContext.McpThreadInvocationScope>([
+          ["structuredToken", threadScope(structuredThread, "session-structured")],
+          ["ordinaryToken", threadScope(ordinaryThread, "session-ordinary")],
+        ]);
+
+        const projectionLayer = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: () => Effect.succeed(null),
+          getThreadRecords: (requestedThreadId) =>
+            Effect.succeed({
+              runs: requestedThreadId === structuredThread ? structuredRuns : [],
+              turnItems: requestedThreadId === structuredThread ? structuredTurnItems : [],
+            }) as never,
+        });
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          Layer.mergeAll(McpHttpServer.layerThreadToolkit, McpHttpServer.layerToolSearch),
+        ).pipe(
+          Layer.provide(NodeCrypto.layer),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(projectionLayer),
+          Layer.provide(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+              submitRunOutput: (input) =>
+                Effect.sync(() => {
+                  submitted.push(input.json);
+                  return { runId: RunId.make("run-structured") };
+                }),
+            }),
+          ),
+          Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+          Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+          Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+          Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+          Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+          Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (token) => Effect.succeed(scopes.get(token)),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(McpHttpServer.McpClientAuthenticator)({
+              authenticate: (request) =>
+                Effect.succeed(
+                  request.headers.authorization === "Bearer outsideToken"
+                    ? outsideScope
+                    : undefined,
+                ),
+            }),
+          ),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const openSession = (token: string, extraHeaders: Record<string, string> = {}) =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+              ...extraHeaders,
+            };
+            const initialize = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+                "application/json",
+              ),
+            });
+            const rpc = (method: string, params: object) =>
+              httpClient
+                .post("/mcp", {
+                  headers: {
+                    ...headers,
+                    "mcp-session-id": initialize.headers["mcp-session-id"]!,
+                    "mcp-protocol-version": "2025-06-18",
+                  },
+                  body: HttpBody.text(
+                    JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+                    "application/json",
+                  ),
+                })
+                .pipe(
+                  Effect.flatMap((response) => response.text),
+                  Effect.map((text): unknown =>
+                    text
+                      .split("\n")
+                      .filter((line) => line.startsWith("data: ") || line.startsWith("{"))
+                      .map((line) => JSON.parse(line.replace(/^data: /u, "")) as { id?: number })
+                      .find((message) => message.id === 2),
+                  ),
+                );
+            return {
+              tools: rpc("tools/list", {}).pipe(
+                Effect.map(
+                  (body) =>
+                    (
+                      body as {
+                        result: {
+                          tools: ReadonlyArray<{
+                            name: string;
+                            _meta?: Record<string, unknown>;
+                          }>;
+                        };
+                      }
+                    ).result.tools,
+                ),
+              ),
+              call: (name: string, args: object) =>
+                rpc("tools/call", { name, arguments: args }).pipe(
+                  Effect.map(
+                    (body) =>
+                      body as {
+                        readonly result?: {
+                          readonly isError?: boolean;
+                          readonly structuredContent?: unknown;
+                        };
+                        readonly error?: { readonly message: string };
+                      },
+                  ),
+                ),
+            };
+          });
+
+        const structuredStandard = yield* openSession("structuredToken");
+        const structuredDeferred = yield* openSession("structuredToken", {
+          "t3-tool-exposure": "deferred",
+        });
+        const structuredProxy = yield* openSession("structuredToken", {
+          "t3-tool-exposure": "deferred-proxy",
+        });
+        const structuredCodexDirect = yield* openSession("structuredToken", {
+          "t3-direct-tools": "1",
+        });
+        const ordinaryStandard = yield* openSession("ordinaryToken");
+        const ordinaryDeferred = yield* openSession("ordinaryToken", {
+          "t3-tool-exposure": "deferred",
+        });
+        const ordinaryProxy = yield* openSession("ordinaryToken", {
+          "t3-tool-exposure": "deferred-proxy",
+        });
+        const ordinaryCodexDirect = yield* openSession("ordinaryToken", {
+          "t3-direct-tools": "1",
+        });
+        const outside = yield* openSession("outsideToken");
+
+        // Active structured-output turn: eager across Claude (_meta), ACP deferred/proxy, and Codex direct.
+        const structuredTool = (yield* structuredStandard.tools).find(
+          (tool) => tool.name === "t3_submit_output",
+        );
+        expect(structuredTool?._meta).toEqual({ "anthropic/alwaysLoad": true });
+        expect((yield* structuredDeferred.tools).map((tool) => tool.name)).toContain(
+          "t3_submit_output",
+        );
+        expect((yield* structuredProxy.tools).map((tool) => tool.name)).toContain(
+          "t3_submit_output",
+        );
+        expect((yield* structuredCodexDirect.tools).map((tool) => tool.name)).toEqual([
+          "t3_submit_output",
+        ]);
+
+        // Direct invocation through the sourced tool handler works.
+        const callResult = yield* structuredStandard.call("t3_submit_output", {
+          json: '{"ok":true}',
+        });
+        expect(callResult.result?.isError).toBe(false);
+        expect(callResult.result?.structuredContent).toEqual({ runId: "run-structured" });
+        expect(submitted).toEqual(['{"ok":true}']);
+
+        // Owed output (completed without output, follow-up wake/correction turn running): still eager.
+        structuredRuns = [
+          makeRun("run-structured", 1, { status: "completed", outputSchema: schema }),
+          makeRun("run-followup", 2, { status: "running" }),
+        ];
+        expect(
+          (yield* structuredStandard.tools).find((tool) => tool.name === "t3_submit_output")?._meta,
+        ).toEqual({ "anthropic/alwaysLoad": true });
+        expect((yield* structuredProxy.tools).map((tool) => tool.name)).toContain(
+          "t3_submit_output",
+        );
+
+        // Reverse state: once output is submitted, subsequent ordinary turns revert to non-eager.
+        structuredRuns = [
+          makeRun("run-structured", 1, {
+            status: "completed",
+            outputSchema: schema,
+            output: { value: { ok: true }, submittedAt: "2026-01-01T00:00:00.000Z" },
+          }),
+          makeRun("run-followup", 2, { status: "running" }),
+        ];
+        expect(
+          (yield* structuredStandard.tools).find((tool) => tool.name === "t3_submit_output")?._meta,
+        ).toBeUndefined();
+        expect((yield* structuredProxy.tools).map((tool) => tool.name)).not.toContain(
+          "t3_submit_output",
+        );
+        expect((yield* structuredCodexDirect.tools).map((tool) => tool.name)).not.toContain(
+          "t3_submit_output",
+        );
+
+        // Reverse state: a fresh-context boundary clears an unfulfilled owed run.
+        structuredRuns = [
+          makeRun("run-structured", 1, { status: "completed", outputSchema: schema }),
+          makeRun("run-fresh", 2, { status: "running", freshContext: true }),
+        ];
+        structuredTurnItems = [];
+        expect(
+          (yield* structuredStandard.tools).find((tool) => tool.name === "t3_submit_output")?._meta,
+        ).toBeUndefined();
+        expect((yield* structuredDeferred.tools).map((tool) => tool.name)).not.toContain(
+          "t3_submit_output",
+        );
+
+        // Ordinary turn: unchanged (no alwaysLoad, absent from deferred/proxy/codex-direct, still searchable).
+        const ordinaryTool = (yield* ordinaryStandard.tools).find(
+          (tool) => tool.name === "t3_submit_output",
+        );
+        expect(ordinaryTool).toBeDefined();
+        expect(ordinaryTool?._meta).toBeUndefined();
+        expect((yield* ordinaryDeferred.tools).map((tool) => tool.name)).not.toContain(
+          "t3_submit_output",
+        );
+        expect((yield* ordinaryProxy.tools).map((tool) => tool.name)).not.toContain(
+          "t3_submit_output",
+        );
+        expect((yield* ordinaryCodexDirect.tools).map((tool) => tool.name)).not.toContain(
+          "t3_submit_output",
+        );
+        const searchResult = yield* ordinaryProxy.call("tool_search", {
+          query: "t3_submit_output",
+        });
+        const searchTools = (
+          searchResult.result?.structuredContent as
+            | { readonly tools?: ReadonlyArray<{ readonly name: string }> }
+            | undefined
+        )?.tools;
+        expect(searchTools?.map((tool) => tool.name)).toContain("t3_submit_output");
+
+        // Outside clients never see or call t3_submit_output.
+        expect((yield* outside.tools).map((tool) => tool.name)).not.toContain("t3_submit_output");
+        const outsideCall = yield* outside.call("t3_submit_output", { json: '{"ok":true}' });
+        expect(outsideCall.error?.message).toContain("Tool 't3_submit_output' not found");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

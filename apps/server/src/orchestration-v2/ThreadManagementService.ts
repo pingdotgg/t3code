@@ -77,11 +77,10 @@ import {
   latestRestartContinuation,
   neverStarted,
 } from "./RestartBackgroundNote.ts";
-import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
-import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+import { checkOutput, expectedOutputRun, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -1074,27 +1073,11 @@ const make = Effect.gen(function* () {
         ?.event.runId;
       if (runId !== undefined) return { runId };
     }
-    const active = latestActiveRun(records);
-    // A turn that ended without its result still owes it: the agent may have ended it to wait
-    // for something, and answer from the turn that woke it. Only the newest started run asked for
-    // one can owe it, and only while the agent's conversation still reaches it.
-    const asked = records.runs
-      .filter(
-        (candidate) =>
-          candidate.outputSchema !== undefined &&
-          candidate.status !== "queued" &&
-          !cancelledBeforeStart(candidate),
-      )
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0];
-    const owing = asked?.status === "completed" && asked.output === undefined ? asked : undefined;
-    const forgotten =
-      owing !== undefined &&
-      records.runs.some((later) => later.freshContext === true && later.ordinal > owing.ordinal) &&
-      contextBoundaryOrdinal(
-        yield* orchestrator.getThreadRecords(input.threadId, ["runs", "turnItems"]),
-      ) > owing.ordinal;
-    const owed = forgotten ? undefined : owing;
-    const run = active?.outputSchema !== undefined ? active : owed;
+    const { active, run } = yield* expectedOutputRun(records.runs, () =>
+      orchestrator
+        .getThreadRecords(input.threadId, ["runs", "turnItems"])
+        .pipe(Effect.map(({ turnItems }) => turnItems)),
+    );
     if (active === undefined || run?.outputSchema === undefined) {
       return yield* new ThreadManagementRunOutputRejectedError({
         threadId: input.threadId,

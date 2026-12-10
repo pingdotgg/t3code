@@ -43,6 +43,7 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { threadExpectsStructuredOutput } from "../orchestration-v2/runOutput.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -73,6 +74,7 @@ import {
   CODEX_DIRECT_ONLY_T3_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
+  SUBMIT_OUTPUT_TOOL_NAME,
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -1512,6 +1514,98 @@ const provideRegistrationServices = <Services>() =>
     ),
   );
 
+type AdvertisedToolRegistration = Pick<
+  McpServer.McpServer["Service"]["tools"][number],
+  "tool" | "annotations"
+>;
+
+// Sourced tools (like `t3_submit_output`) are not added to `McpServer.tools`, so track their base
+// descriptors per server for tool search, feedback allowlists, error hints, and context budgets.
+const sourcedToolsByServer = new WeakMap<
+  McpServer.McpServer["Service"],
+  Array<AdvertisedToolRegistration>
+>();
+
+const recordSourcedTool = (
+  server: McpServer.McpServer["Service"],
+  entry: AdvertisedToolRegistration,
+) => {
+  const existing = sourcedToolsByServer.get(server) ?? [];
+  const index = existing.findIndex((candidate) => candidate.tool.name === entry.tool.name);
+  if (index === -1) existing.push(entry);
+  else existing[index] = entry;
+  sourcedToolsByServer.set(server, existing);
+};
+
+/** Every static and dynamically sourced tool registered on this server, with base descriptors. */
+export const advertisedTools = (
+  server: McpServer.McpServer["Service"],
+): ReadonlyArray<AdvertisedToolRegistration> => [
+  ...server.tools,
+  ...(sourcedToolsByServer.get(server) ?? []),
+];
+
+const expectsStructuredOutputForScope = (
+  scope: McpInvocationContext.McpInvocationScope | undefined,
+  projections: Option.Option<ProjectionStore.ProjectionStoreV2["Service"]>,
+): Effect.Effect<boolean> => {
+  if (scope?.thread === undefined || Option.isNone(projections)) return Effect.succeed(false);
+  return threadExpectsStructuredOutput(projections.value, scope.thread.threadId).pipe(
+    Effect.orElseSucceed(() => false),
+  );
+};
+
+/**
+ * Serves `t3_submit_output` via `addToolSource` so structured-output turns advertise
+ * `anthropic/alwaysLoad: true` (avoiding Claude Code's `ToolSearch` round trip) while ordinary
+ * turns keep it deferred without extra up-front context.
+ */
+const withStructuredOutputAlwaysLoad = Effect.fn("McpHttpServer.withStructuredOutputAlwaysLoad")(
+  function* <A, E, R>(registration: Effect.Effect<A, E, R>) {
+    const server = yield* McpServer.McpServer;
+    const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+    const dynamicServer = McpServer.McpServer.of({
+      ...server,
+      addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+        if (options.tool.name !== SUBMIT_OUTPUT_TOOL_NAME) {
+          return server.addTool(options);
+        }
+        recordSourcedTool(server, { tool: options.tool, annotations: options.annotations });
+        const eagerTool = new McpSchema.Tool({
+          ...options.tool,
+          _meta: { ...options.tool._meta, "anthropic/alwaysLoad": true },
+        });
+        return server.addToolSource({
+          owns: (name) => name === options.tool.name,
+          list: Effect.gen(function* () {
+            if (!isToolRegistrationEnabled(options.annotations)) return [];
+            const scope = Option.getOrUndefined(
+              yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+            );
+            return [
+              (yield* expectsStructuredOutputForScope(scope, projections))
+                ? eagerTool
+                : options.tool,
+            ];
+          }),
+          call: (_name, payload) =>
+            Effect.suspend(() =>
+              isToolRegistrationEnabled(options.annotations)
+                ? options.handle(payload)
+                : Effect.fail(
+                    new McpSchema.InvalidParams({
+                      message: `Tool '${options.tool.name}' not found`,
+                    }),
+                  ),
+            ),
+          services: options.services,
+        });
+      }),
+    });
+    return yield* registration.pipe(Effect.provideService(McpServer.McpServer, dynamicServer));
+  },
+);
+
 /**
  * Tools declare their handler services as request-level dependencies. Those
  * built with the server are provided here; `McpInvocationContext` is left to
@@ -1522,11 +1616,16 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
 ) =>
   Layer.effectDiscard(
-    withToolAnalytics(
-      withToolResultCapture(
-        withToolSpans(
-          withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+    withStructuredOutputAlwaysLoad(
+      withToolAnalytics(
+        withToolResultCapture(
+          withToolSpans(
+            withClientInput(
+              withAdvertisedSchemas(
+                toolkit,
+                McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              ),
+            ),
           ),
         ),
       ),
@@ -1605,7 +1704,7 @@ const layerFeedbackToolkit = toolkitRegistration(FeedbackToolkit, FeedbackHandle
   Layer.provide(
     Layer.unwrap(
       Effect.map(McpServer.McpServer, (server) =>
-        Feedback.layer(() => server.tools.map(({ tool }) => tool.name)),
+        Feedback.layer(() => advertisedTools(server).map(({ tool }) => tool.name)),
       ),
     ),
   ),
@@ -1713,7 +1812,7 @@ const layerToolExposure = Layer.effect(
     const server = yield* McpServer.McpServer;
     return McpToolExposure.make(
       () =>
-        server.tools.map(({ tool, annotations }) => ({
+        advertisedTools(server).map(({ tool, annotations }) => ({
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
@@ -1821,7 +1920,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
                 McpSchema.InternalError | McpSchema.InvalidParams
               > => {
                 if (isMcpInvalidParams(error)) {
-                  const entry = server.tools.find(
+                  const entry = advertisedTools(server).find(
                     (candidate) =>
                       candidate.tool.name === name &&
                       isToolRegistrationEnabled(candidate.annotations, client.initializePayload),
@@ -1861,23 +1960,30 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
     const exposure = yield* McpToolExposure.McpToolExposure;
+    const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
-      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
-      if (
-        providerSessionId !== undefined &&
-        headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&
-        !CODEX_DIRECT_ONLY_T3_TOOL_SET.has(target)
-      ) {
+      const scope = Option.getOrUndefined(
+        yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+      );
+      const providerSessionId = scope?.thread?.providerSessionId;
+      if (providerSessionId !== undefined && headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1") {
+        if (CODEX_DIRECT_ONLY_T3_TOOL_SET.has(target)) return true;
+        if (target === SUBMIT_OUTPUT_TOOL_NAME) {
+          return yield* expectsStructuredOutputForScope(scope, projections);
+        }
         return false;
       }
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
       if (mode === undefined || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
       }
-      return exposure.isListed(providerSessionId, target, mode);
+      const structuredOutput =
+        target === SUBMIT_OUTPUT_TOOL_NAME
+          ? yield* expectsStructuredOutputForScope(scope, projections)
+          : false;
+      return exposure.isListed(providerSessionId, target, mode, { structuredOutput });
     });
   }),
   { global: true },

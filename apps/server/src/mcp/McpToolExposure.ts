@@ -1,4 +1,7 @@
-import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
+import {
+  type McpToolExposureMode,
+  SUBMIT_OUTPUT_TOOL_NAME,
+} from "@t3tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
@@ -47,6 +50,7 @@ export class McpToolExposure extends Context.Service<
       providerSessionId: string,
       tool: string,
       mode?: McpToolExposureMode,
+      options?: { readonly structuredOutput?: boolean | undefined },
     ) => boolean;
   }
 >()("t3/mcp/McpToolExposure") {}
@@ -149,9 +153,10 @@ export const make = (
       }
       return found.map(({ name, description }) => ({ name, description }));
     }),
-    isListed: (providerSessionId, tool, mode = "deferred") =>
-      mode === "deferred-proxy"
+    isListed: (providerSessionId, tool, mode = "deferred", options) =>
+      (options?.structuredOutput === true && tool === SUBMIT_OUTPUT_TOOL_NAME) ||
+      (mode === "deferred-proxy"
         ? PROXY_DIRECT_TOOLS.has(tool)
-        : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true,
+        : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true),
   });
 };
