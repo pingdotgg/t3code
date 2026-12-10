@@ -769,7 +769,6 @@ export function ThreadLinkedIssueBadgeControl({
   onOpenList,
   onActivate,
   appearance,
-  textClassName,
   side,
 }: {
   render: ReactElement<{ render?: useRender.RenderProp }>;
@@ -782,7 +781,6 @@ export function ThreadLinkedIssueBadgeControl({
   /** Runs after a row click already opened the issue panel; the sidebar activates its thread then. */
   onActivate?: (() => void) | undefined;
   appearance?: ThreadPullRequestBadgeAppearance | undefined;
-  textClassName?: string | undefined;
   side?: ThreadLinkBadgeSide | undefined;
 }) {
   const gt = useGT();
@@ -824,7 +822,7 @@ export function ThreadLinkedIssueBadgeControl({
       toneClassName={issueStatus?.toneClassName ?? "text-muted-foreground"}
       text={issueCount === 1 ? firstIssue.displayKey.replace(/^#/, "") : `+${issueCount}`}
       appearance={appearance}
-      textClassName={textClassName}
+      textClassName={appearance === "number" ? "text-secondary-label" : undefined}
       capText={false}
       side={side}
     >

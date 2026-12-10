@@ -497,7 +497,7 @@ function TextGeneratorWizard({
                   />
                 </div>
                 {removed ? (
-                  <p role="alert" className="text-sm text-destructive">
+                  <p role="alert" className="text-body text-destructive">
                     <T>This text generator no longer exists.</T>
                   </p>
                 ) : null}

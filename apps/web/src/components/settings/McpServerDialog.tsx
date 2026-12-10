@@ -403,7 +403,7 @@ function McpServerForm({
             </p>
           ) : null}
           {removed ? (
-            <p role="alert" className="text-sm text-destructive-foreground">
+            <p role="alert" className="text-body text-destructive-foreground">
               <T>This MCP server no longer exists.</T>
             </p>
           ) : null}

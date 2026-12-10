@@ -307,7 +307,7 @@ function DeviceHostEditorForm({
           ) : null}
         </Collapsible>
         {removed ? (
-          <p className="text-xs text-destructive" role="alert">
+          <p className="text-meta text-destructive" role="alert">
             <T>This device host no longer exists.</T>
           </p>
         ) : null}

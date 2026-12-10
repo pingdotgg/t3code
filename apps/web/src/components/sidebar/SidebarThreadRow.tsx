@@ -1434,7 +1434,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
         environmentId={thread.environmentId}
         appearance="number"
-        textClassName="text-secondary-label"
         threadRef={threadRef}
         issues={thread.issues ?? []}
         liveStatus={leaseLiveStatus}
