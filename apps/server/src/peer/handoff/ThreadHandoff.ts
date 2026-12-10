@@ -1641,9 +1641,7 @@ const make = Effect.gen(function* () {
             : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
           records.runs.at(-1)?.requestedAt;
         // The work a move waits out wakes the agent when it ends; that is no new instruction.
-        // A wake the queue holds after a provider failure does not run here, so it counts as
-        // any other queued message.
-        const wakeIds = new Set(
+        const wakes = new Set(
           records.messages
             .filter(
               (message) =>
@@ -1651,11 +1649,23 @@ const make = Effect.gen(function* () {
             )
             .map((message) => message.id),
         );
-        const wakes = new Set(
-          records.runs
-            .filter((run) => run.queueHeld !== true && wakeIds.has(run.userMessageId))
-            .map((run) => run.userMessageId),
-        );
+        // A wake the queue holds after a provider failure runs neither here nor there.
+        if (
+          records.runs.some(
+            (run) =>
+              run.status === "queued" && run.queueHeld === true && wakes.has(run.userMessageId),
+          )
+        ) {
+          yield* failMove(threadId, "pending", {
+            state: "failed",
+            handoffId: handoff.handoffId,
+            environmentId: handoff.environmentId,
+            label: handoff.label,
+            lastError:
+              "The agent's provider failed before it read the result of its background work. Resume the thread here, then move it.",
+          });
+          return;
+        }
         const writtenSince = records.messages.some(
           (message) =>
             !wakes.has(message.id) &&
