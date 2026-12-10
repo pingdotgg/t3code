@@ -5,7 +5,7 @@ import {
   startOpenRouterSignIn,
 } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ensureLocalApi } from "../../localApi";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { OpenRouterIcon } from "../Icons";
@@ -37,6 +37,8 @@ export function OpenRouterSignIn({
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
+  // A second submit while the first is in flight could fail late and reset a newer sign-in.
+  const finishing = useRef(false);
 
   const start = async () => {
     setError("");
@@ -89,6 +91,8 @@ export function OpenRouterSignIn({
   }, [waitingFor, prepared, onSignedIn, gt]);
 
   const finish = async (state: string) => {
+    if (finishing.current) return;
+    finishing.current = true;
     setError("");
     try {
       await runEnvironmentSpeech(finishOpenRouterSignIn(prepared, state, code.trim()));
@@ -102,6 +106,7 @@ export function OpenRouterSignIn({
       setCode("");
       setPhase({ kind: "idle" });
     }
+    finishing.current = false;
   };
 
   if (phase.kind === "code")
