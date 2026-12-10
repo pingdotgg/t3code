@@ -797,6 +797,7 @@ export function AddProjectDestinationScreen() {
           createdAt: new Date().toISOString(),
           remoteUrl,
           destinationPath: resolved.path,
+          ...(params.subdirectory ? { subdirectory: params.subdirectory } : {}),
         },
       },
       { reportFailure: false },
