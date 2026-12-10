@@ -34,6 +34,7 @@ import {
   withPullRequestUrlHost,
 } from "../../rightPanelStore";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { scrollApprovalIntoView } from "./approvalReveal";
 import { setActivePreviewTab } from "../../previewStateStore";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
@@ -246,6 +247,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (rightPanelSheet) closePreviewPanel();
     else if (rightPanelMaximized)
       useRightPanelStore.getState().setMaximized(activeThreadRef, false);
+    // A virtualized row may be unmounted; scrolling to it first lets the focus request find its button.
+    scrollApprovalIntoView(requestId);
     requestWorkspaceFocus({
       area: "conversation",
       selector: `[data-v2-item-type="approval_request"][data-request-id="${CSS.escape(requestId)}"] button`,
