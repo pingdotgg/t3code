@@ -902,6 +902,8 @@ export type AcpSubagentSessionEvent =
       readonly parentSessionId: string;
       readonly status: "running" | "completed" | "failed" | "cancelled";
       readonly result: string | null;
+      /** Omitted leaves the title unchanged. */
+      readonly title?: string | null;
     }
   | {
       readonly type: "delegation";
@@ -2360,6 +2362,8 @@ interface AcpNativeChildSession {
   result: string | null;
   delegationId: string | null;
   prompt: string;
+  title: string | null;
+  hasTraffic: boolean;
   subagent: ActiveAcpSubagent | undefined;
   owner: ActiveAcpTurn | undefined;
   readonly pending: Array<EffectAcpSchema.SessionNotification>;
@@ -2962,7 +2966,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const agentRequests = new Set<object>();
         const nativeChildren = new Map<string, AcpNativeChildSession>();
         const extractSubagentUpdate = (tool: AcpToolCallState) =>
-          flavor.extractSubagentSessionEvent !== undefined && !followsAgentWorkState
+          flavor.isProvisionalSubagentTool !== undefined && !followsAgentWorkState
             ? undefined
             : flavor.extractSubagentUpdate?.(tool);
         let turnAttached = yield* Deferred.make<boolean>();
@@ -5655,6 +5659,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               result: null,
               delegationId: null,
               prompt: "",
+              title: null,
+              hasTraffic: false,
               subagent: undefined,
               owner: undefined,
               pending: [],
@@ -5731,20 +5737,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const rootSessionId = yield* Ref.get(activeSessionId);
           for (const [sessionId, child] of nativeChildren) {
             if (child.parentSessionId !== rootSessionId) continue;
-            if (child.subagent === undefined && child.delegationId !== null) {
-              const subagent = context.subagents.get(child.delegationId);
+            // Wait for the delegation or child traffic, so a launch tool keyed by the
+            // delegation id can claim the child before a card is made from the session alone.
+            if (child.subagent === undefined && (child.delegationId !== null || child.hasTraffic)) {
+              const nativeTaskId = child.delegationId ?? sessionId;
+              const launched = context.subagents.get(nativeTaskId);
+              yield* emitSubagent(context, {
+                nativeTaskId,
+                childSessionId: sessionId,
+                prompt: launched?.task.prompt ?? child.prompt,
+                title: launched?.task.title ?? child.title,
+                model: launched?.task.model ?? null,
+                status: "running",
+                result: child.result,
+              });
+              const subagent = context.subagents.get(nativeTaskId);
               if (subagent !== undefined) {
                 child.subagent = subagent;
                 child.owner = context;
-                yield* emitSubagent(context, {
-                  nativeTaskId: child.delegationId,
-                  childSessionId: sessionId,
-                  prompt: subagent.task.prompt,
-                  title: subagent.task.title,
-                  model: subagent.task.model,
-                  status: "running",
-                  result: child.result,
-                });
               }
             }
             const subagent = child.subagent;
@@ -5903,6 +5913,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const child = nativeChild(event.childSessionId);
             child.parentSessionId = event.parentSessionId ?? child.parentSessionId;
             if (event.type === "state") {
+              if (event.title !== undefined) child.title = event.title;
               yield* setNativeChildState(child, event.status, event.result);
             } else {
               child.delegationId = event.delegationId;
@@ -5932,6 +5943,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return false;
           if (yield* Ref.get(stoppedRunQuarantine)) return true;
           const update = notification.update;
+          nativeChild(notification.sessionId).hasTraffic = true;
           if (update.sessionUpdate === "state_update") {
             const child = nativeChild(notification.sessionId);
             const unfinishedMessage =
