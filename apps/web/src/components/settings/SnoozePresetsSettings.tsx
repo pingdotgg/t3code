@@ -6,11 +6,7 @@ import {
   SnoozePresetDay,
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
-import {
-  resolveSnoozePreset,
-  resolveSnoozePresets,
-  snoozePresetId,
-} from "@t3tools/client-runtime/state/thread-settled";
+import { resolveSnoozePreset, snoozePresetId } from "@t3tools/client-runtime/state/thread-settled";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, type Msg } from "gt-react";
@@ -279,16 +275,6 @@ function SnoozePresetList(props: {
     return { tone: "menu", label: resolved.label, when: resolved.whenLabel } as const;
   });
 
-  const menuPresets = resolveSnoozePresets(now, { presets: props.presets, formatTime, locale }, m);
-  const repeatedLabels = new Set(
-    menuPresets
-      .map((preset) => preset.label)
-      .filter((label, index, labels) => labels.indexOf(label) !== index),
-  );
-  const menuOrder = menuPresets.map((preset) =>
-    repeatedLabels.has(preset.label) ? `${preset.label} ${preset.whenLabel}` : preset.label,
-  );
-
   return (
     <div
       className="flex flex-col gap-1.5 pt-3 pb-2"
@@ -335,11 +321,6 @@ function SnoozePresetList(props: {
           </div>
         );
       })}
-      <p className="text-xs text-muted-foreground">
-        {menuOrder.length === 0
-          ? gt`Menus offer only Custom…`
-          : gt`Menu now: ${{ options: menuOrder.join(" · ") }}`}
-      </p>
       <div>
         <Button
           variant="ghost-muted"
