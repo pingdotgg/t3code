@@ -23221,5 +23221,13 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "688fefe633059e3b": "Aprobaciones",
+  "1bdc3bbdc8c4156a": "Revisa las aprobaciones pendientes de comandos y herramientas para este hilo.",
+  "3522482a4c0254c3": "No hay aprobaciones pendientes para este hilo.",
+  "882dd1aee28939f2": "Abrir panel de Aprobaciones",
+  "acfc90c26bddb665": "Mostrar aprobaciones en el panel derecho",
+  "b267a237fd59811f": "Abre una pestaña dedicada de Aprobaciones en el panel derecho cuando un comando o herramienta requiera tu aprobación, en lugar de expandir los controles en la línea de tiempo.",
+  "6e891178988c6dbd": "Restablecer aprobaciones en el panel derecho al valor predeterminado",
+  "7898d627cbee5c5a": "aprobaciones panel derecho barra lateral comando aprobación permisos abrir automáticamente"
 }

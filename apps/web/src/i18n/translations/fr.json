@@ -23328,5 +23328,13 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "688fefe633059e3b": "Approbations",
+  "1bdc3bbdc8c4156a": "Examiner les approbations de commandes et d'outils en attente pour ce fil.",
+  "3522482a4c0254c3": "Aucune approbation en attente pour ce fil.",
+  "882dd1aee28939f2": "Ouvrir le panneau Approbations",
+  "acfc90c26bddb665": "Afficher les approbations dans le panneau de droite",
+  "b267a237fd59811f": "Ouvre un onglet Approbations dédié dans le panneau de droite lorsqu'une commande ou un outil requiert votre approbation, plutôt que d'afficher les contrôles directement dans le fil.",
+  "6e891178988c6dbd": "Réinitialiser l'affichage des approbations dans le panneau de droite",
+  "7898d627cbee5c5a": "approbations panneau droite barre latérale commande approbation permissions ouverture automatique"
 }

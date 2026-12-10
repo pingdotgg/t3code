@@ -49,7 +49,8 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }: {
   approval: PendingApproval;
 }) {
-  const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  const { respondingRequestIds, canOperateThread, onRespondToApproval, onOpenApprovalsPanel } =
+    use(TimelineRowCtx);
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
@@ -98,7 +99,11 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
                 <ShieldIcon aria-hidden className="size-3 shrink-0" />
                 <T>Waiting for approval</T>
               </span>
-              {onRespondToApproval ? (
+              {onOpenApprovalsPanel ? (
+                <InlineButton tone="muted" onClick={onOpenApprovalsPanel}>
+                  <T>Open Approvals panel</T>
+                </InlineButton>
+              ) : onRespondToApproval ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <ComposerPendingApprovalActions
                     requestId={approval.requestId}

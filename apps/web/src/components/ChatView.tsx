@@ -311,7 +311,11 @@ import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { environmentThreadDetails, threadEnvironment } from "../state/threads";
+import {
+  childThreadApprovalsAtom,
+  environmentThreadDetails,
+  threadEnvironment,
+} from "../state/threads";
 import {
   resolveProviderSkillsForCwd,
   resolveProvidersForCwd,
@@ -1684,7 +1688,9 @@ export default function ChatView(props: ChatViewProps) {
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const heldApprovalRequestIdsRef = useRef<ReadonlySet<string>>(new Set());
   const onHeldRequestIdsChange = useStableCallback((requestIds: ReadonlySet<string>) => {
+    heldApprovalRequestIdsRef.current = requestIds;
     setHeldApprovalRequestIds((current) => (shallow(current, requestIds) ? current : requestIds));
   });
   // Answering an approval or question on any client resumes quota spending, so include it in the key.
@@ -2442,6 +2448,55 @@ export default function ChatView(props: ChatViewProps) {
     hasActiveSubagents,
     onDiffPanelOpen,
   });
+  const childThreadApprovals = useAtomValue(childThreadApprovalsAtom(activeThreadRef));
+  const visiblePendingApprovals = pendingApprovals.filter(
+    (approval) => !heldApprovalRequestIds.has(approval.requestId),
+  );
+  const totalPendingApprovalsCount = visiblePendingApprovals.length + childThreadApprovals.length;
+  const approvalsPanelModeActive =
+    settings.approvalsInRightPanel && !embedded && isServerThread && !shouldUsePlanSidebarSheet;
+  const seenRightPanelApprovalIdsRef = useRef<Set<string>>(new Set());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the right-panel Approvals tab once per new pending approval when approvalsInRightPanel is active on wide layouts
+  useEffect(() => {
+    if (!approvalsPanelModeActive || !activeThreadRef) {
+      if (!settings.approvalsInRightPanel) {
+        seenRightPanelApprovalIdsRef.current.clear();
+      }
+      return;
+    }
+    const threadKeyPrefix = scopedThreadKey(activeThreadRef);
+    const heldIds = heldApprovalRequestIdsRef.current;
+    const activeIds = new Set([
+      ...visiblePendingApprovals
+        .filter((approval) => !heldIds.has(approval.requestId))
+        .map((approval) => `${threadKeyPrefix}:own:${approval.requestId}`),
+      ...childThreadApprovals.map(
+        (entry) =>
+          `${threadKeyPrefix}:child:${entry.thread.environmentId}:${entry.thread.threadId}:${entry.approval.requestId}`,
+      ),
+    ]);
+    for (const seenId of seenRightPanelApprovalIdsRef.current) {
+      if (seenId.startsWith(`${threadKeyPrefix}:`) && !activeIds.has(seenId)) {
+        seenRightPanelApprovalIdsRef.current.delete(seenId);
+      }
+    }
+    let hasNewApproval = false;
+    for (const id of activeIds) {
+      if (!seenRightPanelApprovalIdsRef.current.has(id)) {
+        seenRightPanelApprovalIdsRef.current.add(id);
+        hasNewApproval = true;
+      }
+    }
+    if (hasNewApproval) {
+      useRightPanelStore.getState().open(activeThreadRef, "approvals");
+    }
+  }, [
+    activeThreadRef,
+    approvalsPanelModeActive,
+    childThreadApprovals,
+    settings.approvalsInRightPanel,
+    visiblePendingApprovals,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
   useEffect(() => {
     if (!canMaximizeRightPanel) return;
@@ -2806,6 +2861,7 @@ export default function ChatView(props: ChatViewProps) {
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
+    addApprovalsSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
@@ -3874,6 +3930,13 @@ export default function ChatView(props: ChatViewProps) {
             ? addPullRequestsSurfaceStable
             : undefined,
       }}
+      approvals={{
+        pendingApprovals: visiblePendingApprovals,
+        respondingRequestIds,
+        canOperateThread,
+        threadError: workspaceError && threadErrorIsServerRuntimeError ? null : timelineThreadError,
+        onRespondToApproval: onRespondToApprovalStable,
+      }}
       issuesSupported={serverConfig?.environment.capabilities.issues === true}
       files={{
         projectId: activeProject?.id,
@@ -4065,6 +4128,9 @@ export default function ChatView(props: ChatViewProps) {
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
                   onRespondToApproval={onRespondToApprovalStable}
+                  onOpenApprovalsPanel={
+                    approvalsPanelModeActive ? addApprovalsSurfaceStable : undefined
+                  }
                   canOperateThread={canOperateThread}
                   threadDetailRef={routeThreadDetailRef}
                   entriesInput={timelineEntriesInput}
@@ -4236,7 +4302,10 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
-                    <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {!approvalsPanelModeActive ||
+                    !(rightPanelOpen && activeRightPanelSurface?.kind === "approvals") ? (
+                      <ChildThreadApprovals threadRef={activeThreadRef} />
+                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4714,6 +4783,8 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
+          onAddApprovals={isServerThread ? addApprovalsSurfaceStable : undefined}
+          pendingApprovalsCount={totalPendingApprovalsCount}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}

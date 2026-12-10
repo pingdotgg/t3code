@@ -61,6 +61,7 @@ import {
   Globe2,
   MessagesSquare,
   Plus,
+  ShieldIcon,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -184,6 +185,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
+  /** Absent where approvals panel is not offered. */
+  onAddApprovals?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -195,6 +198,7 @@ export interface RightPanelTabsProps {
   deviceAvailable: boolean;
   subagentsAvailable?: boolean;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
+  pendingApprovalsCount?: number | undefined;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
@@ -378,6 +382,7 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
+  onAddApprovals?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -465,6 +470,19 @@ function RightPanelEmptyState(props: {
             available: props.subagentsAvailable,
             disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.subagents),
             onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
+    ...(props.onAddApprovals
+      ? [
+          {
+            label: msg("Approvals"),
+            description: msg("Review pending command and tool approvals for this thread."),
+            icon: ShieldIcon,
+            shortcut: "V",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddApprovals,
           },
         ]
       : []),
@@ -675,6 +693,8 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "subagents":
       return resolve(msg("Subagents"));
+    case "approvals":
+      return resolve(msg("Approvals"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -740,6 +760,7 @@ function SurfaceIcon({
   environmentId,
   pullRequestStatusSeed,
   subagentsStatus,
+  pendingApprovalsCount,
 }: {
   surface: RightPanelSurface;
   previewUrl: string | null;
@@ -748,6 +769,7 @@ function SurfaceIcon({
   environmentId: EnvironmentId | null;
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
+  pendingApprovalsCount?: number | undefined;
 }) {
   switch (surface.kind) {
     case "preview":
@@ -787,6 +809,18 @@ function SurfaceIcon({
                 "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
                 subagentsStatus === "running" ? "bg-muted-foreground" : "bg-info",
               )}
+              aria-hidden
+            />
+          ) : null}
+        </>
+      );
+    case "approvals":
+      return (
+        <>
+          <ShieldIcon className="size-3 shrink-0" />
+          {(pendingApprovalsCount ?? 0) > 0 ? (
+            <span
+              className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-warning"
               aria-hidden
             />
           ) : null}
@@ -1078,6 +1112,7 @@ function RightPanelTab(
     environmentId: EnvironmentId | null;
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
     subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
+    pendingApprovalsCount?: number | undefined;
     renaming: boolean;
     canRename: boolean;
     ownsDesktopTitleBar: boolean;
@@ -1138,7 +1173,11 @@ function RightPanelTab(
         : props.subagentsStatus === "user_input"
           ? "needs input"
           : "running";
-  const tabActivityState = sideChatState ?? subagentsTabState;
+  const approvalsTabState =
+    surface.kind === "approvals" && (props.pendingApprovalsCount ?? 0) > 0
+      ? ("needs approval" as const)
+      : null;
+  const tabActivityState = sideChatState ?? subagentsTabState ?? approvalsTabState;
   const content = (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
@@ -1150,6 +1189,7 @@ function RightPanelTab(
           environmentId={props.environmentId}
           pullRequestStatusSeed={props.pullRequestStatusSeed}
           subagentsStatus={props.subagentsStatus}
+          pendingApprovalsCount={props.pendingApprovalsCount}
         />
         {props.pending ? (
           <span
@@ -1426,6 +1466,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             available: props.subagentsAvailable === true,
             disabledReason: messages(SURFACE_DISABLED_REASONS.subagents),
             onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
+    ...(props.onAddApprovals
+      ? [
+          {
+            label: msg("Approvals"),
+            icon: ShieldIcon,
+            shortcut: "V",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddApprovals,
           },
         ]
       : []),
@@ -1795,6 +1847,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       environmentId={props.environmentId}
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
                       subagentsStatus={props.subagentsStatus}
+                      pendingApprovalsCount={props.pendingApprovalsCount}
                       renaming={renamingDevice === surface.id}
                       canRename={props.onRenameDevice !== undefined}
                       ownsDesktopTitleBar={ownsDesktopTitleBar}
@@ -1960,6 +2013,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
+            onAddApprovals={props.onAddApprovals}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}

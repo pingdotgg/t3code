@@ -902,6 +902,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "approvals-in-right-panel",
+    title: msg("Show approvals in right panel"),
+    to: "/settings/diffs",
+    searchTerms: [msg("approvals right panel sidebar command approval permissions auto open")],
+  },
+  {
     id: "skills-in-slash-menu",
     title: msg("Show skills in slash menu"),
     to: "/settings/chat",

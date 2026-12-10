@@ -22921,5 +22921,13 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "688fefe633059e3b": "Approvals",
+  "1bdc3bbdc8c4156a": "Review pending command and tool approvals for this thread.",
+  "3522482a4c0254c3": "No pending approvals for this thread.",
+  "882dd1aee28939f2": "Open Approvals panel",
+  "acfc90c26bddb665": "Show approvals in right panel",
+  "b267a237fd59811f": "Open a dedicated Approvals tab in the right panel whenever a command or tool needs your approval, instead of expanding approval controls inline in the timeline.",
+  "6e891178988c6dbd": "Reset approvals in right panel to default",
+  "7898d627cbee5c5a": "approvals right panel sidebar command approval permissions auto open"
 }

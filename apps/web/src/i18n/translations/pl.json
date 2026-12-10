@@ -24856,5 +24856,13 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "688fefe633059e3b": "Zatwierdzenia",
+  "1bdc3bbdc8c4156a": "Przejrzyj oczekujące zatwierdzenia poleceń i narzędzi dla tego wątku.",
+  "3522482a4c0254c3": "Brak oczekujących zatwierdzeń dla tego wątku.",
+  "882dd1aee28939f2": "Otwórz panel Zatwierdzenia",
+  "acfc90c26bddb665": "Pokaż zatwierdzenia w prawym panelu",
+  "b267a237fd59811f": "Otwiera dedykowaną kartę Zatwierdzenia w prawym panelu, gdy polecenie lub narzędzie wymaga zatwierdzenia, zamiast rozwijać przyciski bezpośrednio na osi czasu.",
+  "6e891178988c6dbd": "Przywróć domyślne ustawienie zatwierdzeń w prawym panelu",
+  "7898d627cbee5c5a": "zatwierdzenia prawy panel pasek boczny polecenie uprawnienia automatyczne otwieranie"
 }
