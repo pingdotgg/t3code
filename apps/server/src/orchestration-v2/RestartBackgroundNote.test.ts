@@ -11,6 +11,8 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import {
+  delegatedTaskResultRun,
+  delegatedTaskRuns,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   pendingStoppedDelegatedTasks,
@@ -225,4 +227,30 @@ it("tells the next turn only after a failed run whose turn T3 interrupted", () =
   );
   const later = run(3, claudeThread, { status: "starting", startedAt: at(3), completedAt: null });
   assert.isFalse(told([failed, started(2), later], "interrupted"));
+});
+
+it("does not let a follow-up task claim wakes started by its own wakes", () => {
+  const taskA = NodeId.make("node:delegated-task:follow-up-a");
+  const own = run(1, claudeThread, { delegatedTaskId: taskA });
+  // Wake for the subagent the follow-up's own run started.
+  const wake = run(2, claudeThread);
+  // Wake for a subagent that wake started: later work, not the follow-up's.
+  const laterWake = run(3, claudeThread, { status: "failed" });
+  const runs = [own, wake, laterWake];
+  const messages = [
+    { runId: own.id, delegatedCompletion: undefined },
+    { runId: wake.id, delegatedCompletion: { parentRunId: own.id, generation: 1, taskIds: [] } },
+    {
+      runId: laterWake.id,
+      delegatedCompletion: { parentRunId: wake.id, generation: 1, taskIds: [] },
+    },
+  ];
+
+  const taskRuns = delegatedTaskRuns({ runs, messages }, taskA);
+
+  assert.deepEqual(
+    taskRuns.map((taskRun) => taskRun.id),
+    [own.id, wake.id],
+  );
+  assert.equal(delegatedTaskResultRun(taskRuns)?.id, wake.id);
 });
