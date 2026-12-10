@@ -430,6 +430,19 @@ it("--compact omits passing step output, shows failing diagnostics, preserves ex
   expect(cached.stdout).toContain("  cache: hit");
 });
 
+it("a --skip-tests pass does not stand in for a run that executes the tests", () => {
+  using project = launcherFixture();
+  project.write("packages/example/value.test.ts", "export {};\n");
+
+  const skipped = project.run("", ["--compact", "--skip-tests"]);
+  expect(skipped.status, skipped.stdout + skipped.stderr).toBe(0);
+  expect(skipped.stdout).toContain("tests skipped: --skip-tests");
+
+  const full = project.run("test", ["--compact"]);
+  expect(full.status, full.stdout + full.stderr).toBe(1);
+  expect(full.stdout).not.toContain("  cache: hit");
+});
+
 it("--format formats changed files before running checks and caches the post-format state", () => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
