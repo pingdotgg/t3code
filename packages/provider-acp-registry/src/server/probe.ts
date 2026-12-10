@@ -31,6 +31,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
+import { isCopilotAcpSettings, isCopilotSkillCommand } from "./copilotAcp.ts";
 import {
   findModelConfigOption,
   parseSessionModeState,
@@ -306,6 +307,9 @@ function acpRegistryAdvertisesModelCatalog(
 
 export function normalizeAcpRegistryCommands(
   commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
+  options?: {
+    readonly isSkillCommand?: (command: EffectAcpSchema.AvailableCommand) => boolean;
+  },
 ): AcpRegistryAvailableCommands {
   const seen = new Set<string>();
   const slashCommands: Array<ServerProviderSlashCommand> = [];
@@ -319,7 +323,11 @@ export function normalizeAcpRegistryCommands(
     const description = boundedText(command.description, MAX_DESCRIPTION_LENGTH);
     const hint = command.input ? boundedText(command.input.hint, MAX_DESCRIPTION_LENGTH) : "";
     const isDollarSkill = name.startsWith("$");
-    if (isDollarSkill || command._meta?.["cognition.ai/category"] === "Skills") {
+    if (
+      isDollarSkill ||
+      command._meta?.["cognition.ai/category"] === "Skills" ||
+      options?.isSkillCommand?.(command) === true
+    ) {
       const skillName = isDollarSkill ? boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH) : name;
       if (skillName === undefined) continue;
       skills.push({
@@ -626,13 +634,16 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           return accepted ? ({ action: "accept" } as const) : ({ action: "decline" } as const);
         }),
       );
+      const commandNormalizeOptions = isCopilotAcpSettings(input.settings)
+        ? { isSkillCommand: isCopilotSkillCommand }
+        : undefined;
       yield* runtime.handleSessionUpdate((notification) => {
         const update = notification.update;
         if (update.sessionUpdate === "available_commands_update") {
-          return Ref.set(commandsRef, normalizeAcpRegistryCommands(update.availableCommands)).pipe(
-            Effect.andThen(Deferred.succeed(commandsAdvertised, undefined)),
-            Effect.asVoid,
-          );
+          return Ref.set(
+            commandsRef,
+            normalizeAcpRegistryCommands(update.availableCommands, commandNormalizeOptions),
+          ).pipe(Effect.andThen(Deferred.succeed(commandsAdvertised, undefined)), Effect.asVoid);
         }
         if (update.sessionUpdate === "config_option_update") {
           const hasAdvertisedModels = acpRegistryAdvertisesModelCatalog(update.configOptions);

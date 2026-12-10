@@ -14,9 +14,13 @@ import { extractAcpSubagentSessionEvent } from "./subagentSessions.ts";
 import {
   copilotClientCapabilitiesMeta,
   extractCopilotSubagentUpdate,
+  isCopilotAcpSettings,
   isCopilotLostSessionError,
+  isCopilotSkillCommand,
   makeCopilotSubagentRouting,
+  rewriteCopilotSkillMentions,
 } from "./copilotAcp.ts";
+import { discoverCopilotSkills } from "./copilotSkills.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
@@ -189,6 +193,8 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   options: AcpRegistryAdapterV2Options,
 ) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const runtimeCoordinator = Option.getOrUndefined(
     yield* Effect.serviceOption(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator),
   );
@@ -212,10 +218,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
   // Local installs launch the `copilot` binary directly with no registry id.
-  const isCopilot =
-    registryAgentId === "github-copilot-cli" ||
-    (options.settings.source === "local" &&
-      /^copilot(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? ""));
+  const isCopilot = isCopilotAcpSettings(options.settings);
   const isKimi =
     registryAgentId === "kimi-code" ||
     (options.settings.source === "local" &&
@@ -345,16 +348,57 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           enablePostSettleContinuation: true,
           // session/new reports a built-in default, not the model Copilot runs (github/copilot-cli#5363).
           alwaysSetModel: true,
+          rewriteUserText: Effect.fn("AcpRegistryAdapterV2.rewriteCopilotUserText")(
+            function* (text, _turnInput, session) {
+              if (!text.includes("$")) return text;
+              const liveSkills =
+                runtimeCoordinator === undefined
+                  ? []
+                  : Option.match(
+                      yield* runtimeCoordinator.getAvailableCommands(
+                        options.instanceId,
+                        session.cwd,
+                      ),
+                      {
+                        onNone: () => [],
+                        onSome: ({ skills }) => skills,
+                      },
+                    );
+              const discoveredSkills = yield* discoverCopilotSkills(
+                session.cwd,
+                options.environment,
+              ).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              );
+              const skillNames = new Set<string>();
+              for (const skill of liveSkills) {
+                if (skill.enabled && skill.userInvocable !== false) {
+                  skillNames.add(skill.name);
+                }
+              }
+              for (const skill of discoveredSkills) {
+                if (skill.enabled && skill.userInvocable !== false) {
+                  skillNames.add(skill.name);
+                }
+              }
+              return rewriteCopilotSkillMentions(text, skillNames);
+            },
+          ),
         }),
     mcpOverHttp: useHttpMcpServers,
     makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog),
     ...(runtimeCoordinator === undefined
       ? {}
       : {
-          onAvailableCommandsUpdate: (commands) =>
+          onAvailableCommandsUpdate: (commands, session) =>
             runtimeCoordinator.publishAvailableCommands(
               options.instanceId,
-              normalizeAcpRegistryCommands(commands),
+              normalizeAcpRegistryCommands(
+                commands,
+                isCopilot ? { isSkillCommand: isCopilotSkillCommand } : undefined,
+              ),
+              session.cwd,
             ),
           ...(isDevin
             ? {

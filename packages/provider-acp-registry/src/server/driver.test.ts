@@ -1045,4 +1045,184 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
       }),
   );
+
+  it.effect(
+    "discovers Copilot workspace skills on demand, respects settings, merges per-cwd live skills, and signals workspace rescans",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "copilot-skills-" });
+        const copilotHome = path.join(root, "copilot-home");
+        const extraSkillsDir = path.join(root, "extra-skills");
+        const repoRoot = path.join(root, "repo");
+        const nestedCwd = path.join(repoRoot, "apps", "web");
+        const otherRepo = path.join(root, "other-repo");
+
+        const writeSkill = (dir: string, content: string) =>
+          Effect.gen(function* () {
+            yield* fileSystem.makeDirectory(dir, { recursive: true });
+            yield* fileSystem.writeFileString(path.join(dir, "SKILL.md"), content);
+          });
+
+        yield* fileSystem.makeDirectory(path.join(repoRoot, ".git"), { recursive: true });
+        yield* fileSystem.makeDirectory(nestedCwd, { recursive: true });
+        yield* fileSystem.makeDirectory(otherRepo, { recursive: true });
+        yield* fileSystem.makeDirectory(copilotHome, { recursive: true });
+
+        yield* fileSystem.writeFileString(
+          path.join(copilotHome, "settings.json"),
+          JSON.stringify({
+            skillDirectories: [extraSkillsDir],
+            disabledSkills: ["disabled-skill"],
+          }),
+        );
+
+        // Personal, custom dir, project (.github/.agents/.claude), frontmatter flags, and precedence.
+        yield* writeSkill(
+          path.join(copilotHome, "skills", "personal-skill"),
+          "---\nname: personal-skill\ndescription: Personal helper\n---\n",
+        );
+        yield* writeSkill(
+          path.join(copilotHome, "skills", "disabled-skill"),
+          "---\nname: disabled-skill\ndescription: Should be disabled\n---\n",
+        );
+        yield* writeSkill(
+          path.join(extraSkillsDir, "nested", "custom-dir-skill"),
+          "---\nname: custom-dir-skill\ndescription: Custom dir\ndisable-model-invocation: true\n---\n",
+        );
+        yield* writeSkill(
+          path.join(repoRoot, ".github", "skills", "hidden-skill"),
+          "---\nname: hidden-skill\ndescription: Model only\nuser-invocable: false\n---\n",
+        );
+        yield* writeSkill(
+          path.join(repoRoot, ".agents", "skills", "shared-skill"),
+          "---\nname: shared-skill\ndescription: Repo root version\n---\n",
+        );
+        yield* writeSkill(
+          path.join(nestedCwd, ".claude", "skills", "folder-name"),
+          "---\nname: shared-skill\ndescription: Nested workspace wins\n---\n",
+        );
+
+        const agentPath = path.join(root, "agent.mjs");
+        const modelsPath = path.join(root, "models.json");
+        yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
+        yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["gpt-5"]));
+
+        const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+        const copilotId = ProviderInstanceId.make("acpRegistry_github-copilot-cli");
+        const instance = yield* AcpRegistryDriver.create({
+          instanceId: copilotId,
+          displayName: "GitHub Copilot CLI",
+          enabled: true,
+          environment: [{ name: "COPILOT_HOME", value: copilotHome, sensitive: false }],
+          config: decodeSettings({ agentId: "github-copilot-cli" }),
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+            ...catalogWithInspection({
+              status: "ready",
+              agentId: "github-copilot-cli",
+              version: "1.0.124",
+              distribution: "binary",
+            }),
+            resolve: () =>
+              Effect.succeed({
+                distribution: "binary" as const,
+                spawn: { command: process.execPath, args: [agentPath, modelsPath] },
+              }),
+          }),
+        );
+        const probeSettled = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.models.some((model) => model.slug === "gpt-5")),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* instance.snapshot.refresh;
+        expect(Option.isSome(yield* Fiber.join(probeSettled))).toBe(true);
+
+        expect(instance.snapshotForCwd).toBeDefined();
+        expect(instance.workspaceRescans).toBeDefined();
+
+        // Publish live skills for another workspace; they must not leak into nestedCwd.
+        yield* coordinator.publishAvailableCommands(
+          copilotId,
+          {
+            slashCommands: [],
+            skills: [
+              {
+                name: "other-repo-skill",
+                description: "From another repo",
+                path: "acp://skill/other-repo-skill",
+                scope: "agent",
+                enabled: true,
+              },
+            ],
+          },
+          otherRepo,
+        );
+
+        const initial = yield* instance.snapshotForCwd!(nestedCwd);
+        expect(initial.slashCommandsPending).toBe(true);
+        expect(initial.skills.map((skill) => skill.name)).toEqual([
+          "custom-dir-skill",
+          "disabled-skill",
+          "hidden-skill",
+          "personal-skill",
+          "shared-skill",
+        ]);
+        expect(initial.skills.find((skill) => skill.name === "shared-skill")).toMatchObject({
+          description: "Nested workspace wins",
+          scope: "project",
+          enabled: true,
+        });
+        expect(initial.skills.find((skill) => skill.name === "disabled-skill")).toMatchObject({
+          enabled: false,
+        });
+        expect(initial.skills.find((skill) => skill.name === "hidden-skill")).toMatchObject({
+          enabled: true,
+          userInvocable: false,
+        });
+        expect(initial.skills.find((skill) => skill.name === "custom-dir-skill")).toMatchObject({
+          userInvocationOnly: true,
+        });
+
+        // When live commands arrive for nestedCwd, workspaceRescans emits nestedCwd and plugin skills merge.
+        const rescannedCwd = yield* instance.workspaceRescans!.pipe(
+          Stream.filter((cwd) => cwd === nestedCwd),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* coordinator.publishAvailableCommands(
+          copilotId,
+          {
+            slashCommands: [{ name: "compact", description: "Compact conversation" }],
+            skills: [
+              {
+                name: "plugin-skill",
+                description: "Live plugin skill",
+                path: "acp://skill/plugin-skill",
+                scope: "agent",
+                enabled: true,
+              },
+            ],
+          },
+          nestedCwd,
+        );
+        expect(yield* Fiber.join(rescannedCwd)).toEqual(Option.some(nestedCwd));
+
+        const updated = yield* instance.snapshotForCwd!(nestedCwd);
+        expect(updated.slashCommandsPending).toBeUndefined();
+        expect(updated.slashCommands).toEqual([
+          { name: "compact", description: "Compact conversation" },
+        ]);
+        expect(updated.skills.map((skill) => skill.name)).toEqual([
+          "custom-dir-skill",
+          "disabled-skill",
+          "hidden-skill",
+          "personal-skill",
+          "plugin-skill",
+          "shared-skill",
+        ]);
+      }),
+  );
 });

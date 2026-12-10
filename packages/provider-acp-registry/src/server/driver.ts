@@ -11,6 +11,7 @@ import {
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -20,14 +21,18 @@ import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
+import { isCopilotAcpSettings } from "./copilotAcp.ts";
+import { discoverCopilotSkills, mergeCopilotWorkspaceSkills } from "./copilotSkills.ts";
 import { makeAcpRegistryTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
@@ -661,6 +666,34 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       continuationKey: continuationIdentity.continuationKey,
     };
     const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
+    const isCopilot = isCopilotAcpSettings(effectiveConfig);
+    const scannedCwds = new Set<string>();
+    const workspaceRescans = isCopilot ? yield* Queue.unbounded<string, Cause.Done>() : undefined;
+    if (workspaceRescans !== undefined) {
+      yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
+    }
+    const rememberScannedCwd = (cwd: string) => {
+      scannedCwds.delete(cwd);
+      scannedCwds.add(cwd);
+      while (scannedCwds.size > 16) {
+        const oldest = scannedCwds.values().next().value;
+        if (oldest === undefined) break;
+        scannedCwds.delete(oldest);
+      }
+    };
+    const requestWorkspaceRescans = (targetCwd?: string) => {
+      if (workspaceRescans === undefined) return Effect.void;
+      if (targetCwd !== undefined) {
+        return scannedCwds.has(targetCwd)
+          ? Queue.offer(workspaceRescans, targetCwd).pipe(Effect.asVoid)
+          : Effect.void;
+      }
+      return Effect.forEach(
+        [...scannedCwds],
+        (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
+        { discard: true },
+      );
+    };
     const processEnvironment = yield* mergeProviderInstanceEnvironment(
       environment,
       hostEnvironment,
@@ -1063,7 +1096,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                   }
                 }
               }
-              yield* publishSnapshot(yield* withLiveRuntimeState(provider));
+              const previous = yield* getSnapshot;
+              const next = yield* withLiveRuntimeState(provider);
+              yield* publishSnapshot(next);
+              if (isCopilot && !Equal.equals(previous.slashCommands, next.slashCommands)) {
+                yield* requestWorkspaceRescans();
+              }
             }),
           );
         const enrichment = enrichProviderCached(targetSnapshot, publishEnriched);
@@ -1088,17 +1126,22 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
 
         const publishLiveCommands = runtimeCoordinator.value.watchAvailableCommands(
           instanceId,
-          ({ slashCommands, skills }) =>
+          ({ slashCommands, skills }, cwd) =>
             liveSnapshotSemaphore.withPermit(
-              getSnapshot.pipe(
-                Effect.flatMap((current) =>
-                  publishSnapshot({
-                    ...current,
-                    slashCommands,
-                    skills,
-                  }),
-                ),
-              ),
+              Effect.gen(function* () {
+                const current = yield* getSnapshot;
+                yield* publishSnapshot({
+                  ...current,
+                  slashCommands,
+                  skills,
+                });
+                if (!isCopilot) return;
+                if (!Equal.equals(current.slashCommands, slashCommands)) {
+                  yield* requestWorkspaceRescans();
+                } else if (cwd !== undefined) {
+                  yield* requestWorkspaceRescans(cwd);
+                }
+              }),
             ),
         );
         const publishLiveConfiguration = Ref.get(lastObservedLiveRevision).pipe(
@@ -1242,6 +1285,41 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         ...snapshot,
         refresh: snapshot.refresh.pipe(Effect.tap(() => controller.refreshMethods ?? Effect.void)),
       },
+      ...(workspaceRescans === undefined
+        ? {}
+        : {
+            workspaceRescans: Stream.fromQueue(workspaceRescans),
+            snapshotForCwd: (cwd: string) =>
+              !effectiveConfig.enabled
+                ? snapshot.getSnapshot
+                : Effect.gen(function* () {
+                    rememberScannedCwd(cwd);
+                    const [machineSnapshot, discoveredSkills, liveForCwd] = yield* Effect.all([
+                      snapshot.getSnapshot,
+                      discoverCopilotSkills(cwd, processEnvironment).pipe(
+                        Effect.provideService(FileSystem.FileSystem, fileSystem),
+                        Effect.provideService(Path.Path, path),
+                      ),
+                      Option.isSome(runtimeCoordinator)
+                        ? runtimeCoordinator.value.getAvailableCommands(instanceId, cwd)
+                        : Effect.succeed(Option.none<AcpRegistryAvailableCommands>()),
+                    ]);
+                    const slashCommands =
+                      Option.isSome(liveForCwd) && liveForCwd.value.slashCommands.length > 0
+                        ? liveForCwd.value.slashCommands
+                        : machineSnapshot.slashCommands;
+                    const skills = mergeCopilotWorkspaceSkills(
+                      discoveredSkills,
+                      Option.isSome(liveForCwd) ? liveForCwd.value.skills : undefined,
+                    );
+                    return {
+                      ...machineSnapshot,
+                      slashCommands,
+                      ...(slashCommands.length === 0 ? { slashCommandsPending: true } : {}),
+                      skills,
+                    };
+                  }),
+          }),
       invalidateCaches: liveSnapshotSemaphore
         .withPermit(
           (Option.isSome(runtimeCoordinator)

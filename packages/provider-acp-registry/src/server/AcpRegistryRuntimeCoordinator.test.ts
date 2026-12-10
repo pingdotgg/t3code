@@ -85,6 +85,67 @@ describe("AcpRegistryRuntimeCoordinator", () => {
     }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
   );
 
+  it.effect("isolates live command advertisements per workspace cwd", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const copilot = ProviderInstanceId.make("acpRegistry_copilot");
+      const received: Array<{ commands: AcpRegistryAvailableCommands; cwd?: string }> = [];
+      const secondSeen = yield* Deferred.make<void>();
+
+      const consumer = yield* coordinator
+        .watchAvailableCommands(copilot, (commands, cwd) =>
+          Effect.gen(function* () {
+            received.push({ commands, ...(cwd === undefined ? {} : { cwd }) });
+            if (received.length === 2) {
+              yield* Deferred.succeed(secondSeen, undefined);
+            }
+          }),
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }));
+
+      yield* coordinator.publishAvailableCommands(
+        copilot,
+        {
+          slashCommands: [{ name: "compact" }],
+          skills: [{ name: "repo-a-skill", path: "acp://skill/repo-a-skill", enabled: true }],
+        },
+        "/tmp/repo-a",
+      );
+      yield* coordinator.publishAvailableCommands(
+        copilot,
+        {
+          slashCommands: [{ name: "compact" }],
+          skills: [{ name: "repo-b-skill", path: "acp://skill/repo-b-skill", enabled: true }],
+        },
+        "/tmp/repo-b",
+      );
+      yield* Deferred.await(secondSeen);
+      yield* Fiber.interrupt(consumer);
+
+      expect(received.map((entry) => entry.cwd)).toEqual(["/tmp/repo-a", "/tmp/repo-b"]);
+      expect(yield* coordinator.getAvailableCommands(copilot, "/tmp/repo-a")).toEqual(
+        Option.some({
+          slashCommands: [{ name: "compact" }],
+          skills: [{ name: "repo-a-skill", path: "acp://skill/repo-a-skill", enabled: true }],
+        }),
+      );
+      expect(yield* coordinator.getAvailableCommands(copilot, "/tmp/repo-b")).toEqual(
+        Option.some({
+          slashCommands: [{ name: "compact" }],
+          skills: [{ name: "repo-b-skill", path: "acp://skill/repo-b-skill", enabled: true }],
+        }),
+      );
+      expect(Option.isNone(yield* coordinator.getAvailableCommands(copilot, "/tmp/repo-c"))).toBe(
+        true,
+      );
+
+      yield* coordinator.clearAvailableCommands(copilot);
+      expect(Option.isNone(yield* coordinator.getAvailableCommands(copilot, "/tmp/repo-a"))).toBe(
+        true,
+      );
+    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
+  );
+
   it.effect("requires matching user consent before accepting URL authentication", () =>
     Effect.gen(function* () {
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;

@@ -20,7 +20,10 @@ import type { AcpRegistryAvailableCommands, AcpRegistryLiveConfiguration } from 
 interface AvailableCommandsUpdate {
   readonly instanceId: ProviderInstanceId;
   readonly commands: AcpRegistryAvailableCommands;
+  readonly cwd?: string;
 }
+
+const MAX_CWD_COMMANDS_PER_INSTANCE = 16;
 
 interface LiveConfigurationUpdate {
   readonly instanceId: ProviderInstanceId;
@@ -74,13 +77,15 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
     readonly publishAvailableCommands: (
       instanceId: ProviderInstanceId,
       commands: AcpRegistryAvailableCommands,
+      cwd?: string,
     ) => Effect.Effect<void>;
     readonly getAvailableCommands: (
       instanceId: ProviderInstanceId,
+      cwd?: string,
     ) => Effect.Effect<Option.Option<AcpRegistryAvailableCommands>>;
     readonly watchAvailableCommands: (
       instanceId: ProviderInstanceId,
-      onUpdate: (commands: AcpRegistryAvailableCommands) => Effect.Effect<void>,
+      onUpdate: (commands: AcpRegistryAvailableCommands, cwd?: string) => Effect.Effect<void>,
     ) => Effect.Effect<void>;
     readonly clearLiveConfiguration: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
     readonly clearLiveConfigurationIfRevision: (
@@ -128,6 +133,9 @@ const make = Effect.gen(function* () {
   const availableCommandsUpdates = yield* PubSub.unbounded<AvailableCommandsUpdate>();
   const availableCommandsByInstance = yield* Ref.make(
     new Map<ProviderInstanceId, AcpRegistryAvailableCommands>(),
+  );
+  const availableCommandsByInstanceCwd = yield* Ref.make(
+    new Map<ProviderInstanceId, Map<string, AcpRegistryAvailableCommands>>(),
   );
   const liveConfigurationUpdates = yield* PubSub.unbounded<LiveConfigurationUpdate>();
   const liveConfigurations = yield* Ref.make<LiveConfigurationState>({
@@ -192,26 +200,58 @@ const make = Effect.gen(function* () {
         const next = new Map(current);
         next.delete(instanceId);
         return next;
-      });
+      }).pipe(
+        Effect.andThen(
+          Ref.update(availableCommandsByInstanceCwd, (current) => {
+            if (!current.has(instanceId)) return current;
+            const next = new Map(current);
+            next.delete(instanceId);
+            return next;
+          }),
+        ),
+      );
 
   const publishAvailableCommands: AcpRegistryRuntimeCoordinator["Service"]["publishAvailableCommands"] =
-    (instanceId, commands) =>
+    (instanceId, commands, cwd) =>
       Ref.update(availableCommandsByInstance, (current) => {
         const next = new Map(current);
         next.set(instanceId, commands);
         return next;
       }).pipe(
         Effect.andThen(
+          cwd === undefined
+            ? Effect.void
+            : Ref.update(availableCommandsByInstanceCwd, (current) => {
+                const next = new Map(current);
+                const byCwd = new Map(current.get(instanceId));
+                byCwd.delete(cwd);
+                byCwd.set(cwd, commands);
+                while (byCwd.size > MAX_CWD_COMMANDS_PER_INSTANCE) {
+                  const oldest = byCwd.keys().next().value;
+                  if (oldest === undefined) break;
+                  byCwd.delete(oldest);
+                }
+                next.set(instanceId, byCwd);
+                return next;
+              }),
+        ),
+        Effect.andThen(
           PubSub.publish(availableCommandsUpdates, {
             instanceId,
             commands,
+            ...(cwd === undefined ? {} : { cwd }),
           }),
         ),
         Effect.asVoid,
       );
 
   const getAvailableCommands: AcpRegistryRuntimeCoordinator["Service"]["getAvailableCommands"] =
-    Effect.fn("AcpRegistryRuntimeCoordinator.getAvailableCommands")(function* (instanceId) {
+    Effect.fn("AcpRegistryRuntimeCoordinator.getAvailableCommands")(function* (instanceId, cwd) {
+      if (cwd !== undefined) {
+        return Option.fromNullishOr(
+          (yield* Ref.get(availableCommandsByInstanceCwd)).get(instanceId)?.get(cwd),
+        );
+      }
       return Option.fromNullishOr((yield* Ref.get(availableCommandsByInstance)).get(instanceId));
     });
 
@@ -223,11 +263,11 @@ const make = Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(availableCommandsUpdates);
           const current = yield* getAvailableCommands(instanceId);
           if (Option.isSome(current)) {
-            yield* onUpdate(current.value);
+            yield* onUpdate(current.value, undefined);
           }
           yield* Stream.fromSubscription(subscription).pipe(
             Stream.filter((update) => update.instanceId === instanceId),
-            Stream.runForEach((update) => onUpdate(update.commands)),
+            Stream.runForEach((update) => onUpdate(update.commands, update.cwd)),
           );
         }),
       );

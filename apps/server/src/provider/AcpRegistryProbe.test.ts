@@ -17,6 +17,7 @@ import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSession
 import {
   acpRegistryProbeFailure,
   acpRegistryProbeResult,
+  isCopilotSkillCommand,
   listAcpRegistrySessions,
   logoutAcpRegistry,
   makeAcpRegistryTextGeneration,
@@ -266,6 +267,53 @@ describe("ACP Registry probe", () => {
           name: "full-send",
           description: "Ship it",
           path: "acp://skill/full-send",
+          scope: "agent",
+          enabled: true,
+        },
+      ],
+    });
+  });
+
+  it("routes GitHub Copilot skill commands to skills while keeping built-in slash commands", () => {
+    expect(
+      normalizeAcpRegistryCommands(
+        [
+          { name: "compact", description: "Compact conversation" },
+          {
+            name: "skills",
+            description: "Manage skills",
+            input: { type: "text", hint: "[list|info|add]" },
+          },
+          {
+            name: "test-t3-app",
+            description: "Test T3 Code web UI",
+            input: { type: "text", hint: "instructions for the skill" },
+          },
+          {
+            name: "council",
+            description: "Run council skill",
+            input: { type: "text", hint: "Instructions for the skill" },
+          },
+        ],
+        { isSkillCommand: isCopilotSkillCommand },
+      ),
+    ).toEqual({
+      slashCommands: [
+        { name: "compact", description: "Compact conversation" },
+        { name: "skills", description: "Manage skills", input: { hint: "[list|info|add]" } },
+      ],
+      skills: [
+        {
+          name: "test-t3-app",
+          description: "Test T3 Code web UI",
+          path: "acp://skill/test-t3-app",
+          scope: "agent",
+          enabled: true,
+        },
+        {
+          name: "council",
+          description: "Run council skill",
+          path: "acp://skill/council",
           scope: "agent",
           enabled: true,
         },

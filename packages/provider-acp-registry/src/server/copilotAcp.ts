@@ -7,11 +7,34 @@ import type {
   AcpAdapterV2ExtensionContext,
   AcpAdapterV2SubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+
+import type { AcpRegistrySettings } from "../settings.ts";
 
 // The opt-in raw feed identifies each chunk by the preceding assistant.*_delta task call id.
 
 const COPILOT_META_KEY = "github.com/copilot";
 const COPILOT_SESSION_EVENT = "github.com/copilot/sessionEvent";
+const COPILOT_SKILL_INPUT_HINT = "instructions for the skill";
+
+export function isCopilotAcpSettings(settings: AcpRegistrySettings): boolean {
+  if (settings.source === "registry") {
+    return settings.agentId.trim().toLowerCase() === "github-copilot-cli";
+  }
+  return /^copilot(\.exe|\.cmd)?$/i.test(settings.commandPath.split(/[\\/]/).pop() ?? "");
+}
+
+// Copilot CLI advertises user-invocable skills as slash commands with this input hint and no `_meta`.
+export function isCopilotSkillCommand(command: AcpSchema.AvailableCommand): boolean {
+  return command.input?.hint?.trim().toLowerCase() === COPILOT_SKILL_INPUT_HINT;
+}
+
+// Copilot invokes skills as `/name`; T3 composers insert `$name`.
+export function rewriteCopilotSkillMentions(text: string, skillNames: ReadonlySet<string>): string {
+  return text.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
+    skillNames.has(name) ? `${prefix}/${name}` : match,
+  );
+}
 
 export const copilotClientCapabilitiesMeta = {
   [COPILOT_META_KEY]: {

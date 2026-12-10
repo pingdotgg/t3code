@@ -11,6 +11,7 @@ import {
   makeAcpRegistryAdapterV2,
 } from "@t3tools/provider-acp-registry/testing";
 import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
+import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import { AcpRegistryCatalog } from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import {
   decodeAcpReplayTranscript,
@@ -98,6 +99,7 @@ import {
 
 const DROID_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({ agentId: "factory-droid" });
 const DEVIN_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({ agentId: "devin" });
+const COPILOT_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({ agentId: "github-copilot-cli" });
 const OMP_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
   source: "local",
   commandPath: "/usr/local/bin/omp",
@@ -10633,5 +10635,145 @@ describe("AcpAdapterV2", () => {
         );
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "rewrites known Copilot $skill mentions to /skill and preserves native slash-command dispatch",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const root = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-acp-copilot-skills-",
+        });
+        const workspace = path.join(root, "repo");
+        const copilotHome = path.join(root, "copilot-home");
+        yield* fileSystem.makeDirectory(path.join(workspace, ".git"), { recursive: true });
+        yield* fileSystem.makeDirectory(path.join(workspace, ".github", "skills", "deploy-app"), {
+          recursive: true,
+        });
+        yield* fileSystem.makeDirectory(path.join(workspace, ".github", "skills", "hidden-only"), {
+          recursive: true,
+        });
+        yield* fileSystem.writeFileString(
+          path.join(workspace, ".github", "skills", "deploy-app", "SKILL.md"),
+          "---\nname: deploy-app\ndescription: Deploy the app\n---\n",
+        );
+        yield* fileSystem.writeFileString(
+          path.join(workspace, ".github", "skills", "hidden-only", "SKILL.md"),
+          "---\nname: hidden-only\ndescription: Model only\nuser-invocable: false\n---\n",
+        );
+        yield* fileSystem.makeDirectory(copilotHome, { recursive: true });
+
+        const prompts: Array<string> = [];
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const instanceId = ProviderInstanceId.make("acpRegistry_github-copilot-cli");
+        const adapter = yield* makeAcpRegistryAdapterV2({
+          instanceId,
+          selfInvocation,
+          settings: COPILOT_SETTINGS,
+          environment: { COPILOT_HOME: copilotHome },
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  sessionUpdateHandler = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              prompt: (payload) => {
+                const text = payload.prompt
+                  .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                  .join("\n");
+                prompts.push(text);
+                return runtime.prompt(payload);
+              },
+            }),
+          }),
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AcpRegistryCatalog)({ resolve: () => Effect.die("runtime is injected") }),
+          ),
+        );
+
+        const threadId = ThreadId.make("thread-acp-copilot-skill-rewrite");
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-copilot-skill-rewrite"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        // Leading $skill rewrites to /skill before T3 instruction wrapping so Copilot invokes it natively.
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "$deploy-app ship to staging",
+          }),
+        );
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+        assert.equal(prompts[0], "/deploy-app ship to staging");
+
+        // Advertise a live Copilot plugin skill and verify mid-prompt rewrite + non-skill preservation.
+        assert.isDefined(sessionUpdateHandler);
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "available_commands_update",
+            availableCommands: [
+              { name: "compact", description: "Compact conversation" },
+              {
+                name: "plugin-skill",
+                description: "Live plugin skill",
+                input: { type: "text", hint: "instructions for the skill" },
+              },
+            ],
+          },
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+            messageText: "Run $deploy-app and $plugin-skill, keep $hidden-only and $HOME",
+          }),
+        );
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+        assert.include(prompts[1] ?? "", "<t3_code_instructions>");
+        assert.include(
+          prompts[1] ?? "",
+          "Run /deploy-app and /plugin-skill, keep $hidden-only and $HOME",
+        );
+      }).pipe(Effect.provide(Layer.mergeAll(layerTest, AcpRegistryRuntimeCoordinator.layer))),
   );
 });
