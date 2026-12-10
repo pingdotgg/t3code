@@ -2657,7 +2657,9 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.codexCliOpen,
       concurrency: {
         mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.threadId]),
+        // Per terminal: a reopen after closing a starting tab must not join the doomed open.
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.terminalId]),
       },
     }),
     stopCodexCli: createEnvironmentRpcCommand(runtime, {
