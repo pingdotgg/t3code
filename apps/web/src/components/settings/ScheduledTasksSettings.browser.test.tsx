@@ -359,4 +359,15 @@ describe("ScheduledTasksSettings", () => {
     await create.click();
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Secondary");
   });
+
+  it("lays the prompt out right to left when it is written in Arabic", async () => {
+    setup();
+    await using screen = await render(<ScheduledTasksSettings />);
+    await screen.getByRole("button", { name: "New task" }).click();
+    const prompt = page.getByRole("textbox", { name: "Prompt", exact: true });
+    await userEvent.fill(prompt, "راجع المشكلات المفتوحة");
+    await expect.element(prompt).toHaveAttribute("dir", "rtl");
+    await userEvent.fill(prompt, "Review open issues");
+    await expect.element(prompt).toHaveAttribute("dir", "ltr");
+  });
 });
