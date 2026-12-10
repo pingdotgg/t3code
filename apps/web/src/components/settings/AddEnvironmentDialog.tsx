@@ -310,23 +310,27 @@ export function AddEnvironmentDialog({
     return expected ? { expectedEnvironmentId: expected.environmentId } : {};
   };
 
-  /** Pairs with a code at an address nothing stands in front of. True when it is saved. */
+  /**
+   * Pairs with a code at an address nothing stands in front of. `refused` is the machine or
+   * whatever answered for it saying no. `stopped` is an attempt that never got that far.
+   */
   const pairWithCode = async (fields: { readonly host: string; readonly pairingCode: string }) => {
     let input: ReturnType<typeof parseRemotePairingFields>;
     try {
       input = parseRemotePairingFields(fields);
     } catch (cause) {
       reportRemoteFailure(cause);
-      return false;
+      return "stopped" as const;
     }
     const session = savedBackendSessionRef.current;
     const result = await connectPairing({ ...input, ...expectedEnvironment() });
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) reportRemoteFailure(squashAtomCommandFailure(result));
-      return false;
+      if (isAtomCommandInterrupted(result)) return "stopped" as const;
+      reportRemoteFailure(squashAtomCommandFailure(result));
+      return "refused" as const;
     }
     if (session === savedBackendSessionRef.current) finishRemote();
-    return true;
+    return "paired" as const;
   };
 
   /** Reaches the address through its gateway, showing the company's sign-in if it asks. */
@@ -410,13 +414,13 @@ You signed in as someone else. What this device stored for the last account is c
         return;
       }
       const session = savedBackendSessionRef.current;
-      const paired = await pairWithCode({
+      const outcome = await pairWithCode({
         host: savedBackendHost,
         pairingCode: savedBackendPairingCode,
       });
       // A gateway in front of the machine stops a pairing link before the machine sees it.
       if (
-        !paired &&
+        outcome === "refused" &&
         pairingLink !== null &&
         canSignIn &&
         session === savedBackendSessionRef.current
