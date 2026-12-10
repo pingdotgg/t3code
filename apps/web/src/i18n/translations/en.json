@@ -15671,7 +15671,7 @@
   "c70997735272aa6c": "Copy the token and pair from another client using this backend's reachable host.",
   "13488d9b83ff07dc": "Share",
   "5adbfd44f824ee4e": "Reach this machine via",
-  "8da0cf9e4d783da6": "Copy code only",
+  "a04b8b310b86dada": "Copy code only",
   "ee9a4237b04b3cf5": "No QR for this endpoint. Another device scanning a loopback link would dial itself; copy the URL for use on this machine instead.",
   "415be9664d98e332": "This device",
   "ee9249732796c1e0": "Use in another app (MCP)",
