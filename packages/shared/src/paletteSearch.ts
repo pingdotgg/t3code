@@ -752,6 +752,7 @@ function accentedWordPattern(word: string): string {
 
 // Whitespace without a blank line: find in thread searches each paragraph apart.
 const WITHIN_PARAGRAPH_GAP = String.raw`(?=\s)[^\S\n]*(?:\n[^\S\n]*)?`;
+const NO_BLANK_LINE = String.raw`(?![^\S\n]*\n[^\S\n]*\n)`;
 
 // An exact pattern leaves word boundaries to `findPhrase`.
 function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | null {
@@ -759,7 +760,10 @@ function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | n
   if (words.length < 2 || words.some((word) => word.length === 0)) return null;
   const escaped = words.map(accentedWordPattern);
   return exact
-    ? new RegExp(`${escaped.join(`${between}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`, "giu")
+    ? new RegExp(
+        `${escaped.join(`${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`,
+        "giu",
+      )
     : new RegExp(
         `(?<![\\p{L}\\p{N}])${escaped.join(`${between}${WITHIN_PARAGRAPH_GAP}`)}${between}(?!${COMBINING_ACCENT.source}*[\\p{L}\\p{N}])`,
         "giu",
