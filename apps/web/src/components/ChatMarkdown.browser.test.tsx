@@ -796,6 +796,26 @@ describe("ChatMarkdown copy", () => {
   });
 
   it.each([
+    "See ![a\\*b\\*c](missing.png) now.",
+    "See ![the \\`config\\` file](missing.png) now.",
+    "See ![x \\~\\~old\\~\\~ y](missing.png) now.",
+    "See ![\\_draft\\_ shot](missing.png) now.",
+  ])("copies an image's literal emphasis and code marks as text: %s", async (source) => {
+    setup();
+    await using screen = await renderText(source);
+    const paragraph = screen.container.querySelector("p")!;
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const text = chatMarkdownClipboardPayload(selection)?.text;
+    // Pasted back, the image reads as it did.
+    await using pasted = await renderText(text!);
+    expect(pasted.container.querySelector("p")!.textContent).toBe(paragraph.textContent);
+  });
+
+  it.each([
     {
       source: "10. First\n11. Second\n12. Third\n\nAfter.",
       from: "Second",
