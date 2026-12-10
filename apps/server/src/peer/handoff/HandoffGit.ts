@@ -110,23 +110,28 @@ export class HandoffMissingBaseError extends Schema.TaggedError<HandoffMissingBa
   }
 }
 
-/** The branch is checked out in another worktree here, at another commit. */
+/**
+ * The branch is checked out in another worktree at another commit; `diverged` when it also has
+ * commits the work lacks. The source machine shows this message, so it never says "here".
+ */
 export class HandoffBranchCheckedOutError extends Schema.TaggedError<HandoffBranchCheckedOutError>()(
   "HandoffBranchCheckedOutError",
-  { branch: Schema.String },
+  { branch: Schema.String, diverged: Schema.Boolean },
 ) {
   override get message(): string {
-    return `${this.branch} is checked out in another worktree here and differs. Switch that checkout off it, then hand off again.`;
+    return this.diverged
+      ? `${this.branch} on the other machine is checked out in another worktree and has commits the handed-off work lacks. Reconcile the branches and switch that checkout off it, then hand off again.`
+      : `${this.branch} is checked out in another worktree on the other machine and differs. Switch that checkout off it, then hand off again.`;
   }
 }
 
-/** The branch here has commits the handed-off work lacks. */
+/** The branch there has commits the handed-off work lacks. */
 export class HandoffBranchDivergedError extends Schema.TaggedError<HandoffBranchDivergedError>()(
   "HandoffBranchDivergedError",
   { branch: Schema.String },
 ) {
   override get message(): string {
-    return `${this.branch} here has commits the handed-off work lacks. Reconcile the branches, then hand off again.`;
+    return `${this.branch} on the other machine has commits the handed-off work lacks. Reconcile the branches, then hand off again.`;
   }
 }
 
@@ -2184,7 +2189,10 @@ const make = Effect.gen(function* () {
               previous === null ||
               (yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]));
             if (!(yield* branchAvailable)) {
-              return yield* new HandoffBranchCheckedOutError({ branch: name });
+              return yield* new HandoffBranchCheckedOutError({
+                branch: name,
+                diverged: !canAdvance,
+              });
             }
             if (!canAdvance) {
               return yield* new HandoffBranchDivergedError({ branch: name });
