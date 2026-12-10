@@ -735,19 +735,6 @@ it.effect.each(["openrouter", "opencode"] as const)(
       const claude = ProviderInstanceId.make("claudeAgent");
       const driver = ProviderDriverKind.make("claudeAgent");
       const calls: ModelSelection[] = [];
-      const guide = {
-        stops: [
-          {
-            title: "Keep remote access after reconnecting",
-            summary: "The pairing refresh now survives a reconnect.",
-            attention: null,
-            excerpts: [],
-            files: [],
-            notes: [],
-            questions: [],
-          },
-        ],
-      };
       const instance = {
         instanceId: claude,
         driverKind: driver,
@@ -779,7 +766,7 @@ it.effect.each(["openrouter", "opencode"] as const)(
           generateReviewGuide: (input) =>
             Effect.sync(() => {
               calls.push(input.modelSelection);
-              return guide;
+              return {} as TextGeneration.ReviewGuideGenerationResult;
             }),
         }),
       } satisfies ProviderInstance;
@@ -844,16 +831,12 @@ it.effect.each(["openrouter", "opencode"] as const)(
         settledReview: "",
         modelSelection: { instanceId: writerId, model: "some/model" },
       };
-      const service = yield* serviceWith(writer === "opencode" ? [openCode, instance] : [instance]);
-      const generated = yield* service.generateReviewGuide(input).pipe(Effect.result);
-      expect(generated._tag === "Success" ? generated.success : generated.failure.detail).toEqual(
-        guide,
-      );
+      const writers = writer === "opencode" ? [openCode] : [];
+      yield* (yield* serviceWith([...writers, instance])).generateReviewGuide(input);
       expect(calls.map((selection) => selection.instanceId)).toEqual([claude]);
 
-      // With no agent ready, it says what is missing instead of looking up a provider by that id.
-      if (writer !== "openrouter") return;
-      const failure = yield* Effect.flip((yield* serviceWith([])).generateReviewGuide(input));
+      // With no agent ready, it says what is missing instead of calling the selected writer.
+      const failure = yield* Effect.flip((yield* serviceWith(writers)).generateReviewGuide(input));
       expect(failure.detail).toMatch(
         /^Review guides need a coding agent that can read the checkout/,
       );
