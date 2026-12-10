@@ -2345,7 +2345,10 @@ function ScheduledTaskEditorForm({
                 ) : null}
               </div>
             ) : draft.scheduleMode === "once" ? (
-              <Field label={gt`Run on`} htmlFor="scheduled-task-run-at">
+              <Field
+                label={gt({ context: "a date and time" })`Run on`}
+                htmlFor="scheduled-task-run-at"
+              >
                 <Input
                   type="datetime-local"
                   id="scheduled-task-run-at"

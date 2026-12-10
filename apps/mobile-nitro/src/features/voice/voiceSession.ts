@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   MOBILE_VOICE_INPUT_BEHAVIOR,
-  VOICE_RECORDING_LIMIT_SECONDS,
   VoiceInputController,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
@@ -171,8 +170,8 @@ class GlobalVoiceSession {
       this.recorder.uri = null;
       this.recorder.uri = await getNativeVoice().prepareRecording();
     },
-    record: ({ forDuration }) => {
-      getNativeVoice().startRecording(forDuration);
+    record: () => {
+      getNativeVoice().startRecording();
     },
     stop: () => getNativeVoice().stopRecording(),
   };
@@ -316,11 +315,7 @@ class GlobalVoiceSession {
       return;
     }
     if (sample === undefined) {
-      if (this.snapshot.elapsedSeconds >= VOICE_RECORDING_LIMIT_SECONDS - 1) {
-        void controller.stop();
-      } else {
-        void controller.interruptRecording();
-      }
+      void controller.interruptRecording();
       return;
     }
     const nextLevel = normalizeDecibels(sample.metering);
@@ -329,10 +324,7 @@ class GlobalVoiceSession {
     const levels = levelsChanged
       ? [...this.snapshot.levels.slice(1), nextLevel]
       : this.snapshot.levels;
-    const elapsedSeconds = Math.min(
-      VOICE_RECORDING_LIMIT_SECONDS,
-      Math.max(0, Math.floor(sample.durationMillis / 1_000)),
-    );
+    const elapsedSeconds = Math.max(0, Math.floor(sample.durationMillis / 1_000));
     if (levelsChanged || elapsedSeconds !== this.snapshot.elapsedSeconds) {
       this.publish({ ...this.snapshot, levels, elapsedSeconds });
     }

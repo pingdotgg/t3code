@@ -197,6 +197,7 @@ export function ProjectPickerRows({
             project={targetProject}
             fallbackProjects={groupIconFallbacks(group.memberProjects, targetProject)}
             className="size-4 shrink-0"
+            defer
           />
         }
         label={targetProject.title}

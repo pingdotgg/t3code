@@ -743,7 +743,8 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   if (part === "revoke") {
     return (
       <Button
-        size="standard"
+        size="sm-multiline"
+        className="max-w-full"
         variant="destructive-outline"
         disabled={isRevokingOtherClients || !canRevokeOtherClients(clientSessions)}
         onClick={() => void onRevokeOtherClients()}
@@ -756,7 +757,8 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       <Button
-        size="standard"
+        size="sm-multiline"
+        className="max-w-full"
         variant="secondary"
         onClick={() => openUseInAnotherApp(environmentId)}
       >
@@ -765,7 +767,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
       </Button>
       {pairingDenial !== undefined ? (
         <ManagedControl reason={pairingDenial}>
-          <Button size="standard" variant="default" disabled>
+          <Button size="sm-multiline" className="max-w-full" variant="default" disabled>
             <QrCodeIcon />
             <T>Create pairing link</T>
           </Button>
@@ -778,7 +780,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
         {pairingDenial === undefined ? (
           <DialogTrigger
             render={
-              <Button size="standard" variant="default">
+              <Button size="sm-multiline" className="max-w-full" variant="default">
                 <QrCodeIcon />
                 <T>Create pairing link</T>
               </Button>

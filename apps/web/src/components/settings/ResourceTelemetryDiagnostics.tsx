@@ -59,6 +59,8 @@ import { toastManager } from "../ui/toast";
 import {
   formatCpuPercent,
   formatCpuTime,
+  formatDurationMicros,
+  formatDurationSeconds,
   formatHistoryWindowLabel,
   formatSamplingStatus,
   processIdentityKey,
@@ -80,12 +82,6 @@ const HISTORY_WINDOWS = [
 
 function formatRate(value: number): string {
   return `${formatBytes(value)}/s`;
-}
-
-function formatDurationMicros(value: number): string {
-  if (value < 1_000) return `${Math.round(value)} µs`;
-  if (value < 1_000_000) return `${(value / 1_000).toFixed(2).replace(/\.0+$/, "")} ms`;
-  return `${(value / 1_000_000).toFixed(2).replace(/\.0+$/, "")} s`;
 }
 
 function formatProcessName(process: Pick<ResourceTelemetryProcess, "command" | "name">): string {
@@ -919,7 +915,7 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
                 {entry.count}
               </td>
               <td className="whitespace-nowrap px-3 py-2 text-right align-middle font-mono tabular-nums text-muted-foreground sm:pr-5">
-                {(entry.durationMs / 1_000).toFixed(2).replace(/\.0+$/, "")}s
+                {formatDurationSeconds(entry.durationMs / 1_000)}s
               </td>
             </tr>
           ))}

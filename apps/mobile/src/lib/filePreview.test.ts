@@ -161,6 +161,10 @@ vi.mock("./videoAudioSession", () => ({
 }));
 vi.mock("../state/assets", () => ({
   useRefreshAssetUrl: () => audio.refresh,
+  useRefreshAssetUrlSuccess: () => async () => {
+    const url = await audio.refresh();
+    return url === null ? null : { url };
+  },
   useAssetUrlState: () => ({ _tag: "Success", url: "https://example.com/clip.mp4" }),
   assetEnvironment: {},
 }));

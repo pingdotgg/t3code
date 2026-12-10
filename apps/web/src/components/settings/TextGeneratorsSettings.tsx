@@ -6,6 +6,7 @@ import {
   type ServerProvider,
   TextGeneratorConfig,
   type TextGeneratorModel,
+  type TextGeneratorUpdate,
 } from "@t3tools/contracts";
 import { pickModelSelection } from "@t3tools/shared/model";
 import { AsyncResult } from "effect/reactivity";
@@ -16,6 +17,9 @@ import { useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useServerConfigs } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
 import {
   checkTextGeneratorConfig,
   rereadTextGeneratorModels,
@@ -89,6 +93,8 @@ export function TextGeneratorsSettings({
   const messages = useMessages();
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const acceptsUpdates =
+    useServerConfigs().get(environmentId)?.environment.capabilities.textGeneratorUpdates === true;
   const [editing, setEditing] = useState<Editing | null>(null);
   const [removing, setRemoving] = useState<ProviderInstanceId | null>(null);
   const [viewing, setViewing] = useState<Saved | null>(null);
@@ -188,11 +194,17 @@ export function TextGeneratorsSettings({
         <TextGeneratorWizard
           environmentId={environmentId}
           editing={editing}
+          generators={settings.textGenerators}
           providers={providers}
           onClose={() => setEditing(null)}
-          onSave={(id, config) =>
+          onSave={(id, entry) =>
             updateSettings(
-              { textGenerators: { [id]: config } },
+              // Older servers reject `{ update }`; they keep the plain upsert they always took.
+              {
+                textGenerators: {
+                  [id]: "update" in entry && !acceptsUpdates ? entry.update : entry,
+                },
+              },
               { onSaved: () => rereadTextGeneratorModels(environmentId, id) },
             )
           }
@@ -270,6 +282,7 @@ const TASKS = [
 function TextGeneratorWizard({
   environmentId,
   editing,
+  generators,
   providers,
   onClose,
   onSave,
@@ -277,9 +290,13 @@ function TextGeneratorWizard({
 }: {
   readonly environmentId: EnvironmentId;
   readonly editing: Editing;
+  readonly generators: Readonly<Record<ProviderInstanceId, TextGeneratorConfig>>;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly onClose: () => void;
-  readonly onSave: (id: ProviderInstanceId, config: TextGeneratorConfig) => void;
+  readonly onSave: (
+    id: ProviderInstanceId,
+    entry: TextGeneratorConfig | TextGeneratorUpdate,
+  ) => void;
   readonly newId: (preset: TextGeneratorPreset) => ProviderInstanceId;
 }) {
   const messages = useMessages();
@@ -325,8 +342,11 @@ function TextGeneratorWizard({
     ? textGeneratorDisplayName(config.value, messages)
     : messages(preset.label);
 
+  // Another client or an agent removed the saved generator; saving would add it back.
+  const removed = savedId !== null && !Object.hasOwn(generators, savedId);
+
   const connect = async () => {
-    if (!canConnect || checking) return;
+    if (!canConnect || checking || removed) return;
     const id = savedId ?? newId(preset);
     setChecking(true);
     setCheckError(null);
@@ -337,7 +357,12 @@ function TextGeneratorWizard({
       setCheckError(result.error);
       return;
     }
-    onSave(id, config.value);
+    // A removal can land during the check, after this render read `generators`.
+    const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
+    if (savedId !== null && latest !== null && !Object.hasOwn(latest.textGenerators, savedId)) {
+      return;
+    }
+    onSave(id, savedId === null ? config.value : { update: config.value });
     setSavedId(id);
     setModelCount(result.models.length);
     setStep(1);
@@ -478,6 +503,11 @@ function TextGeneratorWizard({
                     onChange={(event) => setLabel(event.target.value)}
                   />
                 </div>
+                {removed ? (
+                  <Alert variant="error">
+                    <T>This text generator no longer exists.</T>
+                  </Alert>
+                ) : null}
                 {checkError ? <Alert variant="error">{checkError}</Alert> : null}
               </fieldset>
             </form>
@@ -521,7 +551,7 @@ function TextGeneratorWizard({
               <Button variant="secondary" onClick={onClose}>
                 <T>Cancel</T>
               </Button>
-              <Button type="submit" form={formId} disabled={!canConnect || checking}>
+              <Button type="submit" form={formId} disabled={!canConnect || checking || removed}>
                 {checking ? <Spinner /> : null}
                 {checking ? gt`Connecting` : existing ? gt`Save and continue` : gt`Connect`}
               </Button>

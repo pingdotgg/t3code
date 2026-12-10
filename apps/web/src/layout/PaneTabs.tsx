@@ -1555,9 +1555,9 @@ export function copyLayoutFilePath(threadRef: ScopedThreadRef, relativePath: str
   const cwd = project
     ? projectScriptCwd({ project: { cwd: project.workspaceRoot }, worktreePath })
     : (home ?? worktreePath);
-  void navigator.clipboard?.writeText(
+  void writeTextToClipboard(
     formatFilePathForClipboard(relativePath, resolvePathLinkTarget(relativePath, cwd ?? "")),
-  );
+  ).catch(() => toastManager.add({ type: "error", title: m(msg("Failed to copy path")) }));
 }
 
 function surfaceTabMenu(tab: LayoutTab | undefined): {

@@ -164,6 +164,7 @@ export function WizardPanel({
       orientation="vertical"
       radius="none"
       scrollFade
+      observeContent
       className={cn(
         "last:rounded-b-[calc(var(--radius-pane)-1px)]",
         surface === "default" && "bg-muted ring-1 ring-hairline",

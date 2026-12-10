@@ -57,6 +57,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useProject, useServerConfigs } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
+import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -334,11 +335,14 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
           ) : null}
           <div ref={setPrRowsContainer} />
           {show.pullRequests ? (
-            <ThreadDetailsThreadPrRows
-              threadRef={activeThreadRef}
-              project={project}
-              composerTarget={props.composerDraftTarget}
-            />
+            <>
+              <ThreadDetailsThreadPrRows
+                threadRef={activeThreadRef}
+                project={project}
+                composerTarget={props.composerDraftTarget}
+              />
+              <ThreadDetailsThreadIssueRows threadRef={activeThreadRef} />
+            </>
           ) : null}
         </>
       ) : null,

@@ -22,6 +22,7 @@ import {
   ALL_CHECKOUTS_VALUE,
   ALL_ENVIRONMENTS_VALUE,
   ALL_PROJECTS_VALUE,
+  countProjectDisplayNames,
   environmentAxisValue,
   projectAxisValue,
   projectScopeMenuGroups,
@@ -136,27 +137,31 @@ function ScopePopover({
   const normalizedQuery = normalizeSearchText(query);
   const matches = (label: string) =>
     normalizedQuery.length === 0 || normalizeSearchText(label).includes(normalizedQuery);
-  const projects = projectScopeMenuGroups(groups, value).map((group) => ({
+  const filteredGroups = projectScopeMenuGroups(groups, value);
+  const projects = filteredGroups.map((group) => ({
     group,
     machines: settingsScopeProjectMachines(group, environments, true)
       .flatMap(({ primary, secondary }) => [primary, secondary].filter(Boolean))
       .join(", "),
   }));
+  const nameCounts = countProjectDisplayNames(filteredGroups);
+  const nameMachineCounts = new Map<string, number>();
+  for (const { group, machines } of projects) {
+    const pairKey = `${group.displayName}\0${machines}`;
+    nameMachineCounts.set(pairKey, (nameMachineCounts.get(pairKey) ?? 0) + 1);
+  }
   const visibleGroups = projects
     .map(({ group, machines }) => {
-      const sameName = projects.filter(
-        (other) =>
-          other.group.projectKey !== group.projectKey &&
-          other.group.displayName === group.displayName,
-      );
-      const secondary =
-        sameName.length === 0
-          ? environments.length > 1
-            ? group.workspaceRoot
-            : ""
-          : sameName.some((other) => other.machines === machines)
-            ? `${machines}, ${group.workspaceRoot}`
-            : machines;
+      const hasSameName = (nameCounts.get(group.displayName) ?? 0) > 1;
+      const hasSameNameAndMachines =
+        hasSameName && (nameMachineCounts.get(`${group.displayName}\0${machines}`) ?? 0) > 1;
+      const secondary = !hasSameName
+        ? environments.length > 1
+          ? group.workspaceRoot
+          : ""
+        : hasSameNameAndMachines
+          ? `${machines}, ${group.workspaceRoot}`
+          : machines;
       return { group, secondary };
     })
     .filter(({ group, secondary }) =>
@@ -274,7 +279,7 @@ function ScopePopover({
               {visibleGroups.map(({ group, secondary }) => (
                 <ScopeRow
                   key={group.projectKey}
-                  icon={<ProjectFavicon project={group} className="size-3.5" />}
+                  icon={<ProjectFavicon project={group} className="size-3.5" defer />}
                   label={group.displayName}
                   secondary={
                     group.archived
