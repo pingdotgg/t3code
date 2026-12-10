@@ -23,6 +23,11 @@ export declare class WebView extends View {
   source?: WebViewSource;
   allowedURLs: string[];
   opensLinksExternally: boolean;
+  /**
+   * With `opensLinksExternally`, a tapped link or new window whose URL starts with one of these
+   * goes to the `setOnOpenLink` listener in place of the system.
+   */
+  hostLinkPrefixes: string[];
   javaScriptEnabled: boolean;
   /** No cookies, storage or cache outlive the view. */
   ephemeral: boolean;
@@ -41,10 +46,7 @@ export declare class WebView extends View {
    */
   runScript(source: string): void;
   setOnMessage(listener: ((data: string) => void) | undefined): void;
-  /**
-   * With `opensLinksExternally`, takes each tapped link and new window in place of the system:
-   * `url` has any scheme, and nothing opens unless the listener opens it.
-   */
+  /** A tapped link or new window matching `hostLinkPrefixes`; nothing opens by itself. */
   setOnOpenLink(listener: ((url: string) => void) | undefined): void;
   /** The top frame finished loading `url`. */
   setOnLoadEnd(listener: ((url: string) => void) | undefined): void;

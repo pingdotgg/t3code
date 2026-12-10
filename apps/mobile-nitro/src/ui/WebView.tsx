@@ -6,6 +6,7 @@ interface NativeProps extends SharedViewProps {
   source?: WebViewSource;
   allowedURLs?: string[];
   opensLinksExternally?: boolean;
+  hostLinkPrefixes?: string[];
   javaScriptEnabled?: boolean;
   ephemeral?: boolean;
   nested?: boolean;
@@ -30,6 +31,9 @@ const NativeWebViewHost = registerView("WebView", () => new NativeWebView(), {
   },
   opensLinksExternally: (view, value) => {
     view.opensLinksExternally = value ?? false;
+  },
+  hostLinkPrefixes: (view, value) => {
+    view.hostLinkPrefixes = value ?? [];
   },
   javaScriptEnabled: (view, value) => {
     view.javaScriptEnabled = value ?? true;
@@ -73,7 +77,8 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
   /** False lets media play without a tap. Read on the first load only. */
   readonly mediaPlaybackRequiresUserAction?: boolean;
   readonly onMessage?: (data: string) => void;
-  /** Takes links `opensLinksExternally` would open, of any scheme; nothing opens by itself. */
+  /** Among the links `opensLinksExternally` would open, those `onOpenLink` takes instead. */
+  readonly hostLinkPrefixes?: ReadonlyArray<string>;
   readonly onOpenLink?: (url: string) => void;
   readonly onLoadEnd?: (url: string) => void;
   readonly onLoadError?: (status: number, description: string) => void;
@@ -95,9 +100,7 @@ export function WebView(props: WebViewProps) {
   const [attach] = useState(() => (view: NativeWebView | null) => {
     if (view === null) return;
     view.setOnMessage((data) => handlers.current.onMessage?.(data));
-    if (handlers.current.onOpenLink !== undefined) {
-      view.setOnOpenLink((url) => handlers.current.onOpenLink?.(url));
-    }
+    view.setOnOpenLink((url) => handlers.current.onOpenLink?.(url));
     view.setOnLoadEnd((url) => handlers.current.onLoadEnd?.(url));
     view.setOnLoadError((status, description) =>
       handlers.current.onLoadError?.(status, description),
@@ -125,6 +128,7 @@ export function WebView(props: WebViewProps) {
       source={props.source}
       allowedURLs={allowed}
       opensLinksExternally={props.opensLinksExternally ?? false}
+      hostLinkPrefixes={[...(props.hostLinkPrefixes ?? [])]}
       javaScriptEnabled={props.javaScriptEnabled ?? true}
       ephemeral={props.ephemeral ?? false}
       nested={props.nested ?? false}

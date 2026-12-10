@@ -15,6 +15,7 @@ final class HybridWebView: HybridWebViewSpec {
   var source: WebViewSource?
   var allowedURLs: [String] = [] { didSet { view.allowedURLs = allowedURLs } }
   var opensLinksExternally = false { didSet { view.opensLinksExternally = opensLinksExternally } }
+  var hostLinkPrefixes: [String] = [] { didSet { view.hostLinkPrefixes = hostLinkPrefixes } }
   var javaScriptEnabled = true
   var ephemeral = false
   var nested = false { didSet { view.nested = nested } }
@@ -81,6 +82,7 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
 
   var allowedURLs: [String] = [] { didSet { allowedKeys = Set(allowedURLs.compactMap(Self.documentKey)) } }
   var opensLinksExternally = false
+  var hostLinkPrefixes: [String] = []
   var nested = false { didSet { applyScrollStyle() } }
   var scrollEnabled = true { didSet { webView?.scrollView.isScrollEnabled = scrollEnabled } }
   var onMessage: (any Callback<(String), Void>)?
@@ -191,8 +193,9 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
 
   private func openExternally(_ url: URL?) {
     guard opensLinksExternally, let url else { return }
-    if let onOpenLink {
-      onOpenLink.callAndForget(url.absoluteString)
+    let target = url.absoluteString
+    if hostLinkPrefixes.contains(where: { target.hasPrefix($0) }) {
+      onOpenLink?.callAndForget(target)
       return
     }
     guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme)

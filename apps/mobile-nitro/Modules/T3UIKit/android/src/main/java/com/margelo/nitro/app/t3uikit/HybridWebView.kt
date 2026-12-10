@@ -43,6 +43,7 @@ private constructor(
 
   override var allowedURLs: Array<String> = emptyArray()
   override var opensLinksExternally: Boolean = false
+  override var hostLinkPrefixes: Array<String> = emptyArray()
 
   override var javaScriptEnabled: Boolean = true
     @SuppressLint("SetJavaScriptEnabled")
@@ -142,9 +143,8 @@ private constructor(
         if (target == "about:blank") return false
         val normalized = target.substringBefore('#').trimEnd('/')
         if (allowedURLs.isNotEmpty() && allowedURLs.none { it.substringBefore('#').trimEnd('/') == normalized }) {
-          val onOpenLink = onOpenLinkListener
-          if (opensLinksExternally && onOpenLink != null) {
-            onOpenLink.callAndForget(target)
+          if (opensLinksExternally && hostLinkPrefixes.any { target.startsWith(it) }) {
+            onOpenLinkListener?.callAndForget(target)
           } else if (opensLinksExternally) {
             runCatching {
               val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {

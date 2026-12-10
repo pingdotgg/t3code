@@ -7,7 +7,7 @@ import {
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseThreadLinkHref, THREAD_LINK_PREFIXES } from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -137,12 +137,14 @@ function HtmlRenderFrame(props: {
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         // The native view reports tapped links and new windows only, never a message from the page.
+        hostLinkPrefixes={THREAD_LINK_PREFIXES}
         onOpenLink={(url) => {
           const { environmentId, threadId } = props;
           const link = parseThreadLinkHref(url);
           if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
             openThreadLink(navigation, { environmentId, threadId }, link);
-          } else if (/^(?:https?|mailto):/i.test(url)) {
+          } else if (/^https:/i.test(url)) {
+            // A hosted link to a thread this render cannot open still opens as a web page.
             void t3Platform().openURL(url);
           }
         }}
