@@ -69,6 +69,7 @@ import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdo
 import { parseSemver } from "@t3tools/shared/semver";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { boundPersistedCommandOutput } from "@t3tools/shared/commandOutput";
 import { mcpToolResultOutput } from "@t3tools/shared/toolOutput";
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
 import type {
@@ -3361,7 +3362,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               input: tracked.command,
               ...(tracked.aggregatedOutput === undefined
                 ? {}
-                : { output: tracked.aggregatedOutput }),
+                : { output: boundPersistedCommandOutput(tracked.aggregatedOutput) }),
             };
             yield* emitProviderEvent({
               type: "node.updated",
@@ -4767,10 +4768,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const declined = item.status === "declined";
           const autoReviewDenial = declined ? context.autoReviewDenials?.get(item.id) : undefined;
           if (declined) context.autoReviewDenials?.delete(item.id);
-          const output =
+          const rawOutput =
             autoReviewDenial !== undefined && !item.aggregatedOutput
               ? autoReviewDenial
               : item.aggregatedOutput;
+          const output =
+            rawOutput === null || rawOutput === undefined
+              ? rawOutput
+              : boundPersistedCommandOutput(rawOutput);
           const turnItem: OrchestrationV2TurnItem = {
             id: turnItemId,
             threadId: context.projectionThreadId,
@@ -6264,7 +6269,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ...(payload.item.aggregatedOutput === null ||
                   payload.item.aggregatedOutput === undefined
                     ? {}
-                    : { aggregatedOutput: payload.item.aggregatedOutput }),
+                    : {
+                        aggregatedOutput: boundPersistedCommandOutput(
+                          payload.item.aggregatedOutput,
+                        ),
+                      }),
                   ...(typeof payload.item.processId === "string"
                     ? { processId: payload.item.processId }
                     : {}),

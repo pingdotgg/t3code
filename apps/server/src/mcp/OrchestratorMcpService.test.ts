@@ -2317,6 +2317,15 @@ describe("OrchestratorMcpService provider resolution", () => {
           },
         ],
       };
+      const claudeInstanceId = ProviderInstanceId.make("claude_extra");
+      const claude = providerSnapshot({
+        instanceId: claudeInstanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        model: "claude-sonnet-4-6",
+      });
+      const { workspaceSnapshots: _workspaceSnapshots, ...opencodeUnscanned } = opencode;
+      const scannedInstances: Array<ProviderInstanceId> = [];
+      let workspaceScanned = false;
       const commands: Array<unknown> = [];
       const task = {
         id: taskId,
@@ -2350,13 +2359,23 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([opencode]),
-          refreshInstance: () => Effect.succeed([opencode]),
-          refreshWorkspaceSnapshot: () => Effect.succeed([opencode]),
+          getProviders: Effect.sync(() => [
+            workspaceScanned ? opencode : opencodeUnscanned,
+            claude,
+          ]),
+          refreshInstance: () =>
+            Effect.succeed([workspaceScanned ? opencode : opencodeUnscanned, claude]),
+          refreshWorkspaceSnapshot: (input) =>
+            Effect.sync(() => {
+              scannedInstances.push(input.instanceId);
+              if (input.instanceId === opencodeInstanceId) workspaceScanned = true;
+              return [workspaceScanned ? opencode : opencodeUnscanned, claude];
+            }),
         }),
-        adapterRegistryLayer([opencodeInstanceId]),
+        adapterRegistryLayer([opencodeInstanceId, claudeInstanceId]),
         Layer.mock(ProjectService.ProjectService)({
           getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
+          workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -2365,6 +2384,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const capabilities = yield* service.capabilities(scope, { search: "local" });
+        assert.deepEqual(scannedInstances, [opencodeInstanceId]);
         assert.deepEqual(
           capabilities.providers
             .find((provider) => provider.providerInstanceId === opencodeInstanceId)

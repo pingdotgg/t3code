@@ -502,6 +502,10 @@ export function providerCapabilities(input: {
   });
 }
 const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
+// Only drivers whose workspace snapshot can list folder-scoped models need a scan for capabilities.
+const WORKSPACE_MODEL_DRIVER_KINDS: ReadonlySet<ServerProvider["driver"]> = new Set([
+  ProviderDriverKind.make("opencode"),
+]);
 
 const advertisedModel = (provider: ServerProvider, model: string) =>
   provider.models.find((candidate) => candidate.slug === model) ??
@@ -2038,12 +2042,15 @@ const make = Effect.gen(function* () {
       Effect.catchIf(
         (error) => error.code === "provider_unavailable" || error.code === "model_unavailable",
         () =>
-          (input.cwd === undefined
-            ? providerRegistry.refreshInstance(instanceId)
-            : providerRegistry
-                .refreshInstance(instanceId)
-                .pipe(Effect.andThen(scanWorkspace(instanceId, input.cwd)))
-          ).pipe(
+          providerRegistry.refreshInstance(instanceId).pipe(
+            Effect.flatMap((providers) => {
+              const refreshed = providers.find((provider) => provider.instanceId === instanceId);
+              return input.cwd !== undefined &&
+                refreshed !== undefined &&
+                WORKSPACE_MODEL_DRIVER_KINDS.has(refreshed.driver)
+                ? scanWorkspace(instanceId, input.cwd)
+                : Effect.succeed(providers);
+            }),
             Effect.flatMap((providers) =>
               resolveTarget({ ...input, providers: withWorkspaceModels(providers, input.cwd) }),
             ),
@@ -3269,6 +3276,8 @@ const make = Effect.gen(function* () {
           : machineProviders.filter(
               (provider) =>
                 provider.enabled &&
+                orchestrationCapableInstanceIds.has(provider.instanceId) &&
+                WORKSPACE_MODEL_DRIVER_KINDS.has(provider.driver) &&
                 !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd),
             );
       if (cwd !== undefined && unscanned.length > 0) {
