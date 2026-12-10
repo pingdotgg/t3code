@@ -750,8 +750,10 @@ function accentedWordPattern(word: string): string {
   );
 }
 
+// A line break that does not end a Markdown heading, which renders as its own block.
+const LINE_BREAK = String.raw`(?<!(?:^|\n) {0,3}#{1,6}[^\S\n][^\n]*)\n`;
 // Whitespace without a blank line: find in thread searches each paragraph apart.
-const WITHIN_PARAGRAPH_GAP = String.raw`(?=\s)[^\S\n]*(?:\n[^\S\n]*)?`;
+const WITHIN_PARAGRAPH_GAP = String.raw`(?=\s)[^\S\n]*(?:${LINE_BREAK}[^\S\n]*)?`;
 const NO_BLANK_LINE = String.raw`(?![^\S\n]*\n[^\S\n]*\n)`;
 
 // An exact pattern leaves word boundaries to `findPhrase`.
@@ -761,7 +763,7 @@ function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | n
   const escaped = words.map(accentedWordPattern);
   return exact
     ? new RegExp(
-        `${escaped.join(`${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`,
+        `${escaped.join(`${between}${NO_BLANK_LINE}(?:[^\\S\\n]|${LINE_BREAK}){1,${EXACT_PHRASE_GAP}}`)}${accents("")}`,
         "giu",
       )
     : new RegExp(
