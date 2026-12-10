@@ -26,6 +26,8 @@ import {
   planSidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
+  sortLogicalProjectsForSidebar,
+  sortScopedProjectsForSidebar,
   shouldNavigateAfterThreadPark,
   type SidebarListItem,
   type SidebarListMarker,
@@ -405,6 +407,142 @@ describe("sortPinnedThreadsForSidebar", () => {
       "keyless-new",
       "keyless-old",
     ]);
+  });
+});
+
+describe("project sort order", () => {
+  const project = (input: {
+    readonly id: string;
+    readonly createdAt: string;
+    readonly updatedAt?: string;
+  }) => ({
+    ...input,
+    title: input.id,
+    updatedAt: input.updatedAt ?? input.createdAt,
+  });
+
+  const scopedProject = (input: Parameters<typeof project>[0]) => ({
+    ...project(input),
+    environmentId: localEnvironmentId,
+  });
+
+  const logicalProject = (input: Parameters<typeof project>[0]) => ({
+    ...project(input),
+    projectKey: input.id,
+    memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: input.id }],
+  });
+
+  const thread = (input: {
+    readonly id: string;
+    readonly projectId: string;
+    readonly createdAt: string;
+    readonly updatedAt?: string;
+  }) => ({
+    ...input,
+    environmentId: localEnvironmentId,
+    updatedAt: input.updatedAt ?? input.createdAt,
+    archivedAt: null,
+  });
+
+  it("sorts scoped projects by Created at instead of their newest thread", () => {
+    const projects = [
+      scopedProject({ id: "older-project", createdAt: "2026-01-01T00:00:00.000Z" }),
+      scopedProject({ id: "newer-project", createdAt: "2026-06-01T00:00:00.000Z" }),
+    ];
+    const threads = [
+      thread({
+        id: "older-project-new-thread",
+        projectId: "older-project",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      }),
+      thread({
+        id: "newer-project-thread",
+        projectId: "newer-project",
+        createdAt: "2026-06-02T00:00:00.000Z",
+      }),
+    ];
+
+    expect(
+      sortScopedProjectsForSidebar(projects, threads, "created_at").map((item) => item.id),
+    ).toEqual(["newer-project", "older-project"]);
+  });
+
+  it("sorts logical projects by Created at instead of their newest thread", () => {
+    const projects = [
+      logicalProject({ id: "older-project", createdAt: "2026-01-01T00:00:00.000Z" }),
+      logicalProject({ id: "newer-project", createdAt: "2026-06-01T00:00:00.000Z" }),
+    ];
+    const threads = [
+      thread({
+        id: "older-project-new-thread",
+        projectId: "older-project",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      }),
+      thread({
+        id: "newer-project-thread",
+        projectId: "newer-project",
+        createdAt: "2026-06-02T00:00:00.000Z",
+      }),
+    ];
+
+    expect(
+      sortLogicalProjectsForSidebar(projects, threads, "created_at").map((item) => item.title),
+    ).toEqual(["newer-project", "older-project"]);
+  });
+
+  it("keeps Updated at ordered by the newest thread for both project shapes", () => {
+    const projects = [
+      scopedProject({ id: "older-project", createdAt: "2026-01-01T00:00:00.000Z" }),
+      scopedProject({ id: "newer-project", createdAt: "2026-06-01T00:00:00.000Z" }),
+    ];
+    const logicalProjects = projects.map((item) => logicalProject(item));
+    const threads = [
+      thread({
+        id: "older-project-recent-thread",
+        projectId: "older-project",
+        createdAt: "2026-01-02T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      }),
+      thread({
+        id: "newer-project-thread",
+        projectId: "newer-project",
+        createdAt: "2026-06-02T00:00:00.000Z",
+      }),
+    ];
+
+    expect(
+      sortScopedProjectsForSidebar(projects, threads, "updated_at").map((item) => item.id),
+    ).toEqual(["older-project", "newer-project"]);
+    expect(
+      sortLogicalProjectsForSidebar(logicalProjects, threads, "updated_at").map(
+        (item) => item.title,
+      ),
+    ).toEqual(["older-project", "newer-project"]);
+  });
+
+  it("keeps projects without threads ordered by their own Created at", () => {
+    const projects = [
+      scopedProject({ id: "empty-older", createdAt: "2026-02-01T00:00:00.000Z" }),
+      scopedProject({ id: "empty-newer", createdAt: "2026-07-01T00:00:00.000Z" }),
+      scopedProject({ id: "threaded-oldest", createdAt: "2026-01-01T00:00:00.000Z" }),
+    ];
+    const logicalProjects = projects.map((item) => logicalProject(item));
+    const threads = [
+      thread({
+        id: "threaded-oldest-new-thread",
+        projectId: "threaded-oldest",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      }),
+    ];
+
+    expect(
+      sortScopedProjectsForSidebar(projects, threads, "created_at").map((item) => item.id),
+    ).toEqual(["empty-newer", "empty-older", "threaded-oldest"]);
+    expect(
+      sortLogicalProjectsForSidebar(logicalProjects, threads, "created_at").map(
+        (item) => item.title,
+      ),
+    ).toEqual(["empty-newer", "empty-older", "threaded-oldest"]);
   });
 });
 
