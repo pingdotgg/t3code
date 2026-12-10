@@ -102,8 +102,6 @@ export const OrchestratorMcpTargetOptions = Schema.Union([
 ]);
 export type OrchestratorMcpTargetOptions = typeof OrchestratorMcpTargetOptions.Type;
 
-// ModelSelection still decodes the legacy `provider` alias for persisted rows, so its encoded side
-// cannot mark `instanceId` required. Agents get this shape instead, decoded by the same rules.
 export const OrchestratorMcpModelSelection = Schema.Struct({
   instanceId: Schema.String,
   model: Schema.String,
