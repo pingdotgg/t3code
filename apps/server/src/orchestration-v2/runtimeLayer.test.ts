@@ -4770,18 +4770,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
-    { reason: "failed", activityFails: false },
-    { reason: "not-found", activityFails: false },
-    { reason: "cli-unauthenticated", activityFails: false },
+    { reason: "failed", activityFails: false, steady: false },
+    // regression: a gh credential that timed out on every read left watches silent for hours
+    { reason: "failed", activityFails: false, steady: true },
+    { reason: "not-found", activityFails: false, steady: false },
+    { reason: "cli-unauthenticated", activityFails: false, steady: false },
   ] as const)(
-    "handles repeated host read failures: $reason (activity fails: $activityFails)",
-    ({ reason, activityFails }) =>
+    "handles repeated host read failures: $reason (activity fails: $activityFails, steady: $steady)",
+    ({ reason, activityFails, steady }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const threadId = ThreadId.make(
-          `runtime-pull-request-watch-unreadable-${reason}-${activityFails}`,
+          `runtime-pull-request-watch-unreadable-${reason}-${activityFails}-${steady}`,
         );
-        const projectId = ProjectId.make(`pr-watch-unreadable-project-${reason}-${activityFails}`);
+        const projectId = ProjectId.make(
+          `pr-watch-unreadable-project-${reason}-${activityFails}-${steady}`,
+        );
         yield* seedProject({
           projectId,
           title: "Watch unreadable",
@@ -4793,7 +4797,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           type: "thread.create",
           createdBy: "user",
           creationSource: "web",
-          commandId: CommandId.make(`pr-watch-unreadable-create-${reason}-${activityFails}`),
+          commandId: CommandId.make(
+            `pr-watch-unreadable-create-${reason}-${activityFails}-${steady}`,
+          ),
           threadId,
           projectId,
           title: "Watch unreadable",
@@ -4805,7 +4811,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
-          commandId: CommandId.make(`pr-watch-unreadable-start-${reason}-${activityFails}`),
+          commandId: CommandId.make(
+            `pr-watch-unreadable-start-${reason}-${activityFails}-${steady}`,
+          ),
           threadId,
           host: "github.com",
           repository: "pingdotgg/t3code",
@@ -4892,7 +4900,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.deepEqual(yield* summaries, []);
         disconnected = true;
         for (let pass = 0; pass < 15; pass += 1) {
-          genericFailure = reason === "failed" && (pass === 0 || (pass >= 2 && pass <= 8));
+          genericFailure =
+            reason === "failed" && !steady && (pass === 0 || (pass >= 2 && pass <= 8));
           yield* TestClock.adjust("2 minutes");
           yield* sweep;
         }
@@ -4917,18 +4926,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           return;
         }
         assert.isDefined(thread?.pullRequests?.[0]?.watch);
-        assert.deepEqual(yield* summaries, []);
+        const outage = steady ? ["#8: cannot read it, still watching"] : [];
+        assert.deepEqual(yield* summaries, outage);
         disconnected = false;
         genericFailure = false;
         passed = true;
         yield* sweep;
-        assert.deepEqual(yield* summaries, ["#8: checks passed"]);
+        assert.deepEqual(yield* summaries, [...outage, "#8: checks passed"]);
         yield* TestClock.adjust("10 minutes");
         yield* sweep;
-        assert.deepEqual(yield* summaries, ["#8: checks passed"]);
+        assert.deepEqual(yield* summaries, [...outage, "#8: checks passed"]);
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
-          commandId: CommandId.make(`pr-watch-unreadable-stop-${reason}-${activityFails}`),
+          commandId: CommandId.make(
+            `pr-watch-unreadable-stop-${reason}-${activityFails}-${steady}`,
+          ),
           threadId,
           host: "github.com",
           repository: "pingdotgg/t3code",

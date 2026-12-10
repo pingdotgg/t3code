@@ -299,6 +299,8 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => reportEnd(lifeKey(target), lifeOf(target), reason));
 
   const readFailures = new Map<string, number>();
+  /** Consecutive host failures that keep the watch, so a long outage still reaches the agent once. */
+  const outages = new Map<string, number>();
   /** The last sweep's groups, whose pull requests get host change feeds. */
   let currentGroups: ReadonlyArray<WatchGroup> = [];
   // A pass reads watches and records new ones, so passes must not overlap.
@@ -382,6 +384,16 @@ export const make = Effect.gen(function* () {
       Effect.tap(() => ended(target, "unreadable")),
     );
   };
+
+  const warnOutage = (target: WatchTarget) =>
+    record(target, target.watch, {
+      text: `T3 Code has failed to read pull request #${target.link.number} (${target.link.url}) from the host ${READ_FAILURE_LIMIT} times in a row. It is still watching and wakes you as usual once the host answers again. Check the pull request yourself if you need its state now.`,
+      notification: {
+        source: { kind: "monitor" },
+        outcome: "failed",
+        summary: `#${target.link.number}: cannot read it, still watching`,
+      },
+    }).pipe(Effect.tap(() => woke(target)));
 
   const readRemarks = Effect.fn("PullRequestWatchReactor.readRemarks")(
     function* (
@@ -672,6 +684,7 @@ export const make = Effect.gen(function* () {
       const unended = yield* endMergedSnapshots(group);
       if (unended.targets.length === 0) {
         readFailures.delete(group.key);
+        outages.delete(group.key);
         return;
       }
       const reason = providerFailureReason(detailRead.cause);
@@ -679,6 +692,9 @@ export const make = Effect.gen(function* () {
       // Transport and host failures can outlast the failure limit; keep the watch for recovery.
       if (reason === "failed") {
         readFailures.delete(group.key);
+        const outage = (outages.get(group.key) ?? 0) + 1;
+        outages.set(group.key, outage);
+        if (outage === READ_FAILURE_LIMIT) yield* eachTarget(unended, warnOutage);
         return yield* Effect.failCause(detailRead.cause);
       }
       const failures = (readFailures.get(group.key) ?? 0) + 1;
@@ -692,6 +708,7 @@ export const make = Effect.gen(function* () {
       return yield* Effect.failCause(detailRead.cause);
     }
     readFailures.delete(group.key);
+    outages.delete(group.key);
     const detail = detailRead.value;
     for (const target of group.targets) {
       const life = lifeOf(target);
@@ -823,7 +840,7 @@ export const make = Effect.gen(function* () {
     }));
     if (changed === undefined) {
       currentGroups = groups;
-      for (const cache of [readFailures, lastReads, threadTails]) {
+      for (const cache of [readFailures, outages, lastReads, threadTails]) {
         for (const key of cache.keys()) if (!byPullRequest.has(key)) cache.delete(key);
       }
     }

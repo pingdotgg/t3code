@@ -7,7 +7,12 @@ import * as Redacted from "effect/Redacted";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
-import { DEFAULT_SERVER_SETTINGS, SecretProviderId, SecretProviderKind } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderId,
+  SecretProviderKind,
+  VcsProcessTimeoutError,
+} from "@t3tools/contracts";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -34,10 +39,25 @@ function harness(
   signedOut: ReadonlyArray<string> = [],
   tokens: Record<string, string> = {},
   activeLogin: string | null = "personal",
+  hanging: ReadonlyArray<string> = [],
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
-  const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
-    Effect.sync(() => {
+  const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) => {
+    const named = input.args.includes("--user")
+      ? input.args[input.args.indexOf("--user") + 1]
+      : undefined;
+    if (named !== undefined && hanging.includes(named)) {
+      calls.push(input.args);
+      return Effect.fail(
+        new VcsProcessTimeoutError({
+          operation: input.operation,
+          command: input.command,
+          cwd: input.cwd,
+          timeoutMs: 10_000,
+        }),
+      );
+    }
+    return Effect.sync(() => {
       calls.push(input.args);
       if (input.args[0] === "config") {
         return {
@@ -86,6 +106,7 @@ function harness(
         stderrTruncated: false,
       };
     });
+  };
   const layer = GitHubCredentials.layer.pipe(
     Layer.provideMerge(
       TestSourceControlHost.layer({
@@ -177,6 +198,22 @@ describe("GitHubCredentials", () => {
         ["auth", "token", "--hostname", "github.com", "--user", "gone"],
         ["config", "get", "user", "--host", "github.com"],
         ["auth", "token", "--hostname", "github.com", "--user", "personal"],
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  // regression: a locked desktop keyring hung `gh auth token --user`, so every PR watch read failed
+  it.effect("asks gh without a name when the active login's named lookup times out", () => {
+    const { layer, calls } = harness({}, [], {}, "personal", ["personal"]);
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const credential = yield* credentials.get("github.com");
+      expect(Redacted.value(credential.token)).toBe("active-token");
+      expect(credential.account).toBeUndefined();
+      expect(calls).toEqual([
+        ["config", "get", "user", "--host", "github.com"],
+        ["auth", "token", "--hostname", "github.com", "--user", "personal"],
+        ["auth", "token", "--hostname", "github.com"],
       ]);
     }).pipe(Effect.provide(layer));
   });
