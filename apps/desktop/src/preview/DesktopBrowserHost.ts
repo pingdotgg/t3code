@@ -144,8 +144,14 @@ interface AttachedTab {
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
   viewerSize: { readonly width: number; readonly height: number } | null;
   focusUses: number;
-  /** Each pending command, by the extra session waiting on it; the main connection's have none. */
-  readonly focusPending: Map<object, string | undefined>;
+  /**
+   * Each pending command, by the extra session waiting on it (the main connection's have none)
+   * and the target session it was sent to.
+   */
+  readonly focusPending: Map<
+    object,
+    { readonly owner: string | undefined; readonly sessionId: string | undefined }
+  >;
   /** Screenshots Chromium was sent and has not answered; each keeps its wake lock until then. */
   readonly capturing: Set<object>;
   /** Each wait on the guest's next frame, as whether it still waits; the guest is prodded until none do. */
@@ -448,9 +454,14 @@ export const make = Effect.gen(function* () {
   };
 
   /** A command may wait on the page's next frame, so the guest stays focused until it settles. */
-  const holdFocus = <A>(tab: AttachedTab, owner: string | undefined, work: () => Promise<A>) => {
+  const holdFocus = <A>(
+    tab: AttachedTab,
+    owner: string | undefined,
+    sessionId: string | undefined,
+    work: () => Promise<A>,
+  ) => {
     const pending = {};
-    tab.focusPending.set(pending, owner);
+    tab.focusPending.set(pending, { owner, sessionId });
     tab.focusUses += 1;
     setFocusEmulation(tab, true);
     releaseFocusWhenIdle(tab);
@@ -526,10 +537,18 @@ export const make = Effect.gen(function* () {
   const dropSessionHolds = (tab: AttachedTab, owner: string) => {
     leaveScreencast(tab, owner);
     for (const [pending, holder] of tab.focusPending) {
-      if (holder === owner) tab.focusPending.delete(pending);
+      if (holder.owner === owner) tab.focusPending.delete(pending);
     }
     releaseFocusWhenIdle(tab);
     syncPainting(tab);
+  };
+
+  /** Electron never answers a command sent to a target that went away, such as a removed iframe. */
+  const dropTargetHolds = (tab: AttachedTab, sessionId: string) => {
+    for (const [pending, holder] of tab.focusPending) {
+      if (holder.sessionId === sessionId) tab.focusPending.delete(pending);
+    }
+    releaseFocusWhenIdle(tab);
   };
 
   /**
@@ -667,10 +686,12 @@ export const make = Effect.gen(function* () {
                 relay,
                 () => owner === undefined || !detachedOwners.has(owner),
                 (current, held) =>
-                  held ? holdFocus(tab, owner, () => forward(current)) : forward(current),
+                  held
+                    ? holdFocus(tab, owner, sessionId, () => forward(current))
+                    : forward(current),
               ).then((result) => flattenScreenshot(result, params))
             : method === "Page.startScreencast"
-              ? holdFocus(tab, owner, forward).then(
+              ? holdFocus(tab, owner, sessionId, forward).then(
                   (result) => {
                     if (stream) {
                       stream.pending -= 1;
@@ -699,7 +720,7 @@ export const make = Effect.gen(function* () {
                     throw cause;
                   },
                 )
-              : holdFocus(tab, owner, forward);
+              : holdFocus(tab, owner, sessionId, forward);
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
@@ -866,6 +887,10 @@ export const make = Effect.gen(function* () {
           }
         }
         trackFrameSession(tab, method, params);
+        if (method === "Target.detachedFromTarget") {
+          const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;
+          if (typeof detached === "string") dropTargetHolds(tab, detached);
+        }
         tab.relay?.event(method, params, sessionId);
       },
       leave: null,

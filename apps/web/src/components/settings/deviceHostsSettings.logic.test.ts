@@ -1,6 +1,10 @@
 import type { EnvironmentId, SshDeviceHostConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { groupDeviceHosts, updateDeviceHosts } from "./deviceHostsSettings.logic";
+import {
+  deviceHostRemoved,
+  groupDeviceHosts,
+  updateDeviceHosts,
+} from "./deviceHostsSettings.logic";
 
 describe("device host changes across environments", () => {
   const shared = {
@@ -49,5 +53,13 @@ describe("device host changes across environments", () => {
         environment("b", [{ ...shared, id: "renamed", label: "Studio" }]),
       ]),
     ).toBeNull();
+  });
+
+  it("reports an edited host as removed only when no loaded list still holds it", () => {
+    const moved = { ...shared, id: "re-added" };
+    expect(deviceHostRemoved([[local], [shared]], shared)).toBe(false);
+    expect(deviceHostRemoved([[moved]], shared)).toBe(false);
+    expect(deviceHostRemoved([[local], []], shared)).toBe(true);
+    expect(deviceHostRemoved([], shared)).toBe(false);
   });
 });
