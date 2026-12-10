@@ -550,6 +550,67 @@ describe("document preview contents", () => {
     );
   });
 
+  it("continues ODT numbering past markerless nested lists", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
+    const style =
+      '<text:list-style style:name="Numbered"><text:list-level-style-number text:level="1" text:start-value="2" style:num-format="1"/><text:list-level-style-number text:level="2" style:num-format="a"/></text:list-style>';
+    const nested =
+      "<text:list><text:list-item><text:p>Subitem</text:p></text:list-item></text:list>";
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles>${style}</office:automatic-styles><office:body><office:text>
+        <text:list text:style-name="Numbered">
+          <text:list-item>${nested}</text:list-item>
+          <text:list-item><text:p>Three</text:p></text:list-item>
+          <text:list-item>${nested}</text:list-item>
+          <text:list-item><text:p>Four</text:p></text:list-item>
+        </text:list>
+        <text:list text:style-name="Numbered" text:continue-numbering="true" xml:id="second">
+          <text:list-item text:start-value="19">${nested}</text:list-item>
+          <text:list-item><text:p>Five</text:p></text:list-item>
+        </text:list>
+        <text:list text:style-name="Numbered" text:continue-list="second">
+          <text:list-item><text:p>Six</text:p></text:list-item>
+          <text:list-item text:start-value="7"><text:p>Seven</text:p>${nested}</text:list-item>
+        </text:list>
+      </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    const sublist = '<ol type="a"><li><p>Subitem</p></li></ol>';
+    expect(result.pages[0]!.html).toBe(
+      `<ol start="3">${sublist}<li><p>Three</p></li>${sublist}<li><p>Four</p></li></ol>` +
+        `<ol start="5">${sublist}<li><p>Five</p></li></ol>` +
+        `<ol start="6"><li><p>Six</p></li><li value="7"><p>Seven</p>${sublist}</li></ol>`,
+    );
+  });
+
+  it("keeps an ODP slide's indented bullets at their own levels", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:body><office:presentation><draw:page draw:name="Slide"><draw:frame><draw:text-box>
+        <text:list>
+          <text:list-item><text:soft-page-break/><text:list>
+            <text:list-item><text:p>Indented first</text:p></text:list-item>
+            <text:list-item><text:list><text:list-item><text:p>Deep</text:p></text:list-item></text:list></text:list-item>
+          </text:list></text:list-item>
+          <text:list-item><text:p>Top</text:p></text:list-item>
+        </text:list>
+      </draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>`.replaceAll(
+        />\s+</g,
+        "><",
+      ),
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<ul><ul><li><p>Indented first</p></li><ul><li><p>Deep</p></li></ul></ul><li><p>Top</p></li></ul>",
+    ]);
+  });
+
   it("keeps ODT footnote citations inline on styled paragraphs", async () => {
     const archive = new JSZip().file(
       "content.xml",
