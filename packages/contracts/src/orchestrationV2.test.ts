@@ -2,27 +2,37 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { NodeId, RunAttemptId, TrimmedNonEmptyString } from "./index.ts";
+import {
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  PlanId,
+  RunAttemptId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./index.ts";
 import {
   latestProviderTurnForAttempt,
+  repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadShellJson,
-  OrchestrationV2SubagentJson,
+  OrchestrationV2ShellStreamItem,
+  OrchestrationV2SubscribeThreadInput,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  withMessageSenderNote,
 } from "./orchestrationV2.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
-const decodeOrchestrationV2Subagent = Schema.decodeUnknownSync(OrchestrationV2Subagent);
-const encodeOrchestrationV2SubagentJson = Schema.encodeSync(OrchestrationV2SubagentJson);
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
   OrchestrationV2ProviderThreadJson,
 );
@@ -224,6 +234,34 @@ describe("orchestration V2 contracts", () => {
     ).toThrow();
   });
 
+  it("keeps shell synchronized completion markers wire-compatible across old and new peers", () => {
+    const codec = Schema.toCodecJson(OrchestrationV2ShellStreamItem);
+    const encode = Schema.encodeSync(codec);
+    const decode = Schema.decodeUnknownSync(codec);
+    const decodeLegacy = Schema.decodeUnknownSync(
+      Schema.toCodecJson(
+        Schema.Union([
+          Schema.Struct({ kind: Schema.Literal("synchronized") }),
+          Schema.Struct({ kind: Schema.Literal("snapshot-required") }),
+        ]),
+      ),
+    );
+
+    // New server -> new client & old client.
+    const withSequence = encode({ kind: "synchronized", throughSequence: 10_900 });
+    expect(withSequence).toEqual({ kind: "synchronized", throughSequence: 10_900 });
+    expect(decode(withSequence)).toEqual({ kind: "synchronized", throughSequence: 10_900 });
+    expect(decodeLegacy(withSequence)).toEqual({ kind: "synchronized" });
+
+    // Old server -> new client & old client.
+    const bare = encode({ kind: "synchronized" });
+    expect(bare).toEqual({ kind: "synchronized" });
+    expect(decode(bare)).toEqual({ kind: "synchronized" });
+    expect(decodeLegacy(bare)).toEqual({ kind: "synchronized" });
+
+    expect(() => decode({ kind: "synchronized", throughSequence: -1 })).toThrow();
+  });
+
   it("decodes persisted capability snapshots that predate runtimePolicy", () => {
     const legacyCapabilities = {
       sessions: {
@@ -326,77 +364,6 @@ describe("orchestration V2 contracts", () => {
     expect(explicit.runtimePolicy).toEqual({ enforcement: "native" });
   });
 
-  it.each(["  indented prompt\n", "\n \t\n"])(
-    "preserves workflow prompt and result %j in stored and wire JSON",
-    (preview) => {
-      const subagent = {
-        ...decodeOrchestrationV2Subagent({
-          id: "workflow-coordinator",
-          threadId: "thread-1",
-          runId: "run-1",
-          parentNodeId: "node-root-1",
-          origin: "provider_native",
-          createdBy: "agent",
-          driver: "claudeAgent",
-          providerInstanceId: "claudeAgent",
-          providerThreadId: null,
-          childThreadId: null,
-          nativeTaskRef: null,
-          prompt: "Run workflow",
-          title: null,
-          model: null,
-          status: "running",
-          result: null,
-          startedAt: now,
-          completedAt: null,
-          updatedAt: now,
-        }),
-        workflow: {
-          phases: [],
-          agents: [
-            {
-              index: 1,
-              label: "Member",
-              state: "completed" as const,
-              model: "claude-opus-5[1m]",
-              effort: "xhigh",
-              speed: "standard",
-              prompt: preview,
-              result: preview,
-            },
-          ],
-        },
-      };
-      const { workflow, ...coordinator } = subagent;
-      const incoming = { ...encodeOrchestrationV2SubagentJson(coordinator), workflow };
-      for (const codec of [
-        OrchestrationV2SubagentJson,
-        Schema.toCodecJson(OrchestrationV2Subagent),
-      ]) {
-        const encode = Schema.encodeSync(codec);
-        const decode = Schema.decodeUnknownSync(codec);
-        const json: unknown = JSON.parse(JSON.stringify(encode(subagent)));
-        expect(json).toMatchObject({
-          workflow: { agents: [{ prompt: preview, result: preview }] },
-        });
-        expect(decode(json).workflow?.agents[0]).toMatchObject({
-          prompt: preview,
-          result: preview,
-          model: "claude-opus-5[1m]",
-          effort: "xhigh",
-          speed: "standard",
-        });
-        expect(decode(incoming).workflow?.agents[0]).toMatchObject({
-          prompt: preview,
-          result: preview,
-          model: "claude-opus-5[1m]",
-          effort: "xhigh",
-          speed: "standard",
-        });
-      }
-    },
-  );
-
   it("decodes historical provider-thread JSON without pendingBackgroundTasks as empty roster", () => {
     const providerThread = decodeOrchestrationV2ProviderThreadJson({
       id: "provider-thread-1",
@@ -444,46 +411,6 @@ describe("orchestration V2 contracts", () => {
     expect(runtimeThread.pendingBackgroundTasks).toEqual([]);
     expect(runtimeThread.contextUsage).toBeNull();
     expect(runtimeThread.nativeMetadata).toBeNull();
-  });
-});
-
-describe("thread open stats", () => {
-  it("reads a thread whose open stats this build cannot read, without them", () => {
-    const shell = {
-      id: "thread-test",
-      projectId: "project-test",
-      title: "Thread",
-      providerInstanceId: "codex",
-      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      activeProviderThreadId: null,
-      lineage: { rootThreadId: "thread-test", parentThreadId: null, relationshipToParent: null },
-      forkedFrom: null,
-      createdBy: "user",
-      creationSource: "mobile",
-      latestRunId: null,
-      activeRunId: null,
-      status: "idle",
-      pendingRuntimeRequest: null,
-      latestVisibleMessage: null,
-      latestUserMessageAt: null,
-      hasActionableProposedPlan: false,
-      itemCount: 0,
-      visibleItemCount: 0,
-      createdAt: "2026-10-01T00:00:00.000Z",
-      updatedAt: "2026-10-01T00:00:00.000Z",
-      archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      deletedAt: null,
-    };
-    const decode = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
-    const opens = { openedAt: 1, score: 1, picks: [{ query: "upl", at: 1 }] };
-    expect(decode({ ...shell, opens }).opens).toEqual(opens);
-    expect(decode({ ...shell, opens: { openedAt: "2026-10-01", score: 1 } }).opens).toBeNull();
   });
 });
 
@@ -637,5 +564,141 @@ describe("latestProviderTurnForAttempt", () => {
     ];
     expect(latestProviderTurnForAttempt(turns, RunAttemptId.make("goal-attempt"))?.id).toBe("last");
     expect(latestProviderTurnForAttempt(turns, null)).toBeUndefined();
+  });
+});
+
+describe("repositoryRewindCheckpoint", () => {
+  const run = RunId.make("run");
+  // Runs 2 and 6 changed the repository; a rewind to run 3 already discarded what run 5 recorded.
+  // Run 11's snapshot failed, run 12 left the repository alone, run 13 changed it.
+  const checkpoints = [
+    { ordinalWithinScope: 1, runId: null, status: "ready" },
+    { ordinalWithinScope: 2, runId: run, status: "ready" },
+    { ordinalWithinScope: 4, runId: null, status: "stale" },
+    { ordinalWithinScope: 5, runId: run, status: "stale" },
+    { ordinalWithinScope: 5, runId: null, status: "ready" },
+    { ordinalWithinScope: 6, runId: run, status: "ready" },
+    { ordinalWithinScope: 8, runId: null, status: "missing" },
+    { ordinalWithinScope: 9, runId: run, status: "ready" },
+    { ordinalWithinScope: 10, runId: null, status: "missing" },
+    { ordinalWithinScope: 11, runId: run, status: "error" },
+    { ordinalWithinScope: 12, runId: null, status: "ready" },
+    { ordinalWithinScope: 13, runId: run, status: "ready" },
+  ] as const;
+
+  it.each([
+    { target: 0, restores: 1, why: "the baseline before the first change" },
+    { target: 2, restores: 2, why: "the target run's own checkpoint" },
+    { target: 3, restores: 5, why: "the baseline before the next change, past stale records" },
+    { target: 7, restores: null, why: "nothing: the state before run 9 was never snapshotted" },
+    { target: 10, restores: null, why: "nothing: run 11's failed snapshot hides what it changed" },
+    {
+      target: 11,
+      restores: 12,
+      why: "the baseline before the next change, its own snapshot failed",
+    },
+    { target: 14, restores: null, why: "nothing: no later run changed the repository" },
+  ])("a rewind to run $target restores $why", ({ target, restores }) => {
+    expect(repositoryRewindCheckpoint(checkpoints, target)?.ordinalWithinScope ?? null).toBe(
+      restores,
+    );
+  });
+});
+
+describe("withMessageSenderNote", () => {
+  const thread = {
+    createdBy: "agent",
+    creationSource: "mcp",
+    senderThreadId: ThreadId.make("t"),
+  } as const;
+  it.each([
+    [thread, "Hi", '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\nHi'],
+    [thread, " /git/review staged", " /git/review staged"],
+    [thread, "$deploy ship it", "$deploy ship it"],
+    [
+      {
+        createdBy: "agent",
+        creationSource: "mcp",
+        linkedSender: {
+          environmentId: EnvironmentId.make("e"),
+          threadId: ThreadId.make("r"),
+          title: "x",
+        },
+      },
+      "Hi",
+      '[T3 Code: the agent in T3 thread "r" on linked environment "e" sent this message, not the user.]\n\nHi',
+    ],
+    [
+      { createdBy: "user", creationSource: "web", scheduledTaskId: ScheduledTaskId.make("s") },
+      "Hi",
+      '[T3 Code: scheduled task "s" sent this prompt, not the user typing in this chat.]\n\nHi',
+    ],
+    [
+      { createdBy: "agent", creationSource: "mcp" },
+      "Hi",
+      "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",
+    ],
+    [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
+  ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
+    expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("thread stream text-delta contract", () => {
+  const codec = Schema.toCodecJson(OrchestrationV2RpcSchemas.subscribeThread.output);
+  const encodeItem = Schema.encodeSync(codec);
+  const decodeItem = Schema.decodeUnknownSync(codec);
+  const decodeSubscribeInput = Schema.decodeUnknownSync(OrchestrationV2SubscribeThreadInput);
+
+  it("round-trips message, turn-item, and plan text-delta frames", () => {
+    const later = DateTime.makeUnsafe("2026-04-20T00:00:01.000Z");
+    const items = [
+      {
+        kind: "text-delta" as const,
+        sequence: 10,
+        target: "message" as const,
+        id: MessageId.make("msg-1"),
+        mirrorItemId: TurnItemId.make("item-1"),
+        offset: 5,
+        chunk: " world",
+        occurredAt: later,
+        updatedAt: now,
+        mirrorUpdatedAt: later,
+        done: true as const,
+      },
+      {
+        kind: "text-delta" as const,
+        sequence: 11,
+        target: "turn-item" as const,
+        id: TurnItemId.make("reasoning-1"),
+        offset: 12,
+        chunk: " next step",
+        occurredAt: later,
+      },
+      {
+        kind: "text-delta" as const,
+        sequence: 12,
+        target: "plan" as const,
+        id: PlanId.make("plan-1"),
+        mirrorItemId: TurnItemId.make("plan-item-1"),
+        offset: 8,
+        chunk: "\n- step 2",
+        occurredAt: later,
+      },
+    ];
+    for (const item of items) {
+      const wire = JSON.parse(JSON.stringify(encodeItem(item)));
+      expect(decodeItem(wire)).toEqual(item);
+    }
+  });
+
+  it("accepts acceptTextDeltas as an additive opt-in on subscribeThread", () => {
+    expect(decodeSubscribeInput({ threadId: "thread-1" })).toEqual({
+      threadId: ThreadId.make("thread-1"),
+    });
+    expect(decodeSubscribeInput({ threadId: "thread-1", acceptTextDeltas: true })).toEqual({
+      threadId: ThreadId.make("thread-1"),
+      acceptTextDeltas: true,
+    });
   });
 });

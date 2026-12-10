@@ -1,6 +1,10 @@
 import type { FilesystemEntryMetadata } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import { joinPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import {
+  joinPath,
+  resolveMarkdownLinkPath,
+  resolvePathLinkTarget,
+} from "@t3tools/shared/fileLinks";
 import {
   isWorkspaceAudioPreviewPath,
   isWorkspaceVideoPreviewPath,
@@ -67,6 +71,17 @@ export function resolveFileLinkPath(
   return isAbsolutePath(targetPath) ? targetPath : normalizeRelativePath(targetPath);
 }
 
+export function resolveMarkdownFileLinkPath(
+  workspaceRoot: string,
+  markdownDirectory: string,
+  targetPath: string,
+): string | null {
+  if (targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
+    return resolveFileLinkPath(workspaceRoot, targetPath);
+  }
+  return resolveMarkdownLinkPath(targetPath, markdownDirectory);
+}
+
 export function resolveWorkspaceRelativeFilePath(
   workspaceRoot: string | null | undefined,
   targetPath: string,
@@ -100,15 +115,15 @@ export function isVideoPreviewFile(path: string): boolean {
 }
 
 export function isAudioPreviewFile(path: string): boolean {
-  return isWorkspaceAudioPreviewPath(path.split(/[?#]/, 1)[0] ?? "");
+  return isWorkspaceAudioPreviewPath(path);
 }
 
 export function isSvgImagePreviewFile(path: string): boolean {
-  return /\.svg$/i.test(path.split(/[?#]/, 1)[0] ?? "");
+  return /\.svg$/i.test(path);
 }
 
 export function isMarkdownPreviewFile(path: string): boolean {
-  return /\.(?:md|mdx)$/i.test(path.split(/[?#]/, 1)[0] ?? "");
+  return /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);
 }
 
 export function needsWorkspaceFileContents(input: {

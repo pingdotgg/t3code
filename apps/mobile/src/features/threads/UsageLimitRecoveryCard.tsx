@@ -1,4 +1,5 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
@@ -10,11 +11,15 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
 import * as Clipboard from "expo-clipboard";
+import { T, useGT } from "gt-react-native";
+import { m } from "../../i18n/messages";
 import { useState } from "react";
-import { Linking, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed } from "../../lib/clock";
+import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -25,6 +30,7 @@ export function UsageLimitRecoveryCard({
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
 }) {
+  const gt = useGT();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +52,7 @@ export function UsageLimitRecoveryCard({
     Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
       ? thread.snoozedUntil
       : resetAt;
+  const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
   const code = thread.runtime?.lastErrorCode;
@@ -59,12 +66,25 @@ export function UsageLimitRecoveryCard({
     !runId
   )
     return null;
-  const resetText = displayAt
-    ? `${canSchedule && scheduled ? "Resumes" : "Resets"} ${new Date(displayAt).toLocaleString(
-        undefined,
-        { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
-      )}.`
+  const resumes = canSchedule && scheduled;
+  const resumesUpcoming = resumes && !displayPassed;
+  const shownAt = resumesUpcoming ? displayAt : resetAt;
+  const resetDate = shownAt
+    ? new Date(shownAt).toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })
     : null;
+  const resetText =
+    resetDate === null
+      ? null
+      : resumesUpcoming
+        ? gt`Resumes ${{ date: resetDate }}.`
+        : resetPassed
+          ? gt`Reset ${{ date: resetDate }}.`
+          : gt`Resets ${{ date: resetDate }}.`;
   const snoozed =
     limitRecoveryOwnsSnooze({
       runId,
@@ -75,7 +95,7 @@ export function UsageLimitRecoveryCard({
   async function toggle(action: "resume" | "snooze") {
     if (!resetAt || !runId || !canSchedule) return;
     if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
-      setError("The reset time has passed. Retry the thread manually.");
+      setError(gt`The reset time has passed. Retry the thread manually.`);
       return;
     }
     setPending(true);
@@ -94,33 +114,37 @@ export function UsageLimitRecoveryCard({
     setPending(false);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
-      setError(cause instanceof Error ? cause.message : "Could not change limit recovery.");
+      setError(errorDisplayMessage(cause, m) ?? gt`Could not change limit recovery.`);
     }
   }
   const action = workspaceLimit
     ? {
-        label: "Copy request for admin",
+        label: gt`Copy request for admin`,
         role: "button" as const,
         run: () => {
           setError(null);
           setCopied(false);
           setActionPending(true);
+          notifyClipboardWriteStart();
           void Clipboard.setStringAsync(CHATGPT_WORKSPACE_ADMIN_REQUEST)
             .then(
               () => setCopied(true),
-              () => setError("Could not copy the request. Try again."),
+              () => setError(gt`Could not copy the request. Try again.`),
             )
             .finally(() => setActionPending(false));
         },
       }
     : {
-        label: "Manage usage",
+        label: gt`Manage usage`,
         role: "link" as const,
         run: () => {
           setError(null);
           setActionPending(true);
-          void Linking.openURL(CHATGPT_USAGE_URL)
-            .catch(() => setError("Could not open ChatGPT. Go to chatgpt.com → Settings → Usage."))
+          void tryOpenExternalUrl(CHATGPT_USAGE_URL)
+            .then((opened) => {
+              if (!opened)
+                setError(gt`Could not open ChatGPT. Go to chatgpt.com → Settings → Usage.`);
+            })
             .finally(() => setActionPending(false));
         },
       };
@@ -137,7 +161,7 @@ export function UsageLimitRecoveryCard({
       <View className="min-w-0 flex-1 gap-1">
         {chatGptLimit ? (
           <Text className="text-sm font-t3-medium text-foreground">
-            ChatGPT usage limit reached
+            <T>ChatGPT usage limit reached</T>
           </Text>
         ) : null}
         <Text
@@ -147,13 +171,17 @@ export function UsageLimitRecoveryCard({
         >
           {workspaceLimit
             ? copied
-              ? "Request copied. Send it to your workspace admin."
-              : "You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits."
+              ? gt`Request copied. Send it to your workspace admin.`
+              : gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`
             : chatGptLimit
-              ? (resetText ?? "Review your usage settings in ChatGPT.")
-              : resetText
-                ? `Usage limit reached. ${resetText}`
-                : "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available."}
+              ? (resetText ?? gt`Review your usage settings in ChatGPT.`)
+              : resetDate !== null
+                ? resumesUpcoming
+                  ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
+                  : resetPassed
+                    ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
+                    : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
+                : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
         </Text>
         {chatGptLimit || canSchedule ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
@@ -169,12 +197,18 @@ export function UsageLimitRecoveryCard({
             {canSchedule ? (
               <>
                 <RecoveryAction
-                  label={scheduled ? "Cancel auto-resume" : "Resume at reset"}
+                  label={
+                    scheduled
+                      ? gt`Cancel auto-resume`
+                      : resetPassed
+                        ? gt`Resume now`
+                        : gt`Resume at reset`
+                  }
                   disabled={pending}
                   onPress={() => void toggle("resume")}
                 />
                 <RecoveryAction
-                  label={snoozed ? "Wake now" : "Snooze until reset"}
+                  label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
                   disabled={pending || (!snoozed && resetPassed)}
                   onPress={() => void toggle("snooze")}
                 />

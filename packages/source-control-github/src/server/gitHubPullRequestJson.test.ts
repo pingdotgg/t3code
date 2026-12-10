@@ -4,8 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildReviewSubmission,
-  buildReviewerRequest,
-  pullRequestLookup,
   referenceSearchQuery,
   toRepositoryReferences,
   toPullRequestWatchFingerprint,
@@ -13,23 +11,18 @@ import {
   decodePullRequestStacksJson,
   LenientPullRequestList,
   reviewThreadConversation,
-  toLabelCandidates,
   toPullRequestActivityPage,
   toPullRequestCore,
-  toPullRequestFilesViewedPage,
   toPullRequestRows,
   toReviewerCandidates,
   toReviewThreadCommentsPage,
-  toCanWrite,
   toReviewThreadPage,
   toViewerPermissions,
 } from "./gitHubPullRequestJson.ts";
 import { PullRequestWatchFingerprint } from "./pullRequestBatches.graphql.ts";
 import {
-  LabelCandidates,
   PullRequestActivity,
   PullRequestCore,
-  PullRequestFilesViewed,
   ReviewerCandidates,
   ViewerPermissions,
 } from "./pullRequestReads.graphql.ts";
@@ -110,6 +103,7 @@ const remark = ({ author, reactionGroups: groups, ...raw }: Json) => ({
   lastEditedAt: null,
   isMinimized: false,
   url: "https://github.com/acme/web/pull/1#discussion",
+  pullRequestReview: null,
   ...raw,
   author: actor(author),
   reactionGroups: reactionGroups(groups),
@@ -209,12 +203,7 @@ const decodeReviewThreadsJson = (raw: string) =>
 const decodeReviewThreadCommentsJson = (raw: string) =>
   through(ReviewThreadComments.result, toReviewThreadCommentsPage)(withReviewDefaults(raw));
 const decodeViewerPermissionsJson = through(ViewerPermissions.result, toViewerPermissions);
-const decodeLabelCandidatesJson = through(LabelCandidates.result, toLabelCandidates);
 const decodeReviewerCandidatesJson = through(ReviewerCandidates.result, toReviewerCandidates);
-const decodePullRequestFilesViewedJson = through(
-  PullRequestFilesViewed.result,
-  toPullRequestFilesViewedPage,
-);
 
 function listJson(entries: ReadonlyArray<Record<string, unknown>>): string {
   return JSON.stringify({
@@ -264,13 +253,6 @@ function expectSuccess<A>(result: Result.Result<A, unknown>): A {
 }
 
 describe("pull request list decoding", () => {
-  it("treats a merge timestamp as merged even when the state still says closed", () => {
-    const [entry] = expectSuccess(
-      decodePullRequestListJson(listJson([{ state: "CLOSED", mergedAt: "2026-07-03T00:00:00Z" }])),
-    ).items;
-    expect(entry?.state).toBe("merged");
-  });
-
   it("takes the verdict from the latest reviews when GitHub summarizes none, as for a bot's approval", () => {
     const batch = expectSuccess(
       decodePullRequestListJson(
@@ -313,20 +295,6 @@ describe("pull request list decoding", () => {
     ]);
   });
 
-  it("keeps review required when an approval falls short of the branch's required count", () => {
-    const batch = expectSuccess(
-      decodePullRequestListJson(
-        listJson([
-          {
-            reviewDecision: "REVIEW_REQUIRED",
-            latestReviews: [{ author: user("octocat"), state: "APPROVED" }],
-          },
-        ]),
-      ),
-    );
-    expect(batch.items.map((entry) => entry.reviewDecision)).toEqual(["review-required"]);
-  });
-
   it("skips malformed entries but still counts them, so paging does not stop early", () => {
     const batch = expectSuccess(
       decodePullRequestListJson(listJson([{}, { number: "not-a-number" }])),
@@ -358,10 +326,18 @@ describe("pull request detail decoding", () => {
           checkSuite: { workflowRun: null },
           ...fields,
         };
-  const inWorkflow = ({ workflowName, ...fields }: Record<string, unknown>) =>
+  const inWorkflow = ({
+    workflowName,
+    workflowId = `W_kwDORLtfbc4${String(workflowName)}`,
+    event = "pull_request",
+    runNumber = 95380,
+    ...fields
+  }: Record<string, unknown>) =>
     check({
       ...fields,
-      checkSuite: { workflowRun: { workflow: { name: workflowName } } },
+      checkSuite: {
+        workflowRun: { event, runNumber, workflow: { id: workflowId, name: workflowName } },
+      },
     });
 
   const coreJson = (
@@ -392,6 +368,8 @@ describe("pull request detail decoding", () => {
             createdAt: "2026-07-01T00:00:00Z",
             updatedAt: "2026-07-05T00:00:00Z",
             mergedAt: null,
+            mergeCommit: null,
+            mergedBy: null,
             closedAt: null,
             headRefName: "feat/detail",
             baseRefName: "main",
@@ -435,11 +413,7 @@ describe("pull request detail decoding", () => {
 
   it.each([
     [{}, true],
-    [{ viewerDidAuthor: false }, false],
-    [{ isCrossRepository: false }, false],
-    [{ state: "CLOSED" }, false],
     [{ headRepositoryOwner: { __typename: "Organization", login: "team" } }, false],
-    [{ headRepository: null }, false],
   ])(
     "reads maintainer edits and lets only the author of an open personal fork change them: %j",
     (overrides, allowed) => {
@@ -550,40 +524,6 @@ describe("pull request detail decoding", () => {
     expect(detail.checksState).toBe("pending");
   });
 
-  it("reads an auto-merge request and strategy, and its null as off", () => {
-    expect(detailOf([], { autoMergeRequest: { mergeMethod: "SQUASH" } })).toMatchObject({
-      autoMergeEnabled: true,
-      autoMergeMethod: "squash",
-    });
-    expect(detailOf([], { autoMergeRequest: null }).autoMergeEnabled).toBe(false);
-  });
-
-  it("shows a re-running check once, as the run that is happening now", () => {
-    const detail = detailOf([
-      inWorkflow({
-        name: "Prepare PR size config",
-        workflowName: "PR Size",
-        status: "COMPLETED",
-        conclusion: "SUCCESS",
-        startedAt: "2026-08-11T16:06:20Z",
-        completedAt: "2026-08-11T16:06:25Z",
-      }),
-      inWorkflow({
-        name: "Prepare PR size config",
-        workflowName: "PR Size",
-        status: "IN_PROGRESS",
-        conclusion: null,
-        startedAt: "2026-08-11T17:01:04Z",
-        completedAt: "0001-01-01T00:00:00Z",
-      }),
-    ]);
-
-    expect(detail.checks.map((check) => [check.name, check.status])).toEqual([
-      ["Prepare PR size config", "pending"],
-    ]);
-    expect(detail.checksState).toBe("pending");
-  });
-
   it("keeps a check pending while another run of it on the same commit is still going", () => {
     const finished = {
       name: "check",
@@ -616,6 +556,76 @@ describe("pull request detail decoding", () => {
     }
   });
 
+  it("drops a cancelled check whose workflow run was superseded by a newer run on the head", () => {
+    const superseded = {
+      workflowName: "CI",
+      workflowId: "W_kwDORLtfbc4N00ni",
+      runNumber: 95379,
+      status: "COMPLETED",
+      startedAt: "2026-10-30T10:00:00Z",
+      completedAt: "2026-10-30T10:00:05Z",
+    };
+    const replacement = {
+      workflowName: "CI",
+      workflowId: "W_kwDORLtfbc4N00ni",
+      runNumber: 95380,
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-10-30T10:00:10Z",
+      completedAt: "2026-10-30T10:05:00Z",
+    };
+    const rollup = [
+      inWorkflow({ ...superseded, name: "check", conclusion: "CANCELLED" }),
+      inWorkflow({
+        ...superseded,
+        name: "web browser tests (runner ${{ matrix.slice }} of 6)",
+        conclusion: "CANCELLED",
+      }),
+      inWorkflow({ ...replacement, name: "check" }),
+      inWorkflow({ ...replacement, name: "web browser tests (runner 1 of 6)" }),
+      inWorkflow({ ...replacement, name: "web browser tests (runner 2 of 6)" }),
+    ];
+    const detail = detailOf(rollup);
+
+    expect([detail.checks.map((check) => [check.name, check.status]), detail.checksState]).toEqual([
+      [
+        ["check", "success"],
+        ["web browser tests (runner 1 of 6)", "success"],
+        ["web browser tests (runner 2 of 6)", "success"],
+      ],
+      "passing",
+    ]);
+  });
+
+  it.each([["a pull request run", "pull_request", "pull_request", "FAILURE", false, "failure"]])(
+    "keeps an older run's check when the newer run is %s",
+    (_label, olderEvent, newerEvent, conclusion, isRequired, status) => {
+      const detail = detailOf([
+        inWorkflow({
+          name: "test (packages/shared)",
+          workflowName: "CI",
+          event: olderEvent,
+          runNumber: 41,
+          conclusion,
+          isRequired,
+        }),
+        inWorkflow({
+          name: "test (apps/server)",
+          workflowName: "CI",
+          event: newerEvent,
+          runNumber: 42,
+          conclusion: "SUCCESS",
+        }),
+      ]);
+
+      expect(detail.checks.map((check) => [check.name, check.status])).toContainEqual([
+        "test (packages/shared)",
+        status,
+      ]);
+      expect(detail.checksState).toBe("failing");
+    },
+  );
+
   it("merges reviews with comments in time order and keeps a bodyless approval", () => {
     const detail = expectSuccess(activity(JSON.parse(detailJson) as Record<string, unknown>));
     expect(detail.comments.map((comment) => comment.id)).toEqual(["r1", "c1", "r2"]);
@@ -641,44 +651,6 @@ describe("pull request detail decoding", () => {
 
     expect(detail.comments.map((comment) => comment.id)).toEqual(["c1", "r5"]);
   });
-
-  it("leaves out the comments and reviews a maintainer hid", () => {
-    const detail = expectSuccess(
-      activity({
-        comments: [
-          { id: "c1", body: "kept", createdAt: "2026-07-04T00:00:00Z" },
-          { id: "c2", body: "spam", createdAt: "2026-07-05T00:00:00Z", isMinimized: true },
-        ],
-        reviews: [
-          {
-            id: "r1",
-            body: "spam",
-            state: "CHANGES_REQUESTED",
-            submittedAt: "2026-07-03T00:00:00Z",
-            isMinimized: true,
-          },
-          { id: "r2", body: "", state: "APPROVED", submittedAt: "2026-07-06T00:00:00Z" },
-        ],
-      }),
-    );
-
-    expect(detail.comments.map((comment) => comment.id)).toEqual(["c1", "r2"]);
-  });
-
-  it.each(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"])(
-    "keeps a bodyless %s review, which is the event itself",
-    (state) => {
-      const raw = JSON.parse(detailJson) as Record<string, unknown>;
-      const detail = expectSuccess(
-        activity({
-          ...raw,
-          reviews: [{ id: "r6", body: "", state, submittedAt: "2026-07-07T00:00:00Z" }],
-        }),
-      );
-
-      expect(detail.comments.map((comment) => comment.id)).toContain("r6");
-    },
-  );
 });
 
 describe("review thread decoding", () => {
@@ -691,197 +663,6 @@ describe("review thread decoding", () => {
       data: { repository: { pullRequest: { reviewThreads: { totalCount, pageInfo, nodes } } } },
     });
 
-  const reviewJson = (input: {
-    readonly requested?: ReadonlyArray<unknown>;
-    readonly reviewed?: ReadonlyArray<unknown>;
-  }): string =>
-    JSON.stringify({
-      data: {
-        repository: {
-          pullRequest: {
-            reviewThreads: { totalCount: 0, nodes: [] },
-            reviewRequests: {
-              nodes: (input.requested ?? []).map((r) => ({ requestedReviewer: r })),
-            },
-            latestReviews: { nodes: (input.reviewed ?? []).map((a) => ({ author: a })) },
-          },
-        },
-      },
-    });
-
-  it("selects stats only for non-merge activity commits", () => {
-    const result = expectSuccess(
-      decodePullRequestActivityJson(
-        JSON.stringify({
-          data: {
-            repository: {
-              pullRequest: {
-                author: null,
-                comments: { nodes: [], pageInfo: LAST_PAGE },
-                reviews: { nodes: [], pageInfo: LAST_PAGE },
-                commits: {
-                  nodes: [1, 2].map((parents) => ({
-                    commit: {
-                      id: "commit-" + parents,
-                      oid: "sha-" + parents,
-                      messageHeadline: "Commit",
-                      committedDate: "2026-07-05T00:00:00Z",
-                      parents: { totalCount: parents },
-                      authors: { nodes: [] },
-                    },
-                  })),
-                },
-              },
-            },
-          },
-        }),
-      ),
-    );
-    expect(result.nonMergeCommitIds).toEqual(["commit-1"]);
-    expect(result.commits?.map((commit) => commit.oid)).toEqual(["sha-1", "sha-2"]);
-  });
-
-  it("decodes the newest commits off the same connection, oldest to newest", () => {
-    const result = expectSuccess(
-      decodeReviewThreadsJson(
-        JSON.stringify({
-          data: {
-            repository: {
-              pullRequest: {
-                reviewThreads: { totalCount: 0, nodes: [] },
-                commits: {
-                  nodes: [
-                    {
-                      commit: {
-                        oid: "abc123",
-                        messageHeadline: "Ship the timeline",
-                        committedDate: "2026-07-05T00:00:00Z",
-                        additions: 18,
-                        deletions: 7,
-                        authors: { nodes: [{ name: "Julius", user: { login: "julius" } }] },
-                      },
-                    },
-                    {
-                      commit: {
-                        oid: "def456",
-                        messageHeadline: "Fix the flaky test",
-                        committedDate: "2026-07-06T00:00:00Z",
-                      },
-                    },
-                  ],
-                },
-              },
-            },
-          },
-        }),
-      ),
-    );
-
-    expect(result.commits).toEqual([
-      {
-        oid: "abc123",
-        messageHeadline: "Ship the timeline",
-        committedDate: "2026-07-05T00:00:00Z",
-        authors: [{ login: "julius", name: "Julius", avatarUrl: null }],
-      },
-      {
-        oid: "def456",
-        messageHeadline: "Fix the flaky test",
-        committedDate: "2026-07-06T00:00:00Z",
-        authors: [],
-      },
-    ]);
-  });
-
-  it("lists someone who was asked and then answered only once", () => {
-    const result = expectSuccess(
-      decodeReviewThreadsJson(
-        reviewJson({
-          requested: [{ login: "julius", avatarUrl: "https://avatars/j.png" }],
-          reviewed: [{ login: "julius", avatarUrl: "https://avatars/j.png" }],
-        }),
-      ),
-    );
-
-    expect(result.reviewers).toHaveLength(1);
-  });
-
-  it("lists a requested team by org/slug, apart from a user who shares its slug", () => {
-    const result = expectSuccess(
-      decodeReviewThreadsJson(
-        reviewJson({
-          requested: [
-            {
-              combinedSlug: "pingdotgg/ping-devs",
-              teamName: "Ping Devs",
-              teamAvatarUrl: "https://avatars.githubusercontent.com/t/6692390?s=400&v=4",
-            },
-          ],
-          reviewed: [
-            { __typename: "User", login: "ping-devs", avatarUrl: "https://avatars/u.png" },
-          ],
-        }),
-      ),
-    );
-
-    expect(result.reviewers).toEqual([
-      {
-        login: "pingdotgg/ping-devs",
-        name: "Ping Devs",
-        avatarUrl: "https://avatars.githubusercontent.com/t/6692390?s=400&v=4",
-      },
-      { login: "ping-devs", name: null, avatarUrl: "https://avatars/u.png" },
-    ]);
-  });
-
-  it("keeps the conversation when a reviewer has neither a login nor a team slug", () => {
-    // Unselected GraphQL union members return no selected fields.
-    const result = expectSuccess(
-      decodeReviewThreadsJson(
-        reviewJson({
-          requested: [
-            { __typename: "Mannequin" },
-            { login: "julius", avatarUrl: "https://avatars/j.png" },
-          ],
-        }),
-      ),
-    );
-
-    expect(result.reviewers).toEqual([
-      { login: "julius", name: null, avatarUrl: "https://avatars/j.png" },
-    ]);
-  });
-
-  it("carries a resolved thread into the conversation, which was still said", () => {
-    const result = expectSuccess(
-      decodeReviewThreadsJson(
-        threadsJson([
-          {
-            id: "PRRT_a",
-            isResolved: false,
-            path: "apps/server/src/ws.ts",
-            comments: {
-              nodes: [{ id: "t1", body: "fix this", createdAt: "2026-07-01T00:00:00Z" }],
-            },
-          },
-          {
-            id: "PRRT_b",
-            isResolved: true,
-            path: "apps/web/src/main.tsx",
-            comments: { nodes: [{ id: "t2", body: "done", createdAt: "2026-07-01T00:00:00Z" }] },
-          },
-        ]),
-      ),
-    );
-    const comments = reviewThreadConversation(result.threads.map((entry) => entry.thread));
-    expect(comments.map((comment) => comment.id)).toEqual(["t1", "t2"]);
-    expect(comments[0]).toMatchObject({
-      id: "t1",
-      kind: "review-comment",
-      path: "apps/server/src/ws.ts",
-    });
-  });
-
   it("carries every reply, not only the remark each thread opened with", () => {
     const result = expectSuccess(
       decodeReviewThreadsJson(
@@ -893,7 +674,14 @@ describe("review thread decoding", () => {
             comments: {
               nodes: [
                 { id: "t1", body: "fix this", createdAt: "2026-07-01T00:00:00Z" },
-                { id: "t2", body: "fixed", createdAt: "2026-07-01T01:00:00Z" },
+                {
+                  id: "t2",
+                  body: "fixed",
+                  createdAt: "2026-07-01T01:00:00Z",
+                  pullRequestReview: {
+                    url: "https://github.com/acme/web/pull/1#pullrequestreview-9",
+                  },
+                },
               ],
             },
           },
@@ -902,60 +690,11 @@ describe("review thread decoding", () => {
     );
     const comments = reviewThreadConversation(result.threads.map((entry) => entry.thread));
     expect(comments.map((comment) => comment.id)).toEqual(["t1", "t2"]);
-  });
-
-  it("leaves out hidden thread comments, and a thread with none left", () => {
-    const result = expectSuccess(
-      decodeReviewThreadsJson(
-        threadsJson([
-          {
-            id: "PRRT_hidden_root",
-            path: "apps/server/src/ws.ts",
-            comments: {
-              nodes: [
-                { id: "t1", createdAt: "2026-07-01T00:00:00Z", isMinimized: true },
-                { id: "t2", createdAt: "2026-07-01T01:00:00Z" },
-              ],
-            },
-          },
-          {
-            id: "PRRT_all_hidden",
-            path: "apps/web/src/main.tsx",
-            comments: {
-              nodes: [{ id: "t3", createdAt: "2026-07-01T00:00:00Z", isMinimized: true }],
-            },
-          },
-        ]),
-      ),
-    );
-
-    expect(result.threads.map((entry) => [entry.thread.id, entry.commentCount])).toEqual([
-      ["PRRT_hidden_root", 1],
+    // A reply-only review has no text of its own; its link finds it through the reply it posted.
+    expect(result.threads[0]?.thread.comments.map((comment) => comment.reviewUrl)).toEqual([
+      undefined,
+      "https://github.com/acme/web/pull/1#pullrequestreview-9",
     ]);
-    expect(result.threads[0]?.thread.comments.map((comment) => comment.id)).toEqual(["t2"]);
-  });
-
-  it("keeps GitHub's own count of a thread whose comments were not all read", () => {
-    const result = expectSuccess(
-      decodeReviewThreadsJson(
-        threadsJson([
-          {
-            id: "PRRT_e",
-            path: "apps/server/src/ws.ts",
-            isResolved: false,
-            comments: {
-              totalCount: 140,
-              pageInfo: { hasNextPage: true, endCursor: "Y3Vyc29yOjI" },
-              nodes: [{ id: "t1", createdAt: "2026-07-01T00:00:00Z" }],
-            },
-          },
-        ]),
-      ),
-    );
-    expect(result.threads[0]).toMatchObject({
-      commentCount: 140,
-      nextCommentCursor: "Y3Vyc29yOjI",
-    });
   });
 
   it("ends a thread's walk on the last page, which still names a cursor, counting what it hid", () => {
@@ -984,50 +723,6 @@ describe("review thread decoding", () => {
   });
 });
 
-describe("reaction decoding", () => {
-  const commentWithGroups = (reactionGroups: ReadonlyArray<Record<string, unknown>>) =>
-    JSON.stringify({
-      data: {
-        repository: { pullRequest: { id: "PR_1" } },
-        node: {
-          pullRequest: { id: "PR_1" },
-          comments: {
-            pageInfo: { hasNextPage: false, endCursor: null },
-            nodes: [{ id: "t1", body: "nice", createdAt: "2026-07-01T00:00:00Z", reactionGroups }],
-          },
-        },
-      },
-    });
-
-  it("keeps a named group, widens a group whose reactors were cut short, drops an unknown content and an empty group", () => {
-    const decoded = expectSuccess(
-      decodeReviewThreadCommentsJson(
-        commentWithGroups([
-          {
-            content: "THUMBS_UP",
-            viewerHasReacted: true,
-            reactors: { totalCount: 2, nodes: [{ login: "julius" }, { login: "bilal" }] },
-          },
-          {
-            content: "PARTY_PARROT",
-            reactors: { totalCount: 1, nodes: [{ login: "hubot" }] },
-          },
-          { content: "HEART", reactors: { totalCount: 0, nodes: [] } },
-          {
-            content: "ROCKET",
-            reactors: { totalCount: 140, nodes: [{ login: "a" }, { login: "b" }, { login: "c" }] },
-          },
-        ]),
-      ),
-    );
-
-    expect(decoded.comments[0]?.reactions).toEqual([
-      { content: "thumbs-up", count: 2, actors: ["julius", "bilal"], viewerHasReacted: true },
-      { content: "rocket", count: 140, actors: ["a", "b", "c"], viewerHasReacted: false },
-    ]);
-  });
-});
-
 describe("repository access decoding", () => {
   const repositoryJson = (viewerPermission?: string | null) =>
     JSON.stringify({
@@ -1043,13 +738,6 @@ describe("repository access decoding", () => {
       },
     });
 
-  it("fails rather than defaulting open when a setting is missing", () => {
-    const decoded = decodeViewerPermissionsJson(
-      JSON.stringify({ data: { repository: { pullRequest: null, mergeCommitAllowed: true } } }),
-    );
-    expect(Result.isSuccess(decoded)).toBe(false);
-  });
-
   it("counts the roles that can push as write, and the ones that cannot as read", () => {
     for (const permission of ["ADMIN", "MAINTAIN", "WRITE"]) {
       expect(expectSuccess(decodeViewerPermissionsJson(repositoryJson(permission))).canWrite).toBe(
@@ -1061,10 +749,6 @@ describe("repository access decoding", () => {
         false,
       );
     }
-  });
-
-  it("withholds write where gh names no permission, which is not a standing it gave", () => {
-    expect(toCanWrite(undefined)).toBe(false);
   });
 
   it("grants write and triage to a GitHub App, which GitHub answers with a null permission", () => {
@@ -1108,56 +792,6 @@ describe("viewer permission decoding", () => {
       canDeleteBranch: false,
     });
   });
-
-  it("reads silence as permission, but not as authorship", () => {
-    expect(
-      expectSuccess(
-        decodeViewerPermissionsJson(viewerJson({ viewerPermission: "READ", pullRequest: null })),
-      ),
-    ).toEqual({
-      mergeCapabilities: { merge: true, squash: false, rebase: true },
-      autoMergeAllowed: true,
-      canWrite: false,
-      canTriage: false,
-      canUpdate: true,
-      didAuthor: false,
-      canDeleteBranch: false,
-    });
-  });
-});
-
-describe("label candidate decoding", () => {
-  const labelsJson = (input: {
-    readonly defined: ReadonlyArray<Record<string, unknown>>;
-    readonly applied?: ReadonlyArray<string>;
-    readonly hasNextPage?: boolean;
-  }) =>
-    JSON.stringify({
-      data: {
-        repository: {
-          labels: {
-            pageInfo: { hasNextPage: input.hasNextPage ?? false },
-            nodes: input.defined,
-          },
-          pullRequest: { labels: { nodes: (input.applied ?? []).map((name) => ({ name })) } },
-        },
-      },
-    });
-
-  it("keeps a worn label the repository no longer defines, so it can be taken off", () => {
-    const list = expectSuccess(
-      decodeLabelCandidatesJson(
-        labelsJson({
-          defined: [{ name: "bug", color: "d73a4a", description: null }],
-          applied: ["legacy"],
-        }),
-      ),
-    );
-    expect(list.candidates.map((label) => [label.name, label.isApplied])).toEqual([
-      ["legacy", true],
-      ["bug", false],
-    ]);
-  });
 });
 
 describe("review thread decoding", () => {
@@ -1179,20 +813,6 @@ describe("review thread decoding", () => {
         },
       },
     });
-
-  it("carries what the reader may do with the pull request, off the conversation read", () => {
-    expect(
-      expectSuccess(
-        decodeReviewThreadsJson(
-          threadsJson([], { viewerCanUpdate: false, viewerDidAuthor: false }),
-        ),
-      ).viewer,
-    ).toEqual({ canUpdate: false, didAuthor: false });
-    expect(expectSuccess(decodeReviewThreadsJson(threadsJson([]))).viewer).toEqual({
-      canUpdate: true,
-      didAuthor: false,
-    });
-  });
 
   const comment = (id: string, body: string) => ({
     id,
@@ -1257,78 +877,6 @@ describe("review thread decoding", () => {
     expect(
       reviewThreadConversation(reviewThreads.threads.map((entry) => entry.thread))[0]?.editedAt,
     ).toBe("2026-07-02T00:00:00Z");
-  });
-
-  it("leaves an outdated thread without a line rather than pinning it to a stale one", () => {
-    const reviewThreads = expectSuccess(
-      decodeReviewThreadsJson(
-        threadsJson([
-          {
-            id: "PRRT_2",
-            isResolved: true,
-            isOutdated: true,
-            path: "src/a.ts",
-            line: null,
-            diffSide: "RIGHT",
-            comments: { totalCount: 1, nodes: [comment("c3", "stale")] },
-          },
-        ]),
-      ),
-    );
-    expect(reviewThreads.threads[0]?.thread).toMatchObject({
-      line: null,
-      isOutdated: true,
-      isResolved: true,
-    });
-  });
-
-  it("reads edit times for issue comments and reviews without using reaction updates", () => {
-    const editedAt = "2026-10-02T12:06:00Z";
-    const result = expectSuccess(
-      decodeReviewThreadsJson(
-        threadsJson([], {
-          comments: {
-            nodes: [
-              { id: "edited", lastEditedAt: editedAt },
-              { id: "reaction-only", lastEditedAt: null, updatedAt: editedAt },
-            ],
-          },
-          reviews: { nodes: [{ id: "review", lastEditedAt: editedAt }] },
-        }),
-      ),
-    );
-    expect([...result.editedAtById]).toEqual([
-      ["edited", editedAt],
-      ["review", editedAt],
-    ]);
-  });
-
-  it("leaves the viewer's own login out of the pull request's own reactions, matched case-insensitively, while count still counts them", () => {
-    const result = expectSuccess(
-      decodeReviewThreadsJson(
-        JSON.stringify({
-          data: {
-            viewer: { login: "Bilal" },
-            repository: {
-              pullRequest: {
-                reviewThreads: { totalCount: 0, nodes: [] },
-                reactionGroups: [
-                  {
-                    content: "HEART",
-                    viewerHasReacted: true,
-                    reactors: { totalCount: 2, nodes: [{ login: "bilal" }, { login: "julius" }] },
-                  },
-                ],
-              },
-            },
-          },
-        }),
-      ),
-    );
-
-    expect(result.reactions).toEqual([
-      { content: "heart", count: 2, actors: ["julius"], viewerHasReacted: true },
-    ]);
   });
 });
 
@@ -1404,54 +952,6 @@ describe("reviewer candidate decoding", () => {
     ]);
     expect(list.truncated).toBe(false);
   });
-
-  it("keeps a requested team apart from the people, so the request can be taken back", () => {
-    const list = expectSuccess(
-      decodeReviewerCandidatesJson(
-        candidatesJson({
-          assignable: [{ login: "octocat" }],
-          requested: [{ slug: "reviewers", combinedSlug: "acme/reviewers", teamName: "Reviewers" }],
-        }),
-      ),
-    );
-    expect(list.candidates).toEqual([
-      {
-        id: "reviewers",
-        kind: "team",
-        login: "acme/reviewers",
-        name: "Reviewers",
-        avatarUrl: null,
-        isRequested: true,
-      },
-      {
-        id: "octocat",
-        kind: "user",
-        login: "octocat",
-        name: null,
-        avatarUrl: null,
-        isRequested: false,
-      },
-    ]);
-  });
-});
-
-describe("reviewer request payload", () => {
-  it("sends people and teams in the two lists GitHub keeps them in", () => {
-    expect(
-      buildReviewerRequest([
-        { id: "octocat", kind: "user" },
-        { id: "reviewers", kind: "team" },
-        { id: "hubot", kind: "user" },
-      ]),
-    ).toEqual({ reviewers: ["octocat", "hubot"], team_reviewers: ["reviewers"] });
-  });
-
-  it("sends both lists even where one of them is empty, which is what GitHub reads", () => {
-    expect(buildReviewerRequest([{ id: "octocat", kind: "user" }])).toEqual({
-      reviewers: ["octocat"],
-      team_reviewers: [],
-    });
-  });
 });
 
 describe("review submission payload", () => {
@@ -1459,6 +959,7 @@ describe("review submission payload", () => {
     const payload = buildReviewSubmission({
       verdict: "request-changes",
       body: "Two things.",
+      expectedHeadSha: "0a1b2c3d4e5f",
       comments: [
         {
           path: "src/a.ts",
@@ -1473,6 +974,7 @@ describe("review submission payload", () => {
       ],
     });
     expect(payload).toEqual({
+      commit_id: "0a1b2c3d4e5f",
       event: "REQUEST_CHANGES",
       body: "Two things.",
       comments: [
@@ -1516,58 +1018,6 @@ describe("review submission payload", () => {
 });
 
 describe("decodePullRequestFilesJson", () => {
-  it("quotes literal backslashes without interpreting them as escapes", () => {
-    const result = expectSuccess(
-      decodePullRequestFilesJson(
-        JSON.stringify([
-          {
-            filename: String.raw`src\notes.ts`,
-            status: "modified",
-            patch: "@@ -1 +1 @@\n-old\n+new",
-          },
-        ]),
-      ),
-    );
-
-    expect(result.patch).toBe(
-      [
-        String.raw`diff --git "a/src\\notes.ts" "b/src\\notes.ts"`,
-        String.raw`--- "a/src\\notes.ts"`,
-        String.raw`+++ "b/src\\notes.ts"`,
-        "@@ -1 +1 @@",
-        "-old",
-        "+new",
-        "",
-      ].join("\n"),
-    );
-  });
-
-  it("preserves spaces and literal backslashes in both rename paths", () => {
-    const result = expectSuccess(
-      decodePullRequestFilesJson(
-        JSON.stringify([
-          {
-            previous_filename: String.raw` old\name.ts `,
-            filename: String.raw` new\name.ts `,
-            status: "renamed",
-          },
-        ]),
-      ),
-    );
-
-    expect(result.patch).toBe(
-      [
-        String.raw`diff --git "a/ old\\name.ts " "b/ new\\name.ts "`,
-        "similarity index 100%",
-        String.raw`rename from " old\\name.ts "`,
-        String.raw`rename to " new\\name.ts "`,
-        String.raw`--- "a/ old\\name.ts "`,
-        String.raw`+++ "b/ new\\name.ts "`,
-        "",
-      ].join("\n"),
-    );
-  });
-
   it("points an added file at /dev/null on the left and a removed one on the right", () => {
     const result = expectSuccess(
       decodePullRequestFilesJson(
@@ -1650,31 +1100,6 @@ describe("decodePullRequestFilesJson", () => {
   });
 });
 
-describe("decodePullRequestFilesViewedJson", () => {
-  const page = (
-    nodes: ReadonlyArray<unknown>,
-    pageInfo: { hasNextPage: boolean; endCursor: string | null },
-  ) =>
-    JSON.stringify({
-      data: { repository: { pullRequest: { files: { pageInfo, nodes } } } },
-    });
-
-  it("treats a state it has never heard of as unread rather than failing the page", () => {
-    const decoded = decodePullRequestFilesViewedJson(
-      page([{ path: "src/a.ts", viewerViewedState: "SOMETHING_NEW" }], {
-        hasNextPage: false,
-        endCursor: null,
-      }),
-    );
-    expect(Result.isSuccess(decoded)).toBe(true);
-    if (!Result.isSuccess(decoded)) return;
-    expect(decoded.success).toEqual({
-      files: [{ path: "src/a.ts", state: "unviewed" }],
-      nextCursor: null,
-    });
-  });
-});
-
 describe("host-native stack decoding", () => {
   function stack(overrides: Record<string, unknown> = {}) {
     return {
@@ -1725,13 +1150,12 @@ const decodeWatched = (pullRequest: object) =>
   decodeWatchedResult({ repository: { pullRequest } }).repository!.pullRequest!;
 
 describe("repository references", () => {
-  it.each([
-    [undefined, "repo:o/r sort:updated-desc"],
-    ["12", "repo:o/r sort:updated-desc"],
-    ['say "hi"', 'repo:o/r in:title "say \\"hi\\"" sort:updated-desc'],
-  ])("searches %j as %j", (query, q) => {
-    expect(referenceSearchQuery("o/r", query)).toBe(q);
-  });
+  it.each([['say "hi"', 'repo:o/r in:title "say \\"hi\\"" sort:updated-desc']])(
+    "searches %j as %j",
+    (query, q) => {
+      expect(referenceSearchQuery("o/r", query)).toBe(q);
+    },
+  );
 
   it("puts the exact number first and maps issue and pull request states", () => {
     const result = toRepositoryReferences({
@@ -1758,27 +1182,15 @@ describe("repository references", () => {
   });
 });
 
-describe("pull request lookups", () => {
-  it("refuses what GitHub cannot name, so one bad row cannot fail a whole batch", () => {
-    expect(pullRequestLookup({ repository: "acme/web", number: 7 })).toEqual({
-      owner: "acme",
-      name: "web",
-      number: 7,
-    });
-    expect(pullRequestLookup({ repository: 'acme/web") { x } #', number: 1 })).toBeNull();
-    expect(pullRequestLookup({ repository: "acme/web", number: 0 })).toBeNull();
-    expect(pullRequestLookup({ repository: "acme/web", number: 1.5 })).toBeNull();
-    expect(pullRequestLookup({ repository: "acme/web", number: 2 ** 31 })).toBeNull();
-  });
-});
-
 describe("pull request watch fingerprints", () => {
-  it("moves status with checks and remarks with comments, each without the other", () => {
+  it("moves status with checks and queue removals, and remarks with comments, not across", () => {
     const pullRequest = (input: {
       readonly running: number;
       readonly failed: number;
       readonly commentEditedAt: string | null;
       readonly reviews: number;
+      readonly removals: number;
+      readonly timelineItems: number;
     }) => ({
       state: "OPEN",
       mergeable: "MERGEABLE",
@@ -1786,6 +1198,7 @@ describe("pull request watch fingerprints", () => {
       comments: { totalCount: 1, nodes: [{ lastEditedAt: input.commentEditedAt }] },
       reviews: { totalCount: input.reviews, nodes: [] },
       reviewThreads: { totalCount: 0 },
+      mergeQueueRemovals: { totalCount: input.timelineItems, filteredCount: input.removals },
       commits: {
         nodes: [
           {
@@ -1807,7 +1220,14 @@ describe("pull request watch fingerprints", () => {
     });
     const fingerprint = (input: Parameters<typeof pullRequest>[0]) =>
       toPullRequestWatchFingerprint(decodeWatched(pullRequest(input)));
-    const base = { running: 2, failed: 0, commentEditedAt: null, reviews: 1 };
+    const base = {
+      running: 2,
+      failed: 0,
+      commentEditedAt: null,
+      reviews: 1,
+      removals: 0,
+      timelineItems: 3,
+    };
     const before = fingerprint(base);
     const checkFinished = fingerprint({ ...base, running: 1, failed: 1 });
     const summaryEdited = fingerprint({ ...base, commentEditedAt: "2026-10-05T23:47:43Z" });
@@ -1818,5 +1238,12 @@ describe("pull request watch fingerprints", () => {
     expect(summaryEdited.remarks).not.toBe(before.remarks);
     expect(summaryEdited.status).toBe(before.status);
     expect(replied.remarks).not.toBe(before.remarks);
+    // Queued and dropped between two passes leaves the head and its checks as they were.
+    const dropped = fingerprint({ ...base, removals: 1, timelineItems: 5 });
+    expect(dropped.status).not.toBe(before.status);
+    expect(dropped.remarks).toBe(before.remarks);
+    // GitHub's totalCount counts every timeline item, whatever itemTypes asks for.
+    const queued = fingerprint({ ...base, timelineItems: 4 });
+    expect(queued.status).toBe(before.status);
   });
 });

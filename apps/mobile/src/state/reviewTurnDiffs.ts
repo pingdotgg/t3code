@@ -1,3 +1,4 @@
+import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
 import type { EnvironmentId, OrchestrationGetTurnDiffResult, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom, type AtomRegistry } from "effect/reactivity";
@@ -33,6 +34,7 @@ export const recordReviewTurnDiffAnswer = (
     }
     const atom = lastReviewTurnDiffsAtom(target.environmentId, value.threadId);
     const current = registry.get(atom);
-    if (current[value.toTurnCount] === value.diff) return;
-    registry.set(atom, { ...current, [value.toTurnCount]: value.diff });
+    const diff = reviewTurnDiffText(value);
+    if (current[value.toTurnCount] === diff) return;
+    registry.set(atom, { ...current, [value.toTurnCount]: diff });
   });

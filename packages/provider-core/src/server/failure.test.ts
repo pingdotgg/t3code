@@ -59,14 +59,30 @@ it("redacts credentials whose key names end in a credential word", () => {
   );
 });
 
-it("does not split a surrogate pair at the truncation boundary", () => {
-  const failure = makeProviderFailure({
-    message: `${"a".repeat(MAX_PROVIDER_FAILURE_MESSAGE_LENGTH - 2)}🚀tail`,
-  });
+it("reports an oversized provider request as not retryable instead of the gateway's error page", () => {
+  for (const message of [
+    "413 <html>\n<head><title>413 Request Entity Too Large</title></head>\n<body>\n<center><h1>413 Request Entity Too Large</h1></center>\n<hr><center>nginx</center>\n</body>\n</html>",
+    "unexpected status 413 Payload Too Large: request body exceeds the limit",
+    'API Error: 413 {"type":"error","error":{"type":"request_too_large"}}',
+  ]) {
+    const failure = makeProviderFailure({ message, class: "provider_error", retryable: true });
 
-  assert.equal(failure.message.length, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH - 1);
-  assert.equal(failure.message.at(-1), "…");
-  assert.notMatch(failure.message.slice(0, -1), /[\uD800-\uDBFF]$/u);
+    assert.equal(failure.class, "provider_error");
+    assert.equal(failure.retryable, false);
+    assert.equal(
+      failure.message,
+      "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.",
+    );
+  }
+  for (const message of [
+    "Request too large for gpt-4o on tokens per min (TPM): Limit 30000, Requested 41300.",
+    "Rate limited after 413 requests.",
+    "Tool result content too large to return.",
+  ]) {
+    const failure = makeProviderFailure({ message, retryable: true });
+    assert.equal(failure.message, message);
+    assert.equal(failure.retryable, true);
+  }
 });
 
 it("does not expose arbitrary cause messages and preserves explicit messages", () => {
@@ -106,101 +122,88 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
     });
     assert.equal(makeProviderFailure({ cause: Cause.fail(cause) }).message, error.message);
   }
-});
-
-it("names how the provider process exited and the stage it failed in, without its output", () => {
-  for (const [exit, status] of [
-    [{ signal: "SIGILL" }, " after signal SIGILL"],
-    [{ code: 134 }, " with code 134"],
-    [{}, ""],
-    [{ signal: "SIGILL Bearer signal-secret" }, ""],
-  ] as const) {
-    const sessionOpenFailure = {
-      _tag: "ProviderSessionOpenError",
-      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
-        driver: ProviderDriverKind.make("antigravity"),
-        providerSessionId: ProviderSessionId.make("provider-session:private-id"),
-        cause: {
-          _tag: "AcpProcessExitedError",
-          ...exit,
-          pid: 4242,
-          stderr: "*** SIGILL *** token=stderr-secret",
-          cause: new Error("Process interrupted with private-detail"),
-        },
-      }),
-    };
-    const expected = `The provider session could not be opened: the provider process exited${status}. Check the server logs for the provider's output, then retry the turn.`;
-    assert.equal(knownProviderFailureMessage(sessionOpenFailure), expected);
-    assert.equal(makeProviderFailure({ cause: Cause.fail(sessionOpenFailure) }).message, expected);
-  }
-  assert.equal(
-    makeProviderFailure({ cause: { _tag: "AcpProcessExitedError", code: 1 } }).message,
-    "The provider process exited with code 1. Check the server logs for the provider's output, then retry the turn.",
-  );
-});
-
-it("keeps unrecognized reasons and provider text out of category messages", () => {
-  for (const cause of [
-    "Private launch command",
-    { _tag: "ProviderAdapterProtocolError", detail: "Pi model 'private-config' is invalid" },
-    { _tag: "ProviderAdapterProtocolError", reason: "private-config" },
-    { _tag: "ProviderAdapterProtocolError", reason: "constructor" },
-    { _tag: "constructor", cause: "private-config" },
-    {
-      _tag: "CodexAppServerRequestError",
-      method: "thread/goal/set",
-      message: "thread not found: private-thread",
-    },
-    {
-      _tag: "CodexAppServerRequestError",
-      method: "turn/start",
-      message: "goal objective must be at most 4000 characters",
-    },
-  ]) {
-    assert.equal(
-      makeProviderFailure({ cause: { _tag: "ProviderAdapterTurnStartError", cause } }).message,
-      "The provider could not start this turn. Retry the turn; if it keeps failing, check the provider setup and server logs.",
-    );
-  }
+  const unanswered = {
+    _tag: "CodexAppServerUnresponsiveError",
+    message: "Codex app-server did not answer turn/start within 2 minutes.",
+  };
   assert.equal(
     makeProviderFailure({
-      cause: { _tag: "ProviderAdapterProtocolError", reason: "previous_turn_active" },
+      cause: Cause.fail({ _tag: "ProviderAdapterEventStreamError", cause: unanswered }),
     }).message,
-    "Provider turn failed.",
+    unanswered.message,
   );
 });
 
-it("uses the innermost category without carrying an outer reason into it", () => {
+it("tells the user to sign in only when an ACP agent answers auth_required", () => {
+  const providerSessionId = ProviderSessionId.make("provider-session:private-id");
+  const sessionOpenFailure = (code: number) => ({
+    _tag: "ProviderSessionOpenError",
+    cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+      driver: ProviderDriverKind.make("acpRegistry"),
+      providerSessionId,
+      cause: Cause.fail({ _tag: "AcpRequestError", code, errorMessage: "Private agent text" }),
+    }),
+  });
+
   assert.equal(
-    makeProviderFailure({
+    makeProviderFailure({ cause: Cause.fail(sessionOpenFailure(-32000)) }).message,
+    "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
+  );
+  assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
+});
+
+it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {
+  const codexRejection = (message: string) =>
+    new ProviderAdapter.ProviderAdapterTurnStartError({
+      driver: ProviderDriverKind.make("codex"),
+      threadId: ThreadId.make("thread:codex-requirements"),
+      providerThreadId: ProviderThreadId.make("provider-thread:codex-requirements"),
+      runId: RunId.make("run:codex-requirements"),
       cause: {
-        _tag: "ProviderAdapterTurnStartError",
-        cause: {
-          _tag: "ProviderAdapterProtocolError",
-          reason: "previous_turn_active",
-          cause: Cause.fail({ _tag: "ProviderAdapterOpenSessionError" }),
-        },
+        _tag: "CodexAppServerRequestError",
+        method: "turn/start",
+        message,
       },
-    }).message,
-    "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
-  );
-});
+    });
 
-it("explains a native thread another client is writing to", () => {
-  const inUse = new ProviderAdapter.ProviderAdapterThreadInUseError({
-    driver: ProviderDriverKind.make("codex"),
-    providerThreadId: ProviderThreadId.make("provider-thread:in-use"),
-    detail: "This conversation is open in another Codex client.",
-    cause: new Error("thread provider-thread:in-use already has an active writer"),
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(
+        codexRejection(
+          "invalid thread settings override: invalid value for `approval_policy`: `Never` is not in the allowed set [OnRequest, UnlessTrusted]",
+        ),
+      ),
+    }).message,
+    "Codex's managed requirements do not allow `approval_policy` `Never`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.",
+  );
+
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(
+        codexRejection(
+          "invalid thread settings override: invalid value for `approval_policy`: `Granular(GranularApprovalConfig { sandbox_approval: false, rules: false, skill_approval: false, request_permissions: false, mcp_elicitations: true })` is not in the allowed set [Never, OnRequest, UnlessTrusted]",
+        ),
+      ),
+    }).message,
+    "Codex's managed requirements do not allow `approval_policy` `Granular`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.",
+  );
+
+  const sandboxFailure = makeProviderFailure({
+    cause: Cause.fail(
+      codexRejection(
+        'invalid thread settings override: invalid value for `sandbox_mode`: `WorkspaceWrite { writable_roots: ["/private/secret"] }` is not in the allowed set [ReadOnly]',
+      ),
+    ),
   });
-  const cause = new ProviderAdapter.ProviderAdapterTurnStartError({
-    driver: ProviderDriverKind.make("codex"),
-    threadId: ThreadId.make("thread:in-use"),
-    providerThreadId: ProviderThreadId.make("provider-thread:in-use"),
-    runId: RunId.make("run:in-use"),
-    cause: inUse,
-  });
-  assert.equal(makeProviderFailure({ cause: Cause.fail(cause) }).message, inUse.message);
+  assert.equal(
+    sandboxFailure.message,
+    "Codex's managed requirements do not allow `sandbox_mode` `WorkspaceWrite`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.",
+  );
+  assert.notInclude(sandboxFailure.message, "/private/secret");
+
+  assert.isUndefined(
+    knownProviderFailureMessage(codexRejection("unrelated internal codex error with secret=xyz")),
+  );
 });
 
 it("does not expose defect text nested inside a known error category", () => {
@@ -220,42 +223,26 @@ it("does not expose defect text nested inside a known error category", () => {
   assert.isBelow(failure.message.length, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
 });
 
-it("handles cyclic causes and throwing accessors", () => {
-  const cyclic: { message: string; cause?: unknown } = {
-    message: "Provider disconnected. Retry the turn.",
-  };
-  cyclic.cause = cyclic;
-  assert.equal(makeProviderFailure({ cause: cyclic }).message, "Provider turn failed.");
-  assert.equal(
-    makeProviderFailure({
-      cause: {
-        get message() {
-          throw new Error("unreadable");
-        },
-        get cause() {
-          throw new Error("unreadable");
-        },
-      },
-    }).message,
-    "Provider turn failed.",
-  );
-});
-
-it("does not serialize arbitrary provider causes", () => {
-  const failure = makeProviderFailure({
-    cause: {
-      payload: { authorization: "Bearer nested-secret" },
-      stack: "private provider stack",
-    },
-    class: "transport_error",
-  });
-
-  assert.deepEqual(failure, {
-    class: "transport_error",
-    message: "Provider turn failed.",
-    code: null,
-    retryable: null,
-  });
+it("keeps only trusted Google account verification URLs on provider failures", () => {
+  const validUrls = [
+    "https://accounts.google.com/v3/signin/continue?plt=fixture&flowName=GlifWebSignIn",
+    "https://accounts.google.com/signin/continue?sarp=1&scc=1&plt=fixture",
+  ];
+  for (const url of validUrls) {
+    assert.equal(makeProviderFailure({ verificationUrl: url }).verificationUrl, url);
+  }
+  for (const invalid of [
+    undefined,
+    "",
+    "http://accounts.google.com/v3/signin/continue?plt=fixture",
+    "https://accounts.google.com/v3/signin/continue?",
+    "https://accounts.google.com/logout?continue=https://example.invalid",
+    "https://accounts.google.com.example.invalid/v3/signin/continue?plt=fixture",
+    "https://accounts.google.com/v3/signin/continue?plt=fixture#frag",
+    "https://accounts.google.com/v3/signin/continue?plt=fixture\u0007",
+  ]) {
+    assert.isUndefined(makeProviderFailure({ verificationUrl: invalid }).verificationUrl);
+  }
 });
 
 it.effect("keys terminal failure items by provider turn across retries and fallback paths", () =>

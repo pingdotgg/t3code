@@ -9,8 +9,15 @@ export interface ComposerListEdit {
 }
 
 type ListMarker =
-  | { kind: "ordered"; indent: string; numberText: string; delimiter: "." | ")"; space: string }
-  | { kind: "task"; indent: string; space: string }
+  | {
+      kind: "ordered";
+      indent: string;
+      numberText: string;
+      delimiter: "." | ")";
+      space: string;
+      task: boolean;
+    }
+  | { kind: "task"; indent: string; bullet: string; space: string }
   | { kind: "bullet"; indent: string; bullet: string; space: string };
 
 interface ParsedListMarker {
@@ -20,31 +27,35 @@ interface ParsedListMarker {
   contentColumn: number;
 }
 
+const TASK_CHECKBOX = /^\[[ xX]\]((?:[ \t]+)|\s*$)/;
+
 function parseListMarker(line: string): ParsedListMarker | null {
   const indent = line.match(/^[ \t]*/)?.[0] ?? "";
   const rest = line.slice(indent.length);
-  const ordered = rest.match(/^(\d+)([.)])((?:[ \t]+)|\s*$)/);
+  const ordered = rest.match(/^(\d{1,9})([.)])((?:[ \t]+)|\s*$)/);
   if (ordered && ordered[1] !== undefined && ordered[2] !== undefined) {
     const space = ordered[3] ?? "";
+    const checkbox = space === "" ? null : rest.slice(ordered[0].length).match(TASK_CHECKBOX);
     return {
       marker: {
         kind: "ordered",
         indent,
         numberText: ordered[1],
         delimiter: ordered[2] === ")" ? ")" : ".",
-        space,
+        space: checkbox ? (checkbox[1] ?? "") : space,
+        task: checkbox !== null,
       },
-      markerEnd: indent.length + ordered[0].length,
+      markerEnd: indent.length + ordered[0].length + (checkbox?.[0].length ?? 0),
       contentColumn: contentColumn(indent, ordered[1].length + 1, space),
     };
   }
-  // The checkbox is item content, so a task's content starts after "- ".
-  const task = rest.match(/^-(\s)\[[ xX]\]((?:[ \t]+)|\s*$)/);
-  if (task && task[1] !== undefined) {
+  // The checkbox is item content, so a task's content starts after its bullet.
+  const task = rest.match(/^([-*+])(\s)\[[ xX]\]((?:[ \t]+)|\s*$)/);
+  if (task && task[1] !== undefined && task[2] !== undefined) {
     return {
-      marker: { kind: "task", indent, space: task[2] ?? "" },
+      marker: { kind: "task", indent, bullet: task[1], space: task[3] ?? "" },
       markerEnd: indent.length + task[0].length,
-      contentColumn: contentColumn(indent, 1, task[1]),
+      contentColumn: contentColumn(indent, 1, task[2]),
     };
   }
   const bullet = rest.match(/^([-*+])((?:[ \t]+)|\s*$)/);
@@ -67,22 +78,23 @@ function contentColumn(indent: string, markerWidth: number, padding: string): nu
   return markerEnd + (space >= 1 && space <= 4 ? space : 1);
 }
 
+// CommonMark ordered markers allow at most nine digits.
+const MAX_ORDERED_MARKER = 999_999_999;
+
 export function nextOrderedMarkerText(marker: string): string {
   const numberText = marker.slice(0, -1);
   const delimiter = marker.slice(-1);
-  const number = Number.parseInt(numberText, 10);
-  const next = Number.isSafeInteger(number)
-    ? String(number + 1).padStart(numberText.length, "0")
-    : numberText;
-  return `${next}${delimiter}`;
+  const next = String(Number.parseInt(numberText, 10) + 1).padStart(numberText.length, "0");
+  return `${next.length <= 9 ? next : numberText}${delimiter}`;
 }
 
 function nextMarkerText(marker: ListMarker): string {
   if (marker.kind === "ordered") {
-    return `${marker.indent}${nextOrderedMarkerText(`${marker.numberText}${marker.delimiter}`)} `;
+    const next = nextOrderedMarkerText(`${marker.numberText}${marker.delimiter}`);
+    return `${marker.indent}${next} ${marker.task ? "[ ] " : ""}`;
   }
   if (marker.kind === "task") {
-    return `${marker.indent}- [ ] `;
+    return `${marker.indent}${marker.bullet} [ ] `;
   }
   return `${marker.indent}${marker.bullet} `;
 }
@@ -103,14 +115,15 @@ function renumberFollowingItems(
   afterLineEnd: number,
   marker: Extract<ListMarker, { kind: "ordered" }>,
   tokens: ReturnType<typeof inlineTokenRanges>,
+  startExpected = Number.parseInt(marker.numberText, 10) + 2,
 ): { end: number; text: string } | null {
   const baseWidth = indentWidth(marker.indent);
   const parts: string[] = [];
-  let expected = Number.parseInt(marker.numberText, 10) + 2;
+  let expected = startExpected;
   let position = afterLineEnd;
   let copiedUntil = afterLineEnd;
   let tokenIndex = 0;
-  while (position < value.length && Number.isSafeInteger(expected)) {
+  while (position < value.length && expected <= MAX_ORDERED_MARKER) {
     const lineStart = position + 1;
     const nextBreak = value.indexOf("\n", lineStart);
     const lineEnd = nextBreak === -1 ? value.length : nextBreak;
@@ -290,15 +303,29 @@ export function listIndentForTab(
     const number = nestedNumber(marker, previousChild);
     const replacedEnd = line.start + marker.indent.length + number.replacedLength;
     const replacement = indent + number.text;
-    return {
-      start: line.start,
-      end: replacedEnd,
-      replacement,
-      cursorAfter:
-        start < replacedEnd
-          ? line.start + indent.length
-          : start - replacedEnd + line.start + replacement.length,
-    };
+    const cursorAfter =
+      start < replacedEnd
+        ? line.start + indent.length
+        : start - replacedEnd + line.start + replacement.length;
+    const renumbered =
+      marker.kind === "ordered"
+        ? renumberFollowingItems(
+            value,
+            line.end,
+            marker,
+            tokens,
+            Number.parseInt(marker.numberText, 10),
+          )
+        : null;
+    if (renumbered) {
+      return {
+        start: line.start,
+        end: renumbered.end,
+        replacement: replacement + value.slice(replacedEnd, line.end) + renumbered.text,
+        cursorAfter,
+      };
+    }
+    return { start: line.start, end: replacedEnd, replacement, cursorAfter };
   }
   return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
 }

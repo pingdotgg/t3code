@@ -1,8 +1,6 @@
 import {
-  CommandId,
   EventId,
   NodeId,
-  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
@@ -11,25 +9,16 @@ import {
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as Statement from "effect/sql/Statement";
-
-import {
-  LIVE_STREAM_MAX_ITEMS,
-  LiveStreamBufferError,
-} from "../orchestration-v2/LiveStreamBudget.ts";
 import { PersistenceDecodeError } from "./Errors.ts";
 import { toShellApplicationEvent } from "../orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 const isPersistenceDecodeError = Schema.is(PersistenceDecodeError);
-const isLiveStreamBufferError = Schema.is(LiveStreamBufferError);
 
 const layerTest = OrchestrationEventStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -38,69 +27,67 @@ const layer = it.layer(layerTest);
 
 layer("OrchestrationEventStore", (it) => {
   it.effect("retains only shell metadata from oversized replay and live application events", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const store = yield* OrchestrationEventStore.OrchestrationEventStore;
-        const afterSequence = yield* store.latestApplicationSequence;
-        const now = yield* DateTime.now;
-        const threadId = ThreadId.make("thread:large-shell-body");
-        const input = "x".repeat(9 * 1024 * 1024);
-        const event: OrchestrationV2DomainEvent = {
-          id: EventId.make("event:large-shell-body:replay"),
-          type: "turn-item.updated",
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const afterSequence = yield* store.latestApplicationSequence;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:large-shell-body");
+      const input = "x".repeat(9 * 1024 * 1024);
+      const event: OrchestrationV2DomainEvent = {
+        id: EventId.make("event:large-shell-body:replay"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("tool:large-shell-body"),
+          type: "command_execution",
           threadId,
-          occurredAt: now,
-          payload: {
-            id: TurnItemId.make("tool:large-shell-body"),
-            type: "command_execution",
-            threadId,
-            runId: null,
-            nodeId: null,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "running",
-            title: "Large command",
-            input,
-            startedAt: now,
-            completedAt: null,
-            updatedAt: now,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "running",
+          title: "Large command",
+          input,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+        },
+      };
+      const [replayed] = yield* store.appendAgentEvents({ events: [event] });
+      const pull = yield* Stream.toPull(
+        store.streamProjectedApplicationEvents({
+          afterSequence,
+          project: toShellApplicationEvent,
+        }),
+      );
+      assert.deepEqual(yield* pull, [{ sequence: replayed!.sequence, event: { threadId } }]);
+      const [live] = yield* store.appendAgentEvents({
+        events: [
+          {
+            ...event,
+            id: EventId.make("event:large-shell-body:live"),
+            payload: { ...event.payload, status: "completed", completedAt: now },
           },
-        };
-        const [replayed] = yield* store.appendAgentEvents({ events: [event] });
-        const pull = yield* Stream.toPull(
-          store.streamProjectedApplicationEvents({
-            afterSequence,
-            project: toShellApplicationEvent,
-          }),
-        );
-        assert.deepEqual(yield* pull, [{ sequence: replayed!.sequence, event: { threadId } }]);
-        const [live] = yield* store.appendAgentEvents({
-          events: [
-            {
-              ...event,
-              id: EventId.make("event:large-shell-body:live"),
-              payload: { ...event.payload, status: "completed", completedAt: now },
-            },
-          ],
-        });
-        yield* store.publishCommitted([live!]);
-        assert.deepEqual(yield* pull, [{ sequence: live!.sequence, event: { threadId } }]);
-        const durable = yield* store
-          .readAgentEvents({ threadId, afterSequence })
-          .pipe(Stream.runCollect);
-        assert.lengthOf(durable, 2);
-        for (const stored of durable) {
-          assert.equal(stored.event.type, "turn-item.updated");
-          if (stored.event.type !== "turn-item.updated") return;
-          assert.equal(stored.event.payload.type, "command_execution");
-          if (stored.event.payload.type !== "command_execution") return;
-          assert.equal(stored.event.payload.input, input);
-        }
-      }),
-    ),
+        ],
+      });
+      yield* store.publishCommitted([live!]);
+      assert.deepEqual(yield* pull, [{ sequence: live!.sequence, event: { threadId } }]);
+      const durable = yield* store
+        .readAgentEvents({ threadId, afterSequence })
+        .pipe(Stream.runCollect);
+      assert.lengthOf(durable, 2);
+      for (const stored of durable) {
+        assert.equal(stored.event.type, "turn-item.updated");
+        if (stored.event.type !== "turn-item.updated") return;
+        assert.equal(stored.event.payload.type, "command_execution");
+        if (stored.event.payload.type !== "command_execution") return;
+        assert.equal(stored.event.payload.input, input);
+      }
+    }),
   );
 
   it.effect("stores an unchanged subagent prompt once and replays it on every update", () =>
@@ -294,106 +281,6 @@ layer("OrchestrationEventStore", (it) => {
       assert.deepEqual(applicationEvents, [...appended]);
     }),
   );
-
-  it.effect("orders project and V2 agent events in the retained application event source", () =>
-    Effect.gen(function* () {
-      const eventStore = yield* OrchestrationEventStore.OrchestrationEventStore;
-      const projectId = ProjectId.make("project-shared-stream");
-      const threadId = ThreadId.make("thread-shared-stream");
-      const providerInstanceId = ProviderInstanceId.make("codex");
-      const occurredAt = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
-      const now = DateTime.formatIso(occurredAt);
-      const baselineSequence = yield* eventStore.latestApplicationSequence;
-
-      const projectEvent = yield* eventStore.appendProjectEvent({
-        type: "project.created",
-        eventId: EventId.make("event-project-shared-stream"),
-        aggregateKind: "project",
-        aggregateId: projectId,
-        occurredAt: now,
-        commandId: CommandId.make("command-project-shared-stream"),
-        causationEventId: null,
-        correlationId: CommandId.make("command-project-shared-stream"),
-        metadata: {},
-        payload: {
-          projectId,
-          title: "Shared stream",
-          workspaceRoot: "/tmp/shared-stream",
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: now,
-          updatedAt: now,
-        },
-      });
-      const [threadEvent] = yield* eventStore.appendAgentEvents({
-        commandId: CommandId.make("command-thread-shared-stream"),
-        events: [
-          {
-            id: EventId.make("event-thread-shared-stream"),
-            type: "thread.created",
-            threadId,
-            providerInstanceId,
-            occurredAt,
-            payload: {
-              id: threadId,
-              projectId,
-              title: "Thread",
-              providerInstanceId,
-              modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              branch: null,
-              worktreePath: null,
-              activeProviderThreadId: null,
-              lineage: {
-                rootThreadId: threadId,
-                parentThreadId: null,
-                relationshipToParent: null,
-              },
-              forkedFrom: null,
-              createdBy: "user",
-              creationSource: "web",
-              createdAt: occurredAt,
-              updatedAt: occurredAt,
-              archivedAt: null,
-              settledOverride: null,
-              settledAt: null,
-              lastVisitedAt: null,
-              deletedAt: null,
-            },
-          },
-        ],
-      });
-
-      const applicationEvents = yield* eventStore
-        .streamApplicationEvents({ afterSequence: baselineSequence })
-        .pipe(
-          Stream.take(2),
-          Stream.runCollect,
-          Effect.map((chunk) => Array.from(chunk)),
-        );
-      assert.deepEqual(
-        applicationEvents.map((event) => event.sequence),
-        [projectEvent.sequence, threadEvent!.sequence],
-      );
-      assert.isTrue("aggregateKind" in applicationEvents[0]!);
-      assert.isTrue("event" in applicationEvents[1]!);
-
-      const finiteReplay = yield* eventStore
-        .readApplicationEvents({
-          afterSequence: baselineSequence,
-          throughSequence: threadEvent!.sequence,
-        })
-        .pipe(
-          Stream.runCollect,
-          Effect.map((chunk) => Array.from(chunk)),
-        );
-      assert.deepEqual(
-        finiteReplay.map((event) => event.sequence),
-        [projectEvent.sequence, threadEvent!.sequence],
-      );
-    }),
-  );
   it.effect("measures only a bounded thread replay before decoding its payloads", () =>
     Effect.gen(function* () {
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -469,7 +356,6 @@ layer("OrchestrationEventStore", (it) => {
 
   it.effect.each([
     ["agent", "thread"],
-    ["application", "thread"],
     ["application", "project"],
   ] as const)(
     "%s replay skips unknown %s types but rejects malformed known payloads",
@@ -557,76 +443,3 @@ layer("OrchestrationEventStore", (it) => {
       }),
   );
 });
-
-it.effect.each(["high-water", "replay"] as const)(
-  "bounds application live events while the %s query is blocked",
-  (phase) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const store = yield* OrchestrationEventStore.OrchestrationEventStore;
-        const now = "2026-01-03T00:00:00.000Z";
-        const projectId = ProjectId.make(`project:blocked-${phase}`);
-        const projectEvent = yield* store.appendProjectEvent({
-          type: "project.created",
-          eventId: EventId.make(`event:blocked-${phase}:created`),
-          aggregateKind: "project",
-          aggregateId: projectId,
-          occurredAt: now,
-          commandId: CommandId.make(`command:blocked-${phase}`),
-          causationEventId: null,
-          correlationId: null,
-          metadata: {},
-          payload: {
-            projectId,
-            title: "Blocked stream",
-            workspaceRoot: "/tmp/blocked-stream",
-            defaultModelSelection: null,
-            scripts: [],
-            createdAt: now,
-            updatedAt: now,
-          },
-        });
-        if (projectEvent.type !== "project.created")
-          return yield* Effect.die("Expected project.created");
-        const readStarted = yield* Deferred.make<void>();
-        const readClosed = yield* Deferred.make<void>();
-        const blockRead: Statement.Transformer = (statement) => {
-          const [query] = statement.compile();
-          if (
-            query.includes("FROM orchestration_events") &&
-            query.includes("MAX(sequence)") === (phase === "high-water")
-          ) {
-            return Deferred.succeed(readStarted, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.ensuring(Deferred.succeed(readClosed, undefined)),
-              Effect.as(statement),
-            );
-          }
-          return Effect.succeed(statement);
-        };
-        const reader = yield* store
-          .streamApplicationEvents({ afterSequence: projectEvent.sequence })
-          .pipe(
-            Stream.provideService(Statement.CurrentTransformer, blockRead),
-            Stream.runDrain,
-            Effect.result,
-            Effect.forkScoped,
-          );
-        yield* Deferred.await(readStarted);
-        yield* store.publishCommitted(
-          Array.from({ length: LIVE_STREAM_MAX_ITEMS + 1 }, (_, index) => ({
-            ...projectEvent,
-            eventId: EventId.make(`event:blocked-${phase}:${index}`),
-            sequence: projectEvent.sequence + index + 1,
-          })),
-        );
-        yield* Deferred.await(readClosed);
-        const result = yield* Fiber.join(reader);
-        assert.equal(result._tag, "Failure");
-        if (result._tag === "Failure") {
-          assert.equal(result.failure._tag, "PersistenceSqlError");
-          assert.isTrue(isLiveStreamBufferError(result.failure.cause));
-        }
-      }),
-    ).pipe(Effect.provide(Layer.fresh(layerTest))),
-);

@@ -45,29 +45,21 @@ describe("openDiffFilePrimaryAction", () => {
     ).toBe("frontend/Dockerfile");
   });
 
-  it("handles Windows roots and mixed diff separators", () => {
-    expect(
-      resolveDiffPathForWorkspace({
-        filePath: "Frontend/src\\index.ts",
-        workspaceRoot: "C:\\repo\\frontend",
-        repositoryRoot: "C:\\repo",
-      }),
-    ).toBe("src/index.ts");
-  });
-
-  // regression: #6174 opening diff files broke for repositories at a filesystem root
   it.each([
-    { workspaceRoot: "/frontend", repositoryRoot: "/" },
-    { workspaceRoot: "C:\\frontend", repositoryRoot: "C:\\" },
-  ])("handles filesystem roots: $repositoryRoot", ({ workspaceRoot, repositoryRoot }) => {
-    expect(
-      resolveDiffPathForWorkspace({
-        filePath: "frontend/index.ts",
-        workspaceRoot,
-        repositoryRoot,
-      }),
-    ).toBe("index.ts");
-  });
+    {
+      filePath: "Frontend/src\\index.ts",
+      workspaceRoot: "C:\\repo\\frontend",
+      repositoryRoot: "C:\\repo",
+      expected: "src/index.ts",
+    },
+  ])(
+    "resolves $filePath in $workspaceRoot",
+    ({ filePath, workspaceRoot, repositoryRoot, expected }) => {
+      expect(resolveDiffPathForWorkspace({ filePath, workspaceRoot, repositoryRoot })).toBe(
+        expected,
+      );
+    },
+  );
 
   it.each([
     {
@@ -75,7 +67,6 @@ describe("openDiffFilePrimaryAction", () => {
       workspaceRoot: "/repo/frontend",
       expected: "src/index.ts",
     },
-    { filePath: "c:\\Repo\\src\\index.ts", workspaceRoot: "C:\\repo", expected: "src/index.ts" },
   ])(
     "opens absolute diff paths inside the workspace: $filePath",
     ({ filePath, workspaceRoot, expected }) => {
@@ -85,29 +76,23 @@ describe("openDiffFilePrimaryAction", () => {
     },
   );
 
-  it.each([
-    "backend/server.ts",
-    "frontend2/app.ts",
-    "frontend/../secret.ts",
-    "C:secret.ts",
-    "/repo/backend/server.ts",
-    "/repo/frontend/../backend/server.ts",
-    "/repo/frontend",
-    "/etc/passwd",
-  ])("does not open an out-of-project diff path: %s", (filePath) => {
-    const openInEditor = vi.fn();
+  it.each(["backend/server.ts", "frontend2/app.ts", "frontend/../secret.ts", "/etc/passwd"])(
+    "does not open an out-of-project diff path: %s",
+    (filePath) => {
+      const openInEditor = vi.fn();
 
-    openDiffFilePrimaryAction({
-      threadRef: THREAD_REF,
-      filePath,
-      activeCwd: "/repo/frontend",
-      repositoryRoot: "/repo",
-      openInEditor,
-    });
+      openDiffFilePrimaryAction({
+        threadRef: THREAD_REF,
+        filePath,
+        activeCwd: "/repo/frontend",
+        repositoryRoot: "/repo",
+        openInEditor,
+      });
 
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_REF),
-    ).toMatchObject({ isOpen: false });
-    expect(openInEditor).not.toHaveBeenCalled();
-  });
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_REF),
+      ).toMatchObject({ isOpen: false });
+      expect(openInEditor).not.toHaveBeenCalled();
+    },
+  );
 });

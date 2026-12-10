@@ -34,8 +34,9 @@ function withoutMachineIdentity(
   key?: string,
 ): unknown {
   if (typeof value === "string") {
-    const replacement = key === undefined ? undefined : REPLAY_VALUES_BY_KEY[key];
-    if (replacement !== undefined) return replacement;
+    if (key !== undefined && Object.hasOwn(REPLAY_VALUES_BY_KEY, key)) {
+      return REPLAY_VALUES_BY_KEY[key];
+    }
     return value === machine.hostname
       ? REPLAY_HOSTNAME
       : value.replaceAll(machine.checkout, REPLAY_CHECKOUT).replaceAll(machine.home, REPLAY_HOME);

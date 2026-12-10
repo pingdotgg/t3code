@@ -12,6 +12,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import { isTerminalPhase } from "./agentActivityPayloads.ts";
 
@@ -27,9 +28,27 @@ export type AgentActivityPublishError =
   | AgentActivityRows.AgentActivityRowUpsertPersistenceError
   | AgentActivityRows.AgentActivityRowDeletePersistenceError
   | AgentActivityRows.AgentActivityRowListPersistenceError
-  | EnvironmentLinks.EnvironmentLinkUserListPersistenceError
+  | LiveActivities.LiveActivityEnvironmentTargetListPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
   | ApnsDeliveries.ApnsDeliveryError;
+
+// Per environment. Normal hosts stay under ~50 publishes a minute (p99); this sheds retry storms
+// before they reach Postgres. Hosts retry rejected publishes with backoff, so state still converges.
+export const AGENT_ACTIVITY_PUBLISH_RATE_LIMIT = { limit: 120, periodSeconds: 60 } as const;
+
+export class AgentActivityPublishRateLimiter extends Context.Service<
+  AgentActivityPublishRateLimiter,
+  { readonly allow: (environmentId: string) => Effect.Effect<boolean> }
+>()("t3code-relay/agentActivity/AgentActivityPublisher/AgentActivityPublishRateLimiter") {}
+
+export class AgentActivityPublishRateLimited extends Schema.TaggedError<AgentActivityPublishRateLimited>()(
+  "AgentActivityPublishRateLimited",
+  {},
+) {
+  override get message(): string {
+    return "Too many agent activity publishes for this environment";
+  }
+}
 
 export class AgentActivityPublisher extends Context.Service<
   AgentActivityPublisher,
@@ -53,63 +72,43 @@ export class AgentActivityPublisher extends Context.Service<
 
 const make = Effect.gen(function* () {
   const rows = yield* AgentActivityRows.AgentActivityRows;
-  const links = yield* EnvironmentLinks.EnvironmentLinks;
   const liveActivities = yield* LiveActivities.LiveActivities;
   const apnsDeliveries = yield* ApnsDeliveries.ApnsDeliveries;
   const fcmDeliveries = yield* FcmDeliveries.FcmDeliveries;
 
   const publishForDeliveryUser = Effect.fnUntraced(function* (input: {
     readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
+    readonly targets: ReadonlyArray<LiveActivities.TargetRow>;
     readonly state: RelayAgentActivityState | null;
     readonly nowMs: number;
   }) {
-    const activeStates = input.deliveryUser.liveActivitiesEnabled
-      ? yield* rows.listForUser({ userId: input.deliveryUser.userId })
-      : [];
-    const liveActivityAggregate = input.deliveryUser.liveActivitiesEnabled
-      ? makeAggregateState({
-          activeStates,
-          terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
-          nowMs: input.nowMs,
-        })
-      : null;
-    const notificationOnlyAggregate =
-      input.deliveryUser.notificationsEnabled &&
-      !input.deliveryUser.liveActivitiesEnabled &&
-      input.state !== null
+    const { targets } = input;
+    // Only iOS targets with a running Live Activity read the aggregate, and few users have one,
+    // so skip the per-user activity query otherwise.
+    const liveActivityAggregate =
+      input.deliveryUser.liveActivitiesEnabled &&
+      targets.some((target) => target.platform !== "android" && target.activity_push_token)
         ? makeAggregateState({
-            activeStates: isTerminalPhase(input.state) ? [] : [input.state],
-            terminalState: isTerminalPhase(input.state) ? input.state : null,
+            activeStates: yield* rows.listForUser({ userId: input.deliveryUser.userId }),
+            terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
             nowMs: input.nowMs,
           })
         : null;
-    const targets = yield* liveActivities.listTargets({ userId: input.deliveryUser.userId });
-    const deliveriesByTarget = yield* Effect.forEach(
+    return yield* Effect.forEach(
       targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {
-          return [yield* fcmDeliveries.enqueue({ target, state: input.state })];
+          return yield* fcmDeliveries.enqueue({ target, state: input.state });
         }
-        return yield* Effect.all(
-          [
-            apnsDeliveries.sendForTarget({
-              target,
-              aggregate: liveActivityAggregate,
-              nowMs: input.nowMs,
-            }),
-            notificationOnlyAggregate === null
-              ? Effect.succeed(null)
-              : apnsDeliveries.sendPushNotificationForTarget({
-                  target,
-                  aggregate: notificationOnlyAggregate,
-                }),
-          ],
-          { concurrency: 2 },
-        );
+        return yield* apnsDeliveries.sendForTarget({
+          target,
+          aggregate: liveActivityAggregate,
+          state: input.deliveryUser.notificationsEnabled ? input.state : null,
+          nowMs: input.nowMs,
+        });
       }),
       { concurrency: 4 },
     );
-    return deliveriesByTarget.flat();
   });
 
   return AgentActivityPublisher.of({
@@ -220,16 +219,17 @@ const make = Effect.gen(function* () {
         });
       }
 
-      const deliveryUsers = yield* links.listDeliveryUsersForEnvironment({
+      const deliveryTargets = yield* liveActivities.listDeliveryTargetsForEnvironment({
         environmentId: input.environmentId,
         environmentPublicKey: input.environmentPublicKey,
       });
       const now = yield* DateTime.now;
       const deliveriesByUser = yield* Effect.forEach(
-        deliveryUsers,
-        (deliveryUser) =>
+        deliveryTargets,
+        ({ deliveryUser, targets }) =>
           publishForDeliveryUser({
             deliveryUser,
+            targets,
             state: input.state,
             nowMs: now.epochMilliseconds,
           }),

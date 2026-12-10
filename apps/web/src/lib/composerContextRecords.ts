@@ -3,11 +3,18 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import {
+  COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
+  COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+  COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX,
+  COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX,
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
 } from "@t3tools/contracts";
 import type {
+  ChatFileAttachment,
+  ChatImageAttachment,
   ComposerContextId,
   ComposerContextRecord,
   EnvironmentContextRecord,
@@ -19,12 +26,15 @@ import type {
   OrchestrationMessageContext,
   PreviewAnnotationContextRecord,
   PreviewAnnotationPayload,
+  ResponseContextRecord,
   ReviewCommentContextRecord,
   TerminalContextRecord,
   ThreadContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
+import { mFallback, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
+import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
@@ -38,15 +48,24 @@ import {
 } from "./composerContextReferences";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
-import { normalizeElementContextSelection } from "./elementContext";
+import {
+  clampOptionalShortString,
+  clampPageTitle,
+  clampPageUrl,
+  normalizeElementContextSelection,
+  truncateString,
+} from "./elementContext";
 import {
   formatTerminalContextLabel,
   normalizeTerminalContextText,
   type TerminalContextDraft,
 } from "./terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
+import type { MessageResolver } from "~/i18n/messages";
+import { changeRequestTermKind } from "~/components/pullRequest/changeRequestTerm";
 
 const PREVIEW_LABEL_MAX_CHARS = 48;
+const RESPONSE_LABEL_MAX_CHARS = 64;
 
 // Truncate selections to wire bounds before persistence to avoid send-time encoding failures.
 const TRUNCATION_MARKER = "\n… truncated …";
@@ -66,18 +85,129 @@ function basename(filePath: string): string {
   return filePath.split(/[\\/]/).at(-1) ?? filePath;
 }
 
-export function reviewCommentContextLabel(comment: ReviewCommentPresentation): string {
+function diffRangeLabel(
+  start: string,
+  end: string | undefined,
+  before: boolean,
+  resolve: MessageResolver | undefined,
+): string {
+  if (resolve === undefined) {
+    return `L${start}${end ? ` to L${end}` : ""}${before ? " (before)" : ""}`;
+  }
+  if (end === undefined) {
+    return before
+      ? resolve(msg({ context: "line in the old version of a diff" })`L${{ start }} (before)`)
+      : `L${start}`;
+  }
+  return before
+    ? resolve(
+        msg({
+          context: "line range in the old version of a diff",
+        })`L${{ start }} to L${{ end }} (before)`,
+      )
+    : resolve(msg({ context: "line range in a diff" })`L${{ start }} to L${{ end }}`);
+}
+
+/** Without `resolve` the label stays English, for records sent to the agent. */
+export function reviewCommentContextLabel(
+  comment: ReviewCommentPresentation,
+  resolve?: MessageResolver,
+): string {
   const pullRequestNumber = pullRequestContextNumber(comment);
   if (isPullRequestSummaryContext(comment) && pullRequestNumber !== null) {
     return `#${pullRequestNumber}`;
   }
-  const diffRange = /^([+-])(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
+  const diffRange = /^([+-]?)(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
   const rangeLabel = diffRange
-    ? `L${diffRange[2]}${diffRange[3] ? ` to L${diffRange[3]}` : ""}${diffRange[1] === "-" ? " (before)" : ""}`
+    ? diffRangeLabel(diffRange[2]!, diffRange[3], diffRange[1] === "-", resolve)
     : comment.rangeLabel;
   const sectionPullRequest = /^pull-request:(\d+)$/u.exec(comment.sectionId)?.[1];
   const prefix = sectionPullRequest === undefined ? "" : `#${sectionPullRequest} `;
   return `${prefix}${basename(comment.filePath)} ${rangeLabel}`;
+}
+
+const REVIEW_SECTION_TITLES: ReadonlyMap<string, string> = new Map([
+  ["File comment", msg("File comment")],
+  ["Review guide", msg("Review guide")],
+]);
+
+/** A stored review comment `sectionTitle` for display; the record itself stays English. */
+export function reviewCommentSectionText(sectionTitle: string, resolve: MessageResolver): string {
+  const known = REVIEW_SECTION_TITLES.get(sectionTitle);
+  if (known !== undefined) return resolve(known);
+  const number = /^PR #(\d+) review$/u.exec(sectionTitle)?.[1];
+  return number === undefined ? sectionTitle : resolve(msg`PR #${{ number }} review`);
+}
+
+/** A stored `rangeLabel` such as "+12 to +15" or "L3 to L9" for display. */
+export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
+  const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
+  return range === null
+    ? rangeLabel
+    : resolve(
+        msg({
+          context: "a range of lines in a file or diff",
+        })`${{ start: range[1]! }} to ${{ end: range[2]! }}`,
+      );
+}
+
+/** A preview annotation record's `targetSummary` rebuilt in the UI language when it has counts. */
+export function previewAnnotationTargetText(
+  record: Pick<
+    PreviewAnnotationContextRecord,
+    "targetSummary" | "elementIds" | "regionCount" | "strokeCount"
+  >,
+  resolve: MessageResolver,
+): string {
+  const parts: string[] = [];
+  // The stored summary also counts selected elements whose details failed to normalize.
+  const summaryElements = /^(\d+) selected elements?\b/.exec(record.targetSummary)?.[1];
+  const elements =
+    summaryElements === undefined ? (record.elementIds?.length ?? 0) : Number(summaryElements);
+  // Older records keep region and drawing counts only in the English summary.
+  const summaryCount = (pattern: RegExp) => Number(pattern.exec(record.targetSummary)?.[1] ?? 0);
+  const regions = record.regionCount ?? summaryCount(/(?:^|, )(\d+) marked regions?\b/);
+  const strokes = record.strokeCount ?? summaryCount(/(?:^|, )(\d+) drawings?\b/);
+  if (elements > 0) {
+    parts.push(
+      resolve(
+        msg`${gtPlural(
+          { count: elements },
+          {
+            one: part`${{ count: elements }} selected element`,
+            other: part`${{ count: elements }} selected elements`,
+          },
+        )}`,
+      ),
+    );
+  }
+  if (regions > 0) {
+    parts.push(
+      resolve(
+        msg`${gtPlural(
+          { count: regions },
+          {
+            one: part`${{ count: regions }} marked region`,
+            other: part`${{ count: regions }} marked regions`,
+          },
+        )}`,
+      ),
+    );
+  }
+  if (strokes > 0) {
+    parts.push(
+      resolve(
+        msg`${gtPlural(
+          { count: strokes },
+          {
+            one: part`${{ count: strokes }} drawing`,
+            other: part`${{ count: strokes }} drawings`,
+          },
+        )}`,
+      ),
+    );
+  }
+  return parts.length === 0 ? record.targetSummary : parts.join(", ");
 }
 
 export function isPullRequestSummaryContext(comment: ReviewCommentPresentation): boolean {
@@ -105,26 +235,97 @@ export function pullRequestContextDisplayState(
   return pullRequest.state === "open" && pullRequest.isDraft ? "draft" : pullRequest.state;
 }
 
-export function pullRequestContextKindLabel(comment: ReviewCommentPresentation): string {
+/** Without `resolve` the label stays English. */
+export function pullRequestContextKindLabel(
+  comment: ReviewCommentPresentation,
+  resolve?: MessageResolver,
+): string {
   const url = comment.pullRequest?.url;
   const host = url === undefined ? null : sourceControlClients.findByChangeRequestUrl(url);
   const term = (host ?? sourceControlClients.get(undefined)).changeRequest.singular;
   const state = pullRequestContextDisplayState(comment);
+  if (resolve !== undefined) {
+    const variables = { term: changeRequestTermKind({ singular: term }) };
+    switch (state) {
+      case null:
+        return resolve(
+          msg`${select(
+            { term: variables.term },
+            {
+              mr: "Merge request",
+              cr: "Change request",
+              other: "Pull request",
+            },
+          )}`,
+        );
+      case "open":
+        return resolve(
+          msg`${select(
+            { term: variables.term },
+            {
+              mr: "Open merge request",
+              cr: "Open change request",
+              other: "Open pull request",
+            },
+          )}`,
+        );
+      case "draft":
+        return resolve(
+          msg`${select(
+            { term: variables.term },
+            {
+              mr: "Draft merge request",
+              cr: "Draft change request",
+              other: "Draft pull request",
+            },
+          )}`,
+        );
+      case "merged":
+        return resolve(
+          msg`${select(
+            { term: variables.term },
+            {
+              mr: "Merged merge request",
+              cr: "Merged change request",
+              other: "Merged pull request",
+            },
+          )}`,
+        );
+      case "closed":
+        return resolve(
+          msg`${select(
+            { term: variables.term },
+            {
+              mr: "Closed merge request",
+              cr: "Closed change request",
+              other: "Closed pull request",
+            },
+          )}`,
+        );
+    }
+  }
   if (state === null) return capitalizeTerm(term);
   return `${capitalizeTerm(state)} ${term}`;
 }
 
-export function previewAnnotationContextLabel(annotation: PreviewAnnotationPayload): string {
+/** Without `resolve` the fallback stays English, for records sent to the agent. */
+export function previewAnnotationContextLabel(
+  annotation: PreviewAnnotationPayload,
+  resolve?: MessageResolver,
+): string {
   const comment = annotation.comment.trim().replace(/\s+/g, " ");
   if (comment) {
     if (comment.length <= PREVIEW_LABEL_MAX_CHARS) return comment;
-    let end = PREVIEW_LABEL_MAX_CHARS - 1;
-    const previous = comment.charCodeAt(end - 1);
-    const next = comment.charCodeAt(end);
-    if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
-    return `${comment.slice(0, end)}…`;
+    const characters = Array.from(comment);
+    let end = 0;
+    for (let units = 0; units + characters[end]!.length < PREVIEW_LABEL_MAX_CHARS; end++) {
+      units += characters[end]!.length;
+    }
+    end = graphemeCutIndex(characters, end);
+    return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}…`;
   }
-  return annotation.pageTitle?.trim() || "Preview annotation";
+  const fallback = msg("Preview annotation");
+  return annotation.pageTitle?.trim() || (resolve ?? mFallback)(fallback);
 }
 
 export function terminalContextReference(context: TerminalContextDraft): ComposerContextReference {
@@ -165,6 +366,51 @@ export function previewAnnotationContextReference(
 
 export function threadContextReference(record: ThreadContextRecord): ComposerContextReference {
   return { kind: "thread", contextId: record.contextId, label: record.label };
+}
+
+export function isResponseContextRecord(
+  record: ComposerContextRecord,
+): record is ResponseContextRecord {
+  return record.kind === "response" && "citation" in record;
+}
+
+export function responseContextReference(record: ResponseContextRecord): ComposerContextReference {
+  return { kind: "response", contextId: record.contextId, label: record.label };
+}
+
+function responseContextLabel(text: string): string {
+  const last = text.charCodeAt(RESPONSE_LABEL_MAX_CHARS - 1);
+  const end =
+    last >= 0xd800 && last <= 0xdbff ? RESPONSE_LABEL_MAX_CHARS - 1 : RESPONSE_LABEL_MAX_CHARS;
+  return sanitizeComposerContextLabel(text.slice(0, end), "response");
+}
+
+/** One record per response, so replying to it again reuses the same reference. */
+export function responseContextRecord(
+  input: Pick<ResponseContextRecord, "citation" | "itemId"> & {
+    readonly subagents: ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly title: string;
+      readonly environmentId?: EnvironmentId;
+    }>;
+  },
+): ResponseContextRecord {
+  return {
+    version: 1,
+    kind: "response",
+    contextId: toKindScopedComposerContextId("response", input.citation.messageId),
+    label: responseContextLabel(input.citation.text),
+    citation: input.citation,
+    itemId: input.itemId,
+    ...(input.subagents.length > 0
+      ? {
+          subagents: input.subagents.slice(0, 20).map(({ title, ...subagent }) => ({
+            ...subagent,
+            title: sanitizeComposerContextLabel(title, "response"),
+          })),
+        }
+      : {}),
+  };
 }
 
 /** One record per machine: mentioning the same machine twice reuses the chip. */
@@ -225,6 +471,7 @@ export function reviewCommentContextRecord(
   };
 }
 
+// Stored in the record and read by the agent, so it stays English.
 function previewAnnotationTargetSummary(annotation: PreviewAnnotationPayload): string {
   const parts: string[] = [];
   const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -239,10 +486,14 @@ export function previewAnnotationContextRecord(
   annotation: PreviewAnnotationPayload,
   options?: { screenshotContextId?: string | undefined },
 ): PreviewAnnotationContextRecord {
-  const targets = annotation.elements.flatMap((target) => {
-    const element = normalizeElementContextSelection(target.element);
-    return element ? [{ id: target.id, element }] : [];
-  });
+  // The screenshot still shows every target; the record keeps as many as it can hold.
+  const targets = annotation.elements
+    .flatMap((target) => {
+      const element = normalizeElementContextSelection(target.element);
+      return element ? [{ id: target.id, element }] : [];
+    })
+    .slice(0, COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX);
+  const styleChanges = annotation.styleChanges.slice(0, COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX);
   return {
     version: 1,
     contextId: previewAnnotationContextId(annotation.id),
@@ -252,12 +503,18 @@ export function previewAnnotationContextRecord(
       "preview-annotation",
     ),
     annotationId: annotation.id,
-    pageUrl: annotation.pageUrl,
-    pageTitle: annotation.pageTitle,
-    comment: annotation.comment.trim(),
+    pageUrl: clampPageUrl(annotation.pageUrl),
+    pageTitle: clampPageTitle(annotation.pageTitle),
+    comment: clampContextText(
+      annotation.comment.trim(),
+      COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+    ),
     targetSummary: previewAnnotationTargetSummary(annotation),
-    styleChanges: annotation.styleChanges.map(
-      (change) => `${change.property}: ${change.previousValue || "(unset)"} → ${change.value}`,
+    styleChanges: styleChanges.map((change) =>
+      truncateString(
+        `${change.property}: ${change.previousValue || "(unset)"} → ${change.value}`,
+        COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
+      ),
     ),
     ...(targets.length > 0
       ? {
@@ -265,7 +522,15 @@ export function previewAnnotationContextRecord(
           elementIds: targets.map((target) => target.id),
         }
       : {}),
-    styleChangeDetails: annotation.styleChanges.map((change) => ({ ...change })),
+    styleChangeDetails: styleChanges.map((change) => ({
+      ...change,
+      selector: clampOptionalShortString(change.selector),
+      previousValue: truncateString(
+        change.previousValue,
+        COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
+      ),
+      value: truncateString(change.value, COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS),
+    })),
     ...(annotation.regions.length > 0 ? { regionCount: annotation.regions.length } : {}),
     ...(annotation.strokes.length > 0 ? { strokeCount: annotation.strokes.length } : {}),
     ...(options?.screenshotContextId !== undefined
@@ -290,39 +555,70 @@ export function fileContextReference(file: ComposerFileAttachment): ComposerCont
   };
 }
 
+export type ComposerContextAttachment =
+  | ComposerImageAttachment
+  | ComposerFileAttachment
+  | (Omit<ComposerImageAttachment, "file"> & {
+      readonly file: File | null;
+      readonly uploadedAttachmentId?: string | undefined;
+    })
+  | ChatImageAttachment
+  | ChatFileAttachment;
+
 export interface BoundComposerAttachment {
-  attachment: ComposerImageAttachment | ComposerFileAttachment;
+  attachment: ComposerContextAttachment;
   attachmentId: string;
+  contextId?: ComposerContextId | undefined;
 }
 
 /** Returns null until the attachment has a server id. */
 export function uploadedAttachmentContextRecord(
-  attachment: ComposerImageAttachment | ComposerFileAttachment,
+  attachment: ComposerContextAttachment,
   upload: AttachmentUploadState | undefined,
+  contextId?: ComposerContextId,
 ): ImageContextRecord | FileContextRecord | null {
   const attachmentId =
-    attachment.type === "file" && attachment.uploadedAttachmentId !== undefined
+    "uploadedAttachmentId" in attachment && attachment.uploadedAttachmentId !== undefined
       ? attachment.uploadedAttachmentId
       : upload?.status === "ready"
         ? upload.attachmentId
         : undefined;
-  return attachmentId === undefined ? null : attachmentContextRecord({ attachment, attachmentId });
+  return attachmentId === undefined
+    ? null
+    : attachmentContextRecord({ attachment, attachmentId, contextId });
+}
+
+/** A clipboard record pastes from the server id, or from local bytes until it has one. */
+export function copyableAttachmentContextRecord(
+  attachment: Extract<ComposerContextAttachment, { file: unknown }>,
+  upload: AttachmentUploadState | undefined,
+): ImageContextRecord | FileContextRecord | null {
+  return (
+    uploadedAttachmentContextRecord(attachment, upload) ??
+    (attachment.file ? attachmentContextRecord({ attachment, attachmentId: attachment.id }) : null)
+  );
 }
 
 export function attachmentContextRecord(
   bound: BoundComposerAttachment,
 ): ImageContextRecord | FileContextRecord {
-  const { attachment, attachmentId } = bound;
+  const { attachment, attachmentId, contextId } = bound;
   const base = {
     version: 1 as const,
-    contextId: toKindScopedComposerContextId(attachment.type, attachment.id),
+    contextId: contextId ?? toKindScopedComposerContextId(attachment.type, attachment.id),
     label: sanitizeComposerContextLabel(attachment.name, attachment.type),
     attachmentId,
     name: attachment.name,
     mimeType: attachment.mimeType,
     sizeBytes: attachment.sizeBytes,
   };
-  return attachment.type === "image" ? { ...base, kind: "image" } : { ...base, kind: "file" };
+  return attachment.type === "image"
+    ? {
+        ...base,
+        kind: "image",
+        ...(attachment.source !== undefined ? { source: attachment.source } : {}),
+      }
+    : { ...base, kind: "file" };
 }
 
 export function buildMessageContext(input: {
@@ -331,6 +627,7 @@ export function buildMessageContext(input: {
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {
   const screenshotAttachmentIds = new Set(
@@ -343,6 +640,7 @@ export function buildMessageContext(input: {
     ...input.reviewComments.map(reviewCommentContextRecord),
     ...(input.threadContexts ?? []),
     ...(input.environmentContexts ?? []),
+    ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>
       previewAnnotationContextRecord(annotation, {
         screenshotContextId: screenshotAttachmentIds.has(annotation.id) ? annotation.id : undefined,
@@ -388,7 +686,13 @@ export function selectedMessageContextFragment(input: {
   const selectedIds = new Set(
     collectComposerContextReferences(input.markdown).map((occurrence) => occurrence.contextId),
   );
-  const records = input.records.filter((record) => selectedIds.has(record.contextId));
+  const retainedIds = new Set(selectedIds);
+  for (const record of input.records) {
+    const known = asKnownContextRecord(record);
+    if (known?.kind !== "preview-annotation" || !known.screenshotContextId) continue;
+    if (selectedIds.has(known.contextId)) retainedIds.add(known.screenshotContextId);
+  }
+  const records = input.records.filter((record) => retainedIds.has(record.contextId));
   if (records.length === 0) return null;
   return encodeComposerContextFragment({
     version: 1,

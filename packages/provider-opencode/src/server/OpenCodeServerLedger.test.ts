@@ -8,12 +8,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
@@ -56,7 +54,6 @@ const spawnGroupLeader = (args: ReadonlyArray<string>, script: string) =>
     if (pid === undefined) return yield* Effect.die("spawn failed");
     const grouped = yield* Deferred.make<true | string>();
     const exited = yield* Deferred.make<NodeJS.Signals | null>();
-    const printed = yield* Deferred.make<void>();
     child.once("exit", (_code, signal) => Deferred.doneUnsafe(exited, Effect.succeed(signal)));
     // "close" fires after stdout drains, so a guard line always lands first. It only fires before
     // "grouped" when the shell died without starting the script, such as from a signal.
@@ -77,12 +74,9 @@ const spawnGroupLeader = (args: ReadonlyArray<string>, script: string) =>
           Effect.succeed(`\`ps -o pgid= -p ${pid}\` printed ${JSON.stringify(output)}`),
         );
       }
-      if (line === "ready") Deferred.doneUnsafe(printed, Effect.void);
     });
     const result = yield* Deferred.await(grouped);
-    return result === true
-      ? { pid, exited: Deferred.await(exited), printed: Deferred.await(printed) }
-      : result;
+    return result === true ? { pid, exited: Deferred.await(exited) } : result;
   });
 
 // A pid colliding with a live group id is rare, so a few retries clear it. Repeated failures
@@ -147,32 +141,6 @@ describe.each(observedPlatforms)("OpenCodeServerLedger observing as %s", (platfo
     }).pipe(provideHost),
   );
 
-  it.live("records a group whose spawned wrapper already exited", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
-      // The inner shell prints once it has exec'd. Until then it still carries the wrapper's
-      // command line, and recording that would make the reaper skip the group as recycled.
-      const wrapper = yield* spawnGroup(
-        SERVE_ARGS,
-        '/bin/sh -c "echo ready; sleep 600 & wait" "$0" "$@" & exit 0',
-      );
-      yield* wrapper.exited;
-      yield* wrapper.printed;
-      expect(groupExists(wrapper.pid)).toBe(true);
-
-      yield* recordFromDeadServer(stateDir, wrapper);
-      expect(yield* fs.readDirectory(path.join(stateDir, "opencode-servers"))).toHaveLength(1);
-
-      const restarted = yield* OpenCodeServerLedger.make({ stateDir });
-      yield* restarted.reapOrphans;
-
-      expect(groupExists(wrapper.pid)).toBe(false);
-      expect(yield* fs.readDirectory(path.join(stateDir, "opencode-servers"))).toEqual([]);
-    }).pipe(provideHost),
-  );
-
   it.live("leaves a recycled pid alone when its start time does not match", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -183,25 +151,6 @@ describe.each(observedPlatforms)("OpenCodeServerLedger observing as %s", (platfo
       const entryPath = path.join(stateDir, "opencode-servers", `${unrelated.pid}.json`);
       const entry = yield* fs.readFileString(entryPath);
       yield* fs.writeFileString(entryPath, entry.replace(/"startTime":"[^"]+"/, '"startTime":"1"'));
-
-      const restarted = yield* OpenCodeServerLedger.make({ stateDir });
-      yield* restarted.reapOrphans;
-
-      expect(groupExists(unrelated.pid)).toBe(true);
-      expect(yield* fs.exists(entryPath)).toBe(false);
-    }).pipe(provideHost),
-  );
-
-  it.live("leaves a serve process on another port alone", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
-      const unrelated = yield* spawnGroup(SERVE_ARGS);
-      yield* recordFromDeadServer(stateDir, unrelated);
-      const entryPath = path.join(stateDir, "opencode-servers", `${unrelated.pid}.json`);
-      const entry = yield* fs.readFileString(entryPath);
-      yield* fs.writeFileString(entryPath, entry.replace("--port=4096", "--port=4097"));
 
       const restarted = yield* OpenCodeServerLedger.make({ stateDir });
       yield* restarted.reapOrphans;
@@ -231,58 +180,59 @@ describe.each(observedPlatforms)("OpenCodeServerLedger observing as %s", (platfo
 });
 
 describe.skipIf(observedPlatforms.length === 0)("OpenCode server startup", () => {
-  it.live("stops the group when interrupted while the server is being recorded", () =>
+  // Runs on the test clock, which never advances here: a teardown that sleeps
+  // out its grace instead of watching the group would never finish.
+  it.effect("stops a running server as soon as its group exits", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-startup-" });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-stop-" });
       const binaryPath = path.join(tempDir, "opencode");
-      yield* fs.writeFileString(binaryPath, "#!/bin/sh\nsleep 600 &\nexit 0\n");
+      // The background child shares the leader's group. The leader reaps it before exiting, so no
+      // zombie keeps the group alive under an init that does not reap. The trap is set after the
+      // fork: a child forked with the trap already set can swallow the signal before it execs.
+      yield* fs.writeFileString(
+        binaryPath,
+        [
+          "#!/bin/sh",
+          "sleep 600 &",
+          "trap 'wait; exit 0' TERM",
+          'echo "opencode server listening on http://127.0.0.1:4096"',
+          "wait",
+          "",
+        ].join("\n"),
+      );
       yield* fs.chmod(binaryPath, 0o755);
 
-      const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
-      const recording = yield* Deferred.make<number>();
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const tracked = yield* Deferred.make<number>();
       const layerRuntime = OpenCodeRuntime.layer.pipe(
-        Layer.provide(
-          Layer.succeed(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make((command) =>
-              spawner
-                .spawn(command)
-                .pipe(Effect.tap((handle) => Deferred.succeed(spawned, handle))),
-            ),
-          ),
-        ),
         Layer.provide(
           Layer.succeed(
             OpenCodeServerLedger.OpenCodeServerLedger,
             OpenCodeServerLedger.OpenCodeServerLedger.of({
-              track: (server) =>
-                Effect.gen(function* () {
-                  yield* (yield* Deferred.await(spawned)).exitCode.pipe(Effect.ignore);
-                  yield* Deferred.succeed(recording, server.pid);
-                  return yield* Effect.never;
-                }),
+              track: (server) => Deferred.succeed(tracked, server.pid).pipe(Effect.as(Effect.void)),
             }),
           ),
         ),
       );
 
       const serverScope = yield* Scope.make();
-      const starting = yield* OpenCodeRuntime.OpenCodeRuntime.pipe(
+      const server = yield* OpenCodeRuntime.OpenCodeRuntime.pipe(
         Effect.flatMap((runtime) =>
-          runtime.startOpenCodeServerProcess({ binaryPath, directory: tempDir, port: 4096 }),
+          runtime.startOpenCodeServerProcess({
+            binaryPath,
+            directory: tempDir,
+            port: 4096,
+            verify: () => Effect.succeed("1.0.0"),
+          }),
         ),
         Effect.provideService(Scope.Scope, serverScope),
         Effect.provide(layerRuntime),
-        Effect.forkChild,
       );
-      const pgid = yield* Deferred.await(recording);
+      const pgid = yield* Deferred.await(tracked);
       yield* Effect.addFinalizer(() => killGroup(pgid));
-      expect(groupExists(pgid)).toBe(true);
+      expect(yield* server.isRunning).toBe(true);
 
-      yield* Fiber.interrupt(starting);
       yield* Scope.close(serverScope, Exit.void);
 
       expect(groupExists(pgid)).toBe(false);

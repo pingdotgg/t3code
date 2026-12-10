@@ -1,17 +1,28 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-
 import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
+import { type SettingsSearchItem } from "./settingsSearch";
 
-vi.mock("./useAvailableSettingsSearchItems", () => ({
-  useAvailableSettingsSearchItems: () => [
-    { id: "theme", title: "Theme", to: "/settings/appearance" },
-  ],
+const THEME_ITEM: SettingsSearchItem = { id: "theme", title: "Theme", to: "/settings/appearance" };
+const settingsSearch = vi.hoisted((): { items: ReadonlyArray<SettingsSearchItem> } => ({
+  items: [],
 }));
 
+function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM]) {
+  settingsSearch.items = items;
+}
+
+vi.mock("./useAvailableSettingsSearchItems", () => ({
+  useAvailableSettingsSearchItems: () => settingsSearch.items,
+  useHasSecretProvidersEnvironment: () => false,
+  useHasMcpGatewayEnvironment: () => false,
+}));
+vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+
 it("ignores composing keys in the search", async () => {
+  setup();
   await using screen = await render(
     <SidebarProvider defaultOpen>
       <SettingsSidebarNav pathname="/settings/general" />

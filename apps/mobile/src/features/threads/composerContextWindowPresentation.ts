@@ -1,4 +1,7 @@
 import type { MenuAction } from "@react-native-menu/menu";
+import { msg } from "gt-react-native";
+
+import { m, type MessageResolver } from "../../i18n/messages";
 
 const OVERLOADED_PERCENTAGE = 90;
 
@@ -36,15 +39,18 @@ export const COMPACT_CONTEXT_ACTION_ID = "compact-context";
  * on both platforms render only action rows, so the usage numbers ride in a
  * disabled row under the menu title.
  */
-export function resolveComposerContextWindowPresentation(input: {
-  readonly usage: {
-    readonly usedTokens: number;
-    readonly maxTokens: number | null;
-    readonly usedPercentage: number | null;
-  };
-  /** Null when the provider has no /compact command. */
-  readonly compact: { readonly disabledReason: string | null } | null;
-}) {
+export function resolveComposerContextWindowPresentation(
+  input: {
+    readonly usage: {
+      readonly usedTokens: number;
+      readonly maxTokens: number | null;
+      readonly usedPercentage: number | null;
+    };
+    /** Null when the provider has no /compact command. */
+    readonly compact: { readonly disabledReason: string | null } | null;
+  },
+  resolve: MessageResolver = m,
+) {
   const used = formatContextWindowTokens(input.usage.usedTokens);
   // Null whenever the provider did not report a window size to measure against.
   const percentage = formatContextWindowPercentage(input.usage.usedPercentage);
@@ -54,7 +60,7 @@ export function resolveComposerContextWindowPresentation(input: {
       id: "usage",
       title:
         percentage === null
-          ? `${used} tokens`
+          ? resolve(msg`${{ used }} tokens`)
           : `${percentage} · ${used} / ${formatContextWindowTokens(input.usage.maxTokens)}`,
       attributes: { disabled: true },
     },
@@ -62,7 +68,7 @@ export function resolveComposerContextWindowPresentation(input: {
   if (input.compact !== null) {
     actions.push({
       id: COMPACT_CONTEXT_ACTION_ID,
-      title: "Compact context",
+      title: resolve(msg("Compact context")),
       image: "arrow.down.right.and.arrow.up.left",
       ...(input.compact.disabledReason === null ? {} : { subtitle: input.compact.disabledReason }),
       attributes: { disabled: input.compact.disabledReason !== null },
@@ -73,8 +79,8 @@ export function resolveComposerContextWindowPresentation(input: {
     overloaded: fillPercentage > OVERLOADED_PERCENTAGE,
     accessibilityLabel:
       percentage === null
-        ? `Context window ${used} tokens used`
-        : `Context window ${percentage} used`,
+        ? resolve(msg`Context window ${{ used }} tokens used`)
+        : resolve(msg`Context window ${{ percentage }} used`),
     actions,
   };
 }

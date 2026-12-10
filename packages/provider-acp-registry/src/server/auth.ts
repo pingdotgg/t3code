@@ -5,12 +5,14 @@ import {
 } from "@t3tools/contracts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -28,21 +30,65 @@ import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRunti
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 const MAX_ERROR_MESSAGE_LENGTH = 500;
+const errorGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-export const formatFailureDetail = (detail: string, cause?: unknown): string => {
-  const unwrapped = Cause.isCause(cause) ? Cause.squash(cause) : cause;
-  if (isAcpRequestError(unwrapped)) {
-    let message = unwrapped.errorMessage.trim();
-    if (message.length > MAX_ERROR_MESSAGE_LENGTH) {
-      message = `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH).trimEnd()}…`;
+const appendDetail = (detail: string, reason: string): string => {
+  let message = reason.trim();
+  if (message.length > MAX_ERROR_MESSAGE_LENGTH) {
+    let end = 0;
+    for (const { index, segment } of errorGraphemes.segment(message)) {
+      if (index + segment.length > MAX_ERROR_MESSAGE_LENGTH) break;
+      end = index + segment.length;
     }
-    if (message.length > 0) {
-      const trimmed = detail.trimEnd();
-      const prefix = trimmed.endsWith(".") ? `${trimmed} ` : `${trimmed}. `;
-      return `${prefix}${message}`;
-    }
+    message = `${message.slice(0, end).trimEnd()}…`;
   }
-  return detail;
+  if (message.length === 0) return detail;
+  const trimmed = detail.trimEnd();
+  const prefix = trimmed.endsWith(".") ? `${trimmed} ` : `${trimmed}. `;
+  return `${prefix}${message}`;
+};
+
+const requestError = (cause: unknown) => {
+  const unwrapped = Cause.isCause(cause) ? Cause.squash(cause) : cause;
+  return isAcpRequestError(unwrapped) ? unwrapped : undefined;
+};
+
+const formatFailureDetail = (detail: string, cause?: unknown): string => {
+  const error = requestError(cause);
+  return error ? appendDetail(detail, error.errorMessage) : detail;
+};
+
+// JSON-RPC leaves `data` open. The ACP SDKs put the reason behind a generic message there, as a
+// string or as `details`. It stays in the cause and is only read to present the failed state.
+const describeFailure = (error: ProviderSetupError): string => {
+  const data = requestError(error.cause)?.data;
+  const details =
+    typeof data === "string"
+      ? data
+      : Predicate.hasProperty(data, "details") && typeof data.details === "string"
+        ? data.details
+        : "";
+  return error.detail.includes(details.trim()) ? error.detail : appendDetail(error.detail, details);
+};
+
+const MAX_LOGIN_OUTPUT_LINES = 5;
+
+const lastPrintedLines = (output: string): string => {
+  const lines = NodeUtil.stripVTControlCharacters(output)
+    .split("\n")
+    .map((line) => line.trimEnd())
+    // A carriage return inside a line redraws it, so only the text after the last one is visible.
+    .map((line) => line.slice(line.lastIndexOf("\r") + 1).trim())
+    .filter((line) => line.length > 0)
+    .slice(-MAX_LOGIN_OUTPUT_LINES)
+    .join(" ");
+  if (lines.length <= MAX_ERROR_MESSAGE_LENGTH) return lines;
+  let tail = lines.slice(-(MAX_ERROR_MESSAGE_LENGTH - 1));
+  const firstCodeUnit = tail.charCodeAt(0);
+  if (firstCodeUnit >= 0xdc00 && firstCodeUnit <= 0xdfff) {
+    tail = tail.slice(1);
+  }
+  return `…${tail.trimStart()}`;
 };
 
 type Runtime = Pick<
@@ -206,7 +252,10 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           failure("start", "Could not open the provider sign-in terminal.", cause),
         ),
       );
+    // Kept in the callback so output that arrives just before exit is not lost to the reader.
+    let printed = "";
     const detachData = process.onData((data) => {
+      printed = (printed + data).slice(-4_096);
       Queue.offerUnsafe(output, data.slice(-16_384));
     });
     const detachExit = process.onExit(({ exitCode }) => {
@@ -231,7 +280,8 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             ? Effect.try({
                 try: () => {
                   if (response.size) process.resize(response.size.cols, response.size.rows);
-                  if (response.data) process.write(response.data);
+                  if (response.data)
+                    process.write(PtyAdapter.ptyInput(response.data, response.binary));
                 },
                 catch: () =>
                   failure("respond", "The provider sign-in terminal is no longer available."),
@@ -249,7 +299,14 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       Effect.forkScoped,
     );
     if ((yield* Deferred.await(exited)) !== 0)
-      return yield* failure("start", "The provider login command did not finish successfully.");
+      return yield* new ProviderSetupError({
+        instanceId: options.instanceId,
+        operation: "start",
+        detail: appendDetail(
+          "The provider login command did not finish successfully.",
+          lastPrintedLines(printed),
+        ),
+      });
   });
 
   const authenticate = Effect.fn("AcpRegistryAuth.authenticate")(function* (
@@ -382,5 +439,6 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     ...(options.settings.authMethodId ? { defaultMethodId: options.settings.authMethodId } : {}),
     authenticate,
     logout: signOut,
+    describeFailure,
   });
 });

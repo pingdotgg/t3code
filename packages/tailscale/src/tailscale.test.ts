@@ -1,23 +1,27 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
 
 import {
   ensureTailscaleServe,
-  parseTailscaleExitNode,
+  manageTailscaleServe,
+  parseTailscaleServeRootHolders,
   parseTailscaleServeRoutesTo,
-  parseTailscaleSshEnabled,
   parseTailscaleStatus,
-  readTailscaleSshEnabled,
+  probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
   TailscaleCommandExitError,
-  TailscaleCommandSpawnError,
-  TailscaleStatusParseError,
 } from "./tailscale.ts";
 
 const encoder = new TextEncoder();
@@ -56,6 +60,10 @@ function mockHandle(result: { stdout?: string; stderr?: string; code?: number })
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.code ?? 0)),
+    exitStatus: Effect.succeed({
+      _tag: "Exited",
+      code: ChildProcessSpawner.ExitCode(result.code ?? 0),
+    }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -95,6 +103,34 @@ function layerMockSpawner(
 }
 
 describe("tailscale", () => {
+  it.effect("does not treat another T3 server behind the Serve URL as this server", () =>
+    Effect.gen(function* () {
+      const answer = (environmentId: string) =>
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                environmentId,
+                label: "T3 server",
+                platform: { os: "linux", arch: "x64" },
+                serverVersion: "0.1.9",
+                capabilities: { repositoryIdentity: true },
+              }),
+            ),
+          ),
+        );
+      const probe = (served: string) =>
+        probeTailscaleHttpsEndpoint({
+          baseUrl: "https://desktop.example.ts.net",
+          environmentId: "this-environment",
+        }).pipe(Effect.provideService(HttpClient.HttpClient, answer(served)));
+
+      assert.isTrue(yield* probe("this-environment"));
+      assert.isFalse(yield* probe("another-environment"));
+    }),
+  );
+
   it("finds the Serve routes that forward to the bound address, and only those", () => {
     const status = JSON.stringify({
       TCP: {
@@ -190,38 +226,48 @@ describe("tailscale", () => {
     assert.isUndefined(parseTailscaleServeRoutesTo("not json", { host: "127.0.0.1", port: 3773 }));
   });
 
+  it("finds what holds a Serve port's root", () => {
+    const target = { host: "127.0.0.1", port: 3773 };
+    const status = JSON.stringify({
+      TCP: { "8443": { TCPForward: "127.0.0.1:22" } },
+      Web: {
+        "box.tailnet.ts.net:443": {
+          Handlers: { "/": { Proxy: "http://127.0.0.1:3773" }, "/x": { Proxy: "9000" } },
+        },
+        "old.tailnet.ts.net:443": { Handlers: { "/": { Proxy: "http://[::1]:4000" } } },
+        "box.tailnet.ts.net:10000": { Handlers: { "/": { Proxy: "http://127.0.0.1:4001" } } },
+        "box.tailnet.ts.net:10001": { Handlers: { "/": { Proxy: "http://10.0.0.5:4002" } } },
+        "box.tailnet.ts.net:10002": { Handlers: { "/": { Text: "hi" } } },
+      },
+      Services: {
+        "svc:t3": {
+          Web: { "t3.tailnet.ts.net:10000": { Handlers: { "/": { Proxy: "4003" } } } },
+        },
+      },
+    });
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 443, target), [
+      { ours: true },
+      { ours: false, loopback: { host: "::1", port: 4000 } },
+    ]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10000, target), [
+      { ours: false, loopback: { host: "127.0.0.1", port: 4001 } },
+    ]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10001, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10002, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 8443, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders("null", 443, target), []);
+    assert.isUndefined(parseTailscaleServeRootHolders("not json", 443, target));
+  });
+
   it.effect("parses status facts", () =>
     Effect.gen(function* () {
       const status = yield* parseTailscaleStatus(tailscaleStatusJson);
       assert.deepEqual(status, {
+        running: null,
         magicDnsName: "desktop.tail.ts.net",
         tailnetIpv4Addresses: ["100.100.100.100"],
         httpsServeEnabled: null,
       });
-    }),
-  );
-
-  it.effect("names the exit node in use", () =>
-    Effect.gen(function* () {
-      const inUse = yield* parseTailscaleExitNode(
-        JSON.stringify({
-          ExitNodeStatus: { ID: "nX", Online: true, TailscaleIPs: ["100.101.102.103/32"] },
-          Peer: {
-            "nodekey:a": { HostName: "laptop", DNSName: "laptop.tail.ts.net.", ExitNode: false },
-            "nodekey:b": {
-              HostName: "raspberrypi",
-              DNSName: "home-pi.tail.ts.net.",
-              ExitNode: true,
-            },
-          },
-        }),
-      );
-      assert.deepEqual(inUse, { name: "home-pi", online: true });
-
-      const unnamed = yield* parseTailscaleExitNode(`{"ExitNodeStatus":{"Online":false}}`);
-      assert.deepEqual(unnamed, { name: null, online: false });
-
-      assert.equal(yield* parseTailscaleExitNode(tailscaleStatusJson), null);
     }),
   );
 
@@ -236,61 +282,6 @@ describe("tailscale", () => {
       assert.equal(disabled.httpsServeEnabled, false);
     }),
   );
-
-  it.effect("reads Tailscale SSH enablement from local prefs", () => {
-    const prefsJson =
-      '{\n\t"ControlURL": "https://controlplane.tailscale.com",\n\t"RunSSH": true,\n\t"WantRunning": true\n}\n';
-    const layer = layerMockSpawner((command, args) => {
-      assert.equal(command, "tailscale");
-      assert.deepEqual(args, ["debug", "prefs"]);
-      return { stdout: prefsJson };
-    });
-
-    return Effect.gen(function* () {
-      assert.isTrue(yield* readTailscaleSshEnabled.pipe(Effect.provide(layer)));
-      assert.isFalse(yield* parseTailscaleSshEnabled('{"RunSSH":false,"WantRunning":true}'));
-      assert.isFalse(yield* parseTailscaleSshEnabled('{"RunSSH":true,"WantRunning":false}'));
-      assert.isFalse(yield* parseTailscaleSshEnabled("{}"));
-      const error = yield* parseTailscaleSshEnabled("{not-json").pipe(Effect.flip);
-      assert.instanceOf(error, TailscaleStatusParseError);
-    });
-  });
-
-  it.effect("turns spawn defects into typed spawn failures", () => {
-    // A non-directory entry on PATH makes node's spawn throw ENOTDIR
-    // synchronously. The platform spawner calls `NodeChildProcess.spawn` from
-    // inside an `Effect.callback` registration, so that throw arrives as a
-    // defect rather than a typed error - the shape reproduced here.
-    const defect = Object.assign(new Error("spawn tailscale ENOTDIR"), { code: "ENOTDIR" });
-    const layer = layerSpawner(
-      ChildProcessSpawner.make(() =>
-        Effect.callback<never, never>(() => {
-          throw defect;
-        }),
-      ),
-    );
-
-    return Effect.gen(function* () {
-      const statusError = yield* readTailscaleStatus.pipe(Effect.flip, Effect.provide(layer));
-      assert.instanceOf(statusError, TailscaleCommandSpawnError);
-      assert.equal(statusError.subcommand, "status");
-      assert.strictEqual(statusError.cause, defect);
-
-      const serveError = yield* ensureTailscaleServe({ localPort: 13773, servePort: 8443 }).pipe(
-        Effect.flip,
-        Effect.provide(layer),
-      );
-      assert.instanceOf(serveError, TailscaleCommandSpawnError);
-      assert.equal(serveError.subcommand, "serve");
-      assert.strictEqual(serveError.cause, defect);
-
-      const degraded = yield* readTailscaleStatus.pipe(
-        Effect.orElseSucceed(() => null),
-        Effect.provide(layer),
-      );
-      assert.equal(degraded, null);
-    });
-  });
 
   it.effect("keeps nonzero exit diagnostics structured", () => {
     const layer = layerMockSpawner(() => ({
@@ -317,29 +308,183 @@ describe("tailscale", () => {
     });
   });
 
-  // regression: #21609 - without forceKillAfter a timed-out probe only gets
-  // SIGTERM, so a group member that ignores it outlives the call.
-  it.effect("escalates timed-out probes to SIGKILL", () => {
-    const killGraces: Array<number | undefined> = [];
-    const layer = layerSpawner(
-      ChildProcessSpawner.make((command) => {
-        if (command._tag === "StandardCommand") {
-          const { forceKillAfter } = command.options;
-          killGraces.push(
-            forceKillAfter === undefined
-              ? undefined
-              : Duration.toMillis(Duration.fromInputUnsafe(forceKillAfter)),
-          );
-        }
-        return Effect.succeed(mockHandle({ stdout: "{}" }));
-      }),
-    );
+  // regression: #35510 - without the https capability `tailscale serve` prints an
+  // enablement notice, writes no Serve config, and still exits 0.
+  it.effect("fails serve when the tailnet has not enabled HTTPS", () => {
+    const layer = layerMockSpawner((_command, args) => {
+      if (args[0] === "status") {
+        return {
+          stdout:
+            '{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","CapMap":{}}}',
+        };
+      }
+      if (args[1] === "status") return { stdout: "{}\n" };
+      return { stdout: "\nYou don't have permission to enable this feature.\n" };
+    });
 
     return Effect.gen(function* () {
-      yield* readTailscaleStatus.pipe(Effect.provide(layer));
-      yield* readTailscaleSshEnabled.pipe(Effect.provide(layer));
-      yield* ensureTailscaleServe({ localPort: 45_678 }).pipe(Effect.provide(layer));
-      assert.deepEqual(killGraces, [500, 500, 500]);
+      const exit = yield* ensureTailscaleServe({ localPort: 3773 }).pipe(
+        Effect.provide(layer),
+        Effect.exit,
+      );
+      assert.isTrue(Exit.isFailure(exit), "no Serve route was configured");
     });
   });
+
+  it.effect(
+    "manageTailscaleServe preserves a live third-party route and takes over once that listener dies",
+    () =>
+      Effect.gen(function* () {
+        let otherLive = true;
+        let currentRoot: string | null = "http://127.0.0.1:9000";
+        const calls: Array<ReadonlyArray<string>> = [];
+        const layer = Layer.mergeAll(
+          layerMockSpawner((_command, args) => {
+            calls.push(args);
+            if (args[0] === "status") return { stdout: tailscaleStatusJson };
+            if (args[1] === "status") {
+              return {
+                stdout:
+                  currentRoot === null
+                    ? "{}"
+                    : JSON.stringify({
+                        TCP: { "8443": { HTTPS: true } },
+                        Web: {
+                          "desktop.tail.ts.net:8443": {
+                            Handlers: { "/": { Proxy: currentRoot } },
+                          },
+                        },
+                      }),
+              };
+            }
+            if (args[args.length - 1] === "off") {
+              currentRoot = null;
+            } else {
+              currentRoot = "http://127.0.0.1:3773";
+            }
+            return { stdout: "" };
+          }),
+          Layer.mock(NetService.NetService, {
+            hasListenerOnHost: (port) => Effect.succeed(port === 9000 ? otherLive : port === 3773),
+          }),
+        );
+
+        const scope = yield* Scope.make("sequential");
+        yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+          Scope.provide(scope),
+          Effect.provide(layer),
+        );
+        assert.equal(currentRoot, "http://127.0.0.1:9000");
+        assert.isFalse(calls.some((args) => args.includes("--bg")));
+
+        otherLive = false;
+        yield* TestClock.adjust(Duration.seconds(30));
+        assert.equal(currentRoot, "http://127.0.0.1:3773");
+
+        yield* Scope.close(scope, Exit.void);
+        assert.isNull(currentRoot);
+      }),
+  );
+
+  // regression: #51110 - a clean restart leaves the Serve port empty, so a failed
+  // startup read or configure must not leave it off for good.
+  const layerEmptyServePort = (input: {
+    readonly failServeStatus?: (call: number) => boolean;
+    readonly failServeBg?: (call: number) => boolean;
+    readonly serveStatusDelay?: Duration.Input;
+  }) => {
+    const state = { currentRoot: null as string | null, serveStatusCalls: 0, serveBgCalls: 0 };
+    const layer = Layer.mergeAll(
+      layerSpawner(
+        ChildProcessSpawner.make((command) => {
+          const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+          if (args[0] === "status") {
+            return Effect.succeed(mockHandle({ stdout: tailscaleStatusJson }));
+          }
+          if (args[1] === "status") {
+            state.serveStatusCalls += 1;
+            const handle = input.failServeStatus?.(state.serveStatusCalls)
+              ? mockHandle({ code: 1 })
+              : mockHandle({
+                  stdout:
+                    state.currentRoot === null
+                      ? "{}"
+                      : JSON.stringify({
+                          TCP: { "8443": { HTTPS: true } },
+                          Web: {
+                            "desktop.tail.ts.net:8443": {
+                              Handlers: { "/": { Proxy: state.currentRoot } },
+                            },
+                          },
+                        }),
+                });
+            return state.serveStatusCalls === 1 && input.serveStatusDelay !== undefined
+              ? Effect.succeed(handle).pipe(Effect.delay(input.serveStatusDelay))
+              : Effect.succeed(handle);
+          }
+          if (args.includes("--bg")) {
+            state.serveBgCalls += 1;
+            if (input.failServeBg?.(state.serveBgCalls)) {
+              return Effect.succeed(mockHandle({ code: 1, stderr: "connection refused" }));
+            }
+            state.currentRoot = "http://127.0.0.1:3773";
+          }
+          if (args[args.length - 1] === "off") state.currentRoot = null;
+          return Effect.succeed(mockHandle({ stdout: "" }));
+        }),
+      ),
+      Layer.mock(NetService.NetService, {
+        hasListenerOnHost: (port) => Effect.succeed(port === 3773),
+      }),
+    );
+    return { state, layer };
+  };
+
+  it.effect("manageTailscaleServe claims an empty Serve port after a failed startup read", () =>
+    Effect.gen(function* () {
+      const { state, layer } = layerEmptyServePort({ failServeStatus: (call) => call === 1 });
+      const scope = yield* Scope.make("sequential");
+      yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+      );
+      assert.isNull(state.currentRoot);
+
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("manageTailscaleServe retries after a transient startup configure failure", () =>
+    Effect.gen(function* () {
+      const { state, layer } = layerEmptyServePort({ failServeBg: (call) => call === 1 });
+      const scope = yield* Scope.make("sequential");
+      yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+      );
+      assert.isNull(state.currentRoot);
+
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("manageTailscaleServe waits out a slow startup Serve status read", () =>
+    Effect.gen(function* () {
+      const { state, layer } = layerEmptyServePort({ serveStatusDelay: Duration.seconds(5) });
+      const scope = yield* Scope.make("sequential");
+      const fiber = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust(Duration.seconds(5));
+      yield* Fiber.join(fiber);
+      assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
 });

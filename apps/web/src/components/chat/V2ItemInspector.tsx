@@ -1,7 +1,16 @@
+import { T, Var, useGT } from "gt-react";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
-import type { EnvironmentId, OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import {
+  fileReadExcerpt,
+  fileSearchFailureText,
   isJsonToolText,
+  toolArgumentLanguage,
   toolCallLines,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
@@ -9,25 +18,34 @@ import {
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
-import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
 import { ExternalLinkIcon } from "lucide-react";
 import { memo, type ReactNode, Suspense, use } from "react";
 
+import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
+import { useOpenLink } from "../../browser/useOpenLink";
+import { isElectron } from "../../env";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
-import { resolveDiffThemeName } from "../../lib/diffRendering";
+import { useDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { useTurnItemDetail } from "../../state/queries";
-import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { Button } from "../ui/button";
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
+import { FileReadResult } from "./FileReadResult";
+import { FileSearchResults } from "./FileSearchResults";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import type { TurnItemSource } from "./timelineRowContext";
+import {
+  fileChangeInspectorPaths,
+  fileReadNotFoundText,
+  fileSearchInspectorShowsPattern,
+} from "./V2ItemInspector.logic";
 
 interface V2ItemInspectorProps {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
@@ -39,6 +57,19 @@ interface V2ItemInspectorProps {
   readonly source?: TurnItemSource | undefined;
 }
 
+function jsonWithWrapPoints(text: string): ReactNode {
+  if (!/[,:]/u.test(text)) return text;
+  const parts: ReactNode[] = [];
+  let start = 0;
+  for (const { index } of text.matchAll(/[,:](?!\s)/gu)) {
+    const end = index + 1;
+    parts.push(text.slice(start, end), <wbr key={end} />);
+    start = end;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
 function SyntaxTokens({
   text,
   language,
@@ -46,17 +77,17 @@ function SyntaxTokens({
   readonly text: string;
   readonly language: "json" | "typescript" | "html";
 }) {
-  const resolvedTheme = useRenderedAppearance();
+  const diffThemeName = useDiffThemeName(useRenderedAppearance());
   const highlighter = use(getSyntaxHighlighterPromise(language));
   const { tokens } = highlighter.codeToTokens(text, {
     lang: language,
-    theme: resolveDiffThemeName(resolvedTheme),
+    theme: diffThemeName,
   });
   return tokens.flatMap((line, lineIndex) => [
     lineIndex > 0 ? "\n" : "",
     ...line.map((token) => (
       <span key={token.offset} style={{ color: token.color }}>
-        {token.content}
+        {language === "json" ? jsonWithWrapPoints(token.content) : token.content}
       </span>
     )),
   ]);
@@ -69,26 +100,34 @@ function StructuredValue({
   value,
   highlightJson = false,
   language,
+  inline = false,
 }: {
   readonly value: unknown;
   readonly highlightJson?: boolean;
   readonly language?: "typescript" | "html" | "json";
+  readonly inline?: boolean;
 }) {
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  const isJson = highlightJson && isJsonToolText(text);
   if (!text) return null;
+  const syntax = language ?? (highlightJson && isJsonToolText(text) ? "json" : undefined);
+  const fallback = syntax === "json" ? jsonWithWrapPoints(text) : text;
+  const Tag = inline ? "span" : "pre";
   return (
-    <pre className={cn("max-h-80 overflow-auto text-muted-foreground", monoClassName)}>
-      {language || isJson ? (
-        <RenderErrorBoundary fallback={text}>
-          <Suspense fallback={text}>
-            <SyntaxTokens text={text} language={language ?? "json"} />
+    <Tag
+      className={
+        inline ? undefined : cn("max-h-80 overflow-auto text-muted-foreground", monoClassName)
+      }
+    >
+      {syntax ? (
+        <RenderErrorBoundary fallback={fallback}>
+          <Suspense fallback={fallback}>
+            <SyntaxTokens text={text} language={syntax} />
           </Suspense>
         </RenderErrorBoundary>
       ) : (
-        text
+        fallback
       )}
-    </pre>
+    </Tag>
   );
 }
 
@@ -98,6 +137,7 @@ function useFetchedTurnItem(
   source: TurnItemSource | undefined,
   skip = false,
 ) {
+  const gt = useGT();
   const wireItem = projectedItem.item;
   const fetches = !skip && turnItemNeedsDetailFetch(wireItem);
   const detail = useTurnItemDetail(
@@ -124,7 +164,7 @@ function useFetchedTurnItem(
         item !== wireItem
           ? null
           : detail.data?.item === null
-            ? "Output is no longer available."
+            ? gt`Output is no longer available.`
             : detail.error,
       empty: fetches && item !== wireItem,
     },
@@ -142,42 +182,148 @@ interface ToolOutputState {
 }
 
 function ToolOutputImages(props: ToolOutputState) {
+  const gt = useGT();
   return props.images.map((resource) => (
     <ChatMarkdownAssetImage
       key={resource.index}
       environmentId={props.environmentId}
       resource={resource}
-      alt="Tool output image"
+      alt={gt`Tool output image`}
       maxHeightRem={16}
       onImageExpand={props.onImageExpand}
     />
   ));
 }
 
+export function TurnItemDetailStatus(props: {
+  readonly pending: boolean;
+  readonly error: string | null;
+  readonly unavailable?: boolean;
+}) {
+  const gt = useGT();
+  if (props.pending) {
+    return (
+      <div className="text-muted-foreground text-xs italic">
+        <T>Loading output…</T>
+      </div>
+    );
+  }
+  if (props.unavailable) {
+    return (
+      <div className="text-muted-foreground text-xs italic">
+        {gt`Output is no longer available.`}
+      </div>
+    );
+  }
+  if (props.error) {
+    return (
+      <div className="text-destructive text-xs">
+        <T>
+          Couldn&apos;t load output: <Var>{props.error}</Var>
+        </T>
+      </div>
+    );
+  }
+  return null;
+}
+
 function ToolOutput(props: ToolOutputState) {
   return props.output ? (
     <StructuredValue value={props.output} highlightJson />
   ) : props.pending ? (
-    <div className="text-muted-foreground italic">Loading output…</div>
+    <div className="text-muted-foreground italic">
+      <T>Loading output…</T>
+    </div>
   ) : props.error ? (
-    <div className="text-destructive">Couldn&apos;t load output: {props.error}</div>
+    <div className="text-destructive">
+      <T>
+        Couldn&apos;t load output: <Var>{props.error}</Var>
+      </T>
+    </div>
   ) : props.empty && props.images.length === 0 ? (
-    <div className="text-muted-foreground italic">No output.</div>
+    <div className="text-muted-foreground italic">
+      <T>No output.</T>
+    </div>
   ) : null;
 }
 
 export function FetchedToolOutput(props: {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly environmentId: EnvironmentId;
+  readonly fileRead: boolean;
+  readonly cwd: string | undefined;
+  readonly workspaceRoot: string | undefined;
+  readonly fallbackBody: ReactNode;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
+  readonly showsViewedImage?: boolean;
 }) {
-  const { output } = useFetchedTurnItem(props.projectedItem, props.environmentId, props.source);
+  const { item, output } = useFetchedTurnItem(
+    props.projectedItem,
+    props.environmentId,
+    props.source,
+  );
+  const excerpt =
+    props.fileRead && !props.showsViewedImage && output.images.length === 0
+      ? fileReadExcerpt(item)
+      : null;
+  if (excerpt) return <FileReadResult excerpt={excerpt} workspaceRoot={props.workspaceRoot} />;
+
+  const missingFile = props.fileRead ? fileReadNotFoundText(item, output.output, props.cwd) : null;
+  if (missingFile && output.images.length === 0) {
+    return <p className={cn(monoClassName, "wrap-anywhere text-destructive")}>{missingFile}</p>;
+  }
+
+  const showFallback = !(props.fileRead && item.status === "failed" && output.pending);
   return (
-    <div className={cn("mt-1.5 space-y-1.5", monoClassName)}>
-      <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
-      <ToolOutput {...output} onImageExpand={props.onImageExpand} />
-    </div>
+    <>
+      {showFallback ? props.fallbackBody : null}
+      <div className={cn("mt-1.5 space-y-1.5", monoClassName)}>
+        <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
+        <ToolOutput
+          {...output}
+          empty={output.empty && !props.showsViewedImage}
+          onImageExpand={props.onImageExpand}
+        />
+      </div>
+    </>
+  );
+}
+
+function WebSearchResultLink(props: {
+  readonly href: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly children: ReactNode;
+}) {
+  const openLink = useOpenLink(props.threadRef);
+  // Subscribe so the synchronous _blank decision sees hydrated settings, as ChatMarkdown does.
+  const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
+  return (
+    <a
+      href={props.href}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+      onClick={(event) => {
+        if (
+          resolveLinkTarget({
+            url: props.href,
+            event,
+            preference: linkTargetPreference,
+            canOpenInApp: canOpenLinksInApp(props.threadRef),
+          }) !== "app" &&
+          // Chromium downloads Alt-clicked links, so desktop sends them to the system browser itself.
+          !(isElectron && event.altKey)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        void openLink(props.href, { event }).catch(console.error);
+      }}
+    >
+      {props.children}
+      <ExternalLinkIcon className="size-3" />
+    </a>
   );
 }
 
@@ -185,7 +331,7 @@ function ToolCallBody(
   props: ToolOutputState & {
     readonly command?: string;
     readonly args?: unknown;
-    readonly toolName?: string | null;
+    readonly tool?: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
     readonly exitCode?: number | undefined;
     /** Replaces fetched output. */
     readonly outputSlot?: ReactNode;
@@ -198,36 +344,43 @@ function ToolCallBody(
       {call.command ? <ShellCommandBlock command={call.command} /> : null}
       {call.args ? (
         <div className="text-foreground/85">
-          {call.args.map(([key, value]) => (
-            <div key={key}>
-              <span className="text-muted-foreground">{key} </span>
-              {key === "html" ? (
-                <StructuredValue value={value} language="html" />
-              ) : key === "code" && isJavaScriptReplTool(props.toolName) ? (
-                <StructuredValue value={value} language="typescript" />
-              ) : isJsonToolText(value) ? (
-                <StructuredValue value={value} language="json" />
-              ) : (
-                value
-              )}
-            </div>
-          ))}
+          {call.args.map((argument) => {
+            const { key, text, inlineJson } = argument;
+            const language = toolArgumentLanguage(argument, props.tool);
+            return (
+              <div key={key}>
+                <span className="text-muted-foreground">{key} </span>
+                {language ? (
+                  <StructuredValue value={text} language={language} inline={inlineJson} />
+                ) : (
+                  text
+                )}
+              </div>
+            );
+          })}
         </div>
       ) : null}
       {call.argsText ? <StructuredValue value={call.argsText} highlightJson /> : null}
       {props.outputSlot ?? <ToolOutput {...props} />}
       {props.exitCode !== undefined && props.exitCode !== 0 ? (
-        <div className="text-destructive">exit {props.exitCode}</div>
+        <div className="text-destructive">
+          <T>
+            exit <Var>{props.exitCode}</Var>
+          </T>
+        </div>
       ) : null}
     </div>
   );
 }
 
 export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspectorProps) {
+  const gt = useGT();
   // Command rows stream their output, including the final output, from the server.
   const environmentStreamsOutput = useCommandOutputStreaming(props.environmentId);
   const streamsOutput =
-    (props.source !== undefined || environmentStreamsOutput) &&
+    (props.source === undefined
+      ? environmentStreamsOutput
+      : props.source.commandOutput !== undefined) &&
     props.projectedItem.item.type === "command_execution";
   const fetched = useFetchedTurnItem(
     props.projectedItem,
@@ -236,20 +389,32 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
     streamsOutput,
   );
   const item = fetched.item;
+  const filePaths =
+    item.type === "file_change" ? fileChangeInspectorPaths(item, props.workspaceRoot) : null;
+  const showFileChangeCounts =
+    item.type === "file_change" && (item.additions !== undefined || item.deletions !== undefined);
+  const fileSearchFailure = item.type === "file_search" ? fileSearchFailureText(item) : null;
   const outputState = fetched.output;
   return (
     <div className="space-y-2 text-xs" data-v2-item-inspector={item.type}>
-      {item.type === "reasoning" && item.text ? (
-        <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
-          <ChatMarkdown
-            text={item.text}
-            cwd={props.cwd}
-            threadRef={{
-              environmentId: props.environmentId,
-              threadId: props.projectedItem.sourceThreadId,
-            }}
-            lineBreaks
-          />
+      {item.type === "reasoning" && (item.text || outputState.pending || outputState.error) ? (
+        <div className="space-y-1.5">
+          {item.text ? (
+            <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
+              <ChatMarkdown
+                text={item.text}
+                cwd={props.cwd}
+                threadRef={{
+                  environmentId: props.environmentId,
+                  threadId: props.projectedItem.sourceThreadId,
+                }}
+                lineBreaks
+              />
+            </div>
+          ) : null}
+          {outputState.pending || outputState.error ? (
+            <ToolOutput {...outputState} output={null} empty={false} />
+          ) : null}
         </div>
       ) : null}
 
@@ -272,54 +437,59 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         />
       ) : null}
 
-      {item.type === "file_change" ? (
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-muted-foreground">
-              {formatWorkspaceRelativePath(item.fileName, props.workspaceRoot)}
-            </span>
-            {item.additions !== undefined || item.deletions !== undefined ? (
-              <span>
-                <span className="text-diff-addition">+{formatDiffCount(item.additions ?? 0)}</span>{" "}
-                <span className="text-diff-deletion">-{formatDiffCount(item.deletions ?? 0)}</span>
-              </span>
-            ) : null}
-            {props.onOpenToolDiff ? (
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() =>
-                  props.onOpenToolDiff?.({
-                    threadId: props.projectedItem.sourceThreadId,
-                    itemId: props.projectedItem.sourceItemId,
-                    revision: turnItemDetailRevision(item),
-                  })
-                }
-              >
-                Open diff
-              </Button>
-            ) : null}
-          </div>
-          {item.status === "failed" && item.diffStr?.trim() ? (
-            <StructuredValue value={item.diffStr} />
-          ) : null}
-          {item.changes !== undefined && item.changes.length > 0 ? (
-            <ul className="space-y-1 font-mono text-muted-foreground">
-              {item.changes.map((change) => (
-                <li key={JSON.stringify([change.operation, change.oldPath, change.path])}>
-                  {change.operation} {change.oldPath ? `${change.oldPath} → ` : ""}
-                  {formatWorkspaceRelativePath(change.path, props.workspaceRoot)}
-                  {change.fileType || change.mimeType
-                    ? ` (${[change.fileType, change.mimeType].filter(Boolean).join(", ")})`
-                    : ""}
-                </li>
+      {item.type === "file_change" && filePaths ? (
+        <div className="space-y-1">
+          {filePaths.lines.length > 0 ? (
+            <ul className={cn("space-y-1 text-foreground", monoClassName)}>
+              {filePaths.lines.map(({ key, text }) => (
+                <li key={key}>{text}</li>
               ))}
             </ul>
+          ) : null}
+          {filePaths.filePath ? (
+            <div className={cn("wrap-anywhere text-foreground", monoClassName)}>
+              {filePaths.filePath}
+            </div>
+          ) : null}
+          {showFileChangeCounts || props.onOpenToolDiff ? (
+            <div className="flex items-center gap-2">
+              {showFileChangeCounts ? (
+                <span
+                  role="group"
+                  aria-label={gt`${{ additions: item.additions ?? 0 }} additions, ${{ deletions: item.deletions ?? 0 }} deletions`}
+                >
+                  <span aria-hidden="true" className="text-diff-addition">
+                    +{formatDiffCount(item.additions ?? 0)}
+                  </span>{" "}
+                  <span aria-hidden="true" className="text-diff-deletion">
+                    -{formatDiffCount(item.deletions ?? 0)}
+                  </span>
+                </span>
+              ) : null}
+              {props.onOpenToolDiff ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    props.onOpenToolDiff?.({
+                      threadId: props.projectedItem.sourceThreadId,
+                      itemId: props.projectedItem.sourceItemId,
+                      revision: turnItemDetailRevision(item),
+                    })
+                  }
+                >
+                  <T>Open diff</T>
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {item.status === "failed" && item.diffStr?.trim() ? (
+            <StructuredValue value={item.diffStr} />
           ) : null}
         </div>
       ) : null}
 
-      {item.type === "file_search" && item.pattern?.trim() ? (
+      {item.type === "file_search" && fileSearchInspectorShowsPattern(item) ? (
         <div className={cn("text-foreground/85", monoClassName)}>{item.pattern}</div>
       ) : null}
 
@@ -327,21 +497,16 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         <div className={cn("text-foreground/85", monoClassName)}>{item.patterns.join("\n")}</div>
       ) : null}
 
-      {item.type === "file_search" && item.results?.length ? (
-        <ul className="space-y-1">
-          {item.results.map((result) => (
-            <li key={JSON.stringify(result)}>
-              <span className="font-mono text-foreground/80">
-                {formatWorkspaceRelativePath(result.fileName, props.workspaceRoot)}
-                {result.line === undefined ? "" : `:${result.line}`}
-                {result.column === undefined ? "" : `:${result.column}`}
-              </span>
-              {result.preview ? (
-                <p className="mt-0.5 whitespace-pre-wrap text-muted-foreground">{result.preview}</p>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+      {fileSearchFailure ? (
+        <pre className={cn("max-h-80 overflow-auto text-destructive", monoClassName)}>
+          {fileSearchFailure}
+        </pre>
+      ) : item.type === "file_search" && item.results?.length ? (
+        <FileSearchResults
+          pattern={item.pattern}
+          results={item.results}
+          workspaceRoot={props.workspaceRoot}
+        />
       ) : null}
 
       {item.type === "web_search" && item.results?.length ? (
@@ -351,18 +516,18 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
             return (
               <li key={JSON.stringify(result)}>
                 {safeHref ? (
-                  <a
+                  <WebSearchResultLink
                     href={safeHref}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                    threadRef={{
+                      environmentId: props.environmentId,
+                      threadId: props.projectedItem.sourceThreadId,
+                    }}
                   >
                     {result.title ?? result.url}
-                    <ExternalLinkIcon className="size-3" />
-                  </a>
+                  </WebSearchResultLink>
                 ) : (
                   <p className="font-medium text-foreground">
-                    {result.title ?? result.url ?? "Search result"}
+                    {result.title ?? result.url ?? gt`Search result`}
                   </p>
                 )}
                 {result.snippet ? <p className="text-muted-foreground">{result.snippet}</p> : null}
@@ -374,7 +539,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
 
       {item.type === "dynamic_tool" ? (
         <ToolCallBody
-          toolName={item.toolName}
+          tool={item}
           args={item.input}
           {...outputState}
           onImageExpand={props.onImageExpand}
@@ -393,7 +558,12 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
             .join("\n\n")}
         />
       ) : null}
-      {item.type === "notification" ? <StructuredValue value={item.detail} /> : null}
+      {item.type === "notification" ? (
+        <ToolOutput
+          {...outputState}
+          output={outputState.output ?? (outputState.empty ? item.summary : null)}
+        />
+      ) : null}
       {item.type === "system_notice" ? <StructuredValue value={item.message} /> : null}
       {item.type === "error" ? <StructuredValue value={item.failure.message} /> : null}
       {item.type === "todo_list" ? (

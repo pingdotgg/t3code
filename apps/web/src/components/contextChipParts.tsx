@@ -1,4 +1,5 @@
-import type { EnvironmentId, PullRequestContextMetadata } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, PullRequestContextMetadata } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 import { CircleDashedIcon, FilmIcon, ImageIcon } from "lucide-react";
 import {
   useEffect,
@@ -9,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useAssetUrlState } from "~/assets/assetUrls";
+import { localFileUrl } from "~/components/files/archiveImageUrl";
 import { documentChipKindForFileName } from "~/pierre-icons";
 
 import { PULL_REQUEST_STATE_PRESENTATION } from "~/components/pullRequest/pullRequestIcons";
@@ -18,9 +20,10 @@ import { middleTruncateAttachmentName } from "./composerInlineChip";
 import { PullRequestContextDetails } from "./PullRequestContextDetails";
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "./ContextChip";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popover";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
+import { preloadPullRequestDetailPanel } from "./chat/rightPanelSurfacePreload";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export const PULL_REQUEST_CHIP_KINDS = {
   open: "pr-open",
@@ -51,14 +54,7 @@ export function ContextChipShell({
     </ContextChip>
   );
   if (!tooltip) return chip;
-  return (
-    <Tooltip>
-      <TooltipTrigger render={chip} />
-      <TooltipPopup side="top" className="whitespace-pre-wrap">
-        {tooltip}
-      </TooltipPopup>
-    </Tooltip>
-  );
+  return <SharedTooltipTrigger render={chip} label={tooltip} className="whitespace-pre-wrap" />;
 }
 
 export function ContextChipPopover(props: {
@@ -69,8 +65,10 @@ export function ContextChipPopover(props: {
   accessibleLabel: string;
   /** Overrides the kind's accent color. */
   accent?: string | undefined;
+  onPreload?: (() => void) | undefined;
   children: ReactNode;
 }) {
+  const gt = useGT();
   return (
     <Popover>
       <PopoverTrigger
@@ -83,8 +81,10 @@ export function ContextChipPopover(props: {
                 : undefined
             }
             render={<button type="button" />}
-            aria-label={`${props.accessibleLabel}. Show details`}
+            aria-label={gt`${{ label: props.accessibleLabel }}. Show details`}
             data-markdown-copy={props.copyMarkdown}
+            onPointerEnter={props.onPreload}
+            onFocus={props.onPreload}
           />
         }
       >
@@ -102,13 +102,19 @@ export function ContextChipPopover(props: {
 export function PullRequestChip(props: {
   metadata: PullRequestContextMetadata;
   environmentId: EnvironmentId | null;
+  projectId: ProjectId | undefined;
   label: string;
   kindLabel: string;
   kind: ContextChipKind;
   copyMarkdown?: string;
   onOpen: (event: MouseEvent<HTMLElement>, url: string) => void;
 }) {
-  const previewTarget = usePullRequestPreviewTarget(props.environmentId, props.metadata.url);
+  const gt = useGT();
+  const previewTarget = usePullRequestPreviewTarget(
+    props.environmentId,
+    props.metadata.url,
+    props.projectId,
+  );
   const displayState =
     props.metadata.state === "open" && props.metadata.isDraft ? "draft" : props.metadata.state;
   const StateIcon = PULL_REQUEST_STATE_PRESENTATION[displayState].Icon;
@@ -116,8 +122,10 @@ export function PullRequestChip(props: {
     <ContextChip
       kind={props.kind}
       render={<button type="button" />}
-      aria-label={`Open ${props.kindLabel} ${props.label}: ${props.metadata.title}`}
+      aria-label={gt`Open ${{ kind: props.kindLabel }} ${{ label: props.label }}: ${{ title: props.metadata.title }}`}
       data-markdown-copy={props.copyMarkdown}
+      onPointerEnter={preloadPullRequestDetailPanel}
+      onFocus={preloadPullRequestDetailPanel}
       onClick={(event) => props.onOpen(event, props.metadata.url)}
       onAuxClick={(event) => props.onOpen(event, props.metadata.url)}
     >
@@ -137,12 +145,14 @@ export function PullRequestChip(props: {
     );
   }
   return (
-    <Tooltip>
-      <TooltipTrigger render={button} />
-      <TooltipPopup side="top">
-        <PullRequestContextDetails metadata={props.metadata} />
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={button}
+      label={
+        <>
+          <PullRequestContextDetails metadata={props.metadata} />
+        </>
+      }
+    />
   );
 }
 
@@ -162,11 +172,12 @@ export function ImageChipButton({
   disabled?: boolean | undefined;
   onPreviewError?: (() => void) | undefined;
 }) {
+  const gt = useGT();
   return (
     <ContextChip
       kind="image"
       render={<button type="button" disabled={disabled} />}
-      aria-label={`Image attachment, ${name}, ${size}`}
+      aria-label={gt`Image attachment, ${{ name }}, ${{ size }}`}
       {...props}
     >
       {previewUrl ? (
@@ -227,34 +238,31 @@ export function FileChip(props: {
     "data-context-unresolved": props.unresolved ? "true" : undefined,
   } as const;
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          props.onOpen ? (
-            <ContextChip
-              render={<button type="button" disabled={props.disabled} />}
-              onClick={props.onOpen}
-              {...attributes}
-            >
-              {content}
-            </ContextChip>
-          ) : (
-            <ContextChip tabIndex={0} {...attributes}>
-              {content}
-            </ContextChip>
-          )
-        }
-      />
-      <TooltipPopup side="top" className="whitespace-pre-wrap">
-        {props.tooltip}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        props.onOpen ? (
+          <ContextChip
+            render={<button type="button" disabled={props.disabled} />}
+            onClick={props.onOpen}
+            {...attributes}
+          >
+            {content}
+          </ContextChip>
+        ) : (
+          <ContextChip tabIndex={0} {...attributes}>
+            {content}
+          </ContextChip>
+        )
+      }
+      label={props.tooltip}
+      className="whitespace-pre-wrap"
+    />
   );
 }
 
 function SvgFileChip(props: ComponentProps<typeof FileChip>) {
   const preview = props.svgPreview;
-  const [local, setLocal] = useState<{ file: Blob; url: string }>();
+  const [local, setLocal] = useState<{ file: Blob; url: string | null }>();
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string>();
   const asset = useAssetUrlState(
     preview?.file ? null : (preview?.environmentId ?? null),
@@ -268,47 +276,51 @@ function SvgFileChip(props: ComponentProps<typeof FileChip>) {
         }
       : null,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates an object URL for the local SVG file and revokes it on cleanup
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the local SVG file into a data URL and ignores the result after cleanup
   useEffect(() => {
     const file = preview?.file;
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    // oxlint-disable-next-line react/set-state-in-effect -- Publish a Blob URL with its cleanup registered.
-    setLocal({ file, url });
-    return () => URL.revokeObjectURL(url);
-  }, [preview?.file]);
+    let disposed = false;
+    void localFileUrl(new Blob([file], { type: "image/svg+xml" }), props.name).then(
+      ({ url }) => {
+        if (!disposed) setLocal({ file, url });
+      },
+      () => {
+        if (!disposed) setLocal({ file, url: null });
+      },
+    );
+    return () => {
+      disposed = true;
+    };
+  }, [preview?.file, props.name]);
+  const read = preview?.file && local?.file === preview.file ? local : undefined;
   const url = preview?.file
-    ? local?.file === preview.file
-      ? local.url
-      : undefined
+    ? (read?.url ?? undefined)
     : asset._tag === "Success"
       ? asset.url
       : undefined;
-  if (url !== undefined && failedPreviewUrl === url) {
+  if (read?.url === null || (url !== undefined && failedPreviewUrl === url)) {
     return <FileChip {...props} svgPreview={undefined} />;
   }
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <ImageChipButton
-            name={props.name}
-            size={props.size}
-            previewUrl={url}
-            suffix={props.suffix}
-            disabled={props.disabled}
-            onClick={props.onOpen}
-            onPreviewError={() => setFailedPreviewUrl(url)}
-            data-markdown-copy={props.copyMarkdown}
-            aria-label={props.accessibleLabel}
-            {...(props.error ? { state: "invalid" as const } : {})}
-          />
-        }
-      />
-      <TooltipPopup side="top" className="whitespace-pre-wrap">
-        {props.tooltip}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <ImageChipButton
+          name={props.name}
+          size={props.size}
+          previewUrl={url}
+          suffix={props.suffix}
+          disabled={props.disabled}
+          onClick={props.onOpen}
+          onPreviewError={() => setFailedPreviewUrl(url)}
+          data-markdown-copy={props.copyMarkdown}
+          aria-label={props.accessibleLabel}
+          {...(props.error ? { state: "invalid" as const } : {})}
+        />
+      }
+      label={props.tooltip}
+      className="whitespace-pre-wrap"
+    />
   );
 }
 
@@ -341,12 +353,13 @@ function FileChipContent(props: {
 }
 
 export function UnresolvedChip(props: { label: string; tooltip: string; copyMarkdown?: string }) {
+  const gt = useGT();
   return (
     <ContextChipShell
       icon={<CircleDashedIcon />}
       label={props.label}
       state="unresolved"
-      aria-label={`Unavailable context, ${props.label}`}
+      aria-label={gt`Unavailable context, ${{ label: props.label }}`}
       data-markdown-copy={props.copyMarkdown}
       tooltip={props.tooltip}
     />

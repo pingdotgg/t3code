@@ -7,13 +7,28 @@ import { runSshCommand } from "@t3tools/ssh/command";
 import * as Effect from "effect/Effect";
 import { HostnameLookupError } from "@t3tools/shared/HostProcess";
 
+/** Canonicalizes IPv6 addresses to RFC 5952 form and unwraps IPv4-mapped IPv6 to plain IPv4. */
+const normalizeIpAddress = (address: string) => {
+  if (NodeNet.isIP(address) !== 6) return address;
+  let canonical: string;
+  try {
+    canonical = new URL(`http://[${address}]`).hostname;
+  } catch {
+    return address;
+  }
+  const match = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(canonical);
+  if (!match) return canonical.slice(1, -1);
+  const [high, low] = [parseInt(match[1]!, 16), parseInt(match[2]!, 16)];
+  return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
+};
+
 export const LocalDeviceHostAddresses = Context.Reference<ReadonlySet<string>>(
   "LocalDeviceHostAddresses",
   {
     defaultValue: () =>
       new Set(
         Object.values(NodeOS.networkInterfaces()).flatMap(
-          (entries) => entries?.map((entry) => entry.address) ?? [],
+          (entries) => entries?.map((entry) => normalizeIpAddress(entry.address)) ?? [],
         ),
       ),
   },
@@ -57,9 +72,11 @@ export const isLocalSshDeviceHost = Effect.fn("isLocalSshDeviceHost")(function* 
   const localAddresses = yield* LocalDeviceHostAddresses;
   return (
     addresses.length > 0 &&
-    addresses.every(
-      (address) => localAddresses.has(address) || address === "::1" || address.startsWith("127."),
-    )
+    addresses
+      .map(normalizeIpAddress)
+      .every(
+        (address) => localAddresses.has(address) || address === "::1" || address.startsWith("127."),
+      )
   );
 });
 

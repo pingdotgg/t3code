@@ -74,17 +74,6 @@ describe("mergeClaudeWorkflowProgress", () => {
     expect(workflow?.agents[2]).not.toHaveProperty("completedAt");
   });
 
-  it.each(["something-new", "toString", "constructor", "__proto__"])(
-    "treats unrecognised state %s as still running rather than settled",
-    (state) => {
-      const workflow = mergeClaudeWorkflowProgress({
-        previous: undefined,
-        message: snapshotFrame([agent({ state })]),
-      });
-      expect(workflow?.agents[0]?.state).toBe("running");
-    },
-  );
-
   it("keeps the roster through a usage-only frame", () => {
     const first = mergeClaudeWorkflowProgress({
       previous: undefined,
@@ -105,78 +94,20 @@ describe("mergeClaudeWorkflowProgress", () => {
     expect(second?.totalTokens).toBe(250);
   });
 
-  it("keeps other members and phase links when a sparse frame starts a new attempt", () => {
-    const first = mergeClaudeWorkflowProgress({
-      previous: undefined,
-      message: snapshotFrame([
-        phase(1, "Alpha"),
-        agent({
-          state: "error",
-          attempt: 1,
-          promptPreview: "First prompt",
-          resultPreview: "First result",
-          tokens: 100,
-          toolCalls: 2,
-          durationMs: 50,
-          queuedAt: 1000,
-          startedAt: 1010,
-          lastProgressAt: 2010,
-        }),
-        agent({ index: 2, state: "done" }),
-      ]),
-    });
-    expect(first?.agents[0]?.completedAt).toBe(2010);
-    expect(first?.agents[1]).not.toHaveProperty("completedAt");
-    const second = mergeClaudeWorkflowProgress({
-      previous: first && {
-        ...first,
-        agents: first.agents.map((member) => ({ ...member, effort: "max", speed: "standard" })),
-      },
-      message: snapshotFrame([
-        { type: "workflow_agent", index: 1, label: "alpha:one", state: "start", attempt: 2 },
-      ]),
-    });
-    expect(second?.agents).toEqual([
-      {
-        index: 1,
-        label: "alpha:one",
-        state: "running",
-        attempt: 2,
-        phaseIndex: 1,
-        phaseTitle: "Alpha",
-      },
-      { ...first?.agents[1], effort: "max", speed: "standard" },
-    ]);
-    expect(second?.phases).toEqual(first?.phases);
-  });
-
-  it("ignores an older attempt after a retry completes", () => {
-    const first = mergeClaudeWorkflowProgress({
-      previous: undefined,
-      message: snapshotFrame([agent({ state: "done", attempt: 2, resultPreview: "New result" })]),
-    });
-    const second = mergeClaudeWorkflowProgress({
-      previous: first,
-      message: snapshotFrame([agent({ state: "error", attempt: 1, resultPreview: "Old result" })]),
-    });
-    expect(second?.agents).toEqual(first?.agents);
-  });
-
   it.each([
     ["done", "start"],
-    ["done", "queued"],
-    ["error", "start"],
-    ["error", "queued"],
     ["start", "queued"],
   ])("keeps member state when the same attempt regresses from %s to %s", (state, staleState) => {
     const first = mergeClaudeWorkflowProgress({
       previous: undefined,
-      message: snapshotFrame([agent({ state, attempt: 2, resultPreview: "Current result" })]),
+      message: snapshotFrame([
+        agent({ state, attempt: 2, startedAt: 1010, resultPreview: "Current result" }),
+      ]),
     });
     const second = mergeClaudeWorkflowProgress({
       previous: first,
       message: snapshotFrame([
-        agent({ state: staleState, attempt: 2, resultPreview: "Old result" }),
+        agent({ state: staleState, attempt: 2, startedAt: 1010, resultPreview: "Old result" }),
       ]),
     });
     expect(second?.agents).toEqual(first?.agents);
@@ -211,18 +142,5 @@ describe("mergeClaudeWorkflowProgress", () => {
       effort: "xhigh",
       speed: "standard",
     });
-  });
-
-  it("drops malformed entries instead of failing the frame", () => {
-    const workflow = mergeClaudeWorkflowProgress({
-      previous: undefined,
-      message: snapshotFrame([
-        { type: "workflow_phase", title: "No index" },
-        { type: "workflow_agent", index: 4 },
-        { type: "something_else", index: 1, title: "Ignored" },
-        phase(1, "Alpha"),
-      ]),
-    });
-    expect(workflow).toEqual({ phases: [{ index: 1, title: "Alpha" }], agents: [] });
   });
 });

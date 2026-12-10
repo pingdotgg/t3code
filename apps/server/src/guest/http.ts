@@ -24,18 +24,16 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, Multipart } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 
+import { eventStreamResponse } from "../eventStreamResponse.ts";
 import { assetFileResponse, downloadContentDisposition } from "../http.ts";
 import type { GuestUpload } from "./guestAttachments.ts";
 import { GuestShareAccessError, GuestShareService } from "./GuestShareService.ts";
 
-// Cloudflare closes idle streams after about 100 seconds.
-const HEARTBEAT_INTERVAL = Duration.seconds(20);
 const NO_STORE = { "cache-control": "no-store" };
 // A file never runs as a page on this origin, whatever its bytes.
 const FILE_HEADERS = {
@@ -94,36 +92,6 @@ const itemParam = Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
   new URLSearchParams(request.url.split("?", 2)[1] ?? "").get("item"),
 );
 
-/** Server-sent events with a heartbeat, never cached or buffered on the way. */
-const eventStreamResponse = <A>(
-  events: Stream.Stream<A>,
-  encode: (event: A) => Effect.Effect<string, Schema.SchemaError>,
-) => {
-  const data = events.pipe(
-    Stream.mapEffect((event) =>
-      encode(event).pipe(
-        Effect.map((json) => [`data: ${json}\n\n`]),
-        // The guest misses one update instead of the whole stream.
-        Effect.catch(() =>
-          Effect.logWarning("Dropped a guest stream event that failed to encode.").pipe(
-            Effect.as([]),
-          ),
-        ),
-      ),
-    ),
-    Stream.flattenIterable,
-  );
-  const heartbeat = Stream.tick(HEARTBEAT_INTERVAL).pipe(Stream.map(() => ": ping\n\n"));
-  return HttpServerResponse.stream(
-    data.pipe(Stream.merge(heartbeat, { haltStrategy: "left" }), Stream.encodeText),
-    {
-      contentType: "text/event-stream",
-      // no-transform keeps the compression middleware from buffering the stream.
-      headers: { "cache-control": "no-store, no-transform", "x-accel-buffering": "no" },
-    },
-  );
-};
-
 // Guest JSON bodies are a name or one message; anyone who can reach the tunnel can post them.
 const JSON_MAX_BODY_BYTES = 64 * 1024;
 const readJson = Effect.gen(function* () {
@@ -172,7 +140,7 @@ const UPLOAD_LIMITS = Multipart.limitsServices({
 });
 
 /** A message as JSON (text only), or as multipart form data with `file` parts. */
-export const readSubmission = Effect.gen(function* () {
+const readSubmission = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   if (!request.headers["content-type"]?.startsWith("multipart/form-data")) {
     const body = yield* readJson.pipe(Effect.flatMap(decodeSubmit), Effect.option);
@@ -192,9 +160,12 @@ export const readSubmission = Effect.gen(function* () {
         }),
     ),
   );
-  const fields = yield* decodeSubmit({ shareId: parts.shareId, text: parts.text ?? "" }).pipe(
-    Effect.option,
-  );
+  const text = parts.text ?? "";
+  const fields = yield* decodeSubmit({
+    shareId: parts.shareId,
+    // Form data sends every line break as CRLF; the textarea gave the guest LF.
+    text: typeof text === "string" ? text.replaceAll("\r\n", "\n") : text,
+  }).pipe(Effect.option);
   if (fields._tag === "None") return null;
   const files = parts.file;
   const uploads: ReadonlyArray<GuestUpload> = Array.isArray(files)
@@ -233,11 +204,18 @@ const streamRoute = HttpRouter.add(
   "GET",
   `${GUEST_ROUTE_PREFIX}/stream`,
   Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const params = new URLSearchParams(request.url.split("?", 2)[1] ?? "");
+    const compactTurnItems = params.get("compactTurnItems") === "1";
+    const dedupeBodies = params.get("dedupeBodies") === "1";
+    const compactIds = params.get("compactIds") === "1";
     const guestShares = yield* GuestShareService;
-    return yield* guestShares.stream(yield* sessionToken).pipe(
-      Effect.map((events) => eventStreamResponse(events, encodeStreamEvent)),
-      Effect.catchTags({ GuestShareAccessError: errorResponse }),
-    );
+    return yield* guestShares
+      .stream(yield* sessionToken, { compactTurnItems, dedupeBodies, compactIds })
+      .pipe(
+        Effect.map((events) => eventStreamResponse(events, encodeStreamEvent)),
+        Effect.catchTags({ GuestShareAccessError: errorResponse }),
+      );
   }),
 );
 
@@ -300,12 +278,14 @@ const historyRoute = HttpRouter.add(
   GUEST_HISTORY_ROUTE,
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    const cursor = new URLSearchParams(request.url.split("?", 2)[1] ?? "").get("cursor");
+    const params = new URLSearchParams(request.url.split("?", 2)[1] ?? "");
+    const cursor = params.get("cursor");
     if (!cursor) return yield* badRequest;
+    const compactIds = params.get("compactIds") === "1";
     const guestShares = yield* GuestShareService;
     return yield* guestShares.history(yield* sessionToken, cursor).pipe(
       Effect.flatMap((page) =>
-        encodeHistoryPage(page).pipe(
+        encodeHistoryPage(compactIds ? { ...page, idTable: true as const } : page).pipe(
           Effect.mapError(() => new GuestShareAccessError({ reason: "unavailable" })),
         ),
       ),

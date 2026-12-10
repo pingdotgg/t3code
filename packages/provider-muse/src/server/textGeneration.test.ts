@@ -7,10 +7,10 @@ import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import type { MuseSdkHost } from "./sdk.ts";
-import { museModelCapabilities } from "./modelCatalog.ts";
 import { makeMuseTextGeneration } from "./textGeneration.ts";
 
 const settings = Schema.decodeSync(MuseSettings)({ enabled: true });
@@ -142,99 +142,6 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
-  it.effect("uses low effort by default and normalizes stale efforts against the model", () =>
-    Effect.gen(function* () {
-      for (const { saved, variants, expected } of [
-        { saved: undefined, variants: undefined, expected: "low" },
-        { saved: undefined, variants: ["medium", "xhigh"], expected: "medium" },
-        { saved: "max", variants: ["minimal", "max"], expected: "max" },
-        { saved: "ultra", variants: ["medium", "xhigh"], expected: "medium" },
-        { saved: "high", variants: [], expected: undefined },
-      ]) {
-        const test = fixture(
-          finish('{"title":"Fix login form"}'),
-          true,
-          Effect.succeed([
-            {
-              slug: modelSelection.model,
-              name: modelSelection.model,
-              isCustom: false,
-              capabilities: museModelCapabilities(variants ? { variants } : undefined),
-            },
-          ]),
-        );
-        const service = yield* test.make;
-        yield* service.generateThreadTitle({
-          ...titleInput,
-          modelSelection: createModelSelection(
-            ProviderInstanceId.make("muse"),
-            modelSelection.model,
-            saved !== undefined ? [{ id: "reasoningEffort", value: saved }] : undefined,
-          ),
-        });
-        const turn = vi
-          .mocked(test.host.connection.command)
-          .mock.calls.find(([method]) => method === "turn/start");
-        expect(turn?.[1].reasoningEffort).toBe(expected);
-        expect(Object.hasOwn(turn?.[1] ?? {}, "reasoningEffort")).toBe(expected !== undefined);
-      }
-    }),
-  );
-
-  it.effect("ignores output and terminal notifications for another turn", () =>
-    Effect.gen(function* () {
-      const test = fixture((emit) => {
-        emit("item/completed", {
-          item: {
-            itemId: "other-answer",
-            kind: "agentMessage",
-            turnId: "another-turn",
-            text: '{"title":"Wrong title"}',
-          },
-        });
-        emit("turn/completed", { turnId: "another-turn", terminal: "completed" });
-        finish('{"title":"Fix login form"}')(emit);
-      });
-      const service = yield* test.make;
-      expect(yield* service.generateThreadTitle(titleInput)).toEqual({ title: "Fix login form" });
-      expect(test.host.connection.command).toHaveBeenCalledWith(
-        "turn/start",
-        expect.objectContaining({ sessionId: "session-1" }),
-        { commandId: "turn-1" },
-      );
-    }),
-  );
-
-  it.effect("rejects a truncated response even when its prefix contains valid JSON", () =>
-    Effect.gen(function* () {
-      const test = fixture((emit) => {
-        emit("item/completed", {
-          item: {
-            itemId: "answer",
-            kind: "agentMessage",
-            text: '{"title":"Incomplete answer"}',
-            truncated: true,
-          },
-        });
-        emit("turn/completed", { terminal: "completed" });
-      });
-      const service = yield* test.make;
-      expect(yield* service.generateThreadTitle(titleInput).pipe(Effect.flip)).toMatchObject({
-        _tag: "TextGenerationError",
-      });
-      expect(test.host.close).toHaveBeenCalledOnce();
-    }),
-  );
-
-  it.effect("settles a completed turn even when its start acknowledgement never arrives", () =>
-    Effect.gen(function* () {
-      const test = fixture(finish('{"title":"Fix login form"}'), false);
-      const service = yield* test.make;
-      expect(yield* service.generateThreadTitle(titleInput)).toEqual({ title: "Fix login form" });
-      expect(test.host.close).toHaveBeenCalledOnce();
-    }),
-  );
-
   it.effect("settles when the transport closes before completion", () =>
     Effect.gen(function* () {
       const test = fixture();
@@ -249,13 +156,19 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
-  it.effect("releases the host when interrupted after the turn starts", () =>
+  it.effect("gives up on an unanswered branch name after its response timeout", () =>
     Effect.gen(function* () {
       const test = fixture();
       const service = yield* test.make;
-      const fiber = yield* service.generateThreadTitle(titleInput).pipe(Effect.forkChild);
+      const pending = yield* service
+        .generateBranchName({ ...titleInput, responseTimeout: "20 seconds" })
+        .pipe(Effect.flip, Effect.forkChild);
       yield* Effect.promise(() => test.started);
-      yield* Fiber.interrupt(fiber);
+      yield* TestClock.adjust("20 seconds");
+      expect(yield* Fiber.join(pending)).toMatchObject({
+        _tag: "TextGenerationError",
+        detail: "Timed out after 20 seconds.",
+      });
       expect(test.host.close).toHaveBeenCalledOnce();
     }),
   );

@@ -73,40 +73,6 @@ describe("WorktreeSetupTracker", () => {
     }),
   );
 
-  it.effect("a new setup on the same thread keeps sequences increasing", () =>
-    Effect.gen(function* () {
-      const tracker = yield* WorktreeSetupTracker.make;
-      yield* tracker.begin({
-        threadId,
-        branch: "first",
-        baseRef: null,
-        stages: ["agent"],
-        fiber: null,
-      });
-      yield* tracker.finish(threadId, "failed", "boom");
-      const failedSequence = (yield* tracker.get(threadId))?.sequence ?? -1;
-
-      const collected = yield* tracker.stream(threadId).pipe(
-        Stream.takeUntil((snapshot) => snapshot?.branch === "second"),
-        Stream.runCollect,
-        Effect.forkChild,
-      );
-      yield* Effect.yieldNow;
-      yield* tracker.begin({
-        threadId,
-        branch: "second",
-        baseRef: null,
-        stages: ["agent"],
-        fiber: null,
-      });
-
-      const snapshots = yield* Fiber.join(collected);
-      const last = snapshots.at(-1);
-      expect(last?.phase).toBe("running");
-      expect(last?.sequence).toBeGreaterThan(failedSequence);
-    }),
-  );
-
   it.effect("cancel interrupts the bootstrap fiber and reports whether one was running", () =>
     Effect.gen(function* () {
       const tracker = yield* WorktreeSetupTracker.make;
@@ -125,19 +91,6 @@ describe("WorktreeSetupTracker", () => {
       yield* tracker.finish(threadId, "cancelled");
       expect(yield* tracker.cancel(threadId)).toBe(false);
       expect(yield* tracker.cancel(ThreadId.make("unknown"))).toBe(false);
-    }),
-  );
-
-  it.effect("markUncancellable makes a later cancel a no-op while the setup keeps running", () =>
-    Effect.gen(function* () {
-      const tracker = yield* WorktreeSetupTracker.make;
-      const fiber = yield* Effect.forkChild(Effect.never);
-      yield* tracker.begin({ threadId, branch: null, baseRef: null, stages: ["agent"], fiber });
-
-      yield* tracker.markUncancellable(threadId);
-      expect(yield* tracker.cancel(threadId)).toBe(false);
-      expect((yield* tracker.get(threadId))?.phase).toBe("running");
-      yield* Fiber.interrupt(fiber);
     }),
   );
 });

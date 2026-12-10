@@ -21,6 +21,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import { makeCodexManagedRuntime } from "./CodexManagedRuntime.ts";
+import { TOKEN_RENEWAL_MARGIN_MS } from "./CodexManagedTokenProtocol.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import { codexAppServerArgs } from "./codexLaunchArgs.ts";
 
@@ -147,7 +148,12 @@ it.live.each(
           assert.include(provider, 'base_url="https://api.openai.com/v1"');
           assert.include(provider, 'model_catalog_url="https://api.openai.com/v1/models"');
           assert.notInclude(provider, "env_key");
-          assert.include(provider, "refresh_interval_ms=0");
+          const refreshIntervalMs = Number(/refresh_interval_ms=(\d+)/u.exec(provider)?.[1]);
+          // regression: #33701 / #45656 0 caches the launch token forever, so /v1/responses
+          // wedges on HTTP 400 and /v1/models fails with 401 once the token expires.
+          assert.isAbove(refreshIntervalMs, 0);
+          assert.isAtMost(refreshIntervalMs, 60_000);
+          assert.isBelow(refreshIntervalMs, TOKEN_RENEWAL_MARGIN_MS);
           // regression: #16132 Codex fetches each token through this helper, so a running
           // session picks up renewals instead of keeping the token it launched with.
           if (source === "managed" && account === "primary") {
@@ -180,8 +186,13 @@ it.live.each(
               code: 0,
             });
             const saved = Option.getOrThrow(yield* runtime.auth.read);
-            const expired = yield* encodeJson({ ...saved, expiresAt: 0 });
-            yield* store.set(new TextEncoder().encode(expired));
+            // Inside the renewal margin (2 min left, outside the old 60 s window) so Codex
+            // never caches a token that can expire before its next helper refresh.
+            const nearExpiry = yield* encodeJson({
+              ...saved,
+              expiresAt: (yield* Clock.currentTimeMillis) + 120_000,
+            });
+            yield* store.set(new TextEncoder().encode(nearExpiry));
             assert.deepEqual(yield* runHelper, { stdout: "renewed-access", stderr: "", code: 0 });
             assert.equal(renewals, 1);
             assert.equal(
@@ -199,6 +210,7 @@ it.live.each(
           assert.include(args, "features.api_key_model_discovery=true");
           assert.include(args, "features.multi_agent=false");
           assert.include(args, "features.multi_agent_v2=false");
+          assert.include(args, "agents.enabled=false");
           assert.notInclude(effective.config.launchArgs, "model_catalog_json");
           assert.notInclude(effective.config.launchArgs, "x-openai-chatpass-test");
           assert.include(provider, "supports_websockets=false");

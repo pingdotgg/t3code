@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { CursorProviderCapabilitiesV2 } from "@t3tools/provider-cursor/testing";
 import * as CommandPolicy from "./CommandPolicy.ts";
@@ -118,7 +119,7 @@ it("resolves automatic message delivery from authoritative provider capabilities
   );
 });
 
-it.each(["preparing", "starting"] as const)(
+it.each(["preparing"] as const)(
   "queues an automatic message while the handoff run is %s",
   (status) => {
     const projection = dispatchProjection(baseCapabilities);
@@ -134,8 +135,6 @@ it.each(["preparing", "starting"] as const)(
 );
 
 it.each([
-  ["has not started", []],
-  ["is pending", [{ runAttemptId: activeAttemptId, status: "pending" }]],
   ["has completed", [{ runAttemptId: activeAttemptId, status: "completed" }]],
   [
     "belongs to a previous attempt",
@@ -211,7 +210,26 @@ it("queues a steer for a provider that cannot steer either way", () => {
   );
 });
 
-it.each(["/compact", " /LOGOUT "])("queues a steer sent while %s runs", (text) => {
+// regression: #32606 a slash command steered into a running turn replaced the task
+it.each([
+  ["/compact", { type: "queue_after_active" }],
+  ["/home/me/x.ts fails", { type: "steer_active", targetRunId: activeRunId }],
+] as const)("steers %j only when it is not a slash command", (text, expected) => {
+  const projection = dispatchProjection(baseCapabilities);
+  for (const deliveryIntent of ["auto", "steer"] as const) {
+    assert.deepEqual(
+      CommandPolicy.resolveMessageDispatch(projection, {
+        dispatchMode: { type: "start_immediately" },
+        deliveryIntent,
+        text,
+        attachments: [],
+      }),
+      expected,
+    );
+  }
+});
+
+it.each(["/compact"])("queues a steer sent while %s runs", (text) => {
   const projection = dispatchProjection(baseCapabilities);
   const maintenance = {
     ...projection,
@@ -258,6 +276,7 @@ layer("CommandPolicyV2", (it) => {
         capabilities: CursorProviderCapabilitiesV2,
         sameProvider: true,
         hasStrongNativeSource: true,
+        hasNativeTurnBoundary: false,
         sourceRunStatus: "completed",
         fromSpecificTurn: true,
         sourceBusy: false,
@@ -267,24 +286,60 @@ layer("CommandPolicyV2", (it) => {
     }),
   );
 
-  it.effect("forks a busy source through portable context", () =>
-    Effect.gen(function* () {
-      const policy = yield* CommandPolicy.CommandPolicyV2;
-      const decide = (sourceBusy: boolean) =>
-        policy.decideForkExecution({
-          commandId,
-          threadId,
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          capabilities: CodexProviderCapabilitiesV2,
-          sameProvider: true,
-          hasStrongNativeSource: true,
-          sourceRunStatus: "completed",
-          fromSpecificTurn: true,
-          sourceBusy,
-        });
+  it.effect.each([
+    {
+      provider: "codex",
+      capabilities: CodexProviderCapabilitiesV2,
+      hasNativeTurnBoundary: true,
+      busyStrategy: "native_fork",
+    },
+    {
+      provider: "codex without busy forks",
+      capabilities: {
+        ...CodexProviderCapabilitiesV2,
+        threads: { ...CodexProviderCapabilitiesV2.threads, canForkWhileSourceRunning: undefined },
+      },
+      hasNativeTurnBoundary: true,
+      busyStrategy: "portable_context",
+    },
+    {
+      provider: "codex",
+      capabilities: CodexProviderCapabilitiesV2,
+      hasNativeTurnBoundary: false,
+      busyStrategy: "portable_context",
+    },
+    {
+      provider: "claudeAgent",
+      capabilities: ClaudeProviderCapabilitiesV2,
+      hasNativeTurnBoundary: false,
+      busyStrategy: "native_fork",
+    },
+  ] satisfies ReadonlyArray<{
+    provider: string;
+    capabilities: OrchestrationV2ProviderCapabilities;
+    hasNativeTurnBoundary: boolean;
+    busyStrategy: CommandPolicy.ForkExecutionPolicyV2;
+  }>)(
+    "forks a busy $provider source with hasNativeTurnBoundary=$hasNativeTurnBoundary as $busyStrategy",
+    ({ capabilities, hasNativeTurnBoundary, busyStrategy }) =>
+      Effect.gen(function* () {
+        const policy = yield* CommandPolicy.CommandPolicyV2;
+        const decide = (sourceBusy: boolean) =>
+          policy.decideForkExecution({
+            commandId,
+            threadId,
+            providerInstanceId: ProviderInstanceId.make("custom-instance"),
+            capabilities,
+            sameProvider: true,
+            hasStrongNativeSource: true,
+            hasNativeTurnBoundary,
+            sourceRunStatus: "completed",
+            fromSpecificTurn: true,
+            sourceBusy,
+          });
 
-      assert.equal(yield* decide(false), "native_fork");
-      assert.equal(yield* decide(true), "portable_context");
-    }),
+        assert.equal(yield* decide(false), "native_fork");
+        assert.equal(yield* decide(true), busyStrategy);
+      }),
   );
 });

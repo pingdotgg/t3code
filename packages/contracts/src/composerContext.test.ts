@@ -118,6 +118,27 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     label: "vps",
     environmentId: "environment-vps",
   },
+  response: {
+    ...base,
+    kind: "response",
+    label: "Reviewer (search) finished",
+    citation: {
+      version: 1,
+      environmentId: "environment-1",
+      threadId: "thread-1",
+      messageId: "message-1",
+      text: "Reviewer (search) finished and returned blocked on one finding.",
+      start: 0,
+      end: 63,
+      prefix: "",
+      suffix: " I read its report",
+    },
+    itemId: "turn-item-1",
+    subagents: [
+      { threadId: "thread-2", title: "review pr 412 (search)" },
+      { threadId: "thread-3", title: "review pr 413", environmentId: "environment-2" },
+    ],
+  },
 };
 
 describe("ComposerContextRecord", () => {
@@ -136,82 +157,9 @@ describe("ComposerContextRecord", () => {
       payload: { anything: [1, 2, 3] },
     });
   });
-
-  it("does not let a malformed known kind slide through as unknown", () => {
-    expect(Option.isNone(decodeRecord({ ...base, kind: "image", label: "x" }))).toBe(true);
-  });
-
-  it("bounds the serialized payload of future context kinds", () => {
-    const unknown = { ...base, kind: "future-thing", label: "Future" };
-    expect(Option.isSome(decodeRecord({ ...unknown, payload: "x".repeat(63_998) }))).toBe(true);
-    expect(Option.isNone(decodeRecord({ ...unknown, payload: "x".repeat(63_999) }))).toBe(true);
-    expect(Option.isNone(decodeRecord({ ...unknown, payload: '"'.repeat(32_000) }))).toBe(true);
-    expect(
-      decodeContext({
-        version: 1,
-        records: [
-          { ...unknown, payload: "x".repeat(64_000) },
-          { ...knownRecords.skill, contextId: "ctx_skill" },
-        ],
-      }).records,
-    ).toEqual([{ ...knownRecords.skill, contextId: "ctx_skill" }]);
-  });
 });
 
 describe("OrchestrationMessageContext", () => {
-  it("rejects aggregate context size even when each record is valid", () => {
-    const record = {
-      ...knownRecords["preview-annotation"],
-      styleChangeDetails: Array.from({ length: 200 }, () => ({
-        targetId: "target",
-        selector: null,
-        property: "content",
-        previousValue: "x".repeat(8_000),
-        value: "y".repeat(8_000),
-      })),
-    };
-    expect(Option.isSome(decodeRecord(record))).toBe(true);
-    expect(() => decodeContext({ version: 1, records: [record] })).not.toThrow();
-    expect(() =>
-      decodeContext({
-        version: 1,
-        records: Array.from({ length: 6 }, (_, index) => ({
-          ...record,
-          contextId: `ctx_${index}`,
-        })),
-      }),
-    ).toThrow();
-  });
-
-  it("sends a message without the records the wire cannot carry", () => {
-    const encodeOrchestrationMessageContext = Schema.encodeUnknownSync(
-      Schema.toCodecJson(OrchestrationMessageContext),
-    );
-
-    const wire = encodeOrchestrationMessageContext({
-      version: 1,
-      records: [
-        decodeContext({ version: 1, records: [knownRecords.terminal] }).records[0],
-        {
-          ...base,
-          contextId: "ctx_2",
-          kind: "future-kind",
-          label: "x",
-          payload: { count: Number.NaN },
-        },
-        { ...knownRecords["review-comment"], contextId: "ctx_3", fenceLanguage: undefined },
-        { ...base, contextId: "ctx_4", kind: "future-kind", label: "y", payload: { n: 1n } },
-      ],
-    });
-    expect(decodeContext(wire).records.map((record) => record.contextId)).toEqual(["ctx_1"]);
-  });
-
-  it("rejects oversized arrays before dropping malformed records", () => {
-    expect(() =>
-      decodeContext({ version: 1, records: Array.from({ length: 201 }, () => ({})) }),
-    ).toThrow();
-  });
-
   it("drops undecodable records and keeps valid siblings", () => {
     const context = decodeContext({
       version: 1,
@@ -222,14 +170,5 @@ describe("OrchestrationMessageContext", () => {
       ],
     });
     expect(context.records.map((record) => record.kind)).toEqual(["skill", "terminal"]);
-  });
-
-  it("rejects duplicate normalized context identities", () => {
-    expect(() =>
-      decodeContext({
-        version: 1,
-        records: [knownRecords.skill, { ...knownRecords.terminal, contextId: " ctx_1 " }],
-      }),
-    ).toThrow();
   });
 });

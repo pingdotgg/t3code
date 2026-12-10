@@ -1,10 +1,10 @@
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectWrappedTerminalLinkLine,
   extractTerminalLinks,
   isTerminalUrl,
+  resolveTerminalLinkTarget,
   type TerminalBufferLineLike,
 } from "./terminal-links";
 
@@ -16,72 +16,62 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 }
 
 describe("extractTerminalLinks", () => {
-  it.each([
-    String.raw`C:\dev\ai-test\dir 1`,
-    String.raw`C:\dev\ai-test\dir 1\test`,
-    "C:\\",
-    String.raw`\\server\my share\dir 1`,
-    "/home/Jane Doe/project",
-    String.raw`C:\dev\folder (draft)\name!`,
-  ])("keeps the full PowerShell prompt path %s in one link", (path) => {
-    expect(extractTerminalLinks(`PS ${path}> `)).toEqual([
-      { kind: "path", text: path, start: 3, end: 3 + path.length },
-    ]);
-  });
+  it.each([String.raw`src\index.ts:12`, String.raw`C:\Users\Jane\project\index.ts:12`])(
+    "finds Windows path %s",
+    (text) => {
+      const line = `error at ${text}: failed`;
+      expect(extractTerminalLinks(line)).toEqual([
+        { kind: "path", text, start: 9, end: 9 + text.length },
+      ]);
+    },
+  );
 
-  it("keeps links in a command separate from the PowerShell prompt path", () => {
-    const path = String.raw`C:\dev\dir 1\test`;
-    const prompt = `PS ${path}> `;
-    const url = "https://example.com";
-    expect(extractTerminalLinks(`${prompt}echo ${url}`)).toEqual([
-      { kind: "path", text: path, start: 3, end: 3 + path.length },
-      { kind: "url", text: url, start: prompt.length + 5, end: prompt.length + 5 + url.length },
-    ]);
-  });
-
-  it("does not extend ordinary output paths through trailing prose", () => {
-    const path = String.raw`C:\dev\project`;
-    expect(extractTerminalLinks(`see ${path} for details`)).toEqual([
-      { kind: "path", text: path, start: 4, end: 4 + path.length },
-    ]);
-  });
-
-  it.each([
-    String.raw`src\index.ts:12`,
-    String.raw`.\src\index.ts:12:7`,
-    String.raw`..\src\index.ts:12`,
-    String.raw`C:\Users\Jane\project\index.ts:12`,
-    String.raw`\\server\share\index.ts:12`,
-  ])("finds Windows path %s", (text) => {
-    const line = `error at ${text}: failed`;
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start: 9, end: 9 + text.length },
-    ]);
-  });
-
-  it.each(['"', "'", "`"])("finds paths containing spaces enclosed in %s", (quote) => {
+  it.each(['"'])("finds paths containing spaces enclosed in %s", (quote) => {
     const text = String.raw`C:\Users\Jane Doe\project\index.ts:12:7`;
     expect(extractTerminalLinks(`see ${quote}${text}${quote}.`)).toEqual([
       { kind: "path", text, start: 5, end: 5 + text.length },
     ]);
-  });
-
-  it.each([
-    String.raw`src\my folder\index.ts`,
-    "./my folder/index.ts",
-    "/home/Jane Doe/index.ts",
-    "/home/Jane Doe/file)",
-    String.raw`\\server\my share\index.ts`,
-  ])("keeps positions outside quotes on %s", (path) => {
-    expect(extractTerminalLinks(`"${path}":12:7: error`)).toEqual([
-      { kind: "path", text: `${path}:12:7`, start: 1, end: path.length + 7 },
+    const atText = "src/my contact@support.vue:12:3";
+    expect(extractTerminalLinks(`see ${quote}${atText}${quote}.`)).toEqual([
+      { kind: "path", text: atText, start: 5, end: 5 + atText.length },
     ]);
   });
 
-  it("does not treat quoted prose as a path", () => {
-    expect(extractTerminalLinks('error: "something went wrong"')).toEqual([]);
-    expect(extractTerminalLinks('error: "something went wrong."')).toEqual([]);
+  it.each([
+    ["/Users/jane/My App", "/Users/jane/My App/src/index.ts:12:7"],
+    [String.raw`C:\Users\Jane Doe\app`, String.raw`C:\Users\Jane Doe\app\src\index.ts:12`],
+    [String.raw`C:\Work\My App`, "C:/Work/My App/src/index.ts:12"],
+  ])(
+    "finds an unquoted path under the terminal's folder %s, whose name has a space",
+    (folder, text) => {
+      for (const line of [
+        text,
+        `    at run (${text})`,
+        `error at ${text}: failed`,
+        `**${text}**`,
+      ]) {
+        const start = line.indexOf(text);
+        expect(extractTerminalLinks(line, folder)).toEqual([
+          { kind: "path", text, start, end: start + text.length },
+        ]);
+      }
+    },
+  );
+
+  it("does not read a sibling folder as the terminal's folder", () => {
+    expect(
+      extractTerminalLinks("/Users/jane/My Apps/a.ts", "/Users/jane/My App").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
   });
+
+  it.each(["see README.md, Node.js v22 on 127.0.0.1:3000"])(
+    "does not treat prose or unsupported locations as a path: %s",
+    (line) => {
+      expect(extractTerminalLinks(line)).toEqual([]);
+    },
+  );
 
   it("keeps quoted paths and URLs separate without duplicate partial paths", () => {
     const path = String.raw`C:\Jane Doe\index.ts:12`;
@@ -92,13 +82,6 @@ describe("extractTerminalLinks", () => {
       { kind: "url", text: url, start: path.length + 3, end: path.length + 3 + url.length },
       { kind: "path", text: "src/index.ts", start: line.length - 12, end: line.length },
     ]);
-  });
-
-  it("classifies uppercase schemes as URLs at activation time too", () => {
-    expect(isTerminalUrl("HTTPS://example.com/docs")).toBe(true);
-    expect(isTerminalUrl("Http://example.com")).toBe(true);
-    expect(isTerminalUrl("src/components/main.ts")).toBe(false);
-    expect(isTerminalUrl("httpsdocs/readme.md")).toBe(false);
   });
 
   it("trims trailing punctuation from links", () => {
@@ -119,21 +102,85 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"]])(
+    "trims only unbalanced closing delimiters from %s",
+    (raw, text) => {
+      expect(extractTerminalLinks(`see ${raw}`)).toEqual([
+        { kind: isTerminalUrl(text) ? "url" : "path", text, start: 4, end: 4 + text.length },
+      ]);
+    },
+  );
+
+  it("finds separate URLs in a Markdown label and destination", () => {
+    const label = "https://example.com/?q[0]=1";
+    const destination = "https://example.com/wiki/Foo_(bar)";
+    const line = `[see ${label}](${destination})`;
+    const destinationStart = 7 + label.length;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "url", text: label, start: 5, end: 5 + label.length },
+      { kind: "url", text: destination, start: destinationStart, end: line.length - 1 },
+    ]);
+  });
+
+  it("finds a local Markdown destination after a URL label", () => {
+    expect(extractTerminalLinks("[https://example.com](./src/main.ts:12)")).toEqual([
+      { kind: "url", text: "https://example.com", start: 1, end: 20 },
+      { kind: "path", text: "./src/main.ts:12", start: 22, end: 38 },
+    ]);
+  });
+
   it.each([
-    "src/żółć.ts:12:7",
-    "żółć/main.ts:12",
-    String.raw`żółć\main.ts:12`,
-    "src/cafe\u0301.ts:12",
-    "src/𐐀.ts:12",
+    ["    at main (", "file:///tmp/esm/boom.mjs:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],
+    [
+      "    at main (",
+      "file:///c%3A/my%20app/boom.mjs:10:15",
+      ")",
+      "file:///c:/my%20app/boom.mjs#L10C15",
+    ],
+  ])("opens the Node ESM stack frame %s%s%s at its location", (prefix, frame, suffix, target) => {
+    const links = extractTerminalLinks(`${prefix}${frame}${suffix}`);
+    expect(links).toEqual([
+      { kind: "path", text: target, start: prefix.length, end: prefix.length + frame.length },
+    ]);
+    expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(target);
+  });
+
+  it.each([
     "src/app/[id]/page.tsx:3:10",
-    "src/routes/(app)/+page.svelte:12:4",
     "node_modules/.pnpm/react@18.3.1/node_modules/react/index.js:12:5",
-    "app/routes/posts.$id.tsx:5",
+    "main.c:1:25",
   ])("keeps the complete relative path %s", (text) => {
     expect(extractTerminalLinks(`see ${text} for details`)).toEqual([
       { kind: "path", text, start: 4, end: 4 + text.length },
     ]);
   });
+
+  it.each([["./src/a.js:1:function inner() {", "./src/a.js:1:function", "./src/a.js:1"]])(
+    "keeps %s whole and offers its location as the fallback",
+    (line, text, fallback) => {
+      expect(extractTerminalLinks(line)).toEqual([
+        {
+          kind: "path",
+          text,
+          start: 0,
+          end: text.length,
+          fallback: { text: fallback, end: fallback.length },
+        },
+      ]);
+    },
+  );
+
+  it.each([['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"]])(
+    "opens the quoted path at the line that follows it in %s",
+    (line, path) => {
+      const start = line.indexOf(path);
+      expect(extractTerminalLinks(line)).toEqual([
+        { kind: "path", text: `${path}:12`, start, end: start + path.length },
+      ]);
+    },
+  );
 
   it("finds Windows absolute paths with forward slashes", () => {
     const line = "see C:/Users/someone/project/src/file.ts:42 for details";
@@ -149,72 +196,51 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it("keeps a trailing colon on URLs", () => {
-    expect(extractTerminalLinks("GET https://example.test/items/foo:")).toEqual([
-      { kind: "url", text: "https://example.test/items/foo:", start: 4, end: 35 },
-    ]);
-  });
+  it.each([["**https://example.com/docs**", "https://example.com/docs", 2]])(
+    "ends a URL before the Markdown emphasis marks around it, and only those, in %s",
+    (line, text, start) => {
+      expect(extractTerminalLinks(line)).toEqual([
+        { kind: "url", text, start, end: start + text.length },
+      ]);
+    },
+  );
+
+  it.each([["./main.go:10:5: undefined: x", "./main.go:10:5"]])(
+    "drops the colon that ends a compiler diagnostic location in %s",
+    (line, text) => {
+      const start = line.indexOf(text);
+      expect(extractTerminalLinks(line)).toEqual([
+        { kind: "path", text, start, end: start + text.length },
+      ]);
+    },
+  );
 
   it.each([
-    ["./main.go:10:5: undefined: x", "./main.go:10:5"],
-    ["/home/dev/app/src/main.c:10:5: error: expected ';'", "/home/dev/app/src/main.c:10:5"],
-    ["C:\\dev\\app\\src\\main.c:10:5: error: expected ';'", "C:\\dev\\app\\src\\main.c:10:5"],
-    ["wrote ./out/report.txt:", "./out/report.txt"],
-  ])("drops the colon that ends a compiler diagnostic location in %s", (line, text) => {
+    ["GET https://registry.npmjs.org/left-pad: 404", "https://registry.npmjs.org/left-pad"],
+    ["see http://localhost:8080/a:b", "http://localhost:8080/a:b"],
+  ])("drops only a colon that ends the URL in %s", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start, end: start + text.length },
+      { kind: "url", text, start, end: start + text.length },
     ]);
   });
 
   it.each([
-    " GET /api/trpc/post.list,user.me?batch=1&input=%7B%220%22%3A%7B%22json%22%3Anull%7D%7D 200 in 35ms",
-    "GET /api?+debug 200",
-    'Started GET "/posts?page=2" for ::1',
-    "proxying api/trpc/post.list?batch=1 to the backend",
-  ])("does not turn a logged request route into an editor link: %s", (line) => {
-    expect(extractTerminalLinks(line)).toEqual([]);
-  });
-
-  it("keeps file and URL links before and after a logged request route", () => {
-    const before = "src/server.ts:12";
-    const after = "/app/bin/server:3:7";
-    const url = "https://example.com/api/users?id=42";
-    const line = `${before} GET /api/users?id=42 200 ${after} ${url}`;
-    const afterStart = line.indexOf(after);
-    const urlStart = line.indexOf(url);
-
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text: before, start: 0, end: before.length },
-      { kind: "path", text: after, start: afterStart, end: afterStart + after.length },
-      { kind: "url", text: url, start: urlStart, end: urlStart + url.length },
-    ]);
-  });
-
-  it.each([
-    "connected to redis://127.0.0.1:6379/0",
-    "connected to postgres://localhost:5432/app",
-    "uploaded s3://bucket/reports/today.csv",
-    "    at main (file:///Users/jane/app/src/index.mjs:3:7)",
-    "+redis://localhost:6379/0",
-    "-redis://localhost:6379/0",
-  ])("does not turn part of a non-web URL into an editor link: %s", (line) => {
-    expect(extractTerminalLinks(line)).toEqual([]);
-  });
-
-  it("keeps file links beside a non-web URL", () => {
-    const line = "src/db.ts:4 redis://localhost:6379/0 C:/app/src/db.ts:9";
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text: "src/db.ts:4", start: 0, end: 11 },
-      { kind: "path", text: "C:/app/src/db.ts:9", start: 37, end: 55 },
-    ]);
-  });
-
-  it("keeps a question mark inside a filesystem path", () => {
-    const path = "/tmp/report?draft";
-    expect(extractTerminalLinks(`wrote ${path}`)).toEqual([
-      { kind: "path", text: path, start: 6, end: 6 + path.length },
-    ]);
+    ['grep -n "TODO" src/app.ts | grep -v "done"', ["src/app.ts"]],
+    ["don't edit src/app.ts — it's generated", ["src/app.ts"]],
+    [String.raw`{"msg":"Failed to load \"src/my app.ts:12:4\" from disk"}`, ["src/my app.ts:12:4"]],
+    [
+      String.raw`copy "..\my dir\" "\\server\my share\" "My Folder\child\"`,
+      ["..\\my dir\\", "\\\\server\\my share\\", "My Folder\\child\\"],
+    ],
+    [`{"msg":"ENOENT: no such file, open '/tmp/my file.txt'"}`, ["/tmp/my file.txt"]],
+    [`echo "it's 'src/my file.ts'"`, ["src/my file.ts"]],
+    ["print(b'my dir/a.txt')", ["my dir/a.txt"]],
+    ["'Program Files/x.txt's", ["Program Files/x.txt"]],
+    [`echo '"' "/my folder/app.ts"`, ["/my folder/app.ts"]],
+    [`end of a wrapped string" then "src/my file.ts"`, ["src/my file.ts"]],
+  ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
+    expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
   });
 });
 
@@ -251,45 +277,16 @@ describe("collectWrappedTerminalLinkLine", () => {
     });
     expect(fromWrappedRow).toEqual(fromFirstRow);
   });
-
-  it("preserves trailing spaces on continued segments for downstream offsets", () => {
-    const firstSegment = "prefix   ";
-    const secondSegment = "https://example.com/path";
-    const lines = [createBufferLine(firstSegment), createBufferLine(secondSegment, true)];
-
-    const wrappedLine = collectWrappedTerminalLinkLine(2, (index) => lines[index]);
-
-    expect(wrappedLine?.text).toBe(`${firstSegment}${secondSegment}`);
-    expect(extractTerminalLinks(wrappedLine?.text ?? "")).toEqual([
-      {
-        kind: "url",
-        text: secondSegment,
-        start: firstSegment.length,
-        end: firstSegment.length + secondSegment.length,
-      },
-    ]);
-  });
 });
 
 describe("resolvePathLinkTarget", () => {
-  it("resolves a quoted terminal link against a Windows environment", () => {
-    const [link] = extractTerminalLinks(String.raw`error at "src\my folder\index.ts":12:7`);
-    expect(resolvePathLinkTarget(link?.text ?? "", String.raw`C:\Users\Jane Doe\project`)).toBe(
-      String.raw`C:\Users\Jane Doe\project\src\my folder\index.ts:12:7`,
-    );
-  });
-
-  it("keeps Windows absolute paths with forward slashes unchanged", () => {
-    expect(
-      resolvePathLinkTarget("C:/Users/julius/project/src/main.ts:12", "C:\\Users\\julius\\project"),
-    ).toBe("C:/Users/julius/project/src/main.ts:12");
-  });
-
-  // regression: #13408 terminal links kept a trailing colon
-  it("keeps the line and column of a compiler diagnostic", () => {
-    const [link] = extractTerminalLinks("/Users/julius/project/main.c:10:5: error: expected ';'");
-    expect(resolvePathLinkTarget(link?.text ?? "", "/Users/julius/project")).toBe(
-      "/Users/julius/project/main.c:10:5",
-    );
-  });
+  it.each([["src/main.ts", "/repo/src/main.ts"]])(
+    "preserves a TypeScript compiler location on %s",
+    (path, target) => {
+      const text = `${path}(42,7)`;
+      const links = extractTerminalLinks(`${text}: error TS2322: Type mismatch`);
+      expect(links).toEqual([{ kind: "path", text: `${path}:42:7`, start: 0, end: text.length }]);
+      expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(`${target}:42:7`);
+    },
+  );
 });

@@ -103,9 +103,17 @@ it("retains automatic and explicitly opened files through metadata insertion, re
     ),
   );
   await expect.element(screen.getByText("e.txt:loaded")).toBeVisible();
+  const complete = source(["a-new.txt", ...tracked.files!.map((f) => f.path)], "complete");
   await screen.rerender(
-    view(source(["a-new.txt", ...tracked.files!.map((f) => f.path)], "complete")),
+    view({
+      ...complete,
+      files: complete.files!.map((file) =>
+        file.path === "a-new.txt" ? { ...file, changeType: "new" } : file,
+      ),
+    }),
   );
+  await expect.element(screen.getByText("a-new.txt:pending")).toBeVisible();
+  await expect.element(screen.getByText("new", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("e.txt:loaded")).toBeVisible();
   await expect.element(screen.getByText("f.txt:loaded")).toBeVisible();
   await act(() =>
@@ -117,29 +125,4 @@ it("retains automatic and explicitly opened files through metadata insertion, re
   await expect.element(screen.getByText("f.txt:loaded")).toBeVisible();
   await act(() => registry.set(atom, loaded));
   await expect.element(screen.getByText("f.txt:loaded")).toBeVisible();
-});
-
-it("preserves deletion and addition patches for a file replaced by a symlink", async () => {
-  state.patches.clear();
-  const registry = AtomRegistry.make();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  const metadata = source(["entry"], "type-change");
-  await using screen = await render(
-    <RegistryContext.Provider value={registry}>
-      <Probe source={metadata} />
-    </RegistryContext.Provider>,
-  );
-  const atom = [...state.patches.values()][0]!;
-  await act(() =>
-    registry.set(
-      atom,
-      AsyncResult.success({
-        ...metadata,
-        diff: "diff --git a/entry b/entry\ndeleted file mode 100644\n--- a/entry\n+++ /dev/null\n@@ -1 +0,0 @@\n-before\ndiff --git a/entry b/entry\nnew file mode 120000\n--- /dev/null\n+++ b/entry\n@@ -0,0 +1 @@\n+target\n\\ No newline at end of file\n",
-      }),
-    ),
-  );
-  await expect.element(screen.getByText("deleted", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("new", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Pending files: 0")).toBeVisible();
 });

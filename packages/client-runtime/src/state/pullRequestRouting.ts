@@ -1,8 +1,11 @@
+import { msg } from "gt-i18n";
+import { translatableMessage } from "../errors/translatable.ts";
 import {
   WS_METHODS,
   PullRequestRef,
   PullRequestInvalidateInput,
   PullRequestState,
+  ProjectId,
   type EnvironmentId,
   type PullRequestRoutingResult,
   type PullRequestRoutingIdentityResult,
@@ -72,7 +75,7 @@ const readTimeout = (environmentId: EnvironmentId) =>
       Effect.fail(
         new EnvironmentRpcUnavailableError({
           environmentId,
-          message: "The environment did not respond to the PR request.",
+          ...translatableMessage(msg("The environment did not respond to the PR request.")),
         }),
       ),
   });
@@ -234,8 +237,43 @@ const reportState = (
     ...(status.isDraft === undefined ? {} : { isDraft: status.isDraft }),
   }).pipe(Effect.timeoutOption("5 seconds"), Effect.ignore, Effect.forkDetach, Effect.asVoid);
 
+export interface PullRequestRouterOptions {
+  /**
+   * Called on each successful read whose reply carries a `projectId`: passes the origin
+   * environment's serving project when the origin answered, or `undefined` when an alternate
+   * answered and its reply was rewritten to the requested presentation `projectId`.
+   */
+  readonly onServingProject?: (
+    environmentId: EnvironmentId,
+    reference: PullRequestRef,
+    servingProjectId: ProjectId | undefined,
+  ) => void;
+}
+
 /** Credentials stay on their environments. Only a verified host and account cross the wire. */
-export function createPullRequestRouter() {
+export function createPullRequestRouter(options?: PullRequestRouterOptions) {
+  const reportServingProject = (
+    environmentId: EnvironmentId,
+    reference: PullRequestRef,
+    result: unknown,
+    fromOrigin: boolean,
+  ) => {
+    if (
+      options?.onServingProject === undefined ||
+      typeof result !== "object" ||
+      result === null ||
+      !("projectId" in result) ||
+      typeof result.projectId !== "string"
+    ) {
+      return;
+    }
+    options.onServingProject(
+      environmentId,
+      reference,
+      fromOrigin ? ProjectId.make(result.projectId) : undefined,
+    );
+  };
+
   const routedRequest = Effect.fn("PullRequestRouting.request")(function* <
     T extends EnvironmentUnaryRpcTag,
   >(tag: T, input: EnvironmentRpcInput<T>, sourceRead?: ReturnType<typeof request<T>>) {
@@ -403,7 +441,7 @@ export function createPullRequestRouter() {
           isUnregistered(error)
             ? new EnvironmentRpcUnavailableError({
                 environmentId: id,
-                message: "The environment was removed.",
+                ...translatableMessage(msg("The environment was removed.")),
               })
             : error,
         ),
@@ -449,14 +487,10 @@ export function createPullRequestRouter() {
             return yield* visit(index + 1);
         }
         const operation = run(id);
-        return yield* (reads.has(tag) ? operation.pipe(readTimeout(id)) : operation).pipe(
-          Effect.catchIf(
-            (error) =>
-              (reads.has(tag) || rejectedBeforeDispatch(error)) && index + 1 < candidates.length,
-            () => visit(index + 1),
-          ),
+        const fromAlternate = id !== origin.target.environmentId;
+        const attempt = (reads.has(tag) ? operation.pipe(readTimeout(id)) : operation).pipe(
           Effect.map((result) =>
-            typeof result === "object" && result !== null && "projectId" in result
+            fromAlternate && typeof result === "object" && result !== null && "projectId" in result
               ? {
                   ...result,
                   projectId: ref.projectId,
@@ -465,6 +499,20 @@ export function createPullRequestRouter() {
                     : {}),
                 }
               : result,
+          ),
+          Effect.tap((result) =>
+            reads.has(tag) && fromAlternate
+              ? Effect.sync(() =>
+                  reportServingProject(origin.target.environmentId, ref, result, false),
+                )
+              : Effect.void,
+          ),
+        );
+        return yield* attempt.pipe(
+          Effect.catchIf(
+            (error) =>
+              (reads.has(tag) || rejectedBeforeDispatch(error)) && index + 1 < candidates.length,
+            () => visit(index + 1),
           ),
         );
       });
@@ -477,10 +525,16 @@ export function createPullRequestRouter() {
     input: EnvironmentRpcInput<T>,
   ) {
     if (!reads.has(tag) || !isRef(input)) return yield* routedRequest(tag, input);
+    const origin = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const observeOrigin = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => reportServingProject(origin.target.environmentId, input, result, true)),
+        ),
+      );
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const entries = yield* SubscriptionRef.get(registry.entries);
-    if (entries.size < 2) return yield* request(tag, input);
-    const origin = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    if (entries.size < 2) return yield* observeOrigin(request(tag, input));
     let allowed = false;
     for (const id of entries.keys()) {
       if (
@@ -491,10 +545,10 @@ export function createPullRequestRouter() {
         break;
       }
     }
-    if (!allowed) return yield* request(tag, input);
+    if (!allowed) return yield* observeOrigin(request(tag, input));
     const strictInput = { ...input, allowStale: false };
     const source = yield* Effect.cached(
-      request(tag, strictInput).pipe(readTimeout(origin.target.environmentId)),
+      observeOrigin(request(tag, strictInput).pipe(readTimeout(origin.target.environmentId))),
     );
     const sourceEntry = entries.get(origin.target.environmentId);
     const routed = routedRequest(tag, strictInput, source);
@@ -506,7 +560,7 @@ export function createPullRequestRouter() {
       Effect.catch((error) =>
         input.allowStale !== false &&
         (tag === WS_METHODS.pullRequestsSummary || tag === WS_METHODS.pullRequestsDetail)
-          ? request(tag, input)
+          ? observeOrigin(request(tag, input))
           : Effect.fail(error),
       ),
     );

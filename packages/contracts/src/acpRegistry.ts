@@ -1,7 +1,13 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { ProjectId, ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
+import {
+  NonBlankString,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TrimmedString,
+} from "./baseSchemas.ts";
 import { ProviderOptionDescriptor } from "./model.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
@@ -48,9 +54,10 @@ export const AcpRegistryIntegrity = Schema.Literals(["sha256", "registry"]);
 export type AcpRegistryIntegrity = typeof AcpRegistryIntegrity.Type;
 
 export const ACP_REGISTRY_MAX_AGENTS = 512;
+export const ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH = 120;
 
 export const AcpRegistrySearchInput = Schema.Struct({
-  query: TrimmedString.check(Schema.isMaxLength(120)),
+  query: TrimmedString.check(Schema.isMaxLength(ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH)),
   limit: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: ACP_REGISTRY_MAX_AGENTS })),
   ),
@@ -140,7 +147,7 @@ export const AcpRegistryAcceptUrlAuthResult = Schema.Struct({
 export type AcpRegistryAcceptUrlAuthResult = typeof AcpRegistryAcceptUrlAuthResult.Type;
 
 const AcpRegistrySessionId = TrimmedNonEmptyString.check(Schema.isMaxLength(1_024));
-const AcpRegistrySessionPath = TrimmedNonEmptyString.check(Schema.isMaxLength(4_096));
+const AcpRegistrySessionPath = NonBlankString.check(Schema.isMaxLength(4_096));
 
 export const AcpRegistrySession = Schema.Struct({
   sessionId: AcpRegistrySessionId,
@@ -149,19 +156,32 @@ export const AcpRegistrySession = Schema.Struct({
   title: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1_024))),
   updatedAt: Schema.NullOr(Schema.String.check(Schema.isMaxLength(128))),
   importedThreadId: Schema.NullOr(ThreadId),
+  /** The imported thread still lacks the session's history, so importing again copies it. */
+  nativeHistoryPending: Schema.optionalKey(Schema.Boolean),
 });
 export type AcpRegistrySession = typeof AcpRegistrySession.Type;
+
+// ACP cursors are opaque; agents may encode the pages they already returned in them.
+export const ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH = 65_536;
+export const ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH = 2_048;
+const AcpRegistrySessionCursor = Schema.String.check(
+  Schema.isMaxLength(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH),
+);
 
 export const AcpRegistryListSessionsInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   projectId: ProjectId,
-  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_048))),
+  cursor: Schema.optionalKey(AcpRegistrySessionCursor),
 });
 export type AcpRegistryListSessionsInput = typeof AcpRegistryListSessionsInput.Type;
 
 export const AcpRegistryListSessionsResult = Schema.Struct({
   sessions: Schema.Array(AcpRegistrySession).check(Schema.isMaxLength(256)),
-  nextCursor: Schema.NullOr(Schema.String.check(Schema.isMaxLength(2_048))),
+  // Clients built before `longNextCursor` reject a longer `nextCursor`, so it carries those instead.
+  nextCursor: Schema.NullOr(
+    Schema.String.check(Schema.isMaxLength(ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH)),
+  ),
+  longNextCursor: Schema.optionalKey(AcpRegistrySessionCursor),
   canLoad: Schema.Boolean,
   canResume: Schema.Boolean,
   canDelete: Schema.Boolean,
@@ -265,6 +285,8 @@ export const AcpRegistryProbeModel = Schema.Struct({
   id: AcpRegistryProbeText,
   name: AcpRegistryProbeText,
   description: AcpRegistryProbeDescription,
+  // The reasoning control the agent advertises for this model; null when it has none.
+  reasoningEffort: Schema.optionalKey(Schema.NullOr(ProviderOptionDescriptor)),
 });
 export type AcpRegistryProbeModel = typeof AcpRegistryProbeModel.Type;
 
@@ -273,10 +295,15 @@ export const AcpRegistryProbeResult = Schema.Struct({
   // `ready` requires a disposable ACP session/new probe, not passive auth detection.
   ready: Schema.Literal(true),
   icon: Schema.NullOr(AcpRegistryUrl),
+  agentVersion: Schema.optionalKey(AcpRegistryProbeText),
   authMethods: Schema.Array(AcpRegistryProbeAuthMethod).check(Schema.isMaxLength(32)),
   models: Schema.Array(AcpRegistryProbeModel).check(Schema.isMaxLength(256)),
   currentModelId: Schema.NullOr(AcpRegistryProbeText),
   configOptions: Schema.Array(ProviderOptionDescriptor).check(Schema.isMaxLength(16)),
+  // configOptions ids that describe only the current model (ACP thought_level / model_config).
+  modelOptionIds: Schema.optionalKey(
+    Schema.Array(AcpRegistryProbeText).check(Schema.isMaxLength(16)),
+  ),
   sessionManagement: Schema.Struct({
     canList: Schema.Boolean,
     canLoad: Schema.Boolean,
@@ -336,6 +363,8 @@ export class AcpRegistryOperationError extends Schema.TaggedError<AcpRegistryOpe
       Schema.Array(AcpRegistryProbeAuthMethod).check(Schema.isMaxLength(32)),
     ),
     authAction: Schema.optionalKey(AcpRegistryUrlAuthAction),
+    /** The T3 thread that owns the native session when only its history copy failed. */
+    threadId: Schema.optionalKey(ThreadId),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {}

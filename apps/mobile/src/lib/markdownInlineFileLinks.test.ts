@@ -13,6 +13,25 @@ import {
 const rewrite = (markdown: string) =>
   markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
 
+describe("absolute paths in prose", () => {
+  it("become links without corrupting the source around them", () => {
+    const path =
+      "/tmp/claude-1000/-home-user--t3-worktrees-app-t3-abc123/session/scratchpad/notes.md";
+    expect(rewrite(`Saved to ${path}.`)).toBe(`Saved to [${path}](<${path}>).`);
+    expect(
+      markdownForNativeRendering(
+        "Intro /tmp/notes.md\n| a | c |\n|---|---|\n| `./a\\|b.ts` | b |",
+        ENRICHED_INLINE_FILE_LINK_REGEX,
+      ),
+    ).toContain("[/tmp/notes.md](</tmp/notes.md>)");
+    expect(rewrite(String.raw`See \* and /tmp/notes.md.`)).toBe(
+      String.raw`See \* and [/tmp/notes.md](</tmp/notes.md>).`,
+    );
+    for (const decoded of [String.raw`See /tmp/a\_b.md.`, "See /tmp/a&copy;.md."])
+      expect(rewrite(decoded)).toBe(decoded);
+  });
+});
+
 describe("inline code that names a file", () => {
   it.each([
     [
@@ -23,34 +42,9 @@ describe("inline code that names a file", () => {
       "tables",
       "Intro `src/math.ts:2`\n| `./README.md` | Fit |\n|---|---|\n| `./a.ts` | A |\n\nMore\n| a |\n|---|\n| b |",
     ],
-    ["escaped pipe in file header", "Intro text\n| `./a\\|b.ts` | c |\n|---|---|\n| a | b |"],
-    ["escaped pipe in file body", "Intro text\n| a | c |\n|---|---|\n| `./a\\|b.ts` | b |"],
-    [
-      "escaped pipe after a normal file span",
-      "Intro `./normal.ts`\n| `./a\\|b.ts` | c |\n|---|---|\n| a | b |",
-    ],
-    [
-      "unmatched delimiter before escaped pipe in header",
-      "Intro `./normal.ts`\n| `x``./a\\|b.ts`` | c |\n|---|---|\n|a|b|",
-    ],
-    [
-      "unmatched delimiter before escaped pipe in body",
-      "Intro `./normal.ts`\n| a | c |\n|---|---|\n| `x``./a\\|b.ts`` | b |",
-    ],
-    ["tabbed quote header", ">\tIntro `./a.ts`\n>\t| `./b.ts` | c |\n>\t|---|---|\n>\t| a | b |"],
-    ["lazy quote header", "> Intro\n`./README.md` | file\n> | - | - |\n> | ok | yes |"],
-    ["lazy list header", "- Intro\n`./README.md` | file\n  | - | - |\n  | ok | yes |"],
     [
       "HTML",
       '<details>\n<summary>Files</summary>\n\nSee `src/math.ts:2`\n| `./README.md` |\n|---|\n| ok |\n<img alt="A &amp; B" src="https://example.com/a.png?a=1&amp;b=2">\n</details>',
-    ],
-    [
-      "nested fences",
-      '> - Example\n>   ````md\n>   ```ts\n>   `src/math.ts:2`\n>   <img src="literal.png">\n>   | a |\n>   |---|\n>   ```\n>   ````\n\nSee `./README.md`.',
-    ],
-    [
-      "HTML fences",
-      '<details>\n<summary>Example</summary>\n\n````md\n```html\n<img src="literal.png">\n```\n`src/math.ts`\n````\n\nSee `./README.md`\n</details>',
     ],
   ])("preserves the two-pass output for every streamed prefix: %s", (_name, fixture) => {
     for (const ending of ["\n", "\r\n", "\r"]) {
@@ -69,30 +63,33 @@ describe("inline code that names a file", () => {
   });
 
   it("becomes a link to the same path", () => {
+    expect(rewrite("See `/tmp/claude-1000/...`.")).toBe("See `/tmp/claude-1000/...`.");
+    expect(rewrite("See `bin/python3.12`.")).toBe("See [bin/python3.12](<bin/python3.12>).");
     expect(rewrite("See `src/math.ts:2` and `./README.md`.")).toBe(
       "See [src/math.ts:2](<src/math.ts:2>) and [./README.md](<./README.md>).",
     );
+    for (const path of [
+      "src/數學.ts:2",
+      "數學/math.ts:2",
+      "數學.ts:2",
+      "src/數學.ts:2-4",
+      "docker/Dockerfile",
+      "/Users/me/Path Test/notes with spaces.md",
+      "~/Library/Mobile Documents/notes.md",
+    ]) {
+      expect(rewrite(`See \`${path}\`.`), path).toBe(`See [${path}](<${path}>).`);
+    }
   });
 
   it("keeps commands, identifiers and URLs as code", () => {
-    const markdown = "Run `vp test run`, call `useMemo`, open `https://example.com/a.ts`.";
+    const markdown =
+      "Run `vp test run`, `/usr/bin/python3 -m venv .venv`, call `useMemo`, open `https://example.com/a.ts`.";
     expect(rewrite(markdown)).toBe(markdown);
   });
 
   it("leaves fenced code blocks and code already inside a link alone", () => {
     const markdown = "```\nsrc/math.ts:2\n```\n\n[`src/math.ts`](src/math.ts)";
     expect(rewrite(markdown)).toBe(markdown);
-  });
-
-  it("links to the exact path when it holds backslashes or ampersands", () => {
-    for (const path of ["C:\\repo\\_private\\file.ts", "./src/a&copy;.ts", "./src/[id].ts"]) {
-      const paragraph = parser.parse(rewrite(`\`${path}\``)).children[0];
-      const link = paragraph?.type === "paragraph" ? paragraph.children[0] : undefined;
-      expect(link?.type === "link" && link.url).toBe(path);
-      expect(
-        link?.type === "link" && link.children[0]?.type === "text" && link.children[0].value,
-      ).toBe(path);
-    }
   });
 });
 
@@ -109,7 +106,7 @@ function previousFileLinks(markdown: string, fileLink: RegExp): string {
     if (node.type === "inlineCode") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
-      const escaped = node.value.replace(/[\\[\]&]/g, "\\$&");
+      const escaped = node.value.replace(/[\\[\]&|]/g, "\\$&");
       if (
         start !== undefined &&
         end !== undefined &&

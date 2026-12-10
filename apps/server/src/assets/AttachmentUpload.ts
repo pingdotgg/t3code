@@ -5,6 +5,7 @@ import {
   ATTACHMENT_UPLOAD_URL_TTL_MS,
   type AttachmentCreateUploadUrlInput,
   AttachmentUploadSigningKeyError,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import * as Clock from "effect/Clock";
@@ -143,6 +144,48 @@ export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validat
   return claims;
 });
 
+const LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES = 1024 * 1024 * 1024;
+
+/** Disk room held for the large uploads in progress, by attachments directory. */
+const largeUploadClaimedBytes = new Map<string, number>();
+
+/**
+ * Holds disk room for a large upload until the scope closes, or gives false when there is none.
+ * A send copies the upload into its thread, so a file needs its size twice, plus a reserve.
+ * The free space is sampled before the check, so each upload in progress keeps its whole claim.
+ * The check and the claim are one synchronous step, so two requests cannot take the same room.
+ */
+const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
+  const claimBytes = sizeBytes * 2;
+  const claimedBytes = () => largeUploadClaimedBytes.get(directory) ?? 0;
+  return Effect.acquireRelease(
+    Effect.suspend(() => {
+      const claimedAtSample = claimedBytes();
+      return Effect.promise(() =>
+        NodeFSP.statfs(directory).then(
+          (disk) => disk.bavail * disk.bsize,
+          // A file system that does not report free space must not block uploads.
+          () => Number.POSITIVE_INFINITY,
+        ),
+      ).pipe(
+        Effect.map((freeBytes) => {
+          // An upload that ended during the sample may not show in it, so its claim still counts.
+          const claimed = Math.max(claimedAtSample, claimedBytes());
+          if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimed + claimBytes) {
+            return false;
+          }
+          largeUploadClaimedBytes.set(directory, claimedBytes() + claimBytes);
+          return true;
+        }),
+      );
+    }),
+    (reserved) =>
+      Effect.sync(() => {
+        if (reserved) largeUploadClaimedBytes.set(directory, claimedBytes() - claimBytes);
+      }),
+  );
+};
+
 export type StoreAttachmentUploadResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly status: number; readonly detail: string };
@@ -184,7 +227,19 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
   let receivedBytes = 0;
   const bodyStream = body instanceof Uint8Array ? Stream.make(body) : body;
   return yield* Effect.gen(function* () {
-    yield* fileSystem.makeDirectory(path.dirname(finalPath), { recursive: true });
+    const directory = path.dirname(finalPath);
+    // Made first, so a new attachments directory still gets its free space checked.
+    yield* fileSystem.makeDirectory(directory, { recursive: true });
+    if (
+      claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
+      !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes))
+    ) {
+      return {
+        ok: false,
+        status: 507,
+        detail: "Not enough disk space for this file.",
+      } satisfies StoreAttachmentUploadResult;
+    }
     yield* Stream.run(
       bodyStream.pipe(
         Stream.takeWhile((chunk) => {
@@ -249,6 +304,7 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     yield* documents.ensure(finalPath);
     return { ok: true } satisfies StoreAttachmentUploadResult;
   }).pipe(
+    Effect.scoped,
     Effect.catch((cause) =>
       Effect.logError("Failed to persist attachment upload.", {
         attachmentId: claims.attachmentId,

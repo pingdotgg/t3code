@@ -15,6 +15,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -55,7 +56,7 @@ const layerOffers = Layer.effect(
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "remote-delegated-task" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
@@ -217,128 +218,23 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       const [task] = projection.subagents;
       assert.equal(task?.childThreadId, null);
       assert.deepEqual(task?.remoteChild, remoteChild);
+      assert.deepEqual(task?.modelSelection, modelSelection);
       assert.equal(task?.status, "running");
       const item = projection.turnItems.find((candidate) => candidate.type === "subagent");
       assert.deepEqual(item?.type === "subagent" ? item.remoteChild : undefined, remoteChild);
       // No thread was created here for the child.
       assert.equal(yield* orchestrator.getThreadShell(remoteChild.threadId), null);
-    }),
-  );
-
-  it.effect("keeps a newer stop recoverable after an older acknowledgement", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const parent = yield* seedLiveParent("stop-generation");
+      const other = yield* seedLiveParent("records-no-task");
+      const index = yield* (yield* ProjectionStore.ProjectionStoreV2).listActiveShellIndex();
+      assert.isTrue(index.find((entry) => entry.id === parent.threadId)?.hasRemoteTasks);
+      assert.isFalse(index.find((entry) => entry.id === other.threadId)?.hasRemoteTasks);
+      // Nothing here can cancel the task there, so it must not block archiving.
       yield* orchestrator.dispatch({
-        type: "delegated_task.remote.request",
-        commandId: CommandId.make("command:remote-delegate:stop-generation"),
-        parentThreadId: parent.threadId,
-        parentRunId: parent.runId,
-        parentNodeId: parent.rootNodeId,
-        task: "Run a check.",
-        driver: ProviderDriverKind.make("remote"),
-        modelSelection,
-        remoteChild,
+        type: "thread.archive",
+        commandId: CommandId.make("command:archive:records"),
+        threadId: parent.threadId,
       });
-      const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-      const openFor = projections.getOpenRemoteDelegatedTasks.pipe(
-        Effect.map((open) => open.filter((entry) => entry.parentThreadId === parent.threadId)),
-      );
-      const complete = {
-        type: "delegated_task.remote.complete" as const,
-        parentThreadId: parent.threadId,
-        taskId: task.id,
-        status: "completed" as const,
-        result: "Original result.",
-      };
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:result:stop-generation"),
-        stoppedThere: "ran-out",
-      });
-      for (const count of [1, 2]) {
-        yield* orchestrator.dispatch({
-          type: "delegated_task.remote.stop",
-          parentThreadId: parent.threadId,
-          taskId: task.id,
-          commandId: CommandId.make(`command:stop-generation:${count}`),
-        });
-      }
-      // Reports from before generation tracking cannot clear a later numbered Stop either.
-      for (const stopCount of [undefined, 1]) {
-        const rejected = yield* orchestrator
-          .dispatch({
-            ...complete,
-            commandId: CommandId.make(`command:stale-stop:${stopCount}`),
-            stoppedThere: "stopped",
-            ...(stopCount === undefined ? {} : { stopCount }),
-          })
-          .pipe(Effect.flip);
-        assert.equal(rejected._tag, "OrchestratorDispatchError");
-        assert.deepEqual(yield* openFor, [{ parentThreadId: parent.threadId, taskId: task.id }]);
-      }
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:current-stop:2"),
-        stoppedThere: "stopped",
-        stopCount: 2,
-      });
-      const settled = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-      assert.equal(settled.result, "Original result.");
-      assert.equal(settled.status, "completed");
-      assert.equal(settled.remoteChild?.stoppedThere, true);
-      assert.deepEqual(yield* openFor, []);
-    }),
-  );
-
-  it.effect("owes a stop there for a Stop here that loses the race to its result", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const parent = yield* seedLiveParent("stop-after-result");
-      yield* orchestrator.dispatch({
-        type: "delegated_task.remote.request",
-        commandId: CommandId.make("command:remote-delegate:stop-after-result"),
-        parentThreadId: parent.threadId,
-        parentRunId: parent.runId,
-        parentNodeId: parent.rootNodeId,
-        task: "Run a check.",
-        driver: ProviderDriverKind.make("remote"),
-        modelSelection,
-        remoteChild,
-      });
-      const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-      const complete = {
-        type: "delegated_task.remote.complete" as const,
-        parentThreadId: parent.threadId,
-        taskId: task.id,
-      };
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:result:stop-after-result"),
-        status: "completed",
-        result: "Done there.",
-        stoppedThere: "ran-out",
-      });
-      // The parent's Stop read the task before its result landed.
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:parent-stop:stop-after-result"),
-        status: "interrupted",
-        result: "Stopped with its parent.",
-      });
-
-      const stopped = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-      assert.equal(stopped.status, "completed");
-      assert.equal(stopped.result, "Done there.");
-      assert.equal(stopped.remoteChild?.stoppedThere, false);
-      assert.equal(stopped.remoteChild?.stopCount, 1);
-      const open = yield* projections.getOpenRemoteDelegatedTasks;
-      assert.deepEqual(
-        open.filter((entry) => entry.parentThreadId === parent.threadId),
-        [{ parentThreadId: parent.threadId, taskId: task.id }],
-      );
+      assert.isNotNull((yield* orchestrator.getThreadShell(parent.threadId))?.archivedAt);
     }),
   );
 

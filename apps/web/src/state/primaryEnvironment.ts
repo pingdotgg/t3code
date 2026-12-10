@@ -13,13 +13,13 @@ export const primaryEnvironmentIdAtom = Atom.make((get) => {
   return null;
 }).pipe(Atom.withLabel("web-primary-environment-id"));
 
-const hostEnvironmentIdAtom = Atom.make<string | null>(null).pipe(
+export const hostEnvironmentIdAtom = Atom.make<string | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("web-host-environment-id"),
 );
 
-// Without a primary, only the service sharing the desktop app's T3 home supplies themes.
-export function createThemeEnvironmentIdAtom(input: {
+// This computer's environment: the primary, else a connection to the service sharing the app's T3 home.
+export function createLocalEnvironmentIdAtom(input: {
   readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
   readonly hostEnvironmentIdAtom: Atom.Atom<string | null>;
   readonly catalogValueAtom: Atom.Atom<{ readonly entries: ReadonlyMap<EnvironmentId, unknown> }>;
@@ -32,14 +32,18 @@ export function createThemeEnvironmentIdAtom(input: {
       if (environmentId === hostEnvironmentId) return environmentId;
     }
     return null;
-  }).pipe(Atom.withLabel("web-theme-environment-id"));
+  }).pipe(Atom.withLabel("web-local-environment-id"));
 }
 
-export const themeEnvironmentIdAtom = createThemeEnvironmentIdAtom({
+export const localEnvironmentIdAtom = createLocalEnvironmentIdAtom({
   primaryEnvironmentIdAtom,
   hostEnvironmentIdAtom,
   catalogValueAtom: environmentCatalog.catalogValueAtom,
 });
+
+export function readHostEnvironmentId(): string | null {
+  return appAtomRegistry.get(hostEnvironmentIdAtom);
+}
 
 export function startHostEnvironmentLookup(): void {
   void window.desktopBridge

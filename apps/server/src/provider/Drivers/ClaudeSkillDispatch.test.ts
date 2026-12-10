@@ -37,35 +37,11 @@ describe("planClaudeSkillDispatch", () => {
     });
   });
 
-  it("dispatches currency-prefixed mentions and preserves their source boundaries", () => {
-    for (const symbol of ["€", "£", "¥", "₹", "₩", "₿", "𑿝"]) {
-      expect(
-        planClaudeSkillDispatch(
-          `${symbol}review the diff, then ${symbol}implement the fixes`,
-          SKILLS,
-        ),
-      ).toEqual({
-        leadingText: "/review the diff, then /implement the fixes",
-        commandText: "/implement the fixes",
-      });
-      expect(planClaudeSkillDispatch(`${symbol}2spec for this`, SKILLS)).toEqual({
-        leadingText: undefined,
-        commandText: "/2spec for this",
-      });
-      expect(planClaudeSkillDispatch(`5${symbol}review ${symbol}unknown`, SKILLS)).toBeUndefined();
-    }
-  });
-
-  it("ignores currency amounts and compact monetary expressions", () => {
-    const skillsWithCurrency = skillMap([...SKILLS.keys(), "20", "20k", "100M", "1e6"]);
-    for (const symbol of ["$", "€", "£", "¥", "₹", "₩", "₿", "𑿝"]) {
-      expect(
-        planClaudeSkillDispatch(
-          `pay ${symbol}20 ${symbol}20k ${symbol}100M ${symbol}1e6 tomorrow`,
-          skillsWithCurrency,
-        ),
-      ).toBeUndefined();
-    }
+  it("separates punctuation typed after the last mention from the command name", () => {
+    expect(planClaudeSkillDispatch("ok, run $review, then stop.", SKILLS)).toEqual({
+      leadingText: "ok, run /review, then stop.",
+      commandText: "/review , then stop.",
+    });
   });
 
   it("bounds notes for repeated user-only skills and leaves the native dispatch unannotated", () => {

@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CliArgsString, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
 
@@ -29,7 +29,7 @@ export const ManagedProviderInstance = Schema.Struct({
     ),
   ),
   binaryPath: Schema.optionalKey(TrimmedNonEmptyString),
-  launchArgs: Schema.optionalKey(TrimmedNonEmptyString),
+  launchArgs: Schema.optionalKey(CliArgsString.check(isNonBlank)),
 });
 export type ManagedProviderInstance = typeof ManagedProviderInstance.Type;
 
@@ -81,6 +81,10 @@ export const ManagedPolicyLimits = Schema.Struct({
   /** Can only turn product analytics off, never force it on. */
   telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
+  /** `false` turns the preview tunnel off: no client reaches this machine's loopback ports. */
+  previewTunnel: Schema.optionalKey(Schema.Boolean),
+  /** `false` turns a project's `worktreeLayout` commands off: none runs, approved or not. */
+  worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(ManagedProviderLimits),
   updates: Schema.optionalKey(ManagedUpdatesPolicy),
 });
@@ -95,6 +99,8 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   webhookTasks: Schema.optionalKey(Schema.Boolean),
   telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
+  previewTunnel: Schema.optionalKey(Schema.Boolean),
+  worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(
     Schema.Struct({
       /** Absent means every driver is allowed. */
@@ -209,6 +215,8 @@ const CAPABILITY_LABELS = {
   connect: "T3 Connect",
   webhookTasks: "webhook tasks",
   browserCookieImport: "importing browser cookies",
+  previewTunnel: "opening this machine's local servers on other devices",
+  worktreeLayoutCommands: "project worktree layout commands",
 } as const;
 
 /** Why a capability is unavailable on an environment with `summary`, or undefined when allowed. */
@@ -225,6 +233,16 @@ export function managedCapabilityDenial(
   return denied
     ? managedPolicyDeniedMessage(summary.organization, CAPABILITY_LABELS[capability])
     : undefined;
+}
+
+/** Whether the preview tunnel serves: the setting is on and no policy switches it off. */
+export function allowsPreviewTunnel(config: {
+  readonly settings: { readonly enablePreviewTunnel: boolean };
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
+}): boolean {
+  return (
+    config.settings.enablePreviewTunnel && config.managedPolicy?.limits?.previewTunnel !== false
+  );
 }
 
 /** Whether the policy lets `driver` run; clients name it with their own provider label. */

@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Modal, Pressable, View } from "react-native";
 
@@ -35,6 +36,7 @@ function MessageRewindDialog(props: {
   readonly onChoose: (restoreFiles: boolean) => void;
   readonly onClose: () => void;
 }) {
+  const gt = useGT();
   const [restoreFiles, setRestoreFiles] = useState(false);
   return (
     <Modal transparent animationType="fade" onRequestClose={props.onClose}>
@@ -49,30 +51,32 @@ function MessageRewindDialog(props: {
           className="w-full max-w-[360px] gap-4 rounded-3xl bg-card p-6"
         >
           <Text accessibilityRole="header" className="font-t3-medium text-xl">
-            Edit from here?
+            <T>Edit from here?</T>
           </Text>
           <Text className="text-sm leading-5 text-foreground-secondary">
-            Remove this message and later replies, and return the prompt to the composer.
+            <T>Remove this message and later replies, and return the prompt to the composer.</T>
           </Text>
           <View className="flex-row items-center justify-between gap-4 py-1">
             <View className="min-w-0 flex-1 gap-1">
-              <Text className="font-t3-medium text-base">Revert files too</Text>
+              <Text className="font-t3-medium text-base">
+                <T>Revert files too</T>
+              </Text>
               <Text className="text-xs leading-4 text-foreground-secondary">
                 {restoreFiles
-                  ? "Also undo file changes, including your own edits."
-                  : "Keep your current file changes."}
+                  ? gt`Also undo file changes, including your own edits.`
+                  : gt`Keep your current file changes.`}
               </Text>
             </View>
             <ThemedSwitch
-              accessibilityLabel="Revert files too"
+              accessibilityLabel={gt`Revert files too`}
               value={restoreFiles}
               onValueChange={setRestoreFiles}
             />
           </View>
           <View className="flex-row items-center justify-end gap-2 pt-1">
-            <Button label="Cancel" tone="text" onPress={props.onClose} />
+            <Button label={gt`Cancel`} tone="text" onPress={props.onClose} />
             <Button
-              label="Rewind"
+              label={gt`Rewind`}
               tone={restoreFiles ? "danger" : "primary"}
               onPress={() => props.onChoose(restoreFiles)}
             />

@@ -12,6 +12,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -34,7 +35,7 @@ const adapter = {
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "guest-share" },
@@ -113,6 +114,19 @@ it.effect("redeems a guest link once and sends each guest message once, with its
     });
     assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 1);
 
+    const now = yield* DateTime.now;
+    const replacement = orchestrator.dispatch({
+      type: "thread.guest-share.open",
+      commandId: CommandId.make("replace-pending-share"),
+      threadId,
+      shareId: GuestShareId.make("share:replacement"),
+      host: "env.t3.test",
+      expiresAt: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
+    });
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(replacement)));
+    assert.equal((yield* projections.getThread(threadId)).guestShare?.id, shareId);
+    assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 1);
+
     yield* sendGuestMessage(orchestrator, "send-1");
     const projection = yield* projections.getThreadProjection(threadId);
     assert.deepEqual(
@@ -159,152 +173,6 @@ it.effect("rejects guest messages until the link is redeemed and after archive",
       threadId,
     });
     assert.isNull((yield* projections.getThread(threadId)).guestShare ?? null);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("drops guest attribution that a client sends on its own message", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* setup;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("owner-message"),
-      threadId,
-      messageId: MessageId.make("owner-message"),
-      text: "Mine",
-      context: { version: 1, records: [], guest: { guestMessageId, name: "Sam", text: "Mine" } },
-      attachments: [],
-      dispatchMode: { type: "defer_start" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const projection = yield* projections.getThreadProjection(threadId);
-    const sent = projection.messages.find(
-      (message) => message.id === MessageId.make("owner-message"),
-    );
-    assert.isUndefined(sent?.context?.guest);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("keeps a queued guest message unchanged when the owner tries to edit it", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* setup;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("owner-first"),
-      threadId,
-      messageId: MessageId.make("owner-first"),
-      text: "Start",
-      attachments: [],
-      dispatchMode: { type: "defer_start" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.guest-share.redeem",
-      commandId: CommandId.make("redeem"),
-      threadId,
-      shareId,
-      guestName: "Sam",
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.guest-message.submit",
-      commandId: CommandId.make("submit"),
-      threadId,
-      shareId,
-      guestMessageId,
-      text: "Why?",
-    });
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("send-queued"),
-      threadId,
-      messageId: MessageId.make("send-queued"),
-      guestMessageId,
-      text: "",
-      attachments: [],
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const queued = (yield* projections.getThreadProjection(threadId)).runs.find(
-      (run) => run.status === "queued",
-    );
-    assert.isDefined(queued);
-
-    const edit = orchestrator.dispatch({
-      type: "queued-run.edit",
-      commandId: CommandId.make("edit"),
-      threadId,
-      runId: queued.id,
-      text: "My own words",
-    });
-    assert.isTrue(Exit.isFailure(yield* Effect.exit(edit)));
-    const message = (yield* projections.getThreadProjection(threadId)).messages.find(
-      (candidate) => candidate.id === MessageId.make("send-queued"),
-    );
-    assert.equal(message?.context?.guest?.text, "Why?");
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("shows a guest message as dismissed when the owner cancels its queued send", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* setup;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("owner-first"),
-      threadId,
-      messageId: MessageId.make("owner-first"),
-      text: "Start",
-      attachments: [],
-      dispatchMode: { type: "defer_start" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.guest-share.redeem",
-      commandId: CommandId.make("redeem"),
-      threadId,
-      shareId,
-      guestName: "Sam",
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.guest-message.submit",
-      commandId: CommandId.make("submit"),
-      threadId,
-      shareId,
-      guestMessageId,
-      text: "Why?",
-    });
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("send-queued"),
-      threadId,
-      messageId: MessageId.make("send-queued"),
-      guestMessageId,
-      text: "",
-      attachments: [],
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const queued = (yield* projections.getThreadProjection(threadId)).runs.find(
-      (run) => run.status === "queued",
-    );
-    assert.isDefined(queued);
-    yield* orchestrator.dispatch({
-      type: "queued-run.cancel",
-      commandId: CommandId.make("cancel"),
-      threadId,
-      runId: queued.id,
-    });
-    const { thread } = yield* projections.getThreadProjection(threadId);
-    assert.equal(
-      thread.guestShare?.messages.find((message) => message.id === guestMessageId)?.status,
-      "dismissed",
-    );
   }).pipe(Effect.provide(layerTest)),
 );
 

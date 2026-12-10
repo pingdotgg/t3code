@@ -5,7 +5,10 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { requireOptionalNativeModule } from "expo";
+import { msg } from "gt-react-native";
 import { Platform } from "react-native";
+
+import { m } from "../i18n/messages";
 
 interface ConnectionHoldModule {
   holdConnection?(title: string, text: string, holdMs: number): boolean;
@@ -18,7 +21,7 @@ const native =
     : null;
 
 // Long enough to answer a message elsewhere and come back, short enough that a
-// forgotten app stops keeping the radio awake for socket pings every 5 seconds.
+// forgotten app stops keeping the radio awake for socket pings every 10 seconds.
 const HOLD_MS = 10 * 60_000;
 
 let connectedLabel: string | null = null;
@@ -29,8 +32,10 @@ export function holdConnection(nowMs: number): void {
   const held =
     connectedLabel !== null &&
     native?.holdConnection?.(
-      `Connected to ${connectedLabel}`,
-      `Stays connected for ${HOLD_MS / 60_000} minutes so T3 Code opens ready.`,
+      m(msg`Connected to ${{ environment: connectedLabel }}`),
+      m(
+        msg`Stays connected for ${{ minutes: HOLD_MS / 60_000 }} minutes so ${{ product: "T3 Code" }} opens ready.`,
+      ),
       HOLD_MS,
     ) === true;
   heldUntilMs = held ? nowMs + HOLD_MS : null;

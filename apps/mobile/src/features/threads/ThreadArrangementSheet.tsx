@@ -1,11 +1,16 @@
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { sortInboxThreadsByReturn } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  sortInboxThreadsByReturn,
+  sortWorkingThreadsBySend,
+} from "@t3tools/client-runtime/state/thread-inbox";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, FlatList, Modal, Pressable, useWindowDimensions, View } from "react-native";
+import { Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 import { threadDragGapOffset } from "./threadDragGap";
@@ -17,9 +22,17 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { deriveThreadArrangementSizing } from "../../lib/layout";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
-import { environmentThreadShells } from "../../state/threads";
+import {
+  steadyNavigationThreadShellsAtom,
+  steadyShellsHoldingAtom,
+  useLiveThreadRows,
+} from "../../state/threads";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
+import {
+  showMoreOlderSettled,
+  useOlderSettledShelf,
+  useOlderSettledShelfGrowth,
+} from "../../state/olderSettledShelf";
 import {
   pendingThreadOrderAtom,
   threadDropBusyAtom,
@@ -63,6 +76,13 @@ type Drag = {
   destination: Destination | null;
 };
 
+const SECTION_LABELS = {
+  pinned: msg({ context: "thread list section" })`Pinned`,
+  active: msg({ context: "thread list section" })`Active`,
+  snoozed: msg({ context: "thread list section" })`Snoozed`,
+  settled: msg({ context: "thread list section" })`Settled`,
+} as const;
+
 function ArrangementRow(props: {
   height: number;
   offset: number;
@@ -103,6 +123,7 @@ function DragHandle(props: {
   canMoveUp: boolean;
   canMoveDown: boolean;
 }) {
+  const gt = useGT();
   const latest = useRef(props);
   /* oxlint-disable react/refs -- The pan gesture captures its callbacks once per `disabled` change; they read the latest handlers when native gesture events fire. */
   latest.current = props;
@@ -127,13 +148,13 @@ function DragHandle(props: {
         collapsable={false}
         accessible
         accessibilityRole="adjustable"
-        accessibilityLabel={`Reorder ${props.title}`}
-        accessibilityHint="Move up and Move down reorder within this section. Other actions move between sections."
+        accessibilityLabel={gt`Reorder ${{ title: props.title }}`}
+        accessibilityHint={gt`Move up and Move down reorder within this section. Other actions move between sections.`}
         accessibilityState={{ disabled: props.disabled }}
         accessibilityActions={[
           ...props.sectionActions,
-          ...(props.canMoveUp ? [{ name: "decrement", label: "Move up" }] : []),
-          ...(props.canMoveDown ? [{ name: "increment", label: "Move down" }] : []),
+          ...(props.canMoveUp ? [{ name: "decrement", label: gt`Move up` }] : []),
+          ...(props.canMoveDown ? [{ name: "increment", label: gt`Move down` }] : []),
         ]}
         onAccessibilityAction={({ nativeEvent }) => {
           if (props.disabled) return;
@@ -163,20 +184,25 @@ function DragHandle(props: {
 }
 
 function ThreadArrangementSheet(props: { onClose: () => void }) {
+  const gt = useGT();
+  const m = useMessages();
   const { appearance } = useAppearancePreferences();
   const { fontScale } = useWindowDimensions();
   const { rowHeight, headerHeight } = deriveThreadArrangementSizing({
     baseFontSize: appearance.baseFontSize,
     fontScale,
   });
-  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const threads = useAtomValue(steadyNavigationThreadShellsAtom);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const queuedThreadKeys = useAtomValue(queuedThreadKeysAtom);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const dropBusy = useAtomValue(threadDropBusyAtom);
+  // Moves plan from the server's rows, so the sheet lists them as they come.
+  useLiveThreadRows();
+  const holdingRows = useAtomValue(steadyShellsHoldingAtom);
   const { moveThread } = useThreadListActions();
-  const { workingShelfEnabled } = useThreadListV2ShelfPreferences();
+  const { workingShelfEnabled, boringSidebarEnabled } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
   const [settledVisibleCount, setSettledVisibleCount] = useState(
@@ -205,17 +231,28 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     );
     return {
       pinned,
-      active: workingShelfEnabled
-        ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt)
-        : active,
+      active: boringSidebarEnabled
+        ? sortWorkingThreadsBySend(active)
+        : workingShelfEnabled
+          ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
+          : active,
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [threads, configs, now, queuedThreadKeys, pendingOrder, workingShelfEnabled]);
+  }, [
+    threads,
+    configs,
+    now,
+    queuedThreadKeys,
+    pendingOrder,
+    workingShelfEnabled,
+    boringSidebarEnabled,
+  ]);
   const listedSettled = sections.settled.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
   const visibleSettled = listedSettled.slice(0, settledVisibleCount);
   const settledCount = sections.settled.length + olderSettledShelf.unloadedCount(threads);
+  const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
   const planners = useMemo(() => {
     const planner = (section: "pinned" | "active") =>
       createThreadMovePlanner({
@@ -225,12 +262,12 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
         reorderableEnvironmentIds:
           section === "pinned"
             ? listEnvironments.pinReorderEnvironmentIds
-            : workingShelfEnabled
+            : activeAutoSorted
               ? new Set()
               : listEnvironments.activeReorderEnvironmentIds,
       });
     return { pinned: planner("pinned"), active: planner("active") };
-  }, [sections, threads, listEnvironments, workingShelfEnabled]);
+  }, [sections, threads, listEnvironments, activeAutoSorted]);
   const rows = useMemo(() => {
     const result: Row[] = [];
     let offset = 0;
@@ -250,15 +287,15 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     }
     return result;
   }, [sections, expanded, visibleSettled, settledCount, rowHeight, headerHeight]);
-  const list = useRef<FlatList<Row>>(null);
+  const list = useRef<LegendListRef>(null);
   const geometry = useRef({ height: 0, offset: 0 });
   const drag = useRef<Drag | null>(null);
   const frame = useRef<number | null>(null);
   const [preview, setPreview] = useState<Drag | null>(null);
   const [translateY] = useState(() => new Animated.Value(0));
-  const latest = useRef({ rows, planners, moveThread });
+  const latest = useRef({ rows, planners, configs, moveThread, activeAutoSorted });
   // oxlint-disable-next-line react/refs -- The autoscroll rAF loop started at drag start reads the current rows and planners on every frame.
-  latest.current = { rows, planners, moveThread };
+  latest.current = { rows, planners, configs, moveThread, activeAutoSorted };
 
   function stop() {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -308,9 +345,15 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
         placement:
           !target.thread || contentY < target.offset + target.height / 2 ? "before" : "after",
       };
-      if (target.section === "settled") {
-        if (current.sourceSection !== "settled" && configs.has(current.thread.environmentId))
-          destination = { section: "settled", targetId: null, placement: "before" };
+      if (
+        target.section === "settled" ||
+        (target.section === "active" && latest.current.activeAutoSorted)
+      ) {
+        if (
+          current.sourceSection !== target.section &&
+          latest.current.configs.has(current.thread.environmentId)
+        )
+          destination = { section: target.section, targetId: null, placement: "before" };
       } else if (latest.current.planners[target.section](keyOf(current.thread), candidate) !== null)
         destination = candidate;
     }
@@ -394,12 +437,12 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
             <SafeAreaView style={{ flex: 1 }}>
               <SheetHeader
                 presentation="inline"
-                title="Arrange threads"
+                title={gt`Arrange threads`}
                 onClose={props.onClose}
-                accessibilityLabel="Close arrange threads"
+                accessibilityLabel={gt`Close arrange threads`}
               />
               <Text className="px-5 pb-3 text-sm text-foreground-muted">
-                Drag to reorder, pin, or settle. Changes save when you drop.
+                <T>Drag to reorder, pin, or settle. Changes save when you drop.</T>
               </Text>
               <View
                 onLayout={(event) => {
@@ -408,21 +451,29 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                 className="flex-1"
                 style={{ overflow: "hidden" }}
               >
-                <FlatList
+                {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- A full-screen Modal with an inline header; there is no navigation header to register with. */}
+                <LegendList
                   ref={list}
                   data={rows}
                   keyExtractor={(row) => row.key}
+                  extraData={{
+                    visiblePreview,
+                    insertionOffset,
+                    dropBusy,
+                    pendingOrder,
+                    listEnvironments,
+                    planners,
+                    configs,
+                    activeAutoSorted,
+                  }}
+                  // Rows hold their drag gesture, so each keeps its own view.
+                  recycleItems={false}
                   scrollEnabled={visiblePreview === null}
-                  removeClippedSubviews={false}
                   onScroll={(event) => {
                     geometry.current.offset = event.nativeEvent.contentOffset.y;
                   }}
                   scrollEventThrottle={16}
-                  getItemLayout={(_, index) => ({
-                    length: rows[index]!.height,
-                    offset: rows[index]!.offset,
-                    index,
-                  })}
+                  getFixedItemSize={(row) => row.height}
                   renderItem={({ item }) => {
                     const thread = item.thread;
                     const planner =
@@ -436,9 +487,9 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                           label: string;
                         }>((section) => {
                           if (section === item.section) return [];
-                          const label = threadDragAction(item.section, section);
+                          const label = threadDragAction(item.section, section, m);
                           if (!label) return [];
-                          if (section === "settled")
+                          if (section === "settled" || (section === "active" && activeAutoSorted))
                             return configLoaded ? [{ name: section, label }] : [];
                           if (
                             ((section === "pinned" || thread.pinnedAt != null) && !configLoaded) ||
@@ -481,6 +532,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                               disabled={
                                 dropBusy ||
                                 pendingOrder !== null ||
+                                holdingRows ||
                                 (!listEnvironments.pinReorderEnvironmentIds.has(
                                   thread.environmentId,
                                 ) &&
@@ -490,11 +542,17 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                               }
                               sectionActions={sectionActions}
                               onSectionMove={(section) => {
-                                void moveThread(thread, {
-                                  section,
-                                  targetId: null,
-                                  placement: "before",
-                                });
+                                void moveThread(
+                                  thread,
+                                  {
+                                    section,
+                                    targetId: null,
+                                    placement: "before",
+                                  },
+                                  section === "active" && activeAutoSorted
+                                    ? { skipActiveReorder: true }
+                                    : undefined,
+                                );
                               }}
                               canMoveUp={planner?.(item.key, "up") != null}
                               canMoveDown={planner?.(item.key, "down") != null}
@@ -512,7 +570,14 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                 if (frame.current !== null) cancelAnimationFrame(frame.current);
                                 frame.current = null;
                                 drag.current = null;
-                                void moveThread(current.thread, current.destination).finally(stop);
+                                void moveThread(
+                                  current.thread,
+                                  current.destination,
+                                  current.destination.section === "active" &&
+                                    latest.current.activeAutoSorted
+                                    ? { skipActiveReorder: true }
+                                    : undefined,
+                                ).finally(stop);
                               }}
                             />
                           </>
@@ -520,19 +585,26 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                           <Pressable
                             disabled={olderSettledShelf.loading}
                             className="flex-1 justify-center self-stretch"
-                            onPress={() => {
-                              olderSettledShelf.retry();
-                              setSettledVisibleCount(
-                                (count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT,
-                              );
-                            }}
+                            onPress={() =>
+                              showMoreOlderSettled(olderSettledShelf, () =>
+                                setSettledVisibleCount(
+                                  (count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT,
+                                ),
+                              )
+                            }
                           >
                             <Text className="text-sm text-foreground-muted">
                               {olderSettledShelf.loading
-                                ? "Loading"
+                                ? gt({ context: "older threads are loading" })`Loading`
                                 : olderSettledShelf.failed
-                                  ? "Could not load older threads. Retry"
-                                  : `Show more (${settledCount - visibleSettled.length} settled hidden)`}
+                                  ? gt`Could not load older threads. Retry`
+                                  : gt`${plural(
+                                      { count: settledCount - visibleSettled.length },
+                                      {
+                                        one: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
+                                        other: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
+                                      },
+                                    )}`}
                             </Text>
                           </Pressable>
                         ) : (
@@ -546,11 +618,12 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                             }}
                           >
                             <Text className="text-sm font-t3-semibold text-foreground-muted">
-                              {item.section[0]!.toUpperCase() + item.section.slice(1)} (
-                              {item.section === "settled"
-                                ? settledCount
-                                : sections[item.section].length}
-                              )
+                              {gt`${{ section: m(SECTION_LABELS[item.section]) }} (${{
+                                count:
+                                  item.section === "settled"
+                                    ? settledCount
+                                    : sections[item.section].length,
+                              }})`}
                             </Text>
                           </Pressable>
                         )}
@@ -575,6 +648,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                         {threadDragAction(
                           visiblePreview.sourceSection,
                           visiblePreview.destination.section,
+                          m,
                         )}
                       </Text>
                     ) : null}

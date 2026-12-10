@@ -7,11 +7,18 @@ import {
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useId, useState } from "react";
+
+export { providerInstanceNameLabel } from "@t3tools/client-runtime/state/thread-provider-instance";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
 import { cn } from "../lib/cn";
-import { getProviderClient, openRouterIcon } from "@t3tools/client-runtime/provider-clients";
+import {
+  elevenLabsIcon,
+  getProviderClient,
+  openRouterIcon,
+  xaiIcon,
+} from "@t3tools/client-runtime/provider-clients";
 
 type ProviderIconProps = {
   readonly provider: string | null | undefined;
@@ -100,7 +107,13 @@ export function ProviderIcon(props: ProviderIconProps) {
   }
 
   const packageIcon =
-    props.provider === "openrouter" ? openRouterIcon : getProviderClient(props.provider)?.icon;
+    props.provider === "openrouter"
+      ? openRouterIcon
+      : props.provider === "xai"
+        ? xaiIcon
+        : props.provider === "elevenlabs"
+          ? elevenLabsIcon
+          : getProviderClient(props.provider)?.icon;
   if (packageIcon) {
     const themeFill = (fill: { readonly light: string; readonly dark: string }) =>
       isDarkMode ? fill.dark : fill.light;
@@ -153,20 +166,6 @@ export function ProviderIcon(props: ProviderIconProps) {
   );
 }
 
-/** Local ACP agents share one fallback glyph, so a badge alone cannot tell instances apart. */
-export function providerInstanceNameLabel(props: {
-  readonly provider: string | null | undefined;
-  readonly iconUrl?: string | null | undefined;
-  readonly displayName: string;
-  readonly showBadge: boolean;
-}): string | null {
-  return props.showBadge &&
-    props.provider === "acpRegistry" &&
-    resolveOfficialAcpRegistryIconUrl(props.iconUrl) === null
-    ? props.displayName
-    : null;
-}
-
 export function ProviderInstanceIcon(props: {
   readonly iconUrl?: string | null;
   readonly provider: string | null | undefined;
@@ -175,6 +174,7 @@ export function ProviderInstanceIcon(props: {
   readonly accentColor?: string;
   readonly showBadge?: boolean;
   readonly surfaceColor?: string;
+  readonly surfaceClassName?: string;
 }) {
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   return (
@@ -189,7 +189,10 @@ export function ProviderInstanceIcon(props: {
           style={{ position: "absolute", right: -3, bottom: -3, width: 32, alignItems: "flex-end" }}
         >
           <View
-            className={cn(!accentColor && "bg-card", !props.surfaceColor && "border-screen")}
+            className={cn(
+              !accentColor && "bg-card",
+              !props.surfaceColor && (props.surfaceClassName ?? "border-screen"),
+            )}
             style={{
               height: 12,
               minWidth: 12,
@@ -197,7 +200,8 @@ export function ProviderInstanceIcon(props: {
               borderRadius: 999,
               borderWidth: 1,
               ...(props.surfaceColor ? { borderColor: props.surfaceColor } : {}),
-              backgroundColor: accentColor,
+              // An undefined inline key still overrides the className color when styles merge.
+              ...(accentColor ? { backgroundColor: accentColor } : {}),
               alignItems: "center",
               justifyContent: "center",
             }}
@@ -208,7 +212,7 @@ export function ProviderInstanceIcon(props: {
                 fontSize: 7,
                 fontWeight: "600",
                 lineHeight: 9,
-                color: accentColor ? providerAccentForegroundColor(accentColor) : undefined,
+                ...(accentColor ? { color: providerAccentForegroundColor(accentColor) } : {}),
               }}
             >
               {providerInstanceInitials(props.displayName)}

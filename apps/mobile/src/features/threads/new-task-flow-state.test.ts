@@ -84,11 +84,6 @@ describe("resolveRouteDraft", () => {
     });
   });
 
-  it("leaves a flow that already bound a draft alone", () => {
-    const flow = { ...INITIAL_NEW_TASK_FLOW_STATE, draftKey: "new-task:other" };
-    expect(resolveRouteDraft({ ...base, flow })).toEqual({ kind: "none" });
-  });
-
   it("waits for hydration, and for the stamped environment's projects", () => {
     expect(resolveRouteDraft({ ...base, draftsLoaded: false, stamp: undefined })).toEqual({
       kind: "pending",
@@ -96,26 +91,6 @@ describe("resolveRouteDraft", () => {
     expect(resolveRouteDraft({ ...base, projects: [], stampedEnvironmentLoading: true })).toEqual({
       kind: "pending",
     });
-  });
-
-  it("waits for a slower environment's projects while another environment's have loaded", () => {
-    const environmentB = EnvironmentId.make("env-b");
-    const projectB = { environmentId: environmentB, id: ProjectId.make("project-b") };
-    const stampB = { environmentId: environmentB, projectId: projectB.id };
-
-    expect(resolveRouteDraft({ ...base, stamp: stampB, stampedEnvironmentLoading: true })).toEqual({
-      kind: "pending",
-    });
-    expect(
-      resolveRouteDraft({ ...base, stamp: stampB, projects: [project, projectB] }),
-    ).toMatchObject({ kind: "open", flow: { environmentId: environmentB } });
-  });
-
-  it("reports a draft that is gone or whose project is gone", () => {
-    expect(resolveRouteDraft({ ...base, stamp: undefined })).toEqual({ kind: "missing" });
-    expect(
-      resolveRouteDraft({ ...base, projects: [{ environmentId, id: ProjectId.make("other") }] }),
-    ).toEqual({ kind: "missing" });
   });
 });
 

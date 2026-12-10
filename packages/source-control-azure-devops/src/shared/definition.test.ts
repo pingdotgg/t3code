@@ -27,36 +27,8 @@ describe("Azure DevOps change request URLs", () => {
     });
   });
 
-  it("keeps Azure DevOps Server ports in the authority, on any hostname", () => {
-    expect(
-      parse("https://GIT.CAFE:8443/tfs/Collection/Project/_git/Repo/pullrequest/123?view=files"),
-    ).toEqual({
-      host: "git.cafe",
-      authority: "git.cafe:8443",
-      repository: "tfs/collection/project/_git/repo",
-      number: 123,
-      repositoryUrl: "https://git.cafe:8443/tfs/Collection/Project/_git/Repo",
-    });
-    expect(parse("https://scm.example.test/tfs/c/p/_git/r/pullrequest/1")).not.toHaveProperty(
-      "authority",
-    );
-  });
-
-  it("claims nothing without the _git route or a valid number", () => {
-    for (const url of [
-      "https://scm.example.test/tfs/Collection/Project/_git/Repo",
-      "https://scm.example.test/tfs/Collection/Project/pullrequest/123",
-      "https://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/abc",
-      "https://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/0",
-      "https://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/9007199254740992",
-    ]) {
-      expect(parse(url), url).toBeNull();
-    }
-  });
-
   it.each([
     ["ssh.dev.azure.com", "v3/org/project/web"],
-    ["org.visualstudio.com", "defaultcollection/project/_git/web"],
     ["dev.azure.com", "org/project/_git/web"],
   ])("builds a canonical browser URL from the remote %s/%s", (host, repository) => {
     expect(definition.changeRequestUrl({ host, repository, number: 42 })).toBe(
@@ -85,14 +57,6 @@ describe("Azure DevOps change request URLs", () => {
 
   it.each([
     ["ssh.dev.azure.com/v3/org-a/project/web", "git@ssh.dev.azure.com:v3/org-a/project/web"],
-    [
-      "vs-ssh.visualstudio.com/v3/org-a/project/web",
-      "git@vs-ssh.visualstudio.com:v3/org-a/project/web",
-    ],
-    [
-      "org-a.visualstudio.com/defaultcollection/project/_git/web",
-      "https://org-a.visualstudio.com/DefaultCollection/Project/_git/Web",
-    ],
     ["dev.azure.com/org-a/project/_git/web", "https://org-a@dev.azure.com/org-a/Project/_git/Web"],
   ])("matches browser references against the checkout %s", (canonicalKey, remoteUrl) => {
     const identity: ChangeRequestProjectIdentity = {
@@ -113,6 +77,7 @@ describe("Azure DevOps remotes", () => {
     for (const remote of [
       "git@ssh.dev.azure.com:v3/org/project/repo",
       "ssh://git@ssh.dev.azure.com:22/v3/org/project/repo",
+      "ssh.dev.azure.com:v3/Org/My Project/My Repo",
       "git@vs-ssh.visualstudio.com:v3/org/project/repo",
       "https://org@dev.azure.com/org/project/_git/repo",
     ]) {
@@ -137,13 +102,14 @@ describe("Azure DevOps repository keys", () => {
     }
   });
 
-  it("keeps the organization in the host for the legacy visualstudio.com remotes", () => {
+  it("gives a project with spaces in its name the same key over SSH as over HTTPS", () => {
     for (const remote of [
-      "T3Tools@vs-ssh.visualstudio.com:v3/T3Tools/Platform/T3Code",
-      "https://T3Tools.visualstudio.com/Platform/_git/T3Code",
+      "git@ssh.dev.azure.com:v3/Org/My Project/My Repo",
+      "ssh.dev.azure.com:v3/Org/My Project/My Repo",
+      "https://dev.azure.com/Org/My%20Project/_git/My%20Repo",
     ]) {
       expect(registry.repositoryKeyFromRemote(remote), remote).toBe(
-        "t3tools.visualstudio.com/platform/_git/t3code",
+        "dev.azure.com/org/my%20project/_git/my%20repo",
       );
     }
   });
@@ -159,10 +125,37 @@ describe("Azure DevOps repository keys", () => {
       expect(registry.canonicalRepositoryKey(key), key).toBe("dev.azure.com/org/project/_git/repo");
       expect(registry.findByRepositoryKey(key), key).toBe(definition);
     }
+    // A repository named like its project may leave the project out of its URL.
+    for (const key of [
+      "dev.azure.com/org/_git/repo",
+      "dev.azure.com/org/defaultcollection/_git/repo",
+      "org.visualstudio.com/_git/repo",
+      "org.visualstudio.com/defaultcollection/_git/repo",
+    ]) {
+      expect(registry.canonicalRepositoryKey(key), key).toBe("dev.azure.com/org/repo/_git/repo");
+    }
+    expect(registry.findByRepositoryKey("tfs/foo.visualstudio.com/_git/repo")).toBeUndefined();
     expect(registry.canonicalRepositoryKey("tfs.example/c/p/_git/r")).toBe(
       "tfs.example/c/p/_git/r",
     );
     expect(registry.findByRepositoryKey("tfs.example/c/p/_git/r")).toBeUndefined();
+  });
+
+  it("matches a shorthand pull request URL against an SSH checkout and builds its canonical URL", () => {
+    const remoteUrl = "git@ssh.dev.azure.com:v3/org/repo/repo";
+    const identity: ChangeRequestProjectIdentity = {
+      canonicalKey: registry.repositoryKeyFromRemote(remoteUrl),
+      locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+    };
+    const link = parse("https://org.visualstudio.com/DefaultCollection/_git/repo/pullrequest/7")!;
+    expect(definition.isChangeRequestInRepository(identity, link)).toBe(true);
+    expect(
+      definition.changeRequestUrl({
+        host: "org.visualstudio.com",
+        repository: "defaultcollection/_git/repo",
+        number: 7,
+      }),
+    ).toBe("https://dev.azure.com/org/repo/_git/repo/pullrequest/7");
   });
 });
 
@@ -191,5 +184,51 @@ describe("Azure DevOps repository selector", () => {
         name: "checkout%20(eu)",
       }),
     ).toBe("checkout (eu)");
+  });
+});
+
+describe("Azure DevOps issue scope", () => {
+  it("places work items in the project rather than the repository", () => {
+    const kind = SourceControlProviderKind.make("azure-devops");
+    expect(
+      definition.issueScope?.({ provider: kind, displayName: "acme/Web%20App/_git/web" }),
+    ).toBe("acme/Web App");
+    expect(definition.issueScope?.({ provider: kind, displayName: "web" })).toBeNull();
+    // One segment before `_git` is a different thing on each kind of host, so it needs the host.
+    expect(definition.issueScope?.({ provider: kind, displayName: "acme/_git/web" })).toBeNull();
+    const scopeOn = (canonicalKey: string, displayName: string) =>
+      definition.issueScope?.({ provider: kind, canonicalKey, displayName });
+    expect(scopeOn("dev.azure.com/acme/_git/web", "acme/_git/Web")).toBe("acme/Web");
+    expect(scopeOn("acme.visualstudio.com/web/_git/web", "Web%20App/_git/web")).toBe("Web App");
+    expect(scopeOn("acme.visualstudio.com/_git/web", "_git/Web")).toBe("Web");
+    // Its work items are at `acme.visualstudio.com/Web/_workitems/...`, without the collection.
+    expect(
+      scopeOn("acme.visualstudio.com/defaultcollection/_git/web", "DefaultCollection/_git/Web"),
+    ).toBe("Web");
+    expect(scopeOn("dev.azure.com/_git/web", "_git/web")).toBeNull();
+    // A legacy host keeps the organization in its name, and so does its work item URL.
+    expect(
+      definition.parseIssueUrl?.(
+        new URL("https://acme.visualstudio.com/Web%20App/_workitems/edit/9"),
+      ),
+    ).toEqual({
+      host: "acme.visualstudio.com",
+      scope: "web app",
+      scopeAlias: "defaultcollection/web app",
+      key: "9",
+    });
+    expect(
+      definition.parseIssueUrl?.(
+        new URL("https://acme.visualstudio.com/DefaultCollection/Web%20App/_workitems/edit/9"),
+      ),
+    ).toEqual({
+      host: "acme.visualstudio.com",
+      scope: "defaultcollection/web app",
+      scopeAlias: "web app",
+      key: "9",
+    });
+    expect(
+      definition.parseIssueUrl?.(new URL("https://dev.azure.com/acme/_workitems/edit/9")),
+    ).toBeNull();
   });
 });

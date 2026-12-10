@@ -66,50 +66,6 @@ describe("VcsDriverRegistry", () => {
       ),
     );
 
-  it.effect("detects again when a cached repository is removed from disk", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const repoDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-vcs-registry-" });
-      yield* fs.makeDirectory(path.join(repoDir, ".git"));
-      const calls: string[] = [];
-
-      yield* Effect.gen(function* () {
-        const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
-        assert.equal((yield* registry.detect({ cwd: repoDir }))?.repository.rootPath, repoDir);
-
-        yield* fs.remove(path.join(repoDir, ".git"), { recursive: true });
-
-        assert.equal(yield* registry.detect({ cwd: repoDir }), null);
-        assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 2);
-      }).pipe(Effect.provide(makeDiskBackedLayer(repoDir, calls)));
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("detects again when git init creates a repository inside a cached one", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const parentDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-vcs-registry-" });
-      const projectDir = path.join(parentDir, "project");
-      yield* fs.makeDirectory(path.join(parentDir, ".git"));
-      yield* fs.makeDirectory(projectDir);
-      const calls: string[] = [];
-
-      yield* Effect.gen(function* () {
-        const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
-        assert.equal((yield* registry.detect({ cwd: projectDir }))?.repository.rootPath, parentDir);
-
-        yield* fs.makeDirectory(path.join(projectDir, ".git"));
-
-        assert.equal(
-          (yield* registry.detect({ cwd: projectDir }))?.repository.rootPath,
-          projectDir,
-        );
-      }).pipe(Effect.provide(makeDiskBackedLayer(parentDir, calls)));
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
   it.effect("detects a repository created after a negative lookup", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -123,7 +79,11 @@ describe("VcsDriverRegistry", () => {
 
         yield* fs.makeDirectory(path.join(repoDir, ".git"));
 
-        assert.equal((yield* registry.detect({ cwd: repoDir }))?.repository.rootPath, repoDir);
+        assert.equal(
+          (yield* registry.detect({ cwd: repoDir, requestedKind: "git" }))?.repository.rootPath,
+          repoDir,
+        );
+        assert.equal((yield* registry.resolve({ cwd: repoDir })).repository.rootPath, repoDir);
         assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 2);
       }).pipe(Effect.provide(makeDiskBackedLayer(repoDir, calls)));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

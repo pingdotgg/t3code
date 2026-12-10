@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { codexFileCitationMarkdown, resolveCodexFileCitationLink } from "./codexFileCitations.ts";
+import { renderCodexInlineDirectivesAsMarkdown } from "./codexMarkdownDirectives.ts";
+import { parseMarkdownWithMath } from "./markdownMath.ts";
+import { resolveMarkdownFileLink } from "./markdownLinks.ts";
 
 describe("resolveCodexFileCitationLink", () => {
   it("resolves the attributes emitted by Codex", () => {
@@ -32,17 +35,6 @@ describe("resolveCodexFileCitationLink", () => {
     });
   });
 
-  it("rejects missing paths and invalid line numbers", () => {
-    expect(resolveCodexFileCitationLink({ purpose: "output" })).toBeNull();
-    expect(
-      resolveCodexFileCitationLink({ path: "src/main.ts", line_range_start: "not-a-line" }),
-    ).toEqual({
-      path: "src/main.ts",
-      href: "src/main.ts",
-      label: "main.ts",
-    });
-  });
-
   it("preserves URL syntax characters in file paths", () => {
     expect(
       resolveCodexFileCitationLink({
@@ -51,20 +43,40 @@ describe("resolveCodexFileCitationLink", () => {
       }),
     ).toEqual({
       path: "reports/100% #1? draft.md",
-      href: "reports/100%25 %231%3F draft.md#L7",
+      href: "./reports/100%25 %231%3F draft.md#L7",
       label: "100% #1? draft.md",
       lineRangeStart: 7,
     });
   });
+
+  it.each(["https://example.com/report.pdf", "C:\\Users\\test\\report.md"])(
+    "preserves supported URIs, absolute paths, and Windows drive paths: %s",
+    (path) => {
+      expect(resolveCodexFileCitationLink({ path })?.href).toBe(path);
+    },
+  );
 });
 
 describe("codexFileCitationMarkdown", () => {
-  it("escapes Markdown syntax in the visible filename", () => {
-    const citation = resolveCodexFileCitationLink({
-      path: "reports/*draft*_[copy]`<&.txt",
-    });
-    expect(citation && codexFileCitationMarkdown(citation)).toBe(
-      "[\\*draft\\*\\_\\[copy\\]\\`\\<\\&.txt](<reports/*draft*_[copy]`%3C&.txt>)",
-    );
-  });
+  it.each(["/project/config", "file:///project/config", "/project/a b#1"])(
+    "opens extensionless absolute citations outside known roots: %s",
+    (path) => {
+      const source = `:codex-file-citation{path="${path}" line_range_start="7"}`;
+      const citation = resolveCodexFileCitationLink({ path, line_range_start: "7" });
+      const filePath = path.replace(/^file:\/\//, "");
+      for (const markdown of [
+        renderCodexInlineDirectivesAsMarkdown(source),
+        citation ? codexFileCitationMarkdown(citation) : "",
+      ]) {
+        const tree = parseMarkdownWithMath(markdown);
+        const link =
+          tree.children[0]?.type === "paragraph" ? tree.children[0].children[0] : undefined;
+        const url = link?.type === "link" ? link.url : undefined;
+        expect(resolveMarkdownFileLink(url, "/project")).toMatchObject({
+          targetPath: `${filePath}:7`,
+          position: { path: filePath, line: 7 },
+        });
+      }
+    },
+  );
 });

@@ -1,14 +1,26 @@
+import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
+import { PreviewError } from "./previewFailure";
+
 export async function readBoundedDocument(
   src: string,
   signal: AbortSignal,
   limit: number,
-  cache: RequestCache = "default",
+  options: { cache?: RequestCache; sizeBytes?: number | undefined } = {},
 ) {
-  const response = await fetch(src, { signal, cache });
-  if (!response.ok || Number(response.headers.get("content-length")) > limit)
-    throw new Error("This file is unavailable or too large to preview.");
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error("This file is unavailable.");
+  if (options.sizeBytes !== undefined && options.sizeBytes > limit)
+    throw new PreviewError({ code: "document-too-large", sizeBytes: options.sizeBytes });
+  const response = await fetch(src, { signal, cache: options.cache ?? "default" }).catch(() => {
+    signal.throwIfAborted();
+    throw new PreviewError({ code: "document-unavailable" });
+  });
+  const sizeBytes = filePreviewResponseSize(response) ?? options.sizeBytes;
+  if (response.status === 413 || (sizeBytes ?? 0) > limit) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new PreviewError({ code: "document-too-large", sizeBytes });
+  }
+  if (!response.ok || !response.body) throw new PreviewError({ code: "document-unavailable" });
+  if (limit === Infinity) return response.arrayBuffer();
+  const reader = response.body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
   try {
@@ -16,11 +28,11 @@ export async function readBoundedDocument(
       const { done, value } = await reader.read();
       if (done) break;
       size += value.length;
-      if (size > limit) throw new Error("This file is too large to preview.");
+      if (size > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push(value);
     }
   } finally {
-    await reader.cancel();
+    await reader.cancel().catch(() => undefined);
   }
   return new Blob(chunks).arrayBuffer();
 }

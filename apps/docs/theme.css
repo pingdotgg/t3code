@@ -1,0 +1,17 @@
+/* Matches the t3.codes palette in apps/marketing/src/layouts/Layout.astro. */
+:root,
+:root[data-theme="dark"] {
+  --blume-background: #000;
+  --blume-foreground: #f5f5f5;
+  --blume-muted: #0d0d0d;
+  --blume-muted-foreground: #a3a3a3;
+  --blume-border: rgba(255, 255, 255, 0.08);
+  --blume-accent: oklch(0.68 0.17 264);
+  --blume-code-background: #0a0a0a;
+  --blume-font-display:
+    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --blume-font-body:
+    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --blume-font-mono:
+    ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+}

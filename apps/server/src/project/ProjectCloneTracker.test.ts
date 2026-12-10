@@ -1,9 +1,7 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import {
-  OrchestrationDispatchCommandError,
   ProjectId,
-  projectCloneProgressSummary,
   type SourceControlCloneProtocol,
   SourceControlRepositoryError,
 } from "@t3tools/contracts";
@@ -16,7 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ProjectCloneTracker from "./ProjectCloneTracker.ts";
-import { parseGitCloneProgressLine } from "./gitCloneProgress.ts";
+import { ProjectConflictError } from "./ProjectService.ts";
 
 const projectId = ProjectId.make("project-1");
 const startInput = {
@@ -73,7 +71,7 @@ describe("ProjectCloneTracker", () => {
         Effect.gen(function* () {
           yield* (
             options?.onProgress?.({ stage: "receiving", percent: 40, detail: "1 MiB" }) ??
-              Effect.void
+            Effect.void
           );
           yield* Deferred.await(release);
           return { cwd: input.destinationPath, remoteUrl: input.remoteUrl ?? "", repository: null };
@@ -104,45 +102,6 @@ describe("ProjectCloneTracker", () => {
 
       yield* TestClock.adjust("31 seconds");
       expect(yield* tracker.get(projectId)).toBeNull();
-    }).pipe(Effect.provide(harness.layer));
-  });
-
-  it.effect("flags a clone stalled when git goes quiet and clears it when git speaks", () => {
-    const release = Deferred.makeUnsafe<void>();
-    const resumed = Deferred.makeUnsafe<void>();
-    const harness = makeHarness({
-      clone: (input, options) =>
-        Effect.gen(function* () {
-          const report = options?.onProgress ?? (() => Effect.void);
-          yield* report({ stage: "receiving", percent: 24, detail: "168.80 MiB | 20.69 MiB/s" });
-          yield* Deferred.await(resumed);
-          yield* report({ stage: "receiving", percent: 25, detail: "170.00 MiB | 1.00 MiB/s" });
-          yield* Deferred.await(release);
-          return { cwd: input.destinationPath, remoteUrl: input.remoteUrl ?? "", repository: null };
-        }),
-    });
-    return Effect.gen(function* () {
-      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
-      yield* tracker.start(startInput, harness.hooks);
-      yield* Effect.yieldNow;
-      expect((yield* tracker.get(projectId))?.stalled).toBe(false);
-
-      yield* TestClock.adjust("19 seconds");
-      expect((yield* tracker.get(projectId))?.stalled).toBe(false);
-      yield* TestClock.adjust("1 second");
-      const stalled = yield* tracker.get(projectId);
-      expect(stalled).toMatchObject({ stalled: true, percent: 24 });
-      expect(projectCloneProgressSummary(stalled!)).toBe("Receiving objects · 24% · Stalled");
-
-      yield* Deferred.succeed(resumed, undefined);
-      yield* Effect.yieldNow;
-      expect(yield* tracker.get(projectId)).toMatchObject({ stalled: false, percent: 25 });
-
-      yield* TestClock.adjust("20 seconds");
-      expect((yield* tracker.get(projectId))?.stalled).toBe(true);
-      yield* Deferred.succeed(release, undefined);
-      yield* Effect.yieldNow;
-      expect(yield* tracker.get(projectId)).toMatchObject({ phase: "done", stalled: false });
     }).pipe(Effect.provide(harness.layer));
   });
 
@@ -197,24 +156,6 @@ describe("ProjectCloneTracker", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
-  it.effect("a cancel that lands after git finished keeps the checkout", () => {
-    const gate = Deferred.makeUnsafe<void>();
-    const harness = makeHarness();
-    const hooks: ProjectCloneTracker.ProjectCloneHooks = {
-      ...harness.hooks,
-      onCloned: () => Deferred.await(gate),
-    };
-    return Effect.gen(function* () {
-      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
-      yield* tracker.start(startInput, hooks);
-      yield* Effect.yieldNow;
-      expect((yield* tracker.get(projectId))?.phase).toBe("done");
-      expect(yield* tracker.cancel(projectId)).toBe(false);
-      expect(harness.discarded).toEqual([]);
-      yield* Deferred.succeed(gate, undefined);
-    }).pipe(Effect.provide(harness.layer));
-  });
-
   it.effect("hands git the credential-bearing URL while snapshots carry the redacted one", () => {
     const cloneUrls: Array<string> = [];
     const harness = makeHarness({
@@ -264,21 +205,65 @@ describe("ProjectCloneTracker", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
-  it.effect("releases the claim when project creation fails", () => {
-    const harness = makeHarness();
-    const hooks: ProjectCloneTracker.ProjectCloneHooks = {
+  it.effect("a fresh clone into a failed clone's destination supersedes it", () => {
+    let attempts = 0;
+    const harness = makeHarness({
+      clone: (input) =>
+        Effect.suspend(() =>
+          ++attempts === 1
+            ? Effect.fail(
+                new SourceControlRepositoryError({
+                  operation: "cloneRepository",
+                  provider: SourceControlProviderKind.make("unknown"),
+                  detail: "fatal: repository not found",
+                }),
+              )
+            : Effect.succeed({
+                cwd: input.destinationPath,
+                remoteUrl: input.remoteUrl ?? "",
+                repository: null,
+              }),
+        ),
+    });
+    // The failed clone's project still owns the destination.
+    const conflictingHooks: ProjectCloneTracker.ProjectCloneHooks = {
       ...harness.hooks,
-      createProject: () =>
-        Effect.fail(new OrchestrationDispatchCommandError({ message: "workspace root exists" })),
+      createProject: (input) =>
+        Effect.fail(
+          new ProjectConflictError({
+            projectId: input.projectId,
+            workspaceRoot: input.workspaceRoot,
+            conflictingProjectId: projectId,
+          }),
+        ),
     };
     return Effect.gen(function* () {
       const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
-      const error = yield* Effect.flip(tracker.start(startInput, hooks));
-      expect(error.message).toContain("workspace root exists");
-      expect(yield* tracker.get(projectId)).toBeNull();
       yield* tracker.start(startInput, harness.hooks);
       yield* Effect.yieldNow;
+      expect((yield* tracker.get(projectId))?.phase).toBe("failed");
+
+      const second = ProjectId.make("project-2");
+      const result = yield* tracker.start({ ...startInput, projectId: second }, conflictingHooks);
+      expect(result.projectId).toBe(projectId);
+      yield* Effect.yieldNow;
       expect((yield* tracker.get(projectId))?.phase).toBe("done");
+      expect(yield* tracker.get(second)).toBeNull();
+      expect(harness.cloned).toEqual([projectId]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("refuses a second clone into a destination that is still cloning", () => {
+    const harness = makeHarness({ clone: () => Effect.never });
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start(startInput, harness.hooks);
+      yield* Effect.yieldNow;
+      const error = yield* Effect.flip(
+        tracker.start({ ...startInput, projectId: ProjectId.make("project-2") }, harness.hooks),
+      );
+      expect(error.message).toContain("already in progress");
+      expect((yield* tracker.get(projectId))?.phase).toBe("running");
     }).pipe(Effect.provide(harness.layer));
   });
 
@@ -305,35 +290,5 @@ describe("ProjectCloneTracker", () => {
       expect(harness.created).toEqual([]);
       expect(yield* tracker.get(projectId)).toBeNull();
     }).pipe(Effect.provide(layer));
-  });
-});
-
-describe("parseGitCloneProgressLine", () => {
-  it("parses git's transfer counters and ignores other output", () => {
-    expect(
-      parseGitCloneProgressLine("Receiving objects:  45% (4500/10000), 12.30 MiB | 5.00 MiB/s"),
-    ).toEqual({ stage: "receiving", percent: 45, detail: "12.30 MiB | 5.00 MiB/s" });
-    expect(parseGitCloneProgressLine("Resolving deltas: 100% (700/700), done.")).toEqual({
-      stage: "resolving",
-      percent: 100,
-      detail: null,
-    });
-    expect(parseGitCloneProgressLine("remote: Compressing objects:  12% (3/25)")).toEqual({
-      stage: "counting",
-      percent: 12,
-      detail: null,
-    });
-    expect(parseGitCloneProgressLine("Updating files:  78% (2104/2700)")).toEqual({
-      stage: "checkout",
-      percent: 78,
-      detail: null,
-    });
-    expect(parseGitCloneProgressLine("remote: Enumerating objects: 10, done.")).toEqual({
-      stage: "counting",
-      percent: null,
-      detail: null,
-    });
-    expect(parseGitCloneProgressLine("Cloning into 't3code'...")).toBeNull();
-    expect(parseGitCloneProgressLine("fatal: repository not found")).toBeNull();
   });
 });

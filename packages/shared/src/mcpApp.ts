@@ -5,6 +5,8 @@ export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
 export const MCP_APP_EXTENSION_ID = "io.modelcontextprotocol/ui";
 export const MCP_APP_RESOURCE_SCHEME = "ui://";
 export const MCP_APP_OUTPUT_KEY = "t3McpApp";
+/** Frame URL query parameter carrying the host's color scheme before `ui/initialize`. */
+export const MCP_APP_COLOR_SCHEME_PARAM = "t3-color-scheme";
 
 const MCP_APP_MIN_HEIGHT = 80;
 export const MCP_APP_DEFAULT_HEIGHT = 320;
@@ -175,7 +177,10 @@ export function mcpAppContentSecurityPolicy(csp: McpAppCsp | undefined): string 
     `font-src data: ${resources}`.trim(),
     `media-src data: blob: ${resources}`.trim(),
     `connect-src ${list(csp?.connectDomains, "'none'")}`,
-    `frame-src ${list(csp?.frameDomains, "'none'")}`,
+    // A blob: frame holds HTML the app already has and inherits its opaque
+    // origin, sandbox and policy. Apps whose own embed can't load from an
+    // opaque origin fall back to one.
+    `frame-src blob: ${csp?.frameDomains?.join(" ") ?? ""}`.trim(),
     "object-src 'none'",
     `base-uri ${list(csp?.baseUriDomains, "'none'")}`,
     "form-action 'none'",
@@ -201,6 +206,16 @@ export function injectMcpAppCsp(html: string, csp: McpAppCsp | undefined): strin
 export function injectMcpAppThemeBootstrap(html: string): string {
   const script = `<script>
 (() => {
+  try {
+    const initial = new URLSearchParams(location.search).get(${JSON.stringify(MCP_APP_COLOR_SCHEME_PARAM)});
+    if (initial === "light" || initial === "dark") {
+      // A meta tag, unlike an inline style, survives the app's own <html style> attribute.
+      const meta = document.createElement("meta");
+      meta.name = "color-scheme";
+      meta.content = initial;
+      document.head.append(meta);
+    }
+  } catch {}
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
     const message = event.data;
@@ -234,6 +249,51 @@ export function injectMcpAppCookieBootstrap(html: string): string {
       html,
     )![0];
   return `${prefix}${bootstrap}${html.slice(prefix.length)}`;
+}
+
+export const MCP_APP_DOCUMENT_MESSAGE = "t3-mcp-app-document";
+export const MCP_APP_DOCUMENT_TIMEOUT_MS = 5_000;
+
+/**
+ * Binds the host bridge to this document rather than to the frame's window, which outlives it.
+ * The document's first script hands the host a private port: the host answers only over it, and
+ * acts on a message only once this document confirms it is alive.
+ */
+export function injectMcpAppDocumentBootstrap(html: string, proof?: string): string {
+  const bootstrap = `<script>(function(){
+var host=window.parent,channel=new MessageChannel(),port=channel.port1,live=true;
+var post=port.postMessage.bind(port),close=port.close.bind(port);
+// document.open() clears document listeners even when the Document object survives.
+var check=new Event("t3-mcp-app-document-check"),confirmed=false;
+var checkDocument=document.dispatchEvent.bind(document);
+document.addEventListener(check.type,function(event){if(event===check)confirmed=true;},true);
+document.currentScript.remove();
+function stop(){
+  if(!live)return;
+  live=false;
+  post({closed:true});
+  close();
+}
+window.addEventListener("pagehide",function(event){
+  if(event.isTrusted)stop();
+},true);
+port.onmessage=function(event){
+  var data=event.data;
+  if(!live||!data)return;
+  confirmed=false;
+  checkDocument(check);
+  if(!confirmed){stop();return;}
+  if("alive" in data)post({alive:data.alive});
+  else window.dispatchEvent(new MessageEvent("message",{data:data.message,origin:data.origin,source:host}));
+};
+host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
+})();</script>`;
+  // Preserve captured CSP ahead of executable code, including this bootstrap.
+  const prefix =
+    /^(?:\uFEFF?\s*<!doctype\s+html\s*>\s*)?(?:<meta http-equiv="Content-Security-Policy" content="[^"]*">)?/i.exec(
+      html,
+    )![0];
+  return `${prefix || "<!doctype html>"}${bootstrap}${html.slice(prefix.length)}`;
 }
 
 export function mcpAppAllowAttribute(permissions: McpAppPermissions | undefined): string {

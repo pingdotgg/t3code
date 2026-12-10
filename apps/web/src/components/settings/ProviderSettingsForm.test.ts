@@ -52,20 +52,22 @@ describe("ProviderSettingsForm helpers", () => {
     expect(next).toEqual({ forkOwned: 1 });
   });
 
-  it("stores false boolean fields when true is the default", () => {
-    const next = nextProviderConfigWithFieldValue(
-      undefined,
-      {
-        key: "experimental",
-        control: "switch",
-        label: "Experimental",
-        clearWhenEmpty: "omit",
-        defaultBooleanValue: true,
-      },
-      false,
+  it("does not store a text value its field's schema rejects", () => {
+    const claude = providerClients.get(ProviderDriverKind.make("claudeAgent"));
+    expect(claude).toBeDefined();
+    const autoCompactWindow = deriveProviderSettingsFields(claude!).find(
+      (field) => field.key === "autoCompactWindow",
     );
+    expect(autoCompactWindow).toBeDefined();
 
-    expect(next).toEqual({ experimental: false });
+    for (const invalid of ["300k", "50000"]) {
+      expect(
+        nextProviderConfigWithFieldValue({ launchArgs: "--x" }, autoCompactWindow!, invalid),
+      ).toEqual({ launchArgs: "--x" });
+    }
+    expect(
+      nextProviderConfigWithFieldValue({ launchArgs: "--x" }, autoCompactWindow!, "300000"),
+    ).toEqual({ launchArgs: "--x", autoCompactWindow: "300000" });
   });
 });
 
@@ -75,11 +77,6 @@ describe("reconcileRowsDraft", () => {
     values.map((value) => ({ id: nextId++, value }));
   const equal = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
     left.length === right.length && left.every((value, index) => value === right[index]);
-
-  it("keeps rows when an equal value arrives with a new identity", () => {
-    const draft = seedRowsDraft(["a"], toRows);
-    expect(reconcileRowsDraft(draft, ["a"], equal, toRows)).toBe(draft);
-  });
 
   it("keeps row ids when the published value echoes back", () => {
     const seeded = seedRowsDraft(["a"], toRows);

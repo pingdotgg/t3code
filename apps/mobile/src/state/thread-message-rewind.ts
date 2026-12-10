@@ -18,10 +18,12 @@ import {
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
+import { msg } from "gt-react-native";
 import {
   assertRewindContentFits,
   prepareRewindComposerContent,
 } from "../lib/composerContextClipboard";
+import { m } from "../i18n/messages";
 import { uuidv4 } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
 import { environmentPresentations } from "./presentation";
@@ -98,7 +100,8 @@ export async function rewindUserMessage(
     const restoreFiles = await confirm();
     if (restoreFiles === null) return false;
     const target = readRewindTarget(threadRef, messageId);
-    if (!target) throw new Error("The thread has changed. Select a message to rewind again.");
+    if (!target)
+      throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
     await waitForComposerDraftsLoaded();
     prepared = await prepareRewindComposerContent(
       target.message,
@@ -113,7 +116,7 @@ export async function rewindUserMessage(
       currentTarget.checkpoint.id !== target.checkpoint.id ||
       JSON.stringify(currentTarget.message) !== JSON.stringify(target.message)
     )
-      throw new Error("The thread has changed. Select a message to rewind again.");
+      throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
     assertRewindContentFits(getComposerDraftSnapshot(key), prepared);
     // A lost acknowledgement cannot tell us whether history was removed. Persist the
     // recovery copy first, so a timeout or process exit still leaves the user their prompt.
@@ -125,7 +128,7 @@ export async function rewindUserMessage(
       dispatchTarget.checkpoint.id !== target.checkpoint.id ||
       JSON.stringify(dispatchTarget.message) !== JSON.stringify(target.message)
     )
-      throw new Error("The thread has changed. Select a message to rewind again.");
+      throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
     const requestId = CommandId.make(uuidv4());
     const atom = environmentThreadDetails.stateAtom(threadRef);
     clearThreadComposerError(key);
@@ -134,6 +137,7 @@ export async function rewindUserMessage(
       subscribe: (inspect) => appAtomRegistry.subscribe(atom, inspect),
       requestId,
       turnCount: target.checkpoint.appRunOrdinal ?? 0,
+      resolve: m,
       revert: async () => {
         const result = await runAtomCommand(
           appAtomRegistry,
@@ -156,11 +160,14 @@ export async function rewindUserMessage(
     });
     return true;
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not rewind this message.";
+    const message =
+      error instanceof Error ? error.message : m(msg("Could not rewind this message."));
     setThreadComposerError(
       key,
       recoverySaved
-        ? `${message} Your prompt and attachments are saved in the composer. Check the conversation before trying again.`
+        ? m(
+            msg`${{ message }} Your prompt and attachments are saved in the composer. Check the conversation before trying again.`,
+          )
         : message,
     );
     return false;

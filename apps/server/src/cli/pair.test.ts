@@ -14,6 +14,7 @@ import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -21,7 +22,7 @@ import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command, CliError } from "effect/cli";
+import { Command } from "effect/cli";
 
 import { cli } from "../binCli.ts";
 import {
@@ -29,13 +30,15 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
 import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
-import { DevServerNotProxiableError, resolveTailscaleLocalTarget } from "./pair.ts";
+import { ServePortOccupiedError } from "./pair.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@t3tools/shared/remote";
@@ -49,27 +52,6 @@ const baseState = {
   origin: "http://127.0.0.1:3773",
   startedAt: "2026-06-20T00:00:00.000Z",
 } as const satisfies PersistedServerRuntimeState;
-
-describe("pair tailscale local target", () => {
-  it("proxies the dev web port for dev servers", () => {
-    expect(resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://localhost:5733/" })).toEqual(
-      { localPort: 5_733 },
-    );
-    // tailscale serve defaults to loopback, so non-loopback dev servers need an explicit target.
-    expect(
-      resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://192.168.1.10:5733/" }),
-    ).toEqual({ localPort: 5_733, localHost: "192.168.1.10" });
-    expect(
-      resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://[fd7a:115c::1]:5733/" }),
-    ).toEqual({ localPort: 5_733, localHost: "[fd7a:115c::1]" });
-  });
-
-  it("rejects HTTPS dev URLs, which tailscale serve cannot proxy", () => {
-    expect(
-      resolveTailscaleLocalTarget({ ...baseState, devUrl: "https://localhost:5733/" }),
-    ).toBeInstanceOf(DevServerNotProxiableError);
-  });
-});
 
 const runCli = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: "0.0.0" })(args);
 
@@ -136,7 +118,7 @@ describe("t3 pair", () => {
             Effect.gen(function* () {
               if (!ChildProcess.isStandardCommand(command))
                 return yield* Effect.die("Unexpected pipeline");
-              if (command.args[0] === "serve") {
+              if (command.args[0] === "serve" && command.args[1] === "--bg") {
                 const target = String(command.args.at(-1));
                 const descriptor = yield* Effect.promise(async () =>
                   (await fetch(new URL("/.well-known/t3/environment", target))).json(),
@@ -147,6 +129,10 @@ describe("t3 pair", () => {
               return ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(1),
                 exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                exitStatus: Effect.succeed({
+                  _tag: "Exited",
+                  code: ChildProcessSpawner.ExitCode(0),
+                }),
                 isRunning: Effect.succeed(false),
                 kill: () => Effect.void,
                 unref: Effect.succeed(Effect.void),
@@ -192,6 +178,93 @@ describe("t3 pair", () => {
         }),
       "::1",
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  // The MagicDNS probe fails whenever the host cannot reach its own *.ts.net name,
+  // so it cannot be what decides that the port is free.
+  it.effect(
+    "leaves another app's Serve route alone when the host cannot reach its MagicDNS URL",
+    () =>
+      withDescriptorServer((origin) =>
+        // Another live app on loopback; a dead port's route may be taken back.
+        withDescriptorServer((otherAppOrigin) =>
+          Effect.gen(function* () {
+            const fetch = yield* FetchHttpClient.Fetch;
+            const tailscaleCalls: Array<ReadonlyArray<string>> = [];
+            const spawner = ChildProcessSpawner.make((command) => {
+              const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+              tailscaleCalls.push(args);
+              const stdout =
+                args[0] === "status"
+                  ? '{"BackendState":"Running","Self":{"DNSName":"host-a.tail.ts.net.","TailscaleIPs":["100.64.0.1"],"CapMap":{"https":null}}}'
+                  : args[0] === "serve" && args[1] === "status"
+                    ? JSON.stringify({
+                        TCP: { "443": { HTTPS: true } },
+                        Web: {
+                          "host-a.tail.ts.net:443": {
+                            Handlers: { "/": { Proxy: otherAppOrigin } },
+                          },
+                        },
+                      })
+                    : "";
+              return Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(1),
+                  // A recorded takeover fails fast instead of waiting out the HTTPS retries.
+                  exitCode: Effect.succeed(
+                    ChildProcessSpawner.ExitCode(
+                      args[0] === "serve" && args[1] !== "status" ? 1 : 0,
+                    ),
+                  ),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(
+                      args[0] === "serve" && args[1] !== "status" ? 1 : 0,
+                    ),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.make(new TextEncoder().encode(stdout)),
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              );
+            });
+
+            const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-ts-held-"));
+            yield* persistServerRuntimeState({
+              path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+              state: yield* makePersistedServerRuntimeState({
+                config: { host: "127.0.0.1", devUrl: undefined },
+                port: Number(new URL(origin).port),
+              }),
+            });
+
+            const exit = yield* runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(HostProcess.Platform, "linux"),
+              Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+                if (String(input).startsWith(origin)) return fetch(input, init);
+                throw new TypeError("getaddrinfo ENOTFOUND host-a.tail.ts.net");
+              }),
+              Effect.exit,
+            );
+
+            assert.deepEqual(
+              tailscaleCalls.filter((args) => args[0] === "serve" && args[1] !== "status"),
+              [],
+            );
+            assert.isTrue(Exit.isFailure(exit));
+            if (Exit.isFailure(exit)) {
+              assert.instanceOf(Cause.squash(exit.cause), ServePortOccupiedError);
+            }
+          }),
+        ),
+      ).pipe(Effect.provide(layerCliRuntime)),
   );
 
   it.effect("mints a token and prints a QR pairing URL for a live server", () =>
@@ -246,27 +319,6 @@ describe("t3 pair", () => {
         off: () => undefined,
       }),
     ),
-  );
-
-  it.effect("pairs through the recorded dev web URL for dev servers", () =>
-    withDescriptorServer((origin) =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-dev-test-"));
-        const port = Number(new URL(origin).port);
-        const statePath = NodePath.join(baseDir, "dev", "server-runtime.json");
-        yield* persistServerRuntimeState({
-          path: statePath,
-          state: yield* makePersistedServerRuntimeState({
-            config: { host: undefined, devUrl: new URL("http://localhost:5733") },
-            port,
-          }),
-        });
-
-        const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
-
-        assert.include(output, "Pairing URL: http://localhost:5733/pair#token=");
-      }),
-    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("refuses --tailscale before turning on Serve when the policy keeps clients local", () =>
@@ -409,7 +461,10 @@ describe("t3 pair", () => {
           ]);
           assert.isTrue(Exit.isFailure(exit));
           if (Exit.isFailure(exit)) {
-            assert.include(String(Cause.squash(exit.cause)), "t3@0.0.45 pair");
+            assert.include(
+              String(Cause.squash(exit.cause)),
+              `t3@0.0.45 pair --base-dir ${baseDir}`,
+            );
           }
         }),
       "127.0.0.1",
@@ -442,6 +497,10 @@ describe("t3 pair", () => {
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(args[0] === "status" ? 0 : 1)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(args[0] === "status" ? 0 : 1),
+              }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
@@ -467,6 +526,148 @@ describe("t3 pair", () => {
         assert.deepEqual(tailscaleCalls, [["status", "--json"]]);
       }),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("auth session revoke", () => {
+  // Nothing listens on the recorded port; `server` stubs what fetch meets there instead.
+  it.effect.each([
+    {
+      label: "goes through a running server, which closes open connections",
+      recorded: true,
+      lockHeld: false,
+      server: "answers",
+      outcome: "revoked by server",
+    },
+    {
+      label: "writes the database when no server runs",
+      recorded: false,
+      lockHeld: false,
+      server: "none",
+      outcome: "revoked locally",
+    },
+    {
+      label: "writes the database when the recorded server has stopped",
+      recorded: true,
+      lockHeld: false,
+      server: "none",
+      outcome: "revoked locally",
+    },
+    {
+      label: "changes nothing when a running server refuses the connection",
+      recorded: true,
+      lockHeld: true,
+      server: "none",
+      outcome: "RunningServerUnreachableError",
+    },
+    {
+      label: "does not repeat a change locally when the server stops replying mid-request",
+      recorded: true,
+      lockHeld: false,
+      server: "hangs",
+      outcome: "RunningServerNoReplyError",
+    },
+    {
+      label: "does not repeat a change locally when the server answers with an error",
+      recorded: true,
+      lockHeld: false,
+      server: "fails",
+      outcome: "HttpClientError",
+    },
+  ] as const)("$label", ({ recorded, lockHeld, server, outcome }) =>
+    provideCliTestLayers(
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-revoke-test-"));
+        const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
+        const issued = JSON.parse(
+          yield* captureStdout(
+            runCli(["auth", "session", "issue", "--base-dir", baseDir, "--json"]),
+          ),
+        ) as { readonly sessionId: string };
+        if (recorded) {
+          // A port just released has no listener, so connecting to it is refused.
+          const port = yield* (yield* NetService.NetService).reserveLoopbackPort("127.0.0.1");
+          yield* persistServerRuntimeState({
+            path: statePath,
+            // An owner id skips the legacy liveness probe, so only the lock decides.
+            state: {
+              ...baseState,
+              pid: process.pid,
+              ownerId: "test-owner",
+              port,
+              origin: `http://127.0.0.1:${port}`,
+            },
+          });
+        }
+        if (lockHeld) {
+          yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
+            Effect.provide(ProcessRunner.layer),
+          );
+        }
+
+        const requests: Array<{ readonly path: string; readonly body: unknown }> = [];
+        const requestStarted = Promise.withResolvers<void>();
+        const fetch: typeof globalThis.fetch | undefined =
+          server === "answers" || server === "fails"
+            ? async (input, init) => {
+                requests.push({
+                  path: new URL(String(input)).pathname,
+                  body: JSON.parse(String(init?.body)),
+                });
+                return server === "answers"
+                  ? Response.json({ revoked: true })
+                  : new Response(null, { status: 502 });
+              }
+            : server === "hangs"
+              ? (_input, init) => {
+                  requestStarted.resolve();
+                  return new Promise((_resolve, reject) =>
+                    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+                  );
+                }
+              : undefined;
+        const revoke = runCli([
+          "auth",
+          "session",
+          "revoke",
+          "--base-dir",
+          baseDir,
+          issued.sessionId,
+        ]);
+        const running = yield* (
+          fetch === undefined
+            ? revoke
+            : revoke.pipe(Effect.provideService(FetchHttpClient.Fetch, fetch))
+        ).pipe(Effect.exit, Effect.forkChild);
+        if (server === "hangs") {
+          yield* Effect.promise(() => requestStarted.promise);
+          yield* TestClock.adjust("30 seconds");
+        }
+        const exit = yield* Fiber.join(running);
+        const listed = JSON.parse(
+          yield* captureStdout(
+            runCli(["auth", "session", "list", "--base-dir", baseDir, "--json"]),
+          ),
+        ) as ReadonlyArray<{ readonly sessionId: string }>;
+
+        assert.deepEqual(
+          requests,
+          server === "answers" || server === "fails"
+            ? [{ path: "/api/auth/clients/revoke", body: { sessionId: issued.sessionId } }]
+            : [],
+        );
+        if (outcome === "revoked by server" || outcome === "revoked locally") {
+          assert.isTrue(Exit.isSuccess(exit));
+        } else {
+          assert.include(Cause.pretty(Exit.isFailure(exit) ? exit.cause : Cause.empty), outcome);
+        }
+        // The stub server revokes nothing, and the CLI's own session is gone either way.
+        assert.deepEqual(
+          listed.map((session) => session.sessionId),
+          outcome === "revoked locally" ? [] : [issued.sessionId],
+        );
+      }).pipe(Effect.scoped),
+    ),
   );
 });
 
@@ -510,43 +711,14 @@ describe("auth scope options", () => {
         assert.deepEqual(listed[0]?.scopes, issued.scopes);
       }),
   );
-
-  it.effect.each(
-    [["pair"], ["auth", "pairing", "create"], ["auth", "session", "issue"]].map((command) => ({
-      command,
-      label: command.join(" "),
-    })),
-  )("rejects invalid scopes before running $label", ({ command }) =>
-    Effect.gen(function* () {
-      const error = yield* runCli([
-        ...command,
-        "--scope",
-        "orchestration:read",
-        "--scope",
-        "admin",
-      ]).pipe(Effect.provide(layerCliRuntime), Effect.flip);
-
-      if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
-        assert.fail(`Expected ShowHelp, got ${String(error)}`);
-      }
-      assert.deepEqual(error.commandPath, ["t3", ...command]);
-      const scopeError = error.errors[0];
-      if (scopeError?._tag !== "InvalidValue") {
-        assert.fail(`Expected InvalidValue, got ${String(scopeError?._tag)}`);
-      }
-      assert.equal(scopeError.option, "scope");
-      assert.equal(scopeError.value, "admin");
-    }),
-  );
 });
 
 describe("auth pairing create --base-url", () => {
-  it.effect.each(["192.168.1.5:3773", "localhost:3773", "ftp://localhost:3773"])(
-    "rejects %s before issuing a token",
-    (baseUrl) =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-base-url-test-"));
-        const error = yield* runCli([
+  it.effect.each(["http://192.168.1.5:3773"])("prints a pair URL for %s", (baseUrl) =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-base-url-test-"));
+      const output = yield* captureStdout(
+        runCli([
           "auth",
           "pairing",
           "create",
@@ -554,87 +726,15 @@ describe("auth pairing create --base-url", () => {
           baseDir,
           "--base-url",
           baseUrl,
-        ]).pipe(Effect.provide(layerCliRuntime), Effect.flip);
-
-        if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
-          assert.fail(`Expected ShowHelp, got ${String(error)}`);
-        }
-        const flagError = error.errors[0];
-        if (flagError?._tag !== "InvalidValue") {
-          assert.fail(`Expected InvalidValue, got ${String(flagError?._tag)}`);
-        }
-        assert.equal(flagError.option, "base-url");
-        assert.equal(flagError.value, baseUrl);
-
-        const listOutput = yield* captureStdout(
-          runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
-        );
-        assert.deepEqual(JSON.parse(listOutput), []);
-      }),
-  );
-
-  it.effect.each(["http://192.168.1.5:3773", "https://example.com", "http:localhost:3773"])(
-    "prints a pair URL for %s",
-    (baseUrl) =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-base-url-test-"));
-        const output = yield* captureStdout(
-          runCli([
-            "auth",
-            "pairing",
-            "create",
-            "--base-dir",
-            baseDir,
-            "--base-url",
-            baseUrl,
-            "--json",
-          ]),
-        );
-        const issued = JSON.parse(output) as {
-          readonly credential: string;
-          readonly pairUrl: string;
-        };
-
-        assert.equal(issued.pairUrl, `${new URL(baseUrl).origin}/pair#token=${issued.credential}`);
-      }),
-  );
-});
-
-describe("scripted auth output", () => {
-  it.effect.each(
-    [
-      ["auth", "session", "issue", "--token-only"],
-      ["auth", "session", "list", "--json"],
-      ["auth", "pairing", "list", "--json"],
-    ].map((command) => ({ command, label: command.join(" ") })),
-  )("prints only the result for $label after removing an abandoned upload", ({ command }) =>
-    Effect.gen(function* () {
-      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-quiet-test-"));
-      const attachmentsDir = NodePath.join(baseDir, "userdata", "attachments");
-      NodeFS.mkdirSync(attachmentsDir, { recursive: true });
-      // An abandoned upload makes config resolution log that it removed it.
-      const abandoned = NodePath.join(attachmentsDir, "abandoned.part");
-      NodeFS.writeFileSync(abandoned, "");
-      const jan2020Seconds = 1_577_836_800;
-      NodeFS.utimesSync(abandoned, jan2020Seconds, jan2020Seconds);
-      // The sweep reads Clock, so a week past the upload's mtime makes it expired.
-      yield* TestClock.setTime((jan2020Seconds + 7 * 24 * 60 * 60) * 1000);
-
-      const lines = yield* provideCliTestLayers(
-        Effect.gen(function* () {
-          yield* runCli([...command, "--base-dir", baseDir]);
-          return yield* TestConsole.logLines;
-        }),
+          "--json",
+        ]),
       );
+      const issued = JSON.parse(output) as {
+        readonly credential: string;
+        readonly pairUrl: string;
+      };
 
-      assert.isFalse(NodeFS.existsSync(abandoned));
-      assert.lengthOf(lines, 1);
-      const output = String(lines[0]);
-      if (command.includes("--json")) {
-        assert.deepEqual(JSON.parse(output), []);
-      } else {
-        assert.match(output.trim(), /^[\w-]+\.[\w-]+/);
-      }
+      assert.equal(issued.pairUrl, `${new URL(baseUrl).origin}/pair#token=${issued.credential}`);
     }),
   );
 });

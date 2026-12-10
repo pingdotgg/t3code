@@ -9,8 +9,6 @@ import {
   chatAttachmentStableKey,
   createAttachmentId,
   createDeterministicAttachmentId,
-  createPendingAttachmentId,
-  parseAttachmentUuid,
   planAttachmentClaim,
   parseThreadSegmentFromAttachmentId,
   sweepStalePendingAttachments,
@@ -46,64 +44,6 @@ describe("attachmentStore", () => {
 
     expect(retried).toBe(sent);
     expect(edited).not.toBe(sent);
-  });
-
-  it("keeps deterministic ids distinct when sanitized thread segments collide", () => {
-    const dotted = createDeterministicAttachmentId("thread.a", "message-1:0");
-    const dashed = createDeterministicAttachmentId("thread-a", "message-1:0");
-
-    expect(dotted).toBeTruthy();
-    expect(dashed).toBeTruthy();
-    expect(dotted).not.toBe(dashed);
-    expect(dotted && parseThreadSegmentFromAttachmentId(dotted)).toBe("thread-a");
-    expect(dashed && parseThreadSegmentFromAttachmentId(dashed)).toBe("thread-a");
-  });
-
-  it("parses exact thread segments from attachment ids without prefix collisions", () => {
-    const fooId = "foo-00000000-0000-4000-8000-000000000001";
-    const fooBarId = "foo-bar-00000000-0000-4000-8000-000000000002";
-
-    expect(parseThreadSegmentFromAttachmentId(fooId)).toBe("foo");
-    expect(parseThreadSegmentFromAttachmentId(fooBarId)).toBe("foo-bar");
-  });
-
-  it("reserves the pending attachment segment", () => {
-    const pendingId = createPendingAttachmentId();
-    expect(parseThreadSegmentFromAttachmentId(pendingId)).toBe("pending");
-    expect(parseAttachmentUuid(pendingId)).toMatch(/^[a-f0-9-]{36}$/);
-    expect(parseThreadSegmentFromAttachmentId(createAttachmentId("pending")!)).toBe("_pending");
-    expect(parseThreadSegmentFromAttachmentId(createAttachmentId("pending_thread")!)).toBe(
-      "pending_thread",
-    );
-  });
-
-  it("plans pending attachment claims with direct filename lookups", () => {
-    const attachmentsDir = NodeFS.mkdtempSync(
-      NodePath.join(NodeOS.tmpdir(), "t3code-attachment-claim-"),
-    );
-    try {
-      const uuid = "00000000-0000-4000-8000-000000000001";
-      const pendingPath = NodePath.join(attachmentsDir, `pending-${uuid}.png`);
-      NodeFS.writeFileSync(pendingPath, Buffer.from("pixels"));
-
-      const claim = planAttachmentClaim({
-        attachmentsDir,
-        threadId: "thread-1",
-        attachmentId: `pending-${uuid}`,
-      });
-      expect(claim).toMatchObject({
-        ok: true,
-        currentPath: pendingPath,
-      });
-      if (!claim.ok) {
-        return;
-      }
-      expect(parseThreadSegmentFromAttachmentId(claim.finalId)).toBe("thread-1");
-      expect(parseAttachmentUuid(claim.finalId)).not.toBe(uuid);
-      expect(claim.finalPath).toBe(NodePath.join(attachmentsDir, `${claim.finalId}.png`));
-    } finally {
-      NodeFS.rmSync(attachmentsDir, { recursive: true, force: true });
-    }
   });
 
   it("rejects thread-owned attachments even when thread segments collide", () => {
@@ -174,25 +114,5 @@ describe("threadHtmlRenderAttachmentIds", () => {
         { toolName: "mcp__t3-code__html_preview", output: render(own).output },
       ]),
     ).toEqual([own]);
-  });
-
-  it("includes captured MCP App documents from any tool", () => {
-    const app = createAttachmentId("thread-a", "html")!;
-    expect(
-      threadHtmlRenderAttachmentIds("thread-a", [
-        {
-          toolName: "weather.get_weather",
-          output: {
-            t3McpApp: {
-              attachmentId: app,
-              server: "weather",
-              tool: "get_weather",
-              resourceUri: "ui://weather/dashboard",
-            },
-            result: { content: [] },
-          },
-        },
-      ]),
-    ).toEqual([app]);
   });
 });

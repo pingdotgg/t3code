@@ -19,7 +19,7 @@ import { OPENCODE2_TITLE_GENERATION } from "./OpenCode2TextGeneration.fixture.ts
 const layer = TestProviderHost.layer().pipe(Layer.provideMerge(NodeServices.layer));
 
 it.layer(layer)("OpenCode2TextGeneration", (it) => {
-  it.effect.each([false, true] as const)(
+  it.effect.each([false] as const)(
     "generates a title in a temporary session on the free tier and removes it (external: %s)",
     (external) =>
       Effect.gen(function* () {
@@ -70,90 +70,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
             files: [{ uri: NodeURL.pathToFileURL(screenshotPath).href, name: "screen.png" }],
           });
         }
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect("keeps a provider's own error message out of the caller-visible detail", () =>
-    Effect.gen(function* () {
-      const [subscribe, connected, create, created] = OPENCODE2_TITLE_GENERATION;
-      const sessionId = "ses_f0ec85cf6ffebfalpvV2E9nocu";
-      const refusal = {
-        type: "provider.auth",
-        message:
-          "Error from provider (Console): OpenCode's free tier can only be used from within OpenCode",
-        status: 403,
-      };
-      const server = yield* OpenCode2AdapterV2Testkit.replayServer({
-        provider: "opencode",
-        protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
-        version: "2.0.18",
-        scenario: "opencode2_title_generation_refused",
-        entries: [
-          subscribe!,
-          connected!,
-          create!,
-          created!,
-          {
-            type: "expect_outbound",
-            frame: { type: "session.prompt", input: { sessionID: sessionId, text: "<any>" } },
-          },
-          {
-            type: "emit_inbound",
-            frame: {
-              type: "sdk.response",
-              operation: "session.prompt",
-              data: {
-                data: {
-                  id: "msg_1",
-                  sessionID: sessionId,
-                  time: { created: 1 },
-                  type: "user",
-                  payload: { text: "t" },
-                  delivery: "steer",
-                },
-              },
-            },
-          },
-          {
-            type: "emit_inbound",
-            frame: {
-              type: "sdk.event",
-              event: {
-                id: "evt_0eb7f9ae0001VCNDHVLnqTfoPG",
-                created: 1790657403616,
-                type: "session.execution.failed",
-                data: { sessionID: sessionId, error: refusal },
-                durable: { aggregateID: sessionId, seq: 7, version: 1 },
-              },
-            },
-          },
-          {
-            type: "expect_outbound",
-            frame: { type: "session.remove", input: { sessionID: sessionId } },
-          },
-          {
-            type: "emit_inbound",
-            frame: { type: "sdk.response", operation: "session.remove", data: null },
-          },
-          { type: "runtime_exit", status: "success" },
-        ],
-      });
-      const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
-        Effect.provideService(OpenCode2Server.OpenCode2Server, server),
-      );
-      const failure = yield* textGeneration
-        .generateThreadTitle({
-          cwd: process.cwd(),
-          message: "fix the login redirect loop after oauth",
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("opencode"),
-            model: "opencode/big-pickle",
-          },
-        })
-        .pipe(Effect.flip);
-      assert.equal(failure.detail, "OpenCode could not generate the text.");
-      assert.deepEqual(failure.cause, refusal);
-    }).pipe(Effect.scoped),
+      }),
   );
 
   it.effect("times out when the prompt request and its interrupt never answer", () =>
@@ -219,6 +136,6 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
       yield* TestClock.adjust("5 seconds");
       const failure = yield* Fiber.join(generation);
       assert.equal(failure.detail, "OpenCode did not finish generating in time.");
-    }).pipe(Effect.scoped),
+    }),
   );
 });

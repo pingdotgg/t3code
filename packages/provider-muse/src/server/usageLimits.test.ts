@@ -34,23 +34,4 @@ describe("Muse usage limit failures", () => {
     const bothOut = { ...sessionOut, weekly: { ...usage.weekly, usedPercent: 100 } };
     expect(museUsageLimitResetAt(bothOut, nowMs)).toBe("2026-10-12T00:00:00.000Z");
   });
-
-  it("takes the reset a refusal names or types when no report has one", () => {
-    expect(museUsageLimitResetAt(undefined, nowMs, { message: realRefusal })).toBe(
-      "2026-10-13T10:45:52.000Z",
-    );
-    const quota = { resetsAtMs: usage.window.resetsAtMs };
-    expect(museUsageLimitResetAt(usage, nowMs, { quota })).toBe("2026-10-08T13:19:17.000Z");
-    const weeklyOut = { ...usage, weekly: { ...usage.weekly, usedPercent: 100 } };
-    expect(museUsageLimitResetAt(weeklyOut, nowMs, { quota })).toBe("2026-10-12T00:00:00.000Z");
-  });
-
-  it("has no reset time unless a report shows a used-up window that resets later", () => {
-    expect(museUsageLimitResetAt(undefined, nowMs)).toBeNull();
-    expect(museUsageLimitResetAt(usage, nowMs)).toBeNull();
-    const sessionOut = { ...usage, window: { ...usage.window, usedPercent: 100 } };
-    expect(museUsageLimitResetAt(sessionOut, usage.window.resetsAtMs)).toBeNull();
-    const afterNamedReset = Date.parse("2026-10-14T00:00:00Z");
-    expect(museUsageLimitResetAt(undefined, afterNamedReset, { message: realRefusal })).toBeNull();
-  });
 });

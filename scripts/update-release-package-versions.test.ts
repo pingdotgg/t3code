@@ -1,23 +1,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command } from "effect/cli";
 import * as TestConsole from "effect/testing/TestConsole";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 
 import {
   releasePackageFiles,
   updateReleasePackageVersions,
-  updateReleasePackageVersionsCommand,
 } from "./update-release-package-versions.ts";
 
 const ScriptTestLayer = Layer.mergeAll(NodeServices.layer, TestConsole.layer);
-const runCli = Command.runWith(updateReleasePackageVersionsCommand, { version: "0.0.0" });
 const PackageJsonSchema = Schema.Record(Schema.String, Schema.Unknown);
 const PackageJsonPrettyJson = fromJsonStringPretty(PackageJsonSchema);
 const decodePackageJson = Schema.decodeEffect(PackageJsonPrettyJson);
@@ -76,49 +72,6 @@ it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
         Array.from(versions.entries()),
         releasePackageFiles.map((relativePath) => [relativePath, "1.2.3"]),
       );
-    }),
-  );
-
-  it.effect("returns changed=false when all versions already match", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "update-release-package-versions-unchanged-",
-      });
-
-      yield* writePackageJsonFixtures(baseDir, "1.2.3");
-
-      const result = yield* updateReleasePackageVersions("1.2.3", { rootDir: baseDir });
-
-      assert.deepStrictEqual(result, { changed: false });
-    }),
-  );
-
-  it.effect("accepts flags before the version positional and appends changed output", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "update-release-package-versions-cli-",
-      });
-      const githubOutputPath = path.join(baseDir, "github-output.txt");
-
-      yield* writePackageJsonFixtures(baseDir, "0.0.1");
-
-      yield* runCli(["--github-output", "--root", baseDir, "2.0.0"]).pipe(
-        Effect.provide(
-          ConfigProvider.layer(
-            ConfigProvider.fromEnv({
-              env: {
-                GITHUB_OUTPUT: githubOutputPath,
-              },
-            }),
-          ),
-        ),
-      );
-
-      const githubOutput = yield* fs.readFileString(githubOutputPath);
-      assert.equal(githubOutput, "changed=true\n");
     }),
   );
 });

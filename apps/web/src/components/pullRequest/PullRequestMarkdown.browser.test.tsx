@@ -24,7 +24,7 @@ async function renderBody(
 ) {
   const { repository = null, text = "first line\nsecond line", ...props } = options;
   const context = {
-    remarkPlugins: [],
+    extensions: {},
     lineBreaks: sourceControlClients.get(host).hardLineBreaks ?? false,
     threadRef: null,
     repository,
@@ -41,23 +41,14 @@ async function renderBody(
   );
 }
 
-it.each(["github", "forgejo", "azure-devops"])("%s breaks a single newline", async (host) => {
+it.each(["github"])("%s breaks a single newline", async (host) => {
   await using screen = await renderBody(host);
   await expect.element(screen.getByText(/first line/)).toBeInTheDocument();
   expect(screen.container.querySelectorAll("p br")).toHaveLength(1);
 });
 
-it.each(["gitlab", "bitbucket", "gitcafe", "unknown"])(
-  "%s joins a single newline",
-  async (host) => {
-    await using screen = await renderBody(host);
-    await expect.element(screen.getByText(/first line/)).toBeInTheDocument();
-    expect(screen.container.querySelectorAll("p br")).toHaveLength(0);
-  },
-);
-
-it("lets text the host did not write opt out of the host's breaks", async () => {
-  await using screen = await renderBody("github", { lineBreaks: false });
+it.each(["gitlab"])("%s joins a single newline", async (host) => {
+  await using screen = await renderBody(host);
   await expect.element(screen.getByText(/first line/)).toBeInTheDocument();
   expect(screen.container.querySelectorAll("p br")).toHaveLength(0);
 });

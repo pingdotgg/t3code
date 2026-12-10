@@ -20,6 +20,7 @@ const filePathCollator = new Intl.Collator(undefined, {
 const INITIAL_FILE_COUNT = 4;
 
 export function useReviewFilePatches({
+  enabled = true,
   environmentId,
   cwd,
   source,
@@ -29,6 +30,7 @@ export function useReviewFilePatches({
   previewInput,
   preview,
 }: {
+  enabled?: boolean;
   environmentId: EnvironmentId | undefined;
   cwd: string | undefined;
   source: ReviewDiffPreviewSource | null;
@@ -57,20 +59,39 @@ export function useReviewFilePatches({
   if (requested.scope !== scope || paths.length !== previousPaths.length) {
     setRequested({ scope, paths });
   }
-  const queries = reviewFileQueries({
-    environmentId,
-    cwd,
-    source,
-    baseRef,
-    ignoreWhitespace,
-    previewInput,
-    scope,
-    requested,
-  });
+  const queries = enabled
+    ? reviewFileQueries({
+        environmentId,
+        cwd,
+        source,
+        baseRef,
+        ignoreWhitespace,
+        previewInput,
+        scope,
+        requested,
+      })
+    : [];
   const queriedPatchesAtom = reviewPatchesAtom(
     JSON.stringify([theme, queries.map(({ index, target }) => [index, target])]),
   );
-  const patches = useAtomValue(queriedPatchesAtom);
+  const livePatches = useAtomValue(queriedPatchesAtom);
+  const [retainedPatches, setRetainedPatches] = useState<{
+    readonly scope: string;
+    readonly patches: typeof livePatches;
+  } | null>(null);
+  if (
+    enabled &&
+    source !== null &&
+    (retainedPatches?.scope !== scope || retainedPatches.patches !== livePatches)
+  ) {
+    setRetainedPatches({ scope, patches: livePatches });
+  } else if (retainedPatches !== null && (source === null || retainedPatches.scope !== scope)) {
+    setRetainedPatches(null);
+  }
+  const patches =
+    !enabled && source !== null && retainedPatches?.scope === scope
+      ? retainedPatches.patches
+      : livePatches;
   const retry = useStableCallback((path: string) => {
     const files = sortedReviewFiles(source);
     const query = queries.find(({ index }) => files[index]?.path === path)?.query;
@@ -117,7 +138,7 @@ export function useReviewFilePatches({
           {
             name: file.path,
             ...(file.previousPath ? { prevName: file.previousPath } : {}),
-            type: file.previousPath ? "rename-changed" : "change",
+            type: file.changeType ?? (file.previousPath ? "rename-changed" : "change"),
             hunks: [],
             additionLines: [],
             deletionLines: [],
@@ -153,7 +174,9 @@ export function useReviewFilePatches({
   );
   return {
     fileStates,
-    isPending: [...patches.values()].some((patch) => patch._tag === "Initial" || patch.waiting),
+    isPending:
+      enabled &&
+      [...livePatches.values()].some((patch) => patch._tag === "Initial" || patch.waiting),
     retry,
     requestFile,
     renderableFiles,
@@ -201,10 +224,12 @@ function reviewFileQueries({
                   cwd,
                   ...(baseRef ? { baseRef } : {}),
                   ...(source.kind === "commit" ? { commitSha: source.id } : {}),
+                  ...(source.mergeBase ? { mergeBase: source.mergeBase } : {}),
                   ignoreWhitespace,
                   file: {
                     path: file.path,
                     previousPath: file.previousPath,
+                    ...(file.changeType ? { changeType: file.changeType } : {}),
                     sourceKind: source.kind,
                   },
                 },

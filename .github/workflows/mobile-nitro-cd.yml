@@ -1,0 +1,430 @@
+name: Mobile Nitro CD
+
+# On pushes to main that affect apps/mobile-nitro, uploads the Nitro UI iOS app
+# (com.t3tools.nitrotrial) to TestFlight and builds the Android release APK as a
+# workflow artifact. A manual dispatch builds either platform or both. A push
+# that leaves the iOS app's native inputs and JavaScript bundle as the last
+# upload had them uploads nothing.
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/mobile-nitro/**
+      - packages/**
+      - patches/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - apps/mobile/gt.config.json
+      - apps/mobile/src/i18n/translations/**
+      - apps/mobile/assets/**
+      - apps/mobile/deps/**
+      - apps/mobile/src/features/browser/preview-stream.browser.ts
+      - apps/mobile/src/features/devices/device-stream.browser.ts
+      - apps/mobile/modules/t3-highlights/**
+      - apps/mobile/modules/t3-terminal/**
+      - apps/mobile/modules/t3-preview-tunnel/ios/T3SocksListener.swift
+      - native/libghostty-vt/**
+      - .github/workflows/mobile-nitro-cd.yml
+      - .github/scripts/asc-next-build-number.*
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build
+        required: true
+        default: ios
+        type: choice
+        options: [ios, android, all]
+      build_number:
+        description: Optional iOS CURRENT_PROJECT_VERSION override (leave empty to auto-increment via App Store Connect)
+        required: false
+        default: ""
+        type: string
+      upload:
+        description: Upload the iOS build to TestFlight (off archives only, to check or time the build)
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  ios-testflight:
+    name: iOS TestFlight
+    if: github.repository == 'pingdotgg/t3code' && (github.event_name == 'push' || inputs.platform == 'ios' || inputs.platform == 'all')
+    runs-on: blacksmith-12vcpu-macos-27
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    concurrency:
+      # Uploads queue behind each other. An archive-only run uploads nothing, so it must not
+      # take a queued upload's place.
+      group: mobile-nitro-ios-testflight${{ github.event_name == 'workflow_dispatch' && !inputs.upload && format('-archive-only-{0}', github.sha) || '' }}
+      cancel-in-progress: false
+    steps:
+      - name: Validate App Store Connect secrets
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          missing=()
+          for name in APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [ -z "${!name}" ]; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub secret(s) for Nitro iOS TestFlight CD: ${missing[*]}"
+            exit 1
+          fi
+
+      # Full checkout: Modules/T3Terminal/Vendor symlinks to apps/mobile/modules/t3-terminal/Vendor/*.a.
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Select Xcode 27.1
+        run: |
+          xcode=/Applications/Xcode_27.1.app
+          if [ ! -d "$xcode" ]; then
+            ls -d /Applications/Xcode*.app
+            echo "::error::Xcode 27.1 is not on this runner."
+            exit 1
+          fi
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          echo "- Xcode: \`$(basename "$xcode")\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # Must run before prepare:native so NITRO_BUN_BINARY resolves to this runner's bun binary.
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          install-args: --filter=@t3tools/mobile-nitro...
+
+      - name: Cache T3Markdown vendor
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/mobile-nitro/Modules/T3Markdown/vendor
+          key: nitro-t3markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T3Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
+
+      - name: Cache SwiftPM SourcePackages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/mobile-nitro/.nitro/ios/SourcePackages
+            ~/Library/Caches/org.swift.swiftpm
+          key: nitro-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/ios/ReactNitro.xcodeproj/project.pbxproj', 'apps/mobile-nitro/Modules/*/Package.swift', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            nitro-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Prepare native iOS project
+        run: vp run --filter @t3tools/mobile-nitro prepare:native
+
+      # The trigger paths cover every package the app might import, so most pushes change
+      # nothing it ships. The identity is the native inputs plus the release bundle; the
+      # workflow's own hash covers how the archive is built.
+      - name: Identify the release
+        id: release
+        env:
+          WORKFLOW_HASH: ${{ hashFiles('.github/workflows/mobile-nitro-cd.yml') }}
+        run: |
+          native="$(node apps/mobile-nitro/scripts/native-fingerprint.ts ios)"
+          identity="$(node apps/mobile-nitro/scripts/ios-release-identity.ts)"
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+          echo "identity=$identity-${WORKFLOW_HASH::16}" >> "$GITHUB_OUTPUT"
+          {
+            echo "- Native fingerprint: \`$native\`"
+            echo "- Release identity: \`$identity\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write App Store Connect auth key
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+        run: |
+          key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          (
+            umask 077
+            printf '%s\n' "$APPLE_API_KEY" > "$key_path"
+          )
+          echo "NITRO_ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+
+      # Each finished upload saves a record under its own key, so the prefix restores the
+      # newest. Uploads run one at a time, so the previous one has saved its record by now.
+      - name: Restore the record of the last upload
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nitro-ios-upload
+          key: nitro-ios-testflight-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            nitro-ios-testflight-v1-
+
+      # App Store Connect lists a build only minutes after its upload finishes, and the next
+      # queued run starts within seconds, so the recorded number counts as already taken.
+      - name: Compute next TestFlight build number
+        id: build_number
+        env:
+          ASC_BUNDLE_ID: com.t3tools.nitrotrial
+          PBXPROJ_PATH: apps/mobile-nitro/ios/ReactNitro.xcodeproj/project.pbxproj
+          BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
+          APPLE_API_KEY_PATH: ${{ env.NITRO_ASC_KEY_PATH }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          LAST_UPLOADED_BUILD="$(cat "$RUNNER_TEMP/nitro-ios-upload/build" 2>/dev/null || true)"
+          export LAST_UPLOADED_BUILD
+          next_build="$(node .github/scripts/asc-next-build-number.mjs)"
+          echo "value=$next_build" >> "$GITHUB_OUTPUT"
+          echo "Next iOS TestFlight build number: $next_build"
+
+      # A push that leaves the app as the newest TestFlight build has it uploads nothing.
+      # A later build number on App Store Connect means an upload the record missed (another
+      # branch's dispatch, a failed save). A dispatch always builds.
+      - name: Compare with the last upload
+        id: shipped
+        if: github.event_name == 'push'
+        env:
+          IDENTITY: ${{ steps.release.outputs.identity }}
+          NEXT_BUILD: ${{ steps.build_number.outputs.value }}
+        run: |
+          record="$RUNNER_TEMP/nitro-ios-upload"
+          if [ "$(cat "$record/identity" 2>/dev/null)" != "$IDENTITY" ]; then
+            echo "The app changed since the last recorded upload."
+            exit 0
+          fi
+          if [ "$(cat "$record/build" 2>/dev/null)" != "$((NEXT_BUILD - 1))" ]; then
+            echo "TestFlight has a newer build than the recorded one."
+            exit 0
+          fi
+          # TestFlight builds expire after 90 days; refresh well before that.
+          uploaded_at="$(cat "$record/uploaded-at" 2>/dev/null || echo 0)"
+          if [ "$(( $(date +%s) - uploaded_at ))" -gt "$((30 * 24 * 3600))" ]; then
+            echo "The recorded upload is over 30 days old."
+            exit 0
+          fi
+          echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Nitro iOS: nothing to upload"
+            echo "This push changed neither the native inputs nor the JavaScript bundle. TestFlight already has:"
+            cat "$record/summary.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Xcode's content-addressed compilation cache: unchanged sources are not recompiled.
+      # Keyed by the native inputs, so JavaScript-only pushes restore it and save nothing.
+      - name: Cache Xcode compilation results
+        if: steps.shipped.outputs.unchanged != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/t3-nitro-xcode-cas
+          key: nitro-ios-xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release.outputs.native }}
+          restore-keys: |
+            nitro-ios-xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      # Ad-hoc archive with entitlements preserved; -exportArchive re-signs via Apple's
+      # Cloud-Managed Distribution certificate (no local .p12 or keychain required).
+      - name: Archive iOS app
+        if: steps.shipped.outputs.unchanged != 'true'
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          NEXT_BUILD: ${{ steps.build_number.outputs.value }}
+        run: |
+          team_id="${APPLE_TEAM_ID:-ARK85ZXQ4Z}"
+          xcodebuild archive \
+            -project apps/mobile-nitro/ios/ReactNitro.xcodeproj \
+            -scheme ReactNitro \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/ReactNitro.xcarchive" \
+            -clonedSourcePackagesDirPath "$PWD/apps/mobile-nitro/.nitro/ios/SourcePackages" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="-" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            PROVISIONING_PROFILE_REQUIRED=NO \
+            PROVISIONING_PROFILE_SUPPORTED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM="$team_id" \
+            AppIdentifierPrefix="${team_id}." \
+            CURRENT_PROJECT_VERSION="$NEXT_BUILD" \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$HOME/Library/Caches/t3-nitro-xcode-cas"
+
+      - name: Export and upload to TestFlight
+        if: steps.shipped.outputs.unchanged != 'true' && (github.event_name == 'push' || inputs.upload)
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          NEXT_BUILD: ${{ steps.build_number.outputs.value }}
+        run: |
+          team_id="${APPLE_TEAM_ID:-ARK85ZXQ4Z}"
+          export_plist="$RUNNER_TEMP/ExportOptions.plist"
+          cat > "$export_plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>destination</key>
+            <string>upload</string>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${team_id}</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>uploadSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/ReactNitro.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$export_plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$NITRO_ASC_KEY_PATH" \
+            -authenticationKeyID "$APPLE_API_KEY_ID" \
+            -authenticationKeyIssuerID "$APPLE_API_ISSUER"
+
+          {
+            echo "### Nitro iOS TestFlight upload"
+            echo "- Bundle ID: \`com.t3tools.nitrotrial\`"
+            echo "- Build number: \`$NEXT_BUILD\`"
+            echo "- Commit: \`$GITHUB_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write the upload record
+        if: steps.shipped.outputs.unchanged != 'true' && (github.event_name == 'push' || inputs.upload)
+        env:
+          IDENTITY: ${{ steps.release.outputs.identity }}
+          NEXT_BUILD: ${{ steps.build_number.outputs.value }}
+        run: |
+          record="$RUNNER_TEMP/nitro-ios-upload"
+          rm -rf "$record" && mkdir -p "$record"
+          printf '%s\n' "$IDENTITY" > "$record/identity"
+          printf '%s\n' "$NEXT_BUILD" > "$record/build"
+          date +%s > "$record/uploaded-at"
+          printf -- '- Build number: `%s`\n- Commit: `%s`\n' "$NEXT_BUILD" "$GITHUB_SHA" > "$record/summary.md"
+
+      - name: Record the upload
+        if: steps.shipped.outputs.unchanged != 'true' && (github.event_name == 'push' || inputs.upload)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nitro-ios-upload
+          key: nitro-ios-testflight-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Clean up App Store Connect credentials
+        if: always()
+        run: |
+          rm -f \
+            "$RUNNER_TEMP/ExportOptions.plist" \
+            "$RUNNER_TEMP"/AuthKey_*.p8
+
+  android-apk:
+    name: Android Release APK
+    if: github.repository == 'pingdotgg/t3code' && (github.event_name == 'push' || inputs.platform == 'android' || inputs.platform == 'all')
+    runs-on: blacksmith-32vcpu-ubuntu-2404
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    concurrency:
+      # Only the newest APK of a branch matters, so a burst of pushes cancels the stale
+      # builds. Per ref: a dispatch on another branch must not cancel main's build.
+      group: mobile-nitro-android-apk-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Prepare Android build cache
+        run: |
+          cache="$HOME/.cache/t3-nitro-android-apk"
+          {
+            echo "GRADLE_USER_HOME=$cache/gradle"
+            echo "CCACHE_DIR=$cache/ccache"
+            echo "CCACHE_MAXSIZE=5G"
+            echo "CCACHE_COMPILERCHECK=%compiler% -v"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          } >> "$GITHUB_ENV"
+
+      - name: Mount Android build cache
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
+        with:
+          key: ${{ github.repository }}-nitro-android-apk
+          path: ~/.cache/t3-nitro-android-apk
+
+      - name: Configure Gradle and ccache
+        run: |
+          mkdir -p "$GRADLE_USER_HOME" "$CCACHE_DIR"
+          printf 'org.gradle.caching=true\norg.gradle.daemon=false\n' > "$GRADLE_USER_HOME/gradle.properties"
+          sudo sed -i 's|http://|https://|g' /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update -qq && sudo apt-get install -y -qq ccache ninja-build
+          ccache --zero-stats
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          install-args: --filter=@t3tools/mobile-nitro...
+
+      - name: Cache T3Markdown vendor
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/mobile-nitro/Modules/T3Markdown/vendor
+          key: nitro-t3markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T3Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
+
+      - name: Prepare native Android project
+        run: vp run --filter @t3tools/mobile-nitro prepare:native
+
+      - name: Build Android release APK
+        working-directory: apps/mobile-nitro/android
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Name the APK artifact
+        id: artifact
+        run: echo "name=mobile-nitro-android-release-apk-${GITHUB_SHA::7}-run${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Android release APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: apps/mobile-nitro/android/app/build/outputs/apk/release/*.apk
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Cache statistics
+        if: success() || failure()
+        continue-on-error: true
+        run: |
+          {
+            echo '```'
+            ccache --show-stats
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

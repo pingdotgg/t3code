@@ -1,6 +1,5 @@
 import {
   DEFAULT_SERVER_SETTINGS,
-  type EditorId,
   type EnvironmentId,
   type EnvironmentTheme,
   type ServerConfig,
@@ -24,18 +23,19 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
-import { connectionAtomRuntime } from "../connection/runtime";
+import {
+  connectionAtomRuntime,
+  WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
+} from "../connection/runtime";
 import { environmentAtomList } from "./environmentAtomList";
-import { primaryEnvironmentIdAtom, themeEnvironmentIdAtom } from "./primaryEnvironment";
+import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 
-// Subscribe to every environment's themes; primary can change without reconnecting or updating the subscription.
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
-  environmentThemes: true,
-  usageLimitSources: true,
-  usageLimitsCommand: true,
+  ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
+  omitRefreshedProviders: true,
 });
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
@@ -53,7 +53,6 @@ interface PrimaryServerState {
   readonly welcome: ServerLifecycleWelcomePayload | null;
 }
 
-const EMPTY_AVAILABLE_EDITORS: ReadonlyArray<EditorId> = [];
 export const EMPTY_SERVER_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 const EMPTY_PRIMARY_SERVER_STATE: PrimaryServerState = {
   config: null,
@@ -76,7 +75,8 @@ const primaryServerStateAtom = Atom.make((get): PrimaryServerState => {
 
   return {
     config: get(serverEnvironment.configValueAtom(environmentId)),
-    latestEvent: configProjection?.latestEvent ?? null,
+    // A cached snapshot can carry keybinding issues the user fixed while the app was closed.
+    latestEvent: configProjection?.source === "live" ? configProjection.latestEvent : null,
     welcome,
   };
 }).pipe(Atom.withLabel("web-primary-server-state"));
@@ -84,6 +84,14 @@ const primaryServerStateAtom = Atom.make((get): PrimaryServerState => {
 export const primaryServerConfigAtom = Atom.make(
   (get): ServerConfig | null => get(primaryServerStateAtom).config,
 ).pipe(Atom.withLabel("web-primary-server-config"));
+
+// The config cache can outlive the session and predate an opt-out.
+export const primaryRelayTracingAllowedAtom = Atom.make((get): boolean | null => {
+  const environmentId = get(primaryEnvironmentIdAtom);
+  const config =
+    environmentId === null ? null : get(environmentSession.initialConfigValueAtom(environmentId));
+  return config === null ? null : config.observability.relayTracingAllowed !== false;
+}).pipe(Atom.withLabel("web-primary-relay-tracing-allowed"));
 
 export const primaryServerConfigEventAtom = Atom.make(
   (get): ServerConfigStreamEvent | null => get(primaryServerStateAtom).latestEvent,
@@ -166,21 +174,27 @@ export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
   environmentsAtom: environmentConnectionsAtom,
 }).pipe(Atom.withLabel("web-primary-server-keybindings"));
 
-export const primaryServerAvailableEditorsAtom = Atom.make(
-  (get): ReadonlyArray<EditorId> =>
-    get(primaryServerConfigAtom)?.availableEditors ?? EMPTY_AVAILABLE_EDITORS,
-).pipe(Atom.withLabel("web-primary-server-available-editors"));
-
 const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 
 const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
-  const environmentId = get(themeEnvironmentIdAtom);
+  const environmentId = get(localEnvironmentIdAtom);
   return environmentId === null ? null : get(serverEnvironment.configValueAtom(environmentId));
 }).pipe(Atom.withLabel("web-theme-server-config"));
 
+/**
+ * Null until the theme environment says what it publishes. Cached configs and
+ * snapshots never carry themes, so a capable server has none until its theme
+ * event lands.
+ */
 export const themeServerEnvironmentThemesAtom = Atom.make(
-  (get): ReadonlyArray<EnvironmentTheme> =>
-    get(themeServerConfigAtom)?.environmentThemes ?? EMPTY_ENVIRONMENT_THEMES,
+  (get): ReadonlyArray<EnvironmentTheme> | null => {
+    const config = get(themeServerConfigAtom);
+    if (config === null) return null;
+    if (config.environmentThemes !== undefined) return config.environmentThemes;
+    return config.environment.capabilities.environmentThemes === true
+      ? null
+      : EMPTY_ENVIRONMENT_THEMES;
+  },
 ).pipe(Atom.withLabel("web-theme-server-environment-themes"));
 
 export const themeServerSettingsAtom = Atom.make(
@@ -194,4 +208,50 @@ export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: Enviro
       get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
     ),
   ).pipe(Atom.withLabel(`web-providers-ignoring-checked-at:${environmentId}`)),
+);
+
+export function latestProviderCheckedAt(
+  providers: ReadonlyArray<Pick<ServerProvider, "checkedAt">>,
+): string | null {
+  if (providers.length === 0) return null;
+  return providers.reduce(
+    (latest, provider) => (provider.checkedAt > latest ? provider.checkedAt : latest),
+    providers[0]!.checkedAt,
+  );
+}
+
+export const providerManualRefreshStampAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<{
+    readonly refreshedAt: string;
+    readonly serverCheckedAt: string | null;
+  } | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`web-provider-manual-refresh-stamp:${environmentId}`),
+  ),
+);
+
+export function createProviderLastCheckedAtAtom(
+  providersAtom: Atom.Atom<ReadonlyArray<Pick<ServerProvider, "checkedAt">> | null>,
+  manualRefreshStampAtom: Atom.Atom<{
+    readonly refreshedAt: string;
+    readonly serverCheckedAt: string | null;
+  } | null>,
+) {
+  return Atom.make((get): string | null => {
+    const serverCheckedAt = latestProviderCheckedAt(get(providersAtom) ?? EMPTY_SERVER_PROVIDERS);
+    if (serverCheckedAt === null) return null;
+    const manualRefresh = get(manualRefreshStampAtom);
+    return manualRefresh !== null &&
+      manualRefresh.serverCheckedAt === serverCheckedAt &&
+      manualRefresh.refreshedAt > serverCheckedAt
+      ? manualRefresh.refreshedAt
+      : serverCheckedAt;
+  });
+}
+
+export const providerLastCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
+  createProviderLastCheckedAtAtom(
+    serverEnvironment.providersValueAtom(environmentId),
+    providerManualRefreshStampAtom(environmentId),
+  ).pipe(Atom.withLabel(`web-provider-last-checked-at:${environmentId}`)),
 );

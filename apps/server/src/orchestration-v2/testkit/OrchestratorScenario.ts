@@ -14,6 +14,7 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -37,6 +38,8 @@ export type OrchestratorV2ScenarioStep =
   | {
       readonly type: "advance_clock";
       readonly duration: Duration.Input;
+      /** Wait until the jump idle-releases this thread's provider session. */
+      readonly awaitProviderSessionRelease?: ThreadId;
     }
   | {
       readonly type: "await";
@@ -152,12 +155,16 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
+    case "thread.group.set":
+    case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
+    case "thread.issue.link":
+    case "thread.issue.unlink":
     case "thread.pull-request.watch":
     case "thread.pull-request.sync":
     case "thread.title.regeneration.complete":
@@ -218,9 +225,12 @@ function scenarioCommands(scenario: OrchestratorV2Scenario): ReadonlyArray<Orche
 const findPendingRuntimeRequest = (projection: OrchestrationV2ThreadProjection) =>
   projection.runtimeRequests.find((request) => request.status === "pending");
 
+// A run completes before its turn-end checkpoint capture; the scenario settles after both.
 const hasActiveRun = (projection: OrchestrationV2ThreadProjection) =>
-  projection.runs.some((run) =>
-    ["preparing", "queued", "starting", "running", "waiting"].includes(run.status),
+  projection.runs.some(
+    (run) =>
+      ["preparing", "queued", "starting", "running", "waiting"].includes(run.status) ||
+      (run.status === "completed" && run.checkpointId === null),
   );
 
 const SCENARIO_WAIT_ATTEMPTS = 10_000;
@@ -271,9 +281,21 @@ export function runOrchestratorV2Scenario(
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const storedEventGroups: Array<ReadonlyArray<OrchestrationV2StoredEvent>> = [];
       const observedStoredEvents = yield* Ref.make<Array<OrchestrationV2StoredEvent>>([]);
+      let releaseWatch:
+        | { readonly threadId: ThreadId; readonly released: Deferred.Deferred<void> }
+        | undefined;
       yield* orchestrator.streamStoredEvents.pipe(
-        Stream.runForEach((event) =>
-          Ref.update(observedStoredEvents, (existing) => [...existing, event]),
+        Stream.runForEach((stored) =>
+          Ref.update(observedStoredEvents, (existing) => [...existing, stored]).pipe(
+            Effect.andThen(
+              releaseWatch !== undefined &&
+                stored.event.type === "provider-session.updated" &&
+                stored.event.threadId === releaseWatch.threadId &&
+                stored.event.payload.status === "stopped"
+                ? Deferred.succeed(releaseWatch.released, undefined)
+                : Effect.void,
+            ),
+          ),
         ),
         Effect.forkScoped,
       );
@@ -647,9 +669,28 @@ export function runOrchestratorV2Scenario(
             );
             break;
           }
-          case "advance_clock":
+          case "advance_clock": {
+            if (step.awaitProviderSessionRelease === undefined) {
+              yield* TestClock.adjust(step.duration);
+              break;
+            }
+            // The release runs on a woken fiber; a dispatch before it commits cancels it.
+            const released = yield* Deferred.make<void>();
+            releaseWatch = { threadId: step.awaitProviderSessionRelease, released };
             yield* TestClock.adjust(step.duration);
+            const settled = yield* Deferred.await(released).pipe(
+              Effect.timeoutOption(Duration.millis(SCENARIO_WAIT_DEADLINE_MS)),
+              Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+            );
+            releaseWatch = undefined;
+            if (Option.isNone(settled)) {
+              return yield* new OrchestratorV2ScenarioStepError({
+                scenario: scenario.name,
+                step: `advance_clock:${step.awaitProviderSessionRelease}:no_provider_session_release`,
+              });
+            }
             break;
+          }
           case "await":
             yield* awaitDispatch(step.key);
             break;
@@ -693,6 +734,22 @@ export function runOrchestratorV2Scenario(
             break;
           case "respond_to_next_runtime_request": {
             const request = yield* waitForPendingRuntimeRequest(step.threadId);
+            // Fixture inputs are shared across providers, so they carry every provider's question ids.
+            const questionIds = new Set(
+              (yield* orchestrator.getThreadProjection(step.threadId)).turnItems.flatMap((item) =>
+                item.type === "user_input_request" && item.requestId === request.id
+                  ? item.questions.map((question) => question.id)
+                  : [],
+              ),
+            );
+            const answers =
+              step.answers === undefined || questionIds.size === 0
+                ? step.answers
+                : Object.fromEntries(
+                    Object.entries(step.answers).filter(([questionId]) =>
+                      questionIds.has(questionId),
+                    ),
+                  );
             if (step.shellSnapshotKeyWhilePending !== undefined) {
               capturedShellSnapshots.set(
                 step.shellSnapshotKeyWhilePending,
@@ -705,7 +762,7 @@ export function runOrchestratorV2Scenario(
               threadId: step.threadId,
               requestId: request.id,
               ...(step.decision === undefined ? {} : { decision: step.decision }),
-              ...(step.answers === undefined ? {} : { answers: step.answers }),
+              ...(answers === undefined ? {} : { answers }),
             });
             storedEventGroups.push(result.storedEvents);
             break;

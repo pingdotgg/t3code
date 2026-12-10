@@ -1,13 +1,17 @@
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, render, type Screen } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
 import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts";
 import { type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
 
 const state = vi.hoisted(() => ({
   settings: {} as typeof DEFAULT_SERVER_SETTINGS,
   targets: [] as Array<{ environmentId: string; settings: typeof DEFAULT_SERVER_SETTINGS }>,
   run: vi.fn(),
+  update: vi.fn(),
   report: null as StorageCleanupReport | null,
 }));
 
@@ -50,7 +54,8 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       },
     }));
     return {
-      scope: { kind: "all" },
+      scope: { kind: "all", environmentIds: environments.map((entry) => entry.environmentId) },
+      environment: environments.length === 1 ? environments[0]! : null,
       environments,
       connectedEnvironments: environments,
       targets: state.targets,
@@ -62,7 +67,8 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
   useScopedSettings: (() => state.settings) as never,
   useScopedSettingsMixed: () => false,
-  useUpdateScopedSettings: () => vi.fn(),
+  useScopedSettingsWriteAllowed: () => true,
+  useUpdateScopedSettings: () => state.update,
   useClearScopedSettings: () => vi.fn(),
 }));
 vi.mock(import("./settingsLayout"), async (original) => ({
@@ -90,6 +96,9 @@ vi.mock(import("../ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: vi.fn() } };
 });
 
+vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+
+import { AppRouteModal } from "../AppRouteModal";
 import { StorageCleanupSections } from "./StorageSettings";
 
 function setup() {
@@ -113,25 +122,7 @@ function setup() {
   }));
   state.report = null;
   state.run.mockReset();
-}
-
-function setRetentionValues(
-  artifactDays: ReadonlyArray<number | null>,
-  logDays: ReadonlyArray<number | null> = artifactDays.map(() => null),
-  environmentIds: readonly string[] = ["env-a", "env-b"],
-) {
-  state.targets = artifactDays.map((browserArtifactsAfterDays, index) => ({
-    environmentId: environmentIds[index]!,
-    settings: {
-      ...state.settings,
-      storageCleanup: {
-        ...state.settings.storageCleanup,
-        browserArtifactsAfterDays,
-        logsAfterDays: logDays[index]!,
-      },
-    },
-  }));
-  state.settings = state.targets[0]?.settings ?? state.settings;
+  state.update.mockReset();
 }
 
 const panel = () => (
@@ -139,99 +130,99 @@ const panel = () => (
     <StorageCleanupSections />
   </RegistryProvider>
 );
-const deleteButton = (container: HTMLElement) =>
-  Array.from(container.querySelectorAll("button")).find(
-    (button) => button.textContent === "Delete now",
-  )!;
 
-it("keeps cleanup disabled when settled retention and all other rules are off", async () => {
+const rule = "Delete old browser artifacts";
+const ruleSwitch = (screen: Screen) => screen.getByRole("switch", { name: rule });
+const daysInput = (screen: Screen) => screen.getByLabelText(`${rule} in days`);
+const saves = () => state.update.mock.calls.map(([patch]) => patch.storageCleanup);
+const withSavedAge = (days: number) => {
+  state.settings = {
+    ...state.settings,
+    storageCleanup: { ...state.settings.storageCleanup, browserArtifactsAfterDays: days },
+  };
+};
+
+it("saves a newly enabled retention rule only once its age is committed", async () => {
   setup();
   await using screen = await render(panel());
-  const button = deleteButton(screen.container);
+  await userEvent.click(ruleSwitch(screen));
+  expect(state.update).not.toHaveBeenCalled();
+  await expect.element(ruleSwitch(screen)).toBeChecked();
+  await expect.element(daysInput(screen)).toHaveFocus();
 
-  expect(button.disabled).toBe(true);
-  await act(async () => button.click());
-  expect(state.run).not.toHaveBeenCalled();
+  await userEvent.fill(daysInput(screen), "30");
+  await userEvent.keyboard("{Enter}");
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
+  await expect.element(daysInput(screen)).toHaveFocus();
+  await expect.element(ruleSwitch(screen)).toBeChecked();
 });
 
-it("settles mixed retention statuses independently across selected machines", async () => {
+it("discards an unsaved edit to a saved retention age on Escape without closing Settings", async () => {
   setup();
-  using _timers = fakeTimers();
+  withSavedAge(30);
+  await using _screen = await render(
+    <RegistryProvider>
+      <AppRouteModal label="Settings">
+        <StorageCleanupSections />
+      </AppRouteModal>
+    </RegistryProvider>,
+    { router: "/settings/storage" },
+  );
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const input = page.getByLabelText(`${rule} in days`);
+  await expect.element(settings).toHaveFocus();
+
+  for (const edit of ["1", "", "+"]) {
+    await userEvent.fill(input, edit);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(settings).toHaveAttribute("data-open");
+    await expect.element(input).toHaveValue("30");
+    await expect.element(input).toHaveFocus();
+    expect(state.update).not.toHaveBeenCalled();
+  }
+
+  await userEvent.keyboard("5");
+  await expect.element(input).toHaveValue("5");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).toHaveAttribute("data-open");
+  await expect.element(input).toHaveValue("30");
+  await expect.element(input).toHaveFocus();
+  expect(state.update).not.toHaveBeenCalled();
+
+  const paste = (text: string) =>
+    act(() => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      input
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+    });
+
+  await paste("1");
+  await expect.element(input).toHaveValue("1");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).toHaveAttribute("data-open");
+  await expect.element(input).toHaveValue("30");
+  await expect.element(input).toHaveFocus();
+  expect(state.update).not.toHaveBeenCalled();
+
+  await paste("+");
+  await expect.element(input).toHaveValue("30");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+it("saves a stepped first age only once it is committed", async () => {
+  setup();
   await using screen = await render(panel());
-  const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
-
-  await advance(300);
-  setRetentionValues([8, null], [8, null]);
-  await screen.rerender(panel());
-  await advance(125);
-  await expect.element(screen.getByTestId("artifact-retention-status")).not.toBeInTheDocument();
-  await expect.element(screen.getByTestId("logs-retention-status")).not.toBeInTheDocument();
-  setRetentionValues([null, null], [8, null]);
-  await screen.rerender(panel());
-  await advance(8);
-  await expect.element(screen.getByTestId("logs-retention-status")).not.toBeInTheDocument();
-  await advance(117);
-  await expect.element(screen.getByTestId("logs-retention-status")).not.toBeInTheDocument();
-  setRetentionValues([null, null]);
-  await screen.rerender(panel());
-  await advance(300);
-  await expect.element(screen.getByTestId("artifact-retention-status")).not.toBeInTheDocument();
-  await expect.element(screen.getByTestId("logs-retention-status")).not.toBeInTheDocument();
-
-  setRetentionValues([8, null]);
-  await screen.rerender(panel());
-  await advance(300);
-  await expect
-    .element(screen.getByTestId("artifact-retention-status"))
-    .toHaveTextContent("Mixed across selected machines");
-  await expect.element(screen.getByTestId("logs-retention-status")).not.toBeInTheDocument();
-
-  setRetentionValues([null, null]);
-  await screen.rerender(panel());
-  await advance(75);
-  await expect
-    .element(screen.getByTestId("artifact-retention-status"))
-    .toHaveTextContent("Mixed across selected machines");
-  setRetentionValues([8, null]);
-  await screen.rerender(panel());
-  await advance(133);
-  await expect
-    .element(screen.getByTestId("artifact-retention-status"))
-    .toHaveTextContent("Mixed across selected machines");
-  setRetentionValues([null, null]);
-  await screen.rerender(panel());
-  await advance(133);
-  await expect
-    .element(screen.getByTestId("artifact-retention-status"))
-    .toHaveTextContent("Mixed across selected machines");
-  await advance(117);
-  await expect
-    .element(screen.getByTestId("artifact-retention-status"))
-    .toHaveTextContent("Mixed across selected machines");
-  setRetentionValues([8, null]);
-  await screen.rerender(panel());
-  await advance(300);
-  await expect
-    .element(screen.getByTestId("artifact-retention-status"))
-    .toHaveTextContent("Mixed across selected machines");
-
-  setRetentionValues([8], [null], ["env-c"]);
-  await screen.rerender(panel());
-  await expect.element(screen.getByTestId("artifact-retention-status")).not.toBeInTheDocument();
-
-  setRetentionValues([null, null], [null, null], ["env-c", "env-d"]);
-  await screen.rerender(panel());
-  await expect.element(screen.getByTestId("artifact-retention-status")).not.toBeInTheDocument();
-
-  setRetentionValues([null, null], [8, null]);
-  await screen.rerender(panel());
-  await advance(300);
-  await expect.element(screen.getByTestId("artifact-retention-status")).not.toBeInTheDocument();
-  await expect
-    .element(screen.getByTestId("logs-retention-status"))
-    .toHaveTextContent("Mixed across selected machines");
-  setRetentionValues([null, null]);
-  await screen.rerender(panel());
-  await advance(300);
-  await expect.element(screen.getByTestId("logs-retention-status")).not.toBeInTheDocument();
+  await userEvent.click(ruleSwitch(screen));
+  await userEvent.click(screen.getByRole("button", { name: `Increase ${rule}` }));
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(daysInput(screen)).toHaveValue("10");
+  expect(state.update).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 10 }]);
 });

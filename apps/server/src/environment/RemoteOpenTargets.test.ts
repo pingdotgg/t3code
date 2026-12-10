@@ -39,6 +39,10 @@ const layerSpawner = (input: { readonly status: CommandResult; readonly prefs: C
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.exitCode)),
+          exitStatus: Effect.succeed({
+            _tag: "Exited",
+            code: ChildProcessSpawner.ExitCode(result.exitCode),
+          }),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
@@ -53,17 +57,29 @@ const layerSpawner = (input: { readonly status: CommandResult; readonly prefs: C
     }),
   );
 
-const layerNet = (input: { readonly ipv4: boolean; readonly ipv6: boolean }) =>
+const layerNet = (input: {
+  readonly ipv4: boolean;
+  readonly ipv6: boolean;
+  readonly tailnet?: boolean;
+}) =>
   Layer.succeed(NetService.NetService, {
     canListenOnHost: () => Effect.succeed(true),
+    probeListenOnHost: () => Effect.succeed(true),
     isPortAvailableOnLoopback: () => Effect.succeed(true),
-    hasListenerOnHost: (_port, host) => Effect.succeed(host === "::1" ? input.ipv6 : input.ipv4),
+    hasListenerOnHost: (_port, host) =>
+      Effect.succeed(
+        host === "127.0.0.1"
+          ? input.ipv4
+          : host === "::1"
+            ? input.ipv6
+            : (host === "100.64.1.2" || host === "bb-1.tail1234.ts.net") && input.tailnet === true,
+      ),
     reserveLoopbackPort: () => Effect.succeed(40_000),
     findAvailablePort: (preferred) => Effect.succeed(preferred),
   });
 
 const resolveTargets = (input: {
-  readonly sshd: { readonly ipv4: boolean; readonly ipv6: boolean };
+  readonly sshd: { readonly ipv4: boolean; readonly ipv6: boolean; readonly tailnet?: boolean };
   readonly tailscale: { readonly status: CommandResult; readonly prefs: CommandResult };
   readonly hostname: string;
   readonly username?: string | null;
@@ -96,7 +112,6 @@ const prefsJson = (prefs: { readonly RunSSH: boolean; readonly WantRunning: bool
 const STATUS_UP = { exitCode: 0, stdout: TAILSCALE_STATUS_JSON };
 const TAILSCALE_UP = { status: STATUS_UP, prefs: prefsJson({ RunSSH: false, WantRunning: true }) };
 const TAILSCALE_SSH = { status: STATUS_UP, prefs: prefsJson({ RunSSH: true, WantRunning: true }) };
-const TAILSCALE_DOWN = { status: { exitCode: 1, stdout: "" }, prefs: { exitCode: 1, stdout: "" } };
 
 describe("RemoteOpenTargets", () => {
   it.effect("advertises nothing when no sshd accepts and Tailscale SSH is off", () =>
@@ -125,23 +140,25 @@ describe("RemoteOpenTargets", () => {
     }),
   );
 
-  it.effect("ignores a stored RunSSH after `tailscale down`", () =>
+  it.effect("drops the tailnet name after `tailscale down` while sshd listens", () =>
     Effect.gen(function* () {
       const targets = yield* resolveTargets({
-        sshd: { ipv4: false, ipv6: false },
-        tailscale: { status: STATUS_UP, prefs: prefsJson({ RunSSH: true, WantRunning: false }) },
-        hostname: "bb-1",
-        username: null,
-      });
-      expect(targets).toEqual([]);
-    }),
-  );
-
-  it.effect("accepts an sshd bound to IPv6 loopback only", () =>
-    Effect.gen(function* () {
-      const targets = yield* resolveTargets({
-        sshd: { ipv4: false, ipv6: true },
-        tailscale: TAILSCALE_DOWN,
+        sshd: { ipv4: true, ipv6: false },
+        tailscale: {
+          // After `tailscale down`, status still exits 0 and keeps Self from the last netmap.
+          status: {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              BackendState: "Stopped",
+              Self: {
+                DNSName: "bb-1.tail1234.ts.net.",
+                TailscaleIPs: ["100.64.1.2"],
+                Online: false,
+              },
+            }),
+          },
+          prefs: prefsJson({ RunSSH: false, WantRunning: false }),
+        },
         hostname: "bb-1",
         username: "t3-user",
       });

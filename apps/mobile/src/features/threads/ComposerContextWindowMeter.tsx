@@ -2,6 +2,7 @@ import {
   deriveLatestContextWindowSnapshot,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
+import { useGT, useMessages } from "gt-react-native";
 import { memo, useMemo } from "react";
 import { View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
@@ -35,6 +36,8 @@ export const ComposerContextWindowMeter = memo(function ComposerContextWindowMet
   readonly compactDisabledReason: string | null;
   readonly onCompact: () => void;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const { scale } = useAndroidControlSizing();
   const thread = useSelectedThreadProjection();
   const turnItems = useSelectedThreadVisibleTurnItems();
@@ -57,13 +60,23 @@ export const ComposerContextWindowMeter = memo(function ComposerContextWindowMet
     () =>
       usedTokens === null
         ? null
-        : resolveComposerContextWindowPresentation({
-            usage: { usedTokens, maxTokens, usedPercentage },
-            compact: props.compactSupported
-              ? { disabledReason: props.compactDisabledReason }
-              : null,
-          }),
-    [usedTokens, maxTokens, usedPercentage, props.compactSupported, props.compactDisabledReason],
+        : resolveComposerContextWindowPresentation(
+            {
+              usage: { usedTokens, maxTokens, usedPercentage },
+              compact: props.compactSupported
+                ? { disabledReason: props.compactDisabledReason }
+                : null,
+            },
+            messages,
+          ),
+    [
+      usedTokens,
+      maxTokens,
+      usedPercentage,
+      props.compactSupported,
+      props.compactDisabledReason,
+      messages,
+    ],
   );
   if (presentation === null) return null;
 
@@ -73,7 +86,7 @@ export const ComposerContextWindowMeter = memo(function ComposerContextWindowMet
       accessible
       accessibilityRole="button"
       accessibilityLabel={presentation.accessibilityLabel}
-      title="Context window"
+      title={gt`Context window`}
       actions={presentation.actions}
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === COMPACT_CONTEXT_ACTION_ID) props.onCompact();

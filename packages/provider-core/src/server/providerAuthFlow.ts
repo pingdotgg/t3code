@@ -38,13 +38,6 @@ export interface ProviderAuthFlowContext {
 
 const isSetupError = Schema.is(ProviderSetupError);
 
-const failureMessage = (cause: Cause.Cause<ProviderSetupError>) => {
-  const error = Cause.findErrorOption(cause);
-  return Option.isSome(error) && isSetupError(error.value)
-    ? error.value.detail
-    : "Sign-in failed. Start again.";
-};
-
 interface Flow {
   readonly id: string;
   readonly owner: string;
@@ -70,8 +63,19 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   ) => Effect.Effect<void, ProviderSetupError, Scope.Scope>;
   readonly logout: Effect.Effect<void | string, ProviderSetupError>;
   readonly removeMethod?: (methodId: string) => Effect.Effect<void, ProviderSetupError>;
+  /**
+   * Text for the failed state when it needs more than the error's fixed detail, such as a bounded
+   * diagnostic read from its cause. Same safety rule as `authenticate`.
+   */
+  readonly describeFailure?: (error: ProviderSetupError) => string;
   readonly timeoutMs?: number;
 }) {
+  const failureMessage = (cause: Cause.Cause<ProviderSetupError>) => {
+    const error = Cause.findErrorOption(cause);
+    return Option.isSome(error) && isSetupError(error.value)
+      ? (options.describeFailure?.(error.value) ?? error.value.detail)
+      : "Sign-in failed. Start again.";
+  };
   const scope = yield* Scope.Scope;
   const random = yield* SecureRandom.SecureRandom;
   const lock = yield* Semaphore.make(1);

@@ -9,13 +9,18 @@ import {
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useDictationShortcut } from "./useDictationShortcut";
-import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
+import {
+  useEnvironmentSpeechInput,
+  type VoiceInputPersistentDraft,
+} from "./useEnvironmentSpeechInput";
 
 /** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
 export function useTextFieldSpeech(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId?: ProjectId | null | undefined;
   readonly ownerKey: string;
+  readonly label?: string | null | undefined;
+  readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
   readonly text: string;
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onTextChange: (text: string) => void;
@@ -31,7 +36,8 @@ export function useTextFieldSpeech(input: {
     environmentId: input.environmentId,
     projectId: input.projectId,
     ownerKey: input.ownerKey,
-    draftText: input.text,
+    label: input.label,
+    persistentDraft: input.persistentDraft,
     disabled: input.disabled,
     offerSetup: false,
     readDraft: () => {
@@ -46,7 +52,7 @@ export function useTextFieldSpeech(input: {
       latest.current.onTextChange(text);
       window.requestAnimationFrame(() => {
         const field = latest.current.textareaRef.current;
-        if (!field) return;
+        if (!field || !field.isConnected) return;
         field.focus({ preventScroll: true });
         field.setSelectionRange(selection.start, selection.end);
       });
@@ -75,35 +81,36 @@ export function TextFieldSpeechControls({
   return (
     <>
       {speech.preview ? (
-        <p role="status" className="w-full text-sm text-muted-foreground">
+        <p
+          role="status"
+          className="order-first max-h-24 w-full overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5 text-sm break-words whitespace-pre-wrap"
+        >
           {speech.preview.committed}
-          <span className="opacity-70">{speech.preview.tentative}</span>
+          <span className="text-muted-foreground">{speech.preview.tentative}</span>
         </p>
       ) : null}
-      <div className="flex min-w-0 items-center gap-1">
-        <ComposerSpeechRecordingPill
+      <ComposerSpeechRecordingPill
+        size="compact"
+        state={speech.state}
+        progress={null}
+        level={speech.level}
+        finishShortcutLabel={speech.shortcutLabel}
+        cancelShortcutLabel="Esc"
+        disabled={disabled}
+        onStart={() => void speech.start()}
+        onStop={() => void speech.stop()}
+        onCancel={speech.cancel}
+        onSkipPostProcessing={speech.skipPostProcessing}
+      />
+      {speech.available ? (
+        <ComposerSpeechButton
           state={speech.state}
-          progress={null}
-          level={speech.level}
-          finishShortcutLabel={speech.shortcutLabel}
-          cancelShortcutLabel="Esc"
+          size="compact"
+          shortcutLabel={speech.shortcutLabel}
           disabled={disabled}
           onStart={() => void speech.start()}
-          onStop={() => void speech.stop()}
-          onCancel={speech.cancel}
-          onSkipPostProcessing={speech.skipPostProcessing}
         />
-        {speech.available ? (
-          <ComposerSpeechButton
-            state={speech.state}
-            progress={null}
-            shortcutLabel={speech.shortcutLabel}
-            disabled={disabled}
-            onStart={() => void speech.start()}
-            onCancel={speech.cancel}
-          />
-        ) : null}
-      </div>
+      ) : null}
       <VoiceInputSetup
         environmentId={speech.transcriptionEnvironmentId}
         open={speech.setup.open}

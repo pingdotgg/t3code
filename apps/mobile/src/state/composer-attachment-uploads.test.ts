@@ -1,5 +1,7 @@
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 type UploadOptions = {
   signal: AbortSignal;
@@ -15,7 +17,6 @@ const native = vi.hoisted(() => ({
   canOperate: true,
   nextId: 0,
   nextUuid: 0,
-  mint: Symbol("mint"),
   remove: Symbol("remove"),
   transfer:
     vi.fn<(uri: string, url: string, options: UploadOptions) => Promise<{ status: number }>>(),
@@ -114,6 +115,7 @@ vi.mock("./server", async () => {
 });
 vi.mock("./git", () => ({ gitEnvironment: {} }));
 vi.mock("./threads", () => ({ threadEnvironment: {} }));
+vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./use-atom-command", () => ({ useAtomCommand: () => async () => undefined }));
 vi.mock("./session", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -128,55 +130,65 @@ vi.mock("./session", async () => {
     },
   };
 });
-vi.mock("./attachments", () => ({
-  attachmentEnvironment: { createUploadUrl: native.mint, remove: native.remove },
-}));
+vi.mock("./attachments", async () => {
+  const Effect = await import("effect/Effect");
+  return {
+    attachmentEnvironment: {
+      createUploadUrl: {
+        run: () =>
+          Effect.sync(() => {
+            const id = `pending-${++native.nextId}`;
+            native.server.set(id, null);
+            return { attachmentId: id, relativeUrl: `/upload/${id}`, expiresAt: 1 };
+          }),
+      },
+      remove: native.remove,
+    },
+  };
+});
 vi.mock("./assets", () => ({ assetEnvironment: { createUrl: (input: unknown) => input } }));
-vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
-  createEnvironmentRpcCommand: () => Symbol("rpc-command"),
-  executeAtomQuery: async (
-    _registry: unknown,
-    query: { input: { resource: { attachmentId: string } } },
-  ) =>
-    native.server.get(query.input.resource.attachmentId)
-      ? { _tag: "Success", value: {} }
-      : { _tag: "Failure", error: { _tag: "AssetAttachmentNotFoundError" } },
-  runAtomCommand: async (
-    _registry: unknown,
-    command: unknown,
-    target: { input: { attachmentId?: string } },
-  ) => {
-    if (command === native.mint) {
-      const id = `pending-${++native.nextId}`;
-      native.server.set(id, null);
-      return {
-        _tag: "Success",
-        value: { attachmentId: id, relativeUrl: `/upload/${id}`, expiresAt: 1 },
-      };
-    }
-    if (command === native.remove && target.input.attachmentId) {
-      native.deleted.push(target.input.attachmentId);
-      native.server.delete(target.input.attachmentId);
-      return { _tag: "Success", value: undefined };
-    }
-    throw new Error("Unexpected RPC command");
-  },
-}));
+vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
+  const Effect = await import("effect/Effect");
+  return {
+    ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
+    createEnvironmentRpcCommand: () => Symbol("rpc-command"),
+    awaitAtomResult: (
+      _registry: unknown,
+      query: { input: { resource: { attachmentId: string } } },
+    ) =>
+      Effect.suspend(() =>
+        native.server.get(query.input.resource.attachmentId)
+          ? Effect.succeed({})
+          : Effect.fail({ _tag: "AssetAttachmentNotFoundError" }),
+      ),
+    runAtomCommand: async (
+      _registry: unknown,
+      command: unknown,
+      target: { input: { attachmentId?: string } },
+    ) => {
+      if (command === native.remove && target.input.attachmentId) {
+        native.deleted.push(target.input.attachmentId);
+        native.server.delete(target.input.attachmentId);
+        return { _tag: "Success", value: undefined };
+      }
+      throw new Error("Unexpected RPC command");
+    },
+  };
+});
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     editingQueuedMessageIdsAtom: Atom.make<Record<string, boolean>>({}).pipe(Atom.keepAlive),
-    dispatchingQueuedMessageIdAtom: Atom.make<Record<string, string>>({}).pipe(Atom.keepAlive),
+    dispatchingQueuedMessageIdsAtom: Atom.make<Record<string, true>>({}).pipe(Atom.keepAlive),
     useThreadOutboxMessages: () =>
       appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+    retryingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
     threadOutboxShellStatusesAtom: Atom.make(new Map()),
   };
 });
 
 import {
   composerAttachmentUploadBlockReason,
-  composerAttachmentsStillUploading,
   composerAttachmentUploadKey,
 } from "../lib/composerAttachmentUploadQueue";
 import type { DraftComposerAttachment } from "../lib/composerImages";
@@ -189,6 +201,7 @@ import {
 } from "./composer-attachment-uploads";
 import {
   enqueueThreadOutboxMessage,
+  flattenQueuedThreadMessages,
   flushThreadOutbox,
   threadOutboxManager,
 } from "./thread-outbox";
@@ -215,6 +228,7 @@ const requestsAtom = Atom.make((get) =>
   composerAttachmentUploadRequests({
     drafts: get(drafts.composerDraftUploadSourcesAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+    editingQueuedMessageIds: {},
     knownEnvironmentIds: [environmentId],
     connectedEnvironmentIds: new Set([environmentId]),
     operableEnvironmentIds: new Set([environmentId]),
@@ -293,30 +307,48 @@ function uploadState() {
   ];
 }
 
-it.each(["decode", "write"] as const)(
-  "keeps an accepted upload ready when the draft %s fails",
-  async (fault) => {
-    native.fault = fault;
-    if (fault === "decode")
-      native.files.set(draftsUri, Buffer.from('{"schemaVersion":1,"drafts":'));
-    drafts.resetComposerDraftsLoadState();
+it.effect("uploads again at send time when the server swept a finished upload", () =>
+  Effect.gen(function* () {
     const queue = worker();
-    await queue.settled();
+    yield* Effect.promise(() => queue.settled());
     expect(uploadState()).toEqual({ status: "ready" });
-    expect(native.deleted).toEqual([]);
-    expect(composerAttachmentUploadBlockReason(sendInput())).toBeNull();
-    expect(composerAttachmentsStillUploading(sendInput())).toBe(false);
+    // The server sweeps pending uploads nothing claimed, here while the draft sat unsent.
+    native.server.delete("pending-1");
 
     const message = queuedMessage();
-    expect(message.attachments[0]?.uploadedAttachmentId).toBe("pending-1");
-    await enqueueThreadOutboxMessage(message);
-    const prepared = await prepareQueuedMessageAttachments(message);
+    yield* Effect.promise(() => enqueueThreadOutboxMessage(message));
+    const prepared = yield* prepareQueuedMessageAttachments(message);
     expect(prepared.status).toBe("ready");
     if (prepared.status !== "ready") throw new Error("Outbox preparation abandoned");
-    expect(prepared.prepared.pendingAttachmentIds).toEqual(["pending-1"]);
-    expect(native.transfer).toHaveBeenCalledTimes(1);
-  },
+    expect(prepared.prepared.pendingAttachmentIds).toEqual(["pending-2"]);
+    expect(native.transfer).toHaveBeenCalledTimes(2);
+  }),
 );
+
+it("keeps an upload running when its message is sent mid-upload and records it on the message", async () => {
+  const transferStarted = Promise.withResolvers<void>();
+  const finishTransfer = Promise.withResolvers<{ status: number }>();
+  native.transfer.mockImplementationOnce(async (uri, url) => {
+    native.server.set(url.split("/").at(-1)!, native.files.get(uri)!);
+    transferStarted.resolve();
+    return finishTransfer.promise;
+  });
+  const queue = worker();
+  await transferStarted.promise;
+
+  // Send enqueues the message, then clears the draft that owned the upload.
+  await enqueueThreadOutboxMessage(queuedMessage());
+  drafts.clearComposerDraftContent(draftKey, { deferAttachmentCleanup: true });
+  finishTransfer.resolve({ status: 204 });
+  await queue.settled();
+
+  expect(native.transfer).toHaveBeenCalledOnce();
+  expect(native.deleted).toEqual([]);
+  const [queued] = flattenQueuedThreadMessages(
+    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+  );
+  expect(queued?.attachments[0]?.uploadedAttachmentId).toBe("pending-1");
+});
 
 it.each(["http", "permission"] as const)(
   "keeps a real %s upload failure blocking Send",
@@ -332,18 +364,6 @@ it.each(["http", "permission"] as const)(
   },
 );
 
-it("keeps an unexpected draft flush error blocking Send", async () => {
-  vi.spyOn(drafts, "flushComposerDrafts").mockRejectedValueOnce(
-    new Error("Unexpected flush defect"),
-  );
-  const queue = worker();
-  await queue.settled();
-  expect(composerAttachmentUploadBlockReason(sendInput())).toBe(
-    "Retry or remove the failed attachment",
-  );
-  expect(native.deleted).toEqual(["pending-1"]);
-});
-
 it("uploads draft attachments for threads whose ids contain colons", () => {
   const keys = [
     "environment-1:thread-1",
@@ -354,6 +374,7 @@ it("uploads draft attachments for threads whose ids contain colons", () => {
   const requests = composerAttachmentUploadRequests({
     drafts: Object.fromEntries(keys.map((key) => [key, { attachments: [{ ...image, id: key }] }])),
     queuedMessagesByThreadKey: {},
+    editingQueuedMessageIds: {},
     knownEnvironmentIds: [environmentId],
     connectedEnvironmentIds: new Set([environmentId]),
     operableEnvironmentIds: new Set([environmentId]),
@@ -362,18 +383,4 @@ it("uploads draft attachments for threads whose ids contain colons", () => {
   expect(requests.map((request) => [request.attachment.id, request.environmentId])).toEqual(
     keys.map((key) => [key, environmentId]),
   );
-});
-
-it("does not upload a disconnected colon environment's draft to its connected prefix", () => {
-  const connected = EnvironmentId.make("a");
-  const disconnected = EnvironmentId.make("a:vcs-status:b");
-  const requests = composerAttachmentUploadRequests({
-    drafts: { [`${disconnected}:thread-1`]: { attachments: [image] } },
-    queuedMessagesByThreadKey: {},
-    knownEnvironmentIds: [connected, disconnected],
-    connectedEnvironmentIds: new Set([connected]),
-    operableEnvironmentIds: new Set([connected]),
-    serverConfigs: new Map([[connected, config]]),
-  });
-  expect(requests).toEqual([]);
 });

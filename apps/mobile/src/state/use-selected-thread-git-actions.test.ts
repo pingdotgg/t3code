@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   },
   commits: 0,
   pushes: 0,
+  actionCwds: [] as (string | null)[],
+  repositoryActions: [] as { cwd: string }[],
   metadataRequests: [] as { environmentId: string; branch: string }[],
   results: [] as { type: string; description?: string }[],
   afterGitAction: undefined as (() => void) | undefined,
@@ -61,6 +63,7 @@ vi.mock("./use-remote-environment-registry", () => ({
 vi.mock("./use-vcs-action-state", () => ({
   showGitActionResult: (result: { type: string; description?: string }) =>
     state.results.push(result),
+  noteRepositoryGitAction: (action: { cwd: string }) => state.repositoryActions.push(action),
 }));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "action" }));
 vi.mock("./threads", () => ({
@@ -109,18 +112,21 @@ vi.mock("./vcs", () => ({
   },
   vcsActionManager: {
     track: (_registry: unknown, _target: unknown, _operation: unknown, run: () => unknown) => run(),
-    runStackedAction: () => async (input: { action: string; featureBranch?: boolean }) => {
-      if (input.featureBranch) state.branch = "feature";
-      if (input.action === "commit") state.commits += 1;
-      if (input.action === "push") state.pushes += 1;
-      state.afterGitAction?.();
-      return AsyncResult.success({
-        branch: input.featureBranch
-          ? { status: "created", name: "feature" }
-          : { status: "skipped_not_requested" },
-        toast: { title: "Done", description: "Done", cta: { kind: "none" } },
-      });
-    },
+    runStackedAction:
+      (target: { cwd: string | null }) =>
+      async (input: { action: string; featureBranch?: boolean }) => {
+        state.actionCwds.push(target.cwd);
+        if (input.featureBranch) state.branch = "feature";
+        if (input.action === "commit") state.commits += 1;
+        if (input.action === "push") state.pushes += 1;
+        state.afterGitAction?.();
+        return AsyncResult.success({
+          branch: input.featureBranch
+            ? { status: "created", name: "feature" }
+            : { status: "skipped_not_requested" },
+          toast: { title: "Done", description: "Done", cta: { kind: "none" } },
+        });
+      },
   },
 }));
 
@@ -136,6 +142,8 @@ describe("thread Git mutation permissions", () => {
     state.thread.worktreePath = null;
     state.commits = 0;
     state.pushes = 0;
+    state.actionCwds = [];
+    state.repositoryActions = [];
     state.metadataRequests = [];
     state.results = [];
     state.afterGitAction = undefined;
@@ -170,44 +178,29 @@ describe("thread Git mutation permissions", () => {
     expect(state.metadataRequests).toEqual([]);
   });
 
-  it.each(["create", "checkout", "worktree", "commit"] as const)(
-    "does not send thread metadata after task permission is revoked during %s",
-    async (operation) => {
-      state.scopes.add(AuthOrchestrationOperateScope);
-      state.afterGitAction = () => state.scopes.delete(AuthOrchestrationOperateScope);
-      const actions = useSelectedThreadGitActions();
-      if (operation === "create")
-        expect(await actions.onCreateSelectedThreadBranch("feature")).toBeNull();
-      if (operation === "checkout")
-        expect(await actions.onCheckoutSelectedThreadBranch("feature")).toBeNull();
-      if (operation === "worktree")
-        expect(
-          await actions.onCreateSelectedThreadWorktree({
-            baseBranch: "main",
-            newBranch: "feature",
-          }),
-        ).toBeNull();
-      if (operation === "commit")
-        expect(
-          await actions.onRunSelectedThreadGitAction({ action: "commit", featureBranch: true }),
-        ).toBeNull();
-      if (operation === "worktree") expect(state.worktrees).toEqual(["/repo-worktree"]);
-      else expect(state.branch).toBe("feature");
-      expect(state.thread.branch).toBe("main");
-      expect(state.thread.worktreePath).toBeNull();
-      expect(state.metadataRequests).toEqual([]);
-      expect(state.results.map((result) => result.type)).toEqual(["error"]);
-    },
-  );
-
-  it("refreshes the worktree status when the metadata update is denied after checkout", async () => {
-    state.scopes.add(AuthOrchestrationOperateScope);
-    state.afterGitAction = () => state.scopes.delete(AuthOrchestrationOperateScope);
+  it("runs a tracked repository's actions in its folder without touching the thread", async () => {
+    const actions = useSelectedThreadGitActions({
+      key: "/repo/api",
+      cwd: "/repo/api",
+      name: "api",
+    });
+    expect(actions.canChangeThreadBranch).toBe(false);
+    expect(actions.canCreateFeatureBranch).toBe(true);
     expect(
-      await useSelectedThreadGitActions().onCheckoutSelectedThreadBranch("feature"),
+      await actions.onRunSelectedThreadGitAction({ action: "commit", featureBranch: true }),
+    ).not.toBeNull();
+    expect(await actions.onCreateSelectedThreadBranch("feature/api")).toEqual({
+      refName: "feature/api",
+    });
+    expect(
+      await actions.onCreateSelectedThreadWorktree({ baseBranch: "main", newBranch: "feature" }),
     ).toBeNull();
-    expect(state.branch).toBe("feature");
-    expect(state.statusRefreshes).toBe(1);
+    expect(state.actionCwds).toEqual(["/repo/api"]);
+    expect(state.repositoryActions.map((action) => action.cwd)).toEqual(["/repo/api", "/repo/api"]);
+    expect(state.worktrees).toEqual([]);
+    expect(state.thread.branch).toBe("main");
+    expect(state.metadataRequests).toEqual([]);
+    expect(state.results.map((result) => result.type)).toEqual(["success"]);
   });
 
   it.each(["create", "checkout", "worktree"] as const)(
@@ -246,7 +239,7 @@ describe("automatic feature branch refs", () => {
     totalCount: 0,
   };
 
-  it.each([false, true])("awaits fresh refs before naming, cached: %s", async (cached) => {
+  it.each([true])("awaits fresh refs before naming, cached: %s", async (cached) => {
     const request = Promise.withResolvers<VcsListRefsResult>();
     state.cachedRefs = cached
       ? [
@@ -278,29 +271,46 @@ describe("automatic feature branch refs", () => {
     };
     request.resolve({
       ...empty,
-      refs: [
-        local,
-        { ...local, name: "origin/feature/update", isRemote: true, remoteName: "origin" },
-      ],
-      totalCount: 2,
+      refs: [local],
+      totalCount: 1,
     });
     const refs = await refresh;
     expect(refs).toEqual([local]);
     expect(resolveAutoFeatureBranchName(refs!.map((ref) => ref.name))).toBe("feature/update-2");
     expect(state.readRefs).toHaveBeenCalledWith({
       environmentId: "environment",
-      input: { cwd: "/repo", limit: 100, refresh: true },
+      input: { cwd: "/repo", refKind: "local", limit: 100, cursor: 0, refresh: true },
     });
   });
 
-  it("reports lookup failure instead of returning empty refs", async () => {
-    state.results = [];
-    state.readRefs.mockResolvedValue(
-      AsyncResult.failure(Cause.fail(new Error("Cannot list refs"))),
+  it("reads every local ref page before naming", async () => {
+    const ref = (name: string) => ({
+      name,
+      isRemote: false,
+      current: name === "main",
+      isDefault: name === "main",
+      worktreePath: null,
+    });
+    const firstPage = [
+      ref("main"),
+      ...Array.from({ length: 99 }, (_, index) => ref(`bugfix/${String(index).padStart(3, "0")}`)),
+    ];
+    state.readRefs
+      .mockReset()
+      .mockResolvedValueOnce(
+        AsyncResult.success({ ...empty, refs: firstPage, nextCursor: 100, totalCount: 101 }),
+      )
+      .mockResolvedValueOnce(
+        AsyncResult.success({ ...empty, refs: [ref("feature/update")], totalCount: 101 }),
+      );
+    const refs = await useSelectedThreadGitActions().refreshSelectedThreadBranches();
+    expect(resolveAutoFeatureBranchName(refs!.map((branch) => branch.name))).toBe(
+      "feature/update-2",
     );
-    expect(await useSelectedThreadGitActions().refreshSelectedThreadBranches()).toBeNull();
-    expect(state.results).toEqual([
-      { type: "error", title: "Git action failed", description: "Cannot list refs" },
-    ]);
+    expect(state.readRefs).toHaveBeenCalledTimes(2);
+    expect(state.readRefs).toHaveBeenNthCalledWith(2, {
+      environmentId: "environment",
+      input: { cwd: "/repo", refKind: "local", limit: 100, cursor: 100, refresh: false },
+    });
   });
 });

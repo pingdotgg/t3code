@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 export interface NormalizedGitLabMergeRequestRecord {
@@ -23,6 +23,8 @@ export interface NormalizedGitLabMergeRequestRecord {
   readonly isCrossRepository?: boolean;
   readonly headRepositoryNameWithOwner?: string | null;
   readonly headRepositoryOwnerLogin?: string | null;
+  /** Set when a cross-repository MR names its source project only by id. */
+  readonly unresolvedSourceProjectId?: number;
 }
 
 const GitLabProjectReferenceSchema = Schema.Struct({
@@ -44,7 +46,7 @@ const GitLabMergeRequestSchema = Schema.Struct({
   title: TrimmedNonEmptyString,
   web_url: TrimmedNonEmptyString,
   source_branch: TrimmedNonEmptyString,
-  target_branch: TrimmedNonEmptyString,
+  target_branch: GitRefName,
   sha: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.optional(Schema.NullOr(Schema.String)),
   draft: Schema.optional(Schema.Boolean),
@@ -120,6 +122,24 @@ function normalizeGitLabMergeRequestRecord(
     mergedAt: raw.merged_at ?? null,
     updatedAt: raw.updated_at ?? Option.none(),
     ...(typeof isCrossRepository === "boolean" ? { isCrossRepository } : {}),
+    ...(sourceProjectPath ? { headRepositoryNameWithOwner: sourceProjectPath } : {}),
+    ...(headRepositoryOwnerLogin ? { headRepositoryOwnerLogin } : {}),
+    ...(isCrossRepository === true &&
+    !sourceProjectPath &&
+    typeof raw.source_project_id === "number"
+      ? { unresolvedSourceProjectId: raw.source_project_id }
+      : {}),
+  };
+}
+
+export function withSourceProjectPath(
+  record: NormalizedGitLabMergeRequestRecord,
+  sourceProjectPath: string | null,
+): NormalizedGitLabMergeRequestRecord {
+  const { unresolvedSourceProjectId: _, ...resolved } = record;
+  const headRepositoryOwnerLogin = ownerLoginFromPathWithNamespace(sourceProjectPath);
+  return {
+    ...resolved,
     ...(sourceProjectPath ? { headRepositoryNameWithOwner: sourceProjectPath } : {}),
     ...(headRepositoryOwnerLogin ? { headRepositoryOwnerLogin } : {}),
   };

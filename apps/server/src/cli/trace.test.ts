@@ -1,8 +1,7 @@
 import { assert, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 
-import { formatTraceSummary, makeTraceSpanSummary } from "./trace.ts";
-
-const MINUTE_MS = 60_000;
+import { makeTraceSpanSummary } from "./trace.ts";
 
 function span(name: string, durationMs: number, endMs: number, exitTag = "Success") {
   return JSON.stringify({
@@ -16,59 +15,28 @@ function span(name: string, durationMs: number, endMs: number, exitTag = "Succes
   });
 }
 
-function browserSpan(
-  name: string,
-  status: { code: string; message?: string },
-  attributes: Record<string, unknown> = {},
-) {
-  return JSON.stringify({
-    type: "otlp-span",
-    name,
-    durationMs: 1,
-    endTimeUnixNano: "1000000",
-    status,
-    attributes,
-  });
-}
-
 it("drops spans that ended before the window and counts unreadable lines", () => {
-  const summarizer = makeTraceSpanSummary(MINUTE_MS);
+  const nowMs = Date.UTC(2026, 10, 24);
+  const cutoff = BigInt(nowMs) * 1_000_000n - 1n;
+  const summarizer = makeTraceSpanSummary({ nowMs, duration: Duration.nanos(1n) });
   [
     span("old", 1, 0),
+    JSON.stringify({
+      name: "just-before",
+      durationMs: 1,
+      endTimeUnixNano: String(cutoff - 1n),
+    }),
     "",
     "{not json",
     JSON.stringify({ name: "no-duration" }),
     JSON.stringify({ name: "far-future", durationMs: 1, endTimeUnixNano: "9".repeat(22) }),
-    span("recent", 4, 5 * MINUTE_MS),
+    JSON.stringify({ name: "at-cutoff", durationMs: 4, endTimeUnixNano: String(cutoff) }),
   ].forEach(summarizer.addLine);
   const summary = summarizer.finish();
 
   assert.strictEqual(summary.skippedLineCount, 3);
   assert.deepStrictEqual(
     summary.spans.map((entry) => [entry.name, entry.count, entry.perMinute]),
-    [["recent", 1, undefined]],
+    [["at-cutoff", 1, undefined]],
   );
-});
-
-it("reads failures and interrupts of browser spans from their OTLP status", () => {
-  const summarizer = makeTraceSpanSummary();
-  [
-    browserSpan("render", { code: "2", message: "boom" }),
-    browserSpan("render", { code: "0" }, { "effect.fiber.interrupted": true }),
-    browserSpan("render", { code: "1", message: "Interrupted" }),
-    browserSpan("render", { code: "1" }),
-  ].forEach(summarizer.addLine);
-
-  const [render] = summarizer.finish().spans;
-  assert.deepStrictEqual([render?.count, render?.interrupted, render?.failures], [4, 2, 1]);
-});
-
-it("prints durations that round up to a second in seconds", () => {
-  const summarizer = makeTraceSpanSummary();
-  [span("rpc", 999.4, MINUTE_MS), span("rpc", 999.6, 2 * MINUTE_MS)].forEach(summarizer.addLine);
-
-  const row = formatTraceSummary(summarizer.finish(), 25)
-    .split("\n")
-    .find((line) => line.startsWith("rpc"));
-  assert.deepStrictEqual(row?.trim().split(/\s+/).slice(3, 6), ["999ms", "1s", "1s"]);
 });

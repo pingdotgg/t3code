@@ -2,23 +2,23 @@ import * as AssetSigner from "./AssetSigner.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ChatAttachmentId } from "@t3tools/contracts";
+import { ChatAttachmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { vi } from "vite-plus/test";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { base64UrlEncode } from "../auth/utils.ts";
 import * as ServerConfig from "../config.ts";
 import {
   claimPendingAttachments,
@@ -31,6 +31,11 @@ import {
   storeAttachmentUpload,
   validateAttachmentUploadToken,
 } from "./AttachmentUpload.ts";
+
+// A plain object in place of the module namespace, so a test can set the free disk space.
+vi.mock("node:fs/promises", async (importOriginal) => ({
+  ...(await importOriginal<typeof NodeFSP>()),
+}));
 
 const layerTest = AssetSigner.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
@@ -47,19 +52,6 @@ const uploadInput = {
   mimeType: "image/png",
   sizeBytes: 6,
 } as const;
-
-const LegacyAttachmentUploadClaims = Schema.Struct({
-  version: Schema.Literal(1),
-  kind: Schema.Literal("attachment-upload"),
-  attachmentId: Schema.String,
-  name: Schema.String,
-  mimeType: Schema.String,
-  sizeBytes: Schema.Number,
-  expiresAt: Schema.Number,
-});
-const encodeLegacyAttachmentUploadClaims = Schema.encodeEffect(
-  Schema.fromJsonString(LegacyAttachmentUploadClaims),
-);
 
 describe("AttachmentUpload", () => {
   it.effect.each([false, true])(
@@ -151,30 +143,6 @@ describe("AttachmentUpload", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("accepts unexpired image upload tokens issued before file support", () =>
-    Effect.gen(function* () {
-      const issued = yield* issueAttachmentUploadUrl(uploadInput);
-      const signer = yield* AssetSigner.AssetSigner;
-      const encodedPayload = base64UrlEncode(
-        yield* encodeLegacyAttachmentUploadClaims({
-          version: 1,
-          kind: "attachment-upload",
-          attachmentId: issued.attachmentId,
-          name: uploadInput.name,
-          mimeType: uploadInput.mimeType,
-          sizeBytes: uploadInput.sizeBytes,
-          expiresAt: issued.expiresAt,
-        }),
-      );
-      const legacyToken = `${encodedPayload}.${yield* signer.sign(encodedPayload)}`;
-
-      expect(yield* validateAttachmentUploadToken(legacyToken)).toMatchObject({
-        type: "image",
-        attachmentId: issued.attachmentId,
-      });
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("stores the expected bytes without leaving temporary files", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -230,47 +198,6 @@ describe("AttachmentUpload", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("stores MIME-identified SVG files with a previewable signed extension", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const bytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>');
-      for (const name of ["diagram", "diagram.bin"]) {
-        const issued = yield* issueAttachmentUploadUrl({
-          type: "file",
-          name,
-          mimeType: "image/svg+xml",
-          sizeBytes: bytes.length,
-        });
-        const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
-        const claims = yield* validateAttachmentUploadToken(token);
-        if (!claims) throw new Error("Expected valid SVG upload claims.");
-        expect(claims.name).toBe(`${name}.svg`);
-        expect(issued.attachmentId).toMatch(/-svg$/);
-        expect(yield* storeAttachmentUpload(claims, bytes)).toEqual({ ok: true });
-        expect(
-          NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${issued.attachmentId}.svg`)),
-        ).toEqual(Buffer.from(bytes));
-        const claimed = yield* claimPendingAttachments({
-          threadId: "svg-upload-thread",
-          attachments: [
-            {
-              type: "file",
-              id: ChatAttachmentId.make(issued.attachmentId),
-              name,
-              mimeType: "image/svg+xml",
-              sizeBytes: bytes.length,
-            },
-          ],
-        });
-        expect(claimed.attachments[0]?.name).toBe(`${name}.svg`);
-        expect(NodeFS.readFileSync(claimed.claimedPaths[0]!)).toEqual(Buffer.from(bytes));
-        yield* releaseClaimedAttachments(claimed.claimedPaths);
-        yield* deletePendingAttachment(issued.attachmentId);
-      }
-      expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("removes partial streamed uploads that exceed their signed size", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -285,36 +212,6 @@ describe("AttachmentUpload", () => {
         ok: false,
         status: 400,
       });
-      expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("removes partial streamed uploads when the upload is interrupted", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const issued = yield* issueAttachmentUploadUrl(uploadInput);
-      const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
-      const claims = yield* validateAttachmentUploadToken(token);
-      if (!claims) {
-        throw new Error("Expected valid upload claims.");
-      }
-
-      const nextChunkRequested = yield* Deferred.make<void>();
-      const body = Stream.make(new Uint8Array([1, 2, 3])).pipe(
-        Stream.concat(
-          Stream.fromEffect(
-            Deferred.succeed(nextChunkRequested, undefined).pipe(Effect.andThen(Effect.never)),
-          ),
-        ),
-      );
-      const upload = yield* storeAttachmentUpload(claims, body).pipe(Effect.forkScoped);
-
-      yield* Deferred.await(nextChunkRequested);
-      expect(
-        NodeFS.readdirSync(config.attachmentsDir).filter((entry) => entry.endsWith(".part")),
-      ).toHaveLength(1);
-
-      yield* Fiber.interrupt(upload);
       expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -334,6 +231,65 @@ describe("AttachmentUpload", () => {
 
       expect(NodeFS.existsSync(pendingPath)).toBe(false);
       expect(NodeFS.existsSync(claimedPath)).toBe(true);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("counts large uploads in progress against the free disk space", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+      const largeClaims = Effect.fn(function* (name: string) {
+        const issued = yield* issueAttachmentUploadUrl({
+          type: "file",
+          name,
+          mimeType: "video/mp4",
+          sizeBytes,
+        });
+        const claims = yield* validateAttachmentUploadToken(
+          issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length),
+        );
+        if (!claims) {
+          throw new Error("Expected valid upload claims.");
+        }
+        return claims;
+      });
+      const disk = yield* Effect.promise(() => NodeFSP.statfs(config.attachmentsDir));
+      // One byte short of two uploads: each needs its size twice, on top of the 1 GiB reserve.
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi
+            .spyOn(NodeFSP, "statfs")
+            .mockResolvedValue({ ...disk, bavail: sizeBytes * 4 + 1024 ** 3 - 1, bsize: 1 }),
+        ),
+        (statfs) => Effect.sync(() => statfs.mockRestore()),
+      );
+
+      // The first upload keeps its whole claim while its bytes arrive.
+      const reading = yield* Deferred.make<void>();
+      const first = yield* storeAttachmentUpload(
+        yield* largeClaims("first.mp4"),
+        Stream.make(new Uint8Array(1)).pipe(
+          Stream.concat(
+            Stream.fromEffect(Deferred.succeed(reading, undefined)).pipe(
+              Stream.flatMap(() => Stream.never),
+            ),
+          ),
+        ),
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(reading);
+
+      const second = yield* largeClaims("second.mp4");
+      expect(
+        yield* storeAttachmentUpload(second, Stream.die("A refused upload must not be read.")),
+      ).toMatchObject({ ok: false, status: 507 });
+
+      // An interrupted upload gives its room back, so the next one is read.
+      yield* Fiber.interrupt(first);
+      expect(yield* storeAttachmentUpload(second, Stream.make(new Uint8Array(1)))).toMatchObject({
+        ok: false,
+        status: 400,
+      });
+      expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
   );
 });

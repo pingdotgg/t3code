@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  CommandId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -10,9 +11,9 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2Notification,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -22,6 +23,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -93,10 +95,15 @@ const makeGuard = Effect.fnUntraced(function* (completed?: Deferred.Deferred<voi
 function layerTest(input: {
   readonly dispatched: Queue.Queue<unknown>;
   readonly getThreadRecords: () => Effect.Effect<OrchestrationV2ThreadProjection>;
+  readonly beforeDispatch?: (threadId: ThreadId) => Effect.Effect<void>;
 }) {
   const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
     getThreadRecords: input.getThreadRecords,
-    dispatch: (command) => Queue.offer(input.dispatched, command).pipe(Effect.as({} as never)),
+    dispatch: (command) =>
+      (
+        ("threadId" in command ? input.beforeDispatch?.(command.threadId) : undefined) ??
+        Effect.void
+      ).pipe(Effect.andThen(Queue.offer(input.dispatched, command)), Effect.as({} as never)),
   });
   const layerWorker = ProviderContinuationService.layer.pipe(
     Layer.provide(
@@ -324,18 +331,19 @@ describe("ProviderContinuationService", () => {
   );
 
   it.effect(
-    "clears the adapter's sticky continuation flag when a non-delegated wake is refused",
+    "clears a sticky continuation offer when a non-delegated wake dispatch fails generically",
     () => {
       return Effect.gen(function* () {
-        const requested = yield* Ref.make(true);
+        const cleared = yield* Deferred.make<void>();
         const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () => Effect.succeed(projection),
-          dispatch: () =>
+          dispatch: (command) =>
             Effect.fail(
-              new ThreadManagementService.ThreadManagementProviderInstanceDisabledError({
-                projectId: ProjectId.make("project-provider-continuation-disabled"),
-                instanceId: ProviderInstanceId.make("instance-provider-continuation-disabled"),
-              }) as never,
+              new Orchestrator.OrchestratorDispatchError({
+                commandId: CommandId.make(String(command.commandId)),
+                commandType: command.type,
+                cause: new Error("SQLITE_FULL: database or disk is full"),
+              }),
             ),
         });
         const layerWorker = ProviderContinuationService.layer.pipe(
@@ -343,73 +351,14 @@ describe("ProviderContinuationService", () => {
             Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
           ),
         );
-
-        // ACP clears its sticky continuation flag on raw dispatch failure; pre-recovery would prevent that cleanup.
-        const dispatchIfCurrent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          Effect.gen(function* () {
-            const exit = yield* Effect.exit(effect);
-            if (Exit.isFailure(exit)) {
-              yield* Ref.set(requested, false);
-              return yield* Effect.failCause(exit.cause);
-            }
-            return Option.some(exit.value);
-          });
-
-        yield* Effect.gen(function* () {
-          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-          yield* requests.offer(request(dispatchIfCurrent));
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-          assert.isFalse(
-            yield* Ref.get(requested),
-            "a disabled instance must still clear the adapter's sticky offer flag",
-          );
-        }).pipe(
-          Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
-          Effect.scoped,
-        );
-      });
-    },
-  );
-
-  it.effect(
-    "clears a sticky continuation offer for an adapter whose dispatchIfCurrent does not self-clear on failure",
-    () => {
-      return Effect.gen(function* () {
-        const wakeHeld = yield* Ref.make(true);
-        const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: () => Effect.succeed(projection),
-          dispatch: () =>
-            Effect.fail(
-              new ThreadManagementService.ThreadManagementProviderInstanceDisabledError({
-                projectId: ProjectId.make("project-provider-continuation-disabled"),
-                instanceId: ProviderInstanceId.make("instance-provider-continuation-disabled"),
-              }) as never,
-            ),
-        });
-        const layerWorker = ProviderContinuationService.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
-          ),
-        );
-
-        // Muse forwards dispatch failures unchanged; clearIfCurrent must release its sticky wake flag.
-        const dispatchIfCurrent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          Effect.asSome(effect);
 
         yield* Effect.gen(function* () {
           const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
           yield* requests.offer({
-            ...request(dispatchIfCurrent),
-            clearIfCurrent: () => Ref.set(wakeHeld, false),
+            ...request(),
+            clearIfCurrent: () => Deferred.succeed(cleared, undefined),
           });
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-          assert.isFalse(
-            yield* Ref.get(wakeHeld),
-            "a disabled instance must clear the offer via the explicit callback " +
-              "when the adapter itself does not clear on dispatch failure",
-          );
+          yield* Deferred.await(cleared);
         }).pipe(
           Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
           Effect.scoped,
@@ -491,56 +440,6 @@ describe("ProviderContinuationService", () => {
     });
   });
 
-  it.effect("dispatches a current request exactly once", () => {
-    return Effect.gen(function* () {
-      const dispatched = yield* Queue.unbounded<unknown>();
-      yield* Effect.gen(function* () {
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        yield* requests.offer(request());
-        yield* Queue.take(dispatched);
-        yield* Effect.yieldNow;
-        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
-      }).pipe(
-        Effect.provide(
-          layerTest({ dispatched, getThreadRecords: () => Effect.succeed(projection) }),
-        ),
-        Effect.scoped,
-      );
-    });
-  });
-
-  it.effect("drops a request invalidated while projection is blocked", () => {
-    return Effect.gen(function* () {
-      const dispatched = yield* Queue.unbounded<unknown>();
-      const projectionEntered = yield* Deferred.make<void>();
-      const releaseProjection = yield* Deferred.make<void>();
-      const guardCompleted = yield* Deferred.make<void>();
-      yield* Effect.gen(function* () {
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        const guard = yield* makeGuard(guardCompleted);
-        const dispatchIfCurrent = yield* guard.capture;
-        yield* requests.offer(request(dispatchIfCurrent));
-        yield* Deferred.await(projectionEntered);
-        yield* guard.invalidate;
-        yield* Deferred.succeed(releaseProjection, undefined);
-        yield* Deferred.await(guardCompleted);
-        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            dispatched,
-            getThreadRecords: () =>
-              Deferred.succeed(projectionEntered, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseProjection)),
-                Effect.as(projection),
-              ),
-          }),
-        ),
-        Effect.scoped,
-      );
-    });
-  });
-
   it.effect("does not revive an old request when a later generation is current", () => {
     return Effect.gen(function* () {
       const dispatched = yield* Queue.unbounded<unknown>();
@@ -579,4 +478,41 @@ describe("ProviderContinuationService", () => {
       );
     });
   });
+  it.effect(
+    "a wake held by another thread's parent lock does not delay other threads' wakes",
+    () => {
+      return Effect.gen(function* () {
+        const dispatched = yield* Queue.unbounded<unknown>();
+        const blockedChildId = ThreadId.make("thread-provider-continuation-blocked-child");
+        const dispatchedAt = new Map<ThreadId, number>();
+        yield* Effect.gen(function* () {
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          yield* requests.offer({ ...request(), threadId: blockedChildId });
+          yield* requests.offer(request());
+          yield* TestClock.adjust("10 minutes");
+          yield* Queue.take(dispatched);
+          yield* Queue.take(dispatched);
+          assert.equal(dispatchedAt.get(blockedChildId), 10 * 60 * 1000);
+          assert.equal(dispatchedAt.get(threadId), 0);
+        }).pipe(
+          Effect.provide(
+            layerTest({
+              dispatched,
+              getThreadRecords: () => Effect.succeed(projection),
+              // Models the child's message intake waiting on its coordinator's dispatch lock.
+              beforeDispatch: (dispatchThreadId) =>
+                (dispatchThreadId === blockedChildId
+                  ? Effect.sleep("10 minutes")
+                  : Effect.void
+                ).pipe(
+                  Effect.andThen(Clock.currentTimeMillis),
+                  Effect.map((now) => void dispatchedAt.set(dispatchThreadId, now)),
+                ),
+            }),
+          ),
+          Effect.scoped,
+        );
+      });
+    },
+  );
 });

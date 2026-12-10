@@ -71,7 +71,9 @@ const chromiumSource = (input: {
     }
     return input.linuxSegments
       ? context.path.join(
-          input.id === "chrome" ? context.linuxChromeConfigHome : context.linuxConfigHome,
+          input.id === "chrome" || input.id === "chromium"
+            ? context.linuxChromeConfigHome
+            : context.linuxConfigHome,
           ...input.linuxSegments,
         )
       : undefined;
@@ -88,6 +90,15 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     macSegments: ["Google", "Chrome"],
     linuxSegments: ["google-chrome"],
     linuxSecretApplication: "chrome",
+  }),
+  chromiumSource({
+    id: "chromium",
+    name: "Chromium",
+    keychainService: "Chromium Safe Storage",
+    keychainAccount: "Chromium",
+    macSegments: ["Chromium"],
+    linuxSegments: ["chromium"],
+    linuxSecretApplication: "chromium",
   }),
   chromiumSource({
     id: "edge",
@@ -345,6 +356,12 @@ const countProfileCookies = Effect.fnUntraced(function* (
   if (database === undefined) return undefined;
   return yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    // readChromiumCookieDatabase imports a razed jar as empty; Firefox has no such reader guard.
+    if (definition.engine !== "firefox") {
+      const tables =
+        yield* sql`select 1 from sqlite_master where type = 'table' and name = 'cookies'`;
+      if (tables.length === 0) return 0;
+    }
     const rows =
       definition.engine === "firefox"
         ? yield* sql`select count(*) as count from moz_cookies where originAttributes = ''`
@@ -543,7 +560,7 @@ const databaseFileExists = Effect.fnUntraced(function* (path: string) {
 
 type ProcessLivenessProbe = (pid: number) => Effect.Effect<boolean>;
 
-export const chromiumProcessIsAlive = (
+const chromiumProcessIsAlive = (
   pid: number,
   signalProcess: (pid: number, signal: 0) => unknown = process.kill.bind(process),
 ) =>
@@ -564,7 +581,7 @@ export const chromiumProcessIsAlive = (
 
 const processIsAlive: ProcessLivenessProbe = (pid) => chromiumProcessIsAlive(pid);
 
-export const chromiumSingletonLockIsHeld = Effect.fnUntraced(function* (
+const chromiumSingletonLockIsHeld = Effect.fnUntraced(function* (
   target: string,
   currentHost: string,
   isProcessAlive: ProcessLivenessProbe,
@@ -600,7 +617,7 @@ const windowsLockIsHeld = Effect.fnUntraced(function* (lockPath: string) {
 type WindowsLockProbe = (path: string) => Effect.Effect<boolean, never, FileSystem.FileSystem>;
 
 /** Windows Chromium locks cookie databases without sharing instead of creating POSIX SingletonLock symlinks. */
-export const windowsChromiumCookiesAreHeld = Effect.fnUntraced(function* (
+const windowsChromiumCookiesAreHeld = Effect.fnUntraced(function* (
   definition: BrowserImportSourceDefinition,
   context: BrowserImportPathContext,
   lockIsHeld: WindowsLockProbe = windowsLockIsHeld,
@@ -616,7 +633,7 @@ export const windowsChromiumCookiesAreHeld = Effect.fnUntraced(function* (
   return held.some(Boolean);
 });
 
-export const firefoxSymlinkLockIsHeld = Effect.fnUntraced(function* (
+const firefoxSymlinkLockIsHeld = Effect.fnUntraced(function* (
   target: string,
   localAddresses: ReadonlySet<string>,
   isProcessAlive: ProcessLivenessProbe,

@@ -1,7 +1,10 @@
+import { MarkedText, markedTextEnglish, translatableMessage } from "../errors/translatable.ts";
+import { msg } from "gt-i18n";
 import {
   EnvironmentHttpApi,
   EnvironmentHttpCommonError,
   type EnvironmentAuthInvalidError,
+  type EnvironmentConnectApprovalPendingError,
   type EnvironmentInternalError,
   type EnvironmentOperationForbiddenError,
   type EnvironmentRequestInvalidError,
@@ -23,6 +26,7 @@ export class RemoteEnvironmentAuthFetchError extends Schema.TaggedError<RemoteEn
   "RemoteEnvironmentAuthFetchError",
   {
     message: Schema.String,
+    i18nMessage: Schema.optionalKey(MarkedText),
     cause: Schema.Defect(),
   },
 ) {}
@@ -31,6 +35,7 @@ class RemoteEnvironmentAuthInvalidJsonError extends Schema.TaggedError<RemoteEnv
   "RemoteEnvironmentAuthInvalidJsonError",
   {
     message: Schema.String,
+    i18nMessage: Schema.optionalKey(MarkedText),
     cause: Schema.Defect(),
   },
 ) {}
@@ -43,7 +48,13 @@ export class RemoteEnvironmentAuthUndeclaredStatusError extends Schema.TaggedErr
   },
 ) {
   override get message(): string {
-    return `Remote environment endpoint ${this.requestUrl} returned undeclared status ${this.status}.`;
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
+      msg`Remote environment endpoint ${{ url: this.requestUrl }} returned undeclared status ${{ status: String(this.status) }}.`,
+    ];
   }
 }
 
@@ -55,7 +66,13 @@ export class RemoteEnvironmentAuthTimeoutError extends Schema.TaggedError<Remote
   },
 ) {
   override get message(): string {
-    return `Remote environment endpoint ${this.requestUrl} timed out after ${this.timeoutMs}ms.`;
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
+      msg`Remote environment endpoint ${{ url: this.requestUrl }} timed out after ${{ timeoutMs: String(this.timeoutMs) }}ms.`,
+    ];
   }
 }
 
@@ -68,6 +85,7 @@ export type RemoteEnvironmentRequestError =
   | EnvironmentOperationForbiddenError
   | EnvironmentResourceNotFoundError
   | EnvironmentInternalError
+  | EnvironmentConnectApprovalPendingError
   | RemoteEnvironmentAuthFetchError
   | RemoteEnvironmentAuthInvalidJsonError
   | RemoteEnvironmentAuthUndeclaredStatusError
@@ -94,24 +112,53 @@ export const makeEnvironmentHttpApiClient = (httpBaseUrl: string) =>
     baseUrl: remoteApiBaseUrl(httpBaseUrl),
   });
 
-export const makeEnvironmentHttpApiGroupClient = <
-  Group extends keyof typeof EnvironmentHttpApi.groups,
->(
+type EnvironmentHttpApiGroup = keyof typeof EnvironmentHttpApi.groups;
+
+const buildGroupClient = <Group extends EnvironmentHttpApiGroup>(
+  httpClient: HttpClient.HttpClient,
+  group: Group,
+  baseUrl: string,
+) => HttpApiClient.group(EnvironmentHttpApi, { httpClient, group, baseUrl });
+
+// Building either compiles a codec per endpoint, which on a phone costs more than the request.
+// Both are reused per origin: the API registers no client middleware, so the context a group
+// client captures when built is never read.
+const groupClients = new WeakMap<HttpClient.HttpClient, Map<string, unknown>>();
+const urlBuilders = new Map<string, HttpApiClient.UrlBuilder<typeof EnvironmentHttpApi>>();
+
+export const makeEnvironmentHttpApiGroupClient = <Group extends EnvironmentHttpApiGroup>(
   httpBaseUrl: string,
   group: Group,
 ) =>
-  Effect.flatMap(HttpClient.HttpClient, (httpClient) =>
-    HttpApiClient.group(EnvironmentHttpApi, {
-      httpClient,
-      group,
-      baseUrl: remoteApiBaseUrl(httpBaseUrl),
-    }),
-  );
-
-export const makeEnvironmentHttpApiUrlBuilder = (httpBaseUrl: string) =>
-  HttpApiClient.urlBuilder(EnvironmentHttpApi, {
-    baseUrl: remoteApiBaseUrl(httpBaseUrl),
+  Effect.flatMap(HttpClient.HttpClient, (httpClient) => {
+    const baseUrl = remoteApiBaseUrl(httpBaseUrl);
+    const key = `${group} ${baseUrl}`;
+    let clients = groupClients.get(httpClient);
+    if (clients === undefined) {
+      clients = new Map();
+      groupClients.set(httpClient, clients);
+    }
+    const cached = clients.get(key) as
+      | Effect.Success<ReturnType<typeof buildGroupClient<Group>>>
+      | undefined;
+    if (cached !== undefined) return Effect.succeed(cached);
+    return buildGroupClient(httpClient, group, baseUrl).pipe(
+      Effect.map((client) => {
+        clients.set(key, client);
+        return client;
+      }),
+    );
   });
+
+export const makeEnvironmentHttpApiUrlBuilder = (httpBaseUrl: string) => {
+  const baseUrl = remoteApiBaseUrl(httpBaseUrl);
+  let builder = urlBuilders.get(baseUrl);
+  if (builder === undefined) {
+    builder = HttpApiClient.urlBuilder(EnvironmentHttpApi, { baseUrl });
+    urlBuilders.set(baseUrl, builder);
+  }
+  return builder;
+};
 
 const failRemoteRequest = (
   requestUrl: string,
@@ -126,7 +173,9 @@ const failRemoteRequest = (
   if (Schema.isSchemaError(cause)) {
     return Effect.fail(
       new RemoteEnvironmentAuthInvalidJsonError({
-        message: `Remote environment endpoint returned an invalid response from ${requestUrl}.`,
+        ...translatableMessage(
+          msg`Remote environment endpoint returned an invalid response from ${{ url: requestUrl }}.`,
+        ),
         cause,
       }),
     );
@@ -140,14 +189,18 @@ const failRemoteRequest = (
     }
     return Effect.fail(
       new RemoteEnvironmentAuthInvalidJsonError({
-        message: `Remote environment endpoint returned an invalid response from ${requestUrl}.`,
+        ...translatableMessage(
+          msg`Remote environment endpoint returned an invalid response from ${{ url: requestUrl }}.`,
+        ),
         cause,
       }),
     );
   }
   return Effect.fail(
     new RemoteEnvironmentAuthFetchError({
-      message: `Failed to fetch remote environment endpoint ${requestUrl} (${String(cause)}).`,
+      ...translatableMessage(
+        msg`Failed to fetch remote environment endpoint ${{ url: requestUrl }} (${{ cause: String(cause) }}).`,
+      ),
       cause,
     }),
   );

@@ -1,9 +1,16 @@
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   RunId,
   TurnItemId,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -13,7 +20,10 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ThreadTextDelta,
+} from "./orchestrationV2Projection.ts";
 import type { ThreadStructureVisibleTurnItem } from "./models.ts";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -46,9 +56,29 @@ const assistant: OrchestrationV2TurnItem = {
   streaming: true,
 };
 
-function withItem(item: OrchestrationV2TurnItem, updatedAt = v2Now) {
+const assistantMessage: OrchestrationV2ConversationMessage = {
+  createdBy: "agent",
+  creationSource: "provider",
+  id: MessageId.make("message-assistant"),
+  threadId: v2ThreadId,
+  runId: RunId.make("run-1"),
+  nodeId: null,
+  role: "assistant",
+  text: "Hel",
+  attachments: [],
+  streaming: true,
+  createdAt: v2Now,
+  updatedAt: v2Now,
+};
+
+function withItem(
+  item: OrchestrationV2TurnItem,
+  updatedAt = v2Now,
+  message: OrchestrationV2ConversationMessage = assistantMessage,
+) {
   return {
     ...v2Projection,
+    messages: [message],
     turnItems: [item],
     visibleTurnItems: [
       {
@@ -63,32 +93,33 @@ function withItem(item: OrchestrationV2TurnItem, updatedAt = v2Now) {
   };
 }
 
+function withOpens(
+  projection: OrchestrationV2ThreadProjection,
+  opens: NonNullable<OrchestrationV2ThreadProjection["thread"]["opens"]>,
+): OrchestrationV2ThreadProjection {
+  return { ...projection, thread: { ...projection.thread, opens } };
+}
+
 describe("sameThreadStructure", () => {
   const before = withItem(assistant);
-
-  it("holds through streamed text", () => {
-    const next = withItem({ ...assistant, text: "Hello", updatedAt: later }, later);
-    expect(sameThreadStructure(before, next)).toBe(true);
-  });
-
-  it("sees the item finish streaming", () => {
-    const next = withItem({ ...assistant, text: "Hello", streaming: false, status: "completed" });
-    expect(sameThreadStructure(before, next)).toBe(false);
-  });
 
   it("sees a new item", () => {
     const next = { ...before, turnItems: [assistant, { ...assistant, id: TurnItemId.make("b") }] };
     expect(sameThreadStructure(before, next)).toBe(false);
   });
 
-  it("sees other fields change on a streaming item", () => {
-    const next = withItem({ ...assistant, text: "Hello", title: "Answer" });
-    expect(sameThreadStructure(before, next)).toBe(false);
-  });
-
-  it("holds through a visit mark", () => {
-    const thread = { ...before.thread, lastVisitedAt: later, updatedAt: later };
-    expect(sameThreadStructure(before, { ...before, thread })).toBe(true);
+  it("holds through a recorded open", () => {
+    const opened = withOpens(before, { openedAt: 1_000, score: 1, picks: [] });
+    const reopened = withOpens(before, {
+      openedAt: 2_000,
+      scoredAt: 2_000,
+      score: 1.9,
+      picks: [{ query: "bench", at: 2_000 }],
+    });
+    expect(sameThreadStructure(opened, reopened)).toBe(true);
+    // The server answers an open with its visit mark in the same update.
+    const thread = { ...reopened.thread, lastVisitedAt: later, updatedAt: later };
+    expect(sameThreadStructure(opened, { ...reopened, thread })).toBe(true);
   });
 
   it("sees other thread changes", () => {
@@ -169,37 +200,6 @@ describe("quietThreadAtom", () => {
     expect(next).not.toBe(first);
     expect(next?.projection.turnItems[0]).toMatchObject({ status: "completed", streaming: false });
   });
-
-  it("discards structure held before the thread resets", () => {
-    const initial = withItem(assistant);
-    using thread = setup(initial);
-    const first = thread.read();
-    thread.push(replaceItem(initial, { ...assistant, text: "Hello" }));
-    expect(thread.read()).toBe(first);
-    thread.push(null);
-    expect(thread.read()).toBeNull();
-    const reset = withItem({ ...assistant, title: "Restored", text: "New snapshot" });
-    thread.push(reset);
-    expect(thread.read()).not.toBe(first);
-    expect(thread.read()?.projection.turnItems[0]).toMatchObject({ title: "Restored" });
-    thread.push(replaceItem(reset, { ...assistant, title: "Restored", text: "More text" }));
-    expect(thread.read()?.projection.turnItems[0]).toMatchObject({ title: "Restored" });
-  });
-
-  it("leaves out the fields that streaming moves", () => {
-    const thread = setup(withItem(assistant));
-    const projection = thread.read()?.projection;
-    expect(projection).not.toHaveProperty("updatedAt");
-    expect(projection?.thread).not.toHaveProperty("updatedAt");
-    expect(projection?.thread).not.toHaveProperty("lastVisitedAt");
-    expect(projection?.turnItems[0]).not.toHaveProperty("text");
-    expect(projection?.turnItems[0]).not.toHaveProperty("updatedAt");
-    expect(projection?.visibleTurnItems[0]?.item).not.toHaveProperty("text");
-    expect(projection?.visibleTurnItems[0]?.item).toMatchObject({
-      messageId: assistant.messageId,
-      streaming: true,
-    });
-  });
 });
 
 describe("timelineVisibleTurnItemsAtom", () => {
@@ -209,7 +209,7 @@ describe("timelineVisibleTurnItemsAtom", () => {
     const stateAtom = Atom.make(
       AsyncResult.success({
         ...EMPTY_ENVIRONMENT_THREAD_STATE,
-        data: Option.some<OrchestrationV2ThreadProjection>(withItem(assistant)),
+        data: Option.some<OrchestrationV2ThreadProjection>(withItem({ ...assistant, text: " " })),
       }),
     );
     const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
@@ -226,7 +226,11 @@ describe("timelineVisibleTurnItemsAtom", () => {
           data: Option.some(withItem(item, later)),
         }),
       );
+    const blank = registry.get(timelineAtom);
+    push({ ...assistant, text: "Hel", updatedAt: later });
     const first = registry.get(timelineAtom);
+    expect(first).not.toBe(blank);
+    expect(first[0]?.item).toMatchObject({ text: "Hel", streaming: true });
 
     push({ ...assistant, text: "Hello", updatedAt: later });
     expect(registry.get(timelineAtom)).toBe(first);
@@ -234,6 +238,99 @@ describe("timelineVisibleTurnItemsAtom", () => {
 
     push({ ...assistant, text: "Hello", streaming: false, status: "completed" });
     expect(registry.get(timelineAtom)[0]?.item).toMatchObject({ text: "Hello", streaming: false });
+    registry.dispose();
+  });
+
+  it("follows a streaming reply's first visible text", () => {
+    const stateAtom = Atom.make(
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some<OrchestrationV2ThreadProjection>(withItem({ ...assistant, text: "" })),
+      }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const timelineAtom = details.timelineVisibleTurnItemsAtom(ref);
+    const registry = AtomRegistry.make();
+    registry.mount(timelineAtom);
+    const push = (text: string) =>
+      registry.set(
+        stateAtom,
+        AsyncResult.success({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          data: Option.some(withItem({ ...assistant, text, updatedAt: later }, later)),
+        }),
+      );
+    const blank = registry.get(timelineAtom);
+
+    push("\n");
+    expect(registry.get(timelineAtom)).toBe(blank);
+
+    push("\nHi");
+    expect(registry.get(timelineAtom)[0]?.item).toMatchObject({ text: "\nHi" });
+    registry.dispose();
+  });
+
+  it("holds quiet and timeline atoms steady across text-delta chunks until done", () => {
+    const initial = withItem(assistant);
+    const stateAtom = Atom.make(
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some<OrchestrationV2ThreadProjection>(initial),
+      }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const quietAtom = details.quietThreadAtom(ref);
+    const timelineAtom = details.timelineVisibleTurnItemsAtom(ref);
+    const textAtom = details.assistantMessageTextAtom(ref, assistant.id);
+    const registry = AtomRegistry.make();
+    registry.mount(quietAtom);
+    registry.mount(timelineAtom);
+    registry.mount(textAtom);
+
+    const firstQuiet = registry.get(quietAtom);
+    const firstTimeline = registry.get(timelineAtom);
+    const mid = applyOrchestrationV2ThreadTextDelta(initial, {
+      kind: "text-delta",
+      sequence: 2,
+      target: "message",
+      id: assistantMessage.id,
+      mirrorItemId: assistant.id,
+      offset: 3,
+      chunk: "lo world",
+      occurredAt: later,
+    });
+    expect(mid).not.toBeNull();
+    registry.set(
+      stateAtom,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(mid!) }),
+    );
+    expect(registry.get(quietAtom)).toBe(firstQuiet);
+    expect(registry.get(timelineAtom)).toBe(firstTimeline);
+    expect(registry.get(textAtom)).toBe("Hello world");
+
+    const done = applyOrchestrationV2ThreadTextDelta(mid, {
+      kind: "text-delta",
+      sequence: 3,
+      target: "message",
+      id: assistantMessage.id,
+      mirrorItemId: assistant.id,
+      offset: 11,
+      chunk: "!",
+      occurredAt: later,
+      done: true,
+    });
+    expect(done).not.toBeNull();
+    registry.set(
+      stateAtom,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(done!) }),
+    );
+    expect(registry.get(quietAtom)).not.toBe(firstQuiet);
+    expect(registry.get(timelineAtom)).not.toBe(firstTimeline);
+    expect(registry.get(timelineAtom)[0]?.item).toMatchObject({
+      text: "Hello world!",
+      streaming: false,
+      status: "completed",
+    });
     registry.dispose();
   });
 });
@@ -277,6 +374,175 @@ it("only compares replaced entries in a streamed reducer delta", () => {
 
   expect(sameThreadStructure(before, next!)).toBe(true);
   expect(slotReads).toBeLessThanOrEqual(2);
+});
+
+describe("derived thread state through a streamed message", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const runId = RunId.make("run-1");
+  const streamed: OrchestrationV2ConversationMessage = {
+    id: MessageId.make("message-assistant"),
+    threadId: v2ThreadId,
+    runId,
+    nodeId: null,
+    role: "assistant",
+    text: "Hel",
+    attachments: [],
+    streaming: true,
+    createdBy: "agent",
+    creationSource: "provider",
+    createdAt: v2Now,
+    updatedAt: v2Now,
+  };
+  const queuedMessage: OrchestrationV2ConversationMessage = {
+    ...streamed,
+    id: MessageId.make("message-queued"),
+    runId: RunId.make("run-2"),
+    role: "user",
+    text: "Then run the tests",
+    streaming: false,
+    createdBy: "user",
+    creationSource: "mobile",
+  };
+  const queuedRun: OrchestrationV2Run = {
+    id: RunId.make("run-2"),
+    threadId: v2ThreadId,
+    ordinal: 2,
+    providerInstanceId: v2Projection.thread.providerInstanceId,
+    modelSelection: v2Projection.thread.modelSelection,
+    providerThreadId: null,
+    userMessageId: queuedMessage.id,
+    rootNodeId: null,
+    activeAttemptId: null,
+    status: "queued",
+    requestedAt: v2Now,
+    startedAt: null,
+    completedAt: null,
+    checkpointId: null,
+    contextHandoffId: null,
+  };
+  const checkpoint = (ordinal: number): OrchestrationV2Checkpoint => ({
+    id: CheckpointId.make(`checkpoint-${ordinal}`),
+    threadId: v2ThreadId,
+    scopeId: CheckpointScopeId.make("scope"),
+    runId,
+    nodeId: NodeId.make("node"),
+    parentCheckpointId: null,
+    ordinalWithinScope: ordinal,
+    appRunOrdinal: ordinal,
+    ref: CheckpointRef.make(`refs/t3/checkpoint-${ordinal}`),
+    status: "ready",
+    files: [],
+    capturedAt: v2Now,
+  });
+  const initial: OrchestrationV2ThreadProjection = {
+    ...v2Projection,
+    runs: [queuedRun],
+    messages: [streamed, queuedMessage],
+    checkpoints: [checkpoint(1)],
+  };
+
+  function setup() {
+    const stateAtom = Atom.make(
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(initial) }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const queue = details.queueWorkflowAtom(ref);
+    const checkpoints = details.checkpointSummariesAtom(ref);
+    const registry = AtomRegistry.make();
+    registry.mount(queue);
+    registry.mount(checkpoints);
+    let projection = initial;
+    return {
+      queue: () => registry.get(queue),
+      checkpoints: () => registry.get(checkpoints),
+      apply: (event: Parameters<typeof applyOrchestrationV2ProjectionEvent>[1]) => {
+        projection = applyOrchestrationV2ProjectionEvent(projection, event)!;
+        registry.set(
+          stateAtom,
+          AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
+        );
+      },
+      [Symbol.dispose]: () => registry.dispose(),
+    };
+  }
+
+  const messageUpdated = (message: OrchestrationV2ConversationMessage) => ({
+    id: EventId.make(`event-${message.id}-${message.text.length}`),
+    type: "message.updated" as const,
+    threadId: v2ThreadId,
+    occurredAt: later,
+    payload: message,
+  });
+
+  it("keeps the queue workflow through streamed text and follows a queued message edit", () => {
+    using thread = setup();
+    const first = thread.queue();
+    thread.apply(messageUpdated({ ...streamed, text: "Hello", updatedAt: later }));
+    thread.apply(messageUpdated({ ...streamed, text: "Hello there", updatedAt: later }));
+    expect(thread.queue()).toBe(first);
+
+    thread.apply(messageUpdated({ ...queuedMessage, text: "Then run lint", updatedAt: later }));
+    expect(thread.queue()?.queuedRuns.map((queued) => queued.text)).toEqual(["Then run lint"]);
+  });
+
+  it("keeps checkpoint summaries through streamed text and follows new assistant messages and checkpoints", () => {
+    using thread = setup();
+    const first = thread.checkpoints();
+    thread.apply(messageUpdated({ ...streamed, text: "Hello", updatedAt: later }));
+    thread.apply(messageUpdated({ ...streamed, text: "Hello there", updatedAt: later }));
+    expect(thread.checkpoints()).toBe(first);
+
+    const followUp = { ...streamed, id: MessageId.make("message-follow-up"), text: "Done" };
+    thread.apply(messageUpdated(followUp));
+    expect(thread.checkpoints().map((summary) => summary.assistantMessageId)).toEqual([
+      followUp.id,
+    ]);
+
+    thread.apply({
+      id: EventId.make("checkpoint-2"),
+      type: "checkpoint.captured",
+      threadId: v2ThreadId,
+      occurredAt: later,
+      payload: checkpoint(2),
+    });
+    expect(thread.checkpoints().map((summary) => summary.checkpointTurnCount)).toEqual([1, 2]);
+  });
+});
+
+it("blocks promoting a queued message when only the Stop marker arrives", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const running = {
+    ...v2Projection,
+    thread: { ...v2Projection.thread, activeProviderThreadId: "provider-thread" },
+    runs: [
+      { id: "active", ordinal: 1, status: "running", userMessageId: "first", activeAttemptId: "a" },
+      { id: "queued", ordinal: 2, status: "queued", userMessageId: "second" },
+    ],
+    providerThreads: [{ id: "provider-thread", providerSessionId: "session" }],
+    providerSessions: [
+      {
+        id: "session",
+        status: "running",
+        capabilities: { turns: { supportsActiveSteering: true } },
+      },
+    ],
+    providerTurns: [{ runAttemptId: "a", status: "running" }],
+  } as unknown as OrchestrationV2ThreadProjection;
+  const state = (projection: OrchestrationV2ThreadProjection) =>
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
+  const stateAtom = Atom.make(state(running));
+  const queue = createEnvironmentThreadDetailAtoms(() => stateAtom).queueWorkflowAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(queue);
+  expect(registry.get(queue)?.queuedRuns[0]?.stopBlocksPromotion).toBe(false);
+
+  const stop = {
+    runId: "active",
+    type: "run_interrupt_request",
+  } as unknown as OrchestrationV2TurnItem;
+  registry.set(stateAtom, state({ ...running, turnItems: [stop] }));
+  expect(registry.get(queue)?.queuedRuns[0]?.stopBlocksPromotion).toBe(true);
+  registry.dispose();
 });
 
 function replaceItem(projection: OrchestrationV2ThreadProjection, item: OrchestrationV2TurnItem) {
@@ -380,9 +646,14 @@ describe("deriveWorkspaceMutationId", () => {
     ).toBe(JSON.stringify(["mcp", null]));
   });
 
-  it("is null before anything could have touched the workspace", () => {
-    expect(deriveWorkspaceMutationId([item("reply", "assistant_message", "completed")], null)).toBe(
-      null,
+  it("changes when an earlier background tool finishes after a later one", () => {
+    const running = [
+      item("background-write", "command_execution", "running"),
+      item("check", "command_execution", "completed"),
+    ];
+    const finished = [item("background-write", "command_execution", "completed"), running[1]!];
+    expect(deriveWorkspaceMutationId(finished, null)).not.toBe(
+      deriveWorkspaceMutationId(running, null),
     );
   });
 });

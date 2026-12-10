@@ -7,7 +7,6 @@ import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
 import { FetchHttpClient } from "effect/http";
 
@@ -57,6 +56,7 @@ function makeDevices(
     register: () => Effect.void,
     unregister: () => Effect.void,
     listForUser: () => Effect.succeed([]),
+    pruneTokenless: Effect.succeed(0),
     ...overrides,
   };
 }
@@ -67,10 +67,12 @@ function makeLiveActivities(
   return {
     register: () => Effect.void,
     listTargets: () => Effect.succeed([]),
+    listDeliveryTargetsForEnvironment: () => Effect.die("unused listDeliveryTargetsForEnvironment"),
     listIdleArmedTargets: () => Effect.succeed([]),
     markDelivery: () => Effect.void,
 
     invalidateDeliveryToken: () => Effect.void,
+    clearExpiredAggregates: Effect.void,
     ...overrides,
   };
 }
@@ -81,7 +83,7 @@ function makeAgentActivityRows(
   return {
     upsert: () => Effect.void,
     remove: () => Effect.void,
-    pruneTerminal: () => Effect.void,
+    prune: Effect.void,
     listForUser: () => {
       const activeState: RelayAgentActivityState = {
         environmentId: "env-1" as RelayAgentActivityState["environmentId"],
@@ -117,8 +119,10 @@ function makeEnvironmentLinks(
     listForUser: () => Effect.succeed([]),
     getForUser: () => Effect.succeed(null),
     findActiveManagedForEnvironment: () => Effect.succeed([]),
+    updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
     setHoldWebhooksWhileOffline: () => Effect.void,
     revokeForUser: () => Effect.succeed(false),
+    pruneRevoked: Effect.succeed(0),
     ...overrides,
   };
 }
@@ -187,62 +191,7 @@ function layerRegistrationReplay(input: {
   );
 }
 
-function makeAgentActivityPublisher(
-  overrides: Partial<AgentActivityPublisher.AgentActivityPublisher["Service"]> = {},
-): AgentActivityPublisher.AgentActivityPublisher["Service"] {
-  return {
-    publish: () => Effect.succeed({ ok: true, deliveries: [] }),
-    replayForLiveActivityRegistration: () => Effect.succeed(null),
-    endIdleLiveActivities: Effect.void,
-    ...overrides,
-  };
-}
-
 describe("MobileRegistrations", () => {
-  it.effect("keeps device registration successful when activity replay fails", () => {
-    const messages: unknown[] = [];
-    const logger = Logger.make(({ message }) => {
-      messages.push(message);
-    });
-
-    return Effect.gen(function* () {
-      const result = yield* Effect.gen(function* () {
-        const registrations = yield* MobileRegistrations.MobileRegistrations;
-        return yield* registrations.registerDevice({ userId: "dev:julius", payload: device });
-      }).pipe(
-        Effect.provide(
-          MobileRegistrations.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.succeed(Devices.Devices, makeDevices()),
-                Layer.succeed(LiveActivities.LiveActivities, makeLiveActivities()),
-                Layer.succeed(AgentActivityRows.AgentActivityRows, makeAgentActivityRows()),
-                Layer.succeed(
-                  AgentActivityPublisher.AgentActivityPublisher,
-                  makeAgentActivityPublisher({
-                    replayForLiveActivityRegistration: () =>
-                      Effect.fail(
-                        new AgentActivityRows.AgentActivityRowListPersistenceError({
-                          userId: "dev:julius",
-                          cause: "sensitive device replay detail",
-                        }),
-                      ),
-                  }),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      expect(result).toEqual({ ok: true });
-      expect(messages).toContainEqual([
-        "device registration activity replay failed",
-        { errorTag: "AgentActivityRowListPersistenceError" },
-      ]);
-    }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
-  });
-
   it.effect(
     "does not remotely start a Live Activity when a device registers after work is already active",
     () => {

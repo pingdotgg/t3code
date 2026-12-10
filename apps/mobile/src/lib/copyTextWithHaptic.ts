@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
+import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
 
 export class CopyTextClipboardWriteError extends Schema.TaggedError<CopyTextClipboardWriteError>()(
   "CopyTextClipboardWriteError",
@@ -36,6 +37,7 @@ export async function tryCopyTextWithHaptic(
   value: string,
   options: CopyTextWithHapticOptions = {},
 ): Promise<boolean> {
+  notifyClipboardWriteStart();
   const target = options.target ?? "text";
   const feedback = options.feedback ?? "light-impact";
 

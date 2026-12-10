@@ -1,3 +1,8 @@
+import { foldSearchText } from "@t3tools/shared/path";
+import { msg, plural, part as gtPart } from "gt-react-native";
+
+import { m, type MessageResolver } from "../../i18n/messages";
+
 export interface ZipEntry {
   readonly path: string;
   readonly name: string;
@@ -89,7 +94,7 @@ function flatten(
   query: string,
 ): boolean {
   if (node.entry) {
-    if (query && !node.entry.path.toLowerCase().includes(query)) return false;
+    if (query && !foldSearchText(node.entry.path).includes(query)) return false;
     output.push({ node, depth });
     return true;
   }
@@ -111,7 +116,7 @@ export function flattenZipTree(
   query: string,
 ): ReadonlyArray<ZipTreeRow> {
   const output: ZipTreeRow[] = [];
-  const normalized = query.trim().toLowerCase();
+  const normalized = foldSearchText(query.trim());
   for (const node of nodes) flatten(output, node, 0, collapsed, normalized);
   return output;
 }
@@ -123,17 +128,36 @@ export function zipFolderLabel(label: string) {
   return { prefix: parts.length > 1 ? `${parts.slice(0, -1).join("/")}/` : "", name };
 }
 
-export function zipDownloadTimeLeft(input: {
-  readonly receivedBytes: number;
-  readonly totalBytes: number;
-  readonly elapsedMs: number;
-}) {
+export function zipDownloadTimeLeft(
+  input: {
+    readonly receivedBytes: number;
+    readonly totalBytes: number;
+    readonly elapsedMs: number;
+  },
+  resolve: MessageResolver = m,
+) {
   if (input.receivedBytes <= 0 || input.totalBytes <= input.receivedBytes || input.elapsedMs < 1000)
     return null;
   const seconds = Math.ceil(
     ((input.totalBytes - input.receivedBytes) * input.elapsedMs) / input.receivedBytes / 1000,
   );
   return seconds < 60
-    ? `About ${seconds} ${seconds === 1 ? "second" : "seconds"} left`
-    : `About ${Math.ceil(seconds / 60)} minutes left`;
+    ? resolve(
+        msg`${plural(
+          { seconds },
+          {
+            one: gtPart`About ${{ seconds }} second left`,
+            other: gtPart`About ${{ seconds }} seconds left`,
+          },
+        )}`,
+      )
+    : resolve(
+        msg`${plural(
+          { minutes: Math.ceil(seconds / 60) },
+          {
+            one: gtPart`About ${{ minutes: Math.ceil(seconds / 60) }} minute left`,
+            other: gtPart`About ${{ minutes: Math.ceil(seconds / 60) }} minutes left`,
+          },
+        )}`,
+      );
 }

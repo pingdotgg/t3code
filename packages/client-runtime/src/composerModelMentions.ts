@@ -6,7 +6,7 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\
 
 /** Mentions can't contain spaces, so `:`, `/` and `-` split words, as in `@gpt:traex`. */
 function mentionSearchQueries(query: string): ReadonlyArray<string> {
-  const spaced = query.replace(/[:/]+/gu, " ").trim();
+  const spaced = query.toLowerCase().normalize("NFC").replace(/[:/]+/gu, " ").trim();
   const unhyphenated = spaced.replace(/-+/gu, " ").trim();
   // One letter would fill the menu with models and push files out of it.
   if (unhyphenated.replace(/\s+/gu, "").length < 2) return [];
@@ -22,9 +22,8 @@ export function rankComposerModelMentions<T>(
   for (const words of mentionSearchQueries(query)) {
     // Every word must start a word of the model's names. Fuzzy hits would push files out of the `@` menu.
     const tokens = words
-      .toLowerCase()
       .split(/\s+/u)
-      .map((token) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${escapeRegExp(token)}`, "u"));
+      .map((token) => new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{N}])${escapeRegExp(token)}`, "u"));
     const literal = candidates.filter((candidate) => {
       const model = toSearchable(candidate);
       const haystack = [
@@ -35,7 +34,8 @@ export function rankComposerModelMentions<T>(
         model.providerDisplayName,
       ]
         .join(" ")
-        .toLowerCase();
+        .toLowerCase()
+        .normalize("NFC");
       return tokens.every((token) => token.test(haystack));
     });
     const ranked = rankModelPickerSearch(literal, words, toSearchable);
@@ -62,21 +62,18 @@ const MODEL_MENTION_PATTERN = /(?<![^\s,(["'])model:([a-zA-Z][a-zA-Z0-9_-]*)\/([
 const SENTENCE_PUNCTUATION = ".;:!?";
 const CLOSING_BRACKETS: Readonly<Record<string, string>> = { ")": "(", "]": "[" };
 
-function countOf(text: string, char: string): number {
-  return text.split(char).length - 1;
-}
-
 // Slugs like `foo(bar)` or `GPT-6.1-Sol[1m]` keep balanced brackets; prose wrapping them does not.
 function trimModelSlug(slug: string): string {
-  let trimmed = slug;
-  while (trimmed.length > 0) {
-    const last = trimmed.at(-1)!;
-    const opening = CLOSING_BRACKETS[last];
-    const unbalanced = opening !== undefined && countOf(trimmed, opening) < countOf(trimmed, last);
-    if (!SENTENCE_PUNCTUATION.includes(last) && !unbalanced) break;
-    trimmed = trimmed.slice(0, -1);
+  let end = slug.length;
+  const open: string[] = [];
+  for (let index = 0; index < end; index += 1) {
+    const char = slug[index]!;
+    const opening = CLOSING_BRACKETS[char];
+    if (char === "(" || char === "[") open.push(char);
+    else if (opening !== undefined && open.pop() !== opening) end = index;
   }
-  return trimmed;
+  while (end > 0 && SENTENCE_PUNCTUATION.includes(slug[end - 1]!)) end -= 1;
+  return slug.slice(0, end);
 }
 
 /** Finds the `model:<instance>/<model>` references that `formatComposerModelMention` writes. */

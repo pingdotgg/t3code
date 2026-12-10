@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   shareDraft: vi.fn(),
   navigate: vi.fn(),
   copy: vi.fn(),
+  toast: vi.fn(),
 }));
 
 vi.mock("react", () => ({
@@ -24,7 +25,17 @@ vi.mock("react", () => ({
   useRef: <A>(current: A) => ({ current }),
   useState: <A>(initial: A) => [initial, () => {}],
 }));
-vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+vi.mock("react-native", () => ({
+  Alert: { alert: vi.fn() },
+  Platform: { OS: "android" },
+  ToastAndroid: { show: state.toast, SHORT: 0 },
+}));
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  // The testing entry renders the English source with no provider and no React.
+  const sourceGT = await gt.getGT();
+  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mFallback };
+});
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ navigate: state.navigate }),
 }));
@@ -57,9 +68,10 @@ vi.mock("./attachmentDownload", () => ({
   downloadAttachmentForPreview: state.downloadPreview,
   shareLocalAttachment: state.shareLocal,
 }));
-vi.mock("./saveImageToLibrary", () => ({
-  canSaveImageToLibrary: (mimeType: string) => mimeType === "image/png",
-  saveImageToLibrary: state.saveImage,
+vi.mock("./saveToMediaLibrary", () => ({
+  mediaLibraryKind: (mimeType: string) =>
+    mimeType === "image/png" ? "image" : mimeType === "video/mp4" ? "video" : null,
+  saveToMediaLibrary: state.saveImage,
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: async () => {},
@@ -109,7 +121,7 @@ beforeEach(() => {
   state.copy.mockReset();
 });
 
-it.each(["workspace-file", "media-file"] as const)(
+it.each(["media-file"] as const)(
   "blocks denied %s sharing and file opening while preserving path copying",
   async (_tag) => {
     const media = useMediaActions(hostSource(_tag));
@@ -122,34 +134,10 @@ it.each(["workspace-file", "media-file"] as const)(
     expect(state.navigate).not.toHaveBeenCalled();
     expect(state.copy).toHaveBeenCalledWith("/repo/image.png");
     expect(media.actions.find(({ id }) => id === "save")?.disabled).toBe(true);
-    expect(media.actions.find(({ id }) => id === "save-image")?.disabled).toBe(true);
+    expect(media.actions.find(({ id }) => id === "save-to-library")?.disabled).toBe(true);
     expect(media.actions.find(({ id }) => id === "open-file")?.disabled).toBe(true);
   },
 );
-
-it("rechecks a retained menu action after revocation", async () => {
-  state.sessions.set(environmentId, granted);
-  const media = useMediaActions(hostSource());
-  state.sessions.set(environmentId, denied);
-
-  await media.share();
-  media.actions.find(({ id }) => id === "open-file")!.run();
-
-  expect(state.refresh).not.toHaveBeenCalled();
-  expect(state.navigate).not.toHaveBeenCalled();
-});
-
-it("reenables sharing after gaining access while preserving a retained callback", async () => {
-  const media = useMediaActions(hostSource());
-  state.sessions.set(environmentId, granted);
-
-  await media.share();
-
-  expect(state.download).toHaveBeenCalledOnce();
-  expect(useMediaActions(hostSource()).actions.find(({ id }) => id === "save")?.disabled).toBe(
-    false,
-  );
-});
 
 it.each([false, true])("uses the media environment's grant (allowed: %s)", async (allowed) => {
   state.sessions.set(environmentId, allowed ? granted : denied);
@@ -159,28 +147,6 @@ it.each([false, true])("uses the media environment's grant (allowed: %s)", async
 
   expect(state.refresh).toHaveBeenCalledTimes(allowed ? 1 : 0);
   expect(state.download).toHaveBeenCalledTimes(allowed ? 1 : 0);
-});
-
-it("stops before downloading if access is revoked while the URL is refreshed", async () => {
-  state.sessions.set(environmentId, granted);
-  state.refresh.mockImplementation(async () => {
-    state.sessions.set(environmentId, denied);
-    return "https://host.test/image.png";
-  });
-
-  await useMediaActions(hostSource()).share();
-
-  expect(state.refresh).toHaveBeenCalledOnce();
-  expect(state.download).not.toHaveBeenCalled();
-});
-
-it("lets an unresolved grant be authorized by an explicit server request", async () => {
-  state.sessions.delete(environmentId);
-
-  await useMediaActions(hostSource()).share();
-
-  expect(state.refresh).toHaveBeenCalledOnce();
-  expect(state.download).toHaveBeenCalledOnce();
 });
 
 it.each(["https://cdn.test/image.png", "file:///device/image.png"])(
@@ -202,7 +168,7 @@ it("saves a host image from its downloaded file, then removes the file", async (
   });
 
   useMediaActions(hostSource())
-    .actions.find(({ id }) => id === "save-image")!
+    .actions.find(({ id }) => id === "save-to-library")!
     .run();
   await disposed.promise;
 

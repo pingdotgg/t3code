@@ -14,9 +14,13 @@ import { usePullRequestDiff, usePullRequestDiffEntry } from "./usePullRequestDif
 import * as reviewModel from "../review/reviewModel";
 import { getCachedNativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 
-function patch(path: string, nextCursor: string | null = null): PullRequestDiffResult {
+function patch(
+  path: string,
+  nextCursor: string | null = null,
+  added = "new",
+): PullRequestDiffResult {
   return {
-    patch: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new\n`,
+    patch: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+${added}\n`,
     truncated: false,
     nextCursor,
   };
@@ -30,17 +34,19 @@ function setup() {
     resolve: (value: PullRequestDiffResult) => void;
     reject: (error: Error) => void;
   }[] = [];
+  const session = Atom.make(0);
   const queries = Atom.family((cursor: string | null) =>
-    Atom.make(
-      Effect.tryPromise({
+    Atom.make((get) => {
+      get(session);
+      return Effect.tryPromise({
         try: () =>
           new Promise<PullRequestDiffResult>((resolve, reject) => {
             requests.push({ cursor, resolve, reject });
           }),
         catch: (cause) =>
           new PullRequestOperationError({ operation: "diff", detail: "Connection lost", cause }),
-      }),
-    ).pipe(Atom.keepAlive),
+      });
+    }).pipe(Atom.keepAlive),
   );
   mocks.diff.mockImplementation((target: { input: { cursor?: string } }) =>
     queries(target.input.cursor ?? null),
@@ -71,6 +77,9 @@ function setup() {
   );
   return {
     requests,
+    reconnect() {
+      act(() => registry.set(session, registry.get(session) + 1));
+    },
     remount() {
       act(() =>
         root.render(
@@ -99,18 +108,6 @@ function setup() {
     },
   };
 }
-
-it("reuses the parsed snapshot when a new route reads the same query result", async () => {
-  using parse = vi.spyOn(reviewModel, "buildReviewParsedDiff");
-  using screen = setup();
-  await screen.succeed(0, patch("first.ts"));
-  const parsed = screen.current.parsed;
-  const parses = parse.mock.calls.length;
-  screen.remount();
-  expect(screen.current.parsed).toBe(parsed);
-  expect(parse).toHaveBeenCalledTimes(parses);
-  expect(screen.requests).toHaveLength(1);
-});
 
 function setupEntry() {
   vi.useFakeTimers();
@@ -188,19 +185,6 @@ function setupEntry() {
   };
 }
 
-it("commits the loading shell and waits for the opening transition before building the diff", () => {
-  using screen = setupEntry();
-  expect(screen.events).toEqual(["shell-commit"]);
-  screen.event("transitionStart");
-  screen.frame();
-  screen.frame();
-  screen.event("transitionEnd", true);
-  expect(screen.prepare).not.toHaveBeenCalled();
-  screen.event("transitionEnd");
-  expect(screen.events).toEqual(["shell-commit", "prepare", "body-commit"]);
-  expect(screen.container.textContent).toBe("first.ts,neighbor.ts");
-});
-
 it.each(["unanimated", "missing-completion"] as const)(
   "opens the diff after a %s presentation without stranding the shell",
   (presentation) => {
@@ -225,7 +209,7 @@ it("retries a failed continuation without discarding loaded files or restarting 
   expect(screen.current.error).not.toBeNull();
   expect(screen.current.patch).toContain("first.ts");
 
-  act(() => screen.current.refresh());
+  act(() => screen.current.retry());
   expect(screen.requests.map((request) => request.cursor)).toEqual([null, "second", "second"]);
   expect(screen.current.patch).toContain("first.ts");
   await screen.succeed(2, patch("second.ts"));
@@ -236,13 +220,56 @@ it("retries a failed continuation without discarding loaded files or restarting 
   expect(screen.current.nextCursor).toBeNull();
 });
 
-it("still refreshes from page one after successfully loading a continuation", async () => {
+it.each(["failed", "loaded"] as const)(
+  "reloads every page from page one after a continuation %s",
+  async (continuation) => {
+    using screen = setup();
+    await screen.succeed(0, patch("first.ts", "second"));
+    act(() => screen.current.loadMore());
+    if (continuation === "failed") await screen.fail(1);
+    else await screen.succeed(1, patch("second.ts"));
+
+    act(() => screen.current.refresh());
+    expect(screen.requests.map((request) => request.cursor)).toEqual([null, "second", null]);
+    // The page already on screen stays there while its replacement loads.
+    expect(screen.current.patch).toContain("+new");
+    expect(screen.current.patch).not.toContain("second.ts");
+    expect(screen.current.canLoadMore).toBe(false);
+    await screen.succeed(2, patch("first.ts", "second", "pushed"));
+    expect(screen.current.error).toBeNull();
+    expect(screen.current.patch).not.toContain("+new");
+
+    act(() => screen.current.loadMore());
+    expect(screen.requests.map((request) => request.cursor)).toEqual([
+      null,
+      "second",
+      null,
+      "second",
+    ]);
+    expect(screen.current.isPending).toBe(true);
+    await screen.succeed(3, patch("second.ts", null, "pushed"));
+    expect(screen.current.patch).not.toContain("+new");
+    if (screen.current.parsed.kind !== "files") throw new Error("Expected files");
+    expect(screen.current.parsed.files.map((file) => file.path)).toEqual(["first.ts", "second.ts"]);
+  },
+);
+
+it("keeps diff pages from mixing revisions when the connection returns", async () => {
   using screen = setup();
-  await screen.succeed(0, patch("first.ts", "second"));
+  await screen.succeed(0, patch("first.ts", "second", "before-reconnect"));
   act(() => screen.current.loadMore());
-  await screen.succeed(1, patch("second.ts"));
-  act(() => screen.current.refresh());
-  await screen.succeed(2, patch("refreshed.ts"));
-  if (screen.current.parsed.kind !== "files") throw new Error("Expected files");
-  expect(screen.current.parsed.files.map((file) => file.path)).toEqual(["refreshed.ts"]);
+  await screen.succeed(1, patch("second.ts", null, "before-reconnect"));
+
+  screen.reconnect();
+  expect(screen.requests.map((request) => request.cursor)).toEqual([
+    null,
+    "second",
+    null,
+    "second",
+  ]);
+  await screen.succeed(2, patch("first.ts", "second", "after-reconnect"));
+  await screen.succeed(3, patch("second.ts", null, "after-reconnect"));
+
+  expect(screen.current.patch).toContain("+after-reconnect");
+  expect(screen.current.patch).not.toContain("+before-reconnect");
 });

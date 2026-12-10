@@ -11,15 +11,24 @@ import {
   WORKTREE_SETUP_STAGE_ORDER,
   WORKTREE_SETUP_TAIL_LINE_MAX_LENGTH,
 } from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+
+export class WorkspaceRetryStopped extends Context.Reference<Effect.Effect<boolean>>(
+  "t3/project/WorktreeSetupTracker/WorkspaceRetryStopped",
+  { defaultValue: () => Effect.succeed(false) },
+) {}
 
 export class WorktreeSetupTracker extends Context.Service<
   WorktreeSetupTracker,
@@ -59,6 +68,18 @@ export class WorktreeSetupTracker extends Context.Service<
     /** Call just before dispatch so late cancellation cannot roll back a started agent's thread. */
     readonly markUncancellable: (threadId: ThreadId) => Effect.Effect<void>;
     readonly cancel: (threadId: ThreadId) => Effect.Effect<boolean>;
+    /** Holds a newly allocated workspace through blocking preparation and any rollback. */
+    readonly holdWorkspace: (threadId: ThreadId) => Effect.Effect<Effect.Effect<void>>;
+    readonly workspaceIsHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
+    readonly awaitWorkspaceRelease: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly trackWorkspaceRetry: (
+      threadId: ThreadId,
+    ) => Effect.Effect<
+      { readonly awaitStop: Effect.Effect<void>; readonly isStopped: Effect.Effect<boolean> },
+      never,
+      Scope.Scope
+    >;
+    readonly stopWorkspaceRetries: (threadId: ThreadId) => Effect.Effect<void>;
     readonly get: (threadId: ThreadId) => Effect.Effect<WorktreeSetupSnapshot | null>;
     readonly stream: (threadId: ThreadId) => Stream.Stream<WorktreeSetupSnapshot | null>;
   }
@@ -66,8 +87,31 @@ export class WorktreeSetupTracker extends Context.Service<
 
 const TAIL_LINE_LIMIT = 4;
 
+const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const MARK = /^\p{M}/u;
+const MAX_GRAPHEME_UNITS = 32;
+
+// Cuts at a grapheme boundary, segmenting only near the cut since output lines can be huge.
+// Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter, so a cut never
+// lands before a mark. A cluster longer than MAX_GRAPHEME_UNITS falls back to a surrogate-safe cut.
+export function cutGraphemes(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  const probe = value.slice(0, maxLength + MAX_GRAPHEME_UNITS);
+  let cut = 0;
+  for (const { index, segment } of textGraphemes.segment(probe)) {
+    const end = index + segment.length;
+    if (end > maxLength) break;
+    if (!MARK.test(probe.slice(end, end + 2))) cut = end;
+  }
+  if (maxLength - cut > MAX_GRAPHEME_UNITS) {
+    return value.slice(0, splitsSurrogatePair(value, maxLength) ? maxLength - 1 : maxLength);
+  }
+  return value.slice(0, cut);
+}
+
 function clampText(text: string, maxLength: number): string {
-  return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1)}\u2026`;
+  if (text.length <= maxLength) return text;
+  return `${cutGraphemes(text, maxLength - 1)}…`;
 }
 
 const clampDetail = (detail: string | null): string | null =>
@@ -95,6 +139,11 @@ function emptyStage(id: WorktreeSetupStageId): WorktreeSetupStage {
 
 export const make = Effect.gen(function* () {
   const setups = yield* Ref.make(new Map<ThreadId, TrackedSetup>());
+  const workspaceHolds = new Map<
+    ThreadId,
+    { count: number; readonly released: Deferred.Deferred<void> }
+  >();
+  const workspaceRetries = new Map<ThreadId, Set<Deferred.Deferred<void>>>();
   const changes = yield* PubSub.unbounded<{
     readonly threadId: ThreadId;
     readonly snapshot: WorktreeSetupSnapshot | null;
@@ -159,6 +208,7 @@ export const make = Effect.gen(function* () {
         stages: ordered.map(emptyStage),
         error: null,
         sequence: (lastSequenceByThread.get(input.threadId) ?? -1) + 1,
+        attemptId: SecureRandom.uuidV4Unsafe(),
       };
       lastSequenceByThread.set(input.threadId, snapshot.sequence);
       yield* Ref.update(setups, (current) => {
@@ -295,6 +345,67 @@ export const make = Effect.gen(function* () {
   const get: WorktreeSetupTracker["Service"]["get"] = (threadId) =>
     Ref.get(setups).pipe(Effect.map((current) => current.get(threadId)?.snapshot ?? null));
 
+  const holdWorkspace = (threadId: ThreadId) =>
+    Effect.sync(() => {
+      const hold = workspaceHolds.get(threadId) ?? {
+        count: 0,
+        released: Deferred.makeUnsafe<void>(),
+      };
+      hold.count += 1;
+      workspaceHolds.set(threadId, hold);
+      let released = false;
+      return Effect.sync(() => {
+        if (released) return;
+        released = true;
+        hold.count -= 1;
+        if (hold.count > 0) return;
+        workspaceHolds.delete(threadId);
+        Deferred.doneUnsafe(hold.released, Effect.void);
+      });
+    });
+
+  const workspaceIsHeld = (threadId: ThreadId) => Effect.sync(() => workspaceHolds.has(threadId));
+
+  const awaitWorkspaceRelease = (threadId: ThreadId) =>
+    Effect.suspend(() => {
+      const hold = workspaceHolds.get(threadId);
+      return hold === undefined ? Effect.void : Deferred.await(hold.released);
+    });
+
+  const trackWorkspaceRetry = Effect.fn("WorktreeSetupTracker.trackWorkspaceRetry")(function* (
+    threadId: ThreadId,
+  ) {
+    const stopped = yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const stopped = Deferred.makeUnsafe<void>();
+        let retries = workspaceRetries.get(threadId);
+        if (retries === undefined) workspaceRetries.set(threadId, (retries = new Set()));
+        retries.add(stopped);
+        return stopped;
+      }),
+      (stopped) =>
+        Effect.sync(() => {
+          const retries = workspaceRetries.get(threadId);
+          retries?.delete(stopped);
+          if (retries?.size === 0) workspaceRetries.delete(threadId);
+        }),
+    );
+    return {
+      awaitStop: Deferred.await(stopped),
+      isStopped: Deferred.isDone(stopped),
+    };
+  });
+
+  const stopWorkspaceRetries = Effect.fn("WorktreeSetupTracker.stopWorkspaceRetries")(function* (
+    threadId: ThreadId,
+  ) {
+    yield* Effect.sync(() => {
+      for (const stopped of workspaceRetries.get(threadId) ?? []) {
+        Deferred.doneUnsafe(stopped, Effect.void);
+      }
+    });
+  });
+
   // One-slot sliding mailboxes bound slow WebSockets to the newest setup snapshot.
   const stream: WorktreeSetupTracker["Service"]["stream"] = (threadId) =>
     Stream.callback<WorktreeSetupSnapshot | null>(
@@ -329,6 +440,11 @@ export const make = Effect.gen(function* () {
     finish,
     markUncancellable,
     cancel,
+    holdWorkspace,
+    workspaceIsHeld,
+    awaitWorkspaceRelease,
+    trackWorkspaceRetry,
+    stopWorkspaceRetries,
     get,
     stream,
   });

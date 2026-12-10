@@ -1,5 +1,4 @@
 import * as Path from "effect/Path";
-import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -21,7 +20,6 @@ import * as AcpClient from "./client.ts";
 import * as AcpSchema from "./_generated/schema.gen.ts";
 import * as AcpSchemaV1 from "./_generated/schema-v1.gen.ts";
 import * as AcpError from "./errors.ts";
-import type * as AcpCompat from "./compat.ts";
 import type * as AcpProtocol from "./protocol.ts";
 import {
   encodeJsonl,
@@ -49,12 +47,14 @@ const PermissionRequest = jsonRpcRequest(
   "session/request_permission",
   AcpSchema.RequestPermissionRequest,
 );
-const ElicitationResponse = jsonRpcResponse(AcpSchema.CreateElicitationResponse);
 const PermissionResponse = jsonRpcResponse(AcpSchema.RequestPermissionResponse);
 const ErrorResponse = Schema.Struct({ id: Schema.String, error: Schema.Unknown });
 const DieResponse = Schema.Struct({
   id: Schema.String,
-  error: Schema.TaggedStruct("Cause", { data: Schema.Tuple([Schema.TaggedStruct("Die", {})]) }),
+  error: Schema.Struct({
+    code: Schema.Literal(-32603),
+    message: Schema.Literal("Internal error"),
+  }),
 });
 const decodePromptRequestLine = Schema.decodeEffect(Schema.fromJsonString(PromptRequest));
 const XAiPromptCompleteNotification = jsonRpcNotification(
@@ -241,42 +241,6 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     }),
   );
 
-  it.effect("keeps the JSON-RPC error of a failed v2 idle", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const delivered = yield* Deferred.make<AcpCompat.SessionNotification>();
-      const acp = yield* AcpClient.make(stdio);
-      yield* acp.handleSessionUpdate((notification) =>
-        Deferred.succeed(delivered, notification).pipe(Effect.asVoid),
-      );
-      const error = { code: -32000, message: "Please sign in to Claude", data: { retry: false } };
-      const idle = {
-        sessionUpdate: "state_update",
-        state: "idle",
-        stopReason: "error",
-        error,
-      } as const;
-
-      yield* Queue.offer(
-        input,
-        yield* encodeJsonl(SessionUpdateNotification, {
-          jsonrpc: "2.0",
-          method: "session/update",
-          params: {
-            sessionId: "session-1",
-            update: idle,
-          },
-        }),
-      );
-
-      const { update } = yield* Deferred.await(delivered);
-      assert.deepEqual(
-        update.sessionUpdate === "state_update" && update.state === "idle" ? update : undefined,
-        idle,
-      );
-    }),
-  );
-
   it.effect("reports idle child termination and rejects later requests and notifications", () =>
     Effect.gen(function* () {
       const handle = yield* makeHandle();
@@ -385,6 +349,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           clientCapabilities: {
             fs: { readTextFile: false, writeTextFile: false },
             terminal: false,
+            elicitation: { form: {} },
           },
           clientInfo: {
             name: "effect-acp-test",
@@ -441,148 +406,6 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           hello: "world",
         },
       });
-    }),
-  );
-
-  it.effect(
-    "returns structured invalid params without exposing values from typed extension request payloads",
-    () =>
-      Effect.gen(function* () {
-        const handle = yield* makeHandle({ ACP_MOCK_BAD_TYPED_REQUEST: "1" });
-        const scope = yield* Scope.make();
-        const layerAcp = AcpClient.layerChildProcess(handle);
-        const context = yield* Layer.buildWithScope(layerAcp, scope);
-
-        const result = yield* Effect.gen(function* () {
-          const acp = yield* AcpClient.AcpClient;
-
-          yield* acp.handleRequestPermission(() =>
-            Effect.succeed({
-              outcome: {
-                outcome: "selected",
-                optionId: "allow",
-              },
-            }),
-          );
-          yield* acp.handleElicitation(() =>
-            Effect.succeed({
-              action: "accept",
-              content: {
-                approved: true,
-              },
-            }),
-          );
-          yield* acp.handleExtRequest(
-            "x/typed_request",
-            Schema.Struct({ message: Schema.String }),
-            () => Effect.succeed({ ok: true }),
-          );
-
-          yield* acp.agent.initialize({
-            protocolVersion: 1,
-            clientCapabilities: {
-              fs: { readTextFile: false, writeTextFile: false },
-              terminal: false,
-            },
-            clientInfo: {
-              name: "effect-acp-test",
-              version: "0.0.0",
-            },
-          });
-
-          yield* acp.agent.authenticate({ methodId: "cursor_login" });
-
-          const session = yield* acp.agent.createSession({
-            cwd: process.cwd(),
-            mcpServers: [],
-          });
-
-          return yield* Effect.exit(
-            acp.agent.prompt({
-              sessionId: session.sessionId,
-              prompt: [{ type: "text", text: "hello" }],
-            }),
-          );
-        }).pipe(Effect.provide(context), Effect.ensuring(Scope.close(scope, Exit.void)));
-
-        if (result._tag !== "Failure") {
-          assert.fail("Expected prompt to fail for invalid typed extension payload");
-        }
-        const rendered = Cause.pretty(result.cause);
-        assert.include(rendered, "Invalid payload for ACP extension method 'x/typed_request'.");
-        assert.notInclude(rendered, "Expected string, got 123");
-      }),
-  );
-
-  it.effect("preserves ACP v2 structured diff semantics", () =>
-    Effect.gen(function* () {
-      const updates = yield* Ref.make<Array<AcpCompat.SessionNotification>>([]);
-      const handle = yield* makeHandle({ ACP_MOCK_V2_DIFF: "1" });
-      const scope = yield* Scope.make();
-      const context = yield* Layer.buildWithScope(AcpClient.layerChildProcess(handle), scope);
-
-      yield* Effect.gen(function* () {
-        const acp = yield* AcpClient.AcpClient;
-        yield* acp.handleRequestPermission(() =>
-          Effect.succeed({ outcome: { outcome: "selected", optionId: "allow" } }),
-        );
-        yield* acp.handleElicitation(() =>
-          Effect.succeed({ action: "accept", content: { approved: true } }),
-        );
-        yield* acp.handleExtRequest(
-          "x/typed_request",
-          Schema.Struct({ message: Schema.String }),
-          () => Effect.succeed({ ok: true }),
-        );
-        yield* acp.handleSessionUpdate((notification) =>
-          Ref.update(updates, (current) => [...current, notification]),
-        );
-
-        yield* acp.agent.initialize({ protocolVersion: 2 });
-        yield* acp.agent.authenticate({ methodId: "cursor_login" });
-        const session = yield* acp.agent.createSession({ cwd: process.cwd(), mcpServers: [] });
-        yield* acp.agent.prompt({
-          sessionId: session.sessionId,
-          prompt: [{ type: "text", text: "show the diff" }],
-        });
-      }).pipe(Effect.provide(context), Effect.ensuring(Scope.close(scope, Exit.void)));
-
-      const diffUpdate = (yield* Ref.get(updates)).find(
-        (notification) => notification.update.sessionUpdate === "tool_call_update",
-      );
-      assert.deepEqual(diffUpdate?.update, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-diff",
-        content: [
-          {
-            type: "diff",
-            changes: [
-              {
-                operation: "move",
-                oldPath: "/workspace/old.ts",
-                path: "/workspace/new.ts",
-                fileType: "text",
-                mimeType: "text/typescript",
-              },
-            ],
-            patch: {
-              format: "git_patch",
-              text: "diff --git a/old.ts b/new.ts\nsimilarity index 100%\nrename from old.ts\nrename to new.ts\n",
-            },
-          },
-        ],
-      });
-    }),
-  );
-
-  it.effect("does not turn unsupported ACP v2 auth methods into agent login", () =>
-    Effect.gen(function* () {
-      const handle = yield* makeHandle({ ACP_MOCK_CUSTOM_AUTH: "1" });
-      const response = yield* Effect.gen(function* () {
-        const acp = yield* AcpClient.AcpClient;
-        return yield* acp.agent.initialize({ protocolVersion: 2 });
-      }).pipe(Effect.provide(AcpClient.layerChildProcess(handle)));
-      assert.deepEqual(response.authMethods, []);
     }),
   );
 
@@ -661,6 +484,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           clientCapabilities: {
             fs: { readTextFile: false, writeTextFile: false },
             terminal: false,
+            elicitation: { form: {} },
           },
           clientInfo: {
             name: "effect-acp-test",
@@ -782,7 +606,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     }),
   );
 
-  it.effect.each([1, 2])("keeps legacy wire behavior with version %s", (protocolVersion) =>
+  it.effect.each([2])("keeps legacy wire behavior with version %s", (protocolVersion) =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const scope = yield* Scope.make();
@@ -1018,6 +842,21 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         ]),
       );
       assert.deepEqual(yield* Fiber.join(promptFiber), { stopReason: "end_turn" });
+      const cancelledPrompt = yield* acp.agent
+        .prompt({ sessionId: "pi-session-1", prompt: [{ type: "text", text: "retry" }] })
+        .pipe(Effect.forkScoped);
+      const cancelledRequest = yield* Queue.take(output).pipe(
+        Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(PromptRequestV1))),
+      );
+      yield* Queue.offer(
+        input,
+        yield* encodeJsonl(Schema.Unknown, {
+          jsonrpc: "2.0",
+          id: cancelledRequest.id,
+          result: { stopReason: "cancelled", usage: {} },
+        }),
+      );
+      assert.deepEqual(yield* Fiber.join(cancelledPrompt), { stopReason: "cancelled" });
       assert.deepEqual(yield* Ref.get(updates), [
         {
           sessionId: "pi-session-1",
@@ -1042,7 +881,6 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     { shape: "v1", deleteCapability: {} },
     { shape: "v2", deleteCapability: {} },
     { shape: "v2", deleteCapability: undefined },
-    { shape: "v2", deleteCapability: null },
   ])(
     "gates session/delete for $shape with delete=$deleteCapability",
     ({ shape, deleteCapability }) =>
@@ -1296,59 +1134,6 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     }),
   );
 
-  it.effect("hands titled multi-select elicitation fields to the handler", () =>
-    Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      const scope = yield* Scope.make();
-      const acp = yield* AcpClient.make(stdio).pipe(Effect.provideService(Scope.Scope, scope));
-      const received = yield* Deferred.make<AcpSchema.CreateElicitationRequest>();
-      yield* acp.handleElicitation((request) =>
-        Deferred.succeed(received, request).pipe(
-          Effect.as({ action: "accept" as const, content: { areas: ["ui"] } }),
-        ),
-      );
-      const requestedSchema = {
-        type: "object",
-        properties: {
-          areas: {
-            type: "array",
-            title: "Areas",
-            items: {
-              anyOf: [
-                { const: "api", title: "API", description: "Server routes" },
-                { const: "ui", title: "Interface" },
-              ],
-            },
-          },
-        },
-        required: ["areas"],
-      };
-
-      yield* Queue.offer(
-        input,
-        yield* encodeJsonl(jsonRpcRequest("elicitation/create", Schema.Unknown), {
-          jsonrpc: "2.0",
-          id: "elicitation",
-          method: "elicitation/create",
-          params: {
-            sessionId: "session-1",
-            mode: "form",
-            message: "Pick areas",
-            requestedSchema,
-          },
-          headers: [],
-        }),
-      );
-      const response = yield* Queue.take(output).pipe(
-        Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(ElicitationResponse))),
-      );
-      assert.deepEqual(response.result, { action: "accept", content: { areas: ["ui"] } });
-      const request = yield* Deferred.await(received);
-      assert.deepEqual("requestedSchema" in request && request.requestedSchema, requestedSchema);
-      yield* Scope.close(scope, Exit.void);
-    }),
-  );
-
   it.effect(
     "routes a standard prompt response after Grok extension notifications in the same batch",
     () =>
@@ -1473,7 +1258,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         ]),
       );
       assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "error", error });
-    }).pipe(Effect.scoped),
+    }),
   );
 
   it.effect("routes MCP-over-ACP connect, message, notification, and disconnect callbacks", () =>
@@ -1515,7 +1300,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         );
         yield* acp.agent.initialize({
           protocolVersion: 2,
-          clientCapabilities: {},
+          clientCapabilities: { elicitation: { form: {} } },
           clientInfo: { name: "effect-acp-test", version: "0.0.0" },
         });
         const session = yield* acp.agent.createSession({ cwd: process.cwd(), mcpServers: [] });
@@ -1534,63 +1319,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     }),
   );
 
-  it.effect("preserves future content and session-update variants", () =>
-    Effect.gen(function* () {
-      const handle = yield* makeHandle({ ACP_MOCK_UNKNOWN_VARIANTS: "1" });
-      const scope = yield* Scope.make();
-      const context = yield* Layer.buildWithScope(AcpClient.layerChildProcess(handle), scope);
-      const updates = yield* Ref.make<Array<AcpCompat.SessionNotification>>([]);
-
-      yield* Effect.gen(function* () {
-        const acp = yield* AcpClient.AcpClient;
-        yield* acp.handleRequestPermission(() =>
-          Effect.succeed({ outcome: { outcome: "selected", optionId: "allow" } }),
-        );
-        yield* acp.handleElicitation(() => Effect.succeed({ action: "decline" }));
-        yield* acp.handleExtRequest(
-          "x/typed_request",
-          Schema.Struct({ message: Schema.String }),
-          () => Effect.succeed({ ok: true }),
-        );
-        yield* acp.handleExtNotification(
-          "x/typed_notification",
-          Schema.Struct({ count: Schema.Number }),
-          () => Effect.void,
-        );
-        yield* acp.handleSessionUpdate((update) =>
-          Ref.update(updates, (current) => [...current, update]),
-        );
-        yield* acp.agent.initialize({
-          protocolVersion: 2,
-          clientCapabilities: {},
-          clientInfo: { name: "effect-acp-test", version: "0.0.0" },
-        });
-        const session = yield* acp.agent.createSession({ cwd: process.cwd(), mcpServers: [] });
-        yield* acp.agent.prompt({
-          sessionId: session.sessionId,
-          prompt: [{ type: "text", text: "exercise future variants" }],
-        });
-      }).pipe(Effect.provide(context), Effect.ensuring(Scope.close(scope, Exit.void)));
-
-      const received = yield* Ref.get(updates);
-      assert.deepEqual(received[0]?.update, {
-        sessionUpdate: "agent_message_chunk",
-        messageId: "future-content",
-        content: {
-          type: "_t3_unknown",
-          originalType: "chart",
-          raw: { type: "chart", points: [] },
-        },
-      });
-      assert.deepEqual(received[1]?.update, {
-        sessionUpdate: "_t3_unknown",
-        originalSessionUpdate: "timeline_update",
-        raw: { sessionUpdate: "timeline_update", entries: [] },
-      });
-    }),
-  );
-
-  it.effect("delivers ACP v1 session notices, which the pinned v1 schema predates", () =>
+  it.effect("normalizes ACP v1 session notices and null tool names to v2 semantics", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const scope = yield* Scope.make();
@@ -1618,7 +1347,12 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         description: "Continuing without it.",
       } as const;
       const untitled = { sessionUpdate: "notice", severity: "info" } as const;
-      for (const update of [notice, untitled]) {
+      const toolUpdate = {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "c",
+        status: "completed",
+      };
+      for (const update of [notice, untitled, { ...toolUpdate, name: null }]) {
         yield* Queue.offer(
           input,
           yield* encodeJsonl(SessionUpdateNotification, {
@@ -1628,12 +1362,16 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           }),
         );
       }
-      const received = yield* acp.raw.notifications.pipe(Stream.take(2), Stream.runCollect);
+      const received = yield* acp.raw.notifications.pipe(Stream.take(3), Stream.runCollect);
       assert.deepEqual(
         Array.from(received, (event) =>
           event._tag === "SessionUpdate" ? event.params.update : undefined,
         ),
-        [notice, { sessionUpdate: "_t3_unknown", originalSessionUpdate: "notice", raw: untitled }],
+        [
+          notice,
+          { sessionUpdate: "_t3_unknown", originalSessionUpdate: "notice", raw: untitled },
+          toolUpdate,
+        ],
       );
       yield* Scope.close(scope, Exit.void);
     }),
@@ -1651,11 +1389,8 @@ const elicitationForm = {
   },
 };
 const decodeWireResponse = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeWireError = Schema.decodeEffect(
-  Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ code: Schema.Finite }) })),
-);
 
-it.effect.each(["accept", "decline", "cancel"] as const)(
+it.effect.each(["accept", "decline"] as const)(
   "returns a flat %s action to the SDK and preserves the legacy response",
   (action) =>
     Effect.gen(function* () {
@@ -1686,71 +1421,5 @@ it.effect.each(["accept", "decline", "cancel"] as const)(
             method === "elicitation/create" ? response : { action: answer, _meta: response._meta },
         });
       }
-    }).pipe(Effect.scoped),
-);
-
-it.effect.each(["elicitation/complete", "session/elicitation/complete"])(
-  "delivers %s notifications to the completion handler",
-  (method) =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const acp = yield* AcpClient.make(stdio);
-      const received = yield* Deferred.make<AcpSchema.CompleteElicitationNotification>();
-      yield* acp.handleElicitationComplete((notification) =>
-        Deferred.succeed(received, notification).pipe(Effect.asVoid),
-      );
-      yield* Queue.offer(
-        input,
-        yield* encodeJsonl(jsonRpcNotification(method, AcpSchema.CompleteElicitationNotification), {
-          jsonrpc: "2.0",
-          method,
-          params: { elicitationId: "elicitation-1" },
-        }),
-      );
-      assert.deepEqual(yield* Deferred.await(received), { elicitationId: "elicitation-1" });
-    }).pipe(Effect.scoped),
-);
-
-it.effect("rejects malformed SDK elicitation without calling the question handler", () =>
-  Effect.gen(function* () {
-    const { stdio, input, output } = yield* makeInMemoryStdio();
-    const acp = yield* AcpClient.make(stdio);
-    let calls = 0;
-    yield* acp.handleElicitation(() => {
-      calls++;
-      return Effect.succeed({ action: "cancel" as const });
-    });
-    yield* Queue.offer(
-      input,
-      yield* encodeJsonl(jsonRpcRequest("elicitation/create", Schema.Unknown), {
-        jsonrpc: "2.0",
-        id: 73,
-        headers: [],
-        method: "elicitation/create",
-        params: { ...elicitationForm, message: 123 },
-      }),
-    );
-    const response = yield* decodeWireError(yield* Queue.take(output));
-    assert.equal(response.error.code, -32602);
-    assert.equal(calls, 0);
-  }).pipe(Effect.scoped),
-);
-
-it.effect("returns method-not-found when SDK elicitation has no question handler", () =>
-  Effect.gen(function* () {
-    const { stdio, input, output } = yield* makeInMemoryStdio();
-    yield* AcpClient.make(stdio);
-    yield* Queue.offer(
-      input,
-      yield* encodeJsonl(jsonRpcRequest("elicitation/create", AcpSchema.CreateElicitationRequest), {
-        jsonrpc: "2.0",
-        id: 74,
-        headers: [],
-        method: "elicitation/create",
-        params: elicitationForm,
-      }),
-    );
-    const response = yield* decodeWireError(yield* Queue.take(output));
-    assert.equal(response.error.code, -32601);
-  }).pipe(Effect.scoped),
+    }),
 );

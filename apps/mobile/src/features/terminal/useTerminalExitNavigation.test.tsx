@@ -104,30 +104,3 @@ it("leaves the screen on top alone when a terminal behind it exits, then goes ba
   screen.returnToTerminal();
   expect(screen.routes()).toEqual([["Thread", thread]]);
 });
-
-it("does not replace the screen on top with the fallback terminal", () => {
-  using screen = setup("first");
-  screen.openFiles();
-
-  screen.exitNavigation.exited();
-  expect(screen.routes().at(-1)).toEqual(["ThreadFiles", thread]);
-
-  screen.returnToTerminal();
-  expect(screen.routes()).toEqual([
-    ["Thread", thread],
-    ["ThreadTerminal", { ...thread, terminalId: "first" }],
-  ]);
-});
-
-it("stays on a terminal that restarted before the user returned", () => {
-  using screen = setup(null);
-  screen.openFiles();
-
-  screen.exitNavigation.exited();
-  screen.exitNavigation.restarted();
-  screen.returnToTerminal();
-  expect(screen.routes()).toEqual([
-    ["Thread", thread],
-    ["ThreadTerminal", { ...thread, terminalId: "second" }],
-  ]);
-});

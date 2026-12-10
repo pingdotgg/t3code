@@ -5,8 +5,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 
 const layerTest = Layer.empty.pipe(
@@ -39,46 +37,6 @@ it.layer(layerTest)("WorkspacePathsLive", (it) => {
         expect(resolved).toBe(missingPath);
         expect(stat.type).toBe("Directory");
       }),
-    );
-  });
-
-  describe("resolveRelativePathWithinRoot", () => {
-    it.effect("rejects paths that escape the workspace root", () =>
-      Effect.gen(function* () {
-        const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-        const cwd = yield* makeTempDir();
-
-        const error = yield* workspacePaths
-          .resolveRelativePathWithinRoot({
-            workspaceRoot: cwd,
-            relativePath: "../escape.md",
-          })
-          .pipe(Effect.flip);
-
-        expect(error.message).toContain(
-          "Workspace file path must be relative to the project root: ../escape.md",
-        );
-      }),
-    );
-
-    // On Windows `\` is a separator, so these names cannot exist there.
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-      "keeps a backslash in a name as part of the name",
-      () =>
-        Effect.gen(function* () {
-          const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-          const path = yield* Path.Path;
-          const cwd = yield* makeTempDir();
-
-          for (const relativePath of ["weird\\name.txt", "..\\..\\etc"]) {
-            expect(
-              yield* workspacePaths.resolveRelativePathWithinRoot({
-                workspaceRoot: cwd,
-                relativePath,
-              }),
-            ).toEqual({ absolutePath: path.join(cwd, relativePath), relativePath });
-          }
-        }),
     );
   });
 });

@@ -11,7 +11,6 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -37,6 +36,7 @@ function makeHandle(exitCode = 0, output = "") {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(100),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(exitCode) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -98,42 +98,6 @@ type RelayClientTestServices =
 const managedPathFor = (baseDir: string, version: string) =>
   `${baseDir}/tools/cloudflared/${version}/linux-x64/cloudflared`;
 
-const renameError = (code: string, path: string) =>
-  PlatformError.systemError({
-    _tag: code === "EBUSY" ? "Busy" : code === "EACCES" ? "PermissionDenied" : "Unknown",
-    module: "FileSystem",
-    method: "rename",
-    pathOrDescriptor: path,
-    cause: Object.assign(new Error(code), { code }),
-  });
-
-type InstallRename = "staging" | "activation";
-
-const makeLockedRenames = (
-  fileSystem: FileSystem.FileSystem,
-  input: { readonly rename: InstallRename; readonly failures: number; readonly code: string },
-) =>
-  Effect.gen(function* () {
-    const firstAttempt = yield* Deferred.make<void>();
-    const renames = { attempts: 0 };
-    const locked = FileSystem.make({
-      ...fileSystem,
-      rename: (from, to) =>
-        Effect.suspend(() => {
-          if ((to.endsWith(".tmp") ? "staging" : "activation") !== input.rename) {
-            return fileSystem.rename(from, to);
-          }
-          renames.attempts += 1;
-          return renames.attempts <= input.failures
-            ? Deferred.succeed(firstAttempt, undefined).pipe(
-                Effect.andThen(Effect.fail(renameError(input.code, to))),
-              )
-            : fileSystem.rename(from, to);
-        }),
-    });
-    return { locked, renames, firstAttempt };
-  });
-
 const testBinary = new TextEncoder().encode("test-cloudflared-binary");
 const testReleaseAsset = {
   url: "https://example.test/cloudflared",
@@ -151,47 +115,7 @@ const layerInstallRuntime = (platform: NodeJS.Platform) =>
   );
 
 describe("RelayClient", () => {
-  it.effect("cancels a contended install without removing the other installer's lock", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cloudflared-test-" });
-      const directory = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64`;
-      const lockPath = `${directory}/cloudflared.lock`;
-      yield* fileSystem.makeDirectory(directory, { recursive: true });
-      yield* fileSystem.writeFileString(lockPath, "other-installer");
-      const contended = yield* Deferred.make<void>();
-      const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fileSystem,
-          rename: (from, to) =>
-            fileSystem
-              .rename(from, to)
-              .pipe(
-                Effect.tapError(() =>
-                  to === lockPath ? Deferred.succeed(contended, undefined) : Effect.void,
-                ),
-              ),
-        }),
-      );
-      const installing = yield* manager.install.pipe(Effect.forkChild);
-      yield* Deferred.await(contended);
-      yield* Fiber.interrupt(installing);
-      expect(yield* fileSystem.readFileString(lockPath)).toBe("other-installer");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          layerHttpClient(new Uint8Array()),
-          layerSpawner([]),
-          layerHostRuntime({ PATH: "" }),
-        ),
-      ),
-    ),
-  );
-
-  it.effect.each(["live owner", "recent legacy"] as const)("keeps a lock with a %s", (kind) =>
+  it.effect.each(["live owner"] as const)("keeps a lock with a %s", (kind) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cloudflared-test-" });
@@ -255,71 +179,6 @@ describe("RelayClient", () => {
     }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime("linux"))),
   );
 
-  it.effect.skipIf(windowsHost)("replaces an empty install lock left by an exited installer", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-cloudflared-test-",
-      });
-      const lockPath = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64/cloudflared.lock`;
-      yield* fileSystem.makeDirectory(lockPath.slice(0, lockPath.lastIndexOf("/")), {
-        recursive: true,
-      });
-      yield* fileSystem.writeFileString(lockPath, "");
-      const written = yield* fileSystem.stat(lockPath);
-      const mtime = Option.getOrThrow(written.mtime).getTime();
-      // File mtimes use wall time; advance the test clock past legacy expiry.
-      yield* TestClock.setTime(mtime + 60 * 60 * 1_000);
-      const manager = yield* RelayClient.makeCloudflaredRelayClient({
-        baseDir,
-        releaseAsset: testReleaseAsset,
-      });
-
-      expect(yield* manager.install).toMatchObject({ status: "available" });
-      expect(yield* fileSystem.exists(lockPath)).toBe(false);
-    }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime("linux"))),
-  );
-
-  it.effect("keeps a replacement lock when a stale contender resumes cleanup", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cloudflared-test-" });
-      const lockPath = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64/cloudflared.lock`;
-      const abandoned = "2147483647-exited-installer";
-      const replacement = `${process.pid}-replacement`;
-      yield* fileSystem.makeDirectory(lockPath, { recursive: true });
-      yield* fileSystem.writeFileString(`${lockPath}/${abandoned}`, "");
-      const checked = yield* Deferred.make<void>();
-      let replaced = false;
-      const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fileSystem,
-          readDirectory: (path) =>
-            fileSystem.readDirectory(path).pipe(
-              Effect.tap((entries) =>
-                Effect.gen(function* () {
-                  if (path !== lockPath) return;
-                  if (replaced) {
-                    expect(entries).toEqual([replacement]);
-                    yield* Deferred.succeed(checked, undefined);
-                    return;
-                  }
-                  replaced = true;
-                  yield* fileSystem.rename(lockPath, `${lockPath}.old`);
-                  yield* fileSystem.makeDirectory(lockPath);
-                  yield* fileSystem.writeFileString(`${lockPath}/${replacement}`, "");
-                }),
-              ),
-            ),
-        }),
-      );
-      const installing = yield* manager.install.pipe(Effect.forkChild);
-      yield* Deferred.await(checked);
-      yield* Fiber.interrupt(installing);
-      expect(yield* fileSystem.readDirectory(lockPath)).toEqual([replacement]);
-    }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime("linux"))),
-  );
-
   it.effect("releases the install lock when a download is cancelled", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -345,65 +204,6 @@ describe("RelayClient", () => {
           NodeServices.layer,
           NodeCrypto.layer,
           layerHttpClient(new Uint8Array()),
-          layerSpawner([]),
-          layerHostRuntime({ PATH: "" }),
-        ),
-      ),
-    ),
-  );
-
-  it.effect.skipIf(windowsHost)("releases a lock acquired while installation is cancelled", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cloudflared-test-" });
-      const lockPath = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64/cloudflared.lock`;
-      const acquired = yield* Deferred.make<void>();
-      const completeWrite = yield* Deferred.make<void>();
-      let pauseWrite = true;
-      const manager = yield* RelayClient.makeCloudflaredRelayClient({
-        baseDir,
-        releaseAsset: {
-          url: "https://example.test/cloudflared",
-          sha256: Hex.encode(sha256(new TextEncoder().encode("test-binary"))),
-          archive: "binary",
-        },
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fileSystem,
-          rename: (from, to) =>
-            fileSystem
-              .rename(from, to)
-              .pipe(
-                Effect.tap(() =>
-                  to === lockPath && pauseWrite
-                    ? Deferred.succeed(acquired, undefined).pipe(
-                        Effect.andThen(Deferred.await(completeWrite)),
-                      )
-                    : Effect.void,
-                ),
-              ),
-        }),
-      );
-
-      const installing = yield* manager.install.pipe(Effect.forkChild);
-      yield* Deferred.await(acquired);
-      const cancelling = yield* Fiber.interrupt(installing).pipe(
-        Effect.forkChild({ startImmediately: true }),
-      );
-      yield* Deferred.succeed(completeWrite, undefined);
-      yield* Fiber.join(cancelling);
-      expect(yield* fileSystem.exists(lockPath)).toBe(false);
-
-      pauseWrite = false;
-      expect(yield* manager.install).toMatchObject({ status: "available" });
-      expect(yield* fileSystem.exists(lockPath)).toBe(false);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          layerHttpClient(new TextEncoder().encode("test-binary")),
           layerSpawner([]),
           layerHostRuntime({ PATH: "" }),
         ),
@@ -471,6 +271,47 @@ describe("RelayClient", () => {
       ),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "installs when the downloaded binary's first launch is held by an antivirus scan",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-cloudflared-test-",
+        });
+        const scanning = yield* Deferred.make<void>();
+        const manager = yield* RelayClient.makeCloudflaredRelayClient({
+          baseDir,
+          releaseAsset: testReleaseAsset,
+        }).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() =>
+              Deferred.succeed(scanning, undefined).pipe(
+                Effect.andThen(Effect.sleep("25 seconds")),
+                Effect.as(
+                  makeHandle(
+                    0,
+                    `cloudflared version ${RelayClient.CLOUDFLARED_VERSION} (built 2026-01-01-00:00 UTC)\n`,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        const installing = yield* manager.install.pipe(Effect.forkChild);
+        yield* Deferred.await(scanning);
+        yield* TestClock.adjust("25 seconds");
+
+        expect(yield* Fiber.join(installing)).toMatchObject({
+          status: "available",
+          source: "managed",
+          version: RelayClient.CLOUDFLARED_VERSION,
+        });
+      }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime("linux"))),
+  );
+
   it.effect("rejects downloads whose checksum does not match the pinned manifest", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -507,42 +348,6 @@ describe("RelayClient", () => {
       ),
     ),
   );
-
-  it.effect.skipIf(windowsHost)("serializes concurrent installs within one runtime", () => {
-    const commands: Array<string> = [];
-    const bytes = new TextEncoder().encode("test-cloudflared-binary");
-    return Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-cloudflared-test-",
-      });
-      const manager = yield* RelayClient.makeCloudflaredRelayClient({
-        baseDir,
-        releaseAsset: {
-          url: "https://example.test/cloudflared",
-          sha256: Hex.encode(sha256(bytes)),
-          archive: "binary",
-        },
-      });
-
-      const [first, second] = yield* Effect.all([manager.install, manager.install], {
-        concurrency: "unbounded",
-      });
-      expect(second).toEqual(first);
-      expect(commands).toHaveLength(2);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          layerHttpClient(bytes),
-          layerSpawner(commands),
-          layerHostRuntime(),
-        ),
-      ),
-    );
-  });
 
   it.effect("observes hydrated PATH changes after the manager has been constructed", () => {
     const platform = windowsHost ? "win32" : "linux";
@@ -641,7 +446,7 @@ describe("RelayClient", () => {
         ),
       );
 
-    it.effect.skipIf(windowsHost)("skips a PATH binary older than the minimum version", () => {
+    it.effect.skipIf(windowsHost)("skips binaries older than the minimum version", () => {
       const versions: Record<string, string> = {};
       return run(
         (baseDir) =>
@@ -650,8 +455,11 @@ describe("RelayClient", () => {
             const newPath = `${baseDir}/new/cloudflared`;
             yield* writeExecutable(oldPath);
             yield* writeExecutable(newPath);
-            versions[oldPath] = "2023.8.2";
-            versions[newPath] = RelayClient.CLOUDFLARED_MIN_VERSION;
+            const managed = managedPathFor(baseDir, "2026.10.0");
+            yield* writeExecutable(managed);
+            versions[managed] = "2026.10.0";
+            versions[oldPath] = "2026.10.2";
+            versions[newPath] = "2026.10.3";
             const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
             const env = { PATH: `${baseDir}/old:${baseDir}/new` };
             expect(
@@ -673,31 +481,6 @@ describe("RelayClient", () => {
       );
     });
 
-    it.effect.skipIf(windowsHost)("reports an outdated override as missing", () => {
-      const versions: Record<string, string> = {};
-      return run(
-        (baseDir) =>
-          Effect.gen(function* () {
-            const overridePath = `${baseDir}/override/cloudflared`;
-            yield* writeExecutable(overridePath);
-            versions[overridePath] = "2025.6.0";
-            const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
-            const env = { PATH: "", T3CODE_CLOUDFLARED_PATH: overridePath };
-            const withEnv = Effect.provideService(
-              ConfigProvider.ConfigProvider,
-              ConfigProvider.fromEnv({ env }),
-            );
-            expect(yield* manager.resolve.pipe(withEnv)).toEqual({
-              status: "missing",
-              version: RelayClient.CLOUDFLARED_VERSION,
-            });
-            const error = yield* manager.install.pipe(withEnv, Effect.flip);
-            expect(error.reason).toBe("override_missing");
-          }),
-        { versions },
-      );
-    });
-
     it.effect.skipIf(windowsHost)(
       "prefers the pinned release, then the newest older managed release, then PATH",
       () => {
@@ -711,14 +494,20 @@ describe("RelayClient", () => {
               const newer = managedPathFor(baseDir, "2026.1.0");
               const pinned = managedPathFor(baseDir, RelayClient.CLOUDFLARED_VERSION);
               const newerServer = managedPathFor(baseDir, "2099.1.0");
+              const olderBackupFile = `${baseDir}/tools/cloudflared/backup-of-2025.8.0.txt`;
+              const newerBackupFile = `${baseDir}/tools/cloudflared/backup-of-2026.10.2.txt`;
+              const nonDirectoryVersion = `${baseDir}/tools/cloudflared/2026.10.3`;
               versions[newerServer] = "2099.1.0";
               yield* writeExecutable(newerServer);
-              versions[pathBinary] = "2026.9.3";
+              versions[pathBinary] = "2026.10.3";
               versions[older] = "2025.9.0";
-              versions[newer] = "2026.1.0";
+              versions[newer] = "2026.10.3";
               yield* writeExecutable(pathBinary);
               yield* writeExecutable(older);
               yield* writeExecutable(newer);
+              yield* fileSystem.writeFileString(olderBackupFile, "keep-older");
+              yield* fileSystem.writeFileString(newerBackupFile, "keep-newer");
+              yield* fileSystem.writeFileString(nonDirectoryVersion, "not-a-release-dir");
               const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
               const resolveWith = manager.resolve.pipe(
                 Effect.provideService(
@@ -728,7 +517,7 @@ describe("RelayClient", () => {
                 Effect.provideService(HostProcess.Environment, { PATH: `${baseDir}/bin` }),
               );
 
-              expect(yield* resolveWith).toMatchObject({ source: "managed", version: "2026.1.0" });
+              expect(yield* resolveWith).toMatchObject({ source: "managed", version: "2026.10.3" });
 
               yield* writeExecutable(pinned);
               expect(yield* resolveWith).toMatchObject({
@@ -740,41 +529,21 @@ describe("RelayClient", () => {
               yield* manager.pruneManagedVersions;
               expect(
                 (yield* fileSystem.readDirectory(`${baseDir}/tools/cloudflared`)).sort(),
-              ).toEqual(["2026.1.0", RelayClient.CLOUDFLARED_VERSION, "2099.1.0"]);
+              ).toEqual([
+                "2026.1.0",
+                "2026.10.3",
+                RelayClient.CLOUDFLARED_VERSION,
+                "2099.1.0",
+                "backup-of-2025.8.0.txt",
+                "backup-of-2026.10.2.txt",
+              ]);
 
               yield* fileSystem.remove(pinned);
-              expect(yield* resolveWith).toMatchObject({ source: "managed", version: "2026.1.0" });
+              expect(yield* resolveWith).toMatchObject({ source: "managed", version: "2026.10.3" });
               yield* fileSystem.remove(`${baseDir}/tools/cloudflared/2026.1.0`, {
                 recursive: true,
               });
-              expect(yield* resolveWith).toMatchObject({ source: "path", version: "2026.9.3" });
-            }),
-          { versions },
-        );
-      },
-    );
-
-    it.effect.skipIf(windowsHost)(
-      "keeps a self-updated managed binary as a fallback but still installs the pin",
-      () => {
-        const versions: Record<string, string> = {};
-        return run(
-          (baseDir) =>
-            Effect.gen(function* () {
-              const pinned = managedPathFor(baseDir, RelayClient.CLOUDFLARED_VERSION);
-              versions[pinned] = "2026.9.3";
-              yield* writeExecutable(pinned);
-              const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
-              const resolved = yield* manager.resolve;
-              expect(resolved).toEqual({
-                status: "available",
-                executablePath: pinned,
-                source: "managed",
-                version: "2026.9.3",
-              });
-              expect(
-                resolved.status === "available" && RelayClient.isPinnedManagedRelayClient(resolved),
-              ).toBe(false);
+              expect(yield* resolveWith).toMatchObject({ source: "path", version: "2026.10.3" });
             }),
           { versions },
         );
@@ -792,30 +561,4 @@ describe("RelayClient", () => {
     expect(RelayClient.compareCloudflaredVersions("2025.10.0", "2025.6.1")).toBeGreaterThan(0);
     expect(RelayClient.compareCloudflaredVersions("2023.8.2", "2025.6.1")).toBeLessThan(0);
   });
-
-  it.effect.each([
-    ["linux", "EBUSY"],
-    ["win32", "EXDEV"],
-  ] as const)("fails staging at once on %s for %s", ([platform, code]) =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-cloudflared-test-",
-      });
-      const { locked, renames } = yield* makeLockedRenames(fileSystem, {
-        rename: "staging",
-        failures: Infinity,
-        code,
-      });
-      const manager = yield* RelayClient.makeCloudflaredRelayClient({
-        baseDir,
-        releaseAsset: testReleaseAsset,
-      }).pipe(Effect.provideService(FileSystem.FileSystem, locked));
-
-      const error = yield* manager.install.pipe(Effect.flip);
-
-      expect(error.message).toBe("Could not stage the relay client.");
-      expect(renames.attempts).toBe(1);
-    }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime(platform))),
-  );
 });

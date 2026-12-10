@@ -7,8 +7,8 @@ import {
   ANDROID_PLAY_STORE_URL,
   GITHUB_REPOSITORY_URL,
   IOS_APP_STORE_URL,
-  MARKETING_STATS,
 } from "../lib/site";
+import { MARKETING_STATS } from "../lib/stats";
 import { type JsonLd, jsonLdGraph, organizationJsonLd, websiteJsonLd } from "../lib/seo";
 import { messagesFor } from "../i18n";
 import {
@@ -46,7 +46,7 @@ const {
 const currentLocale = localeInfo(locale);
 const homeHref = localizedHref(locale, "/");
 const downloadHref = localizedHref(locale, "/download");
-// English-only pages still declare themselves, so every page carries hreflang and x-default.
+// English-only pages still declare themselves, so every indexable page carries hreflang and x-default.
 const alternates = localizedPath
   ? LOCALES.map((entry) => ({
       hreflang: entry.code,
@@ -95,8 +95,12 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     <link rel="icon" type="image/png" href="/favicon-16x16.png" sizes="16x16" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
-    {alternates.map((entry) => <link rel="alternate" hreflang={entry.hreflang} href={entry.href} />)}
-    <link rel="alternate" hreflang="x-default" href={defaultAlternate.href} />
+    {!noindex && (
+      <>
+        {alternates.map((entry) => <link rel="alternate" hreflang={entry.hreflang} href={entry.href} />)}
+        <link rel="alternate" hreflang="x-default" href={defaultAlternate.href} />
+      </>
+    )}
     <title>{title}</title>
     <script is:inline type="application/ld+json" set:html={structuredData} />
   </head>
@@ -142,6 +146,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
                 </ul>
               </details>
             )}
+            <a class="nav-link" href="/docs">{t.docs}</a>
             <a class="nav-link" href={downloadHref}>{t.download}</a>
             <a
               class="nav-stars"
@@ -186,6 +191,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
           <div class="footer-links">
             <a href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
             <a href="https://discord.gg/jn4EGJjrvv" target="_blank" rel="noopener noreferrer">Discord</a>
+            <a href="/docs">{t.docs}</a>
             <a href={downloadHref}>{t.download}</a>
             <a href={IOS_APP_STORE_URL} target="_blank" rel="noopener noreferrer">{t.iosApp}</a>
             <a href={ANDROID_PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">{t.androidApp}</a>
@@ -690,12 +696,12 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
       height: 34px;
       padding: 0 8px;
     }
+  }
 
+  /* No room beside Docs and Download; the footer still links GitHub. */
+  @media (max-width: 600px) {
     .nav-stars {
-      height: 34px;
-      gap: 6px;
-      padding: 0 12px;
-      font-size: 12px;
+      display: none;
     }
   }
 </style>

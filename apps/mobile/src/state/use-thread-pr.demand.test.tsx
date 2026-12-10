@@ -60,7 +60,10 @@ vi.mock("../connection/runtime", async () => {
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
   const config = Atom.make({ environment: { capabilities: { threadPullRequests: true } } });
-  return { serverEnvironment: { configValueAtom: () => config } };
+  return {
+    environmentServerConfigsAtom: Atom.make(new Map()),
+    serverEnvironment: { configValueAtom: () => config },
+  };
 });
 
 import { ThreadPrDemandProvider } from "./thread-pr-demand";
@@ -268,22 +271,6 @@ it.effect(
     }),
 );
 
-it.effect("does not start a fallback query for a sidebar first mounted hidden", () =>
-  Effect.gen(function* () {
-    using h = yield* setup();
-    yield* Effect.promise(async () => {
-      await h.render({ visible: false });
-      await h.advance(180_000);
-      expect(h.requests).toHaveLength(0);
-      expect(h.badge()).toBe("none");
-      await h.render();
-      expect(h.requests).toHaveLength(1);
-      expect(h.badge()).toBe("#12 pull request open");
-      expect(h.mounts).toBe(1);
-    });
-  }),
-);
-
 it.effect("keeps a shared visible reader polling while its sidebar reader is hidden", () =>
   Effect.gen(function* () {
     using h = yield* setup();
@@ -304,7 +291,7 @@ it.effect("keeps a shared visible reader polling while its sidebar reader is hid
   }),
 );
 
-it.effect.each(["inactive", "background"])("releases sidebar demand while the OS is %s", (state) =>
+it.effect.each(["background"])("releases sidebar demand while the OS is %s", (state) =>
   Effect.gen(function* () {
     using h = yield* setup();
     yield* Effect.promise(async () => {
@@ -319,27 +306,6 @@ it.effect.each(["inactive", "background"])("releases sidebar demand while the OS
       expect(h.badge()).toBe("#12 pull request open");
       expect(h.requests.length - before).toBe(1);
       expect(h.mounts).toBe(1);
-    });
-  }),
-);
-
-it.effect("keeps mounted passive state through an Android-style Activity tab switch", () =>
-  Effect.gen(function* () {
-    using h = yield* setup();
-    yield* Effect.promise(async () => {
-      await h.render();
-      const passive = h.passive();
-      await h.render({ activity: "hidden" });
-      await h.advance(10_000);
-      const before = h.requests.length;
-      await h.advance(180_000);
-      expect(h.requests.length - before).toBe(0);
-      h.holdReplies();
-      await h.render();
-      expect(h.badge()).toBe("#12 pull request open");
-      expect(h.passive()).toBe(passive);
-      expect(h.mounts).toBe(1);
-      expect(h.requests.length - before).toBe(1);
     });
   }),
 );

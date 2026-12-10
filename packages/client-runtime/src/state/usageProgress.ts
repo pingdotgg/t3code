@@ -1,4 +1,6 @@
 import type { UsageProviderKind, UsageSummary } from "@t3tools/contracts";
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 interface UsageProgressEnvironment {
   readonly label: string;
@@ -30,10 +32,11 @@ export function usageEnvironmentProgress(
 export function updatingProvidersLabel(
   providers: readonly UsageProviderKind[],
   providerLabel: (provider: UsageProviderKind) => string,
+  resolve: M = mFallback,
 ) {
   return providers.length === 1
-    ? `Updating ${providerLabel(providers[0]!)}…`
-    : `Updating ${providers.length} providers…`;
+    ? resolve(msg`Updating ${{ provider: providerLabel(providers[0]!) }}…`)
+    : resolve(msg`Updating ${{ count: providers.length }} providers…`);
 }
 
 export function usageProgress(
@@ -45,6 +48,7 @@ export function usageProgress(
     readonly refreshing?: boolean;
     readonly providerLabel: (provider: UsageProviderKind) => string;
   },
+  resolve: M = mFallback,
 ) {
   const progress = environments.map((environment) => ({
     label: environment.label,
@@ -61,12 +65,12 @@ export function usageProgress(
       waiting.length === 0
         ? providers.length === 0
           ? null
-          : updatingProvidersLabel(providers, providerLabel)
+          : updatingProvidersLabel(providers, providerLabel, resolve)
         : environments.length === 1
-          ? "Updating…"
+          ? resolve(msg("Updating…"))
           : waiting.length === 1
-            ? `Updating ${waiting[0]!.label}…`
-            : `Updating ${waiting.length} environments…`,
+            ? resolve(msg`Updating ${{ environment: waiting[0]!.label }}…`)
+            : resolve(msg`Updating ${{ count: waiting.length }} environments…`),
   };
 }
 
