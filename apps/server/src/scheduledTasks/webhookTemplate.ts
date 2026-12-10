@@ -109,7 +109,8 @@ export function hasWebhookWildcard(expression: string): boolean {
 function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
   let current = root;
   for (const [index, segment] of segments.entries()) {
-    if (current === null || typeof current !== "object") return undefined;
+    if (current === null || typeof current !== "object" || RawJson.isRawJSON(current))
+      return undefined;
     const wildcard = WILDCARD.exec(segment);
     const key = wildcard ? wildcard[1]! : segment;
     if (!Object.hasOwn(current, key)) return undefined;

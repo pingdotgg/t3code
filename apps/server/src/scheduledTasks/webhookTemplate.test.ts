@@ -134,7 +134,7 @@ describe("renderWebhookPrompt", () => {
 
   it("keeps a large JSON integer a number inside an object or list placeholder", () => {
     const rendered = renderWebhookPrompt(
-      "{{body.tweet}} {{body.ids[]}}",
+      "{{body.tweet}} {{body.ids[]}}{{body.tweet.id.rawJSON}}",
       {
         ...githubPullRequest,
         bodyText: '{"tweet":{"id":1869999999999999999},"ids":[9007199254740993,7]}',
@@ -146,6 +146,7 @@ describe("renderWebhookPrompt", () => {
       rendered.prompt,
       '{\n  "id": 1869999999999999999\n} [\n  9007199254740993,\n  7\n]',
     );
+    assert.deepEqual(rendered.missing, ["body.tweet.id.rawJSON"]);
   });
 
   it("resolves a repeated query or form parameter to its first value everywhere", () => {
