@@ -112,6 +112,8 @@ export function openThreadFind(threadKey: string): void {
   });
 }
 
+const NEAR_LENGTH = 120;
+
 export interface PendingThreadFind {
   readonly query: string;
   /** Where find starts, such as the message a palette result came from. */
@@ -186,29 +188,43 @@ export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boole
 }
 
 /**
- * The find a message search result opens, at the matched message: the whole
- * query when the snippet holds it as typed ("vp run dev"), else its longest
- * word, as the most telling ("sidebar" in "fix sidebar"), written as the
- * snippet writes it ("Café" for "cafe", since find matches accents).
+ * The find a message search result opens, on the snippet's hit: the whole query
+ * when the snippet holds it as typed ("vp run dev"), else its longest word
+ * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café").
  */
 export function findForMessageMatch(
   match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId">,
   query: string,
 ): PendingThreadFind {
-  const start = match.messageId ? { start: { entryId: match.messageId, occurrence: 0 } } : {};
-  if (messageSearchTokens(query).exact) {
-    const range = findSearchTokenRanges(match.snippet, query)[0];
-    if (range) return { query: match.snippet.slice(range.start, range.end), ...start };
-  }
-  const together = findMessagePhrase(match.snippet, query);
-  if (together) return { query: match.snippet.slice(together.start, together.end), ...start };
+  const { snippet, messageId } = match;
   const word =
     messageSearchTokens(query).long.reduce(
       (longest, token) => (token.length > longest.length ? token : longest),
       "",
     ) || query;
-  const ranges = findSearchTokenRanges(match.snippet, word);
-  // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria" or "decafe".
-  const shown = ranges.find((range) => isMessageWordAt(match.snippet, range)) ?? ranges[0];
-  return { query: shown ? match.snippet.slice(shown.start, shown.end) : word, ...start };
+  const words = findSearchTokenRanges(snippet, word);
+  const shown =
+    (messageSearchTokens(query).exact ? findSearchTokenRanges(snippet, query)[0] : undefined) ??
+    findMessagePhrase(snippet, query) ??
+    // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria" or "decafe".
+    words.find((range) => isMessageWordAt(snippet, range)) ??
+    words[0];
+  if (!shown)
+    return { query: word, ...(messageId ? { start: { entryId: messageId, occurrence: 0 } } : {}) };
+  return {
+    query: snippet.slice(shown.start, shown.end),
+    ...(messageId
+      ? {
+          start: {
+            entryId: messageId,
+            occurrence: 0,
+            // The message can hold the same text earlier, as in "décafé, then café".
+            near: {
+              before: snippet.slice(0, shown.start).slice(-NEAR_LENGTH),
+              after: snippet.slice(shown.end, shown.end + NEAR_LENGTH),
+            },
+          },
+        }
+      : {}),
+  };
 }
