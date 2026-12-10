@@ -20,6 +20,7 @@ import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as Favicon from "../../../project/ProjectFaviconResolver.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { Tool, Toolkit } from "effect/ai";
 import * as SpacesService from "../../../spaces/SpacesService.ts";
 import { strictSpacePayload, type AdvertisedDocument } from "../../../spaces/InputCodec.ts";
@@ -198,7 +199,7 @@ export const SpacesToolkit = Toolkit.make(
   ),
   tool(
     "t2_spaces_pages_create",
-    C.SpacePageCreateInput,
+    C.SpacePageCreateInput.mapFields(Struct.omit(["blocks"])),
     C.SpacePageCreateResult,
     "Create a root page with the current root-order revision.",
     "createPage",
@@ -310,7 +311,7 @@ export const SpacesToolkit = Toolkit.make(
   ),
   tool(
     "t2_spaces_search",
-    C.SpaceSearchInput,
+    C.SpaceSearchInput.mapFields(Struct.omit(["prefix"])),
     C.SpaceSearchResult,
     "Search indexed current page/block text: canonical JSON query at most 256 UTF-8 bytes/8 terms; at most 50 hits/65536 JSON bytes. Mixed hits, opaque cursor, explicit building/unsupported outcomes; no kind filter or empty-query listing.",
     undefined,

@@ -34,6 +34,8 @@ export const SpaceSharedFormQuestion = Schema.Struct({
 export type SpaceSharedFormQuestion = typeof SpaceSharedFormQuestion.Type;
 
 export const SpaceSharedForm = Schema.Struct({
+  /** Set by form-link responses so the viewer can submit without knowing the page. */
+  blockId: optional(SpaceBlockId),
   viewId: SpaceViewId,
   /** The view name, or the database title when it is empty. */
   title: Schema.String,

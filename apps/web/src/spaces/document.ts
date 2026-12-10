@@ -65,6 +65,7 @@ export function canEditSpaceEditorBlock(block: SpaceBlock) {
     (!runs ||
       runs.every(
         (run) =>
+          run.marks.every((mark) => mark.type !== "thread_mention") &&
           new Set(run.marks.map((mark) => mark.type)).size === run.marks.length &&
           run.marks.filter((m) => m.type === "page_mention" || m.type === "block_mention").length <=
             1,

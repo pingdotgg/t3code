@@ -99,7 +99,9 @@ function references(payload: string) {
           const allowed =
             mark.type === "link"
               ? ["type", "version", "href"]
-              : mark.type === "page_mention" || mark.type === "block_mention"
+              : mark.type === "page_mention" ||
+                  mark.type === "block_mention" ||
+                  mark.type === "thread_mention"
                 ? ["type", "version", "target"]
                 : ["type", "version"];
           return Object.keys(mark).some((key) => !allowed.includes(key));

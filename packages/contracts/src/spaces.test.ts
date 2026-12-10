@@ -1,22 +1,31 @@
 import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
+import { SpaceFormLinkGetResult, SpaceFormLinkStopInput } from "./spaceFormLink.ts";
+import { SpaceSharedForm } from "./spacePageShareForm.ts";
 import {
+  SpaceAllPagesInput,
+  SpaceAllPagesResult,
   SpaceApplyBlockBatchInput,
   SpaceBlock,
   SpaceCapability,
   SpaceCreateInput,
+  SpaceKnownMark,
   SpaceListInput,
   SpaceListResult,
   SpaceMutationReceipt,
   SpaceMutationRequest,
   SpacePageCreateInput,
+  SpacePageDuplicateInput,
+  SpacePageDuplicateResult,
   SpaceReadBlocksInput,
   SpaceReadBlocksResult,
   SpaceReceiptLookupInput,
   SpaceReceiptLookupResult,
   SpaceServiceError,
+  SpaceSearchInput,
   SpaceSetDefaultInput,
+  SpaceTemplateSetInput,
   SpacePageSummary,
   SpacePageListInput,
 } from "./spaces.ts";
@@ -606,5 +615,168 @@ describe("Spaces core protocol", () => {
     expect(() => decodeError({ ...raw, actual: -1 })).toThrow();
     expect(() => decodeError({ ...raw, message: "private request body" })).toThrow();
     expect(() => decodeCapability(true)).toThrow();
+  });
+});
+
+describe("Spaces wave 1 contracts", () => {
+  const strictDecode = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
+    Schema.decodeUnknownSync(schema, strict);
+  const threadMark = {
+    type: "thread_mention",
+    version: 1,
+    target: { environmentId: "environment-1", threadId: "thread-1" },
+  };
+  const paragraph = (marks: unknown[]) => ({
+    id: "block-1",
+    parentId: null,
+    order: "a",
+    type: "paragraph",
+    version: 1,
+    content: { runs: [{ text: "Fix login", marks }] },
+  });
+
+  it("round-trips a thread mention and rejects a partial target", () => {
+    const decodeMark = strictDecode(SpaceKnownMark);
+    expect(decodeMark(threadMark)).toEqual(threadMark);
+    expect(() =>
+      decodeMark({ ...threadMark, target: { environmentId: "environment-1" } }),
+    ).toThrow();
+    expect(() => decodeMark({ ...threadMark, extra: true })).toThrow();
+    expect(() => decodeMark({ ...threadMark, version: 2 })).toThrow();
+    const known = paragraph([threadMark]);
+    expect(encode(decode(known))).toEqual(known);
+    const opaque = paragraph([{ type: "thread_mention", version: 2, anything: [1] }]);
+    expect(encode(decode(opaque))).toEqual(opaque);
+  });
+
+  it("decodes the library listing keys and keeps them optional", () => {
+    const decodeAll = strictDecode(SpaceAllPagesInput);
+    expect(decodeAll({ environmentId: "environment-1" })).toEqual({
+      environmentId: "environment-1",
+    });
+    const input = {
+      environmentId: "environment-1",
+      spaceId: "space-1",
+      sort: { by: "title", direction: "asc" },
+      limit: 50,
+    };
+    expect(decodeAll(input)).toEqual(input);
+    expect(() => decodeAll({ ...input, sort: { by: "size", direction: "asc" } })).toThrow();
+    expect(() => decodeAll({ ...input, sort: { by: "title" } })).toThrow();
+    const result = {
+      items: [
+        { page, spaceTitle: "My space" },
+        { page: { ...page, isTemplate: true }, spaceTitle: "My space", parentTitle: "Parent" },
+      ],
+      catalogRevision: 1,
+      nextCursor: null,
+    };
+    expect(strictDecode(SpaceAllPagesResult)(result)).toEqual(result);
+    expect(() => decodeSummary({ ...page, isTemplate: false })).toThrow();
+  });
+
+  it("carries the search prefix flag", () => {
+    const input = { environmentId: "environment-1", query: "depl", prefix: true };
+    expect(strictDecode(SpaceSearchInput)(input)).toEqual(input);
+    expect(() => strictDecode(SpaceSearchInput)({ ...input, prefix: "yes" })).toThrow();
+  });
+
+  it("creates a page with at most 100 starter blocks", () => {
+    const create = { ...writeContext, spaceId: space.id, baseRootOrderRevision: 0, title: "Notes" };
+    const decodeWithBlocks = strictDecode(SpacePageCreateInput);
+    expect(decodeWithBlocks(create)).toEqual(create);
+    const blocks = Array.from({ length: 100 }, (_, index) => ({
+      ...paragraph([]),
+      id: `block-${index}`,
+    }));
+    expect(decodeWithBlocks({ ...create, blocks })).toEqual({ ...create, blocks });
+    expect(() =>
+      decodeWithBlocks({ ...create, blocks: [...blocks, { ...paragraph([]), id: "extra" }] }),
+    ).toThrow();
+  });
+
+  it("decodes duplicate and template inputs and the duplicate result", () => {
+    const duplicate = { ...writeContext, pageId: page.id, includeSubpages: true };
+    const decodeDuplicate = strictDecode(SpacePageDuplicateInput);
+    expect(decodeDuplicate(duplicate)).toEqual(duplicate);
+    const full = { ...duplicate, title: "Copy", destination: { spaceId: space.id } };
+    expect(decodeDuplicate(full)).toEqual(full);
+    expect(() => decodeDuplicate({ ...duplicate, includeSubpages: undefined })).toThrow();
+    const saved = {
+      status: "saved",
+      ...acknowledgement,
+      page,
+      copied: { pages: 2, blocks: 10 },
+      skipped: { blocks: 1 },
+    };
+    const decodeResult = strictDecode(SpacePageDuplicateResult);
+    expect(decodeResult(saved)).toEqual(saved);
+    expect(decodeResult(conflict)).toEqual(conflict);
+    expect(() => decodeResult({ ...saved, skipped: {} })).toThrow();
+    const template = { environmentId: "environment-1", pageId: page.id, template: true };
+    expect(strictDecode(SpaceTemplateSetInput)(template)).toEqual(template);
+  });
+
+  it("advertises the wave 1 flags and duplicate limits as optional keys", () => {
+    const limits = {
+      maxListRows: 1,
+      maxListResponseBytes: 1,
+      maxBlockWindowBlocks: 1,
+      maxBlockWindowResponseBytes: 1,
+      maxMutationNodes: 1,
+      maxMutationBytes: 1,
+      maxBlockBytes: 1,
+      maxDepth: 1,
+      maxPageBlocks: 1,
+      maxPageBytes: 1,
+      maxIdBytes: 1,
+      maxTitleBytes: 1,
+      maxOrderBytes: 1,
+      maxCursorBytes: 1,
+      maxReceiptBytes: 1,
+      maxReceiptRows: 1,
+      maxReceiptStorageBytes: 1,
+      maxEpochRows: 1,
+      receiptRetentionMs: 1,
+      cleanupBatchRows: 1,
+    };
+    const capability = {
+      version: 2,
+      limits: { ...limits, maxDuplicatePages: 50, maxDuplicateBlocks: 2000 },
+      features: { threadMentions: true, pageLibrary: true, pageDuplicate: true, formLinks: true },
+    };
+    expect(decodeCapability(capability)).toEqual(capability);
+    expect(decodeCapability({ version: 2, limits }).features).toBeUndefined();
+    expect(() => decodeCapability({ ...capability, features: { formLinks: false } })).toThrow();
+    const raw = {
+      _tag: "SpaceLimitExceededError",
+      limit: "maxDuplicatePages",
+      actual: 51,
+      maximum: 50,
+    };
+    expect(encodeError(decodeError(raw))).toEqual(raw);
+  });
+
+  it("scopes a form link to one form view and tags shared forms with their block", () => {
+    const target = { pageId: page.id, blockId: "block-1", viewId: "view-1" };
+    expect(strictDecode(SpaceFormLinkStopInput)(target)).toEqual(target);
+    expect(() => strictDecode(SpaceFormLinkStopInput)({ pageId: page.id })).toThrow();
+    const link = {
+      id: "link-1",
+      ...target,
+      host: "example.t2.codes",
+      createdAt: space.createdAt,
+      expiresAt: space.updatedAt,
+    };
+    const decodeGet = strictDecode(SpaceFormLinkGetResult);
+    expect(decodeGet({ link: null })).toEqual({ link: null });
+    const withUrl = {
+      link: { url: "https://example.t2.codes/shared-page?form=1#f.link-1.sig", link },
+    };
+    expect(decodeGet(withUrl)).toEqual(withUrl);
+    const form = { viewId: "view-1", title: "Intake", questions: [] };
+    const decodeForm = strictDecode(SpaceSharedForm);
+    expect(decodeForm(form)).toEqual(form);
+    expect(decodeForm({ ...form, blockId: "block-1" })).toEqual({ ...form, blockId: "block-1" });
   });
 });

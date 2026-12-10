@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { EnvironmentId, IsoDateTime, PositiveInt } from "./baseSchemas.ts";
+import { EnvironmentId, IsoDateTime, PositiveInt, ThreadId } from "./baseSchemas.ts";
 
 // Provisional editor values; order tokens and persistence are owned by the future service.
 export const StableId = Schema.String.check(Schema.isMinLength(1));
@@ -21,6 +21,12 @@ export const SpaceBlockTarget = Schema.Struct({
   blockId: SpaceBlockId,
 });
 export type SpaceBlockTarget = typeof SpaceBlockTarget.Type;
+
+export const SpaceThreadTarget = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+});
+export type SpaceThreadTarget = typeof SpaceThreadTarget.Type;
 
 export const SPACE_TEXT_COLORS = [
   "gray",
@@ -56,6 +62,11 @@ export const SpaceKnownMark = Schema.Union([
     type: Schema.Literal("block_mention"),
     version: Schema.Literal(1),
     target: SpaceBlockTarget,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread_mention"),
+    version: Schema.Literal(1),
+    target: SpaceThreadTarget,
   }),
 ]);
 export type SpaceKnownMark = typeof SpaceKnownMark.Type;

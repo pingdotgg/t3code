@@ -90,7 +90,13 @@ export function ensureDatabaseLimit(limit: keyof SpaceDatabaseLimits, actual: nu
 }
 type ScalarLimit = Exclude<
   keyof SpaceLimits,
-  "history" | "search" | "assets" | "databases" | "maxReferenceHops"
+  | "history"
+  | "search"
+  | "assets"
+  | "databases"
+  | "maxReferenceHops"
+  | "maxDuplicatePages"
+  | "maxDuplicateBlocks"
 >;
 
 export const limits: SpaceLimits = Object.freeze({

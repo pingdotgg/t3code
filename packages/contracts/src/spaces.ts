@@ -163,6 +163,7 @@ export const SpacePageSummary = Schema.Struct({
   rootOrder: Schema.NullOr(StableId),
   hasChildren: Schema.optionalKey(Schema.Boolean),
   isPinned: Schema.optionalKey(Schema.Boolean),
+  isTemplate: Schema.optionalKey(Schema.Literal(true)),
   location: Schema.optionalKey(SpacePageLocation),
   // Set instead of `location` for a database row; the location union stays closed for older clients.
   row: Schema.optionalKey(Schema.Struct({ dataSourceId: SpaceDataSourceId })),
@@ -217,8 +218,26 @@ export const SpacePageListResult = Schema.Struct({
   mutationAdmission: SpaceMutationAdmission,
 });
 export type SpacePageListResult = typeof SpacePageListResult.Type;
+export const SpaceAllPagesSort = Schema.Struct({
+  by: Schema.Literals(["edited", "created", "title"]),
+  direction: Schema.Literals(["asc", "desc"]),
+});
+export type SpaceAllPagesSort = typeof SpaceAllPagesSort.Type;
+export const SpaceAllPagesInput = Schema.Struct({
+  ...SpaceListInput.fields,
+  spaceId: Schema.optionalKey(SpaceId),
+  sort: Schema.optionalKey(SpaceAllPagesSort),
+});
+export type SpaceAllPagesInput = typeof SpaceAllPagesInput.Type;
 export const SpaceAllPagesResult = Schema.Struct({
-  items: Schema.Array(Schema.Struct({ page: SpacePageSummary, spaceTitle: Schema.String })),
+  items: Schema.Array(
+    Schema.Struct({
+      page: SpacePageSummary,
+      spaceTitle: Schema.String,
+      /** Only for a live sub-page: the title of the page that holds it. */
+      parentTitle: Schema.optionalKey(Schema.String),
+    }),
+  ),
   catalogRevision: NonNegativeInt,
   nextCursor: Schema.NullOr(SpaceCursor),
 });
@@ -227,6 +246,8 @@ export const SpaceSearchInput = Schema.Struct({
   ...SpaceListInput.fields,
   spaceId: Schema.optionalKey(SpaceId),
   query: Schema.String,
+  /** Treat the last term as a prefix so results appear while typing. */
+  prefix: Schema.optionalKey(Schema.Boolean),
 });
 export type SpaceSearchInput = typeof SpaceSearchInput.Type;
 export const SpaceSearchResult = Schema.Struct({
@@ -317,6 +338,8 @@ export const SpacePageCreateInput = Schema.Struct({
   spaceId: SpaceId,
   baseRootOrderRevision: NonNegativeInt,
   title: Schema.String,
+  /** Initial body, applied in the same transaction as the page. */
+  blocks: Schema.optionalKey(Schema.Array(SpaceBlock).check(Schema.isMaxLength(100))),
 });
 export type SpacePageCreateInput = typeof SpacePageCreateInput.Type;
 export const SpacePageCreateResult = Schema.Union([
@@ -329,6 +352,37 @@ export const SpacePageCreateResult = Schema.Union([
   SpaceMutationConflict,
 ]);
 export type SpacePageCreateResult = typeof SpacePageCreateResult.Type;
+export const SpacePageDuplicateInput = Schema.Struct({
+  ...mutationInput,
+  pageId: SpacePageId,
+  includeSubpages: Schema.Boolean,
+  title: Schema.optionalKey(Schema.String),
+  /** Absent places the copy right after the source. */
+  destination: Schema.optionalKey(Schema.Struct({ spaceId: SpaceId })),
+});
+export type SpacePageDuplicateInput = typeof SpacePageDuplicateInput.Type;
+export const SpacePageDuplicateResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("saved"),
+    ...mutationAck,
+    page: SpacePageSummary,
+    copied: Schema.Struct({ pages: NonNegativeInt, blocks: NonNegativeInt }),
+    skipped: Schema.Struct({ blocks: NonNegativeInt }),
+  }),
+  SpaceMutationConflict,
+]);
+export type SpacePageDuplicateResult = typeof SpacePageDuplicateResult.Type;
+export const SpaceTemplateSetInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  pageId: SpacePageId,
+  template: Schema.Boolean,
+});
+export type SpaceTemplateSetInput = typeof SpaceTemplateSetInput.Type;
+export const SpaceTemplateListInput = Schema.Struct({
+  ...SpaceListInput.fields,
+  spaceId: Schema.optionalKey(SpaceId),
+});
+export type SpaceTemplateListInput = typeof SpaceTemplateListInput.Type;
 export const SpacePageUpdateInput = Schema.Struct({
   ...mutationInput,
   pageId: SpacePageId,

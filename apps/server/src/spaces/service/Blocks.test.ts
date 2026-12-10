@@ -359,6 +359,53 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
   );
 
   it.effect(
+    "stores thread mentions, lets the target change and still protects unknown mark fields",
+    () =>
+      fixture(() =>
+        Effect.gen(function* () {
+          const { service, request, page } = yield* boot();
+          const mention = (threadId: string, extra?: string) => ({
+            type: "thread_mention",
+            version: 1,
+            target: { environmentId: "environment-1", threadId },
+            ...(extra ? { extra } : {}),
+          });
+          const withMark = (mark: Schema.Json): C.SpaceBlock => ({
+            ...block("mention"),
+            content: { runs: [{ text: "Fix login", marks: [mark] }] },
+          });
+          const original = withMark(mention("thread-1", "kept"));
+          yield* service.applyBlockBatch(
+            request("mention", 0, [{ kind: "insert", block: original }]),
+          );
+          assert.deepEqual(
+            (yield* service.readBlocks({ ...env, pageId: page.id, revision: 1 })).blocks,
+            [original],
+          );
+          const retargeted = withMark(mention("thread-2", "kept"));
+          assert.equal(
+            (yield* service.applyBlockBatch(
+              request("retarget", 1, [{ kind: "replace", block: retargeted }]),
+            )).status,
+            "saved",
+          );
+          const error = yield* Effect.flip(
+            service.applyBlockBatch(
+              request("strip-extra", 2, [
+                { kind: "replace", block: withMark(mention("thread-2")) },
+              ]),
+            ),
+          );
+          assert.equal(error._tag, "SpaceValidationError");
+          assert.deepEqual(
+            (yield* service.readBlocks({ ...env, pageId: page.id, revision: 2 })).blocks,
+            [retargeted],
+          );
+        }),
+      ),
+  );
+
+  it.effect(
     "preserves opaque fields through reads and unrelated edits and refuses stripping or unsupported creation",
     () =>
       fixture(() =>

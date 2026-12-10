@@ -580,6 +580,7 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
             comments: true,
             databaseHideTitle: true,
             databaseChartFormFeed: true,
+            threadMentions: true,
           });
           const value = {
             ...block("search-moving"),

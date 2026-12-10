@@ -68,6 +68,7 @@ export const make = (rt: Runtime) => {
               comments: true,
               databaseHideTitle: true,
               databaseChartFormFeed: true,
+              threadMentions: true,
             },
           } satisfies C.SpaceCapability;
         }),
