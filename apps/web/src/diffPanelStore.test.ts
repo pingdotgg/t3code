@@ -1,7 +1,7 @@
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   resolveToolCallDiffTarget,
@@ -11,6 +11,9 @@ import {
 } from "./diffPanelStore";
 
 describe("diffPanelStore", () => {
+  const previousTurnId = RunId.make("previous");
+  const latestTurnId = RunId.make("latest");
+
   beforeEach(() => {
     useDiffPanelStore.setState({
       byThreadKey: {},
@@ -42,6 +45,65 @@ describe("diffPanelStore", () => {
       kind: "branch",
       baseRef: null,
     });
+  });
+
+  it.each([
+    { reason: "the selection is a branch", kind: "branch", availableTurnIds: [latestTurnId] },
+    { reason: "no turns are available", kind: "turn", availableTurnIds: [] },
+    {
+      reason: "the selected turn is still available",
+      kind: "turn",
+      availableTurnIds: [latestTurnId, previousTurnId],
+    },
+  ])("skips writes and notifications when $reason", ({ kind, availableTurnIds }) => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const store = useDiffPanelStore.getState();
+    if (kind === "branch") {
+      store.selectGitScope(ref, "branch");
+    } else {
+      store.selectTurn(ref, previousTurnId, "src/app.ts");
+    }
+    const { storage } = useDiffPanelStore.persist.getOptions();
+    using persistWrite = vi.spyOn(storage!, "setItem");
+    const subscriber = vi.fn();
+    using _subscription = { [Symbol.dispose]: useDiffPanelStore.subscribe(subscriber) };
+
+    const previous = useDiffPanelStore.getState();
+    store.reconcileTurnSelection(ref, availableTurnIds);
+
+    expect(useDiffPanelStore.getState()).toBe(previous);
+    expect(subscriber).not.toHaveBeenCalled();
+    expect(persistWrite).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { scope: "file", filePath: "src/app.ts", repository: null },
+    { scope: "repository", filePath: undefined, repository: "packages/api" },
+  ])("replaces a missing turn and preserves its $scope selection", ({ filePath, repository }) => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const store = useDiffPanelStore.getState();
+    const olderTurnId = RunId.make("older");
+    store.selectTurn(ref, olderTurnId);
+    store.selectTurn(ref, previousTurnId, filePath);
+    if (repository !== null) {
+      store.selectTurnRepository(ref, previousTurnId, repository);
+    }
+    const { storage } = useDiffPanelStore.persist.getOptions();
+    using persistWrite = vi.spyOn(storage!, "setItem");
+    const subscriber = vi.fn();
+    using _subscription = { [Symbol.dispose]: useDiffPanelStore.subscribe(subscriber) };
+
+    store.reconcileTurnSelection(ref, [latestTurnId, olderTurnId]);
+
+    expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)]).toEqual({
+      kind: "turn",
+      turnId: latestTurnId,
+      filePath: filePath ?? null,
+      revealRequestId: 2,
+      ...(repository === null ? {} : { repository }),
+    });
+    expect(subscriber).toHaveBeenCalledOnce();
+    expect(persistWrite).toHaveBeenCalledOnce();
   });
 
   it("refreshes a live tool-call target when its source item completes", () => {
