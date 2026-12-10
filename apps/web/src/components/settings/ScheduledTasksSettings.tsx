@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { isSpentOnceTask } from "@t3tools/client-runtime/scheduled-task-spent";
 import { threadTitleMatchesQuery } from "@t3tools/client-runtime/state/thread-search";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -62,6 +63,7 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useNowAfter } from "../../hooks/useDeadline";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
 import {
   useEnvironment,
@@ -834,6 +836,10 @@ function ScheduledTaskRow({
       );
     }
   };
+  const spent = isSpentOnceTask(
+    task,
+    useNowAfter(task.schedule.type === "once" ? Date.parse(task.schedule.runAt) : null),
+  );
   return (
     <SettingsRow
       title={task.title}
@@ -852,6 +858,8 @@ function ScheduledTaskRow({
             ·{" "}
             {task.blockedByPolicy !== undefined ? (
               task.blockedByPolicy
+            ) : spent ? (
+              gt`Finished`
             ) : !task.enabled ? (
               gt`Paused`
             ) : isWebhook ? (
@@ -877,12 +885,14 @@ function ScheduledTaskRow({
       }
       control={
         <div className="flex items-center gap-2">
-          <Switch
-            checked={task.enabled}
-            disabled={busy || !canOperate}
-            aria-label={gt`Enable ${{ title: task.title }}`}
-            onCheckedChange={() => void act("toggle")}
-          />
+          {spent ? null : (
+            <Switch
+              checked={task.enabled}
+              disabled={busy || !canOperate}
+              aria-label={gt`Enable ${{ title: task.title }}`}
+              onCheckedChange={() => void act("toggle")}
+            />
+          )}
           <Menu>
             <MenuTrigger
               render={

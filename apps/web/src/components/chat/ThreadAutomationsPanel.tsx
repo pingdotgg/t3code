@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isSpentOnceTask, onceTaskRunAts } from "@t3tools/client-runtime/scheduled-task-spent";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -19,6 +20,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import { useNowAfterEach } from "../../hooks/useDeadline";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
@@ -48,12 +50,18 @@ function taskScheduleLine(
   timestampFormat: TimestampFormat,
   timeZone: string | undefined,
   resolve: MessageResolver,
+  spent: boolean,
 ) {
   return (
     <>
       {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve)}
       {task.blockedByPolicy !== undefined ? (
         ` · ${task.blockedByPolicy}`
+      ) : spent ? (
+        <>
+          {" · "}
+          <T context="automation state">finished</T>
+        </>
       ) : task.enabled && task.nextRunAt !== null ? (
         <>
           {" · "}
@@ -99,6 +107,7 @@ export function ThreadAutomationsPanel(props: {
   const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
     (task) => task.threadId === props.threadId,
   );
+  const now = useNowAfterEach(onceTaskRunAts(boundTasks));
 
   if (tasksQuery.error === null && boundTasks.length === 0) return null;
 
@@ -202,7 +211,13 @@ export function ThreadAutomationsPanel(props: {
                 <>
                   <p className="font-medium">{task.title}</p>
                   <p className="text-muted-foreground">
-                    {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
+                    {taskScheduleLine(
+                      task,
+                      timestampFormat,
+                      tasksQuery.data?.timeZone,
+                      m,
+                      isSpentOnceTask(task, now),
+                    )}
                   </p>
                 </>
               }
@@ -212,7 +227,13 @@ export function ThreadAutomationsPanel(props: {
                 {task.title}
               </span>
               <p className="truncate text-2xs text-muted-foreground">
-                {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
+                {taskScheduleLine(
+                  task,
+                  timestampFormat,
+                  tasksQuery.data?.timeZone,
+                  m,
+                  isSpentOnceTask(task, now),
+                )}
               </p>
             </SharedTooltipTrigger>
             <SharedTooltipTrigger
@@ -262,16 +283,18 @@ export function ThreadAutomationsPanel(props: {
                 }
               />
             )}
-            <Switch
-              checked={task.enabled}
-              disabled={!canOperate || busyTaskId !== null}
-              aria-label={
-                task.enabled
-                  ? gt`Pause ${{ title: task.title }}`
-                  : gt`Resume ${{ title: task.title }}`
-              }
-              onCheckedChange={(enabled) => void toggleEnabled(task, enabled)}
-            />
+            {isSpentOnceTask(task, now) ? null : (
+              <Switch
+                checked={task.enabled}
+                disabled={!canOperate || busyTaskId !== null}
+                aria-label={
+                  task.enabled
+                    ? gt`Pause ${{ title: task.title }}`
+                    : gt`Resume ${{ title: task.title }}`
+                }
+                onCheckedChange={(enabled) => void toggleEnabled(task, enabled)}
+              />
+            )}
           </li>
         ))}
       </ul>

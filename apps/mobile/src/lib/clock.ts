@@ -22,6 +22,18 @@ export function useNowAfter(deadlineMs: number | null): number {
   return snapshot.nowMs;
 }
 
+/** `Date.now()` re-read as each of `deadlinesMs` passes, so comparisons against them flip on time. */
+export function useNowAfterEach(deadlinesMs: ReadonlyArray<number>): number {
+  const [next, setNext] = useState<number | null>(null);
+  const nowMs = useNowAfter(next);
+  let upcoming: number | null = null;
+  for (const deadline of deadlinesMs) {
+    if (deadline > nowMs && (upcoming === null || deadline < upcoming)) upcoming = deadline;
+  }
+  if (upcoming !== next) setNext(upcoming);
+  return nowMs;
+}
+
 /**
  * `minuteTick`'s UTC `YYYY-MM-DDTHH:mm` as epoch ms. The snapshot carries no
  * offset, and `Date.parse` reads offset-less date-times as local time.
