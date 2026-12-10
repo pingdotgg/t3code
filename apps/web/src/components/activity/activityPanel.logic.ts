@@ -27,8 +27,8 @@ import {
 } from "../../session-logic";
 import { getDisplayModelName } from "../chat/providerIconUtils";
 
-export const ACTIVITY_TOOL_CALL_LIMIT = 40;
-export const ACTIVITY_CHANGED_FILE_LIMIT = 50;
+const ACTIVITY_TOOL_CALL_LIMIT = 40;
+const ACTIVITY_CHANGED_FILE_LIMIT = 50;
 
 export interface ActivityServing {
   readonly model: string;
