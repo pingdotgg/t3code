@@ -429,7 +429,38 @@ describe("question answer paths", () => {
       const config = yield* ServerConfig.ServerConfig;
       const drawing =
         '<draw:custom-shape text:anchor-type="as-char"><svg:desc>Dock map</svg:desc></draw:custom-shape>';
+      const ops = "http://www.idpf.org/2007/ops";
+      const math = "http://www.w3.org/1998/Math/MathML";
+      const svg = "http://www.w3.org/2000/svg";
       const cases = [
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
+            "a.xhtml": [
+              `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="${ops}" xmlns:ops="${ops}"><body>`,
+              "<p>Before <epub:switch>",
+              `<epub:case xmlns:epub="urn:foreign" required-namespace="${math}">skip foreign case</epub:case>`,
+              `<epub:case required-namespace="${math}" required-modules="extra">skip modules</epub:case>`,
+              `<epub:case required-namespace=" ${math} " required-modules="  "><math xmlns="${math}"><semantics><mi>x</mi><annotation>skip annotation</annotation></semantics></math></epub:case>`,
+              `<epub:case required-namespace="${svg}">skip second case</epub:case>`,
+              "<epub:default>skip math fallback</epub:default></epub:switch> after</p>",
+              `<switch xmlns="${ops}"><default xmlns="urn:foreign">skip foreign default</default>`,
+              `<case required-namespace="urn:unsupported">skip unsupported</case><span><ops:case required-namespace="${math}">skip indirect case</ops:case></span><default>`,
+              '<p xmlns="http://www.w3.org/1999/xhtml">Fallback paragraph</p><ops:switch>',
+              `<ops:case required-namespace="${svg}"><svg xmlns="${svg}"><switch><text>SVG switch</text></switch></svg></ops:case>`,
+              "<ops:default>skip SVG fallback</ops:default></ops:switch></default>",
+              "<default>skip second default</default></switch>",
+              "<p>Keep <ops:switch><ops:case>skip missing namespace</ops:case></ops:switch>reading.</p>",
+              `<p>Still <epub:switch><epub:case required-namespace="${math}" hidden="hidden">skip hidden</epub:case><epub:default>skip hidden fallback</epub:default></epub:switch>here.</p>`,
+              "</body></html>",
+            ].join(""),
+          },
+          expected: ["Before x after\nFallback paragraph\nSVG switch\nKeep reading.\nStill here."],
+          absent: ["skip "],
+        },
         {
           ext: "epub",
           bounded: true,
@@ -1763,9 +1794,10 @@ describe("question answer paths", () => {
           bounded: true,
           parts: {
             "content.xml":
-              "<document><text><tracked-changes><changed-region><deletion><change-info><creator>Reviewer</creator></change-info><p>$500</p></deletion></changed-region></tracked-changes><p>Fee <change/>$700</p></text></document>",
+              `<document xmlns:ops="${ops}"><text><tracked-changes><changed-region><deletion><change-info><creator>Reviewer</creator></change-info><p>$500</p></deletion></changed-region></tracked-changes><p>Fee <change/>$700</p>` +
+              "<p><ops:switch><ops:case>First</ops:case><ops:default> second</ops:default></ops:switch></p></text></document>",
           },
-          expected: ["Fee $700"],
+          expected: ["Fee $700", "First second"],
           absent: ["Reviewer", "$500"],
         },
         {
