@@ -11695,6 +11695,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const roster = (tasks: ReadonlyArray<string>, uuid: string) =>
+    claudeSdkFrame({
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: tasks.map((taskId) => ({
+        task_id: taskId,
+        task_type: "local_bash",
+        description: taskId,
+      })),
+      uuid,
+      session_id: WAKE_NATIVE_SESSION,
+    });
+
   it.effect("holds only the background tasks the agent marks awaited, until they end", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
@@ -11703,18 +11716,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       if (awaitBackgroundTasks === undefined) {
         throw new Error("Claude adapter runtime must expose awaitBackgroundTasks.");
       }
-      const roster = (tasks: ReadonlyArray<string>, uuid: string) =>
-        claudeSdkFrame({
-          type: "system",
-          subtype: "background_tasks_changed",
-          tasks: tasks.map((taskId) => ({
-            task_id: taskId,
-            task_type: "local_bash",
-            description: taskId,
-          })),
-          uuid,
-          session_id: WAKE_NATIVE_SESSION,
-        });
       const nextRoster = Effect.fn("nextRoster")(function* (
         matches: (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) => boolean,
       ) {
@@ -11909,18 +11910,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  const backgroundRosterFrame = (taskIds: ReadonlyArray<string>, uuidSuffix: string) =>
-    claudeSdkFrame({
-      type: "system",
-      subtype: "background_tasks_changed",
-      tasks: taskIds.map((taskId) => ({
-        task_id: taskId,
-        task_type: "local_bash",
-        description: taskId,
-      })),
-      uuid: `00000000-0000-4000-8000-0000000004${uuidSuffix}`,
-      session_id: WAKE_NATIVE_SESSION,
-    });
   const backgroundWaitCallFrame = (taskIds: ReadonlyArray<string>) =>
     claudeSdkFrame({
       type: "assistant",
@@ -11954,8 +11943,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     {
       name: "holds a partial match until the stream delivers the other task",
       taskIds: [WAKE_TASK_ID, "second-task"],
-      read: [backgroundRosterFrame([WAKE_TASK_ID], "10")],
-      unread: [backgroundRosterFrame([WAKE_TASK_ID, "second-task"], "11")],
+      read: [roster([WAKE_TASK_ID], "00000000-0000-4000-8000-000000000410")],
+      unread: [roster([WAKE_TASK_ID, "second-task"], "00000000-0000-4000-8000-000000000411")],
       matched: [WAKE_TASK_ID, "second-task"],
     },
   ])("$name", ({ taskIds, read, unread, matched }) =>

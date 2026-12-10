@@ -6280,7 +6280,7 @@ interface ClaudeLiveQueryContext {
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
   // T3 can receive a t3_background_wait call before reading its tool_use frame and the frames
-  // ahead of it. Wait frames read minus calls received, per wait key; negative, one is unread.
+  // ahead of it. Wait frames read minus calls received, per wait key; negative while one is unread.
   readonly backgroundWaitFramesAhead: Map<string, number>;
   streamEnded: boolean;
   transcriptPath: string | undefined;
@@ -7212,7 +7212,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const userActionBackgroundTasksByNativeThread = yield* Ref.make(
           new Map<string, Set<string>>(),
         );
-        // Calls holding until the stream reads their tasks or their own tool_use frame.
+        // Calls holding until the stream reads their tasks or their own tool_use frame, or ends.
         const backgroundWaitWakers = new Set<Deferred.Deferred<void>>();
         const wakeBackgroundWaits = Effect.suspend(() => {
           const wakers = [...backgroundWaitWakers];
@@ -17536,6 +17536,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             needsUserAction,
           }) {
             const waitKey = claudeBackgroundWaitKey(taskIds);
+            const requested = [...new Set(taskIds)];
             const query = yield* Ref.get(queryContext);
             // Claims this call's own tool_use frame, which the stream may not have read yet.
             if (query !== null) {
@@ -17552,7 +17553,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     yield* Ref.get(pendingBackgroundTasksByNativeThread),
                     nativeThreadId,
                   );
-                  const requested = [...new Set(taskIds)];
                   const matched = requested.filter((taskId) => roster.has(taskId));
                   // Until the stream reads this call's frame, a running task can be missing.
                   if (
