@@ -42,7 +42,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
             fontSize={12}
             color={activity.status === "failure" ? theme.danger : theme.muted}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
           >
             {activity.summary}
           </Text>
@@ -108,6 +108,7 @@ function FailureCard(props: {
 
 export type LinkedThreadInspectorProps = DetailRoutes["LinkedThread"] & {
   readonly onMaximize: () => void;
+  readonly onBackToAgents?: () => void;
 };
 
 /**
@@ -168,13 +169,25 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           }}
           actions={{
             items: [
+              ...(inspector.onBackToAgents === undefined
+                ? []
+                : [
+                    {
+                      id: "back-to-agents",
+                      title: m(msg("Agents")),
+                      systemImage: "chevron.left",
+                    },
+                  ]),
               {
                 id: "maximize",
                 title: m(msg("Expand")),
                 systemImage: "arrow.up.left.and.arrow.down.right",
               },
             ],
-            onSelect: () => inspector.onMaximize(),
+            onSelect: (id) => {
+              if (id === "back-to-agents") inspector.onBackToAgents?.();
+              else inspector.onMaximize();
+            },
           }}
         />
       )}
@@ -244,7 +257,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
         <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
           {m(msg("Read-only"))}
         </Text>
-        <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+        <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {working
             ? m(msg`On ${{ label: target.label }} via ${{ via }} · Working`)
             : m(msg`On ${{ label: target.label }} via ${{ via }}`)}

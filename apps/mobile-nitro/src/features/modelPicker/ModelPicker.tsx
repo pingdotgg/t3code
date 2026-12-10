@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import {
   DEFAULT_SERVER_SETTINGS,
   managedRuntimeModeDenial,
@@ -136,19 +137,20 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const draft = useAtomValue(newChatDraftAtom);
   const draftProjectId =
     shell === null && draft !== null && draft.threadId === ref?.threadId ? draft.projectId : null;
-  const draftProject = useAtomValue(
-    ref && draftProjectId
-      ? environmentProjects.projectAtom({
-          environmentId: ref.environmentId,
-          projectId: draftProjectId,
-        })
+  const projectId = shell?.projectId ?? draftProjectId;
+  const project = useAtomValue(
+    ref && projectId
+      ? environmentProjects.projectAtom({ environmentId: ref.environmentId, projectId })
       : NO_PROJECT,
   );
-  const projectId = shell?.projectId ?? draftProjectId;
   const selection: ModelSelection | null =
     settings.modelSelection ??
-    shell?.modelSelection ??
-    (draftProjectId ? defaultNewThreadModel(config, draftProject) : null);
+    (shell
+      ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
+          defaultNewThreadModel(config, project),
+        )
+      : null) ??
+    (draftProjectId ? defaultNewThreadModel(config, project) : null);
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
   return {
@@ -160,7 +162,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
     runtimeMode:
       settings.runtimeMode ??
       shell?.runtimeMode ??
-      (draftProjectId ? defaultNewThreadRuntimeMode(config, draftProject) : "full-access"),
+      (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
   };
 }
 const NO_SHELL = Atom.make(null);
@@ -300,7 +302,13 @@ function SectionHeaderView(props: MainRowMap["header"]) {
     >
       {props.icon !== null ? <Icon name={props.icon} size={13} color={theme.secondary} /> : null}
       {props.driver !== null ? <ProviderIcon driver={props.driver} size={15} /> : null}
-      <Text fontSize={13} fontWeight="semibold" color={theme.secondary} numberOfLines={1}>
+      <Text
+        fontSize={13}
+        fontWeight="semibold"
+        color={theme.secondary}
+        numberOfLines={1}
+        iosRenderer="label"
+      >
         {props.title}
       </Text>
     </View>
@@ -335,6 +343,7 @@ function ModelRowView(props: MainRowMap["model"]) {
           fontWeight={props.selected ? "semibold" : "medium"}
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           ellipsizeMode="tail"
           layout={{ flexShrink: 1 }}
         >
@@ -401,7 +410,7 @@ function LegacyToggleView(props: MainRowMap["legacyToggle"]) {
         layout={{ justifyContent: "center", paddingLeft: 12, paddingRight: 12, minHeight: 44 }}
         style={{ cornerRadius: 12, cornerCurve: "continuous" }}
       >
-        <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={15} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {props.expanded
             ? m(msg({ context: "collapses the list of older models" })`Show less`)
             : m(msg({ context: "expands the list of older models" })`Show more`)}
@@ -435,7 +444,7 @@ function OptionMenuRow(props: {
         paddingBottom: 10,
       }}
     >
-      <Text fontSize={16} color={theme.foreground} numberOfLines={1}>
+      <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
@@ -443,6 +452,7 @@ function OptionMenuRow(props: {
         fontSize={15}
         color={theme.secondary}
         numberOfLines={1}
+        iosRenderer="label"
         ellipsizeMode="tail"
         layout={{ flexShrink: 1 }}
       >
@@ -478,7 +488,13 @@ function OptionToggleRow(props: {
         paddingBottom: 8,
       }}
     >
-      <Text fontSize={16} color={theme.foreground} numberOfLines={1} layout={{ flexShrink: 1 }}>
+      <Text
+        fontSize={16}
+        color={theme.foreground}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flexShrink: 1 }}
+      >
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
@@ -574,6 +590,7 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
             fontSize={13}
             color={theme.tertiary}
             numberOfLines={1}
+            iosRenderer="label"
             ellipsizeMode="tail"
             layout={{ flexShrink: 1 }}
           >

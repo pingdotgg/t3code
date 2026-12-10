@@ -7,6 +7,7 @@ import {
   find,
   previewImageSize,
   parseXml,
+  rubyText,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
@@ -154,11 +155,25 @@ const fontMimeBySignature = new Map([
   ["wOFF", fonts.woff],
   ["wOF2", fonts.woff2],
 ]);
+// Webfont generators still label data URL fonts with these older names.
 const legacyFonts: Record<string, string> = {
   "application/vnd.ms-opentype": "font/otf",
+  "application/x-font-opentype": "font/otf",
+  "font/opentype": "font/otf",
   "application/font-sfnt": "font/ttf",
+  "application/x-font-ttf": "font/ttf",
+  "application/x-font-truetype": "font/ttf",
+  "font/truetype": "font/ttf",
   "application/font-woff": "font/woff",
+  "application/x-font-woff": "font/woff",
+  "application/font-woff2": "font/woff2",
 };
+// Browsers and older tools also label JPEG data URLs, manifest items, and objects image/jpg.
+const legacyImages: Record<string, string> = { "image/jpg": "image/jpeg" };
+function normalizeImageMime(mime: string | undefined) {
+  const normalized = mime?.trim().toLowerCase();
+  return normalized && Object.hasOwn(legacyImages, normalized) ? legacyImages[normalized]! : mime;
+}
 const audiovisual: Record<string, string> = {
   mp3: "audio/mpeg",
   m4a: "audio/mp4",
@@ -183,6 +198,8 @@ const shortTitle = (value: string) =>
     .replace(/[\uD800-\uDBFF]$/, "") || undefined;
 
 function navLabelText(node: XmlNode): string {
+  if (node.name === "br") return " ";
+  if (node.name === "ruby") return rubyText(node, navLabelText);
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
@@ -256,6 +273,26 @@ function cssUnescape(value: string) {
       return String.fromCodePoint(valid ? code : 0xfffd);
     },
   );
+}
+
+// An @import condition is an optional layer, an optional supports() and a media query list.
+function importCondition(condition: string) {
+  const layer = /^layer(?:\(\s*([^\s(){};]+)\s*\)|(?![\w(-]))\s*/i.exec(condition);
+  return {
+    layer: layer ? (layer[1] ?? "") : undefined,
+    ...supportsCondition(condition.slice(layer?.[0].length ?? 0)),
+  };
+}
+
+function supportsCondition(condition: string): { supports?: string; media: string } {
+  if (!/^supports\(/i.test(condition)) return { media: condition };
+  let depth = 0;
+  for (let i = 8; i < condition.length; i++) {
+    if (condition[i] === "(") depth++;
+    else if (condition[i] === ")" && --depth === 0)
+      return { supports: condition.slice(9, i), media: condition.slice(i + 1).trim() };
+  }
+  return { media: condition };
 }
 
 function localPath(archive: JSZip, base: string, href: string) {
@@ -338,7 +375,7 @@ export async function openEpub(archive: JSZip) {
   >();
   for (const [id, item] of manifest) {
     const path = localPath(archive, rootfile, item.href ?? "");
-    const mime = item["media-type"];
+    const mime = normalizeImageMime(item["media-type"]);
     if (path && mime) {
       media.set(path, mime);
       if (
@@ -523,11 +560,12 @@ export async function openEpub(archive: JSZip) {
     }
 
     function embeddedAsset(source: string, kind: "raster" | "font"): string {
-      const header = /^data:([\w.+-]+\/[\w.+-]+)?;base64,/i.exec(source);
+      const header = /^data:([\w.+-]+\/[\w.+-]+)?(?:;[\w.+-]+=[\w.+-]+)*;base64,/i.exec(source);
       if (!header) return "";
       const declared = header[1]?.toLowerCase();
+      const legacy = kind === "font" ? legacyFonts : legacyImages;
       const expectedMime =
-        declared && (Object.hasOwn(legacyFonts, declared) ? legacyFonts[declared] : declared);
+        declared && (Object.hasOwn(legacy, declared) ? legacy[declared] : declared);
       if (expectedMime && !Object.values(kind === "font" ? fonts : images).includes(expectedMime))
         return "";
       const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${source}`;
@@ -717,8 +755,9 @@ export async function openEpub(archive: JSZip) {
     const styles: { css: string; media: string }[] = [];
     const stylePaths = new Set<string>();
     let styleBytes = 0;
+    let anonymousLayers = 0;
     // Media queries cannot be joined with "and" ("screen and print" is invalid), so an import's
-    // condition under an outer query nests as @media blocks around the imported sheet.
+    // media under an outer query, and any supports(), nest as blocks around the imported sheet.
     async function addStyle(
       css: string,
       base: string,
@@ -729,6 +768,12 @@ export async function openEpub(archive: JSZip) {
       styleBytes += css.length;
       if (depth >= 8 || styleBytes > 1024 * 1024 || styles.length >= 64) return;
       css = css.replace(/^\uFEFF/, "").replace(/^\s*@charset\s+["'][^"']+["']\s*;/i, "");
+      // `@layer a, b;` may precede `@import`, so it waits here until the first import that runs.
+      let layers =
+        /^(?:(?=((?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/)*))\1@layer(?=\s|\/\*)(?=((?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|[^;{}"'/])*))\2;)*/i.exec(
+          css,
+        )![0];
+      css = css.slice(layers.length);
       // `(?=(x))\1` makes the target and the tail atomic; backtracking into them is quadratic.
       const prelude =
         /^\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@import\s+(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
@@ -739,29 +784,38 @@ export async function openEpub(archive: JSZip) {
           base,
           cssUnescape(match[1] ?? match[2] ?? match[3] ?? ""),
         );
-        const condition = match[5]?.trim() ?? "";
+        const { layer, supports, media } = importCondition(match[5]?.trim() ?? "");
         if (target && !stylePaths.has(target)) {
+          if (layers) {
+            const block = nested.reduceRight((inner, prelude) => `${prelude}{${inner}}`, layers);
+            styles.push({ css: block.replaceAll(/<(?=\/style)/gi, "\\3c "), media: query });
+            layers = "";
+          }
           stylePaths.add(target);
           const imported = await archive.file(target)!.async("string");
-          await addStyle(
-            imported,
-            target,
-            query || condition,
-            depth + 1,
-            query && condition ? [...nested, condition] : nested,
-          );
+          await addStyle(imported, target, query || media, depth + 1, [
+            ...nested,
+            ...(supports === undefined ? [] : [`@supports (${supports})`]),
+            ...(query && media ? [`@media ${media}`] : []),
+            // Innermost, so the layer is only declared when the conditions match. A sheet with its own
+            // imports is emitted in several blocks, and each bare `@layer{}` would be a separate layer.
+            ...(layer === undefined
+              ? []
+              : [`@layer ${layer || `--t3-epub-anonymous-${anonymousLayers++}`}`]),
+          ]);
           stylePaths.delete(target);
         }
       }
+      css = layers + css;
       if (css.trim()) {
-        // @namespace is invalid inside @media, so it stays ahead of the nested blocks.
+        // @namespace is invalid inside conditional rules, so it stays ahead of the nested blocks.
         const namespaces =
           /^(?:\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@namespace\s[^;{]*;)*/i.exec(css)![0];
         styles.push({
           css: (
             namespaces +
             nested.reduceRight(
-              (inner, condition) => `@media ${condition}{${inner}}`,
+              (inner, prelude) => `${prelude}{${inner}}`,
               await cssUrls(css.slice(namespaces.length), base),
             )
           )
@@ -798,7 +852,7 @@ export async function openEpub(archive: JSZip) {
       const formTag = namespace === undefined && formTags.has(tag);
       if (tag === "object" && namespace === undefined) {
         const target = localPath(archive, base, node.attrs.data ?? "");
-        const type = node.attrs.type?.trim().toLowerCase();
+        const type = normalizeImageMime(node.attrs.type?.trim().toLowerCase());
         const ext = target ? extension(target) : "";
         const imageObject =
           target &&
@@ -874,9 +928,12 @@ export async function openEpub(archive: JSZip) {
         if (tag !== "source" && node.attrs.muted !== undefined) props += " muted";
         if (tag === "video") {
           props += " playsinline";
-          const posterHref = node.attrs.poster ?? "";
-          const poster = await resource(localPath(archive, base, posterHref));
-          if (poster) props += attr("poster", poster + urlFragment(posterHref));
+          const posterHref = (node.attrs.poster ?? "").trim();
+          const embedded = /^data:/i.test(posterHref);
+          const poster = embedded
+            ? embeddedAsset(posterHref, "raster")
+            : await resource(localPath(archive, base, posterHref));
+          if (poster) props += attr("poster", poster + (embedded ? "" : urlFragment(posterHref)));
         }
       }
       if (namespace === undefined && tag === "track") {
@@ -970,7 +1027,7 @@ export async function openEpub(archive: JSZip) {
       if (body)
         for (const node of find(body, "style")) await addStyle(text(node), path, node.attrs.media);
       const title = [...(head ? find(head, "title") : []), ...find(body ?? root, "h1")]
-        .map((heading) => shortTitle(text(heading)))
+        .map((heading) => shortTitle(navLabelText(heading)))
         .find(Boolean);
       const content = body ?? html ?? root;
       let markup = "";

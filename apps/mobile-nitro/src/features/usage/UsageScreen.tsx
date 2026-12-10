@@ -469,7 +469,7 @@ function ChartCard(props: {
                   ? formatUsd(scrubbed.total, locale)
                   : formatTokens(scrubbed.total, locale)}
               </Text>
-              <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+              <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
                 {scrubbed.values.length > 0
                   ? scrubbed.values
                       .map(
@@ -489,7 +489,13 @@ function ChartCard(props: {
           )}
         </View>
         {props.progressLabel === null ? null : (
-          <Text fontSize={14} color={theme.working} numberOfLines={1} layout={{ maxWidth: 180 }}>
+          <Text
+            fontSize={14}
+            color={theme.working}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ maxWidth: 180 }}
+          >
             {props.progressLabel}
           </Text>
         )}
@@ -711,7 +717,8 @@ function CostShareBar(props: {
 }) {
   const theme = useTheme();
   const visible = props.segments.filter((segment) => segment.value > 0);
-  if (visible.length === 0) return null;
+  const total = visible.reduce((sum, segment) => sum + segment.value, 0);
+  if (total <= 0) return null;
   return (
     <View layout={{ gap: 12, padding: 16 }}>
       <View layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
@@ -728,7 +735,8 @@ function CostShareBar(props: {
         {visible.map((segment) => (
           <View
             key={segment.label}
-            layout={{ flex: segment.value }}
+            // Grow by percent share: flex-grow values summing under 1 leave part of the track empty.
+            layout={{ flex: (segment.value / total) * 100 }}
             style={{ background: segment.color, cornerRadius: 2 }}
           />
         ))}
@@ -853,10 +861,10 @@ function ModelsSection(props: { readonly merged: MergedUsage; readonly metric: U
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 16 }}>
               <Dot color={colors[model.provider]} size={10} />
               <View layout={{ flex: 1, gap: 2 }}>
-                <Text fontSize={16} color={theme.foreground} numberOfLines={1}>
+                <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
                   {model.model}
                 </Text>
-                <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+                <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
                   {detail}
                 </Text>
               </View>

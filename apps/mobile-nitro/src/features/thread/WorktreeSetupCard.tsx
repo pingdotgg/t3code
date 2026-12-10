@@ -231,7 +231,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
           fontSize={14}
           color={failed ? theme.danger : running ? theme.working : theme.secondary}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {label}
@@ -298,7 +298,7 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps) {
       style={{ borderColor: theme.border, cornerRadius: 999 }}
     >
       <ActivityIndicator />
-      <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+      <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
         {m(msg("Background setup"))}
       </Text>
     </Pressable>
@@ -338,7 +338,7 @@ function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps) {
         fontSize={14}
         color={theme.danger}
         numberOfLines={1}
-        iosRenderer="core-text"
+        iosRenderer="label"
         layout={{ flex: 1 }}
       >
         {label}
@@ -384,7 +384,7 @@ export function WorktreePreparingHeader() {
           fontSize={14}
           color={theme.working}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {m(msg("Setting up worktree…"))}
@@ -525,7 +525,7 @@ function StageRow(props: {
               : theme.secondary
         }
         numberOfLines={1}
-        iosRenderer="core-text"
+        iosRenderer="label"
         layout={{ flex: 1 }}
       >
         {label}
@@ -535,7 +535,7 @@ function StageRow(props: {
           fontSize={11}
           color={theme.secondary}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
           layout={{ flexShrink: 1 }}
         >
           {detail}
@@ -578,7 +578,7 @@ function OutputTail(props: { readonly lines: ReadonlyArray<string>; readonly fai
           lineHeight={18}
           color={props.failed ? theme.danger : theme.secondary}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
         >
           {props.lines[props.lines.length - OUTPUT_TAIL_SLOTS.length + slot] || "\u00a0"}
         </Text>

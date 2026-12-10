@@ -22,7 +22,7 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
-// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText strips only CSI.
+// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText leaves OSC.
 const NOTEBOOK_OSC_PATTERN =
   /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/gu;
 const notebookPlainText = (text: string) =>
@@ -55,7 +55,7 @@ function base64ImageFits(base64: string) {
 function htmlImagesFit(html: string) {
   // HTML attribute entities can obscure a data URL until the client parses it.
   for (const match of decodeHTMLAttribute(html).matchAll(
-    /(?<=[\t\n\f\r "'/])src[\t\n\f\r ]*=[\t\n\f\r ]*(["'])[\t\n\f\r ]*data:image\/(?:png|jpeg|gif|webp);base64,([a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2})\1|data:image\/(?:png|jpeg|gif|webp);base64,([a-z\d+/]*={0,2})/gi,
+    /(?<=[\t\n\f\r "'/])src[\t\n\f\r ]*=[\t\n\f\r ]*(["'])[\t\n\f\r ]*data:image\/(?:png|jpe?g|gif|webp);base64,([a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2})\1|data:image\/(?:png|jpe?g|gif|webp);base64,([a-z\d+/]*={0,2})/gi,
   ))
     if (!base64ImageFits(match[2]?.replaceAll(/[\t\n\f\r ]/g, "") ?? match[3]!)) return false;
   return true;
@@ -111,12 +111,18 @@ function odfStyleHidden(
   return undefined;
 }
 // Writer saves bold, italic, underline and strikethrough as character or paragraph style properties, like RTF's \b, \i, \ul and \strike.
-function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph", name = "") {
+// Impress keeps a shape's text formatting in its drawing (graphic) style, such as the bold Shapes style,
+// and a placeholder's in its presentation style, whose bullet list has text properties of its own.
+function odfStyleMarks(
+  styles: Map<string, XmlNode>,
+  family: "text" | "paragraph" | "graphic" | "presentation",
+  name = "",
+) {
   const found: Partial<Record<string, string>> = {};
   let style = styles.get(`auto\n${family}\n${name}`) ?? styles.get(`common\n${family}\n${name}`);
   for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
     seen.add(style);
-    const properties = find(style, "style:text-properties")[0]?.attrs ?? {};
+    const properties = find(style, "style:text-properties", "text:list-style")[0]?.attrs ?? {};
     for (const key of [
       "fo:font-weight",
       "fo:font-style",
@@ -178,7 +184,11 @@ async function odfHtml(
   hidden = false,
   // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
   script: "sup" | "sub" | null = null,
+  // CSS draws underline and strikethrough through every descendant, so they wrap text, letting a span turn them off.
+  decorations: readonly ("u" | "s")[] = [],
 ): Promise<string> {
+  const decorate = (value: string) =>
+    decorations.reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, value);
   const slideNumber = node.name === "text:page-number" && odfSlide && text(node) === "<number>";
   if (
     hidden &&
@@ -192,12 +202,15 @@ async function odfHtml(
     return pipe(
       slideNumber ? String(odfSlide) : text(node),
       escape,
+      (value) => (value ? decorate(value) : value),
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
       boundedMarkup,
     );
   if (node.name === "text:s" || node.name === "text:tab")
     return boundedMarkup(
-      `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
+      decorate(
+        `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
+      ),
     );
   if (node.name === "text:line-break") return boundedMarkup("<br>");
   if (node.name === "text:hidden-text") {
@@ -205,7 +218,7 @@ async function odfHtml(
     const fieldHidden = odfFieldHidden(node);
     if (fieldHidden) return "";
     if (fieldHidden === false && value !== undefined)
-      return hidden ? "" : pipe(value, escape, boundedMarkup);
+      return hidden ? "" : pipe(value, escape, decorate, boundedMarkup);
   }
   if (node.name === "text:p" || node.name === "text:h") {
     // A frame or note anchored here holds its own paragraphs, whose fields do not hide this one.
@@ -230,7 +243,7 @@ async function odfHtml(
         ? `${open[0]}${boundedMarkup(mark)}${html.slice(open[0].length)}`
         : `${boundedMarkup(`<p>${mark}</p>`)}${html}`,
     );
-    return boundedMarkup(mark);
+    return boundedMarkup(decorate(mark));
   }
   if (node.name === "draw:image") {
     const src = await imageData(
@@ -273,6 +286,7 @@ async function odfHtml(
           .join(" ")
       : "";
   let children = "";
+  const runs: [string, boolean][] = [];
   const paragraph = node.name === "text:p" || node.name === "text:h";
   const childHidden =
     node.name === "text:span" || paragraph
@@ -307,11 +321,26 @@ async function odfHtml(
   const style =
     node.name === "text:span" || paragraph
       ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
-      : undefined;
-  // A paragraph in a frame inside raised text sits at its own style's position.
-  const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
-  const parts: [string, readonly string[]][] = [];
-  for (const child of node.children) {
+      : node.name.startsWith("draw:") && node.attrs["draw:style-name"]
+        ? odfStyleMarks(listStyles, "graphic", node.attrs["draw:style-name"])
+        : node.name.startsWith("draw:") && node.attrs["presentation:style-name"]
+          ? odfStyleMarks(listStyles, "presentation", node.attrs["presentation:style-name"])
+          : undefined;
+  // A drawing drops the formatting of the text it is anchored in; its paragraphs inherit the shape's.
+  const drawing = node.name.startsWith("draw:") && node.name !== "draw:text-box";
+  const childScript = style?.script !== undefined ? style.script : drawing ? null : script;
+  const inherited = drawing ? [] : decorations;
+  const childDecorations = style
+    ? (["u", "s"] as const).filter(
+        (mark) =>
+          !style.off.includes(mark) && (style.marks.includes(mark) || inherited.includes(mark)),
+      )
+    : inherited;
+  const inline = paragraph || node.name === "text:span";
+  // Links render as their contents, so a frame inside one is still split out of these marks.
+  for (const child of inline
+    ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
+    : node.children) {
     const html = await odfHtml(
       child,
       archive,
@@ -323,17 +352,22 @@ async function odfHtml(
       listEnds,
       childHidden,
       childScript,
+      childDecorations,
     );
     children += html;
-    const off =
-      paragraph && child.name === "text:span"
-        ? odfStyleMarks(listStyles, "text", child.attrs["text:style-name"]).off
-        : [];
-    const last = parts.at(-1);
-    if (last && last[1].join() === off.join()) last[0] += html;
-    else parts.push([html, off]);
+    // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
+    // it around them, so frames sit outside the marks of the paragraph or span they are anchored in.
+    // Writer gives a frame inside formatted text a span of its own.
+    const frame =
+      inline &&
+      (child.name.startsWith("draw:") ||
+        (child.name === "text:span" &&
+          child.children.length > 0 &&
+          child.children.every((item) => item.name.startsWith("draw:"))));
+    const last = runs.at(-1);
+    if (last && last[1] === frame) last[0] += html;
+    else if (html) runs.push([html, frame]);
   }
-  if (!parts.length) parts.push(["", []]);
   if (paragraph && childHidden && !children) return "";
   const tags: Record<string, string> = {
     "text:p": "p",
@@ -350,21 +384,24 @@ async function odfHtml(
   const level = node.name === "text:h" ? Number(node.attrs["text:outline-level"]) : NaN;
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
-  if (!tag || (tag === "span" && childHidden)) return children;
+  if (tag === "span" && childHidden) return children;
   const { marks, normalWeight, normalStyle } = style ?? {
     marks: [],
     normalWeight: false,
     normalStyle: false,
   };
   // Writer's heading styles are bold; a <strong> inside an already bold heading would render heavier.
-  // CSS draws underline and strikethrough through every descendant, so a span that turns them off sits outside them.
-  const content = parts
-    .map(([html, off]) =>
-      marks
-        .filter((mark) => (mark !== "strong" || node.name !== "text:h") && !off.includes(mark))
-        .reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, html),
-    )
-    .join("");
+  const wrap = (inner: string) =>
+    marks
+      .filter((mark) => mark === "em" || (mark === "strong" && node.name !== "text:h"))
+      .reduceRight((value, mark) => `<${mark}>${value}</${mark}>`, inner);
+  const content = runs.length
+    ? runs.map(([html, frame]) => (frame ? html : wrap(html))).join("")
+    : wrap(children);
+  if (!tag) {
+    reserveMarkup(content.length - children.length);
+    return content;
+  }
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
@@ -610,7 +647,13 @@ export async function openDocument(
   ])
     for (const style of find(part, "style:style", "office:body")) {
       const family = style.attrs["style:family"];
-      if ((family === "text" || family === "paragraph") && style.attrs["style:name"])
+      if (
+        (family === "text" ||
+          family === "paragraph" ||
+          family === "graphic" ||
+          family === "presentation") &&
+        style.attrs["style:name"]
+      )
         listStyles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
     }
   const rendered = [];
@@ -740,6 +783,7 @@ const RTF_CHARACTERS = new Map([
   ["emspace", "\u2003"],
   ["qmspace", "\u2005"],
   ["zwbo", "\u200b"],
+  ["zwnbo", "\u2060"],
   ["zwnj", "\u200c"],
   ["zwj", "\u200d"],
   ["ltrmark", "\u200e"],
@@ -749,6 +793,10 @@ const RTF_CHARACTERS = new Map([
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
+const RTF_MAC_CYRILLIC = "x-mac-cyrillic";
+
+// Code page decoders set ignoreBOM: each decode reads a text fragment that can begin with a
+// literal U+FEFF.
 const rtfCodePageLabel = (codePage: number) =>
   (
     {
@@ -761,6 +809,7 @@ const rtfCodePageLabel = (codePage: number) =>
       950: "big5",
       874: "windows-874",
       10000: "macintosh",
+      10007: RTF_MAC_CYRILLIC,
       54936: "gb18030",
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;
@@ -834,8 +883,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let encodedLength = 0;
   const decodeBytes = () => {
     if (!encodedLength) return;
+    const decoder = fonts.get(state.font) ?? state.decoder;
+    const text = decoder.decode(encoded.subarray(0, encodedLength));
+    // Microsoft CP10007 and the browser's Mac Cyrillic decoder differ at three byte values.
     run += escape(
-      (fonts.get(state.font) ?? state.decoder).decode(encoded.subarray(0, encodedLength)),
+      decoder.encoding === RTF_MAC_CYRILLIC
+        ? text.replaceAll("Ґ", "¢").replaceAll("ґ", "∂").replaceAll("€", "¤")
+        : text,
     );
     encodedLength = 0;
   };
@@ -975,8 +1029,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const label = (
           {
             0: "windows-1252",
-            1: state.decoder.encoding,
             77: "macintosh",
+            89: RTF_MAC_CYRILLIC,
             128: "shift_jis",
             129: "euc-kr",
             134: "gbk",
@@ -993,7 +1047,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             255: "ibm866",
           } as Record<number, string>
         )[arg];
-        if (label) fonts.set(state.font, new TextDecoder(label));
+        if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
+        else if (arg === 1) fonts.delete(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
@@ -1004,7 +1059,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
-          fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg)));
+          fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }));
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }
@@ -1037,7 +1092,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "mac") state.decoder = new TextDecoder("macintosh");
       else if (word === "ansicpg") {
         try {
-          state.decoder = new TextDecoder(rtfCodePageLabel(arg));
+          state.decoder = new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true });
         } catch {
           throw new PreviewError({ code: "rtf-code-page" });
         }

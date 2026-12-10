@@ -38,9 +38,8 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
   indexedMessageCondition,
-  MARKDOWN_LINK,
-  messageSearchText,
   nonPlaceholderMessageCondition,
+  plainSearchText,
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
@@ -93,7 +92,7 @@ const SearchRequest = Schema.Struct({
       }),
     ),
   ),
-  /** For each short word outside ASCII, the spellings a hit must contain one of. */
+  /** For each short word outside ASCII and folded Latin letters, the spellings a hit must contain one of. */
   shortSpellings: Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
   /** How many of the newest hits to read. */
   hitLimit: Schema.Number,
@@ -145,7 +144,9 @@ function shortTokenSpellings(token: string): ReadonlyArray<string> {
       return index > 0 && index === chars.length - 1 ? ["σ", "ς", "Σ"] : [char, "Σ"];
     }
     const plain = char.normalize("NFD").replace(/\p{M}/gu, "");
-    return [char, char.toUpperCase(), plain, plain.toUpperCase()];
+    // A plain letter also matches its accented forms, as Turkish "İ" for "i".
+    const accented = /^[a-z]$/.test(char) ? (accentedForms.get(char) ?? []) : [];
+    return [char, char.toUpperCase(), plain, plain.toUpperCase(), ...accented];
   };
   const spellings = chars.reduce<ReadonlyArray<string>>(
     (prefixes, char, index) =>
@@ -166,6 +167,8 @@ const accentedForms = Map.groupBy(
   (char) => foldSearchQuery(char),
 );
 const ACCENTED_LATIN = new Set([...accentedForms.values()].flat());
+const isLatinSubstringToken = (token: string) =>
+  Array.from(token).every((char) => !NON_ASCII.test(char) || ACCENTED_LATIN.has(char));
 // Only an accented token, or text that may hold one of those letters (by UTF-8
 // lead byte), needs the GLOB: lower() already folds ASCII case.
 const MESSAGE_HOLDS_ACCENTED_LATIN = [
@@ -200,7 +203,7 @@ function buildMessageSearch(
   if (long.length === 0) return null;
   // Two-character CJK words are too short for trigrams.
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
-  const narrowing = short.filter((token) => !NON_ASCII.test(token));
+  const narrowing = short.filter(isLatinSubstringToken);
   const phrases = long.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
@@ -218,7 +221,7 @@ function buildMessageSearch(
       accentInsensitive: accentInsensitiveGlob(token),
       accented: Array.from(token).some((char) => ACCENTED_LATIN.has(char)),
     })),
-    shortSpellings: short.filter((token) => NON_ASCII.test(token)).map(shortTokenSpellings),
+    shortSpellings: short.filter((token) => !isLatinSubstringToken(token)).map(shortTokenSpellings),
   };
 }
 
@@ -358,7 +361,7 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
 }
 
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
-// Both paths narrow ASCII tokens with Latin-1 and Extended-A/B/Additional accent variants.
+// Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without FTS5 trigrams, or for two-character CJK words, scan the same eligible messages;
 // accented queries and non-Latin case can still miss: "fermée"/"fermee", "ОШИБКА"/"ошибка".
 export const messageHitsQuery = (
@@ -391,7 +394,7 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            ${messageSearchText(sql)} AS text,
+            json_extract(messages.payload_json, '$.text') AS text,
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
@@ -407,7 +410,7 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            ${messageSearchText(sql)} AS text,
+            json_extract(messages.payload_json, '$.text') AS text,
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_message_search
           INNER JOIN orchestration_v2_projection_messages AS messages
@@ -728,7 +731,7 @@ export const make = Effect.gen(function* () {
     for (const row of rows) {
       // A thread shows a link as its text, so messages are matched as they read. Webhook URL
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
-      const text = withoutWebhookUrlToken(row.text.replace(MARKDOWN_LINK, "$2"));
+      const text = withoutWebhookUrlToken(plainSearchText(row.text));
       const match = matchMessage(text);
       if (match === null) continue;
       const hit = { row, text, quality: match.quality, offset: match.offset };
