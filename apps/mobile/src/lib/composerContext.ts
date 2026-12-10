@@ -1,5 +1,7 @@
 import {
   collectComposerModelMentions,
+  formatComposerModelMention,
+  isComposerModelMentionConfirmed,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
@@ -27,6 +29,7 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   isImageReferencesOnly,
+  markdownCodeRanges,
   sanitizeComposerContextLabel,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -153,14 +156,24 @@ export function collectComposerModelTokens(
   knownModels: { has(source: string): boolean },
   preserveTrailingFrom: ReadonlyArray<ComposerModelMentionOccurrence> = [],
 ): ReadonlyArray<ComposerModelMentionOccurrence> {
-  return collectComposerModelMentions(text).filter(
+  const mentions = collectComposerModelMentions(text, {
+    isKnownModel: (instanceId, model) =>
+      knownModels.has(formatComposerModelMention(instanceId, model)),
+  }).filter(
     (mention) =>
       knownModels.has(mention.source) &&
-      (/\s/u.test(text[mention.end] ?? "") ||
+      (isComposerModelMentionConfirmed(text, mention) ||
         preserveTrailingFrom.some(
           (token) => token.start === mention.start && token.source === mention.source,
         )),
   );
+  if (mentions.length === 0) return mentions;
+  const code = markdownCodeRanges(text);
+  return code.length === 0
+    ? mentions
+    : mentions.filter(
+        (mention) => !code.some((range) => mention.start < range.end && mention.end > range.start),
+      );
 }
 
 export function composerContextEditorTokens(

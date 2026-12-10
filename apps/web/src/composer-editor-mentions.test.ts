@@ -95,6 +95,80 @@ describe("splitPromptIntoComposerSegments", () => {
       { type: "text", text: " please" },
     ]);
   });
+
+  it("splits model mentions bounded by CJK punctuation or curly quotes without truncating custom slugs", () => {
+    expect(
+      splitPromptIntoComposerSegments(
+        "对比（model:codex/gpt-5.4）、“model:claude/opus”和‘model:codex/gpt-5.4’〘model:codex/gpt-5.4〙〚model:claude/opus〛",
+      ),
+    ).toEqual([
+      { type: "text", text: "对比（" },
+      { type: "model", instanceId: "codex", model: "gpt-5.4", source: "model:codex/gpt-5.4" },
+      { type: "text", text: "）、“" },
+      { type: "model", instanceId: "claude", model: "opus", source: "model:claude/opus" },
+      { type: "text", text: "”和‘" },
+      { type: "model", instanceId: "codex", model: "gpt-5.4", source: "model:codex/gpt-5.4" },
+      { type: "text", text: "’〘" },
+      { type: "model", instanceId: "codex", model: "gpt-5.4", source: "model:codex/gpt-5.4" },
+      { type: "text", text: "〙〚" },
+      { type: "model", instanceId: "claude", model: "opus", source: "model:claude/opus" },
+      { type: "text", text: "〛" },
+    ]);
+    const knownCustom = new Set(["codex/team", "codex/team：preview", "codex/beta’"]);
+    const isKnownModel = (instanceId: string, model: string) =>
+      knownCustom.has(`${instanceId}/${model}`);
+    expect(
+      splitPromptIntoComposerSegments(
+        "model:codex/team＋preview （model:codex/foo（bar）） model:codex/beta’preview model:codex/team：preview model:codex/beta’ ",
+        { isKnownModel },
+      ),
+    ).toEqual([
+      {
+        type: "model",
+        instanceId: "codex",
+        model: "team＋preview",
+        source: "model:codex/team＋preview",
+      },
+      { type: "text", text: " （" },
+      {
+        type: "model",
+        instanceId: "codex",
+        model: "foo（bar）",
+        source: "model:codex/foo（bar）",
+      },
+      { type: "text", text: "） " },
+      {
+        type: "model",
+        instanceId: "codex",
+        model: "beta’preview",
+        source: "model:codex/beta’preview",
+      },
+      { type: "text", text: " " },
+      {
+        type: "model",
+        instanceId: "codex",
+        model: "team：preview",
+        source: "model:codex/team：preview",
+      },
+      { type: "text", text: " " },
+      {
+        type: "model",
+        instanceId: "codex",
+        model: "beta’",
+        source: "model:codex/beta’",
+      },
+      { type: "text", text: " " },
+    ]);
+    expect(splitPromptIntoComposerSegments("use model:codex/gpt-5.")).toEqual([
+      { type: "text", text: "use model:codex/gpt-5." },
+    ]);
+    expect(splitPromptIntoComposerSegments("use model:codex/beta’", { isKnownModel })).toEqual([
+      { type: "text", text: "use model:codex/beta’" },
+    ]);
+    expect(splitPromptIntoComposerSegments("use model:codex/team＋")).toEqual([
+      { type: "text", text: "use model:codex/team＋" },
+    ]);
+  });
 });
 
 describe("selectionTouchesMentionBoundary", () => {

@@ -1,5 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentionsForTrailingRestore,
+  composerKnownModelMatcher,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
@@ -24,6 +27,7 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
   removeQueuedRun,
@@ -96,13 +100,14 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       if (editBlockedReason !== null) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
+      const isKnownModel = composerKnownModelMatcher(
+        appAtomRegistry.get(serverEnvironment.providersValueAtom(target.environmentId)),
+      );
       const originalText = restoreTrailingTokenSpace(
         stripAttachmentOnlyBootstrapPrompt(entry.text),
         (text) => [
           ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
-          ...collectComposerModelMentions(text).filter((mention) =>
-            /\s/u.test(text[mention.end] ?? ""),
-          ),
+          ...collectComposerModelMentionsForTrailingRestore(text, { isKnownModel }),
         ],
       );
       beginQueuedRunEdit(target, {

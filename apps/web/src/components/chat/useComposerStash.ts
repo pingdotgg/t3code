@@ -32,7 +32,7 @@ import { type PendingUserInput } from "../../session-logic";
 import { type ReviewCommentContext } from "../../reviewCommentContext";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
-import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
+import { collectComposerPromptTrailingRestoreTokens } from "../../composer-editor-mentions";
 import { compressImageForStash } from "../../lib/imageCompression";
 import {
   formatInlineContextReference,
@@ -56,6 +56,8 @@ import {
   releasePersistedAttachmentUpload,
   verifyStashedAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
+import { knownModelMentionMatcher, modelMentionKeysAtom } from "./ModelMentionChip";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { remainingComposerAttachmentSlots } from "./composerThreadImport";
 import { composerImageDedupKey } from "./composerAttachmentFiles";
 import {
@@ -634,7 +636,12 @@ export function useComposerStash(input: {
     // Leading whitespace can be code indentation, so only trailing whitespace is dropped.
     const trimmedPrompt = promptRef.current.trimEnd();
     // A trailing chip only parses with whitespace after it, so keep one space to restore it.
-    const prompt = restoreTrailingTokenSpace(trimmedPrompt, collectComposerPromptInlineTokens);
+    const isKnownModel = knownModelMentionMatcher(
+      appAtomRegistry.get(modelMentionKeysAtom(environmentId)),
+    );
+    const prompt = restoreTrailingTokenSpace(trimmedPrompt, (value) =>
+      collectComposerPromptTrailingRestoreTokens(value, { isKnownModel }),
+    );
     const attachmentDraft = readAttachmentDraft();
     const images = [...attachmentDraft.images];
     const files = [...attachmentDraft.files];

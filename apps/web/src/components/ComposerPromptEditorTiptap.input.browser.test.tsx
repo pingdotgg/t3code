@@ -7,7 +7,8 @@ import {
   useRetainedContextPayloads,
 } from "./chat/composerContextUndo";
 
-import { type ServerProviderSkill } from "@t3tools/contracts";
+import { EnvironmentId, type ServerProviderSkill } from "@t3tools/contracts";
+import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import type { Editor } from "@tiptap/core";
 import { createElement, createRef, useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -16,9 +17,11 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, fakeTimers, render } from "../../test/render";
 
+import { collectComposerPromptTrailingRestoreTokens } from "~/composer-editor-mentions";
 import { serializeEditorDoc } from "~/composer-rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
+import { ComposerContextActionsContext } from "./composerContextActions";
 import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
@@ -29,8 +32,51 @@ vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } =
     await import("@t3tools/shared/keybindings");
+  const actual = await original();
+  const noConfig = Atom.make(null);
+  const modelsConfig = Atom.make({
+    cwd: "/repo",
+    keybindings: [],
+    issues: [],
+    environment: { platform: { os: "darwin" }, capabilities: {} },
+    availableEditors: [],
+    settings: { providerInstances: {} },
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        models: [
+          { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: {} },
+          { slug: "team", name: "Team", isCustom: true, capabilities: {} },
+          { slug: "team：preview", name: "Team Preview", isCustom: true, capabilities: {} },
+          { slug: "beta’", name: "Beta Quote", isCustom: true, capabilities: {} },
+        ],
+      },
+    ],
+  });
+  const ellipsisModelConfig = Atom.make({
+    cwd: "/repo",
+    keybindings: [],
+    issues: [],
+    environment: { platform: { os: "darwin" }, capabilities: {} },
+    availableEditors: [],
+    settings: { providerInstances: {} },
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        models: [
+          { slug: "team", name: "Team", isCustom: true, capabilities: {} },
+          { slug: "team：preview", name: "Team Preview", isCustom: true, capabilities: {} },
+          { slug: "team：preview…", name: "Team Ellipsis", isCustom: true, capabilities: {} },
+        ],
+      },
+    ],
+  });
   return {
-    ...(await original()),
+    ...actual,
     primaryServerKeybindingsAtom: Atom.make(
       compileResolvedKeybindingsConfig([
         ...DEFAULT_KEYBINDINGS,
@@ -38,6 +84,15 @@ vi.mock(import("../state/server"), async (original) => {
         { key: "mod+arrowdown", command: "thread.next" },
       ]),
     ),
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: ((environmentId: string) =>
+        environmentId === "models"
+          ? modelsConfig
+          : environmentId === "models-ellipsis"
+            ? ellipsisModelConfig
+            : noConfig) as never,
+    },
   };
 });
 
@@ -410,6 +465,124 @@ it.each([["a **bold** and *soft* word", "a bold and soft word"]])(
     expect(editor.view.hasFocus()).toBe(true);
   },
 );
+
+it("keeps pasted model mentions tight after opening delimiters, chips split quotes, and preserves custom slugs", async () => {
+  const actions = {
+    environmentId: EnvironmentId.make("models"),
+    expandImage: () => {},
+    expandVideo: () => {},
+    openFile: () => {},
+    openMention: () => {},
+    openPullRequest: () => {},
+  };
+  const pasteModel = async (initial: string, pasted: string) => {
+    await using screen = await render(
+      <ComposerContextActionsContext value={actions}>
+        <Composer value={initial} richTextEnabled skills={[]} />
+      </ComposerContextActionsContext>,
+    );
+    const editor = editorIn(screen.container);
+    await act(async () => {
+      editor.commands.focus("end");
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      editor.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+      );
+    });
+    const models: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "composer-model") models.push(String(node.attrs.source));
+    });
+    return { value: serializeEditorDoc(editor.state.doc).value, models };
+  };
+
+  expect(await pasteModel("请用（", "model:codex/gpt-5.4）")).toEqual({
+    value: "请用（model:codex/gpt-5.4）",
+    models: ["model:codex/gpt-5.4"],
+  });
+  expect(await pasteModel("请用‘", "model:codex/gpt-5.4’")).toEqual({
+    value: "请用‘model:codex/gpt-5.4’",
+    models: ["model:codex/gpt-5.4"],
+  });
+  expect(await pasteModel("请用", "model:codex/gpt-5.4）")).toEqual({
+    value: "请用 model:codex/gpt-5.4）",
+    models: ["model:codex/gpt-5.4"],
+  });
+  expect(await pasteModel("", "〘model:codex/gpt-5.4〙〚model:codex/gpt-5.4〛")).toEqual({
+    value: "〘model:codex/gpt-5.4〙〚model:codex/gpt-5.4〛",
+    models: ["model:codex/gpt-5.4", "model:codex/gpt-5.4"],
+  });
+  expect(await pasteModel("", "model:codex/team：preview ")).toEqual({
+    value: "model:codex/team：preview ",
+    models: ["model:codex/team：preview"],
+  });
+  expect(await pasteModel("", "model:codex/team：preview… ")).toEqual({
+    value: "model:codex/team：preview… ",
+    models: ["model:codex/team：preview"],
+  });
+  expect(await pasteModel("", "`（model:codex/gpt-5.4）`")).toEqual({
+    value: "`（model:codex/gpt-5.4）`",
+    models: [],
+  });
+  expect(await pasteModel("", "model:codex/beta’ ")).toEqual({
+    value: "model:codex/beta’ ",
+    models: ["model:codex/beta’"],
+  });
+
+  const hydrateRestored = async (
+    environmentId: string,
+    sentText: string,
+    isKnownModel: (instanceId: string, model: string) => boolean,
+  ) => {
+    const restored = restoreTrailingTokenSpace(sentText, (text) =>
+      collectComposerPromptTrailingRestoreTokens(text, { isKnownModel }),
+    );
+    await using screen = await render(
+      <ComposerContextActionsContext
+        value={{ ...actions, environmentId: EnvironmentId.make(environmentId) }}
+      >
+        <Composer value={restored} richTextEnabled skills={[]} />
+      </ComposerContextActionsContext>,
+    );
+    const editor = editorIn(screen.container);
+    const models: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "composer-model") models.push(String(node.attrs.source));
+    });
+    return { restored, value: serializeEditorDoc(editor.state.doc).value, models };
+  };
+
+  const withEllipsisId = (instanceId: string, model: string) =>
+    instanceId === "codex" &&
+    (model === "team" || model === "team：preview" || model === "team：preview…");
+  expect(
+    await hydrateRestored("models-ellipsis", "model:codex/team：preview…", withEllipsisId),
+  ).toEqual({
+    restored: "model:codex/team：preview… ",
+    value: "model:codex/team：preview… ",
+    models: ["model:codex/team：preview…"],
+  });
+  expect(
+    await hydrateRestored("models-ellipsis", "model:codex/team：preview……", withEllipsisId),
+  ).toEqual({
+    restored: "model:codex/team：preview……",
+    value: "model:codex/team：preview……",
+    models: ["model:codex/team：preview…"],
+  });
+  expect(
+    await hydrateRestored(
+      "models",
+      "model:codex/team：preview…",
+      (instanceId, model) =>
+        instanceId === "codex" && (model === "team" || model === "team：preview"),
+    ),
+  ).toEqual({
+    restored: "model:codex/team：preview…",
+    value: "model:codex/team：preview…",
+    models: ["model:codex/team：preview"],
+  });
+});
 
 it("keeps a pasted web link beside an imported thread chip", async () => {
   await using screen = await render(

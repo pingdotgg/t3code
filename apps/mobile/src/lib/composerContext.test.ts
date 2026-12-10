@@ -16,6 +16,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  collectComposerModelTokens,
   composerContextEditorTokens,
   composerSkillLabels,
   composerContextSendBlockReason,
@@ -187,6 +188,16 @@ describe("mobile composer context", () => {
         .filter((token) => token.type === "skill")
         .map((token) => token.source),
     ).toEqual(["$babysit"]);
+  });
+
+  it("chips CJK-bounded models outside inline code while keeping backtick-wrapped references literal", () => {
+    const known = new Set(["model:codex/gpt-5.4"]);
+    expect(collectComposerModelTokens("`（model:codex/gpt-5.4）`", known)).toEqual([]);
+    expect(
+      collectComposerModelTokens("`（model:codex/gpt-5.4）` 和（model:codex/gpt-5.4）", known).map(
+        (token) => ({ source: token.source, start: token.start }),
+      ),
+    ).toEqual([{ source: "model:codex/gpt-5.4", start: 26 }]);
   });
 
   it("removes deleted payloads but keeps the screenshot linked to a remaining annotation", () => {

@@ -50,7 +50,7 @@ import {
   releaseDraftAttachments,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
-import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
+import { collectComposerPromptTrailingRestoreTokens } from "../../composer-editor-mentions";
 import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
@@ -60,6 +60,7 @@ import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
+import { knownModelMentionMatcher, modelMentionKeysAtom } from "./ModelMentionChip";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readPreparedConnection } from "../../state/session";
@@ -326,9 +327,12 @@ export function useQueuedRunEdit(input: {
     // A reply shows above the composer while its message is edited, not as a chip in the text.
     // Only the reply the text still points at: a removed or replaced one stays behind as a record.
     const reply = records.find(isResponseContextRecord);
+    const isKnownModel = knownModelMentionMatcher(
+      appAtomRegistry.get(modelMentionKeysAtom(routeThreadRef.environmentId)),
+    );
     const text = restoreTrailingTokenSpace(
       reply ? removeInlineContextReference(sentText, reply.contextId).prompt : sentText,
-      collectComposerPromptInlineTokens,
+      (value) => collectComposerPromptTrailingRestoreTokens(value, { isKnownModel }),
     );
     const store = useComposerDraftStore.getState();
     store.clearComposerContent(target);

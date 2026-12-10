@@ -223,6 +223,13 @@ function codeRanges(markdown: string, inline = false, unclosed = false) {
   return ranges;
 }
 
+/** Closed fenced code blocks and inline code spans in `markdown`, as source offsets. */
+export function markdownCodeRanges(
+  markdown: string,
+): ReadonlyArray<{ readonly start: number; readonly end: number }> {
+  return codeRanges(markdown, true);
+}
+
 /** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */
 export function isInsideMarkdownCode(markdown: string, cursor: number): boolean {
   return codeRanges(markdown, true, true).some(({ start, end }) => start < cursor && cursor < end);

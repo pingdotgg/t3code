@@ -62,6 +62,14 @@ export function modelMentionKey(instanceId: string, model: string): string {
   return `${instanceId}\u0000${model}`;
 }
 
+export function knownModelMentionMatcher(
+  modelKeys: ReadonlySet<string>,
+): ((instanceId: string, model: string) => boolean) | undefined {
+  return modelKeys.size === 0
+    ? undefined
+    : (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model));
+}
+
 // Keeps its identity until the environment's models change, so status pushes don't reconcile the composer.
 export const modelMentionKeysAtom = Atom.family((environmentId: string) =>
   Atom.make((get): ReadonlySet<string> => {
