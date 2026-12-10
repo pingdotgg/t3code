@@ -144,3 +144,19 @@ it("accepts a modelSelection that carries only the fields it advertises as requi
     expect(decoded._tag, `${tool.name} ${JSON.stringify(modelSelection)}`).toBe("Success");
   }
 });
+
+it("still accepts a modelSelection that names its instance with the legacy provider alias", () => {
+  for (const { tool, args, decode } of modelSelectionTools) {
+    const decoded = decode({
+      ...args,
+      modelSelection: { provider: "codex", model: "gpt-5-codex" },
+    });
+    expect(decoded._tag, tool.name).toBe("Success");
+    if (decoded._tag === "Success") {
+      expect(decoded.value.modelSelection, tool.name).toEqual({
+        instanceId: "codex",
+        model: "gpt-5-codex",
+      });
+    }
+  }
+});

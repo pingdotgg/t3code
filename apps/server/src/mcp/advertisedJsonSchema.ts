@@ -26,6 +26,9 @@ const isJsonStringSchema = (value: Json) =>
   value.type === "string" &&
   value.contentMediaType === "application/json";
 
+// A catch-all fallback, such as a legacy alias decoded beside the canonical shape. It tells the model nothing.
+const isEmptySchema = (value: Json) => Predicate.isObject(value) && Object.keys(value).length === 0;
+
 const SAFE_INTEGER_BOUNDS: Record<string, number> = {
   maximum: Number.MAX_SAFE_INTEGER,
   minimum: Number.MIN_SAFE_INTEGER,
@@ -128,6 +131,7 @@ const compact = (
     const branches = result.anyOf
       .flatMap((branch) => (isBareAnyOf(branch) ? branch.anyOf : [branch]))
       .filter((branch) => !(optional && isNullSchema(branch)) && !isJsonStringSchema(branch))
+      .filter((branch, _, all) => !isEmptySchema(branch) || all.every(isEmptySchema))
       .filter(
         (branch, index, all) =>
           all.findIndex((other) => JSON.stringify(other) === JSON.stringify(branch)) === index,

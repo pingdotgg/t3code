@@ -52,9 +52,13 @@ export const ModelSelection = ModelSelectionSource.pipe(
 export type ModelSelection = typeof ModelSelection.Type;
 
 // `ModelSelection` still decodes stored selections that only name a legacy `provider`, so its
-// JSON Schema cannot require `instanceId`. Tool parameters advertise this stricter shape instead.
-export const ModelSelectionInput = Schema.Struct({
-  instanceId: Schema.String,
-  model: ModelSelectionSource.fields.model,
-  options: ModelSelectionSource.fields.options,
-}).pipe(Schema.decodeTo(ModelSelection));
+// JSON Schema cannot require `instanceId`. Tool parameters advertise the stricter first branch;
+// the catch-all second branch keeps the legacy alias working and is left out of what is advertised.
+export const ModelSelectionInput = Schema.Union([
+  Schema.Struct({
+    instanceId: Schema.String,
+    model: ModelSelectionSource.fields.model,
+    options: ModelSelectionSource.fields.options,
+  }).pipe(Schema.decodeTo(ModelSelection)),
+  Schema.Unknown.pipe(Schema.decodeTo(ModelSelection, SchemaTransformation.passthroughSupertype())),
+]);
