@@ -24848,5 +24848,8 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "91035c5f8401f16c": "Wybierz godzinę uśpienia",
+  "3514aaa1ef2f396b": "Godzina",
+  "c2fe8242ff7ad908": "Minuta"
 }

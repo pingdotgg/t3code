@@ -219,6 +219,25 @@ export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFor
   );
 }
 
+const hour12FormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+/** An hour of the day for a time picker column: `17` on a 24-hour clock, `5 PM` on a 12-hour one. */
+export function formatHourOfDay(hour: number, timestampFormat: TimestampFormat): string {
+  if (!resolveHour12(timestampFormat)) return String(hour).padStart(2, "0");
+  const { hourCycle } = getTimestampFormatter(timestampFormat, false).resolvedOptions();
+  const cacheKey = `${timestampLocale ?? ""}:${hourCycle ?? ""}`;
+  let formatter = hour12FormatterCache.get(cacheKey);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(timestampLocale, {
+      hour: "numeric",
+      ...(hourCycle === undefined ? {} : { hourCycle }),
+      timeZone: "UTC",
+    });
+    hour12FormatterCache.set(cacheKey, formatter);
+  }
+  return formatter.format(Date.UTC(2000, 0, 1, hour));
+}
+
 const numericDateOptions: Intl.DateTimeFormatOptions = { month: "numeric", day: "numeric" };
 const numericDateWithYearOptions: Intl.DateTimeFormatOptions = {
   ...numericDateOptions,

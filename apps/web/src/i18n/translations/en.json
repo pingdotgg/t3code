@@ -22913,5 +22913,8 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "91035c5f8401f16c": "Choose snooze time",
+  "3514aaa1ef2f396b": "Hour",
+  "c2fe8242ff7ad908": "Minute"
 }
