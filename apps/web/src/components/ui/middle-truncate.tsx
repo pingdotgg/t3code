@@ -76,6 +76,8 @@ function scheduleFit(head: HTMLElement) {
 function fitPendingHeads() {
   const heads = [...pendingFits].filter((head) => head.isConnected);
   pendingFits.clear();
+  // Measure without the tail's ellipsis, which would keep a head that now fits overflowing.
+  heads.forEach((head) => head.removeAttribute("data-overflow"));
   const overflowing = heads.map(
     (head) => head.scrollWidth > head.clientWidth && head.firstChild instanceof Text,
   );
@@ -124,9 +126,6 @@ const DEFAULT_TAIL = 10;
 const MAX_SEGMENT_TAIL = 16;
 const MIN_WORD_TAIL = 4;
 const WORD_BREAK = /[-_./]/;
-// Unicode 17 Indic_Conjunct_Break=Linker.
-const INDIC_LINKER =
-  /[\u094D\u09CD\u0ACD\u0B4D\u0C4D\u0D4D\u1039\u17D2\u1A60\u1B44\u1BAB\uA9C0\uAAF6\u{10A3F}\u{11133}\u{113D0}\u{1193E}\u{11A47}\u{11A99}\u{11F42}]/u;
 let graphemes: Intl.Segmenter | undefined;
 
 export function splitForMiddleTruncate(
@@ -165,25 +164,12 @@ export function splitForMiddleTruncate(
     }
     if (snapped > 0) cut = snapped;
   }
-  // Never start the tail on a combining mark cut off its base letter.
-  while (cut > 0 && /\p{M}/u.test(chars[cut]!)) cut -= 1;
-  // Regional indicators pair up from the start of their run, so an odd count
-  // before the cut means it would split a flag.
-  if (/\p{RI}/u.test(chars[cut] ?? "")) {
-    let pairedIndicators = 0;
-    while (/\p{RI}/u.test(chars[cut - 1 - pairedIndicators] ?? "")) {
-      pairedIndicators += 1;
-    }
-    cut -= pairedIndicators % 2;
-  }
   let boundary = chars.slice(0, cut).join("").length;
-  if (INDIC_LINKER.test(value)) {
+  // Printable ASCII has no multi-character clusters, so skip the segmenter for it.
+  if (/[^\x20-\x7E]/.test(value)) {
     graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
-    const cluster = graphemes.segment(value).containing(boundary);
-    if (cluster && cluster.index < boundary && INDIC_LINKER.test(cluster.segment)) {
-      if (cluster.index === 0) return null;
-      boundary = cluster.index;
-    }
+    boundary = graphemes.segment(value).containing(boundary)!.index;
+    if (boundary === 0) return null;
   }
   return { head: value.slice(0, boundary), tail: value.slice(boundary) };
 }

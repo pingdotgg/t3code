@@ -18,6 +18,13 @@ describe("composer rich text markdown", () => {
     }
   });
 
+  it.each(["The key sk-****abcd stopped working", "x~~~~y"])(
+    "keeps an unpaired delimiter run literal in %j",
+    (text) => {
+      expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
+    },
+  );
+
   it("renders triple markers and nested styles", () => {
     expect(parseInlineMarkdown("***both***")).toEqual([
       { text: "both", marks: ["bold", "italic"] },
