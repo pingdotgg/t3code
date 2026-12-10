@@ -41,6 +41,7 @@ import {
 } from "./deviceHostsSettings.logic";
 import { EasDeviceHostEditor } from "./EasDeviceHostEditor";
 import {
+  easDeviceHostRemoved,
   easSessionLimits,
   newEasDeviceHost,
   updateEasDeviceHosts,
@@ -648,11 +649,11 @@ export function DeviceSourcesSettings(props: {
           isNew={editing.isNew}
           removed={
             !editing.isNew &&
-            members.some((member) => member.settings) &&
-            !members.some((member) =>
-              (member.settings?.easDeviceHosts ?? []).some(
-                (candidate) => candidate.id === editing.host.id,
+            easDeviceHostRemoved(
+              members.flatMap((member) =>
+                member.settings ? [member.settings.easDeviceHosts ?? []] : [],
               ),
+              editing.host.id,
             )
           }
           busy={busy}
