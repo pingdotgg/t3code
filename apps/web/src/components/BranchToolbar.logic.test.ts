@@ -5,6 +5,7 @@ import {
   isWorktreeChangeBlocked,
   resolveBranchSelectionTarget,
   resolveDraftEnvModeAfterBranchChange,
+  resolveEnvironmentSelectionAfterBranchChange,
   resolveBranchToolbarValue,
   resolveConfirmedSelectedRef,
   resolveLocalCheckoutBranchMismatch,
@@ -32,6 +33,58 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
         effectiveEnvMode: "local",
       }),
     ).toBe("worktree");
+  });
+});
+
+describe("resolveEnvironmentSelectionAfterBranchChange", () => {
+  it("keeps Auto balance when the user picks a different base branch", () => {
+    expect(
+      resolveEnvironmentSelectionAfterBranchChange({
+        automatic: false,
+        nextWorktreePath: null,
+        current: "auto",
+      }),
+    ).toBe("auto");
+  });
+
+  it("keeps Auto balance for a draft that never chose a machine", () => {
+    expect(
+      resolveEnvironmentSelectionAfterBranchChange({
+        automatic: false,
+        nextWorktreePath: null,
+        current: undefined,
+      }),
+    ).toBe("auto");
+  });
+
+  it("keeps a machine the user picked by hand when they change the base", () => {
+    expect(
+      resolveEnvironmentSelectionAfterBranchChange({
+        automatic: false,
+        nextWorktreePath: null,
+        current: "manual",
+      }),
+    ).toBe("manual");
+  });
+
+  it("pins the draft to the machine that holds the worktree the user picked", () => {
+    expect(
+      resolveEnvironmentSelectionAfterBranchChange({
+        automatic: false,
+        nextWorktreePath: "/repo/.t3/worktrees/feature-a",
+        current: "auto",
+      }),
+    ).toBe("manual");
+  });
+
+  it("leaves the choice alone when the app fills in the default base", () => {
+    expect(
+      resolveEnvironmentSelectionAfterBranchChange({
+        automatic: true,
+        nextWorktreePath: null,
+        current: "manual",
+      }),
+    ).toBe("manual");
   });
 });
 

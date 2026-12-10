@@ -229,6 +229,20 @@ export function resolveDraftEnvModeAfterBranchChange(input: {
   return "local";
 }
 
+/** A base branch exists on every machine that has the remote, so changing it does not pick a
+ * machine. Only a worktree path ties the draft to the machine that already has it. */
+export function resolveEnvironmentSelectionAfterBranchChange(input: {
+  automatic: boolean;
+  nextWorktreePath: string | null;
+  current: "auto" | "manual" | undefined;
+}): "auto" | "manual" {
+  const { automatic, nextWorktreePath, current } = input;
+  if (!automatic && nextWorktreePath !== null) {
+    return "manual";
+  }
+  return current ?? "auto";
+}
+
 export function resolveBranchToolbarValue(input: {
   envMode: EnvMode;
   activeWorktreePath: string | null;
