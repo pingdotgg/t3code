@@ -1625,8 +1625,23 @@ interface CodexSubagentThreadContext {
   startedAt: DateTime.Utc;
   readonly turnItemId: OrchestrationV2TurnItem["id"];
   readonly turnItemOrdinal: number;
+  launchModel: string | null;
   task: OrchestrationV2Subagent;
 }
+
+interface CodexSubagentSelection {
+  readonly value: Omit<ModelSelection, "instanceId">;
+  readonly source: "spawn" | "metadata";
+}
+
+// Legacy spawn events report the requested model. Native starts report the resolved launch model.
+const codexSubagentDisplaySelection = (
+  launchModel: string | null,
+  cached: CodexSubagentSelection | undefined,
+): Omit<ModelSelection, "instanceId"> | undefined =>
+  launchModel && cached?.source !== "metadata"
+    ? { ...cached?.value, model: launchModel }
+    : cached?.value;
 
 const approvalOwnerCodexTurn = (
   context: ActiveCodexTurnContext,
@@ -2544,7 +2559,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         );
         const turnWaiters = yield* Ref.make(new Map<string, Deferred.Deferred<void, never>>());
         const subagentThreads = yield* Ref.make(new Map<string, CodexSubagentThreadContext>());
-        const subagentSelections = new Map<string, Omit<ModelSelection, "instanceId">>();
+        const subagentSelections = new Map<string, CodexSubagentSelection>();
         // A reroute names one turn; until new settings arrive, the thread's model is unknown.
         const reroutedTurnModels = new Map<string, string>();
         const reroutedThreads = new Set<string>();
@@ -2554,7 +2569,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           if (rerouted !== undefined) return rerouted;
           return reroutedThreads.has(nativeThreadId)
             ? undefined
-            : subagentSelections.get(nativeThreadId)?.model;
+            : subagentSelections.get(nativeThreadId)?.value.model;
         };
         const pendingSubagentTurns = yield* Ref.make(
           new Map<string, ReadonlyArray<PendingCodexSubagentTurnStarted>>(),
@@ -3857,16 +3872,42 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
           });
 
+        const publishSubagentSelection = Effect.fnUntraced(function* (
+          subagent: CodexSubagentThreadContext,
+          cached: CodexSubagentSelection | undefined,
+        ) {
+          const selection = codexSubagentDisplaySelection(subagent.launchModel, cached);
+          if (selection === undefined) return;
+          const modelSelection = { instanceId: subagent.task.providerInstanceId, ...selection };
+          if (
+            subagent.task.modelSelection &&
+            modelSelectionsEqual(subagent.task.modelSelection, modelSelection)
+          )
+            return;
+          subagent.task = {
+            ...subagent.task,
+            model: selection.model,
+            modelSelection,
+            updatedAt: yield* DateTime.now,
+          };
+          yield* emitProviderEvent({
+            type: "subagent.updated",
+            driver: CODEX_PROVIDER,
+            subagent: subagent.task,
+          });
+        });
+
         const updateSubagentSelection = Effect.fnUntraced(function* (
           nativeThreadId: string,
           value: string | null,
           effort?: string | null,
           tier?: string | null,
+          source: CodexSubagentSelection["source"] = "metadata",
         ) {
           const model = value?.trim();
           if (!model) return;
           const previous = subagentSelections.get(nativeThreadId);
-          const previousOptions = previous?.options;
+          const previousOptions = previous?.value.options;
           const options =
             effort === undefined && tier === undefined
               ? previousOptions
@@ -3884,29 +3925,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ),
                 ];
           const selection = {
-            model,
-            ...(options === undefined ? {} : { options }),
+            value: { model, ...(options === undefined ? {} : { options }) },
+            source,
           };
           subagentSelections.set(nativeThreadId, selection);
           const subagent = (yield* Ref.get(subagentThreads)).get(nativeThreadId);
-          if (subagent === undefined) return;
-          const modelSelection = { instanceId: subagent.task.providerInstanceId, ...selection };
-          if (
-            subagent.task.modelSelection &&
-            modelSelectionsEqual(subagent.task.modelSelection, modelSelection)
-          )
-            return;
-          subagent.task = {
-            ...subagent.task,
-            model,
-            modelSelection,
-            updatedAt: yield* DateTime.now,
-          };
-          yield* emitProviderEvent({
-            type: "subagent.updated",
-            driver: CODEX_PROVIDER,
-            subagent: subagent.task,
-          });
+          if (subagent !== undefined) yield* publishSubagentSelection(subagent, selection);
         });
 
         const registerSubagentThread =
@@ -3919,6 +3943,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly prompt: string;
             readonly title: string | null;
             readonly model: string | null;
+            readonly launchModel?: string | null;
             readonly reasoningEffort?: string | null | undefined;
             readonly ordinal: number;
             readonly emitInitialPrompt: boolean;
@@ -3930,9 +3955,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 input.nativeThreadId,
                 input.model,
                 input.reasoningEffort,
+                undefined,
+                "spawn",
               );
             }
-            if (registeredSubagents.has(input.nativeThreadId)) {
+            // Launch metadata belongs to the child record. The selection cache also feeds turn attribution.
+            const launchModel = input.launchModel ?? null;
+            const registeredSubagent = registeredSubagents.get(input.nativeThreadId);
+            if (registeredSubagent !== undefined) {
+              if (launchModel && registeredSubagent.launchModel === null) {
+                registeredSubagent.launchModel = launchModel;
+                yield* publishSubagentSelection(
+                  registeredSubagent,
+                  subagentSelections.get(input.nativeThreadId),
+                );
+              }
               return;
             }
 
@@ -3978,6 +4015,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               updatedAt: now,
             } satisfies OrchestrationV2ProviderThread;
             const reportedSelection = subagentSelections.get(input.nativeThreadId);
+            const initialSelection = codexSubagentDisplaySelection(launchModel, reportedSelection);
             const task = {
               id: subagentNodeId,
               threadId: input.context.projectionThreadId,
@@ -3992,11 +4030,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeTaskRef: codexNativeItemRef(input.nativeItemId),
               prompt: input.prompt,
               title: input.title,
-              model: reportedSelection?.model ?? input.model,
-              modelSelection: reportedSelection
+              model: initialSelection?.model ?? input.model,
+              modelSelection: initialSelection
                 ? {
                     instanceId: input.context.input.modelSelection.instanceId,
-                    ...reportedSelection,
+                    ...initialSelection,
                   }
                 : undefined,
               status: "running",
@@ -4043,6 +4081,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 nativeItemId: input.nativeItemId,
               }),
               turnItemOrdinal,
+              launchModel,
               task,
             } satisfies CodexSubagentThreadContext;
 
@@ -4168,7 +4207,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             for (const pendingTurn of pendingTurns) {
               yield* emitSubagentProviderTurnStarted(subagent, pendingTurn);
             }
-            if (task.model === null) {
+            if (reportedSelection === undefined && input.model === null) {
               yield* client.raw
                 .request("thread/read", { threadId: input.nativeThreadId, includeTurns: false })
                 .pipe(
@@ -4273,6 +4312,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 prompt: "",
                 title: input.item.agentPath,
                 model: null,
+                launchModel:
+                  input.item.kind === "started" ? input.item.model?.trim() || null : null,
                 ordinal,
                 emitInitialPrompt: false,
                 resumed,

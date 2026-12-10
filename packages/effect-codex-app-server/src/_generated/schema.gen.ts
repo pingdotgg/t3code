@@ -32945,6 +32945,7 @@ export type ServerNotification__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: ServerNotification__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -33224,6 +33225,7 @@ export const ServerNotification__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(Schema.Union([ServerNotification__WebSearchAction, Schema.Null])),
@@ -33525,6 +33527,7 @@ export type V2ItemCompletedNotification__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ItemCompletedNotification__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -33812,6 +33815,7 @@ export const V2ItemCompletedNotification__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -34012,6 +34016,7 @@ export type V2ItemStartedNotification__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ItemStartedNotification__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -34299,6 +34304,7 @@ export const V2ItemStartedNotification__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -35233,6 +35239,7 @@ export type V2ReviewStartResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ReviewStartResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -35514,6 +35521,7 @@ export const V2ReviewStartResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -35701,6 +35709,7 @@ export type V2ThreadForkResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ThreadForkResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -35982,6 +35991,7 @@ export const V2ThreadForkResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -36158,6 +36168,7 @@ export type V2ThreadItemsListResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ThreadItemsListResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -36445,6 +36456,7 @@ export const V2ThreadItemsListResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -36621,6 +36633,7 @@ export type V2ThreadListResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ThreadListResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -36902,6 +36915,7 @@ export const V2ThreadListResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -37080,6 +37094,7 @@ export type V2ThreadMetadataUpdateResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ThreadMetadataUpdateResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -37367,6 +37382,7 @@ export const V2ThreadMetadataUpdateResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -37543,6 +37559,7 @@ export type V2ThreadReadResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ThreadReadResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -37824,6 +37841,7 @@ export const V2ThreadReadResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -38000,6 +38018,7 @@ export type V2ThreadResumeResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ThreadResumeResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -38281,6 +38300,7 @@ export const V2ThreadResumeResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -38457,6 +38477,7 @@ export type V2ThreadRevertResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ThreadRevertResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -38738,6 +38759,7 @@ export const V2ThreadRevertResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -38963,6 +38985,7 @@ export type V2ThreadStartedNotification__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ThreadStartedNotification__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -39250,6 +39273,7 @@ export const V2ThreadStartedNotification__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -39426,6 +39450,7 @@ export type V2ThreadStartResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ThreadStartResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -39707,6 +39732,7 @@ export const V2ThreadStartResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -39883,6 +39909,7 @@ export type V2ThreadTurnsListResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ThreadTurnsListResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -40170,6 +40197,7 @@ export const V2ThreadTurnsListResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -40346,6 +40374,7 @@ export type V2ThreadUnarchiveResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2ThreadUnarchiveResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -40633,6 +40662,7 @@ export const V2ThreadUnarchiveResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -40811,6 +40841,7 @@ export type V2TurnCompletedNotification__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2TurnCompletedNotification__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -41098,6 +41129,7 @@ export const V2TurnCompletedNotification__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -41274,6 +41306,7 @@ export type V2TurnStartedNotification__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2TurnStartedNotification__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -41561,6 +41594,7 @@ export const V2TurnStartedNotification__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(
@@ -41748,6 +41782,7 @@ export type V2TurnStartResponse__ThreadItem =
       readonly agentThreadId: string;
       readonly id: string;
       readonly kind: V2TurnStartResponse__SubAgentActivityKind;
+      readonly model?: string | null;
       readonly type: "subAgentActivity";
     }
   | {
@@ -42027,6 +42062,7 @@ export const V2TurnStartResponse__ThreadItem = Schema.Union(
       type: Schema.Literal("subAgentActivity").annotate({
         title: "SubAgentActivityThreadItemType",
       }),
+      model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     }).annotate({ title: "SubAgentActivityThreadItem" }),
     Schema.Struct({
       action: Schema.optionalKey(Schema.Union([V2TurnStartResponse__WebSearchAction, Schema.Null])),
