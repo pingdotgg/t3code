@@ -694,6 +694,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       resetAt: "2026-12-14T20:00:00.000Z",
     },
     {
+      name: "localized reset time on a UTC host",
+      message: "You've hit your weekly limit · Resets at 12/14/2026, 8:00:00 PM UTC.",
+      resetAt: "2026-12-14T20:00:00.000Z",
+    },
+    {
       name: "localized midnight reset crossing the UTC date boundary",
       message:
         "You've hit your 5-hour limit · resets 12:20am (Europe/Paris) Resets at 12/10/2026, 12:20:00 AM GMT+1.",

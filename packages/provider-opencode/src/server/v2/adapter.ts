@@ -691,9 +691,9 @@ function claudeUsageLimitResetAt(message: string): string | null {
   if (iso !== undefined) return iso;
 
   // OpenCode 2.4.4+ localizes this suffix. Only recognize the en-US layout with
-  // an explicit GMT zone so the T3 server's locale and timezone cannot change the reset.
+  // a UTC or GMT zone so the T3 server's locale and timezone cannot change the reset.
   const localized =
-    /\bResets at (\d{1,2})\/(\d{1,2})\/(\d{4}), (0?[1-9]|1[0-2]):([0-5]\d):([0-5]\d) ([AP]M) GMT(?:([+-])(0?\d|1[0-4])(?::([0-5]\d))?)?\.?\s*$/.exec(
+    /\bResets at (\d{1,2})\/(\d{1,2})\/(\d{4}), (0?[1-9]|1[0-2]):([0-5]\d):([0-5]\d) ([AP]M) (?:UTC|GMT(?:([+-])(0?\d|1[0-4])(?::([0-5]\d))?)?)\.?\s*$/.exec(
       message,
     );
   if (localized === null) return null;
