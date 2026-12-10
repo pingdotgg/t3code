@@ -15,10 +15,19 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
+import { forkParked } from "../serverActivation.ts";
 import * as Stream from "effect/Stream";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { readForkUpdaterConfig, type ForkUpdaterConfig } from "./forkUpdaterConfig.ts";
-import { forkUpdateProcessAlive, progressFor, readForkUpdateStatus } from "./forkUpdateStatus.ts";
+import {
+  cancellableRunId,
+  forkUpdateStatusPath,
+  type ForkUpdateStatus,
+  forkUpdateProcessAlive,
+  progressFor,
+  readForkUpdateStatus,
+} from "./forkUpdateStatus.ts";
 
 function runGit(
   spawnerOpt: Option.Option<ChildProcessSpawner.ChildProcessSpawner["Service"]>,
@@ -62,6 +71,7 @@ export class ForkUpdaterService extends Context.Service<
   {
     readonly subscribe: () => Stream.Stream<ForkUpdaterState, ForkUpdaterError>;
     readonly check: () => Effect.Effect<ForkUpdaterState, ForkUpdaterError>;
+    readonly cancel: (runId: string) => Effect.Effect<ForkUpdaterState, ForkUpdaterError>;
     readonly restart: (input?: {
       readonly fetchUpstream?: boolean | undefined;
     }) => Effect.Effect<ForkUpdaterState, ForkUpdaterError>;
@@ -96,28 +106,34 @@ const make = Effect.gen(function* () {
       };
     }
 
-    let aheadCount = 0;
-    for (const [branch, builtSha] of Object.entries(config.branches)) {
-      const currentSha = yield* runGit(spawnerOpt, repoRoot, ["rev-parse", `refs/heads/${branch}`]);
-      if (!currentSha || currentSha === builtSha) continue;
-      const countRaw = yield* runGit(spawnerOpt, repoRoot, [
-        "rev-list",
-        "--count",
-        `${builtSha}..${currentSha}`,
-      ]);
-      const parsed = countRaw ? Number.parseInt(countRaw, 10) : Number.NaN;
-      aheadCount += Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
-    }
-    const headSha =
-      (yield* runGit(spawnerOpt, repoRoot, ["rev-parse", "fork/live"])) ?? config.builtSha;
+    // The runner records main after installation, but moves the live ref before building.
+    const installedMain = config.branches.main ?? "refs/heads/main";
     const upstreamCountRaw = yield* runGit(spawnerOpt, repoRoot, [
       "rev-list",
       "--count",
-      "refs/heads/main..refs/remotes/upstream/main",
+      `${installedMain}..refs/remotes/upstream/main`,
     ]);
     const upstreamCountParsed = upstreamCountRaw ? Number.parseInt(upstreamCountRaw, 10) : 0;
     const upstreamCount =
       Number.isFinite(upstreamCountParsed) && upstreamCountParsed > 0 ? upstreamCountParsed : 0;
+
+    let aheadCount = 0;
+    for (const [branch, builtSha] of Object.entries(config.branches)) {
+      const currentSha = yield* runGit(spawnerOpt, repoRoot, ["rev-parse", `refs/heads/${branch}`]);
+      if (!currentSha || currentSha === builtSha) continue;
+      const excludeUpstream = branch === "main" && upstreamCount > 0;
+      const countRaw = yield* runGit(spawnerOpt, repoRoot, [
+        "rev-list",
+        "--count",
+        `${builtSha}..${currentSha}`,
+        ...(excludeUpstream ? ["^refs/remotes/upstream/main"] : []),
+      ]);
+      const parsed = countRaw ? Number.parseInt(countRaw, 10) : Number.NaN;
+      if (excludeUpstream && parsed === 0) continue;
+      aheadCount += Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+    }
+    const headSha =
+      (yield* runGit(spawnerOpt, repoRoot, ["rev-parse", "fork/live"])) ?? config.builtSha;
 
     return {
       enabled: true,
@@ -167,6 +183,8 @@ const make = Effect.gen(function* () {
         }
       : (installedInitialState ?? fallbackInitialState);
 
+  const lock = (yield* Semaphore.make(1)).withPermits(1);
+  let previousLaunchStatus: ForkUpdateStatus | null = null;
   const stateRef = yield* Ref.make<ForkUpdaterState>(initialState);
   const detachedRebuildStartedAtRef = yield* Ref.make(Option.none<number>());
   const rebuildSourceRef = yield* Ref.make(Option.none<"detached" | "status" | "command">());
@@ -191,6 +209,7 @@ const make = Effect.gen(function* () {
       next.upstreamCount !== current.upstreamCount ||
       next.branch !== current.branch ||
       next.error !== current.error ||
+      next.progress?.cancellableRunId !== current.progress?.cancellableRunId ||
       next.progress?.stage !== current.progress?.stage ||
       next.progress?.stageIndex !== current.progress?.stageIndex ||
       next.progress?.stageCount !== current.progress?.stageCount ||
@@ -201,258 +220,303 @@ const make = Effect.gen(function* () {
     return next;
   });
 
-  const check: ForkUpdaterService["Service"]["check"] = Effect.fn("ForkUpdaterService.check")(
-    function* () {
-      let status = yield* readStatus();
-      const config = yield* readConfig();
-      const current = yield* Ref.get(stateRef);
-      const now = yield* Clock.currentTimeMillis;
-      const rebuildSource = yield* Ref.get(rebuildSourceRef);
-      const detachedStartedAt = yield* Ref.get(detachedRebuildStartedAtRef);
-      if (
-        Option.isSome(rebuildSource) &&
-        rebuildSource.value === "detached" &&
-        Option.isSome(detachedStartedAt) &&
-        status !== null &&
-        status.startedAt * 1000 < detachedStartedAt.value - 5_000
-      ) {
-        status = null;
-      }
-      if (status?.result === "running") {
-        if (!forkUpdateProcessAlive(status.pid)) {
-          return yield* publishIfChanged(
-            {
-              ...current,
-              enabled: true,
-              phase: "error",
-              error: "Update stopped unexpectedly",
-              progress: null,
-            },
-            current,
-          );
-        }
-        yield* Ref.set(rebuildSourceRef, Option.some("status"));
-        return yield* publishIfChanged(
-          {
-            ...current,
-            enabled: true,
-            phase: "rebuilding",
-            branch: "fork/live",
-            error: null,
-            progress: progressFor(status, now),
-          },
-          current,
-        );
-      }
-      if (status?.result === "failed") {
+  const check = Effect.fnUntraced(function* (observed?: ForkUpdateStatus) {
+    let status: ForkUpdateStatus | null = observed ?? (yield* readStatus());
+    const config = yield* readConfig();
+    const current = yield* Ref.get(stateRef);
+    const now = yield* Clock.currentTimeMillis;
+    const rebuildSource = yield* Ref.get(rebuildSourceRef);
+    const detachedStartedAt = yield* Ref.get(detachedRebuildStartedAtRef);
+    if (
+      Option.isSome(rebuildSource) &&
+      rebuildSource.value === "detached" &&
+      Option.isSome(detachedStartedAt) &&
+      status !== null &&
+      (status.startedAt * 1000 < detachedStartedAt.value - 5_000 ||
+        (status.runId === previousLaunchStatus?.runId &&
+          status.startedAt === previousLaunchStatus.startedAt &&
+          status.cancelToken === previousLaunchStatus.cancelToken))
+    ) {
+      status = null;
+    }
+    if (status?.result === "running") {
+      if (!forkUpdateProcessAlive(status.pid)) {
         return yield* publishIfChanged(
           {
             ...current,
             enabled: true,
             phase: "error",
-            error: status.detail ?? status.error ?? "Fork update failed",
+            error: "Update stopped unexpectedly",
             progress: null,
           },
           current,
         );
       }
-      if (current.phase === "rebuilding") {
-        if (Option.isSome(rebuildSource) && rebuildSource.value === "command") return current;
-        if (Option.isSome(rebuildSource) && rebuildSource.value === "detached") {
-          if (Option.isSome(detachedStartedAt)) {
-            const statusMatchesLaunch =
-              status !== null && status.startedAt * 1000 >= detachedStartedAt.value - 5_000;
-            if (!statusMatchesLaunch) {
-              if (now - detachedStartedAt.value > detachedRebuildStartTimeoutMillis) {
-                yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
-                yield* Ref.set(rebuildSourceRef, Option.none());
-                return yield* publish({
-                  ...current,
-                  phase: "error",
-                  error: detachedRebuildStartTimeoutError,
-                  progress: null,
-                });
-              }
-              return current;
-            }
-          }
-        }
-        yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
-        yield* Ref.set(rebuildSourceRef, Option.none());
-      }
-      if (config && current.phase !== "rebuilding") {
-        const lastFetchAttempt = yield* Ref.get(lastUpstreamFetchAttemptAtRef);
-        if (Option.isNone(lastFetchAttempt) || now - lastFetchAttempt.value >= 30 * 60 * 1000) {
-          yield* Ref.set(lastUpstreamFetchAttemptAtRef, Option.some(now));
-          yield* runGit(
-            spawnerOpt,
-            config.repoDir,
-            ["fetch", "-q", "--no-tags", "upstream", "+refs/heads/main:refs/remotes/upstream/main"],
-            Duration.seconds(60),
-          );
-        }
-      }
-      const override = parsePreviewOverride();
-      if (override !== null) {
-        return yield* publish({
+      yield* Ref.set(rebuildSourceRef, Option.some("status"));
+      return yield* publishIfChanged(
+        {
           ...current,
           enabled: true,
-          phase: override,
-          aheadCount: NonNegativeInt.make(override === "ready" ? 2 : 0),
-          upstreamCount: NonNegativeInt.make(override === "ready" ? 12 : 0),
+          phase: "rebuilding",
+          branch: "fork/live",
           error: null,
+          progress: progressFor(status, now),
+        },
+        current,
+      );
+    }
+    if (status?.result === "cancelled" && current.phase === "rebuilding") {
+      yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
+      yield* Ref.set(rebuildSourceRef, Option.none());
+      return yield* publish({ ...current, phase: "ready", error: null, progress: null });
+    }
+    if (status?.result === "failed") {
+      return yield* publishIfChanged(
+        {
+          ...current,
+          enabled: true,
+          phase: "error",
+          error: status.detail ?? status.error ?? "Fork update failed",
+          progress: null,
+        },
+        current,
+      );
+    }
+    if (current.phase === "rebuilding") {
+      if (Option.isSome(rebuildSource) && rebuildSource.value === "command") return current;
+      if (Option.isSome(rebuildSource) && rebuildSource.value === "detached") {
+        if (Option.isSome(detachedStartedAt)) {
+          const statusMatchesLaunch =
+            status !== null && status.startedAt * 1000 >= detachedStartedAt.value - 5_000;
+          if (!statusMatchesLaunch) {
+            if (now - detachedStartedAt.value > detachedRebuildStartTimeoutMillis) {
+              yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
+              yield* Ref.set(rebuildSourceRef, Option.none());
+              return yield* publish({
+                ...current,
+                phase: "error",
+                error: detachedRebuildStartTimeoutError,
+                progress: null,
+              });
+            }
+            return current;
+          }
+        }
+      }
+      yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
+      yield* Ref.set(rebuildSourceRef, Option.none());
+    }
+    if (config && current.phase !== "rebuilding") {
+      const lastFetchAttempt = yield* Ref.get(lastUpstreamFetchAttemptAtRef);
+      if (Option.isNone(lastFetchAttempt) || now - lastFetchAttempt.value >= 30 * 60 * 1000) {
+        yield* Ref.set(lastUpstreamFetchAttemptAtRef, Option.some(now));
+        yield* runGit(
+          spawnerOpt,
+          config.repoDir,
+          ["fetch", "-q", "--no-tags", "upstream", "+refs/heads/main:refs/remotes/upstream/main"],
+          Duration.seconds(60),
+        );
+      }
+    }
+    const override = parsePreviewOverride();
+    if (override !== null) {
+      return yield* publish({
+        ...current,
+        enabled: true,
+        phase: override,
+        aheadCount: NonNegativeInt.make(override === "ready" ? 2 : 0),
+        upstreamCount: NonNegativeInt.make(override === "ready" ? 12 : 0),
+        error: null,
+        progress: null,
+      });
+    }
+    if (config) {
+      const next = yield* stateForConfig(config);
+      return yield* publishIfChanged(next, current);
+    }
+    if (!repoRoot || !runningSha) {
+      return current;
+    }
+    const branch = yield* runGit(spawnerOpt, repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    const headSha = yield* runGit(spawnerOpt, repoRoot, ["rev-parse", "HEAD"]);
+    let aheadCount = 0;
+    if (headSha && headSha !== runningSha) {
+      const countRaw = yield* runGit(spawnerOpt, repoRoot, [
+        "rev-list",
+        "--count",
+        `${runningSha}..${headSha}`,
+      ]);
+      const parsed = countRaw ? Number.parseInt(countRaw, 10) : 1;
+      aheadCount = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+    }
+    const next: ForkUpdaterState = {
+      enabled: true,
+      phase: aheadCount > 0 ? "ready" : "idle",
+      branch: branch ?? current.branch,
+      runningSha,
+      headSha: headSha ?? current.headSha,
+      aheadCount: NonNegativeInt.make(aheadCount),
+      upstreamCount: NonNegativeInt.make(0),
+      error: null,
+      progress: null,
+    };
+    return yield* publishIfChanged(next, current);
+  });
+
+  const restart: ForkUpdaterService["Service"]["restart"] = Effect.fnUntraced(function* (
+    input = {},
+  ) {
+    const current = yield* Ref.get(stateRef);
+    if (current.phase === "rebuilding") return current;
+    const rebuilding: ForkUpdaterState = {
+      ...current,
+      enabled: true,
+      phase: "rebuilding",
+      error: null,
+      progress: null,
+    };
+    yield* publish(rebuilding);
+
+    const config = yield* readConfig();
+    if (config) {
+      const configuredRepoRoot = yield* runGit(spawnerOpt, config.repoDir, [
+        "rev-parse",
+        "--show-toplevel",
+      ]);
+      if (!configuredRepoRoot || Option.isNone(spawnerOpt)) {
+        return yield* publish({
+          ...rebuilding,
+          phase: "error",
+          error: "Fork rebuild failed to start: configured repository is unavailable",
+        });
+      }
+      const rebuildCommand =
+        input.fetchUpstream === true ? config.upstreamRebuildCommand : config.rebuildCommand;
+      if (rebuildCommand === undefined) {
+        return yield* publish({
+          ...rebuilding,
+          phase: "error",
+          error: "Fork rebuild with upstream isn't configured",
           progress: null,
         });
       }
-      if (config) {
-        const next = yield* stateForConfig(config);
-        return yield* publishIfChanged(next, current);
-      }
-      if (!repoRoot || !runningSha) {
-        return current;
-      }
-      const branch = yield* runGit(spawnerOpt, repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
-      const headSha = yield* runGit(spawnerOpt, repoRoot, ["rev-parse", "HEAD"]);
-      let aheadCount = 0;
-      if (headSha && headSha !== runningSha) {
-        const countRaw = yield* runGit(spawnerOpt, repoRoot, [
-          "rev-list",
-          "--count",
-          `${runningSha}..${headSha}`,
-        ]);
-        const parsed = countRaw ? Number.parseInt(countRaw, 10) : 1;
-        aheadCount = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
-      }
-      const next: ForkUpdaterState = {
-        enabled: true,
-        phase: aheadCount > 0 ? "ready" : "idle",
-        branch: branch ?? current.branch,
-        runningSha,
-        headSha: headSha ?? current.headSha,
-        aheadCount: NonNegativeInt.make(aheadCount),
-        upstreamCount: NonNegativeInt.make(0),
-        error: null,
-        progress: null,
-      };
-      return yield* publishIfChanged(next, current);
-    },
-  );
-
-  const restart: ForkUpdaterService["Service"]["restart"] = Effect.fn("ForkUpdaterService.restart")(
-    function* (input = {}) {
-      const current = yield* Ref.get(stateRef);
-      if (current.phase === "rebuilding") return current;
-      const rebuilding: ForkUpdaterState = {
-        ...current,
-        enabled: true,
-        phase: "rebuilding",
-        error: null,
-        progress: null,
-      };
-      yield* publish(rebuilding);
-
-      const config = yield* readConfig();
-      if (config) {
-        const configuredRepoRoot = yield* runGit(spawnerOpt, config.repoDir, [
-          "rev-parse",
-          "--show-toplevel",
-        ]);
-        if (!configuredRepoRoot || Option.isNone(spawnerOpt)) {
-          return yield* publish({
-            ...rebuilding,
-            phase: "error",
-            error: "Fork rebuild failed to start: configured repository is unavailable",
-          });
-        }
-        const rebuildCommand =
-          input.fetchUpstream === true ? config.upstreamRebuildCommand : config.rebuildCommand;
-        if (rebuildCommand === undefined) {
-          return yield* publish({
-            ...rebuilding,
-            phase: "error",
-            error: "Fork rebuild with upstream isn't configured",
-            progress: null,
-          });
-        }
-        yield* Ref.set(detachedRebuildStartedAtRef, Option.some(yield* Clock.currentTimeMillis));
-        yield* Ref.set(rebuildSourceRef, Option.some("detached"));
-        const spawnError = yield* spawnerOpt.value
-          .exitCode(
-            ChildProcess.make(
-              "/bin/bash",
-              [
-                "-c",
-                'set -m; nohup /bin/zsh -lc "$1" </dev/null >/dev/null 2>&1 & disown',
-                "fork-updater",
-                rebuildCommand,
-              ],
-              { cwd: configuredRepoRoot },
-            ),
-          )
-          .pipe(
-            Effect.match({
-              onFailure: (error) => error.message,
-              onSuccess: (exitCode) =>
-                exitCode === 0 ? null : `detached launcher exited with code ${exitCode}`,
-            }),
-          );
-        if (spawnError !== null) {
-          yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
-          yield* Ref.set(rebuildSourceRef, Option.none());
-          return yield* publish({
-            ...rebuilding,
-            phase: "error",
-            error: `Fork rebuild failed to start: ${spawnError}`,
-          });
-        }
-        return rebuilding;
-      }
-
-      const rebuildCmd = readRebuildCommand();
-      if (rebuildCmd && repoRoot && Option.isSome(spawnerOpt)) {
-        const spawner = spawnerOpt.value;
-        yield* Ref.set(rebuildSourceRef, Option.some("command"));
-        yield* Effect.forkDetach(
-          spawner.string(ChildProcess.make("zsh", ["-lc", rebuildCmd], { cwd: repoRoot })).pipe(
-            Effect.tap(() =>
-              publish({
-                ...rebuilding,
-                phase: "idle",
-                runningSha: rebuilding.headSha,
-                aheadCount: NonNegativeInt.make(0),
-              }),
-            ),
-            Effect.catchCause((cause) =>
-              publish({
-                ...rebuilding,
-                phase: "error",
-                error: `Fork rebuild failed: ${String(cause)}`,
-              }),
-            ),
+      previousLaunchStatus = yield* readStatus();
+      yield* Ref.set(detachedRebuildStartedAtRef, Option.some(yield* Clock.currentTimeMillis));
+      yield* Ref.set(rebuildSourceRef, Option.some("detached"));
+      const spawnError = yield* spawnerOpt.value
+        .exitCode(
+          ChildProcess.make(
+            "/bin/bash",
+            [
+              "-c",
+              'set -m; nohup /bin/zsh -lc "$1" </dev/null >/dev/null 2>&1 & disown',
+              "fork-updater",
+              rebuildCommand,
+            ],
+            { cwd: configuredRepoRoot },
           ),
+        )
+        .pipe(
+          Effect.match({
+            onFailure: (error) => error.message,
+            onSuccess: (exitCode) =>
+              exitCode === 0 ? null : `detached launcher exited with code ${exitCode}`,
+          }),
         );
+      if (spawnError !== null) {
+        yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
+        yield* Ref.set(rebuildSourceRef, Option.none());
+        return yield* publish({
+          ...rebuilding,
+          phase: "error",
+          error: `Fork rebuild failed to start: ${spawnError}`,
+        });
       }
       return rebuilding;
-    },
-  );
+    }
+
+    const rebuildCmd = readRebuildCommand();
+    if (rebuildCmd && repoRoot && Option.isSome(spawnerOpt)) {
+      const spawner = spawnerOpt.value;
+      yield* Ref.set(rebuildSourceRef, Option.some("command"));
+      yield* Effect.forkDetach(
+        spawner.string(ChildProcess.make("zsh", ["-lc", rebuildCmd], { cwd: repoRoot })).pipe(
+          Effect.tap(() =>
+            publish({
+              ...rebuilding,
+              phase: "idle",
+              runningSha: rebuilding.headSha,
+              aheadCount: NonNegativeInt.make(0),
+            }),
+          ),
+          Effect.catchCause((cause) =>
+            publish({
+              ...rebuilding,
+              phase: "error",
+              error: `Fork rebuild failed: ${String(cause)}`,
+            }),
+          ),
+        ),
+      );
+    }
+    return rebuilding;
+  });
+
+  const cancel = Effect.fnUntraced(function* (runId: string) {
+    const current = yield* Ref.get(stateRef);
+    if (current.phase !== "rebuilding" || current.progress?.cancellableRunId !== runId)
+      return current;
+    const status = yield* readStatus();
+    if (!status || cancellableRunId(status) !== runId) return yield* check();
+    const gate = `${yield* forkUpdateStatusPath}.cancel-${runId}`;
+    // The runner removes .open before install. Only one side can claim it.
+    yield* fileSystem
+      .rename(`${gate}.open`, `${gate}.requested`)
+      .pipe(
+        Effect.catch((cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.void
+            : Effect.fail(new ForkUpdaterError({ operation: "cancel", cause })),
+        ),
+      );
+    return yield* check();
+  });
 
   const subscribe: ForkUpdaterService["Service"]["subscribe"] = () =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const live = Stream.fromPubSub(updates);
+        const live = Stream.fromSubscription(yield* PubSub.subscribe(updates));
         const current = yield* Ref.get(stateRef);
         return Stream.concat(Stream.make(current), live);
       }),
     );
 
   if (initialState.enabled) {
-    yield* scheduler.register("fork-updater", check().pipe(Effect.asVoid));
+    yield* scheduler.register("fork-updater", lock(check()).pipe(Effect.asVoid));
+    // Native and in-app requests both complete through the runner's terminal status.
+    yield* forkParked(
+      Effect.sleep("500 millis").pipe(
+        Effect.andThen(
+          lock(
+            Effect.gen(function* () {
+              if ((yield* Ref.get(stateRef)).phase !== "rebuilding") return;
+              const observed = yield* readStatus();
+              if (observed) yield* check(observed);
+            }),
+          ),
+        ),
+        Effect.forever,
+      ),
+    );
   }
 
   return ForkUpdaterService.of({
     subscribe,
-    check,
-    restart,
+    check: Effect.fn("ForkUpdaterService.check")(() => lock(check())),
+    cancel: Effect.fn("ForkUpdaterService.cancel")((runId: string) => lock(cancel(runId))),
+    restart: Effect.fn("ForkUpdaterService.restart")(
+      (input?: { readonly fetchUpstream?: boolean | undefined }) => lock(restart(input)),
+    ),
   });
 });
 

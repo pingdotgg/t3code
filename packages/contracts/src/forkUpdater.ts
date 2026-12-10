@@ -15,6 +15,7 @@ export const ForkUpdaterStage = Schema.Literals([
 export type ForkUpdaterStage = typeof ForkUpdaterStage.Type;
 
 export const ForkUpdaterProgress = Schema.Struct({
+  cancellableRunId: Schema.optional(Schema.String),
   stage: ForkUpdaterStage,
   stageIndex: NonNegativeInt,
   stageCount: NonNegativeInt,
@@ -36,7 +37,7 @@ export const ForkUpdaterState = Schema.Struct({
 export type ForkUpdaterState = typeof ForkUpdaterState.Type;
 
 export class ForkUpdaterError extends Schema.TaggedError<ForkUpdaterError>()("ForkUpdaterError", {
-  operation: Schema.Literals(["subscribe", "check", "restart"]),
+  operation: Schema.Literals(["subscribe", "check", "restart", "cancel"]),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {

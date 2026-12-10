@@ -18,6 +18,7 @@ import {
   canOneClickUpdateProviderCandidate,
   collectProviderUpdateCandidates,
   getProviderUpdateRunToastView,
+  isProviderUpdateActive,
   type ProviderUpdateRun,
 } from "./ProviderUpdateLaunchNotification.logic";
 import { Button } from "./ui/button";
@@ -135,7 +136,14 @@ export function useProviderUpdates() {
     return runs;
   };
 
-  return { machines, updateAll };
+  const activeTargets = environments.flatMap(({ environmentId, connection }) =>
+    connection.phase === "connected" && manageableIds.has(environmentId)
+      ? (providersByEnvironment.get(environmentId) ?? [])
+          .filter(isProviderUpdateActive)
+          .map(({ driver, instanceId }) => ({ environmentId, driver, instanceId }))
+      : [],
+  );
+  return { machines, updateAll, activeTargets };
 }
 
 export function ProviderUpdatesAction() {

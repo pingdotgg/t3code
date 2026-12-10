@@ -260,7 +260,10 @@ const makeTestRunner = (
 ) => {
   const readManifest = Effect.sync(() => (typeof manifest === "function" ? manifest() : manifest));
   return Layer.build(
-    ProviderMaintenanceRunner.layer.pipe(
+    Layer.effect(
+      ProviderMaintenanceRunner.ProviderMaintenanceRunner,
+      ProviderMaintenanceRunner.make(),
+    ).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(ProviderRegistry.ProviderRegistry, registry),
@@ -659,7 +662,7 @@ describe("providerMaintenanceRunner", () => {
   });
 
   it.effect(
-    "keeps the update command running and records its result when the caller is interrupted",
+    "keeps the update command running and records its result after explicit cancellation and caller interruption",
     () =>
       Effect.gen(function* () {
         const kills: Array<string> = [];
@@ -708,6 +711,11 @@ describe("providerMaintenanceRunner", () => {
 
           const caller = yield* updater.updateProvider(OPENCODE_DRIVER).pipe(Effect.forkChild);
           yield* Deferred.await(spawned);
+          const cancellation = yield* updater.updateProvider({
+            provider: OPENCODE_DRIVER,
+            cancel: true,
+          });
+          assert.strictEqual(cancellation.providers[0]?.updateState?.status, "running");
           yield* Fiber.interrupt(caller);
 
           assert.deepStrictEqual(
@@ -729,6 +737,73 @@ describe("providerMaintenanceRunner", () => {
           ),
         );
       }),
+  );
+
+  it.effect.each(["initial lookup", "drain"] as const)(
+    "cancels during %s without spawning and permits a fresh retry",
+    (phase) => {
+      const waiting = Deferred.makeUnsafe<void>();
+      const release = Deferred.makeUnsafe<void>();
+      let runs = 0;
+      return Effect.gen(function* () {
+        const { registry } = yield* makeRegistry(baseOpenCodeProvider);
+        const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+        if (phase === "drain") {
+          const entered = Deferred.makeUnsafe<void>();
+          yield* gate
+            .execute(
+              OPENCODE_INSTANCE_ID,
+              Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+            )
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(entered);
+        }
+        const updater = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: (...args) =>
+            phase === "drain"
+              ? registry.getProviderMaintenanceCapabilitiesForInstance(...args)
+              : Deferred.succeed(waiting, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.andThen(registry.getProviderMaintenanceCapabilitiesForInstance(...args)),
+                ),
+          setProviderMaintenanceActionState: (input) =>
+            registry
+              .setProviderMaintenanceActionState(input)
+              .pipe(
+                Effect.tap(() =>
+                  phase === "drain" &&
+                  input.state?.message === "Waiting for running provider work to finish."
+                    ? Deferred.succeed(waiting, undefined)
+                    : Effect.void,
+                ),
+              ),
+        });
+        const original = yield* updater.updateProvider(OPENCODE_DRIVER).pipe(Effect.forkScoped);
+        yield* Deferred.await(waiting);
+        yield* updater.updateProvider({ provider: OPENCODE_DRIVER, cancel: true });
+        yield* Deferred.succeed(release, undefined);
+        assert.isUndefined((yield* Fiber.join(original)).providers[0]?.updateState);
+        assert.strictEqual(runs, 0);
+        assert.strictEqual(
+          (yield* updater.updateProvider(OPENCODE_DRIVER)).providers[0]?.updateState?.status,
+          "succeeded",
+        );
+        assert.strictEqual(runs, 1);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ProviderInstallationGate.layer,
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("0.0.0"),
+            layerMockSpawner(() => {
+              runs++;
+              return { code: 0 };
+            }),
+          ),
+        ),
+      );
+    },
   );
 
   it.effect("resolves npm to a .cmd shim from the provider's PATH on win32", () => {

@@ -701,6 +701,7 @@ export const WS_METHODS = {
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
   forkUpdaterSubscribe: "forkUpdater.subscribe",
   forkUpdaterCheck: "forkUpdater.check",
+  forkUpdaterCancel: "forkUpdater.cancel",
   forkUpdaterRestart: "forkUpdater.restart",
   secretsAnswerRequest: "secrets.answerRequest",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
@@ -2626,6 +2627,12 @@ const WsForkUpdaterCheckRpc = Rpc.make(WS_METHODS.forkUpdaterCheck, {
   error: Schema.Union([ForkUpdaterError, EnvironmentAuthorizationError]),
 });
 
+const WsForkUpdaterCancelRpc = Rpc.make(WS_METHODS.forkUpdaterCancel, {
+  payload: Schema.Struct({ runId: Schema.String }),
+  success: ForkUpdaterState,
+  error: Schema.Union([ForkUpdaterError, EnvironmentAuthorizationError]),
+});
+
 const WsForkUpdaterRestartRpc = Rpc.make(WS_METHODS.forkUpdaterRestart, {
   payload: Schema.Struct({ fetchUpstream: Schema.optional(Schema.Boolean) }),
   success: ForkUpdaterState,
@@ -2736,6 +2743,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsGuestShareCreateRpc,
   WsForkUpdaterSubscribeRpc,
   WsForkUpdaterCheckRpc,
+  WsForkUpdaterCancelRpc,
   WsForkUpdaterRestartRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,

@@ -2,6 +2,18 @@ import AppKit
 import Darwin
 import Foundation
 
+struct ProviderActivity: Decodable {
+  let provider: String
+  let instanceId: String
+  let startedAt: TimeInterval
+  let finishedAt: TimeInterval?
+  let status: String
+  let message: String?
+  let pid: Int32
+
+  var title: String { instanceId == provider ? provider : "\(provider) (\(instanceId))" }
+}
+
 struct UpdateStage: Codable {
   let id: String
   let startedAt: TimeInterval
@@ -11,6 +23,7 @@ struct UpdateStage: Codable {
 struct UpdateStatus: Codable {
   let version: Int
   let runId: String
+  let cancelToken: String?
   let pid: Int32
   let pgid: Int32
   let command: String
@@ -76,7 +89,7 @@ func lineImage(fraction: Double, size: CGFloat = 12) -> NSImage {
   return image
 }
 
-func statusImage(result: String, fraction: Double) -> NSImage {
+func statusImage(result: String, fraction: Double, startAngle: CGFloat = 90) -> NSImage {
   let size = 16.0
   let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { _ in
     let center = NSPoint(x: 8, y: 8)
@@ -112,8 +125,8 @@ func statusImage(result: String, fraction: Double) -> NSImage {
       arc.appendArc(
         withCenter: center,
         radius: radius,
-        startAngle: 90,
-        endAngle: 90 - 360 * max(0, min(1, fraction)),
+        startAngle: startAngle,
+        endAngle: startAngle - 360 * max(0, min(1, fraction)),
         clockwise: true
       )
       arc.lineWidth = 1.6
@@ -207,6 +220,7 @@ final class StatusController: NSObject {
   let pidfilePath: String?
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   let menu = NSMenu()
+  var providers: [ProviderActivity] = []
   var status: UpdateStatus?
   var effectiveResult = "running"
   var timer: Timer?
@@ -240,12 +254,36 @@ final class StatusController: NSObject {
     return try? JSONDecoder().decode(UpdateStatus.self, from: data)
   }
 
+  func readProviders(now: TimeInterval) -> [ProviderActivity] {
+    let directory = URL(fileURLWithPath: path + ".providers", isDirectory: true)
+    let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+    return files.sorted { $0.path < $1.path }.compactMap { url in
+      guard url.pathExtension == "json", let data = try? Data(contentsOf: url),
+        let row = try? JSONDecoder().decode(ProviderActivity.self, from: data) else { return nil }
+      if let finished = row.finishedAt {
+        if now - finished <= 120 { return row }
+      } else if row.pid > 0 && processAlive(row.pid) { return row }
+      try? FileManager.default.removeItem(at: url)
+      return nil
+    }
+  }
+
   @objc func tick() {
-    guard var next = readStatus() else { quit(); return }
+    let now = Date().timeIntervalSince1970
+    providers = readProviders(now: now)
+    status = visibleForkStatus(now: now)
+    if let status { effectiveResult = status.result }
+    guard status != nil || !providers.isEmpty else { quit(); return }
+    rebuildMenu()
+  }
+
+  func visibleForkStatus(now: TimeInterval) -> UpdateStatus? {
+    guard var next = readStatus() else { return nil }
     if next.result == "running" && !processAlive(next.pid) {
       next = UpdateStatus(
         version: next.version,
         runId: next.runId,
+        cancelToken: nil,
         pid: next.pid,
         pgid: next.pgid,
         command: next.command,
@@ -259,14 +297,9 @@ final class StatusController: NSObject {
         stages: next.stages
       )
     }
-    if next.result == "cancelled" { quit(); return }
-    if next.result == "succeeded", let finishedAt = next.finishedAt, Date().timeIntervalSince1970 - finishedAt > 120 {
-      quit()
-      return
-    }
-    status = next
-    effectiveResult = next.result
-    rebuildMenu()
+    if next.result == "cancelled" { return nil }
+    if next.result == "succeeded", let finishedAt = next.finishedAt, now - finishedAt > 120 { return nil }
+    return next
   }
 
   func stageDuration(_ stage: UpdateStage, now: TimeInterval) -> TimeInterval {
@@ -456,18 +489,45 @@ final class StatusController: NSObject {
         )
       }
     }
-    menu.item(withTag: cancelTag)?.isEnabled = currentIndex < 4
+    menu.item(withTag: cancelTag)?.isEnabled = currentIndex < 4 && status.cancelToken != nil
   }
 
   func rebuildMenu() {
-    guard let status else { return }
     let now = Date().timeIntervalSince1970
-    let signature = structuralSignature(status)
+    let signature = (status.map(structuralSignature) ?? "no-fork") + ":providers:\(providers.count)"
+    let providerTagBase = 1000
     if signature != menuSignature {
       menuSignature = signature
-      buildMenuStructure(status)
+      if let status { buildMenuStructure(status) } else { menu.removeAllItems() }
+      if !providers.isEmpty {
+        if status != nil { menu.addItem(.separator()) }
+        let heading = NSMenuItem()
+        heading.attributedTitle = attributedLine("Provider updates", right: nil, bold: true)
+        heading.isEnabled = false
+        menu.addItem(heading)
+        for index in providers.indices {
+          addStageRow(tag: providerTagBase + index * 2)
+          addStageRow(tag: providerTagBase + index * 2 + 1)
+        }
+      }
     }
-    updateMenuContent(status, now: now)
+    if let status { updateMenuContent(status, now: now) }
+    for (index, provider) in providers.enumerated() {
+      let row = menu.item(withTag: providerTagBase + index * 2)
+      row?.attributedTitle = attributedLine(provider.title, right: elapsedText((provider.finishedAt ?? now) - provider.startedAt))
+      let detail = menu.item(withTag: providerTagBase + index * 2 + 1)
+      let text = provider.message ?? provider.status.capitalized
+      let summary = text.count > 55 ? String(text.prefix(54)) + "…" : text
+      detail?.attributedTitle = attributedLine(summary, right: nil, small: true, color: .secondaryLabelColor)
+      detail?.toolTip = text
+    }
+    let activeProviders = providers.filter { $0.finishedAt == nil }
+    if !activeProviders.isEmpty && (status == nil || effectiveResult != "running") {
+      item.button?.image = statusImage(result: "running", fraction: 0.35, startAngle: now.truncatingRemainder(dividingBy: 6) * 60)
+    } else if status == nil {
+      let failed = providers.contains { $0.status == "failed" || $0.status == "unchanged" }
+      item.button?.image = statusImage(result: failed ? "failed" : "succeeded", fraction: 0)
+    }
   }
 
   @objc func openLog() {
@@ -476,8 +536,9 @@ final class StatusController: NSObject {
   }
 
   @objc func cancelUpdate() {
-    guard let status else { return }
-    Darwin.kill(-status.pgid, SIGTERM)
+    guard let token = status?.cancelToken, UUID(uuidString: token) != nil else { return }
+    let gate = "\(path).cancel-\(token)"
+    _ = Darwin.rename("\(gate).open", "\(gate).requested")
   }
 
   @objc func tryAgain() {
@@ -495,7 +556,7 @@ final class StatusController: NSObject {
 
   @objc func dismissStatus() {
     try? FileManager.default.removeItem(atPath: path)
-    quit()
+    tick()
   }
 
   func quit() {
@@ -510,6 +571,12 @@ final class StatusController: NSObject {
 }
 
 guard CommandLine.arguments.count >= 2 else { exit(2) }
+// The fork shell and provider servers can start the helper at the same time.
+let lockFD = Darwin.open(CommandLine.arguments[1] + ".helper.lock", O_CREAT | O_RDWR, 0o600)
+guard lockFD >= 0, flock(lockFD, LOCK_EX | LOCK_NB) == 0 else { exit(0) }
+if CommandLine.arguments.count >= 3 {
+  try? String(getpid()).write(toFile: CommandLine.arguments[2], atomically: true, encoding: .utf8)
+}
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let controller = StatusController(

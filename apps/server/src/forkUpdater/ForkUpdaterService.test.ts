@@ -93,6 +93,7 @@ const writeConfig = Effect.fnUntraced(function* (input: {
 
 const writeUpdateStatus = Effect.fnUntraced(function* (input: {
   readonly path: string;
+  readonly cancelToken?: string;
   readonly result: "running" | "succeeded" | "failed" | "cancelled";
   readonly pid?: number;
   readonly startedAt?: number;
@@ -112,6 +113,7 @@ const writeUpdateStatus = Effect.fnUntraced(function* (input: {
     `${JSON.stringify({
       version: 1,
       runId: "test-run",
+      cancelToken: input.cancelToken,
       pid: input.pid ?? process.pid,
       pgid: input.pid ?? process.pid,
       command: "update.sh --local --restart",
@@ -325,7 +327,7 @@ describe("ForkUpdaterService", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("reports upstream-only commits as ready without fork branch commits", () =>
+  it.effect("keeps upstream-only commits ready across repeated checks after cancellation", () =>
     Effect.gen(function* () {
       const fixture = yield* makeGitRepoFixture();
       yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
@@ -356,6 +358,17 @@ describe("ForkUpdaterService", () => {
         assert.equal(state.phase, "ready");
         assert.equal(state.aheadCount, 0);
         assert.equal(state.upstreamCount, 2);
+
+        const path = `${fixture.root}/status.json`;
+        yield* writeUpdateStatus({ path, result: "running" });
+        assert.equal((yield* service.check()).phase, "rebuilding");
+        yield* fixture.git(["merge", "--ff-only", upstreamSha]);
+        yield* writeUpdateStatus({ path, result: "cancelled" });
+        assert.equal((yield* service.check()).phase, "ready");
+        const repeated = yield* service.check();
+        assert.equal(repeated.upstreamCount, 2);
+        assert.equal(repeated.aheadCount, 0);
+        assert.equal(repeated.phase, "ready");
       }).pipe(Effect.provide(serviceLayer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -504,6 +517,72 @@ describe("ForkUpdaterService", () => {
         );
       }).pipe(Effect.provide(serviceLayer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("only claims the current run's open cancellation gate before install", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const fixture = yield* makeGitRepoFixture();
+      const path = `${fixture.root}/status.json`;
+      const cancelToken = "22222222-2222-4222-8222-222222222222";
+      const gate = `${path}.cancel-${cancelToken}`;
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", path);
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", `${fixture.root}/missing`);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", fixture.root);
+      const running = { path, cancelToken, result: "running" as const };
+      yield* writeUpdateStatus({
+        ...running,
+        stages: [{ id: "package", startedAt: 0, finishedAt: null }],
+      });
+      yield* fs.writeFileString(`${gate}.open`, "");
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const state = yield* service.check();
+        assert.equal(state.progress?.cancellableRunId, cancelToken);
+        yield* service.cancel("stale-run");
+        assert.isTrue(yield* fs.exists(`${gate}.open`));
+        yield* service.cancel(cancelToken);
+        assert.isTrue(yield* fs.exists(`${gate}.requested`));
+        assert.isFalse(yield* fs.exists(`${gate}.open`));
+        yield* fs.remove(`${gate}.requested`);
+        // Install claimed the gate before its status publication reached the server.
+        yield* service.cancel(cancelToken);
+        assert.isFalse(yield* fs.exists(`${gate}.requested`));
+        yield* writeUpdateStatus({
+          ...running,
+          stages: [{ id: "install", startedAt: 1, finishedAt: null }],
+        });
+        const installing = yield* service.cancel(cancelToken);
+        assert.equal(installing.progress?.stage, "install");
+        assert.isUndefined(installing.progress?.cancellableRunId);
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "publishes ready promptly when native cancellation completes without a client check",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeGitRepoFixture();
+        const path = `${fixture.root}/status.json`;
+        yield* setEnvScoped("T3_FORK_UPDATE_STATUS", path);
+        yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", `${fixture.root}/missing`);
+        yield* setEnvScoped("T3_FORK_REPO_DIR", fixture.root);
+        yield* writeUpdateStatus({ path, result: "running" });
+        yield* Effect.gen(function* () {
+          const service = yield* ForkUpdaterService.ForkUpdaterService;
+          assert.equal((yield* service.check()).phase, "rebuilding");
+          yield* writeUpdateStatus({ path, result: "cancelled" });
+          yield* TestClock.adjust("1 second");
+          const state = yield* service.subscribe().pipe(
+            Stream.filter((s) => s.phase !== "rebuilding"),
+            Stream.take(1),
+            Stream.runCollect,
+          );
+          assert.equal(state[0]?.phase, "ready");
+          assert.isNull(state[0]?.progress);
+        }).pipe(Effect.provide(serviceLayer));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("reports an error when the running update process is dead", () =>

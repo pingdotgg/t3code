@@ -135,16 +135,19 @@ export function useUpdateEverything(
     machines,
     servers: moving,
     providerMachines: providers.machines,
+    activeProviderTargets: providerUpdates.activeTargets,
     ...view,
     restarts,
     run: async ({
       downloadLocal,
       installLocal,
       include,
+      signal,
     }: {
       downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
       installLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
       include?: UpdateEverythingInclude;
+      signal?: AbortSignal;
     }) => {
       const localFailures: Array<string> = [];
       const reportLocalError: ReportLocalUpdateError = (title, description) => {
@@ -266,14 +269,16 @@ export function useUpdateEverything(
           updateServers: async (staged) => {
             const runs = selectedServers.map(async (server) => {
               await staged.get(server.environmentId);
-              const serverOutcome = await updateServer(server, { quiet: true });
+              const serverOutcome: ServerUpdateOutcome = signal?.aborted
+                ? { status: "skipped" }
+                : await updateServer(server, { quiet: true });
               settleUpdateRunMachine(
                 server.environmentId,
                 serverOutcome.status === "failed"
                   ? serverOutcome.message
                   : (providerFailures.get(server.environmentId) ?? null),
                 {
-                  serverUpdated: serverOutcome.status !== "failed",
+                  serverUpdated: serverOutcome.status === "updated",
                   providerFailure: providerFailures.get(server.environmentId) ?? null,
                 },
               );
@@ -302,7 +307,7 @@ export function useUpdateEverything(
               (run) => run && { ...run, phase: "installing", restartAt: null },
             );
             saveUpdateEverythingResult({ ...result(finishedServers), localVersion });
-            if (await installLocal(reportLocalError)) return;
+            if (await installLocal(reportLocalError)) return true;
             clearSavedUpdateEverythingResult();
           }
         }
@@ -316,7 +321,13 @@ export function useUpdateEverything(
               localVersion: null,
             }),
         );
-        showUpdateEverythingResult(result(await Promise.all(outcome.servers)));
+        const completedServers = await Promise.all(outcome.servers);
+        if (signal?.aborted) return false;
+        showUpdateEverythingResult(result(completedServers));
+        return (
+          outcome.providers.every((provider) => provider.status === "updated") &&
+          completedServers.every(({ outcome }) => outcome.status === "updated")
+        );
       } catch (error) {
         setUpdateEverythingRun(() => null);
         throw error;

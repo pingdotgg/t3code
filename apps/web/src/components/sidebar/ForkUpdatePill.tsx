@@ -1,5 +1,6 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import type { ForkUpdaterState } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
 import { CloudAlertIcon, CloudDownloadIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -24,6 +25,14 @@ import {
 } from "./forkUpdateMenu.logic";
 import { useUpdateEverything } from "./useUpdateEverything";
 
+// The sidebar can remount while the selected updates are still running.
+const selectedRunAtom = Atom.make<{
+  readonly controller: AbortController;
+  readonly targets: ReturnType<typeof useUpdateEverything>["activeProviderTargets"];
+  readonly rebuildSelected: boolean;
+  readonly tooltip: string;
+} | null>(null).pipe(Atom.keepAlive);
+
 const RING_RADIUS = 12.25;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
@@ -42,6 +51,12 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
   const restartForkUpdate = useAtomCommand(serverEnvironment.restartForkUpdate, {
     label: "fork update restart",
   });
+  const cancelForkUpdate = useAtomCommand(serverEnvironment.cancelForkUpdate);
+  const canCancelFork = useAtomValue(
+    serverEnvironment.cancelForkUpdate.permissionAtom(environmentId),
+  );
+  const cancelProvider = useAtomCommand(serverEnvironment.updateProvider);
+  const [selectedRun, setSelectedRun] = useAtom(selectedRunAtom);
   const canRestart = useAtomValue(
     serverEnvironment.restartForkUpdate.permissionAtom(environmentId),
   );
@@ -66,6 +81,20 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
   }, [open]);
 
   const isRebuilding = state.phase === "rebuilding";
+  const busy = isRebuilding || selectedRun !== null || everything.activeProviderTargets.length > 0;
+  const cancelRunId = isRebuilding ? state.progress?.cancellableRunId : null;
+  const cancelTargets = (selectedRun?.targets ?? everything.activeProviderTargets).filter(
+    (target) =>
+      everything.machines.some(
+        (machine) =>
+          machine.environmentId === target.environmentId &&
+          machine.serverConfig?.environment.capabilities.providerUpdateCancellation === true,
+      ),
+  );
+  const canCancel =
+    selectedRun?.rebuildSelected ||
+    cancelTargets.length > 0 ||
+    Boolean(cancelRunId && canCancelFork);
   const isError = state.phase === "error";
   const forkReady = state.phase === "ready";
   const stageLabels = {
@@ -105,7 +134,8 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
     ? (progressLabel ?? gt`Rebuilding fork...`)
     : isError
       ? (state.error ?? gt`Fork update failed`)
-      : forkTooltipLabel(
+      : (selectedRun?.tooltip ??
+        forkTooltipLabel(
           {
             fork: state,
             providerCount,
@@ -113,10 +143,10 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
             otherSummary: everything.summary,
           },
           messages,
-        );
+        ));
 
   // Nothing to act on when the fork and every provider and server are up to date.
-  if (state.phase === "idle" && menu.length === 0) return null;
+  if (!busy && state.phase === "idle" && menu.length === 0) return null;
 
   const rebuildFork = (fetchUpstream = false) => {
     if (environmentId === null || !canRestart) return;
@@ -124,7 +154,19 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
   };
 
   const handleClick = () => {
-    if (isRebuilding) return;
+    if (busy) {
+      selectedRun?.controller.abort();
+      for (const { environmentId, driver, instanceId } of cancelTargets) {
+        void cancelProvider({
+          environmentId,
+          input: { provider: driver, instanceId, cancel: true },
+        });
+      }
+      if (cancelRunId && canCancelFork && environmentId !== null) {
+        void cancelForkUpdate({ environmentId, input: { runId: cancelRunId } });
+      }
+      return;
+    }
     // A failed rebuild retries straight away; anything else opens the update menu.
     if (isError) {
       rebuildFork();
@@ -132,7 +174,7 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
   };
 
   const handleOpenChange = (nextOpen: boolean, details: { cancel: () => void }) => {
-    if (nextOpen && (isRebuilding || isError || menu.length === 0)) {
+    if (nextOpen && (busy || isError || menu.length === 0)) {
       details.cancel();
       return;
     }
@@ -158,34 +200,55 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
     const rebuildSelected = selection.has(FORK_REBUILD_ROW_ID);
     const fetchUpstream = selection.has(FORK_UPSTREAM_ROW_ID);
     setOpen(false);
-    if (hasProviderOrServerUpdates) await everything.run({ include });
+    if (hasProviderOrServerUpdates) {
+      const controller = new AbortController();
+      const targets = everything.providerMachines.flatMap(({ environmentId, candidates }) =>
+        candidates
+          .filter(({ instanceId }) => include.provider(environmentId, instanceId))
+          .map(({ driver, instanceId }) => ({ environmentId, driver, instanceId })),
+      );
+      setSelectedRun({ controller, targets, rebuildSelected, tooltip: tooltipLabel });
+      try {
+        if (
+          !(await everything.run({ include, signal: controller.signal })) ||
+          controller.signal.aborted
+        )
+          return;
+      } finally {
+        setSelectedRun(null);
+      }
+    }
     if (rebuildSelected) rebuildFork(fetchUpstream);
   };
 
+  const actionLabel =
+    busy && !isRebuilding && canCancel
+      ? gt`Cancel pending updates. Running installers will finish.`
+      : tooltipLabel;
   const updateButton = (
     <button
       type="button"
       data-slot="fork-update-button"
       data-fork-phase={state.phase}
-      aria-label={tooltipLabel}
-      aria-busy={isRebuilding}
-      disabled={(forkReady || isError) && !canRestart}
+      aria-label={actionLabel}
+      aria-busy={busy}
+      disabled={busy ? !canCancel : (forkReady || isError) && !canRestart}
       onClick={handleClick}
       ref={triggerRef}
       className={cn(
         "relative inline-flex size-7 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-64",
         isError
           ? "bg-error/10 text-error-foreground hover:bg-error/16"
-          : isRebuilding
-            ? "cursor-default bg-info text-white"
+          : busy
+            ? "bg-info text-white enabled:cursor-pointer"
             : "bg-info text-white shadow-sm hover:bg-info/90",
       )}
     >
-      {isRebuilding ? (
+      {busy ? (
         <svg
           className={cn(
             "pointer-events-none absolute inset-0 size-7",
-            !state.progress && "animate-spin motion-reduce:animate-none",
+            !(isRebuilding && state.progress) && "animate-spin motion-reduce:animate-none",
           )}
           viewBox="0 0 28 28"
           fill="none"
@@ -200,24 +263,24 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
             r={RING_RADIUS}
             strokeLinecap="round"
             className={
-              state.progress
+              isRebuilding && state.progress
                 ? "transition-[stroke-dasharray] ease-linear motion-reduce:transition-none"
                 : undefined
             }
-            style={state.progress ? { transitionDuration: "5000ms" } : undefined}
+            style={isRebuilding && state.progress ? { transitionDuration: "5000ms" } : undefined}
             strokeDasharray={
-              state.progress
+              isRebuilding && state.progress
                 ? `${state.progress.fraction * RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`
                 : `${RING_CIRCUMFERENCE / 3} ${RING_CIRCUMFERENCE}`
             }
-            transform={state.progress ? "rotate(-90 14 14)" : undefined}
+            transform={isRebuilding && state.progress ? "rotate(-90 14 14)" : undefined}
           />
         </svg>
       ) : null}
       {isError ? (
         <CloudAlertIcon className="size-4" />
       ) : (
-        <CloudDownloadIcon className={cn("size-4", isRebuilding && "scale-85 opacity-90")} />
+        <CloudDownloadIcon className={cn("size-4", busy && "scale-85 opacity-90")} />
       )}
     </button>
   );

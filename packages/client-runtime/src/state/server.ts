@@ -2562,6 +2562,12 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    cancelForkUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:fork-updater:cancel",
+      tag: WS_METHODS.forkUpdaterCancel,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     restartForkUpdate: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:fork-updater:restart",
       tag: WS_METHODS.forkUpdaterRestart,

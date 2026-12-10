@@ -14,6 +14,7 @@ export const ForkUpdateStatusStage = Schema.Struct({
 export const ForkUpdateStatus = Schema.Struct({
   version: Schema.Literal(1),
   runId: Schema.String,
+  cancelToken: Schema.optional(Schema.NullOr(Schema.String)),
   pid: Schema.Int,
   pgid: Schema.Int,
   command: Schema.String,
@@ -51,6 +52,17 @@ const totalStageWeight = Object.values(forkUpdateStageWeights).reduce(
   0,
 );
 
+export function cancellableRunId(status: ForkUpdateStatus): string | undefined {
+  const token = status.cancelToken;
+  return status.result === "running" &&
+    status.stages.length > 0 &&
+    !status.stages.some(({ id }) => id === "install" || id === "relaunch") &&
+    token &&
+    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(token)
+    ? token
+    : undefined;
+}
+
 export function progressFor(status: ForkUpdateStatus, nowMillis: number): ForkUpdaterProgress {
   const current = status.stages.at(-1);
   const stage = current?.id ?? "merge";
@@ -61,6 +73,7 @@ export function progressFor(status: ForkUpdateStatus, nowMillis: number): ForkUp
   const elapsedSeconds = current ? Math.max(0, nowMillis / 1000 - current.startedAt) : 0;
   const weight = forkUpdateStageWeights[stage];
   return {
+    cancellableRunId: cancellableRunId(status),
     stage,
     stageIndex: NonNegativeInt.make(stageIndex),
     stageCount: NonNegativeInt.make(forkUpdateStageOrder.length),
@@ -78,12 +91,16 @@ export function forkUpdateProcessAlive(pid: number): boolean {
   }
 }
 
+export const forkUpdateStatusPath = Effect.gen(function* () {
+  const home = yield* HostProcess.HomeDirectory;
+  const environment = yield* HostProcess.Environment;
+  return environment.T3_FORK_UPDATE_STATUS ?? `${home}/.t3/fork-update-status.json`;
+});
+
 export const readForkUpdateStatus = Effect.fn("forkUpdateStatus.readForkUpdateStatus")(
   function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    const home = yield* HostProcess.HomeDirectory;
-    const environment = yield* HostProcess.Environment;
-    const statusPath = environment.T3_FORK_UPDATE_STATUS ?? `${home}/.t3/fork-update-status.json`;
+    const statusPath = yield* forkUpdateStatusPath;
     const raw = yield* fileSystem.readFileString(statusPath).pipe(Effect.option);
     if (Option.isNone(raw)) return null;
     return yield* decodeForkUpdateStatus(raw.value).pipe(Effect.orElseSucceed(() => null));

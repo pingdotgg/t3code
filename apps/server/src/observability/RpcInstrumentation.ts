@@ -289,6 +289,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.forkUpdaterSubscribe]: "forkUpdater",
   [WS_METHODS.forkUpdaterCheck]: "forkUpdater",
   [WS_METHODS.forkUpdaterRestart]: "forkUpdater",
+  [WS_METHODS.forkUpdaterCancel]: "forkUpdater",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";
