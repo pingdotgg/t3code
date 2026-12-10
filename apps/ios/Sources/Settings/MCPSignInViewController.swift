@@ -233,7 +233,7 @@ private final class MCPSignInViewController: UIViewController {
                 _ = try currentChat(on: subscription)
                 guard let date = reply["signedInAt"].workspaceDate else { throw WorkspaceError.unavailable }
                 chat.workspace?.mcpSignIns.record(target, at: date)
-                chat.timeline.refreshSignInNotices()
+                chat.timeline.refreshSignInNotices(for: target)
                 close()
             } catch {
                 guard !Task.isCancelled else { return }

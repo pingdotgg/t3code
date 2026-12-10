@@ -185,7 +185,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         fileprivate var ordinal: Int?
         fileprivate var run: String?
         fileprivate let width: CGFloat
-        fileprivate let open: Set<TimelineRow.ID>
+        fileprivate var open: Set<TimelineRow.ID>
     }
 
     var historyTarget: String? { findSession?.historyTarget ?? restoring?.entryID }
@@ -930,13 +930,24 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
     }
 
-    func refreshSignInNotices() {
+    func refreshSignInNotices(for target: MCPSignInNotice) {
         guard isViewLoaded, viewport != .zero else { return }
-        // A sign-in can also resolve older notices outside the current viewport.
-        refresh(measured: rows.indices.filter { index in
-            guard let item = rows[index].body(in: items), item.kind == .system else { return false }
-            return item.raw["mcpSignIn"] != .null
-        })
+        var resolved: [Int] = []
+        let previousCount = open.count
+        for index in rows.indices {
+            let row = rows[index]
+            guard let item = row.body(in: items), item.kind == .system, let notice = MCPSignInNotice(item),
+                  notice.thread == target.thread, notice.server.utf8.elementsEqual(target.server.utf8),
+                  signInHeader?(notice)?.disclosure == .collapsed else { continue }
+            // A saved disclosure can predate this sign-in, even on an older page.
+            if open.remove(row.id) != nil {
+                restoring?.open.remove(row.id)
+                rows[index] = TimelineRow(id: row.id, range: row.range, expanded: false)
+            }
+            resolved.append(index)
+        }
+        refresh(measured: resolved)
+        if open.count != previousCount { onReadingStopped?() }
     }
 
     func refreshReplyActions() {
