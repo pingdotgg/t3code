@@ -9,11 +9,36 @@ import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
 import { useRouter } from "@tanstack/react-router";
 import { FileTextIcon } from "lucide-react";
 import { useSpaceReferenceController } from "../spaces/useSpaceReferences";
+import { useSpacesFeatures } from "../spaces/pageActions";
+import { useEnvironmentQueryData } from "../state/query";
+import { spacesEnvironment } from "../state/spaces";
 import { useMainAppThreadRef } from "./sidebar/mainAppLocation";
 import { useRightPanelStore } from "../rightPanelStore";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { UnresolvedChip } from "./contextChipParts";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+
+/** True when the open thread's agent saved changes to the record's page (one query per thread). */
+function useEditedInThisSession(
+  record: SpaceContextSelector | PageContextRecord | BlockContextRecord,
+) {
+  const threadRef = useMainAppThreadRef();
+  const supported = useSpacesFeatures(record.environmentId).pageSessions === true;
+  const pageId = "pageId" in record ? record.pageId : null;
+  const sessions = useEnvironmentQueryData(
+    supported && threadRef !== null && threadRef.environmentId === record.environmentId
+      ? spacesEnvironment.pageSessions({
+          environmentId: record.environmentId,
+          input: { environmentId: record.environmentId, threadId: threadRef.threadId },
+        })
+      : null,
+  );
+  return (
+    pageId !== null &&
+    (sessions?.items.some((item) => item.pageId === pageId && item.reasons.includes("edited")) ??
+      false)
+  );
+}
 
 export function SpaceContextChip({
   record,
@@ -27,6 +52,7 @@ export function SpaceContextChip({
   const controller = useSpaceReferenceController(record.environmentId);
   const router = useRouter();
   const threadRef = useMainAppThreadRef();
+  const edited = useEditedInThisSession(record);
   const target =
     record.kind === "block"
       ? { kind: "block" as const, blockId: record.blockId }
@@ -101,6 +127,11 @@ export function SpaceContextChip({
           >
             <FileTextIcon />
             <ContextChipLabel>{label}</ContextChipLabel>
+            {edited ? (
+              <span className="shrink-0 whitespace-nowrap text-muted-foreground text-xs">
+                <T>Edited in this session</T>
+              </span>
+            ) : null}
           </ContextChip>
         }
       />

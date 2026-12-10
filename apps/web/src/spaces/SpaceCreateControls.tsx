@@ -26,6 +26,11 @@ import { spaceRootReorder } from "./sessionRuntime";
 import { duplicateSpacePage, useSpacesFeatures } from "./pageActions";
 
 const SpaceTemplatePicker = lazy(() => import("./SpaceTemplatePicker"));
+const SpaceDraftWithAgentDialog = lazy(() =>
+  import("./SpaceDraftWithAgentDialog").then((module) => ({
+    default: module.SpaceDraftWithAgentDialog,
+  })),
+);
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -106,7 +111,7 @@ export function CreatePageButton({
   onNavigate?: () => void;
   fromTemplate?: boolean;
 }) {
-  const templates = useSpacesFeatures(environmentId).pageDuplicate === true;
+  const features = useSpacesFeatures(environmentId);
   return (
     <OwnerGate environmentId={environmentId}>
       {(owner) => (
@@ -117,7 +122,8 @@ export function CreatePageButton({
           variant={variant}
           onNavigate={onNavigate}
           owner={owner}
-          templates={templates && fromTemplate}
+          templates={features.pageDuplicate === true && fromTemplate}
+          draft={features.agentAsk === true && fromTemplate}
         />
       )}
     </OwnerGate>
@@ -161,6 +167,7 @@ function PageButton({
   onNavigate,
   owner,
   templates,
+  draft,
 }: {
   environmentId: EnvironmentId;
   spaceId: SpaceId | undefined;
@@ -169,10 +176,12 @@ function PageButton({
   onNavigate: (() => void) | undefined;
   owner: SpaceRootReorder;
   templates: boolean;
+  draft: boolean;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
   const [picking, setPicking] = useState(false);
+  const [drafting, setDrafting] = useState(false);
   const { space, reason } = useCreateTarget(environmentId, spaceId, owner);
   const open = (page: Pick<SpacePageSummary, "id" | "spaceId">) => {
     onNavigate?.();
@@ -197,7 +206,7 @@ function PageButton({
       </Button>
     </Reason>
   );
-  if (!templates) return main;
+  if (!templates && !draft) return main;
   return (
     <>
       <Group>
@@ -220,12 +229,30 @@ function PageButton({
             <MenuItem onClick={() => run(create())}>
               <T>New page</T>
             </MenuItem>
-            <MenuItem onClick={() => setPicking(true)}>
-              <T>From template…</T>
-            </MenuItem>
+            {templates ? (
+              <MenuItem onClick={() => setPicking(true)}>
+                <T>From template…</T>
+              </MenuItem>
+            ) : null}
+            {draft ? (
+              <MenuItem onClick={() => setDrafting(true)}>
+                <T>Draft with agent…</T>
+              </MenuItem>
+            ) : null}
           </MenuPopup>
         </Menu>
       </Group>
+      {drafting && space ? (
+        <Suspense fallback={null}>
+          <SpaceDraftWithAgentDialog
+            environmentId={environmentId}
+            space={space}
+            owner={owner}
+            open={open}
+            onClose={() => setDrafting(false)}
+          />
+        </Suspense>
+      ) : null}
       {picking && space ? (
         <Suspense fallback={null}>
           <SpaceTemplatePicker
