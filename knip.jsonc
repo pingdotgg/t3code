@@ -79,7 +79,6 @@
         "koffi",
         "speech-rule-engine",
         "transcribe-cpp",
-        "undici",
       ],
     },
     "apps/desktop": {
