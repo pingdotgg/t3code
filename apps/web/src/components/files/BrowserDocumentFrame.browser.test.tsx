@@ -199,6 +199,52 @@ describe("HtmlRenderDocument", () => {
     await frame.getByAltText("Top").click();
     await expect.element(page.getByRole("dialog").getByRole("img", { name: "Top" })).toBeVisible();
   });
+
+  it("keeps a page's state across a remount and gives it back when the page asks", async () => {
+    const reported = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", (event) => reported(event.data), {
+      signal: listener.signal,
+    });
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><script>
+      addEventListener("message", (event) => {
+        if (event.data?.method === "t3/notifications/state") {
+          parent.postMessage({ restored: event.data.params.state }, "*");
+        } else if (event.data === "type") {
+          parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-changed",
+            params: { state: '{"name":"Ada"}' } }, "*");
+          parent.postMessage({ typed: true }, "*");
+        }
+      });
+      parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-request", params: {} }, "*");
+      parent.postMessage({ asked: true }, "*");
+    </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("state-thread"));
+    const renderId = "state-render";
+    localStorage.clear();
+
+    {
+      await using screen = await render(
+        <HtmlRenderDocument src={src} title="Form" threadRef={threadRef} renderId={renderId} />,
+      );
+      await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ asked: true }));
+      const frame = screen.getByTitle("Form").element() as HTMLIFrameElement;
+      frame.contentWindow?.postMessage("type", "*");
+      await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ typed: true }));
+      expect(reported).not.toHaveBeenCalledWith(
+        expect.objectContaining({ restored: expect.anything() }),
+      );
+    }
+
+    reported.mockClear();
+    await using _remounted = await render(
+      <HtmlRenderDocument src={src} title="Form" threadRef={threadRef} renderId={renderId} />,
+    );
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ restored: '{"name":"Ada"}' }));
+  });
 });
 
 const scrollIntoViewPage = injectHtmlRenderBootstrap(`<!doctype html><html><head><style>
