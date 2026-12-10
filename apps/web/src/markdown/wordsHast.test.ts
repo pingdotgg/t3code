@@ -7,6 +7,7 @@ import {
   wordsHast,
   type WordsHastOptions,
 } from "./wordsHast";
+import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
@@ -198,6 +199,26 @@ describe("wordsHast", () => {
     );
   });
 
+  it("flattens a subagent result to one line without losing literal text", () => {
+    const preview = (markdown: string) =>
+      wordsHtml(markdown, {
+        extensions: { preview: { fallback: "fallback", maxLength: 2_048, html: "text" } },
+      });
+    expect(preview("## Done\n**Result:** fixed _all_ of `snake_case`\n- one\n- two")).toBe(
+      "Done Result: fixed all of snake_case one two",
+    );
+    expect(preview("The parser treats # as a comment marker.")).toBe(
+      "The parser treats # as a comment marker.",
+    );
+    expect(preview("**Added** `__init__.py` under `src/**/*.ts`, see issue #12")).toBe(
+      "Added __init__.py under src/**/*.ts, see issue #12",
+    );
+    expect(preview("Fixed <Button> in <div>x</div>")).toBe(
+      "Fixed &#x3C;Button> in &#x3C;div>x&#x3C;/div>",
+    );
+    expect(preview("---")).toBe("fallback");
+  });
+
   it("keeps escaped asterisks literal in a preview without touching formulas", () => {
     const options = {
       math: true,
@@ -339,5 +360,26 @@ describe("wordsHast", () => {
     );
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
+  });
+});
+
+// The chunked file preview collects footnote references itself; they must match what Words links.
+describe("chunked footnote references", () => {
+  it.each([
+    ["a newline-opened $$ whose closer carries text", "$$\nx [^hidden]\n$$ text [^note]"],
+    ["multiline $$ math whose closer carries text", "$$x [^hidden]\ny$$ text [^note]"],
+  ])("match the rendered document: %s", (_name, body) => {
+    const text = `${body}\n\n${"filler paragraph text.\n\n".repeat(200)}See[^note].\n\n[^hidden]: hidden\n[^note]: note\n`;
+    const html = wordsHtml(text, { math: true });
+    const labels = new Map(
+      Array.from(html.matchAll(/id="user-content-user-content-fn-(\d+)">\s*<p>(\w+)/g), (m) => [
+        m[1],
+        m[2],
+      ]),
+    );
+    const rendered = Array.from(html.matchAll(/href="#user-content-fn-(\d+)"/g), (m) =>
+      labels.get(m[1]),
+    );
+    expect(splitMarkdown(text).footnotes?.chunkRefs.flat()).toEqual(rendered);
   });
 });

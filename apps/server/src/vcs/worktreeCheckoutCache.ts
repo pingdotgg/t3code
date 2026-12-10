@@ -116,6 +116,9 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   let generation = 0;
   const { cacheDir, execute } = input;
 
+  const completeStdout = (result: GitVcsDriver.ExecuteGitResult) =>
+    result.exitCode === 0 && !result.stdoutTruncated ? result.stdout : null;
+
   const git = (
     operation: string,
     cwd: string,
@@ -128,9 +131,10 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       args,
       allowNonZeroExit: true,
       timeoutMs: null,
+      maxOutputBytes: MAX_LIST_BYTES,
       ...(env ? { env } : {}),
     }).pipe(
-      Effect.map((result) => (result.exitCode === 0 ? result.stdout : null)),
+      Effect.map(completeStdout),
       Effect.orElseSucceed(() => null),
     );
 
@@ -448,7 +452,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         allowNonZeroExit: true,
         maxOutputBytes: MAX_LIST_BYTES,
         ...(stdin === undefined ? {} : { stdin }),
-      }).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout : null)));
+      }).pipe(Effect.map(completeStdout));
     return yield* Effect.gen(function* () {
       if ((yield* run([...CACHE_INDEX_CONFIG, "read-tree", tree])) === null) return true;
       const files = yield* run(["ls-files", "-z"]);
@@ -475,7 +479,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       allowNonZeroExit: true,
       maxOutputBytes: MAX_LIST_BYTES,
     }).pipe(
-      Effect.map((result) => (result.exitCode === 0 ? result.stdout : null)),
+      Effect.map(completeStdout),
       Effect.orElseSucceed(() => null),
     );
     return output === null || namesFilter(output);
