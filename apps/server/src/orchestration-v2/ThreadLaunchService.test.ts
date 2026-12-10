@@ -282,6 +282,7 @@ function makeHarness(options: HarnessOptions = {}) {
       create: () => Effect.die("unused"),
       bootstrap: () => Effect.die("unused"),
       update: () => Effect.die("unused"),
+      finishClone: () => Effect.die("unused"),
       delete: () => Effect.die("unused"),
       listPage: () => Effect.die("unused"),
       getById: (id) =>
@@ -693,7 +694,13 @@ it.effect.each([
       if (delivery === "once") {
         yield* TestClock.adjust("10 seconds");
         yield* workers.get("scheduled-tasks")!;
-        const completed = (yield* tasks.list()).tasks[0];
+        const completed = Option.getOrThrow(
+          yield* tasks.subscribeList().pipe(
+            Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+            Stream.filter((current) => current !== undefined && current.runCount > 0),
+            Stream.runHead,
+          ),
+        );
         assert.equal(completed?.lastRunStatus, "succeeded");
         assert.equal(completed?.runCount, 1);
         assert.isNull(completed?.nextRunAt);

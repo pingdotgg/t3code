@@ -18,6 +18,12 @@ export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const T3_PI_DEVICE_TOOLS_ENV = "T3_PI_DEVICE_TOOLS_AVAILABLE";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+// Anthropic models with fast mode (the \`speed\` field, no beta header); Pi's catalog lists no tiers for them.
+export const PI_ANTHROPIC_FAST_MODE_MODELS = [
+  "claude-fable-5-2",
+  "claude-mythos-5-2",
+  "claude-opus-5-5",
+] as const;
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -47,8 +53,8 @@ const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(`${PI_RUNTIME_INSTRUCTIONS}\
 const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
 const DEVICE_INSTRUCTIONS = ${JSON.stringify(T3_CODE_DEVICE_TOOL_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
-const PI_SKILL_MENTION_PATTERN = /(^|\\s)\\$([^\\s]+)/gu;
-const PI_SKILL_SCRIPT_PUNCTUATION = new RegExp(${JSON.stringify(SCRIPT_PUNCTUATION.source)}, "u");
+const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
+const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=^|\s|${SCRIPT_PUNCTUATION.source})\$((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 const PROTOCOL = "2025-06-18";
@@ -388,9 +394,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const blocks: string[] = [];
     for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
       // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
-      const token = match[2] ?? "";
-      const scriptEnd = token.search(PI_SKILL_SCRIPT_PUNCTUATION);
-      let end = scriptEnd < 0 ? token.length : scriptEnd;
+      const token = match[1] ?? "";
+      let end = token.length;
       while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
       const name = token.slice(0, end);
       if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
@@ -416,7 +421,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Pi has no service tier setting, so T3 sets one through this command before each turn.
-  // Only a tier the active model advertises is sent; Standard sends none.
+  // Only a tier the active model offers is sent; Standard sends none.
   let serviceTier: string | undefined;
   pi.registerCommand(SERVICE_TIER_COMMAND, {
     description: "Set the service tier T3 Code sends with provider requests",
@@ -478,11 +483,17 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       }
     }
     const tiers = (ctx.model as { serviceTiers?: unknown } | undefined)?.serviceTiers;
-    if (
+    const advertised =
       serviceTier !== undefined &&
       Array.isArray(tiers) &&
-      tiers.some((tier) => tier?.id === serviceTier)
-    ) {
+      tiers.some((tier) => tier?.id === serviceTier);
+    // Anthropic's fast mode is the \`speed\` field; its \`service_tier\` means Priority Tier.
+    if (serviceTier === "fast" && ctx.model?.api === "anthropic-messages") {
+      if (advertised || (tiers == null && ANTHROPIC_FAST_MODE_MODELS.has(ctx.model.id))) {
+        replacement.speed = "fast";
+        changed = true;
+      }
+    } else if (advertised) {
       replacement.service_tier = serviceTier;
       changed = true;
     }

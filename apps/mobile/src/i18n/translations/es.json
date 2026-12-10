@@ -14831,5 +14831,15 @@
   "6d2b4dd6d68b94fa": ["Tema oscuro ", ["theme"]],
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
-  "fc81bc22e1922b68": ["Apariencia ", ["mode"]]
+  "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en ejecución"],
+        "other": [["count"], " en ejecución"]
+      }
+    ]
+  ]
 }

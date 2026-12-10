@@ -140,6 +140,7 @@ export async function submitQueuedRunEdit(input: {
       const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
       const reason = fileAttachmentCapabilityBlockReason({
         files,
+        environmentId,
         attachmentUploadsCapabilityKnown: config !== null,
         supportsAttachmentUploads: config !== null,
         maxFileAttachmentBytes: environmentFileAttachmentBytes(

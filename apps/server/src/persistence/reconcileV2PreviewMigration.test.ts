@@ -82,6 +82,7 @@ const upstreamHistory = [
     "WorkflowRunResultPreviews",
     "DropCommandReceiptSequenceIndex",
     "StripStoredToolOutputImageBytes",
+    "RefreshLinkLabelSearchText",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -212,6 +213,7 @@ describe("V2 preview upgrade", () => {
         [155, "DropCommandReceiptSequenceIndex"],
         [156, "StripStoredToolOutputImageBytes"],
         [157, "RemoveGroupConversations"],
+        [158, "RefreshLinkLabelSearchText"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -392,6 +394,7 @@ describe("V2 preview upgrade", () => {
         [155, "DropCommandReceiptSequenceIndex"],
         [156, "StripStoredToolOutputImageBytes"],
         [157, "RemoveGroupConversations"],
+        [158, "RefreshLinkLabelSearchText"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

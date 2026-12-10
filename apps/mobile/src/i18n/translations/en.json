@@ -14608,5 +14608,15 @@
   "6d2b4dd6d68b94fa": [["theme"], " dark theme"],
   "1ab119761e56e578": "Sets both light and dark appearances",
   "24acaf6376f08666": [["theme"], " theme"],
-  "fc81bc22e1922b68": [["mode"], " appearance"]
+  "fc81bc22e1922b68": [["mode"], " appearance"],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
+  ]
 }

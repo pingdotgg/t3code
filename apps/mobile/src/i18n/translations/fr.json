@@ -14872,5 +14872,15 @@
   "6d2b4dd6d68b94fa": ["Thème sombre ", ["theme"]],
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
-  "fc81bc22e1922b68": ["Apparence ", ["mode"]]
+  "fc81bc22e1922b68": ["Apparence ", ["mode"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
+  ]
 }

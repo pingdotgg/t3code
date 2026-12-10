@@ -14673,5 +14673,15 @@
   "6d2b4dd6d68b94fa": ["Mörkt tema ", ["theme"]],
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
-  "fc81bc22e1922b68": ["Utseende ", ["mode"]]
+  "fc81bc22e1922b68": ["Utseende ", ["mode"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körs"],
+        "other": [["count"], " körs"]
+      }
+    ]
+  ]
 }
