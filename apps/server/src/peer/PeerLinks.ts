@@ -289,6 +289,7 @@ const make = Effect.gen(function* () {
         executable: HostProcess.ExecutablePath,
         isExecutable: HostProcess.IsExecutable,
         environment: HostProcess.Environment,
+        platform: HostProcess.Platform,
       }).pipe(Effect.map(PeerNameLookup.makeWorkerResolver)),
       (resolver) => Effect.sync(resolver.close),
     ));
