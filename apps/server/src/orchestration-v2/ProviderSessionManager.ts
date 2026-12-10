@@ -354,6 +354,8 @@ interface LiveSessionEntry {
   /** null marks an unknown catalog; undefined means MCP refresh is not configured. */
   readonly openedWithLinkedEnvironments: boolean | null | undefined;
   readonly linkedEnvironmentsByThread: ReadonlyMap<ThreadId, boolean | null>;
+  /** The installation gate's update count when the runtime started. */
+  readonly installationUpdateCount: number;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
@@ -2769,25 +2771,28 @@ export const layerWithOptions = (
         );
       });
 
-      /** An exclusive runtime configures MCP at open, so it reopens once nothing would be lost. */
-      const releaseForLinkedEnvironments = Effect.fn(
-        "ProviderSessionManager.releaseForLinkedEnvironments",
-      )(function* (entry: LiveSessionEntry) {
-        if (
+      /**
+       * Reopens a runtime once nothing would be lost when an update may have replaced the files it
+       * runs from, or when Linked environments changed for an exclusive runtime, which configures
+       * MCP at open.
+       */
+      const releaseIfOutdated = Effect.fn("ProviderSessionManager.releaseIfOutdated")(function* (
+        entry: LiveSessionEntry,
+      ) {
+        if (entry.runtime.canResumeAfterRestart === false || entry.busyTurns.size > 0) return;
+        const installationUpdated =
+          (yield* installationGate.updateCount(entry.runtime.instanceId)) !==
+          entry.installationUpdateCount;
+        const linkedEnvironments =
+          installationUpdated ||
           entry.supportsMultipleProviderThreads ||
-          entry.runtime.canResumeAfterRestart === false ||
-          entry.openedWithLinkedEnvironments === undefined ||
-          entry.busyTurns.size > 0
-        ) {
-          return;
-        }
-        const linkedEnvironments = yield* readLinkedEnvironments;
-        if (
-          typeof linkedEnvironments !== "boolean" ||
-          linkedEnvironments === entry.openedWithLinkedEnvironments
-        ) {
-          return;
-        }
+          entry.openedWithLinkedEnvironments === undefined
+            ? undefined
+            : yield* readLinkedEnvironments;
+        const linkedEnvironmentsChanged =
+          typeof linkedEnvironments === "boolean" &&
+          linkedEnvironments !== entry.openedWithLinkedEnvironments;
+        if (!installationUpdated && !linkedEnvironmentsChanged) return;
         const providerSessionId = entry.runtime.providerSessionId;
         // Any activity during these reads bumps the generation and keeps the runtime.
         const generation = entry.idleGeneration;
@@ -2824,7 +2829,9 @@ export const layerWithOptions = (
         yield* releaseEntry({
           providerSessionId,
           reason: "idle_timeout",
-          detail: "Linked environments changed; reopening the provider session.",
+          detail: installationUpdated
+            ? "The provider was updated; reopening the provider session."
+            : "Linked environments changed; reopening the provider session.",
           onlyIfIdleGeneration: generation,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));
@@ -3696,7 +3703,7 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
-              if (live !== undefined) yield* releaseForLinkedEnvironments(live);
+              if (live !== undefined) yield* releaseIfOutdated(live);
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
                 providerSessionId: input.providerSessionId,
@@ -3748,6 +3755,10 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
+              // Read before the gate: an update landing meanwhile can only make this runtime look outdated.
+              const installationUpdateCount = yield* installationGate.updateCount(
+                input.modelSelection.instanceId,
+              );
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
@@ -3811,6 +3822,7 @@ export const layerWithOptions = (
                 loadedProviderThreadKeyByThread: new Map(),
                 openedWithLinkedEnvironments,
                 linkedEnvironmentsByThread: new Map(),
+                installationUpdateCount,
                 mcpCredentialIdByThread:
                   mcpCredentialId === undefined
                     ? new Map()
