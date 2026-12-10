@@ -7204,6 +7204,92 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect.each(["user_input", "command"] as const)(
+    "settling a thread whose run waits on a %s request stops the run and closes the request",
+    (kind) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`runtime-layer-open-request-settle-${kind}`);
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`runtime-layer-open-request-settle-create-${kind}`),
+          threadId,
+          projectId: ProjectId.make("runtime-layer-open-request-settle-project"),
+          title: "Open request settle",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: `/tmp/runtime-layer-open-request-settle-${kind}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`runtime-layer-open-request-settle-message-${kind}`),
+          threadId,
+          messageId: MessageId.make(`runtime-layer-open-request-settle-message-${kind}`),
+          text: "Ask me something.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        const requestId = RuntimeRequestId.make(`runtime-layer-open-request-${kind}`);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`runtime-layer-open-request-event-${kind}`),
+              type: "runtime-request.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId: run.rootNodeId!,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind,
+                status: "pending",
+                responseCapability:
+                  kind === "user_input"
+                    ? {
+                        type: "live",
+                        providerSessionId: ProviderSessionId.make("runtime-layer-open-request"),
+                      }
+                    : { type: "message" },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+          ],
+        });
+
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`runtime-layer-open-request-settle-${kind}`),
+          threadId,
+        });
+
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.isFalse(
+          projection.runs.some((candidate) =>
+            ["preparing", "starting", "running", "waiting"].includes(candidate.status),
+          ),
+        );
+        assert.notEqual(
+          projection.runtimeRequests.find((request) => request.id === requestId)?.status,
+          "pending",
+        );
+        assert.isNotNull(projection.thread.settledAt);
+      }),
+  );
+
   it.effect("settles a thread its own agent settled once the turn completes", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
