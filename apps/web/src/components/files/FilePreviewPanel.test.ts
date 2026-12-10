@@ -585,6 +585,50 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it("renders only the first supported EPUB switch case or its fallback", async () => {
+    const math = "http://www.w3.org/1998/Math/MathML";
+    const svg = "http://www.w3.org/2000/svg";
+    const ops = "http://www.idpf.org/2007/ops";
+    const cml = "http://www.xml-cml.org/schema";
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="${ops}" xmlns:ops="${ops}"><body>
+          <epub:switch>
+            <epub:case required-namespace=" ${math} "><math xmlns="${math}"><mi>x</mi></math></epub:case>
+            <epub:case required-namespace="${svg}">skip second match</epub:case>
+            <epub:default>skip math fallback</epub:default>
+          </epub:switch>
+          <ops:switch>
+            <ops:case required-namespace="${svg}"><svg xmlns="${svg}"><switch><text>SVG switch</text></switch></svg></ops:case>
+            <ops:default>skip SVG fallback</ops:default>
+          </ops:switch>
+          <epub:switch>
+            <epub:case required-namespace="${cml}"><cml xmlns="${cml}">skip CML</cml></epub:case>
+            <epub:default><span>CML fallback</span><epub:switch>
+              <epub:case required-namespace="${math}" required-modules="unknown">skip unknown module</epub:case>
+              <epub:default><span>Module fallback</span></epub:default>
+            </epub:switch></epub:default>
+          </epub:switch>
+        </body></html>`,
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.html).toContain(`<math xmlns="${math}"><mi>x</mi></math>`);
+    expect(page.html).toContain(
+      `<svg xmlns="${svg}"><switch><text>SVG switch</text></switch></svg>`,
+    );
+    expect(page.html).toContain("<span>CML fallback</span><span>Module fallback</span>");
+    expect(page.html).not.toContain("skip ");
+  });
+
   it("keeps EPUB ruby readings apart from their base text in titles", async () => {
     const archive = new JSZip()
       .file(
