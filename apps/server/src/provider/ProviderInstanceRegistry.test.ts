@@ -914,6 +914,102 @@ describe("ProviderInstanceRegistry secret environment", () => {
     return { vault, reads, invalidated, created, configs, configMap, make, makeGated, gate };
   }
 
+  // regression: #49823 a settings change closed the instance under its running turns
+  it.effect("replaces a reconfigured instance once its open sessions have closed", () =>
+    Effect.gen(function* () {
+      let creates = 0;
+      let closes = 0;
+      const usageAccess: Array<Effect.Effect<boolean>> = [];
+      const driver: AnyProviderDriver = {
+        driverKind,
+        metadata: { displayName: "Fake" },
+        configSchema: Schema.Unknown,
+        defaultConfig: () => ({}),
+        create: (input) =>
+          Effect.addFinalizer(() => Effect.sync(() => closes++)).pipe(
+            Effect.as({
+              instanceId: input.instanceId,
+              enabled: input.enabled,
+              displayName: input.displayName,
+              snapshot: { refresh: Effect.void },
+              orchestrationAdapter: { openSession: () => Effect.succeed({}) },
+            } as unknown as ProviderInstance),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                creates++;
+                usageAccess.push(input.usageAccess ?? Effect.succeed(false));
+              }),
+            ),
+          ),
+      };
+      const entry = (config: unknown, enabled = true) => ({
+        driver: driverKind,
+        enabled,
+        config,
+        usageAccess: "allowed" as const,
+      });
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [instanceId]: entry({ flag: "a" }) },
+      });
+      const adapterOf = Effect.map(
+        registry.getInstance(instanceId),
+        (instance) => instance!.orchestrationAdapter,
+      );
+      const openOn = Effect.fnUntraced(function* (adapter: typeof first) {
+        const session = yield* Scope.make();
+        yield* adapter
+          .openSession({} as never)
+          .pipe(Effect.provideService(Scope.Scope, session), Effect.orDie);
+        return session;
+      });
+      const first = yield* adapterOf;
+      const session = yield* openOn(first);
+      const retired = yield* first.retired!.pipe(Effect.forkChild({ startImmediately: true }));
+      expect(yield* first.replaced!).toBe(false);
+
+      yield* mutator.reconcile({ [instanceId]: entry({ flag: "b" }) });
+      yield* first.draining!;
+      expect(retired.pollUnsafe()).toBeUndefined();
+      expect([creates, closes]).toEqual([1, 0]);
+      expect(yield* adapterOf).toBe(first);
+
+      // The grant and the label are read live, so they do not wait for the running turns.
+      expect(yield* usageAccess[0]!).toBe(true);
+      yield* mutator.reconcile({
+        [instanceId]: { ...entry({ flag: "c" }), usageAccess: "denied", displayName: "Renamed" },
+      });
+      expect(yield* usageAccess[0]!).toBe(false);
+      expect((yield* registry.getInstance(instanceId))!.displayName).toBe("Renamed");
+      expect([creates, closes]).toEqual([1, 0]);
+      const replaced = yield* first.replaced!.pipe(Effect.forkChild({ startImmediately: true }));
+      expect(replaced.pollUnsafe()).toBeUndefined();
+
+      yield* Scope.close(session, Exit.void);
+      expect(yield* Fiber.join(replaced)).toBe(true);
+      yield* Fiber.join(retired);
+      expect([creates, closes]).toEqual([2, 1]);
+      expect(yield* usageAccess[1]!).toBe(false);
+      const second = yield* adapterOf;
+      expect(second).not.toBe(first);
+      expect(yield* second.replaced!).toBe(false);
+
+      // Disabling does not wait: nothing may keep running on a provider that was turned off.
+      const kept = yield* openOn(second);
+      yield* mutator.reconcile({ [instanceId]: entry({ flag: "b" }, false) });
+      yield* second.retired!;
+      expect([creates, closes]).toEqual([3, 2]);
+      yield* Scope.close(kept, Exit.void);
+      expect(creates).toBe(3);
+    }).pipe(
+      Effect.provideService(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: () => Effect.succeed([]),
+        invalidate: () => Effect.void,
+      }),
+    ),
+  );
+
   it.effect("starts an instance with the secret its environment points at", () => {
     const fixture = setup({ [secret.reference]: "sk-live" });
     return Effect.gen(function* () {

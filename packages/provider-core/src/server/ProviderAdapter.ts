@@ -936,6 +936,17 @@ export class ProviderAdapterV2 extends Context.Service<
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */
     readonly retired?: Effect.Effect<void>;
+    /**
+     * Completes once a settings change is waiting to replace the provider instance behind this
+     * adapter. The sessions it has open finish their running turns and take no new ones; the
+     * instance is torn down when the last of them closes.
+     */
+    readonly draining?: Effect.Effect<void>;
+    /**
+     * Waits for the replacement of a draining instance to be registered. Succeeds with whether it
+     * waited: after true, look the instance up again instead of opening a session here.
+     */
+    readonly replaced?: Effect.Effect<boolean>;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

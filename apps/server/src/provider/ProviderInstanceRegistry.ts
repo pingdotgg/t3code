@@ -55,6 +55,13 @@ interface InstanceSecrets {
 interface LiveEntry {
   readonly instance: ProviderInstance;
   readonly scope: Scope.Closeable;
+  /**
+   * Leaves the instance running until the sessions it has open close, then has it replaced.
+   * Succeeds with false when it has none, so the caller replaces it now.
+   */
+  readonly deferReplacement: (carried: InstanceSecrets | undefined) => Effect.Effect<boolean>;
+  /** Completed once this instance is closed and whatever replaces it is registered. */
+  readonly replaced: Deferred.Deferred<void>;
   readonly entry: ProviderInstanceConfig;
   readonly secrets: InstanceSecrets;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
@@ -82,6 +89,18 @@ const withoutPresentation = ({
 // Labels and the usage access grant must not stop the instance's sessions; drivers read the grant live.
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(withoutPresentation(a), withoutPresentation(b));
+
+// A deferred replacement keeps the runtime settings it runs for comparison, and takes labels and
+// the usage access grant at once.
+const withPresentationOf = (
+  runtime: ProviderInstanceConfig,
+  { displayName, accentColor, usageAccess }: ProviderInstanceConfig,
+): ProviderInstanceConfig => ({
+  ...withoutPresentation(runtime),
+  ...(displayName === undefined ? {} : { displayName }),
+  ...(accentColor === undefined ? {} : { accentColor }),
+  ...(usageAccess === undefined ? {} : { usageAccess }),
+});
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
 // instance kept live restamps what it reports.
@@ -259,10 +278,17 @@ const isEntryEnabled = Effect.fn("ProviderInstanceRegistry.isEntryEnabled")(func
   return Option.isSome(decoded) && resolveEntryEnabled(entry, decoded.value);
 });
 
+type ReplaceDrained = (
+  instanceId: ProviderInstanceId,
+  scope: Scope.Closeable,
+  carried: InstanceSecrets | undefined,
+) => Effect.Effect<void>;
+
 const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R>(input: {
   readonly driversById: ReadonlyMap<ProviderDriverKind, AnyProviderDriver<R>>;
   readonly blockedReason: BlockedReason;
   readonly parentScope: Scope.Scope;
+  readonly replaceDrained: ReplaceDrained;
   readonly instanceId: ProviderInstanceId;
   readonly rawInstanceId: string;
   readonly entry: ProviderInstanceConfig;
@@ -418,10 +444,47 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   const retired = yield* Deferred.make<void>();
   yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
   const created = createResult.success;
+  // Drivers keep state per instance id (temp directories, published commands), so a replacement
+  // cannot run next to the instance it replaces: it is built once the running turns have ended.
+  const draining = yield* Deferred.make<void>();
+  const replaced = yield* Deferred.make<void>();
+  let openSessions = 0;
+  let drain: { readonly carried: InstanceSecrets | undefined } | undefined;
+  const deferReplacement: LiveEntry["deferReplacement"] = (carried) =>
+    Effect.suspend(() => {
+      if (openSessions === 0) return Effect.succeed(false);
+      drain = { carried };
+      return Deferred.done(draining, Exit.void).pipe(Effect.as(true));
+    });
+  const openSession: typeof created.orchestrationAdapter.openSession = (sessionInput) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        openSessions += 1;
+      }),
+      () =>
+        Effect.suspend(() => {
+          openSessions -= 1;
+          return drain === undefined || openSessions > 0
+            ? Effect.void
+            : input
+                .replaceDrained(instanceId, childScope, drain.carried)
+                .pipe(Effect.forkIn(parentScope));
+        }),
+    ).pipe(Effect.andThen(created.orchestrationAdapter.openSession(sessionInput)));
   const { instance, setPresentation } = withLivePresentation(
     {
       ...created,
-      orchestrationAdapter: { ...created.orchestrationAdapter, retired: Deferred.await(retired) },
+      orchestrationAdapter: {
+        ...created.orchestrationAdapter,
+        retired: Deferred.await(retired),
+        draining: Deferred.await(draining),
+        replaced: Effect.suspend(() =>
+          drain === undefined
+            ? Effect.succeed(false)
+            : Deferred.await(replaced).pipe(Effect.as(true)),
+        ),
+        openSession,
+      },
     },
     entry,
     driver.metadata.snapshotOmitsDisplayName ? undefined : driver.metadata.displayName,
@@ -432,7 +495,15 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   };
   return {
     kind: "live" as const,
-    live: { instance, scope: childScope, entry, secrets, setPresentation: setLiveEntry },
+    live: {
+      instance,
+      scope: childScope,
+      deferReplacement,
+      replaced,
+      entry,
+      secrets,
+      setPresentation: setLiveEntry,
+    },
   };
 });
 
@@ -441,13 +512,14 @@ const makeReconcile = <R>(input: {
   readonly driversById: ReadonlyMap<ProviderDriverKind, AnyProviderDriver<R>>;
   readonly blockedReason: BlockedReason;
   readonly parentScope: Scope.Scope;
+  readonly replaceDrained: ReplaceDrained;
 }): ((
   configMap: ProviderInstanceConfigMap,
   rebuild?: ReadonlySet<ProviderInstanceId>,
   deferSecrets?: boolean,
   carried?: ReadonlyMap<ProviderInstanceId, InstanceSecrets>,
 ) => Effect.Effect<void, never, R | SecretResolver.SecretResolver>) => {
-  const { state, driversById, blockedReason, parentScope } = input;
+  const { state, driversById, blockedReason, parentScope, replaceDrained } = input;
   return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
     Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
@@ -461,17 +533,21 @@ const makeReconcile = <R>(input: {
       // Close changed/removed scopes before replacements to preserve one live scope per id.
       const removedIds: Array<ProviderInstanceId> = [];
       const replacedIds = new Set<ProviderInstanceId>();
+      // Still enabled under its new settings, with turns running: those finish on the instance
+      // they started on, and its last session to close asks for the replacement.
+      const deferredIds = new Set<ProviderInstanceId>();
       for (const [instanceId, live] of previousEntries) {
         if (!nextKeys.has(instanceId)) {
           removedIds.push(instanceId);
           continue;
         }
         const nextEntry = configMap[instanceId];
-        if (
-          rebuild.has(instanceId) ||
-          (nextEntry !== undefined && !runtimeEqual(live.entry, nextEntry))
-        ) {
-          replacedIds.add(instanceId);
+        if (nextEntry === undefined) continue;
+        if (rebuild.has(instanceId) || !runtimeEqual(live.entry, nextEntry)) {
+          const deferred =
+            (yield* isEntryEnabled(driversById, nextEntry)) &&
+            (yield* live.deferReplacement(carried.get(instanceId)));
+          (deferred ? deferredIds : replacedIds).add(instanceId);
         }
       }
       const retiredIds = [...removedIds, ...replacedIds];
@@ -519,11 +595,16 @@ const makeReconcile = <R>(input: {
       const previousOrder = [...previousEntries.keys()];
       const nextOrder: Array<ProviderInstanceId> = [];
 
-      for (const [rawInstanceId, entry] of nextRaw) {
+      for (const [rawInstanceId, configured] of nextRaw) {
         const instanceId = ProviderInstanceId.make(rawInstanceId);
         nextOrder.push(instanceId);
 
         const existing = previousEntries.get(instanceId);
+        // Until it is replaced, a deferred instance is compared by the runtime settings it runs.
+        const entry =
+          existing !== undefined && deferredIds.has(instanceId)
+            ? withPresentationOf(existing.entry, configured)
+            : configured;
         if (existing !== undefined && !replacedIds.has(instanceId)) {
           if (entryEqual(existing.entry, entry)) {
             builtEntries.set(instanceId, existing);
@@ -556,6 +637,7 @@ const makeReconcile = <R>(input: {
           instanceId,
           rawInstanceId,
           entry,
+          replaceDrained,
           deferSecrets,
           carriedSecrets: carried.get(instanceId),
         });
@@ -595,6 +677,10 @@ const makeReconcile = <R>(input: {
       yield* Ref.set(state.entries, builtEntries);
       yield* Ref.set(state.unavailable, builtUnavailable);
       yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);
+      for (const id of retiredIds) {
+        const live = previousEntries.get(id);
+        if (live) yield* Deferred.done(live.replaced, Exit.void);
+      }
 
       if (entriesChanged || unavailableChanged) {
         yield* PubSub.publish(state.changes, undefined);
@@ -643,9 +729,23 @@ export const makeProviderInstanceRegistry = Effect.fn(
     driversById,
     blockedReason: input.blockedReason ?? (() => undefined),
     parentScope,
+    replaceDrained: (instanceId, scope, carried) => replaceDrained(instanceId, scope, carried),
   });
   const configMapRef = yield* Ref.make(input.configMap);
   const semaphore = yield* Semaphore.make(1);
+  const replaceDrained: ReplaceDrained = (instanceId, scope, carried) =>
+    semaphore.withPermits(1)(
+      Effect.gen(function* () {
+        // Removed or disabled since: that reconcile closed it and built what follows.
+        if ((yield* Ref.get(entries)).get(instanceId)?.scope !== scope) return;
+        yield* reconcileWithR(
+          yield* Ref.get(configMapRef),
+          new Set([instanceId]),
+          false,
+          carried === undefined ? undefined : new Map([[instanceId, carried]]),
+        );
+      }).pipe(Effect.provideContext(driverContext)),
+    );
   const reconcile: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["reconcile"] =
     (configMap) =>
       semaphore.withPermits(1)(

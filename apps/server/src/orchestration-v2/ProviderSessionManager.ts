@@ -368,6 +368,9 @@ interface LiveSessionEntry {
   readonly openGeneration: number;
   readonly idleGeneration: number;
   readonly busyTurns: ReadonlySet<string>;
+  /** Its provider instance was reconfigured: running turns finish here, new ones wait for a fresh session. */
+  readonly draining: boolean;
+  readonly released: Deferred.Deferred<void>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly pinnedSinceMs: number | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
@@ -1647,6 +1650,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly onlyIfIdleGeneration?: number;
+          readonly onlyIfIdle?: boolean;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
         }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
@@ -1667,6 +1671,9 @@ export const layerWithOptions = (
                   (existing.busyTurns.size > 0 ||
                     existing.idleGeneration !== input.onlyIfIdleGeneration)
                 ) {
+                  return ["kept", current] as const;
+                }
+                if (input.onlyIfIdle === true && existing.busyTurns.size > 0) {
                   return ["kept", current] as const;
                 }
                 const own = input.keepIfBusyOtherThan;
@@ -1748,6 +1755,7 @@ export const layerWithOptions = (
         readonly detachedThreadId?: ThreadId;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleGeneration?: number;
+        readonly onlyIfIdle?: boolean;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
@@ -1830,7 +1838,8 @@ export const layerWithOptions = (
               onNone: () => Effect.void,
               onSome: (entry) =>
                 // Revoke recorded credentials after process death, except those held by live replacements.
-                Ref.get(sessions).pipe(
+                Deferred.done(entry.released, Exit.void).pipe(
+                  Effect.andThen(Ref.get(sessions)),
                   Effect.flatMap((current) =>
                     Effect.forEach(
                       entry.mcpCredentialIdByThread,
@@ -1864,6 +1873,23 @@ export const layerWithOptions = (
             ),
           ),
         );
+
+      // Forked: callers can hold the session's event permit, which the release takes.
+      const releaseDrained = (entry: LiveSessionEntry) => {
+        const providerSessionId = entry.runtime.providerSessionId;
+        return releaseEntry({
+          providerSessionId,
+          reason: "manual_shutdown",
+          detail: `Provider instance ${entry.runtime.instanceId} was reconfigured.`,
+          onlyIfIdle: true,
+          // A replacement opened under the same id belongs to the new instance.
+          keepIf: Ref.get(sessions).pipe(
+            Effect.map(
+              (current) => current.get(sessionKey(providerSessionId))?.runtime !== entry.runtime,
+            ),
+          ),
+        }).pipe(logReleaseFailure(providerSessionId), Effect.forkIn(layerScope));
+      };
 
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
@@ -2000,6 +2026,10 @@ export const layerWithOptions = (
         const current = yield* Ref.get(sessions);
         const entry = current.get(key);
         if (entry === undefined || entry.busyTurns.size > 0) {
+          return;
+        }
+        if (entry.draining) {
+          yield* releaseDrained(entry);
           return;
         }
 
@@ -2273,7 +2303,11 @@ export const layerWithOptions = (
             const key = sessionKey(providerSessionId);
             const marked = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);
-              if (entry === undefined || entry.runtime !== runtime) {
+              if (
+                entry === undefined ||
+                entry.runtime !== runtime ||
+                (entry.draining && !entry.busyTurns.has(turnKey))
+              ) {
                 return [undefined, current] as const;
               }
               const updated = new Map(current);
@@ -3585,15 +3619,17 @@ export const layerWithOptions = (
       };
 
       // A reconfigured instance stops its processes; a cached session on it would fail every turn.
+      // One that drains first keeps them until its sessions close: an idle session closes now, a
+      // busy one finishes its turns and takes no new ones.
       const releaseWhenRetired = Effect.fn("ProviderSessionManager.releaseWhenRetired")(function* (
         entry: LiveSessionEntry,
-        retired: Effect.Effect<void>,
+        adapter: ProviderAdapter.ProviderAdapterV2["Service"],
         sessionClosed: Deferred.Deferred<void>,
       ) {
         const providerSessionId = entry.runtime.providerSessionId;
         const key = sessionKey(providerSessionId);
-        yield* Effect.raceFirst(
-          retired.pipe(Effect.as(true)),
+        const retired = Effect.raceFirst(
+          (adapter.retired ?? Effect.never).pipe(Effect.as(true)),
           Deferred.await(sessionClosed).pipe(Effect.as(false)),
         ).pipe(
           Effect.flatMap((isRetired) =>
@@ -3609,8 +3645,20 @@ export const layerWithOptions = (
                   ),
                 }).pipe(logReleaseFailure(providerSessionId)),
           ),
-          Effect.forkIn(layerScope),
         );
+        const draining = (adapter.draining ?? Effect.never).pipe(
+          Effect.andThen(
+            Ref.update(sessions, (current) => {
+              const live = current.get(key);
+              return live?.runtime === entry.runtime
+                ? new Map(current).set(key, { ...live, draining: true })
+                : current;
+            }),
+          ),
+          Effect.andThen(releaseDrained(entry)),
+          Effect.andThen(Effect.never),
+        );
+        yield* Effect.raceFirst(retired, draining).pipe(Effect.forkIn(layerScope));
       });
 
       // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
@@ -3671,6 +3719,20 @@ export const layerWithOptions = (
           ),
         );
 
+      // A draining instance takes no new sessions: they open on its replacement.
+      const lookupReplacement = (
+        input: Parameters<typeof lookupAdapter>[0],
+      ): ReturnType<typeof lookupAdapter> =>
+        lookupAdapter(input).pipe(
+          Effect.flatMap((adapter) =>
+            (adapter.replaced ?? Effect.succeed(false)).pipe(
+              Effect.flatMap((waited) =>
+                waited ? lookupReplacement(input) : Effect.succeed(adapter),
+              ),
+            ),
+          ),
+        );
+
       return ProviderSessionManagerV2.of({
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
@@ -3695,6 +3757,8 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
+              const draining = (yield* Ref.get(sessions)).get(key);
+              if (draining?.draining === true) yield* Deferred.await(draining.released);
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) yield* releaseForLinkedEnvironments(live);
               const existing = (yield* Ref.get(sessions)).get(key);
@@ -3723,7 +3787,7 @@ export const layerWithOptions = (
                 return existing.exposedRuntime;
               }
 
-              const adapter = yield* lookupAdapter(target);
+              const adapter = yield* lookupReplacement(target);
               yield* checkDriver(target, adapter.driver);
               const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               const prepared = yield* prepareMcpSession(
@@ -3826,6 +3890,8 @@ export const layerWithOptions = (
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                 idleGeneration: 0,
                 busyTurns: new Set(),
+                draining: false,
+                released: yield* Deferred.make<void>(),
                 idleFiber: null,
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
@@ -3881,8 +3947,8 @@ export const layerWithOptions = (
                 ),
               );
               yield* startEventPump(entry, sessionClosed);
-              if (adapter.retired !== undefined) {
-                yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
+              if (adapter.retired !== undefined || adapter.draining !== undefined) {
+                yield* releaseWhenRetired(entry, adapter, sessionClosed);
               }
               yield* scheduleIdleRelease(input.providerSessionId);
               return exposedRuntime;
