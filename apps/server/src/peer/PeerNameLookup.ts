@@ -71,6 +71,7 @@ export const makeWorkerResolver = (host: {
   readonly environment: NodeJS.ProcessEnv;
   readonly platform: NodeJS.Platform;
   readonly idleTimeoutMs?: number;
+  readonly onWorkerExit?: (pid: number | undefined) => void;
 }) => {
   const workerThreads = workerThreadsForPlatform(host.platform);
   const concurrent = workerThreads / 2;
@@ -153,7 +154,10 @@ export const makeWorkerResolver = (host: {
       cannotStart = started.pid === undefined;
       ended();
     });
-    started.on("exit", ended);
+    started.on("exit", () => {
+      ended();
+      host.onWorkerExit?.(started.pid);
+    });
     // A write to a worker that just ended fails here; `exit` already settled its lookups.
     started.stdin?.on("error", () => {});
     if (started.stdout !== null) {

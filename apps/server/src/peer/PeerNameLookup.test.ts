@@ -113,15 +113,6 @@ it("keeps lookups of names that never answer within the limit, and known slow na
   expect(await healthy).toBe("127.0.0.1");
 });
 
-const isProcessAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 it("looks a name up at once while the names of every other peer, never seen before, are held", async () => {
   const resolver = heldResolver(PeerNameLookup.WORKER_CONCURRENT);
   const slow = slowNames(90);
@@ -167,12 +158,16 @@ it("resolves names in a worker process, which is started again after it ends", a
 });
 
 it("stops the worker process when idle and starts a new one on the next lookup", async () => {
+  const exited = Promise.withResolvers<number | undefined>();
   const resolver = PeerNameLookup.makeWorkerResolver({
     executable: process.execPath,
     isExecutable: false,
     environment: process.env,
     platform: "win32",
     idleTimeoutMs: 50,
+    onWorkerExit: (pid) => {
+      exited.resolve(pid);
+    },
   });
   try {
     expect(resolver.pid()).toBeUndefined();
@@ -181,9 +176,8 @@ it("stops the worker process when idle and starts a new one on the next lookup",
     const firstPid = resolver.pid();
     expect(firstPid).toBeTypeOf("number");
 
-    await expect
-      .poll(() => resolver.pid() === undefined && !isProcessAlive(firstPid!), { timeout: 5_000 })
-      .toBe(true);
+    expect(await exited.promise).toBe(firstPid);
+    expect(resolver.pid()).toBeUndefined();
 
     const second = await resolver.lookup("localhost", { all: true, family: 4 });
     expect(second.map((found) => found.family)).toContain(4);
