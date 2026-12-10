@@ -20,6 +20,7 @@ import {
   BeatCard,
   Card,
   Facts,
+  plain,
   useWorkflowThreadOpener,
   workflowRunFeedOf,
 } from "./WorkflowStepCard";
@@ -87,7 +88,10 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
           {quickSteps.length > 0 ? (
             <Card>
               {quickSteps.map((step) => {
-                const lines = workflowResultLines(step.result);
+                const lines =
+                  step.said === null
+                    ? workflowResultLines(step.result)
+                    : [{ label: null, value: plain(step.said) }];
                 return (
                   <View key={step.name} className="gap-1">
                     <Text className="font-t3-medium text-sm text-foreground">{step.name}</Text>

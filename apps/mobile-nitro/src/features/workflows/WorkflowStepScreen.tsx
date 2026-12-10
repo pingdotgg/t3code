@@ -20,6 +20,7 @@ import {
   BeatCard,
   Card,
   Facts,
+  plain,
   useWorkflowSessionId,
   useWorkflowThreadTarget,
   workflowQueryError,
@@ -86,7 +87,10 @@ export function WorkflowStepScreen() {
         {quickSteps.length > 0 ? (
           <Card key="quick">
             {quickSteps.map((quickStep) => {
-              const lines = workflowResultLines(quickStep.result);
+              const lines =
+                quickStep.said === null
+                  ? workflowResultLines(quickStep.result)
+                  : [{ label: null, value: plain(quickStep.said) }];
               return (
                 <View key={quickStep.name} layout={{ gap: 4 }}>
                   <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
