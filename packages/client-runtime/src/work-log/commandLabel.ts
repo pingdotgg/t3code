@@ -243,11 +243,11 @@ const TERMINAL_SHELL_PROGRAMS = new Set([
   "while",
 ]);
 
-function shellCommandArgumentIndex(
+function shellCommandArgument(
   shell: string,
   tokens: ReadonlyArray<string>,
   start: number,
-): number | null {
+): number | readonly [index: number, script: string] | null {
   // Bash reads every option before taking the script, so `-c` only marks command mode.
   let commandMode = false;
   for (let index = start; index < tokens.length; index += 1) {
@@ -257,9 +257,10 @@ function shellCommandArgumentIndex(
     if (shell === "fish") {
       // fish takes the next token as the script even when it is `--`.
       if (option === "--command") return index + 1;
+      if (option.startsWith("--command=")) return [index, option.slice("--command=".length)];
       // A short value option ends the bundle; its value is attached (`-dcomplete`) or the next token.
-      const [, letter, attached] = /^-[hilnNPv]*([cCdDopf])(.*)$/.exec(option) ?? [];
-      if (letter === "c") return attached ? null : index + 1;
+      const [, letter, attached] = /^-[hilnNPv]*([cCdDopf])(.*)$/s.exec(option) ?? [];
+      if (letter === "c") return attached ? [index, attached] : index + 1;
       if ((letter && !attached) || FISH_LONG_OPTION_WITH_VALUE.test(option)) index += 1;
       continue;
     }
@@ -1881,9 +1882,9 @@ function parseCommandProgramName(
     }
     const shellProgram = tokenProgram?.replace(/\.exe$/i, "").toLowerCase();
     if (shellProgram && SHELL_PROGRAMS.has(shellProgram)) {
-      const scriptIndex = shellCommandArgumentIndex(shellProgram, tokens, index + 1);
-      if (scriptIndex !== null) {
-        const script = tokens[scriptIndex];
+      const argument = shellCommandArgument(shellProgram, tokens, index + 1);
+      if (argument !== null) {
+        const script = typeof argument === "number" ? tokens[argument] : argument[1];
         return script
           ? shellPayloadProgram(
               shellProgram === "fish" ? "fish" : "posix",
@@ -2084,14 +2085,15 @@ function withoutShellWrapper(command: string): string {
       tokens = [...tokens.slice(0, index), "/c", option.slice(2), ...tokens.slice(index + 1)];
     }
   }
-  const scriptIndex = SHELL_PROGRAMS.has(program)
-    ? shellCommandArgumentIndex(program, tokens, 1)
+  const argument = SHELL_PROGRAMS.has(program)
+    ? shellCommandArgument(program, tokens, 1)
     : WINDOWS_SHELL_PROGRAMS.has(executable)
       ? windowsShellScriptIndex(program, tokens)
       : null;
+  const [index, script] =
+    typeof argument === "number" ? ([argument, tokens[argument]] as const) : (argument ?? []);
   // Positional arguments can affect the script; keep those invocations intact.
-  if (scriptIndex === null || scriptIndex !== tokens.length - 1) return trimmed;
-  return tokens[scriptIndex]?.trim() || trimmed;
+  return index === tokens.length - 1 ? script?.trim() || trimmed : trimmed;
 }
 
 function windowsShellScriptIndex(shell: string, tokens: ReadonlyArray<string>): number | null {
