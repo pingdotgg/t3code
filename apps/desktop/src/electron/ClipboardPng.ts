@@ -50,7 +50,6 @@ export interface WriteClipboardPngOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly text?: string;
   readonly html?: string;
-  readonly useWaylandWorker?: boolean;
 }
 
 function toBlobPart(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -67,7 +66,7 @@ export async function writeClipboardPng(
   const env = options.env ?? HostProcess.Environment.defaultValue();
   const isPng = imageMimeTypeFromBytes(png) === "image/png";
 
-  if (isPng && options.useWaylandWorker !== false) {
+  if (isPng) {
     const wayland = getWaylandClipboardThread(platform, env);
     if (wayland) {
       const copied = await wayland
@@ -108,21 +107,12 @@ export async function writeClipboardPng(
 
 export async function writeClipboardPngFile(
   filePath: string,
-  options: Pick<WriteClipboardPngOptions, "platform" | "env" | "useWaylandWorker"> = {},
+  options: Pick<WriteClipboardPngOptions, "platform" | "env"> = {},
 ): Promise<boolean> {
   const platform = options.platform ?? HostProcess.Platform.defaultValue();
   const env = options.env ?? HostProcess.Environment.defaultValue();
 
-  // On Wayland data-control compositors, register only the MIME offer and stream bytes
-  // lazily on paste via kernel sendfile() so copying stays O(1) regardless of file size.
-  if (options.useWaylandWorker !== false) {
-    const wayland = getWaylandClipboardThread(platform, env);
-    if (wayland) {
-      const copied = await wayland.copyPngFile(filePath).catch(() => false);
-      if (copied) return true;
-    }
-  }
-
+  // Read the bytes now: the clipboard must hold the image as copied, even if the file changes later.
   let handle: NodeFSP.FileHandle;
   try {
     const openFlags =
@@ -142,7 +132,7 @@ export async function writeClipboardPngFile(
       return false;
     }
     const bytes = await handle.readFile();
-    await writeClipboardPng(bytes, { platform, env, useWaylandWorker: false });
+    await writeClipboardPng(bytes, { platform, env });
     return true;
   } finally {
     await handle.close();

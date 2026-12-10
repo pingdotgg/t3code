@@ -611,6 +611,14 @@ describe("writeClipboardPng", () => {
       assert.equal(yield* run(pngPath), true);
       const item = clipboardWrite.mock.calls[0]?.[0]?.[0] as { items: Record<string, Blob> };
       assert.deepEqual(Object.keys(item.items), [LINUX_RAW_PNG_CLIPBOARD_FORMAT]);
+      // Regenerating the file after Copy must not change what a later paste receives.
+      yield* fs.writeFile(pngPath, new Uint8Array([...pngBytes.subarray(0, 8), 9]));
+      assert.deepEqual(
+        new Uint8Array(
+          yield* Effect.promise(() => item.items[LINUX_RAW_PNG_CLIPBOARD_FORMAT]!.arrayBuffer()),
+        ),
+        pngBytes,
+      );
 
       clipboardWrite.mockReset();
       assert.equal(yield* run(jpgPath), false);

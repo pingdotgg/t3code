@@ -17,7 +17,6 @@ const WAKE_BYTE = Buffer.from([1]);
 const SUPPORTED_ARCHES = new Set(["x64", "arm64"]);
 
 export interface WaylandClipboardThread {
-  readonly copyPngFile: (filePath: string) => Promise<boolean>;
   readonly copyPngBytes: (
     png: Uint8Array,
     options?: { readonly text?: string; readonly html?: string },
@@ -190,8 +189,6 @@ export function startWaylandClipboardThread(options: {
   };
 
   return {
-    copyPngFile: (filePath) =>
-      runCommand((requestId) => ({ type: "copy-file", requestId, filePath })),
     copyPngBytes: (png, opts) =>
       runCommand((requestId) => ({
         type: "copy-bytes",

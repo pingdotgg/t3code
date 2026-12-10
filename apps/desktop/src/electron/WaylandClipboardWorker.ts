@@ -1,10 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs in a standalone Node worker thread talking directly to the Linux Wayland socket.
 // @effect-diagnostics globalDate:off -- Standalone worker thread runs outside Effect and tracks poll/transfer deadlines directly.
 
-import * as NodeFS from "node:fs";
 import * as NodeWorkerThreads from "node:worker_threads";
-
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 
 import {
   DATA_CONTROL_DEVICE_EVENT_DATA_OFFER,
@@ -51,16 +48,12 @@ const F_GETFL = 3;
 const F_SETFL = 4;
 const EINTR = 4;
 const EAGAIN = 11;
-const EINVAL = 22;
-const ENOSYS = 38;
 
-const MAX_CLIPBOARD_PNG_FILE_BYTES = 256 * 1024 * 1024;
 const TRANSFER_TIMEOUT_MS = 30_000;
 const TRANSFER_CHUNK_BYTES = 262_144;
 
 const MSGHDR_OFF = 0;
 const IOVEC_OFF = 64;
-const OFFSET64_OFF = 80;
 const CMSG_OFF = 128;
 const CMSG_SIZE = 512;
 const RECV_DATA_OFF = 1024;
@@ -72,11 +65,6 @@ export type WaylandClipboardWorkerData = {
 };
 
 export type WaylandClipboardCommand =
-  | {
-      readonly type: "copy-file";
-      readonly requestId: number;
-      readonly filePath: string;
-    }
   | {
       readonly type: "copy-bytes";
       readonly requestId: number;
@@ -95,32 +83,18 @@ export type WaylandClipboardWorkerMessage =
 
 interface DataSourceState {
   readonly id: number;
-  fileFd: number | null;
-  readonly fileSize: bigint;
   readonly buffers: ReadonlyMap<string, Buffer>;
   cancelled: boolean;
   refCount: number;
 }
 
-type ActiveTransfer =
-  | {
-      readonly kind: "file";
-      readonly source: DataSourceState;
-      readonly targetFd: number;
-      readonly srcFd: number;
-      offset: bigint;
-      remaining: bigint;
-      usePread: boolean;
-      readonly createdAt: number;
-    }
-  | {
-      readonly kind: "buffer";
-      readonly source: DataSourceState;
-      readonly targetFd: number;
-      readonly buffer: Buffer;
-      offset: number;
-      readonly createdAt: number;
-    };
+interface ActiveTransfer {
+  readonly source: DataSourceState;
+  readonly targetFd: number;
+  readonly buffer: Buffer;
+  offset: number;
+  readonly createdAt: number;
+}
 
 function postToParent(
   parentPort: NodeWorkerThreads.MessagePort,
@@ -139,7 +113,6 @@ interface LinuxLibc {
   recvmsg(fd: number, msghdrAddr: bigint, flags: number): bigint;
   read(fd: number, buf: Buffer, count: number): bigint;
   write(fd: number, buf: Buffer, count: number): bigint;
-  sendfile(outFd: number, inFd: number, offsetAddr: bigint, count: number): bigint;
   fcntl(fd: number, cmd: number, arg: number): number;
   close(fd: number): number;
   calloc(count: number, size: number): bigint;
@@ -229,14 +202,6 @@ async function loadLinuxLibc(): Promise<LinuxLibc> {
         retType: DataType.BigInt,
         paramsType: [DataType.I32, DataType.U8Array, DataType.BigInt],
         paramsValue: [fd, buf, BigInt(count)],
-      }).valueOf(),
-    sendfile: (outFd, inFd, offsetAddr, count) =>
-      load({
-        library,
-        funcName: "sendfile",
-        retType: DataType.BigInt,
-        paramsType: [DataType.I32, DataType.I32, DataType.BigInt, DataType.BigInt],
-        paramsValue: [outFd, inFd, offsetAddr, BigInt(count)],
       }).valueOf(),
     fcntl: (fd, cmd, arg) =>
       load({
@@ -356,7 +321,6 @@ async function start(): Promise<void> {
 
   const msghdrAddr = scratchAddr + BigInt(MSGHDR_OFF);
   const iovecAddr = scratchAddr + BigInt(IOVEC_OFF);
-  const offset64Addr = scratchAddr + BigInt(OFFSET64_OFF);
   const cmsgAddr = scratchAddr + BigInt(CMSG_OFF);
   const recvDataAddr = scratchAddr + BigInt(RECV_DATA_OFF);
 
@@ -375,7 +339,6 @@ async function start(): Promise<void> {
   const cmsgOut = Buffer.allocUnsafe(CMSG_SIZE);
   const recvChunk = Buffer.allocUnsafe(RECV_DATA_SIZE);
   const wakeDrainBuf = Buffer.allocUnsafe(64);
-  const offset64Buf = Buffer.allocUnsafe(8);
   const writeChunkBuf = Buffer.allocUnsafe(TRANSFER_CHUNK_BYTES);
   const singlePollBuf = Buffer.alloc(8);
 
@@ -418,12 +381,6 @@ async function start(): Promise<void> {
 
   const releaseSourceIfUnused = (source: DataSourceState): void => {
     if (!source.cancelled || source.refCount > 0) return;
-    if (source.fileFd !== null) {
-      try {
-        NodeFS.closeSync(source.fileFd);
-      } catch {}
-      source.fileFd = null;
-    }
     if (sources.get(source.id) === source) {
       sources.delete(source.id);
     }
@@ -690,24 +647,6 @@ async function start(): Promise<void> {
       if (targetFd === undefined) return;
       const mimeParsed = readWaylandString(payload, 0);
       const mimeType = mimeParsed?.value ?? "";
-      if (mimeType === "image/png" && source.fileFd !== null) {
-        if (!makeNonBlocking(targetFd)) {
-          libc.close(targetFd);
-          return;
-        }
-        source.refCount += 1;
-        activeTransfers.push({
-          kind: "file",
-          source,
-          targetFd,
-          srcFd: source.fileFd,
-          offset: 0n,
-          remaining: source.fileSize,
-          usePread: false,
-          createdAt: Date.now(),
-        });
-        return;
-      }
       const buffer = source.buffers.get(mimeType);
       if (buffer) {
         if (!makeNonBlocking(targetFd)) {
@@ -716,7 +655,6 @@ async function start(): Promise<void> {
         }
         source.refCount += 1;
         activeTransfers.push({
-          kind: "buffer",
           source,
           targetFd,
           buffer,
@@ -773,62 +711,6 @@ async function start(): Promise<void> {
       return;
     }
 
-    if (command.type === "copy-file") {
-      let fd = -1;
-      try {
-        fd = NodeFS.openSync(
-          command.filePath,
-          NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK,
-        );
-        const stat = NodeFS.fstatSync(fd);
-        if (!stat.isFile() || stat.size < 8 || stat.size > MAX_CLIPBOARD_PNG_FILE_BYTES) {
-          NodeFS.closeSync(fd);
-          postToParent(parentPort, { type: "result", requestId: command.requestId, ok: false });
-          return;
-        }
-        const header = Buffer.allocUnsafe(8);
-        const bytesRead = NodeFS.readSync(fd, header, 0, 8, 0);
-        if (bytesRead < 8 || imageMimeTypeFromBytes(header) !== "image/png") {
-          NodeFS.closeSync(fd);
-          postToParent(parentPort, { type: "result", requestId: command.requestId, ok: false });
-          return;
-        }
-        const sourceId = allocId();
-        const callbackId = allocId();
-        const source: DataSourceState = {
-          id: sourceId,
-          fileFd: fd,
-          fileSize: BigInt(stat.size),
-          buffers: new Map(),
-          cancelled: false,
-          refCount: 0,
-        };
-        sources.set(sourceId, source);
-        pendingSyncs.set(callbackId, command.requestId);
-        const batch = Buffer.concat([
-          encodeCreateDataSource(managerId, sourceId),
-          encodeDataSourceOffer(sourceId, "image/png"),
-          encodeDataDeviceSetSelection(deviceId, sourceId),
-          encodeDisplaySync(callbackId),
-        ]);
-        if (!sendAllWayland(batch)) {
-          pendingSyncs.delete(callbackId);
-          source.cancelled = true;
-          releaseSourceIfUnused(source);
-          fatalError = true;
-          postToParent(parentPort, { type: "result", requestId: command.requestId, ok: false });
-        }
-      } catch {
-        if (fd >= 0) {
-          try {
-            NodeFS.closeSync(fd);
-          } catch {}
-        }
-        postToParent(parentPort, { type: "result", requestId: command.requestId, ok: false });
-      }
-      return;
-    }
-
     const pngBuffer = Buffer.from(
       command.png.buffer,
       command.png.byteOffset,
@@ -852,8 +734,6 @@ async function start(): Promise<void> {
     const callbackId = allocId();
     const source: DataSourceState = {
       id: sourceId,
-      fileFd: null,
-      fileSize: 0n,
       buffers,
       cancelled: false,
       refCount: 0,
@@ -877,70 +757,6 @@ async function start(): Promise<void> {
   const pumpTransfer = (index: number): void => {
     const transfer = activeTransfers[index];
     if (!transfer) return;
-
-    if (transfer.kind === "file") {
-      while (transfer.remaining > 0n) {
-        const chunkLen = Number(
-          transfer.remaining < BigInt(TRANSFER_CHUNK_BYTES)
-            ? transfer.remaining
-            : BigInt(TRANSFER_CHUNK_BYTES),
-        );
-        if (!transfer.usePread) {
-          offset64Buf.writeBigInt64LE(transfer.offset, 0);
-          libc.copyToNative(offset64Addr, offset64Buf, 8);
-          const sent = libc.sendfile(transfer.targetFd, transfer.srcFd, offset64Addr, chunkLen);
-          if (sent > 0n) {
-            transfer.offset += sent;
-            transfer.remaining -= sent;
-            continue;
-          }
-          if (sent === 0n) {
-            closeTransfer(index);
-            return;
-          }
-          const err = libc.errno();
-          if (err === EINTR) continue;
-          if (err === EAGAIN) return;
-          if (err === EINVAL || err === ENOSYS) {
-            transfer.usePread = true;
-            continue;
-          }
-          closeTransfer(index);
-          return;
-        }
-        // Fallback for filesystems where sendfile() is unsupported (e.g. certain FUSE mounts).
-        let bytesRead: number;
-        try {
-          bytesRead = NodeFS.readSync(
-            transfer.srcFd,
-            writeChunkBuf,
-            0,
-            chunkLen,
-            Number(transfer.offset),
-          );
-        } catch {
-          closeTransfer(index);
-          return;
-        }
-        if (bytesRead <= 0) {
-          closeTransfer(index);
-          return;
-        }
-        const sent = libc.write(transfer.targetFd, writeChunkBuf, bytesRead);
-        if (sent > 0n) {
-          transfer.offset += sent;
-          transfer.remaining -= sent;
-          continue;
-        }
-        const err = libc.errno();
-        if (err === EINTR) continue;
-        if (err === EAGAIN) return;
-        closeTransfer(index);
-        return;
-      }
-      closeTransfer(index);
-      return;
-    }
 
     while (transfer.offset < transfer.buffer.byteLength) {
       const chunkLen = Math.min(TRANSFER_CHUNK_BYTES, transfer.buffer.byteLength - transfer.offset);
