@@ -52,7 +52,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as WslImagePaste from "./WslImagePaste.ts";
-import { makeAltMenuTap } from "./AltMenuTap.ts";
+import { isTypingInPage, makeAltMenuTap } from "./AltMenuTap.ts";
 import { watchMacKeyHold } from "./MacKeyHold.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
@@ -1030,18 +1030,23 @@ export const make = Effect.gen(function* () {
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
+    // The page whose keys completed the tap: the app page or a focused Browser page.
+    let altMenuTapPage: Electron.WebContents = window.webContents;
     const altMenuTap =
       environment.platform === "darwin"
         ? undefined
         : makeAltMenuTap(() => {
-            if (window.isDestroyed()) return;
-            Electron.Menu.getApplicationMenu()?.popup({
-              window,
-              x: 0,
-              y:
-                environment.platform === "win32"
-                  ? WINDOWS_TITLEBAR_HEIGHT
-                  : WORKSPACE_TOPBAR_HEIGHT,
+            const page = altMenuTapPage;
+            void isTypingInPage(page).then((typing) => {
+              if (typing || window.isDestroyed() || !window.isFocused()) return;
+              Electron.Menu.getApplicationMenu()?.popup({
+                window,
+                x: 0,
+                y:
+                  environment.platform === "win32"
+                    ? WINDOWS_TITLEBAR_HEIGHT
+                    : WORKSPACE_TOPBAR_HEIGHT,
+              });
             });
           });
     if (altMenuTap) {
@@ -1056,6 +1061,7 @@ export const make = Effect.gen(function* () {
         }
         quitShortcutHandler(inputEvent, input);
         if (window.isDestroyed()) return;
+        altMenuTapPage = contents;
         altMenuTap?.onKey(input);
       });
       if (altMenuTap) {
@@ -1067,6 +1073,7 @@ export const make = Effect.gen(function* () {
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
+      altMenuTapPage = window.webContents;
       altMenuTap?.onKey(input);
       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
       window.webContents.setIgnoreMenuShortcuts(
