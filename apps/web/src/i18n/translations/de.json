@@ -7120,13 +7120,7 @@
       }
     ]
   ],
-  "5b364abe7a75e16b": [
-    [
-      "type"
-    ],
-    " (read only)"
-  ],
-  "53b0b99cf44e6ab8": "Untitled page",
+  "5b364abe7a75e16b": [["type"], " (read only)"],
   "fd5581c438f1edee": "Loading page",
   "573f2771493e773d": "Media caption",
   "30f6db03422ec848": "Comment",
@@ -7139,6 +7133,10 @@
   "8b63a59de3a89cde": "Turn into",
   "731106995021d820": "Duplicate",
   "eb02771990504ab7": "Move to…",
+  "573dfa78b1c8fdc3": "Move selected blocks…",
+  "fab31e787645660d": "Replace media…",
+  "7d86665fc46930e6": "Split block",
+  "01af24da46356cf8": "Join with previous",
   "7d94fb51b5ea964b": "Change callout icon",
   "81f473568aa60ee9": [
     "Mikrofon ",
@@ -8497,7 +8495,6 @@
     " einrichten"
   ],
   "b89a621d9a9fe022": "Anbietereinrichtung öffnen",
-  "d410bd202b803e05": "Favoriten",
   "d7ed4bbe19b84933": ["Modell: ", ["name"]],
   "2ca3de6595dfc9f1": [["provider"], " ist in diesem Thread nicht verfügbar. Starte einen neuen Thread, um den Anbieter zu wechseln."],
   "23272f8283b03525": "Modelle durchsuchen...",
@@ -11166,7 +11163,6 @@
   "ca4e3950ab38133b": "Querformat rechts",
   "03db396549005c5a": "Kamera",
   "b807a3aa7498cd0a": "Fotos",
-  "4dacb32f99ed46c8": "Kontakte",
   "d4891938718928e2": "Kalender",
   "64e05c99a5b244fa": "Erinnerungen",
   "737973f21881169b": "Standort",
@@ -16920,7 +16916,6 @@
   "e42fd25c651cf773": "Deaktiviert",
   "8d60a0a27c146cab": "Leerlauf",
   "2cca418a60f63106": "Aktiv",
-  "e55b6868eba798d4": "Sitzung",
   "b0e31fd17b86d6cb": "Pausiert",
   "9119efe941b9fc8c": "Gesperrt",
   "70088606cb5fb2ec": "Entsperrt",
@@ -17110,7 +17105,6 @@
   "1c4e8f979f5fe1f0": "Lauscht",
   "ee29435a561b86a5": "Nicht geplant",
   "9eef6c4b1c023fee": [["title"], " aktivieren"],
-  "8e922e5211799412": ["Aktionen für ", ["title"]],
   "8b56e0605e19e3dc": "Geplante Ausführung",
   "f0d49fad92e40d2e": "An den Agenten gesendeter Prompt",
   "bb1b44f68d7576b1": "Ausführung geplant, wenn das Zeitfenster endet; noch keine Ausführung gestartet.",
@@ -17654,6 +17648,7 @@
   ],
   "a8c2b705bbb43a80": "Keine Treffer gefunden.",
   "9918143fb25b59c9": "Einstellungsbereiche",
+  "37f93cf8a394f529": "Suchen",
   "776b57ff6b80a04d": "Einstellungen durchsuchen",
   "9576ed9e37ba8a78": "Einstellungssuche leeren",
   "df39fd80b3b9e7e7": "Suchergebnisse in den Einstellungen",
@@ -18212,7 +18207,6 @@
     " hat geantwortet. Es funktioniert."
   ],
   "74718b8533319acb": "Folgt dem Modell für Textgenerierung",
-  "726e44c1a56e4a44": "Hintergrund",
   "89d6e86f80c8fc6b": "Hintergrund der Werkzeugleiste",
   "27fa2e889df0f1ce": "Text der Werkzeugleiste",
   "3d6d8e586fa21d85": "Rahmen der Werkzeugleiste",
@@ -18258,7 +18252,6 @@
   "506a913cf8c3de06": "Code-Oberfläche",
   "e0b808b15d869b20": "Suchtreffer",
   "4afab85ec995a8cb": "Aktueller Treffer",
-  "5933fca88a9e6e44": "Kontext",
   "a304b478ac9d5bd6": "Hintergrund der Seitenleiste",
   "93bcc448d9f131d0": "Bedienelemente der Seitenleiste",
   "5351d8c32e601f49": "Auswahl in der Seitenleiste",

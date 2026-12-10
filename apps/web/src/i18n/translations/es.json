@@ -1170,8 +1170,27 @@
   "806f44c2bf6a1aa6": "Herramientas de T2 Code",
   "4794fd5ae2302a97": ["Siempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "No se pudieron sincronizar los datos del entorno.",
-  "1f18ce565b54190e": [["count", "plural", { "one": ["Se inició ", ["count"], " subagente"], "other": ["Se iniciaron ", ["count"], " subagentes"] }]],
-  "8dcc303435fdb484": [["count", "plural", { "one": ["Se ejecutó ", ["count"], " subagente"], "other": ["Se ejecutaron ", ["count"], " subagentes"] }]],
+  "0b98a0ffafeee75e": "This server does not support form links.",
+  "1f18ce565b54190e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se inició ", ["count"], " subagente"],
+        "other": ["Se iniciaron ", ["count"], " subagentes"]
+      }
+    ]
+  ],
+  "8dcc303435fdb484": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se ejecutó ", ["count"], " subagente"],
+        "other": ["Se ejecutaron ", ["count"], " subagentes"]
+      }
+    ]
+  ],
   "a70213a92747bc79": [["count"], " trabajando"],
   "5cd31e4a180d5252": [["count"], " terminados"],
   "b68af0dcf56ec1c2": [["count"], " fallidos"],
@@ -3358,6 +3377,7 @@
   "6e384a750c45e36f": ["Crear repositorio privado en ", ["host"]],
   "8fba2e6a4e322633": ["Tu cuenta de ", ["host"]],
   "e7bd97e7e42f893c": "Elegir una carpeta de trabajo",
+  "3e888d7b56141297": "Search pages…",
   "39db243430e8a76e": "Usar esta carpeta",
   "afeb64b247fd2852": "Crear y clonar",
   "5af4328e261126f1": "Clonar",
@@ -3387,6 +3407,7 @@
   "1ba8526e25ddf11d": "Introduce la ruta de un repositorio y pulsa Enter para buscarlo.",
   "00db4a9a7aee6adb": "Elige una ruta de destino y pulsa Enter para clonar.",
   "769c0da063acca07": "Pulsa Enter para crear esta carpeta y añadirla como proyecto.",
+  "894f88b9f4907281": "Buscando páginas…",
   "265b5694c307f960": "Buscando en los mensajes de los hilos…",
   "e51036642a853dac": "No se pudo buscar en los mensajes de los hilos.",
   "1fe6afb5ec4534b7": "Configuración necesaria",
@@ -4876,13 +4897,13 @@
   "ef46a37eb41bb949": "You have read-only access to this environment, so you cannot change sharing.",
   "18d166056c1ab6ff": "Dejar de compartir",
   "f0aece14b976e4a7": "Accept responses",
-  "b9b3b0a1f0dff519": "Anyone with the link can submit the forms on this page. Each response adds a row.",
+  "b030a9901d325f09": "People with the page link can fill in the forms shown on the page.",
+  "ee187696eadcc3d5": "Form link",
+  "f82e5d4ec88fa7d9": "Could not check the form link.",
+  "6d81afed6189c706": "Stop form link",
   "012f2f5b52c0cbed": "Shared",
   "e1a3858d3bb01715": "Row page",
   "a2096d32872a8e08": "Page location",
-  "3d7bbc303ccd2dd1": "More actions",
-  "6bc16c2986fda4d3": "Link copied",
-  "8fe62ef94f296363": "Couldn't copy link",
   "cefae64b9a9ed879": [
     "Edited",
     {
@@ -5464,7 +5485,6 @@
   "d0caab10e0d663f5": ["Modelo ", ["label"]],
   "fb5da2e7b41533ea": ["Configurar ", ["provider"]],
   "b89a621d9a9fe022": "Abrir la configuración del proveedor",
-  "d410bd202b803e05": "Favoritos",
   "d7ed4bbe19b84933": ["Modelo: ", ["name"]],
   "2ca3de6595dfc9f1": [["provider"], " no está disponible en este hilo. Inicia un hilo nuevo para cambiar de proveedor."],
   "23272f8283b03525": "Buscar modelos...",
@@ -6893,7 +6913,6 @@
   "ca4e3950ab38133b": "Horizontal derecha",
   "03db396549005c5a": "Cámara",
   "b807a3aa7498cd0a": "Fotos",
-  "4dacb32f99ed46c8": "Contactos",
   "d4891938718928e2": "Calendario",
   "64e05c99a5b244fa": "Recordatorios",
   "737973f21881169b": "Ubicación",
@@ -11071,7 +11090,6 @@
   "93efe2d31392f93f": "En pausa",
   "1c4e8f979f5fe1f0": "Escuchando",
   "9eef6c4b1c023fee": ["Activar ", ["title"]],
-  "8e922e5211799412": ["Acciones de ", ["title"]],
   "8b56e0605e19e3dc": "Ejecución programada",
   "f0d49fad92e40d2e": "Prompt enviado al agente",
   "bb1b44f68d7576b1": "Ejecución programada para cuando se cierre la ventana; aún no se ha iniciado ninguna.",
@@ -12432,7 +12450,6 @@
   "506a913cf8c3de06": "Superficie de código",
   "e0b808b15d869b20": "Coincidencias de búsqueda",
   "4afab85ec995a8cb": "Coincidencia actual",
-  "5933fca88a9e6e44": "Contexto",
   "a304b478ac9d5bd6": "Fondo de la barra lateral",
   "93bcc448d9f131d0": "Controles de la barra lateral",
   "5351d8c32e601f49": "Selección de la barra lateral",

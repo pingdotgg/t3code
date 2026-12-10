@@ -4,11 +4,22 @@ Enable **Spaces** in **Settings → Labs** for the environment you want to use. 
 
 Open Spaces from the app rail, the sidebar's navigation controls when the rail is hidden, or **Open Spaces** in the command palette. You can assign a shortcut in Settings → Keybindings; none is assigned by default.
 
-Pick a space in the sidebar to see its page tree. Expand a page to see its sub-pages, and use the arrow keys to move between rows. **Next pages** and **Next spaces** appear when a list has more to show. An empty batch does not always mean there is nothing after it.
+The sidebar starts with **Create**, **Search**, **All pages** and **Media**. Below them are **Favorites** and **Recents**, then your spaces. Pick a space to see its page tree directly under its row; only one space's tree is open at a time. Expand a page to see its sub-pages, and use the arrow keys to move between rows. Hover a row and choose **…** to duplicate, move or trash that page. **Next pages** and **Next spaces** appear when a list has more to show. An empty batch does not always mean there is nothing after it.
 
-**All pages** lists every page in the environment, and **Media** lists the images, PDFs and videos used by pages. Open an item to visit its page. Search from a space's library; **Next results** appears when there are more matches.
+**Favorites** holds the pages you starred; it stays visible with a hint when empty. **Recents** lists up to five recently opened pages and can be collapsed; the collapsed state is remembered on this device.
 
-Choose **Create** at the top of the sidebar to add an untitled page with its title selected, or the **+** beside **Spaces** to create a space. A space's **…** menu renames it or makes it the default space.
+Choose **Create** to add an untitled page with its title selected, or its **From template…** entry to start from a template (see [Duplicate pages and templates](#duplicate-pages-and-templates)). Use the **+** beside **Spaces** to create a space. A space's **…** menu renames it or makes it the default space.
+
+**All pages** lists every page in the environment, and a space's library lists every page in that space, including sub-pages. Both use the same list:
+
+- Columns are **Name**, **Location** (the space and parent page), **Edited** and **Created**. Click **Name**, **Edited** or **Created** to sort; click again to reverse the order. Edited, newest first, is the default.
+- Hover a row to star it as a favorite. A row's **…** menu has **Open**, **Duplicate**, **Move to…** and **Move to trash**.
+- Search as you type: results appear while you type, and the last word matches as a prefix once it has two characters.
+- More pages load as you scroll to the end of the list.
+
+**Media** lists the images, PDFs and videos used by pages. Open an item to visit its page.
+
+To jump to a page by name from anywhere, press the command palette shortcut or choose **Search** in the sidebar. With nothing typed it lists recent pages; after two characters it searches pages. **Search** in the sidebar limits the palette to pages. Servers that predate sorting and prefix search keep an unsorted list and exact-word search.
 
 ## Write on a page
 
@@ -16,14 +27,13 @@ Click the title at the top of a page to rename it. Hover above the title and cho
 
 An open page updates when it is changed on another device or by an agent. If you have unsaved edits, they stay and the page shows the conflict when it saves.
 
-- Type **/** for a command menu: headings, lists, to-do, toggle list, quote, callout, code, divider, **Tabs**, **Synced block**, **Database**, **Linked view of database** and **Page**, which creates a sub-page below the block and opens it with its title selected. Markdown shortcuts also work, such as `# `, `- `, `1. `, `[] `, `> ` and three backticks. Type `>> ` for a toggle list: Enter at the end of an open toggle's first line starts its first nested block, and the arrow collapses or expands it for you only. Toggles open as expanded and are read-only on mobile. Press Enter on an empty block to leave a list or quote.
+- Type **/** for a command menu: headings, lists, to-do, toggle list, quote, callout, code, divider, **Image**, **PDF**, **Video**, **Tabs**, **Synced block**, **Database**, **Linked view of database** and **Page**, which creates a sub-page below the block and opens it with its title selected. Markdown shortcuts also work, such as `# `, `- `, `1. `, `[] `, `> ` and three backticks. Type `>> ` for a toggle list: Enter at the end of an open toggle's first line starts its first nested block, and the arrow collapses or expands it for you only. Toggles open as expanded and are read-only on mobile. Press Enter on an empty block to leave a list or quote. An empty page shows a hint with things to try, such as **/** for blocks and **@** to mention. To-do checkboxes have a visible border in both themes.
 - **Tabs** groups content into named tabs. Double-click a tab to rename it, drag tabs to reorder them, and use **+** to add one. The tab you have open is remembered only on your screen.
 - **Synced block** keeps the same content on several pages; see [Synced blocks](#synced-blocks).
 - Select text for a toolbar with bold, italic, strikethrough, inline code, links and **Turn into**. Press Cmd/Ctrl+Z to undo and Cmd/Ctrl+Shift+Z to redo.
 - Change a heading's level from **Turn into**. Click a callout's icon to pick another emoji. Code blocks have a language menu, **Copy code** and a line-wrap button; code is not run.
-- Hover a block to show **+** (add a block below) and a handle. Drag the handle to reorder blocks, or click it for **Turn into**, duplicate, delete and move.
-- To mention a page or block, choose **Insert page or block mention…** from the page header's **@** button.
-- The editing **More** menu in the page header has split, join, move, delete, **Remove media block** and **Undo saved change** for the last saved edit.
+- Hover a block to show **+** (add a block below) and a handle. Drag the handle to reorder blocks, or click it for **Turn into**, duplicate, delete, move, **Split block** and **Join with previous**. With several blocks selected, the handle also offers **Move selected blocks…**. On a media block it offers **Replace media…**.
+- Type **@** to mention a page, a block or a session. The picker searches as you type and shows recent pages when empty. A page or block mention links to it. A session mention is a chip that opens that session; it needs a server that supports session mentions, and older apps show it as plain text.
 
 ## Synced blocks
 
@@ -55,7 +65,9 @@ Shared page links never show comments.
 
 ## Media
 
-Choose **Media → Upload** in the page header to add an image, PDF or video to the page. To swap a file, select its block and choose **Replace selected media**. The block keeps its place and caption. Edit the caption in the page. To remove media, select its block and choose **More → Remove media block**; the file itself is not deleted. Previews open when you ask for them; if a preview link expires, refresh it.
+Add an image, PDF or video in any of three ways: type **/** and choose **Image**, **PDF** or **Video**; paste a file or screenshot from the clipboard; or drop files onto the page. Pasting something that carries both text and a picture, such as copied spreadsheet cells, pastes the text. The block is inserted after the block you are in, or where you drop, and shows its upload progress with **Retry** and **Discard**. Up to ten files can be added at once, and other file types are refused.
+
+To swap a file, open the block's handle menu and choose **Replace media…**. The block keeps its place and caption. Edit the caption in the page. To remove media, delete its block; the file itself is not deleted. Previews open when you ask for them; if a preview link expires, refresh it.
 
 ## Databases
 
@@ -108,9 +120,24 @@ Templates pre-fill new rows. Use **New template** in the new-row menu, edit it l
 
 Agents can read and edit databases through the same Spaces access as pages. Refer to properties by their names when you ask. An open database shows edits made by other people, other devices and agents as they happen, without a refresh.
 
+## Duplicate pages and templates
+
+Choose **Duplicate** in a page's **…** menu, a sidebar row's **…** menu or a library row's **…** menu to copy a page and its sub-pages, or **Duplicate without sub-pages** to copy just the page. The copy is titled with "(copy)" added, sits right after the original and opens when done. It is an ordinary page: trash it like any other.
+
+- Databases on the page become linked views of the original database; rows are not copied.
+- Comments, favorites, shares, form links and the template mark are not copied.
+- A copy is made from the saved page. The page's own menu saves open edits first; a sidebar or library **Duplicate** does not, so wait for the page to finish saving.
+- Blocks that cannot be copied are skipped, and the toast says how many.
+- A copy can include up to 25 pages and 1,000 blocks. A larger page is refused before anything is created.
+- A page that is a database row cannot be duplicated.
+
+Start a new page from a template with **Create → From template…**. **Starters** are Meeting notes, Project brief, Decision log and Runbook. **Your templates** are pages you marked with **Mark as template** in the page menu; starting from one copies it with its sub-pages. Choose **Remove from templates** to unmark a page; the page itself stays. Trashing a template removes it from the list until you restore it. Agents can duplicate a page, including a template, with the Spaces duplicate tool.
+
 ## Pages: move, trash and restore
 
-The **…** menu in the page header has **Move to…**, **Add sub-page**, **Copy link**, **Move to trash** and **View trash**. Pin a page with the star in its header to keep it in the sidebar's **Pinned** list; **Recents** lists up to 50 recently opened pages. Pins and recents are shared by devices connected to the same environment.
+The page header shows the breadcrumb, who last edited, the comment count, **Share**, a star and one **…** menu. The menu holds **Duplicate**, **Duplicate without sub-pages**, **Move to…**, **Add sub-page**, **Copy link**, **Share…**, **Mark as template**, **Full width**, **Undo saved change** and **Redo saved change** for the last saved edit, **Open beside chat**, **Move to trash** and **View trash**. Block actions live in each block's handle menu.
+
+Star a page to add it to **Favorites** in the sidebar. Favorites and recents are shared by devices connected to the same environment. **Full width** removes the page's side margins, which helps with wide code or tables; it applies to that page on this device only.
 
 - **Move to…** opens a picker where you can search, open a page to browse inside it, or choose a space's top level. A toast confirms the move and offers **Undo**.
 - **Move to trash** takes you to the parent page, and a toast offers **Undo**. **View trash** lists trashed pages with **Restore** and **Delete permanently**. Permanent deletion asks you to confirm and cannot be undone.
@@ -132,7 +159,9 @@ Anyone with the link can read the page and all its sub-pages, read-only, without
 
 Databases on a shared page appear read-only. Viewers can switch between the views saved on the page and open a row to read it, but they cannot search, filter or edit. Each view shows 50 rows at a time and only the properties it displays, up to 500 rows per view. Board columns show 10 rows at a time and stop at 200 rows each, so a board can show more than 500 in total. Calendars and timelines show as a month list. Sub-pages and databases inside an opened row are not shown. To keep rows off a link, filter them out in every view on the page; hiding a board column is not enough. A relation column shows the titles of related rows even when the view's filter excludes them, so hide the column to keep those titles off the link. Rollup and formula columns show their result as calculated from all related rows, including ones the filter excludes, and a formula can use properties the view hides, so hide those columns too when the values are private. Formulas that use `now()` or `today()` do not appear. A linked view appears only when its original database is also inside the shared page.
 
-To collect answers from people without an account, add a form view, open **Share form** in it and turn on **Accept responses**, then send the **Form link**. You can also turn on **Accept responses** from the page's **Share…**, but the **Form link** appears only when the dialog is opened from the form's **Share form**. The form link also opens the shared page, so anyone with it can read the page. Responses stay off the link only when no other view of that database is on the shared page, for example when the form is the only view on its block. Each submission adds a row, and the link accepts a few responses a minute. A new link keeps the setting; **Stop sharing** ends responses. Charts appear on shared pages, and feeds show cards without the page preview.
+To collect answers from people without an account, add a form view, open **Share form** in it and choose **Create form link**, then send the link. A form link opens only that form: respondents see its questions and can submit, but cannot see the page, its other views or any responses. Each submission adds a row, and each form link accepts a few responses a minute. **Create new form link** ends the old link and gives you a new one; **Stop form link** ends it. A form link stops under the same conditions as page links, below.
+
+Separately, **Accept responses** in the page's **Share…** lets people with the page link fill in the forms shown on the shared page. That link can already read the page, and responses stay off it only when no other view of that database is on the shared page, for example when the form is the only view on its block. **Stop sharing** ends those responses. Servers that predate form links keep that page-link behavior only. Charts appear on shared pages, and feeds show cards without the page preview.
 
 A link stops working when:
 
@@ -192,9 +221,11 @@ Tabs show as a switcher at the top of each tab group, and synced blocks show the
 
 Databases open on mobile in every view type, drawn as lists and cards suited to a phone. Calendars and timelines show as a month agenda, and **Open database** on a page's database shows the full list. Charts and feeds are read-only on mobile. Forms can be filled in and submitted. Views apply as saved on desktop; change filters, sorting, layout, properties, formulas, relations and templates there. Open a row to read it and edit its title, text, number, checkbox, select, multi-select, status, date, URL, email and phone values, add options to a select, multi-select or status there, and use **New row** to add one. A database title you hid on desktop stays hidden. Cell changes save right away and are not kept as a draft; if one cannot be sent, retry or discard it. Dates are entered as YYYY-MM-DD; dates with a time and formatted text are edited on desktop. Long views stop at 500 rows, or 200 per group, and point you to desktop for the rest.
 
+Choose **Duplicate page** on an open page to copy it with or without its sub-pages, and **From template** when creating a page to start from a starter or one of your templates. Session mentions in text show as chips that open the session.
+
 Read comments, reply, resolve or reopen them, and send a comment to a session. Highlights for commented text are not shown on mobile; the quoted text appears in the comment.
 
-Search the selected mobile environment with **First results**, then **Next results** for another window. An empty window with a continuation is not the end. If the index is building, retry explicitly. Search titles and snippets belong to that result window; select a result, then **Open current source** to resolve its current title and location. Child-page and mention links select a current-source action too, using the destination environment’s read permission. Deleted, trashed and unavailable references stay explicit. Finish the active input before opening a source; retained page drafts are kept. A linked block outside the loaded window requires manual First/Next browsing. **Reveal loaded block** attempts to show an already loaded row; it does not search other windows.
+Search the selected mobile environment by typing; results update as you type, and the last word matches as a prefix once it has two characters. **Next results** loads another window, and an empty window with a continuation is not the end. If the index is building, retry explicitly. Search titles and snippets belong to that result window; select a result, then **Open current source** to resolve its current title and location. Child-page and mention links select a current-source action too, using the destination environment’s read permission. Deleted, trashed and unavailable references stay explicit. Finish the active input before opening a source; retained page drafts are kept. A linked block outside the loaded window requires manual First/Next browsing. **Reveal loaded block** attempts to show an already loaded row; it does not search other windows.
 
 With operate permission, create or rename a space and create root pages from the mobile library. Rename a page after opening it. Finish any local edits before creating a child page or moving a page. Child creation requires a complete parent body. **Move page** checks its current position, then lets you choose a destination space and root position, or browse child pages and choose a position inside a complete page body or list. Partial bodies and some large hierarchies are unavailable here. **Undo last action** and **Redo last action** require a proven current inverse; they restore logical placement, not retired marker links or historical positions.
 

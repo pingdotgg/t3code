@@ -1181,8 +1181,27 @@
   "806f44c2bf6a1aa6": "Outils T2 Code",
   "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
-  "1f18ce565b54190e": [["count", "plural", { "one": [["count"], " sous-agent lancé"], "other": [["count"], " sous-agents lancés"] }]],
-  "8dcc303435fdb484": [["count", "plural", { "one": [["count"], " sous-agent exécuté"], "other": [["count"], " sous-agents exécutés"] }]],
+  "0b98a0ffafeee75e": "This server does not support form links.",
+  "1f18ce565b54190e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sous-agent lancé"],
+        "other": [["count"], " sous-agents lancés"]
+      }
+    ]
+  ],
+  "8dcc303435fdb484": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sous-agent exécuté"],
+        "other": [["count"], " sous-agents exécutés"]
+      }
+    ]
+  ],
   "a70213a92747bc79": [["count"], " en cours"],
   "5cd31e4a180d5252": [["count"], " terminé(s)"],
   "b68af0dcf56ec1c2": [["count"], " en échec"],
@@ -3416,6 +3435,7 @@
   "6e384a750c45e36f": ["Créer un dépôt privé sur ", ["host"]],
   "8fba2e6a4e322633": ["Votre compte ", ["host"]],
   "e7bd97e7e42f893c": "Choisir un dossier de travail",
+  "3e888d7b56141297": "Search pages…",
   "39db243430e8a76e": "Utiliser ce dossier",
   "afeb64b247fd2852": "Créer et cloner",
   "5af4328e261126f1": "Cloner",
@@ -3445,6 +3465,7 @@
   "1ba8526e25ddf11d": "Saisissez le chemin d’un dépôt et appuyez sur Enter pour le rechercher.",
   "00db4a9a7aee6adb": "Choisissez un chemin de destination et appuyez sur Enter pour cloner.",
   "769c0da063acca07": "Appuyez sur Enter pour créer ce dossier et l’ajouter comme projet.",
+  "894f88b9f4907281": "Recherche de pages…",
   "265b5694c307f960": "Recherche dans les messages des fils…",
   "e51036642a853dac": "Impossible de rechercher dans les messages des fils.",
   "1fe6afb5ec4534b7": "Configuration requise",
@@ -5271,7 +5292,6 @@
   "d0caab10e0d663f5": ["Modèle ", ["label"]],
   "fb5da2e7b41533ea": ["Configurer ", ["provider"]],
   "b89a621d9a9fe022": "Ouvrir la configuration du fournisseur",
-  "d410bd202b803e05": "Favoris",
   "d7ed4bbe19b84933": ["Modèle : ", ["name"]],
   "2ca3de6595dfc9f1": [["provider"], " n’est pas disponible dans ce fil. Démarrez un nouveau fil pour changer de fournisseur."],
   "23272f8283b03525": "Rechercher des modèles...",
@@ -6664,7 +6684,6 @@
   "ca4e3950ab38133b": "Paysage droite",
   "03db396549005c5a": "Appareil photo",
   "b807a3aa7498cd0a": "Photos",
-  "4dacb32f99ed46c8": "Contacts",
   "d4891938718928e2": "Calendrier",
   "64e05c99a5b244fa": "Rappels",
   "737973f21881169b": "Localisation",
@@ -10571,7 +10590,6 @@
   "e42fd25c651cf773": "Désactivé",
   "8d60a0a27c146cab": "Inactif",
   "2cca418a60f63106": "Actif",
-  "e55b6868eba798d4": "Session",
   "b0e31fd17b86d6cb": "Suspendue",
   "9119efe941b9fc8c": "Verrouillée",
   "70088606cb5fb2ec": "Déverrouillée",
@@ -10758,7 +10776,6 @@
   "93efe2d31392f93f": "En pause",
   "1c4e8f979f5fe1f0": "À l’écoute",
   "9eef6c4b1c023fee": ["Activer ", ["title"]],
-  "8e922e5211799412": ["Actions pour ", ["title"]],
   "8b56e0605e19e3dc": "Exécution planifiée",
   "f0d49fad92e40d2e": "Prompt envoyé à l’agent",
   "bb1b44f68d7576b1": "Exécution prévue à la fermeture de la fenêtre ; aucune exécution démarrée pour l’instant.",
@@ -11834,7 +11851,6 @@
   "506a913cf8c3de06": "Surface du code",
   "e0b808b15d869b20": "Résultats de recherche",
   "4afab85ec995a8cb": "Résultat actuel",
-  "5933fca88a9e6e44": "Contexte",
   "a304b478ac9d5bd6": "Arrière-plan de la barre latérale",
   "93bcc448d9f131d0": "Contrôles de la barre latérale",
   "5351d8c32e601f49": "Sélection de la barre latérale",
