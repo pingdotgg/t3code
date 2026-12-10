@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - readdir with file types avoids an lstat per child
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 
@@ -67,7 +68,7 @@ const GIT_GREP_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const GIT_GREP_MAX_FILE_BYTES = 10 * 1024 * 1024;
 // Every oversized file is a pathspec on git's command line, which Windows caps at 32,767 characters.
 const GIT_GREP_MAX_EXCLUDE_CHARS = 16_000;
-const GIT_GREP_STAT_CONCURRENCY = 32;
+const GIT_GREP_STAT_SLICE_MS = 4;
 // fff's lineContent cap; matches past it are reported without ranges.
 const CONTENT_LINE_MAX_LENGTH = 512;
 const SYMLINK_SCAN_CONCURRENCY = 16;
@@ -953,6 +954,17 @@ const listGitIgnoredPaths = Effect.fn("WorkspaceSearchIndex.listGitIgnoredPaths"
     .map((entry) => toPosixPath(entry, hostIsWindows));
 });
 
+function isOversizedForGitGrep(absolutePath: string): boolean {
+  try {
+    const info = NodeFS.lstatSync(absolutePath, { throwIfNoEntry: false });
+    // Like git grep, which reads regular files only and does not follow links.
+    return info !== undefined && info.isFile() && info.size > GIT_GREP_MAX_FILE_BYTES;
+  } catch {
+    // Git cannot read a file it cannot stat either.
+    return false;
+  }
+}
+
 interface GitGrepPass {
   readonly extraArgs: ReadonlyArray<string>;
   readonly pathspecs: ReadonlyArray<string>;
@@ -1196,23 +1208,17 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       return Option.none<ReadonlyArray<string>>();
     }
 
-    // A plain worker pool over one iterator: an Effect per file costs more than its lstat.
-    const oversized = yield* Effect.promise(async (signal) => {
-      const found: Array<string> = [];
-      const remaining = relativePaths.values();
-      await Promise.all(
-        Array.from({ length: GIT_GREP_STAT_CONCURRENCY }, async () => {
-          for (const relativePath of remaining) {
-            if (signal.aborted) return;
-            // Git cannot read a file it cannot stat either.
-            const info = await NodeFSP.lstat(path.join(cwd, relativePath)).catch(() => undefined);
-            // Like git grep, which reads regular files only and does not follow links.
-            if (info?.isFile() && info.size > GIT_GREP_MAX_FILE_BYTES) found.push(relativePath);
-          }
-        }),
-      );
-      return found;
-    });
+    // Synchronous lstat is several times faster than queueing each call on the thread pool, and
+    // every warmup search pays for this scan; it runs in short slices so other work still gets in.
+    const oversized: Array<string> = [];
+    let sliceEnd = performance.now() + GIT_GREP_STAT_SLICE_MS;
+    for (const relativePath of relativePaths) {
+      if (performance.now() > sliceEnd) {
+        yield* Effect.yieldNow;
+        sliceEnd = performance.now() + GIT_GREP_STAT_SLICE_MS;
+      }
+      if (isOversizedForGitGrep(path.join(cwd, relativePath))) oversized.push(relativePath);
+    }
 
     const excludes = oversized.map((relativePath) => `:(exclude,literal)${relativePath}`);
     return excludes.join(" ").length > GIT_GREP_MAX_EXCLUDE_CHARS
@@ -1266,9 +1272,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           "grep.column=false",
           "-c",
           "grep.fullName=false",
-          // Each worker thread holds one whole file in memory.
+          // Each worker thread holds one whole file in memory. Two threads search no faster than one.
           "-c",
-          "grep.threads=2",
+          "grep.threads=4",
           "-c",
           "submodule.recurse=false",
           "grep",
