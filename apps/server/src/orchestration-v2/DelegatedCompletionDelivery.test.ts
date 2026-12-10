@@ -756,6 +756,47 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
     }),
   );
 
+  // A client decides on return from its own copy, which can miss the result.
+  it.effect("does not compact on return while a result is waiting to be sent", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:idle-compaction-delivery-onReturn-pending");
+      const runId = RunId.make("run:idle-compaction-delivery-onReturn-pending");
+      const taskId = NodeId.make("node:idle-compaction-delivery-onReturn-pending-task");
+
+      yield* seedParentWithTerminalTask({
+        threadId,
+        projectId: ProjectId.make("project:idle-compaction-delivery-onReturn-pending"),
+        runId,
+        rootNodeId: NodeId.make("node:idle-compaction-delivery-onReturn-pending-root"),
+        taskId,
+        deliveryState: "claimed",
+        completionWake: "always",
+        parentRunStatus: "completed",
+        deliveryTaskIds: [taskId],
+        now,
+      });
+
+      const compactionId = MessageId.make(`idle-compact:${threadId}:${runId}`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:idle-compact:${threadId}:${runId}`),
+        threadId,
+        messageId: compactionId,
+        text: "/compact",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        idleCompaction: "onReturn",
+        dispatchMode: { type: "start_immediately" },
+      });
+
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.isFalse(projection.messages.some((message) => message.id === compactionId));
+    }),
+  );
+
   it.effect.each([
     {
       name: "combined results",

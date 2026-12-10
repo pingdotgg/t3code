@@ -14,6 +14,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -29,7 +30,11 @@ import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
-import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction.ts";
+import {
+  idleCompactionWindow,
+  returnCompactionIsMoot,
+  type IdleCompactionRecords,
+} from "./IdleCompaction.ts";
 
 const NOW_MS = Date.parse("2026-10-19T12:00:00.000Z");
 const MINUTE_MS = 60_000;
@@ -195,6 +200,150 @@ describe("idleCompactionWindow", () => {
       lineage: { ...sideChat.thread.lineage, relationshipToParent: "fork", sideChat: true },
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
+  });
+});
+
+describe("returnCompactionIsMoot", () => {
+  it.each<{
+    readonly name: string;
+    readonly cacheExpiresInMs?: number;
+    readonly usageAgeMs?: number;
+    readonly compaction?: "completed" | "failed";
+    readonly otherConversation?: boolean;
+    readonly moot: boolean;
+  }>([
+    {
+      name: "keeps a compaction once the cache expired",
+      cacheExpiresInMs: -MINUTE_MS,
+      moot: false,
+    },
+    { name: "drops a compaction while the cache is warm", cacheExpiresInMs: MINUTE_MS, moot: true },
+    {
+      name: "drops a compaction after a recent turn with no expiry",
+      usageAgeMs: MINUTE_MS,
+      moot: true,
+    },
+    {
+      name: "keeps a compaction after an old turn with no expiry",
+      usageAgeMs: 71 * MINUTE_MS,
+      moot: false,
+    },
+    {
+      name: "drops a compaction right after another",
+      cacheExpiresInMs: -MINUTE_MS,
+      compaction: "completed",
+      moot: true,
+    },
+    {
+      name: "keeps a compaction after another conversation compacted",
+      cacheExpiresInMs: -MINUTE_MS,
+      compaction: "completed",
+      otherConversation: true,
+      moot: false,
+    },
+    {
+      name: "keeps a compaction after one that failed",
+      cacheExpiresInMs: -MINUTE_MS,
+      compaction: "failed",
+      moot: false,
+    },
+  ])("$name", ({ cacheExpiresInMs, usageAgeMs, compaction, otherConversation, moot }) => {
+    const thread = records(cacheExpiresInMs === undefined ? {} : { cacheExpiresInMs });
+    if (usageAgeMs !== undefined) {
+      thread.providerTurns = thread.providerTurns.map((turn) => ({
+        ...turn,
+        tokenUsage: { ...turn.tokenUsage!, updatedAt: DateTime.formatIso(at(-usageAgeMs)) },
+      }));
+    }
+    if (compaction !== undefined) {
+      thread.messages = [{ ...thread.messages[0]!, text: "/compact" }];
+      thread.turnItems = [
+        {
+          id: TurnItemId.make("compaction-item"),
+          threadId,
+          runId,
+          nodeId: NodeId.make("root-node"),
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: compaction,
+          title: null,
+          startedAt: at(-MINUTE_MS),
+          completedAt: at(),
+          updatedAt: at(),
+          type: "compaction",
+          driver: ProviderDriverKind.make("claudeAgent"),
+        },
+      ];
+    }
+    const continued = otherConversation
+      ? ProviderThreadId.make("main-provider-thread")
+      : providerThreadId;
+    expect(returnCompactionIsMoot({ ...thread, providerThreadId: continued }, NOW_MS)).toBe(moot);
+  });
+
+  it("reads the cache of the conversation the compaction continues", () => {
+    const warm = records({ cacheExpiresInMs: MINUTE_MS });
+    expect(
+      returnCompactionIsMoot(
+        { ...warm, providerThreadId: ProviderThreadId.make("next-provider-thread") },
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(returnCompactionIsMoot({ ...warm, providerThreadId: undefined }, NOW_MS)).toBe(false);
+  });
+
+  it("drops a compaction after the conversation compacted, past a scheduled side run", () => {
+    const thread = records({ cacheExpiresInMs: -MINUTE_MS });
+    thread.messages = [{ ...thread.messages[0]!, text: "/compact" }];
+    thread.turnItems = [
+      {
+        id: TurnItemId.make("compaction-item"),
+        threadId,
+        runId,
+        nodeId: NodeId.make("root-node"),
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: at(-MINUTE_MS),
+        completedAt: at(),
+        updatedAt: at(),
+        type: "compaction",
+        driver: ProviderDriverKind.make("claudeAgent"),
+      },
+    ];
+    thread.runs = [
+      ...thread.runs,
+      {
+        ...thread.runs[0]!,
+        id: RunId.make("scheduled-run"),
+        ordinal: 2,
+        userMessageId: MessageId.make("scheduled-message"),
+        providerThreadId: ProviderThreadId.make("scheduled-provider-thread"),
+        startedAt: at(-MINUTE_MS),
+      },
+    ];
+    expect(returnCompactionIsMoot({ ...thread, providerThreadId }, NOW_MS)).toBe(true);
+    // A later run that grew the conversation, then restarted on another provider, moved away.
+    thread.providerThreads = [{ ...thread.providerThreads[0]!, lastRunOrdinal: 2 }];
+    thread.runs = [
+      thread.runs[0]!,
+      {
+        ...thread.runs[0]!,
+        id: RunId.make("moved-run"),
+        ordinal: 2,
+        userMessageId: MessageId.make("moved-message"),
+        providerThreadId: ProviderThreadId.make("other-provider-thread"),
+        startedAt: at(-MINUTE_MS),
+      },
+    ];
+    expect(returnCompactionIsMoot({ ...thread, providerThreadId }, NOW_MS)).toBe(false);
   });
 });
 
