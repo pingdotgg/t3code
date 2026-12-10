@@ -20,6 +20,7 @@ import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore"
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
+import type { ActivityPanelActions } from "../activity/ActivityPanel";
 import {
   type FileTabMode,
   type RightPanelSurface,
@@ -43,6 +44,9 @@ const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
 const DiffPanel = lazy(() => import("../DiffPanel"));
+const ActivityPanel = lazy(() =>
+  import("../activity/ActivityPanel").then((module) => ({ default: module.ActivityPanel })),
+);
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
@@ -99,6 +103,7 @@ export function RightPanelSurfaceContent(props: {
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
+  readonly activity: ActivityPanelActions;
   readonly sideChatParentPanel: SideChatParentPanel;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?:
@@ -140,6 +145,17 @@ export function RightPanelSurfaceContent(props: {
             composerDraftTarget={props.composerDraftTarget}
             workspaceMutationId={props.workspaceRevision}
             visible={visible}
+          />
+        </Suspense>
+      );
+    case "activity":
+      return (
+        <Suspense fallback={null}>
+          <ActivityPanel
+            key={scopedThreadKey(threadRef)}
+            threadRef={threadRef}
+            visible={visible}
+            actions={props.activity}
           />
         </Suspense>
       );

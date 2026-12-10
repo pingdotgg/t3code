@@ -7,6 +7,7 @@ import {
   draftSupportedRuntimeModes,
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { applyIdeLayout, restoreChatLayout } from "../lib/ideLayoutPreset";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
@@ -2797,6 +2798,8 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const {
     activateRightPanelSurfaceStable,
+    activityActions,
+    addActivitySurfaceStable,
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
@@ -2835,6 +2838,7 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelOpen,
     canMaximizeRightPanel,
     rightPanelMaximized,
+    rightPanelSheet: shouldUsePlanSidebarSheet,
     supportsPullRequests,
     pullRequestsSurfaceAvailable: linkedItemsSurfaceAvailable,
     subagentsSurfaceAvailable,
@@ -3217,6 +3221,16 @@ export default function ChatView(props: ChatViewProps) {
     if (rightPanelTabsRef.current?.closeSelectedTabs()) return;
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
   });
+  const applyIdeLayoutForThread = () => {
+    if (!activeThreadRef || !activeProject) return;
+    applyIdeLayout(activeThreadRef);
+  };
+  const applyIdeLayoutStable = useStableCallback(applyIdeLayoutForThread);
+  const restoreChatLayoutForThread = () => {
+    if (!activeThreadRef) return;
+    restoreChatLayout(activeThreadRef);
+  };
+  const restoreChatLayoutStable = useStableCallback(restoreChatLayoutForThread);
 
   useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
@@ -3236,6 +3250,14 @@ export default function ChatView(props: ChatViewProps) {
       ...terminalShortcuts,
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
+      "layout.ide": ({ event }) => {
+        if (!activeThreadRef || !activeProject) return false;
+        if (!event.repeat) applyIdeLayoutStable();
+      },
+      "layout.chat": ({ event }) => {
+        if (!activeThreadRef) return false;
+        if (!event.repeat) restoreChatLayoutStable();
+      },
       "rightPanel.close": ({ event }) => {
         if (!activeRightPanelSurface) return false;
         if (!event.repeat) closeActiveRightPanelSurfaceStable();
@@ -3882,6 +3904,7 @@ export default function ChatView(props: ChatViewProps) {
         onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
         onPendingChange: handleFilePendingChangeStable,
       }}
+      activity={activityActions}
     />
   ) : null;
   const panelToggleControlProps = {
@@ -3895,9 +3918,13 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelAvailable: activeProject !== null,
     rightPanelOpen,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
+    ideLayoutShortcutLabel: shortcutLabelForCommand(keybindings, "layout.ide"),
+    chatLayoutShortcutLabel: shortcutLabelForCommand(keybindings, "layout.chat"),
     onToggleTerminal: toggleTerminalVisibilityStable,
     onToggleThreadPanel: toggleThreadPanelStable,
     onToggleRightPanel: toggleRightPanelStable,
+    onApplyIdeLayout: applyIdeLayoutStable,
+    onRestoreChatLayout: restoreChatLayoutStable,
   } satisfies PanelLayoutControlsProps;
   const rightPanelMaximizeShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -4711,6 +4738,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
+          onAddActivity={isServerThread ? addActivitySurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
@@ -4720,6 +4748,7 @@ export default function ChatView(props: ChatViewProps) {
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}
           subagentsAvailable={subagentsSurfaceAvailable}
+          activityAvailable={isServerThread}
           subagentsStatus={subagentsTabStatus}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
