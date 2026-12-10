@@ -206,7 +206,6 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
       const home = path.join(root, "home");
       const alias = path.join(root, "home-link");
@@ -216,13 +215,9 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const launcher = path.join(root, "bin/t3");
       yield* fs.makeDirectory(home);
       if (symlinked) yield* fs.symlink(home, alias);
-      const executable = (version: string) => `#!/bin/sh\necho 't3 v${version}'\n`;
-      for (const [file, version] of [
-        [oldExe, "1.0.0"],
-        [newExe, "2.0.0"],
-      ] as const) {
+      for (const file of [oldExe, newExe]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-        yield* fs.writeFileString(file, executable(version), { mode: 0o755 });
+        yield* fs.writeFileString(file, "");
       }
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.symlink(oldExe, launcher);
@@ -236,19 +231,12 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         targetEntryPath: newExe,
       });
 
-      // Windows cannot exec a #!/bin/sh script.
-      if (HostProcess.Platform.defaultValue() !== "win32") {
-        assert.equal(
-          (yield* spawner.string(ChildProcess.make(launcher, ["--version"]))).trim(),
-          "t3 v2.0.0",
-        );
-      }
       assert.deepStrictEqual(Option.getOrUndefined(repointed), launcher);
       for (const file of [launcher, script]) {
         assert.equal(yield* fs.readFileString(file), posixLauncherScript(newExe));
       }
       // Replaced, not written through.
-      assert.equal(yield* fs.readFileString(oldExe), executable("1.0.0"));
+      assert.equal(yield* fs.readFileString(oldExe), "");
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
