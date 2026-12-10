@@ -44,9 +44,7 @@ export function formatContextWindowCompactionMessage(
 ): string {
   if (typeof autoCompactThreshold === "number" && autoCompactThreshold > 0) {
     return resolve(
-      msg("Compacts automatically at about {tokens} tokens.", {
-        tokens: autoCompactThreshold.toLocaleString(locale),
-      }),
+      msg`Compacts automatically at about ${{ tokens: autoCompactThreshold.toLocaleString(locale) }} tokens.`,
     );
   }
   return resolve(msg("Context compacts automatically when needed."));

@@ -1,5 +1,5 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, plural, part } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
@@ -85,9 +85,13 @@ export default function Presentation(props: {
         setOpened({ slides, paint });
         onDetails(
           m(
-            msg("{count, plural, one {{count} slide} other {{count} slides}}", {
-              count: slides.length,
-            }),
+            msg`${plural(
+              { count: slides.length },
+              {
+                one: part`${{ count: slides.length }} slide`,
+                other: part`${{ count: slides.length }} slides`,
+              },
+            )}`,
           ),
         );
       })
@@ -106,20 +110,17 @@ export default function Presentation(props: {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className={FILE_SURFACE_SUBHEADER_CLASS}>
         <FileSurfaceAction
-          label={gt("Previous slide")}
+          label={gt`Previous slide`}
           disabled={page === 0}
           onPress={() => select(page - 1)}
         >
           <ChevronLeftIcon className="size-3.5" />
         </FileSurfaceAction>
         <span className="flex-1 text-center text-xs tabular-nums" aria-live="polite">
-          {gt("Slide {page} of {count}", {
-            page: String(page + 1),
-            count: String(opened.slides.length),
-          })}
+          {gt`Slide ${{ page: String(page + 1) }} of ${{ count: String(opened.slides.length) }}`}
         </span>
         <FileSurfaceAction
-          label={gt("Next slide")}
+          label={gt`Next slide`}
           disabled={page + 1 === opened.slides.length}
           onPress={() => select(page + 1)}
         >
@@ -165,7 +166,7 @@ export default function Presentation(props: {
                 {slide.notes ? (
                   <p
                     role="note"
-                    aria-label={gt("Speaker notes")}
+                    aria-label={gt`Speaker notes`}
                     className="select-text whitespace-pre-wrap break-words"
                   >
                     {slide.notes}

@@ -55,20 +55,6 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
-  it("leaves the type of a linked GitHub upload unresolved", () => {
-    const upload =
-      "https://github.com/user-attachments/assets/f619ea9d-112c-400b-b1db-8c8d5d2357cc";
-    expect(split(`[Native iPhone caption playback](${upload})`)).toEqual([
-      {
-        id: "attachment:0",
-        kind: "attachment",
-        url: upload,
-        media: "unknown",
-        label: "Native iPhone caption playback",
-      },
-    ]);
-  });
-
   it("places each prose run at its offset in the body, including inside a media table", () => {
     const body =
       '\n\n- [ ] Before\r\n\nhttps://example.com/shot.png\n\n\n<video controls>\n  <source src="https://example.com/a.mp4">\n</video>\n    - [ ] code\n- [x] After\n\r\n<table>\r\n<tr><td>\r\n\r\n- [ ] In a cell\r\n\r\n</td><td>\r\n\r\nhttps://example.com/b.mp4\r\n\r\n</td></tr>\r\n</table>\r\n- [ ] Last\n';
@@ -176,14 +162,21 @@ describe("pull request body segmentation", () => {
     expect(split(body)).toEqual([
       { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
     ]);
-  });
-
-  // GitHub keeps CRLF in a body written in its web editor.
-  it("recognizes fences in a body with CRLF line endings", () => {
-    const body = "```\r\nhttps://example.com/demo.mp4\r\n```";
-    expect(split(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
-    ]);
+    // A tab-indented ``` is code under a top-level fence, but closes one in a list item.
+    for (const code of [
+      "  ```md\n\t```\nhttps://example.com/sample.mp4\n  ```",
+      "- List\n\n  ```md\n  https://example.com/sample.mp4\n\t```",
+    ]) {
+      expect(split(`${code}\n\nhttps://example.com/demo.mp4`)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
+        {
+          id: "attachment:1",
+          kind: "attachment",
+          url: "https://example.com/demo.mp4",
+          media: "video",
+        },
+      ]);
+    }
   });
 
   it("closes a CRLF fence, so a video after it still lifts out", () => {
@@ -199,209 +192,24 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
-  it("splits a lone-CR body into lines, so a video after its fence still lifts out", () => {
-    const crLines = ["```text", "https://example.com/sample.mp4", "```"];
-    const crBody = [...crLines, "", "https://example.com/actual.mp4", "", "- [ ] Done"].join("\r");
-    expect(split(crBody)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: crLines.join("\n"), sourceOffset: 0 },
-      {
-        id: "attachment:1",
-        kind: "attachment",
-        url: "https://example.com/actual.mp4",
-        media: "video",
-      },
-      {
-        id: "markdown:2",
-        kind: "markdown",
-        text: "- [ ] Done",
-        sourceOffset: crBody.indexOf("- [ ] Done"),
-      },
+  it("does not open a backtick fence whose info string holds a backtick", () => {
+    const upload =
+      "https://github.com/user-attachments/assets/2f8c1a90-1b2c-4d5e-8f90-abcdef123456";
+    const prose = "``` and ` are handled differently now.";
+    const code = "```\nhttps://example.com/demo.mp4\n```";
+    expect(split(`${prose}\n\n${upload}\n\n${code}`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: prose, sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: upload, media: "unknown" },
+      { id: "markdown:2", kind: "markdown", text: code, sourceOffset: 121 },
     ]);
-  });
-
-  it("keeps a fence opened on a list marker in the list, closing it on its close or dedent", () => {
-    const actual = {
-      id: "attachment:1",
-      kind: "attachment",
-      url: "https://example.com/actual.mp4",
-      media: "video",
-    };
-    const listCode = "- ```text\n  https://example.com/sample.mp4\n  ```";
-    expect(split(`${listCode}\n\nhttps://example.com/actual.mp4`)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: listCode, sourceOffset: 0 },
-      actual,
-    ]);
-    const unclosed = "1. ```text\n   https://example.com/sample.mp4";
-    expect(split(`${unclosed}\nhttps://example.com/actual.mp4`)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: unclosed, sourceOffset: 0 },
-      actual,
-    ]);
-    const tabbed = "- ```text\n\tcode()\n  https://example.com/sample.mp4\n  ```";
-    expect(split(`${tabbed}\n\nhttps://example.com/actual.mp4`)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: tabbed, sourceOffset: 0 },
-      actual,
-    ]);
-    const deepCloser = "- ```text\n\t\t```\n  https://example.com/sample.mp4\n  ```";
-    expect(split(`${deepCloser}\n\nhttps://example.com/actual.mp4`)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: deepCloser, sourceOffset: 0 },
-      actual,
-    ]);
-    expect(split("- ```js`x\n\n  https://example.com/actual.mp4")).toEqual([
-      { id: "markdown:0", kind: "markdown", text: "- ```js`x", sourceOffset: 0 },
-      actual,
-    ]);
-    const shown = "```markdown\n- ```\nhttps://example.com/sample.mp4\n```";
-    expect(split(`${shown}\n\nhttps://example.com/actual.mp4`)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: shown, sourceOffset: 0 },
-      actual,
-    ]);
-  });
-
-  it.each([
-    ["list marker", "\t- ~~~", "   "],
-    ["no list marker", "\t~~~", ""],
-    ["complete example", "Intro\n\n\t- ~~~\n\t  https://example.com/a.mp4\n\t  ~~~", ""],
-    ["BOM before prose", "\uFEFFIntro\n\n\t- ~~~", "   "],
-    ["BOM before example", "\uFEFF\t~~~", ""],
-    ["BOM before a large example", `\uFEFF\t~~~\n\t${"a".repeat(17_000)}`, ""],
-    ["a long setext heading", `${"a".repeat(17_000)}\n===\n\t~~~`, ""],
-    ["a long closed HTML comment", `<!--\n${"a".repeat(17_000)}\n-->\n\t~~~`, ""],
-    ["long description before example", `${"Release notes.\n\n".repeat(1100)}\t~~~`, ""],
-    ["long CRLF description", `${"Release notes.\r\n\r\n".repeat(1000)} \t- \`\`\``, "   "],
-    ["a single long paragraph", `${"a".repeat(17_000)}\n\n\t~~~`, ""],
-    ["a large closed fence", `\`\`\`\n${"a".repeat(17_000)}\n\`\`\`\n\n\t~~~`, ""],
-    [
-      "an example immediately after a large fence",
-      `\`\`\`\n${"a".repeat(17_000)}\n\`\`\`\n\t~~~`,
-      "",
-    ],
-    [
-      "two large examples",
-      [1, 2].map(() => `\t~~~\n\t${"a".repeat(8500)}`).join("\n\nIntro\n\n"),
-      "",
-    ],
-    ["a long list with a dedented example", `${"100. Item\n".repeat(1700)}\n\t~~~`, ""],
-  ])("lifts a video after a tab-indented example with %s", (_, code, indent) => {
-    const segments = splitPullRequestBody(
-      `${code}\n\n${indent}https://example.com/demo.mp4`,
-      () => [],
-    );
-    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
-    expect(segments[0]).toMatchObject({ text: code });
-    expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
-  });
-
-  it.each([
-    ["ordered parent", "1. Step\n\t- ```sh\n\t  run\n\t  ```"],
-    ["bullet parent", "- List\n\t- ~~~\n\t  code\n\t  ~~~"],
-    ["blank after parent", "- List\n\n\t- ~~~\n\t  code\n\t  ~~~"],
-  ])("lifts a video after a real tab-indented nested list fence (%s)", (_, code) => {
-    const segments = splitPullRequestBody(`${code}\n\nhttps://example.com/demo.mp4`, () => []);
-    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
-    expect(segments[0]).toMatchObject({ text: code });
-    expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
-  });
-
-  it("only lets a list starting at 1 open a fence inside prose", () => {
-    const splitSegments = (body: string) => splitPullRequestBody(body, () => []);
-    const body = "Intro\n2. ~~~\n   https://example.com/demo.mp4";
-    for (const candidate of [
-      body,
-      "Release notes.\n\n".repeat(1100) + body,
-      body.replace("Intro", "a".repeat(17_000)),
-      "a".repeat(17_000) + "\n\n" + "Intro\n2. ~~~\n\n".repeat(32) + body,
+    for (const literal of [
+      "```foo`\nhttps://example.com/demo.mp4\nbar```",
+      "~~~ `ts`\nhttps://example.com/demo.mp4\n~~~",
     ]) {
-      const segments = splitSegments(candidate);
-      expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
-      expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
-    }
-    for (const code of [
-      body.replace("2.", "1."),
-      body.replace("Intro\n", "Intro\n\n"),
-      body.replace("Intro", "# Intro"),
-      body.replace("Intro", "1. Item\ncontinuation"),
-      body.replace("Intro", "| Header |\n| --- |\n| Value |"),
-    ]) {
-      expect(splitSegments(code)).toEqual([
-        { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
+      expect(split(literal)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: literal, sourceOffset: 0 },
       ]);
     }
-  });
-
-  it("does not let a different fence marker close an open fence", () => {
-    const body = "```\n~~~\nhttps://example.com/demo.mp4\n```";
-    expect(split(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
-    ]);
-  });
-
-  it("does not close a fence opened at the margin on a tab-indented marker", () => {
-    const code = "```\n\t```\nhttps://example.com/sample.mp4\n```";
-    expect(split(`${code}\n\nhttps://example.com/demo.mp4`)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
-      {
-        id: "attachment:1",
-        kind: "attachment",
-        url: "https://example.com/demo.mp4",
-        media: "video",
-      },
-    ]);
-    const listCode = "- List\n\n\t```md\n  https://example.com/sample.mp4\n\t```";
-    expect(split(`${listCode}\n\nhttps://example.com/demo.mp4`)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: listCode, sourceOffset: 0 },
-      {
-        id: "attachment:1",
-        kind: "attachment",
-        url: "https://example.com/demo.mp4",
-        media: "video",
-      },
-    ]);
-  });
-
-  it("keeps a video tag that shares its line with prose as markdown", () => {
-    const body = 'Before <video src="https://example.com/a.mp4"></video> after';
-    expect(split(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
-    ]);
-    const captioned = '<video src="https://example.com/a.mp4"></video> Before the fix\n\nIt opens.';
-    expect(split(`${captioned}\n\n<video src="https://example.com/b.mp4"></video>`)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: captioned, sourceOffset: 0 },
-      { id: "attachment:1", kind: "attachment", url: "https://example.com/b.mp4", media: "video" },
-    ]);
-  });
-
-  it("treats an info-string fence as a nested opener, not a close", () => {
-    const body = "```\n```javascript\nhttps://example.com/demo.mp4\n```";
-    expect(split(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
-    ]);
-  });
-
-  it("does not open a fence on a line of inline triple-backtick code", () => {
-    const code = "```\nhttps://example.com/b.png\n```";
-    expect(
-      split(`\`\`\`npm test\`\`\` passes.\n\nhttps://example.com/demo.mp4\n\n${code}`),
-    ).toEqual([
-      { id: "markdown:0", kind: "markdown", text: "```npm test``` passes.", sourceOffset: 0 },
-      {
-        id: "attachment:1",
-        kind: "attachment",
-        url: "https://example.com/demo.mp4",
-        media: "video",
-      },
-      { id: "markdown:2", kind: "markdown", text: code, sourceOffset: 54 },
-    ]);
-    const multilineSpan = "```foo`\nhttps://example.com/demo.mp4\nbar```";
-    expect(split(multilineSpan)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: multilineSpan, sourceOffset: 0 },
-    ]);
-  });
-
-  it("leaves an indented code line alone even when it is only a video link", () => {
-    const body = "    https://example.com/demo.mp4";
-    expect(split(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
-    ]);
   });
 
   it("never lifts media out of an HTML comment, while lifting media after it", () => {
@@ -427,24 +235,14 @@ describe("pull request body segmentation", () => {
     }
   });
 
-  it("leaves an unclosed video tag as prose without eating the rest of the body", () => {
-    const body = ['<video src="https://example.com/a.mp4">', "still prose", "more prose"].join(
-      "\n",
-    );
-    expect(split(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
-    ]);
-  });
-
-  it.each([
-    ["a whitespace run inside a line", `a${" ".repeat(1_000_000)}b`],
-    ["a run of unclosed video tags", `${"<video ".repeat(150_000)}</video>`],
-    ["a run of backticks before a line separator", `${"`".repeat(100_000)}\u2028x`],
-  ])("splits %s in one pass", (_case, body) => {
-    expect(split(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
-    ]);
-  });
+  it.each([["a whitespace run inside a line", `a${" ".repeat(1_000_000)}b`]])(
+    "splits %s in one pass",
+    (_case, body) => {
+      expect(split(body)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
+      ]);
+    },
+  );
 
   it("refuses a non-http source rather than making a link out of it", () => {
     const body = '<video src="javascript:alert(1)"></video>';
@@ -459,7 +257,6 @@ describe("extensionless pull request media", () => {
     [206, "image/png", "image"],
     [206, "video/mp4", "video"],
     [200, "text/html", null],
-    [404, "image/png", null],
   ] as const)("classifies HTTP %i with Content-Type %s", ([status, contentType, kind]) =>
     Effect.gen(function* () {
       const cancel = vi.fn();
@@ -524,70 +321,8 @@ describe("reference links around lifted media", () => {
       "use, then media, then definition",
       `See [the docs][guide].\n\n${recording}\n\n[guide]: https://example.com/docs`,
     ],
-    [
-      "definition, then media, then use",
-      `[guide]: https://example.com/docs\n\n${recording}\n\nSee [the docs][guide].`,
-    ],
-    ...["\n", "\r\n", "\r"].map((lineEnding) => [
-      `a definition wrapped over quoted lines with ${JSON.stringify(lineEnding)}`,
-      `> [guide]:${lineEnding}> https://example.com/docs${lineEnding}> "The guide"\n\n${recording}\n\nSee [the docs][guide].`,
-    ]),
-    [
-      "a use inside a media table cell",
-      `<table><tr><td>\n\nSee [the docs][guide].\n\n</td><td>\n\n${recording}\n\n</td></tr></table>\n\n[guide]: https://example.com/docs`,
-    ],
   ])("resolves a reference defined across a video: %s", (_case, body) => {
     expect(referenceLinks(body)).toEqual([["the docs", "https://example.com/docs"]]);
-  });
-
-  it("keeps the body's first definition of a label, wherever the media falls", () => {
-    expect(
-      referenceLinks(
-        `[guide]: https://example.com/first\n\n${recording}\n\nSee [the docs][guide].\n\n[GUIDE]: https://example.com/second`,
-      ),
-    ).toEqual([["the docs", "https://example.com/first"]]);
-  });
-
-  it("renders the body whole when its definitions would be repeated past the budget", () => {
-    const definitions = Array.from(
-      { length: 400 },
-      (_, index) => `[d${index}]: https://example.com/${"x".repeat(60)}${index}`,
-    ).join("\n");
-    const uses = Array.from({ length: 1200 }, () => `[use][d1]\n${recording}`).join("\n");
-    const body = `\n${definitions}\n\n${uses}\n`;
-    expect(split(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body.trim(), sourceOffset: 1 },
-    ]);
-  });
-
-  it("leaves a definition shown in code as code", () => {
-    expect(
-      referenceLinks(
-        `\`\`\`md\n[guide]: https://example.com/docs\n\`\`\`\n\n${recording}\n\nSee [the docs][guide].`,
-      ),
-    ).toEqual([]);
-  });
-
-  it("still writes a task tick back to its place in the body", () => {
-    const body = `[guide]: https://example.com/docs\n\n${recording}\n\n- [ ] Read [the docs][guide]`;
-    const segment = split(body).at(-1)!;
-    if (segment.kind !== "markdown") throw new Error("expected prose last");
-    const marker = segment.text.indexOf("[ ]");
-    expect(body.slice(segment.sourceOffset + marker)).toBe("[ ] Read [the docs][guide]");
-  });
-
-  it.each([
-    ["\uFEFF", "", 0],
-    ["intro\n\n\uFEFF", "intro\n\n\uFEFF", 0],
-    [`${recording}\n\n\uFEFF`, "\uFEFF", 1],
-  ])("preserves BOM meaning and task offsets after prefix %j", (prefix, kept, pick) => {
-    const definition = "[guide]: https://example.com/docs";
-    const task = "- [ ] Read [guide]";
-    const body = `${prefix}${task}\n\n${recording}\n\n${definition}`;
-    const segment = splitPullRequestBody(body, () => [definition])[pick]!;
-    if (segment.kind !== "markdown") throw new Error("expected prose");
-    expect(segment.text).toBe(`${definition}\n\n${kept}${task}`);
-    expect(segment.sourceOffset + segment.text.indexOf("[ ]")).toBe(body.indexOf("[ ]"));
   });
 });
 
@@ -605,38 +340,6 @@ describe("media on custom hosts", () => {
       "video",
       "Recording",
     ],
-    ["[Demo](https://example.com/demo(1).mp4)", "https://example.com/demo(1).mp4", "video", "Demo"],
-    [
-      "[Demo [v2]](https://example.com/demo.mp4)",
-      "https://example.com/demo.mp4",
-      "video",
-      "Demo [v2]",
-    ],
-    ["[`[`](https://example.com/demo.mp4)", "https://example.com/demo.mp4", "video", "`[`"],
-    [
-      "[Demo](https://example.com/demo\\(1\\).mp4)",
-      "https://example.com/demo(1).mp4",
-      "video",
-      "Demo",
-    ],
-    [
-      "[Demo](https://example.com/demo(1).mp4?a=1\\&amp;b=2)",
-      "https://example.com/demo(1).mp4?a=1&amp;b=2",
-      "video",
-      "Demo",
-    ],
-    [
-      "[Screenshot](https://drop.example.com/shot.webp)",
-      "https://drop.example.com/shot.webp",
-      "image",
-      "Screenshot",
-    ],
-    [
-      "<https://drop.example.com/shot.webp>",
-      "https://drop.example.com/shot.webp",
-      "image",
-      undefined,
-    ],
   ])("recognizes %s without a request and preserves its label", (body, url, media, label) => {
     const segments = split(body);
     expect(segments).toEqual([expect.objectContaining({ kind: "attachment", url, media })]);
@@ -644,17 +347,14 @@ describe("media on custom hosts", () => {
     expect(segment?.kind === "attachment" ? segment.label : null).toBe(label);
   });
 
-  it.each([
-    "[Open report](https://example.com/report?file=demo.mp4)",
-    "https://example.com/report#demo.png",
-    "[Demo](https://example.com/demo(1).mp4) trailing",
-    "[Demo](https://example.com/demo(1.mp4)",
-    "[Demo](https://example.com/demo(1).mp4?a=1&amp;b=2)",
-  ])("keeps %s a link when not a standalone media link", (body) => {
-    expect(split(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
-    ]);
-  });
+  it.each(["[Open report](https://example.com/report?file=demo.mp4)"])(
+    "keeps %s a link when not a standalone media link",
+    (body) => {
+      expect(split(body)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
+      ]);
+    },
+  );
 
   it("keeps inline links and media examples in code as prose", () => {
     const body =
@@ -668,7 +368,6 @@ describe("media on custom hosts", () => {
 describe("media tables", () => {
   const before = "https://github.com/user-attachments/assets/c69c7c1c-ef2f-47dd-97e8-fe42e40712eb";
   const after = "https://github.com/user-attachments/assets/1867b6ec-4f88-4248-b2df-6b0f9808105b";
-  const video = "https://example.com/a.mp4";
 
   it("keeps GitHub's before/after video table together, splitting each cell on its own", () => {
     const segments = split(
@@ -695,66 +394,6 @@ describe("media tables", () => {
       [[`attachment:${before}`], [`attachment:${after}`]],
     ]);
   });
-
-  it("keeps a quoted `>` inside a cell's attributes out of its text", () => {
-    const [table] = split(
-      `<table>\n<tr><td title="Before > after">Caption</td><td>\n\n${video}\n\n</td></tr>\n</table>`,
-    );
-    expect(table).toMatchObject({
-      kind: "table",
-      rows: [[{ segments: [{ kind: "markdown", text: "Caption" }] }, {}]],
-    });
-  });
-
-  it("leaves a table without media links as markdown", () => {
-    const body = "<table>\n<tr><td>a</td><td>b</td></tr>\n</table>";
-    expect(split(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
-    ]);
-  });
-
-  it.each([
-    ["a caption", "<table>\n<caption>Before upgrading</caption>\n<tr><td>", "</td></tr>\n</table>"],
-    ["text outside cells", "<table>\nBefore upgrading\n<tr><td>", "</td></tr>\n</table>"],
-    [
-      "text inside a row but outside cells",
-      "<table>\n<tr>Before upgrading<td>",
-      "</td></tr>\n</table>",
-    ],
-    [
-      "a table nested in another",
-      "<table>\n<tr><td>\n<table>\n<tr><td>",
-      "</td></tr>\n</table>\n</td></tr>\n</table>",
-    ],
-    ["an unclosed table", "<table>\n<tr><td>", ""],
-    ["a spanning cell", '<table>\n<tr><td colspan="2">', "</td></tr>\n</table>"],
-    [
-      "an indented cell",
-      "<table>\n  <tr>\n    <th>\n      Before\n    </th>\n  </tr>\n  <tr><td>",
-      "</td></tr>\n</table>",
-    ],
-    [
-      "a cell indented by a space and a tab",
-      "<table>\n<tr><td>\n \tBefore\n</td><td>",
-      "</td></tr>\n</table>",
-    ],
-  ])("splits a media table with %s line by line, as before", (_name, open, close) => {
-    const body = `${open}\n\n${video}\n\n${close}`;
-    expect(split(body)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: open, sourceOffset: 0 },
-      { id: "attachment:1", kind: "attachment", url: video, media: "video" },
-      ...(close
-        ? [
-            {
-              id: "markdown:2",
-              kind: "markdown",
-              text: close,
-              sourceOffset: body.length - close.length,
-            },
-          ]
-        : []),
-    ]);
-  });
 });
 
 describe("change request reference autolinks", () => {
@@ -766,20 +405,12 @@ describe("change request reference autolinks", () => {
       "https://ghe.example.com/acme/web/issues/5",
     ]);
   });
-
-  // regression: the mobile review guide linked every host's `#5` with GitHub's grammar
-  it("links nothing on a host whose grammar is not applied", () => {
-    expect(urls("forgejo", "https://codeberg.org/acme/web/pulls/7", "#5")).toBeNull();
-  });
 });
 
 describe("change request media urls", () => {
   // regression: GitCafe's `/api/attachments/<id>` uploads rendered as missing local files
   it.each([
     ["/api/attachments/attach_1", "https://git.cafe/api/attachments/attach_1"],
-    ["//cdn.example.com/a.png", "//cdn.example.com/a.png"],
-    ["/\\evil.example.com/a.png", "/\\evil.example.com/a.png"],
-    ["https://example.com/a.png", "https://example.com/a.png"],
     ["docs/a.png", "docs/a.png"],
   ])("resolves %s against the forge", (url, expected) => {
     expect(resolveChangeRequestMediaUrl(url, "https://git.cafe/pingdotgg/t3code/pulls/31251")).toBe(

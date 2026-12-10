@@ -1,5 +1,8 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { getCloneDirectoryName } from "@t3tools/client-runtime/operations/projects";
+import {
+  getCloneDirectoryName,
+  projectSubdirectory,
+} from "@t3tools/client-runtime/operations/projects";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -72,13 +75,16 @@ export function useHandoffProject(
                 remoteUrl,
                 repositoryTitle: source?.title,
                 repositoryName: getCloneDirectoryName(remoteUrl),
+                subdirectory: source
+                  ? projectSubdirectory(source.repositoryIdentity?.rootPath, source.workspaceRoot)
+                  : "",
                 handoff: { ...threadRef, turnItemId },
               }),
             )
         : undefined,
     picker:
       needsProject && candidates.length > 0 ? (
-        <SettingsSection title={gt("Choose a project")}>
+        <SettingsSection title={gt`Choose a project`}>
           {candidates.map((candidate, index) => (
             <ListChoiceRow
               key={candidate.id}

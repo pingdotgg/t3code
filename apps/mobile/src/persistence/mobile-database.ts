@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 const DATABASE_NAME = "t3code-client.db";
-const DATABASE_SCHEMA_VERSION = 1;
+const DATABASE_SCHEMA_VERSION = 2;
 
 export const ClientCacheKind = Schema.Literals([
   "shell",
@@ -40,6 +40,7 @@ const ClientCacheSummaryRows = Schema.Array(
     payloadBytes: Schema.Number,
   }),
 );
+const decodeClientCacheSummaryRows = Schema.decodeUnknownEffect(ClientCacheSummaryRows);
 
 const MobileDatabaseOperation = Schema.Literals([
   "open",
@@ -119,90 +120,129 @@ export class MobileDatabase extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-database/MobileDatabase") {}
 
-const makeAvailable = Effect.gen(function* () {
-  const database = yield* Effect.acquireRelease(
-    Effect.tryPromise({
-      try: async () => {
-        const SQLite = await import("expo-sqlite");
-        return SQLite.openDatabaseAsync(DATABASE_NAME);
-      },
-      catch: databaseError("open"),
-    }),
-    (openDatabase) =>
-      Effect.tryPromise({
-        try: () => openDatabase.closeAsync(),
-        catch: databaseError("close"),
-      }).pipe(Effect.ignore),
-  );
+// Synchronous in Metro/Hermes so native SQLite open starts before App's UI module graph evaluates;
+// kept lazy inside a function so Node tests importing this module never load expo-sqlite.
+function openSqliteDatabase(): Promise<SQLiteDatabase> {
+  try {
+    const SQLite = require("expo-sqlite") as typeof import("expo-sqlite");
+    return SQLite.openDatabaseAsync(DATABASE_NAME);
+  } catch {
+    return import("expo-sqlite").then((SQLite) => SQLite.openDatabaseAsync(DATABASE_NAME));
+  }
+}
 
-  yield* Effect.tryPromise({
-    try: async () => {
-      await database.execAsync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+type DatabaseReady =
+  | { readonly _tag: "Success"; readonly database: SQLiteDatabase }
+  | { readonly _tag: "Failure"; readonly error: MobileDatabaseError };
+
+const makeLazy = Effect.gen(function* () {
+  let closed = false;
+  let openedDatabase: SQLiteDatabase | null = null;
+
+  const readyPromise: Promise<DatabaseReady> = (async (): Promise<DatabaseReady> => {
+    let database: SQLiteDatabase;
+    try {
+      database = await openSqliteDatabase();
+    } catch (cause) {
+      return { _tag: "Failure", error: databaseError("open")(cause) };
+    }
+    if (closed) {
+      await database.closeAsync().catch(() => undefined);
+      return { _tag: "Failure", error: databaseError("close")(new Error("Database closed.")) };
+    }
+    openedDatabase = database;
+    try {
       const schema = await database.getFirstAsync<{ readonly user_version: number }>(
         "PRAGMA user_version",
       );
-      await database.withExclusiveTransactionAsync(async (transaction) => {
-        await transaction.execAsync(`
-              CREATE TABLE IF NOT EXISTS client_cache (
-                environment_id TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                cache_key TEXT NOT NULL,
-                schema_version INTEGER NOT NULL,
-                payload TEXT NOT NULL,
-                updated_at INTEGER NOT NULL,
-                PRIMARY KEY (environment_id, kind, cache_key)
-              ) WITHOUT ROWID;
-
-              CREATE INDEX IF NOT EXISTS client_cache_environment_updated
-                ON client_cache (environment_id, updated_at DESC);
-
-              CREATE TABLE IF NOT EXISTS client_preferences (
-                singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
-                payload TEXT NOT NULL,
-                updated_at INTEGER NOT NULL
-              );
-            `);
-      });
       if ((schema?.user_version ?? 0) < DATABASE_SCHEMA_VERSION) {
+        await database.execAsync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+        await database.withExclusiveTransactionAsync(async (transaction) => {
+          await transaction.execAsync(`
+                CREATE TABLE IF NOT EXISTS client_cache (
+                  environment_id TEXT NOT NULL,
+                  kind TEXT NOT NULL,
+                  cache_key TEXT NOT NULL,
+                  schema_version INTEGER NOT NULL,
+                  payload TEXT NOT NULL,
+                  updated_at INTEGER NOT NULL,
+                  PRIMARY KEY (environment_id, kind, cache_key)
+                ) WITHOUT ROWID;
+
+                CREATE INDEX IF NOT EXISTS client_cache_environment_updated
+                  ON client_cache (environment_id, updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS client_preferences (
+                  singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+                  payload TEXT NOT NULL,
+                  updated_at INTEGER NOT NULL
+                );
+              `);
+        });
         await database.execAsync(`PRAGMA user_version = ${DATABASE_SCHEMA_VERSION};`);
       }
-    },
-    catch: databaseError("migrate"),
-  });
+      return { _tag: "Success", database };
+    } catch (cause) {
+      return { _tag: "Failure", error: databaseError("migrate")(cause) };
+    }
+  })();
 
-  return MobileDatabase.of({
-    loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
-      const now = yield* Clock.currentTimeMillis;
-      const row = yield* Effect.tryPromise({
-        try: () =>
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(async () => {
+      closed = true;
+      const ready = await readyPromise;
+      const handle = openedDatabase ?? (ready._tag === "Success" ? ready.database : null);
+      if (handle !== null) {
+        await handle.closeAsync().catch(() => undefined);
+      }
+    }),
+  );
+
+  const withDatabase = <A>(
+    operation: typeof MobileDatabaseOperation.Type,
+    run: (database: SQLiteDatabase) => Promise<A>,
+  ): Effect.Effect<A, MobileDatabaseError> =>
+    Effect.promise(() => readyPromise).pipe(
+      Effect.flatMap((ready) =>
+        ready._tag === "Failure"
+          ? Effect.fail(ready.error)
+          : Effect.tryPromise({
+              try: () => run(ready.database),
+              catch: databaseError(operation),
+            }),
+      ),
+    );
+
+  return {
+    readyPromise,
+    service: MobileDatabase.of({
+      loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
+        const now = yield* Clock.currentTimeMillis;
+        const row = yield* withDatabase("load-cache", (database) =>
           database.getFirstAsync<{ readonly payload: string }>(
             `SELECT payload
-                     FROM client_cache
-                     WHERE environment_id = ? AND kind = ? AND cache_key = ?
-                       AND (kind != 'pull-request' OR updated_at >= ?)`,
+                   FROM client_cache
+                   WHERE environment_id = ? AND kind = ? AND cache_key = ?
+                     AND (kind != 'pull-request' OR updated_at >= ?)`,
             environmentId,
             kind,
             cacheKey,
             now - 30 * 24 * 60 * 60_000,
           ),
-        catch: databaseError("load-cache"),
-      });
-      return Option.fromNullishOr(row?.payload);
-    }),
-    listCache: Effect.fn("MobileDatabase.listCache")((kind) =>
-      Effect.tryPromise({
-        try: () =>
+        );
+        return Option.fromNullishOr(row?.payload);
+      }),
+      listCache: Effect.fn("MobileDatabase.listCache")((kind) =>
+        withDatabase("list-cache", (database) =>
           database.getAllAsync<{ readonly payload: string }>(
             "SELECT payload FROM client_cache WHERE kind = ? ORDER BY updated_at",
             kind,
           ),
-        catch: databaseError("list-cache"),
-      }).pipe(Effect.map((rows) => rows.map((row) => row.payload))),
-    ),
-    saveCache: Effect.fn("MobileDatabase.saveCache")(
-      (environmentId, kind, cacheKey, schemaVersion, payload) =>
-        Effect.tryPromise({
-          try: async () => {
+        ).pipe(Effect.map((rows) => rows.map((row) => row.payload))),
+      ),
+      saveCache: Effect.fn("MobileDatabase.saveCache")(
+        (environmentId, kind, cacheKey, schemaVersion, payload) =>
+          withDatabase("save-cache", async (database) => {
             // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
             if (
               kind === "pull-request" &&
@@ -212,12 +252,12 @@ const makeAvailable = Effect.gen(function* () {
             const save = async (transaction: SQLiteDatabase) => {
               await transaction.runAsync(
                 `INSERT INTO client_cache
-                  (environment_id, kind, cache_key, schema_version, payload, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?)
-                 ON CONFLICT (environment_id, kind, cache_key) DO UPDATE SET
-                   schema_version = excluded.schema_version,
-                   payload = excluded.payload,
-                   updated_at = excluded.updated_at`,
+                (environment_id, kind, cache_key, schema_version, payload, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT (environment_id, kind, cache_key) DO UPDATE SET
+                 schema_version = excluded.schema_version,
+                 payload = excluded.payload,
+                 updated_at = excluded.updated_at`,
                 environmentId,
                 kind,
                 cacheKey,
@@ -228,16 +268,17 @@ const makeAvailable = Effect.gen(function* () {
               if (kind === "pull-request") {
                 await transaction.runAsync(
                   `DELETE FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
-                   AND cache_key IN (
-                     SELECT cache_key FROM (
-                       SELECT cache_key, updated_at,
-                         ROW_NUMBER() OVER (ORDER BY updated_at DESC, cache_key) AS position,
-                         SUM(LENGTH(CAST(payload AS BLOB))) OVER (
-                           ORDER BY updated_at DESC, cache_key
-                         ) AS total_bytes
-                       FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
-                     ) WHERE position > 256 OR total_bytes > 33554432 OR updated_at < ?
-                   )`,
+                 AND cache_key IN (
+                   SELECT cache_key FROM (
+                     SELECT cache_key, updated_at,
+                       ROW_NUMBER() OVER (ORDER BY updated_at DESC, cache_key) AS position,
+                       -- octet_length counts UTF-8 bytes without copying each diff like CAST(payload AS BLOB).
+                       SUM(octet_length(payload)) OVER (
+                         ORDER BY updated_at DESC, cache_key
+                       ) AS total_bytes
+                     FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
+                   ) WHERE position > 256 OR total_bytes > 33554432 OR updated_at < ?
+                 )`,
                   environmentId,
                   environmentId,
                   Date.now() - 30 * 24 * 60 * 60_000,
@@ -245,117 +286,91 @@ const makeAvailable = Effect.gen(function* () {
               }
             };
             await save(database);
-          },
-          catch: databaseError("save-cache"),
-        }).pipe(Effect.asVoid),
-    ),
-    removeCache: Effect.fn("MobileDatabase.removeCache")((environmentId, kind, cacheKey) =>
-      Effect.tryPromise({
-        try: () =>
+          }).pipe(Effect.asVoid),
+      ),
+      removeCache: Effect.fn("MobileDatabase.removeCache")((environmentId, kind, cacheKey) =>
+        withDatabase("remove-cache", (database) =>
           database.runAsync(
             `DELETE FROM client_cache
-                     WHERE environment_id = ? AND kind = ? AND cache_key = ?`,
+                   WHERE environment_id = ? AND kind = ? AND cache_key = ?`,
             environmentId,
             kind,
             cacheKey,
           ),
-        catch: databaseError("remove-cache"),
-      }).pipe(Effect.asVoid),
-    ),
-    clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")((environmentId, kind) =>
-      Effect.tryPromise({
-        try: () =>
+        ).pipe(Effect.asVoid),
+      ),
+      clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")((environmentId, kind) =>
+        withDatabase("clear-cache-kind", (database) =>
           database.runAsync(
             "DELETE FROM client_cache WHERE environment_id = ? AND kind = ?",
             environmentId,
             kind,
           ),
-        catch: databaseError("clear-cache-kind"),
-      }).pipe(Effect.asVoid),
-    ),
-    clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")((environmentId) =>
-      Effect.tryPromise({
-        try: () =>
-          database.runAsync("DELETE FROM client_cache WHERE environment_id = ?", environmentId),
-        catch: databaseError("clear-environment-cache"),
-      }).pipe(Effect.asVoid),
-    ),
-    clearAllCaches: Effect.tryPromise({
-      try: () => database.runAsync("DELETE FROM client_cache"),
-      catch: databaseError("clear-all-caches"),
-    }).pipe(Effect.asVoid),
-    inspectCaches: Effect.tryPromise({
-      try: () =>
-        database.getAllAsync<unknown>(`
-                SELECT
-                  environment_id AS environmentId,
-                  kind,
-                  COUNT(*) AS recordCount,
-                  COALESCE(SUM(LENGTH(CAST(payload AS BLOB))), 0) AS payloadBytes
-                FROM client_cache
-                GROUP BY environment_id, kind
-                ORDER BY environment_id, kind
-              `),
-      catch: databaseError("inspect-caches"),
-    }).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(ClientCacheSummaryRows)),
-      Effect.mapError(databaseError("inspect-caches")),
-      Effect.map((rows): ReadonlyArray<ClientCacheSummaryRow> =>
-        rows.map((row) => ({
-          environmentId: row.environmentId as EnvironmentId,
-          kind: row.kind,
-          recordCount: row.recordCount,
-          payloadBytes: row.payloadBytes,
-        })),
+        ).pipe(Effect.asVoid),
       ),
-    ),
-    loadPreferencesJson: Effect.tryPromise({
-      try: () =>
+      clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")((environmentId) =>
+        withDatabase("clear-environment-cache", (database) =>
+          database.runAsync("DELETE FROM client_cache WHERE environment_id = ?", environmentId),
+        ).pipe(Effect.asVoid),
+      ),
+      clearAllCaches: withDatabase("clear-all-caches", (database) =>
+        database.runAsync("DELETE FROM client_cache"),
+      ).pipe(Effect.asVoid),
+      inspectCaches: withDatabase("inspect-caches", (database) =>
+        database.getAllAsync<unknown>(`
+              SELECT
+                environment_id AS environmentId,
+                kind,
+                COUNT(*) AS recordCount,
+                COALESCE(SUM(LENGTH(CAST(payload AS BLOB))), 0) AS payloadBytes
+              FROM client_cache
+              GROUP BY environment_id, kind
+              ORDER BY environment_id, kind
+            `),
+      ).pipe(
+        Effect.flatMap((rows) =>
+          decodeClientCacheSummaryRows(rows).pipe(Effect.mapError(databaseError("inspect-caches"))),
+        ),
+        Effect.map((rows): ReadonlyArray<ClientCacheSummaryRow> =>
+          rows.map((row) => ({
+            environmentId: row.environmentId as EnvironmentId,
+            kind: row.kind,
+            recordCount: row.recordCount,
+            payloadBytes: row.payloadBytes,
+          })),
+        ),
+      ),
+      loadPreferencesJson: withDatabase("load-preferences", (database) =>
         database.getFirstAsync<StoredPreferencesJson>(
           `SELECT payload, updated_at AS updatedAt
-                 FROM client_preferences
-                 WHERE singleton = 1`,
+               FROM client_preferences
+               WHERE singleton = 1`,
         ),
-      catch: databaseError("load-preferences"),
-    }).pipe(Effect.map(Option.fromNullishOr)),
-    savePreferencesJson: Effect.fn("MobileDatabase.savePreferencesJson")((payload, updatedAt) =>
-      Effect.tryPromise({
-        try: () =>
+      ).pipe(Effect.map(Option.fromNullishOr)),
+      savePreferencesJson: Effect.fn("MobileDatabase.savePreferencesJson")((payload, updatedAt) =>
+        withDatabase("save-preferences", (database) =>
           database.runAsync(
             `INSERT INTO client_preferences (singleton, payload, updated_at)
-                   VALUES (1, ?, ?)
-                   ON CONFLICT (singleton) DO UPDATE SET
-                     payload = excluded.payload,
-                     updated_at = excluded.updated_at`,
+                 VALUES (1, ?, ?)
+                 ON CONFLICT (singleton) DO UPDATE SET
+                   payload = excluded.payload,
+                   updated_at = excluded.updated_at`,
             payload,
             updatedAt,
           ),
-        catch: databaseError("save-preferences"),
-      }).pipe(Effect.asVoid),
-    ),
-  });
+        ).pipe(Effect.asVoid),
+      ),
+    }),
+  };
 });
 
-function makeUnavailable(error: MobileDatabaseError): MobileDatabase["Service"] {
-  const fail = Effect.fail(error);
-  return MobileDatabase.of({
-    loadCache: Effect.fn("MobileDatabase.loadCache")(() => fail),
-    listCache: Effect.fn("MobileDatabase.listCache")(() => fail),
-    saveCache: Effect.fn("MobileDatabase.saveCache")(() => fail),
-    removeCache: Effect.fn("MobileDatabase.removeCache")(() => fail),
-    clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")(() => fail),
-    clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")(() => fail),
-    clearAllCaches: fail,
-    inspectCaches: fail,
-    loadPreferencesJson: fail,
-    savePreferencesJson: Effect.fn("MobileDatabase.savePreferencesJson")(() => fail),
-  });
-}
-
-export const make = Effect.result(makeAvailable).pipe(
-  Effect.map((result) =>
-    result._tag === "Success" ? result.success : makeUnavailable(result.failure),
+export const make = makeLazy.pipe(
+  Effect.flatMap(({ readyPromise, service }) =>
+    Effect.promise(() => readyPromise).pipe(Effect.as(service)),
   ),
 );
 
-export const layer = Layer.effect(MobileDatabase, make);
+export const layer = Layer.effect(
+  MobileDatabase,
+  makeLazy.pipe(Effect.map(({ service }) => service)),
+);

@@ -156,7 +156,7 @@ function PendingHandoffRequest(props: {
     });
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    setError(failure instanceof Error ? failure.message : gt("The thread could not be moved."));
+    setError(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);
   };
 
   /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
@@ -211,14 +211,12 @@ function PendingHandoffRequest(props: {
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">
           {outboxWaiting
-            ? gt("A message is still waiting to send from this device. Send or discard it first.")
+            ? gt`A message is still waiting to send from this device. Send or discard it first.`
             : targets.data === null
-              ? (targets.error ?? gt("Asking linked machines…"))
+              ? (targets.error ?? gt`Asking linked machines…`)
               : options.length === 0 && linkable.length === 0
-                ? gt("This machine has no linked machines.")
-                : gt(
-                    "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
-                  )}
+                ? gt`This machine has no linked machines.`
+                : gt`It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.`}
         </Text>
       </View>
       {error !== null ? (
@@ -231,7 +229,7 @@ function PendingHandoffRequest(props: {
         </Text>
       ) : null}
       {options.length > 0 || linkable.length > 0 ? (
-        <SettingsSection title={gt("Machine")}>
+        <SettingsSection title={gt`Machine`}>
           {options.map((option, index) => (
             <ListChoiceRow
               key={option.environmentId}
@@ -251,7 +249,7 @@ function PendingHandoffRequest(props: {
             <ListChoiceRow
               key={machine.environmentId}
               label={machine.label}
-              description={gt("Not linked yet")}
+              description={gt`Not linked yet`}
               selected={pickedLinkable?.environmentId === machine.environmentId}
               separated={options.length + index > 0}
               disabled={busy !== null || !canMove}
@@ -262,21 +260,15 @@ function PendingHandoffRequest(props: {
       ) : null}
       {pickedLinkable !== undefined && !mayLink ? (
         <Text className="font-sans text-xs text-foreground-muted">
-          {gt(
-            "This device may not create a link on {machine}. Link it from Settings on a device that can.",
-            { machine: pickedLinkable.label },
-          )}
+          {gt`This device may not create a link on ${{ machine: pickedLinkable.label }}. Link it from Settings on a device that can.`}
         </Text>
       ) : null}
       {toLink !== undefined ? (
         <>
           <Text className="font-sans text-xs text-foreground-muted">
-            {gt(
-              "This machine is not linked to {machine} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.",
-              { machine: toLink.label },
-            )}
+            {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.`}
           </Text>
-          <SettingsSection title={gt("What agents here may do there")}>
+          <SettingsSection title={gt`What agents here may do there`}>
             {/* A thread cannot be moved over a read-only link. */}
             {LINK_ACCESS_CHOICES.filter((choice) => choice.access !== "read-only").map(
               (choice, index) => (
@@ -297,16 +289,16 @@ function PendingHandoffRequest(props: {
       {project.picker}
       {needsProject && project.picker === null && project.clone === undefined ? (
         <Text className="font-sans text-xs text-foreground-muted">
-          {chosen?.reason ?? gt("No project is available on this machine.")}
+          {chosen?.reason ?? gt`No project is available on this machine.`}
         </Text>
       ) : null}
       <Button
         label={
           project.clone
-            ? gt("Add project and move")
+            ? gt`Add project and move`
             : toLink === undefined
-              ? gt("Move")
-              : gt("Link and move")
+              ? gt`Move`
+              : gt`Link and move`
         }
         tone="primary"
         fullWidth
@@ -328,7 +320,7 @@ function PendingHandoffRequest(props: {
         }}
       />
       <Button
-        label={gt("Not now")}
+        label={gt`Not now`}
         tone="text"
         loading={busy === "decline"}
         disabled={busy !== null || !canMove}

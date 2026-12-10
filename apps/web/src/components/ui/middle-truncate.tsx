@@ -76,6 +76,8 @@ function scheduleFit(head: HTMLElement) {
 function fitPendingHeads() {
   const heads = [...pendingFits].filter((head) => head.isConnected);
   pendingFits.clear();
+  // Measure without the tail's ellipsis, which would keep a head that now fits overflowing.
+  heads.forEach((head) => head.removeAttribute("data-overflow"));
   const overflowing = heads.map(
     (head) => head.scrollWidth > head.clientWidth && head.firstChild instanceof Text,
   );
@@ -124,6 +126,10 @@ const DEFAULT_TAIL = 10;
 const MAX_SEGMENT_TAIL = 16;
 const MIN_WORD_TAIL = 4;
 const WORD_BREAK = /[-_./]/;
+// Unicode 17 Indic_Conjunct_Break=Linker.
+const INDIC_LINKER =
+  /[\u094D\u09CD\u0ACD\u0B4D\u0C4D\u0D4D\u1039\u17D2\u1A60\u1B44\u1BAB\uA9C0\uAAF6\u{10A3F}\u{11133}\u{113D0}\u{1193E}\u{11A47}\u{11A99}\u{11F42}]/u;
+let graphemes: Intl.Segmenter | undefined;
 
 export function splitForMiddleTruncate(
   value: string,
@@ -172,5 +178,14 @@ export function splitForMiddleTruncate(
     }
     cut -= pairedIndicators % 2;
   }
-  return { head: chars.slice(0, cut).join(""), tail: chars.slice(cut).join("") };
+  let boundary = chars.slice(0, cut).join("").length;
+  if (INDIC_LINKER.test(value)) {
+    graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    const cluster = graphemes.segment(value).containing(boundary);
+    if (cluster && cluster.index < boundary && INDIC_LINKER.test(cluster.segment)) {
+      if (cluster.index === 0) return null;
+      boundary = cluster.index;
+    }
+  }
+  return { head: value.slice(0, boundary), tail: value.slice(boundary) };
 }
