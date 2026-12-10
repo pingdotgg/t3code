@@ -29,6 +29,8 @@ import {
   CLAUDE_WORKFLOW_TASK_TYPE,
   failedClaudeWorkflowAttempts,
   hasClaudeWorkflowSnapshot,
+  claudeWorkflowMemberRun,
+  startedClaudeWorkflowRuns,
   mergeClaudeWorkflowProgress,
   parseClaudeWorkflowRunHandles,
 } from "./claudeWorkflowProgress.ts";
@@ -6143,12 +6145,16 @@ interface ActiveClaudeSubagent {
   readonly runToolUseId: string | null;
   // The turn that owns it. Its tool requests keep this policy and session after that turn settles.
   readonly launch: {
+    // That turn's own root, which a request shows to name its launch; `rootNodeId` stays the first.
+    readonly rootNodeId: OrchestrationV2ExecutionNode["id"];
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterTurnInput["runtimePolicy"];
     readonly queryPolicy: ClaudeRuntimeQueryPolicy;
     readonly providerThreadId: OrchestrationV2ProviderThread["id"];
     readonly providerSessionId: OrchestrationV2ProviderThread["providerSessionId"];
   };
   readonly effort: string | undefined;
+  // The attempt of each workflow member that progress reported as started.
+  readonly startedWorkflowRuns: ReadonlyMap<number, string>;
   nextChildItemOrdinal: number;
   // Keyed on Claude's per-run id so a resumed run's result never replaces an earlier one.
   resultNativeItemId: string;
@@ -6160,6 +6166,7 @@ interface ActiveClaudeSubagent {
 const claudeSubagentLaunch = (
   context: ActiveClaudeTurnContext,
 ): ActiveClaudeSubagent["launch"] => ({
+  rootNodeId: context.input.rootNodeId,
   runtimePolicy: context.input.runtimePolicy,
   queryPolicy: context.queryPolicy,
   providerThreadId: context.input.providerThread.id,
@@ -7308,20 +7315,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const subagentToolCalls = new Map<string, ActiveClaudeToolCall>();
 
         // The one running agent of this query that a callback's agent id names: a child task, or
-        // a workflow member that progress reported as started. Anything else has no owner; a
-        // member that progress has not named yet is never guessed from an open slot.
-        const resolveToolRequestChild = Effect.fnUntraced(function* (
-          live: ClaudeLiveQueryContext,
-          agentId: string,
-        ) {
-          const owners = [...(yield* Ref.get(sessionSubagentsByTaskId))].flatMap(
+        // a workflow member whose current attempt progress reported as started. Anything else has
+        // no owner; a member that progress has not named yet is never guessed from an open slot.
+        const resolveToolRequestChild = (live: ClaudeLiveQueryContext, agentId: string) => {
+          const owners = [...Ref.getUnsafe(sessionSubagentsByTaskId)].flatMap(
             ([taskId, subagent]) => {
               const { status, startedAt, workflow } = subagent.task;
               if (status !== "running" || live.subagentsFromEarlierProcesses.has(subagent)) {
                 return [];
               }
-              // A reopened task or a restarted member is a new run; requests of the old one close.
-              const run = String(startedAt === null ? null : DateTime.toEpochMillis(startedAt));
+              // A reopened task, one a later turn launched again, or a restarted member is a new
+              // run; requests of the old one close.
+              const run = `${subagent.providerTurnId}:${startedAt === null ? null : DateTime.toEpochMillis(startedAt)}`;
               const members =
                 workflow === undefined
                   ? taskId === agentId && subagent.nativeTaskType !== CLAUDE_WORKFLOW_TASK_TYPE
@@ -7331,7 +7336,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       (member) =>
                         member.agentId === agentId &&
                         member.state === "running" &&
-                        member.startedAt !== undefined,
+                        subagent.startedWorkflowRuns.get(member.index) ===
+                          claudeWorkflowMemberRun(member),
                     );
               return members.map((member) => ({
                 subagent,
@@ -7344,18 +7350,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             },
           );
           return owners.length === 1 ? owners[0] : undefined;
-        });
+        };
+
+        // Read from the registry in one step, so an answer checks the same state a withdrawal
+        // does: a change to an agent closes its requests before the withdrawal below gets to run.
+        const ownsToolRequest = (request: Pick<ClaudeChildToolRequest, "agentId" | "run">) => {
+          const live = Ref.getUnsafe(queryContext);
+          return (
+            live !== null &&
+            !live.stopping &&
+            resolveToolRequestChild(live, request.agentId)?.run === request.run
+          );
+        };
 
         // Runs after every change to a subagent or its workflow members, with or without a turn.
-        const withdrawOrphanedChildRequests = Effect.gen(function* () {
-          if (childToolRequests.size === 0) return;
-          const live = yield* Ref.get(queryContext);
+        const withdrawOrphanedChildRequests = Effect.sync(() => {
           for (const request of childToolRequests.values()) {
-            const run =
-              live === null || live.stopping
-                ? undefined
-                : (yield* resolveToolRequestChild(live, request.agentId))?.run;
-            if (run !== request.run) yield* Deferred.succeed(request.withdrawn, undefined);
+            if (!ownsToolRequest(request)) Deferred.doneUnsafe(request.withdrawn, Exit.void);
           }
         });
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
@@ -9176,6 +9187,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             runToolUseId: launchToolUseId,
             launch: claudeSubagentLaunch(resume.context),
             effort: undefined,
+            startedWorkflowRuns: new Map(),
             nextChildItemOrdinal: 100,
             resultNativeItemId: `task:${resume.taskId}:result`,
             resultItemOrdinal: null,
@@ -9982,6 +9994,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 : existingSubagent.launch,
             childThread: existingSubagent?.childThread ?? null,
             effort,
+            startedWorkflowRuns: startedClaudeWorkflowRuns({
+              previous: isReopen ? undefined : existingSubagent?.startedWorkflowRuns,
+              workflow,
+              message: input.workflowFrame,
+            }),
             nextChildItemOrdinal: existingSubagent?.nextChildItemOrdinal ?? 100,
             resultNativeItemId:
               existingSubagent === undefined
@@ -11020,7 +11037,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {
                   threadId: scope.child.task.threadId,
                   runId: null,
-                  rootNodeId: scope.child.rootNodeId,
+                  rootNodeId: scope.child.launch.rootNodeId,
                   providerThreadId: scope.child.launch.providerThreadId,
                   providerSessionId: scope.child.launch.providerSessionId,
                   providerTurnId: null,
@@ -12272,7 +12289,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             workflow: workflowWithThreads,
             updatedAt: now,
           } satisfies OrchestrationV2Subagent;
-          const coordinator = { ...registered, task };
+          const coordinator = {
+            ...registered,
+            task,
+            startedWorkflowRuns: startedClaudeWorkflowRuns({
+              previous: registered.startedWorkflowRuns,
+              workflow,
+              message,
+            }),
+          };
           const accepted = yield* Ref.modify(sessionSubagentsByTaskId, (current) => {
             const latest = current.get(taskId);
             if (latest !== registered || latest.task.status !== "running") {
@@ -15198,7 +15223,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const child =
             agentId === undefined || live === null
               ? undefined
-              : yield* resolveToolRequestChild(live, agentId);
+              : resolveToolRequestChild(live, agentId);
           // Members keep their tool calls apart and reuse ids, so only other callers are checked
           // against the thread of a tool call already seen under this id.
           const knownToolCall =
@@ -15253,12 +15278,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (childToolRequests.has(nativeItemId)) {
               return deny("This tool request is already waiting for an answer.");
             }
-            childToolRequests.set(nativeItemId, {
-              agentId,
-              toolUseId: nativeRequestId,
-              run: child.run,
-              withdrawn,
-            });
+            const request = { agentId, toolUseId: nativeRequestId, run: child.run, withdrawn };
+            childToolRequests.set(nativeItemId, request);
             yield* Effect.addFinalizer(() =>
               Effect.sync(() => childToolRequests.delete(nativeItemId)),
             );
@@ -15272,7 +15293,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Deferred.await(live.closed),
             );
             childClosed = () =>
-              Deferred.isDoneUnsafe(withdrawn) || Deferred.isDoneUnsafe(live.closed);
+              Deferred.isDoneUnsafe(withdrawn) ||
+              Deferred.isDoneUnsafe(live.closed) ||
+              !ownsToolRequest(request);
           }
           // Opens the request and waits for its answer, or for the SDK, the agent's end, or the
           // query's close to withdraw it. An answer counts only when it came while the request
