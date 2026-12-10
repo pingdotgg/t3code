@@ -36,7 +36,13 @@ export function isUsageSpent(usedPercent: number | undefined) {
   return (usedPercent ?? 0) >= USAGE_SPENT_PERCENT;
 }
 
-export function modelUsageWindows(provider: ServerProvider | undefined, model: string) {
+/** A usage hub's account passes no `models`: it names its models directly, without aliases. */
+export function modelUsageWindows(
+  provider:
+    | (Pick<ServerProvider, "driver" | "usageLimits"> & Partial<Pick<ServerProvider, "models">>)
+    | undefined,
+  model: string,
+) {
   const windows = provider?.usageLimits?.windows ?? [];
   return windows.filter((window) => {
     if (window.modelIds && !window.modelIds.includes(model)) return false;
@@ -59,7 +65,7 @@ export function modelUsageWindows(provider: ServerProvider | undefined, model: s
         // A saved default is an alias of the model the instance advertises as its default.
         return antigravityWindowLimitsModel(
           window,
-          provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model,
+          provider.models?.find((entry) => entry.aliases?.includes(model))?.slug ?? model,
         );
       default:
         return true;
