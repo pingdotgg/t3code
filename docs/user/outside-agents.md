@@ -59,4 +59,4 @@ t3 thread watch "$id" --json
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
 - `t3 thread configure` prints a thread's provider and model. With `--provider` and `--model` (and `--option`), it saves them right away, as the `t3_thread_configure` tool does. A running turn keeps its model, and the next turn uses the new one. A running turn blocks a provider change.
 - `t3 thread list` shows a thread that asked a question as `needs input`. `t3 thread send` answers that question instead of queuing a new turn.
-- `watch` streams one line per event (`run_started`, `run_finished`, `message_added`, `waiting_for_input`) and accepts `--json` for NDJSON output.
+- `watch` streams one line per event (`run_started`, `run_finished`, `message_added`, `waiting_for_input`) and accepts `--json` for NDJSON output. It starts from the thread's current state, not its history, keeps running after `run_finished` until the thread is deleted, you press Ctrl-C, or stdout closes, and exits `1` if it loses the server.

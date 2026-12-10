@@ -6,6 +6,7 @@ import {
   type MessageId,
   type NodeId,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ThreadStreamItem,
@@ -13,8 +14,10 @@ import {
   type ProviderInstanceId,
   type RunId,
   type ThreadId,
+  type TurnItemId,
   WsRpcGroup,
 } from "@t3tools/contracts";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   joinSocketFrameParts,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
@@ -34,14 +37,20 @@ import * as Socket from "effect/socket/Socket";
 
 export class ThreadWatchError extends Schema.TaggedError<ThreadWatchError>()("ThreadWatchError", {
   threadId: Schema.String,
-  reason: Schema.Literals(["load_failed", "unauthorized"]),
+  reason: Schema.Literals(["load_failed", "stream_failed", "unauthorized"]),
+  detail: Schema.optional(Schema.String),
   cause: Schema.Defect(),
 }) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
-    return this.reason === "unauthorized"
-      ? `The running T3 Code server refused access to thread ${this.threadId}.`
-      : `Could not watch thread ${this.threadId}. Check that the thread exists on this server.`;
+    switch (this.reason) {
+      case "unauthorized":
+        return `The running T3 Code server refused access to thread ${this.threadId}.`;
+      case "stream_failed":
+        return `The watch stream for thread ${this.threadId} failed${this.detail === undefined ? "." : `: ${this.detail}`}`;
+      case "load_failed":
+        return `Could not watch thread ${this.threadId}. Check that the thread exists on this server.`;
+    }
   }
 }
 
@@ -90,6 +99,8 @@ export type ThreadWatchEvent =
       readonly requestKind: string;
       readonly occurredAt: string;
     };
+
+type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
 
 type InteractiveCardItem = Extract<
   OrchestrationV2TurnItem,
@@ -182,8 +193,72 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
   const emittedMessages = new Set<MessageId>();
   const emittedWaitIds = new Set<string>();
   const nodeRunIds = new Map<NodeId, RunId>();
-  const runErrors = new Map<RunId, string>();
+  const runErrorItems = new Map<RunId, Map<TurnItemId, ErrorTurnItem>>();
   const runOutputs = new Map<RunId, Schema.Json>();
+
+  const trackErrorItem = (item: ErrorTurnItem) => {
+    if (item.runId === null) return;
+    if (item.status !== "failed") {
+      runErrorItems.get(item.runId)?.delete(item.id);
+      return;
+    }
+    const items = runErrorItems.get(item.runId) ?? new Map<TurnItemId, ErrorTurnItem>();
+    items.set(item.id, item);
+    runErrorItems.set(item.runId, items);
+  };
+
+  const forgetRun = (runId: RunId) => {
+    runErrorItems.delete(runId);
+    runOutputs.delete(runId);
+  };
+
+  // Only runs this watch announced get run_finished; queued-then-cancelled or off-window runs stay silent.
+  const finishRun = (
+    run: OrchestrationV2Run,
+    occurredAt: DateTime.Utc,
+  ): ThreadWatchEvent | null => {
+    if (!isTerminalRunStatus(run.status)) return null;
+    const announced = startedRuns.has(run.id) && !finishedRuns.has(run.id);
+    const error =
+      latestRootProviderFailure(run, [...(runErrorItems.get(run.id)?.values() ?? [])])?.message ??
+      null;
+    const output = run.output?.value ?? runOutputs.get(run.id);
+    finishedRuns.add(run.id);
+    forgetRun(run.id);
+    if (!announced) return null;
+    return {
+      type: "run_finished",
+      threadId,
+      runId: run.id,
+      status: run.status,
+      error,
+      ...(output === undefined ? {} : { output }),
+      occurredAt: DateTime.formatIso(occurredAt),
+    };
+  };
+
+  const backgroundTaskWaits = (
+    providerThread: OrchestrationV2ProviderThread,
+    fallbackAt: DateTime.Utc,
+  ): Array<ThreadWatchEvent> => {
+    const events: Array<ThreadWatchEvent> = [];
+    for (const task of providerThread.pendingBackgroundTasks ?? []) {
+      if (task.needsUserAction !== true) continue;
+      const waitKey = `background_task:${task.taskId}:${task.needsUserActionAt ?? ""}`;
+      if (emittedWaitIds.has(waitKey)) continue;
+      emittedWaitIds.add(waitKey);
+      events.push({
+        type: "waiting_for_input",
+        threadId,
+        runId: task.runId ?? null,
+        requestId: task.taskId,
+        kind: "user_input",
+        requestKind: "background_task",
+        occurredAt: task.needsUserActionAt ?? DateTime.formatIso(fallbackAt),
+      });
+    }
+    return events;
+  };
 
   return (item) => {
     if (item.kind === "snapshot") {
@@ -201,12 +276,8 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
         if (node.runId !== null) nodeRunIds.set(node.id, node.runId);
       }
       for (const turnItem of projection.turnItems) {
-        if (
-          turnItem.type === "error" &&
-          turnItem.status !== "cancelled" &&
-          turnItem.runId !== null
-        ) {
-          runErrors.set(turnItem.runId, turnItem.failure.message);
+        if (turnItem.type === "error") {
+          trackErrorItem(turnItem);
         } else if (
           turnItem.type === "compaction" &&
           turnItem.status === "failed" &&
@@ -249,10 +320,10 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
           runOutputs.set(run.id, run.output.value);
         }
         if (isTerminalRunStatus(run.status)) {
-          startedRuns.add(run.id);
-          finishedRuns.add(run.id);
-          runErrors.delete(run.id);
-          runOutputs.delete(run.id);
+          // On the first snapshot nothing is announced yet, so history stays silent; a resnapshot
+          // after a reconnect finishes the runs that ended while the stream was down.
+          const finished = finishRun(run, run.completedAt ?? run.requestedAt);
+          if (finished !== null) events.push(finished);
           continue;
         }
         if (isActiveRunStatus(run.status)) {
@@ -328,6 +399,10 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
         }
       }
 
+      for (const providerThread of projection.providerThreads) {
+        events.push(...backgroundTaskWaits(providerThread, projection.updatedAt));
+      }
+
       return { events, done: false };
     }
 
@@ -367,8 +442,7 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
           if (finishedRuns.has(run.id)) {
             finishedRuns.delete(run.id);
             startedRuns.delete(run.id);
-            runErrors.delete(run.id);
-            runOutputs.delete(run.id);
+            forgetRun(run.id);
           }
           if (run.output !== undefined) {
             runOutputs.set(run.id, run.output.value);
@@ -386,21 +460,8 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
             });
           }
         } else if (isTerminalRunStatus(run.status) && !finishedRuns.has(run.id)) {
-          startedRuns.add(run.id);
-          finishedRuns.add(run.id);
-          const error = run.status === "completed" ? null : (runErrors.get(run.id) ?? null);
-          const output = run.output?.value ?? runOutputs.get(run.id);
-          runErrors.delete(run.id);
-          runOutputs.delete(run.id);
-          events.push({
-            type: "run_finished",
-            threadId,
-            runId: run.id,
-            status: run.status,
-            error,
-            ...(output === undefined ? {} : { output }),
-            occurredAt: DateTime.formatIso(run.completedAt ?? event.occurredAt),
-          });
+          const finished = finishRun(run, run.completedAt ?? event.occurredAt);
+          if (finished !== null) events.push(finished);
         } else if (!finishedRuns.has(run.id) && run.output !== undefined) {
           runOutputs.set(run.id, run.output.value);
         }
@@ -451,12 +512,8 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
       }
       case "turn-item.updated": {
         const turnItem = event.payload;
-        if (turnItem.type === "error" && turnItem.runId !== null) {
-          if (turnItem.status === "cancelled") {
-            runErrors.delete(turnItem.runId);
-          } else {
-            runErrors.set(turnItem.runId, turnItem.failure.message);
-          }
+        if (turnItem.type === "error") {
+          trackErrorItem(turnItem);
         } else if (isPendingInteractiveCard(turnItem) && !emittedWaitIds.has(turnItem.id)) {
           emittedWaitIds.add(turnItem.id);
           events.push({
@@ -469,6 +526,10 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
             occurredAt: DateTime.formatIso(event.occurredAt),
           });
         }
+        break;
+      }
+      case "provider-thread.updated": {
+        events.push(...backgroundTaskWaits(event.payload, event.occurredAt));
         break;
       }
       case "thread.deleted": {
@@ -516,10 +577,51 @@ const watchWebSocketConstructor = Layer.effect(
   }),
 ).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor));
 
+const RESUME_DELAYS = [Duration.millis(250), Duration.millis(500), Duration.seconds(1)] as const;
+
+/**
+ * Reopens a dropped stream from the last sequence it delivered. A stream that never delivered
+ * anything is not reopened, so a bad thread id or a stopped server fails at once.
+ */
+export function resumingThreadStream<E, R>(
+  open: (afterSequence: number | undefined) => Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
+  canResume: (error: E) => boolean,
+): Stream.Stream<OrchestrationV2ThreadStreamItem, E, R> {
+  return Stream.suspend(() => {
+    let lastSequence: number | undefined;
+    let failedResumes = 0;
+    const connect = (): Stream.Stream<OrchestrationV2ThreadStreamItem, E, R> =>
+      open(lastSequence).pipe(
+        Stream.tap((item) =>
+          Effect.sync(() => {
+            failedResumes = 0;
+            const sequence =
+              item.kind === "snapshot"
+                ? item.snapshotSequence
+                : item.kind === "event" || item.kind === "unknown-event"
+                  ? item.sequence
+                  : undefined;
+            if (sequence !== undefined) lastSequence = Math.max(lastSequence ?? 0, sequence);
+          }),
+        ),
+        Stream.catch((error) => {
+          const delay = RESUME_DELAYS[failedResumes];
+          if (lastSequence === undefined || delay === undefined || !canResume(error)) {
+            return Stream.fail(error);
+          }
+          failedResumes += 1;
+          return Stream.unwrap(Effect.sleep(delay).pipe(Effect.map(connect)));
+        }),
+      );
+    return connect();
+  });
+}
+
 export function openThreadStream(input: {
   readonly origin: string;
   readonly token: string;
   readonly threadId: ThreadId;
+  readonly afterSequence?: number;
 }) {
   const socketUrl = new URL("/ws", input.origin);
   socketUrl.protocol = socketUrl.protocol === "https:" ? "wss:" : "ws:";
@@ -554,12 +656,15 @@ export function openThreadStream(input: {
     }),
   ).pipe(Layer.provide(Layer.mergeAll(layerSocket, RpcSerialization.layerJson)));
 
+  // A resumed stream already showed the thread, so its failures are stream failures too.
+  let delivered = input.afterSequence !== undefined;
   return Stream.unwrap(
     Effect.gen(function* () {
       const protocolContext = yield* Layer.build(layerProtocol);
       const client = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provide(protocolContext));
       return client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
         threadId: input.threadId,
+        ...(input.afterSequence === undefined ? {} : { afterSequence: input.afterSequence }),
         acceptBoundedSnapshot: true,
         acceptDeferredWork: true,
         acceptDeferredTurns: true,
@@ -569,10 +674,22 @@ export function openThreadStream(input: {
     }),
   ).pipe(
     Stream.scoped,
+    Stream.tap(() =>
+      Effect.sync(() => {
+        delivered = true;
+      }),
+    ),
     Stream.catchTags({
       OrchestrationV2GetThreadProjectionError: (cause) =>
         Stream.fail(
-          new ThreadWatchError({ threadId: input.threadId, reason: "load_failed", cause }),
+          delivered
+            ? new ThreadWatchError({
+                threadId: input.threadId,
+                reason: "stream_failed",
+                detail: cause.message,
+                cause,
+              })
+            : new ThreadWatchError({ threadId: input.threadId, reason: "load_failed", cause }),
         ),
       EnvironmentAuthorizationError: (cause) =>
         Stream.fail(
