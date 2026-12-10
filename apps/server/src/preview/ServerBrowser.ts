@@ -1510,7 +1510,10 @@ const make = Effect.gen(function* () {
       cdp.on("Page.loadEventFired", remeasure);
       // Closing a dialog resizes nothing, and the host can close it without us.
       cdp.on("Page.javascriptDialogClosed", () => {
+        const shown = tab.dialog !== null;
         tab.dialog = null;
+        // A viewer keeps showing the dialog until it hears the dialog is gone.
+        if (shown) broadcastControl(tab);
         return remeasure();
       });
       await cdp.send("Page.enable");

@@ -2439,6 +2439,8 @@
   "ba5546045af86fc2": "Teckenstorlek",
   "65ff4c2423e824b4": "Radbrytning",
   "47918b4364fd4f57": "Terminal",
+  "c3a48b9bbe9004ae": "Visa förbrukad användning",
+  "9fb5b0ab2b41bf4d": "Fyll gränsstaplarna från 0 % till 100 % använt i stället för att tömma den återstående kvoten.",
   "7ce1b1a6af4ca98c": "Tråden kunde inte avarkiveras.",
   "042e6c3043feea7e": "Kunde inte avarkivera tråden",
   "10cef7320fb0d0e9": "Avarkivera",
@@ -3065,6 +3067,14 @@
   "fd51645cde0e6cce": "avsnittet arbetar",
   "92d59673ade785d3": "use last project",
   "f5de81fe9637381f": "nya trådar",
+  "1eeeba74738311e6": "visa förbrukad användning",
+  "c574c9ec59fa6145": "användningsgränser",
+  "772245fdd12318ab": "användningsstaplar",
+  "71c594e13438765f": "stapelriktning",
+  "24c14f913d529100": "använt",
+  "5850f79d2878dffd": "kvar",
+  "60c30249e2f08911": "kvot",
+  "d3763974939986f2": "procent",
   "188778c40233720d": "tema",
   "43d902dbe42420e5": "mörkt läge",
   "5f26aef235acd5f7": "ljust läge",
@@ -3710,6 +3720,7 @@
   "6cd96f5df77bdddd": "under takten",
   "0d005f86cce397b6": "Leverantören rapporterar för närvarande inga gränser.",
   "809a44f7d19a7a67": "Hantera användning",
+  "0f31682a17c49180": [["used"], " % använt"],
   "6742616f8bdf1698": ["Fork av ", ["title"]],
   "df92dd799e6892c1": "Kunde inte bekräfta forken",
   "56ecc44609d48e5f": "Återanslut och kontrollera trådlistan innan du försöker igen.",
@@ -3814,6 +3825,7 @@
   "46537f0d9f731ba8": "Kunde inte öppna inloggningssidan.",
   "26b95e1b582381ed": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
   "08ace06c89b1257e": "Slutför inloggningen",
+  "702686f194689cec": "Fråga inte igen",
   "da64789fe051c23a": "Fil",
   "59663bc2895bd020": "Tråden hittades inte",
   "c7e754bdace59255": ["Den kan vara borttagen eller inte finnas på ", ["environment"], "."],
@@ -3897,7 +3909,7 @@
   "dbdf2bf688ab29ef": "Stoppa",
   "82da957e7e4f0b27": "Kunde inte stoppa arbetsflödet",
   "00dc6c25d399e444": "Kunde inte stoppa agenten",
-  "db457aeeb32629cc": "Inga agenter i den här omgången.",
+  "20102b1884591f73": "Inga agenter än",
   "c0ba1ec68e4e3faf": "Kommando",
   "56a4f42d7088ad75": "Övervakare",
   "51501c6c2d5a471e": "Bakgrundsuppgift",
@@ -4221,6 +4233,7 @@
   "b7a969be583e9bde": "Den här anslutningen kan inte hantera leverantörskonton.",
   "f4371ee0a9c00c07": "Kontot rapporterar inte längre gränser i de valda miljöerna.",
   "48ccf4190b671dc7": ["Återställs ", ["time"]],
+  "c7f781342da64658": ["Jämn takt: ", ["elapsed"], " % använt vid det här laget"],
   "5b31351313f09d8a": ["Jämn takt: ", ["evenPace"], " % kvar vid det här laget"],
   "2de85d59e0eebe92": ["Återställer ", ["percent"], " % av poolen"],
   "fb2fe827fc0ce688": "Inloggad",
@@ -4230,6 +4243,7 @@
   "552e139c0166cffe": "I takt",
   "e9a32d3bc6c4b17d": "Under takten",
   "b6ce3d3b43671157": "Konto",
+  "7a394a97cf7b831e": "använt",
   "748868c96e771b99": "Välj en miljö för att se gränser.",
   "51aa0219340d940c": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
   "0feee62454e0bc13": [
@@ -7350,6 +7364,11 @@
   "bc1e9f13486ec3a5": [["host"], " väntar på att någon ska godkänna den här enheten"],
   "21728ee1a6bf87ff": [["host"], " kör en äldre S3 Code"],
   "1264a8595d7f54c0": "Den här enhetens klocka går fel",
+  "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
+  "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
+  "d51f2e0554fb13d5": ["S3 Code på ", ["host"], " tog inte emot den här enhetens inloggning"],
+  "eda6cc6e821f1aa6": "S3 Connect avvisade den här enhetens inloggningsbevis",
+  "b14b1e6f6874954e": ["S3 Code på ", ["host"], " avvisade den här enhetens inloggningsbevis"],
   "e6633e7af152844e": [["host"], " är inte länkad till ditt S3 Connect-konto"],
   "b16807cc5fc260f8": "S3 Connect returnerade ett fel",
   "9cb566bb725d2984": ["Tunneln för ", ["host"], " håller fortfarande på att konfigureras"],
@@ -7366,6 +7385,7 @@
   "da6a6ed2a8e29389": "Den här enheten når inte S3 Connect",
   "8f820ec6dbabefd2": ["Den här enheten når inte tunneln för ", ["host"]],
   "7235593d8fdae09b": ["S3 Connect kunde inte nå tunneln för ", ["host"]],
+  "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
   "f7da414690e659f6": ["S3 Code på ", ["host"], " godtog inte den här enheten"],
   "2af68594d071869a": ["S3 Code på ", ["host"], " svarade inte"],
   "45442e5377e76233": ["Wake ", ["host"], " to reconnect."],
@@ -7405,6 +7425,45 @@
     ["host"],
     " och försök sedan igen."
   ],
+  "1e8af85fe50b5b94": [
+    "Den här enhetens session på ",
+    ["host"],
+    " har gått ut. Försök igen, eller logga ut från S3 Connect och logga in igen."
+  ],
+  "296de0abdaad2844": [
+    "Den här enhetens session på ",
+    ["host"],
+    " har gått ut. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "Den här enhetens åtkomst till ",
+    ["host"],
+    " har återkallats. Försök igen, eller godkänn den här enheten igen på ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Den här enhetens åtkomst till ",
+    ["host"],
+    " har återkallats. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "4e26825b71d20ce3": "Försök igen. Om det fortsätter att misslyckas, logga ut från S3 Connect och logga in igen.",
+  "16c7db717f07a9cc": [
+    "Kontrollera om en omvänd proxy framför ",
+    ["host"],
+    " tar bort Authorization-huvudet, eller parkoppla den här enheten igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Försök igen. Om det fortsätter att misslyckas, kontrollera eventuella proxys mellan den här enheten och ",
+    ["host"],
+    ", eller parkoppla den här enheten igen."
+  ],
   "a38864cbd68f091b": "Kontrollera att den här enheten är inloggad på samma S3 Connect-konto som värden.",
   "338a4591be06a962": [
     "Öppna Inställningar > Delning och åtkomst på ",
@@ -7433,6 +7492,23 @@
   "d3d1704cbf011d95": "Ett VPN, en brandvägg eller en annonsblockerare på den här enheten kan blockera S3 Connect.",
   "78e71c35396e1200": "Ett VPN, en brandvägg eller ett DNS-filter på den här enheten kan blockera tunneln.",
   "1a91e028fcc66d25": "Prova ett annat nätverk eller lägg till en direkt rutt, till exempel en Tailscale-adress.",
+  "3df13b0d516c0285": [
+    "Den här enhetens inloggning till ",
+    ["host"],
+    " ger inte den åtkomst som krävs. Försök igen, eller logga ut från S3 Connect och logga in igen."
+  ],
+  "be9c037310085460": [
+    "Den här enhetens inloggning till ",
+    ["host"],
+    " ger inte den åtkomst som krävs. Parkoppla den igen med en parkopplingslänk från ",
+    ["host"],
+    " som ger de behörigheter som behövs."
+  ],
+  "297da6ebaac1994f": [
+    "S3 Code på ",
+    ["host"],
+    " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från S3 Connect och logga in igen."
+  ],
   "a13e24621d73dee1": [
     "Den här enhetens inloggning till ",
     ["host"],
@@ -7469,6 +7545,9 @@
     ["expected"],
     "). Ta bort anslutningen och lägg till den igen."
   ],
+  "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
+  "4e35f20768655e8d": "Miljösessionen har gått ut.",
+  "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
   "6a7eefcdebd51956": "Miljöns autentiseringsuppgift är ogiltig.",
   "0a923bdf389555ac": "Miljöns autentiseringsuppgift ger inte den åtkomst som krävs.",
   "b554ce38015db36b": "Miljön avvisade autentiseringsbegäran.",
@@ -7549,6 +7628,7 @@
   "52b4d993806cfd39": ["Den här webbläsaren kan inte avkoda ", ["codec"], "."],
   "76db937530aeb1a3": ["Videoavkodare: ", ["message"]],
   "9689a1f05388dacc": "Den här webbläsaren kan inte spela upp enhetens WebRTC-ström.",
+  "fb333d76045b519b": "Den här enheten är inte längre tillgänglig. Öppna den igen för att fortsätta.",
   "a39d28427152ff07": "Den här Device Hub tillhandahåller inga fasta skärmflöden för Duo.",
   "f87190afbed03e8a": "Enhetsströmmen slutade ta emot video. Återansluter…",
   "734a300760368b8c": ["Den här webbläsaren kan inte avkoda enhetens ", ["codec"], "-ström."],
@@ -8032,6 +8112,8 @@
   "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
+  "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
+  "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
   "57afcf5aaa0e925b": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna S3 Code igen.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
@@ -10795,13 +10877,13 @@
   ],
   "0e3ca59c02131255": "Kunde inte starta eller ansluta till sandlådan.",
   "259e16a6497d937d": "Sandlådan blev inte klar med en anslutning.",
-  "bf0961c695fa9abd": ["Ansluter till ", ["sandbox"], "…"],
   "2892a5efade0c31d": ["Kunde inte ansluta till sandlådan via ", ["connect"], "."],
   "7b2ead993a617194": [
     "Tidsgränsen nåddes i väntan på att ",
     ["sandbox"],
     " skulle synkronisera klart."
   ],
+  "bf0961c695fa9abd": ["Ansluter till ", ["sandbox"], "…"],
   "e7f28d4ac9d52bdf": ["Öppnar arbetsytan i ", ["sandbox"], "…"],
   "9f0810b6eef67ce0": "Kunde inte öppna arbetsytan i sandlådan.",
   "1da54b67f36cab20": "Sandlådans arbetsyta har inte nått den här enheten än.",
@@ -11542,6 +11624,7 @@
   "002002033d8524aa": ["”", ["title"], "” tas bort."],
   "1abf6226cbbaa6cb": "Kasta",
   "12a912f709be37d3": "Den väntande uppgiften kunde inte tas bort.",
+  "b7d0c28dad409144": ["Kunde inte väcka ", ["sandbox"]],
   "6a66deb361123960": "Publicerar kommentar",
   "75a44bdd14d5f8f2": "Kommentera",
   "77a81425efc4d055": "Kommentarens synlighet",
@@ -12303,7 +12386,6 @@
   "95fa9b94ee3fb27d": ["Ta bort ", ["sandbox"], "?"],
   "aba77067074ae58c": "Detta tar bort sandlådan och allt arbete i den som inte har pushats.",
   "7b32a4b06fd9e3cb": ["Kunde inte ta bort ", ["sandbox"]],
-  "b7d0c28dad409144": ["Kunde inte väcka ", ["sandbox"]],
   "9c239cd8bbce4799": "Kontonamn",
   "58e26374ba52ebca": [["provider"], "-konfigurationsmapp"],
   "2ba0f280f63fb82d": ["Sök ", ["provider"], "-modeller"],
@@ -12750,7 +12832,6 @@
   "42fe2a15ae1a545c": "förhandsvisningswebbläsare",
   "04999b7c7a17727c": "klar",
   "fdd539ba2fe4dd04": "snooza",
-  "c574c9ec59fa6145": "användningsgränser",
   "0fd8b9a4441ca901": "återuppta automatiskt",
   "4fa5f8de74277060": "trådbeteende",
   "71f9ecae9e2b676f": "medförfattare",
@@ -13165,7 +13246,7 @@
   "721cb639ea5ceb9c": "Leverantörshanterad agent. Dess arbete visas i transkriptet.",
   "80c7d5ba3fa1bc47": "Öppnar agentens tråd",
   "1d6d80b2f96bbc4e": ["Öppnar en skrivskyddad vy av den här agentens tråd på ", ["label"]],
-  "4c0433f2ec281a32": "Inga agenter i den här omgången.",
+  "2a61b633ec5035a5": "Inga agenter än",
   "9f8dd2a1ed8088ef": ["Ändra ordning på ", ["title"]],
   "dc00611d101531f3": "Flytta upp och Flytta ned ändrar ordning inom avsnittet. Andra åtgärder flyttar mellan avsnitt.",
   "667bf02685203ecc": "Stäng ordna trådar",
@@ -13381,7 +13462,6 @@
     ]
   ],
   "ad759f5617a56aad": "Dess tråd är inte tillgänglig än",
-  "2a61b633ec5035a5": "Inga agenter än",
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
@@ -13631,6 +13711,18 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Tillåt",
   "25c7d7571a5d3ccf": "Tillåt inte",
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], " % använt"],
+  "97ae0f5d60afd341": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % använt, ",
+    ["timeLeft"],
+    " % av fönstret kvar"
+  ],
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], " % kvar"],
   "10dd7f02db88e9bd": [
     "Segment ",
@@ -13644,6 +13736,52 @@
     " % av fönstret kvar"
   ],
   "94cdb67e3a37baf6": "Visa kontodetaljer",
+  "9bf9b364249a5911": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % använt, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " återställningskredit sparad"],
+        "other": [["credits"], " återställningskrediter sparade"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % använt, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % använt, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " återställningskredit sparad"],
+        "other": [["credits"], " återställningskrediter sparade"]
+      }
+    ]
+  ],
   "4dc2eff55b627972": [
     "Segment ",
     ["index"],
@@ -13692,6 +13830,21 @@
   ],
   "d0fa717d49d42313": "Dölj kontots e-postadress",
   "9028c87074e02483": "Visa kontots e-postadress",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "använt"
+  ],
   "15e5138588b1ae1d": [
     {
       "t": "Text",
@@ -13715,6 +13868,13 @@
     " kunde inte uppdatera gränserna. Visar de senast kända värdena."
   ],
   "726ece0c7139ce8a": "Kontot rapporterar inte längre gränser i de valda miljöerna.",
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% använt"
+  ],
   "3ef5c308620f2dd2": [
     {
       "i": 1,
@@ -13729,6 +13889,14 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "e38451cf750023a4": [
+    "Jämn takt: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % använt vid det här laget"
   ],
   "d0c561575b60fb4c": [
     "Jämn takt: ",

@@ -2461,6 +2461,8 @@
   "ba5546045af86fc2": "Tamanho da fonte",
   "65ff4c2423e824b4": "Quebra de palavras",
   "47918b4364fd4f57": "Terminal",
+  "c3a48b9bbe9004ae": "Mostrar uso consumido",
+  "9fb5b0ab2b41bf4d": "Preencher as barras de limite de 0% a 100% usado em vez de esvaziar a cota restante.",
   "7ce1b1a6af4ca98c": "Não foi possível desarquivar a thread.",
   "042e6c3043feea7e": "Não foi possível desarquivar a thread",
   "10cef7320fb0d0e9": "Desarquivar",
@@ -3092,6 +3094,14 @@
   "fd51645cde0e6cce": "seção trabalhando",
   "92d59673ade785d3": "use last project",
   "f5de81fe9637381f": "novas threads",
+  "1eeeba74738311e6": "mostrar uso consumido",
+  "c574c9ec59fa6145": "limites de uso",
+  "772245fdd12318ab": "barras de uso",
+  "71c594e13438765f": "direção da barra",
+  "24c14f913d529100": "usado",
+  "5850f79d2878dffd": "restante",
+  "60c30249e2f08911": "cota",
+  "d3763974939986f2": "porcentagem",
   "188778c40233720d": "tema",
   "43d902dbe42420e5": "modo escuro",
   "5f26aef235acd5f7": "modo claro",
@@ -3742,6 +3752,7 @@
   "6cd96f5df77bdddd": "abaixo do ritmo",
   "0d005f86cce397b6": "Este provedor não informa limites no momento.",
   "809a44f7d19a7a67": "Gerenciar uso",
+  "0f31682a17c49180": [["used"], "% usado"],
   "6742616f8bdf1698": ["Fork de ", ["title"]],
   "df92dd799e6892c1": "Não foi possível confirmar a ramificação",
   "56ecc44609d48e5f": "Reconecte e verifique a lista de threads antes de tentar novamente.",
@@ -3846,6 +3857,7 @@
   "46537f0d9f731ba8": "Não foi possível abrir a página de login.",
   "26b95e1b582381ed": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "08ace06c89b1257e": "Concluir login",
+  "702686f194689cec": "Não perguntar novamente",
   "da64789fe051c23a": "Arquivo",
   "59663bc2895bd020": "Thread não encontrada",
   "c7e754bdace59255": ["Ela pode ter sido excluída ou não estar em ", ["environment"], "."],
@@ -3929,7 +3941,7 @@
   "dbdf2bf688ab29ef": "Parar",
   "82da957e7e4f0b27": "Não foi possível parar o workflow",
   "00dc6c25d399e444": "Não foi possível parar o agente",
-  "db457aeeb32629cc": "Nenhum agente neste turno.",
+  "20102b1884591f73": "Nenhum agente ainda",
   "c0ba1ec68e4e3faf": "Comando",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Tarefa em segundo plano",
@@ -4252,6 +4264,7 @@
   "b7a969be583e9bde": "Esta conexão não pode gerenciar contas de provedores.",
   "f4371ee0a9c00c07": "Esta conta não está mais informando limites nos ambientes selecionados.",
   "48ccf4190b671dc7": ["Renova ", ["time"]],
+  "c7f781342da64658": ["Ritmo constante: ", ["elapsed"], "% usado até agora"],
   "5b31351313f09d8a": ["Ritmo constante: ", ["evenPace"], "% restante até agora"],
   "2de85d59e0eebe92": ["Restaura ", ["percent"], "% do pool"],
   "fb2fe827fc0ce688": "Conectado",
@@ -4261,6 +4274,7 @@
   "552e139c0166cffe": "No ritmo",
   "e9a32d3bc6c4b17d": "Abaixo do ritmo",
   "b6ce3d3b43671157": "Conta",
+  "7a394a97cf7b831e": "usado",
   "748868c96e771b99": "Selecione um ambiente para ver os limites.",
   "51aa0219340d940c": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
   "0feee62454e0bc13": [
@@ -7377,6 +7391,11 @@
   "bc1e9f13486ec3a5": [["host"], " está aguardando alguém aprovar este dispositivo"],
   "21728ee1a6bf87ff": [["host"], " usa uma versão antiga do S3 Code"],
   "1264a8595d7f54c0": "O relógio deste dispositivo está errado",
+  "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
+  "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
+  "d51f2e0554fb13d5": ["O S3 Code em ", ["host"], " não recebeu o login deste dispositivo"],
+  "eda6cc6e821f1aa6": "O S3 Connect rejeitou a prova de login deste dispositivo",
+  "b14b1e6f6874954e": ["O S3 Code em ", ["host"], " rejeitou a prova de login deste dispositivo"],
   "e6633e7af152844e": [["host"], " não está vinculado à sua conta do S3 Connect"],
   "b16807cc5fc260f8": "O S3 Connect retornou um erro",
   "9cb566bb725d2984": ["O túnel de ", ["host"], " ainda está sendo configurado"],
@@ -7393,6 +7412,7 @@
   "da6a6ed2a8e29389": "Este dispositivo não consegue acessar o S3 Connect",
   "8f820ec6dbabefd2": ["Este dispositivo não consegue acessar o túnel de ", ["host"]],
   "7235593d8fdae09b": ["O S3 Connect não conseguiu acessar o túnel de ", ["host"]],
+  "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
   "f7da414690e659f6": ["O S3 Code em ", ["host"], " não aceitou este dispositivo"],
   "2af68594d071869a": ["O S3 Code em ", ["host"], " não respondeu"],
   "45442e5377e76233": ["Wake ", ["host"], " to reconnect."],
@@ -7432,6 +7452,45 @@
     ["host"],
     " e tente novamente."
   ],
+  "1e8af85fe50b5b94": [
+    "A sessão deste dispositivo em ",
+    ["host"],
+    " expirou. Tente novamente ou saia do S3 Connect e faça login novamente."
+  ],
+  "296de0abdaad2844": [
+    "A sessão deste dispositivo em ",
+    ["host"],
+    " expirou. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "O acesso deste dispositivo a ",
+    ["host"],
+    " foi revogado. Tente novamente ou aprove este dispositivo novamente em ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "O acesso deste dispositivo a ",
+    ["host"],
+    " foi revogado. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "4e26825b71d20ce3": "Tente novamente. Se continuar falhando, saia do S3 Connect e faça login novamente.",
+  "16c7db717f07a9cc": [
+    "Verifique se um proxy reverso na frente de ",
+    ["host"],
+    " está removendo o cabeçalho Authorization ou pareie este dispositivo novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Tente novamente. Se continuar falhando, verifique qualquer proxy entre este dispositivo e ",
+    ["host"],
+    " ou pareie este dispositivo novamente."
+  ],
   "a38864cbd68f091b": "Verifique se este dispositivo está conectado à mesma conta do S3 Connect que o host.",
   "338a4591be06a962": [
     "Em ",
@@ -7460,6 +7519,23 @@
   "d3d1704cbf011d95": "Uma VPN, um firewall ou um bloqueador de anúncios neste dispositivo pode bloquear o S3 Connect.",
   "78e71c35396e1200": "Uma VPN, um firewall ou um filtro de DNS neste dispositivo pode bloquear o túnel.",
   "1a91e028fcc66d25": "Tente outra rede ou adicione uma rota direta, como um endereço do Tailscale.",
+  "3df13b0d516c0285": [
+    "O login deste dispositivo em ",
+    ["host"],
+    " não concede o acesso necessário. Tente novamente ou saia do S3 Connect e faça login novamente."
+  ],
+  "be9c037310085460": [
+    "O login deste dispositivo em ",
+    ["host"],
+    " não concede o acesso necessário. Pareie-o novamente com um link de pareamento de ",
+    ["host"],
+    " que conceda as permissões necessárias."
+  ],
+  "297da6ebaac1994f": [
+    "O S3 Code em ",
+    ["host"],
+    " não aceitou o login deste dispositivo. Tente novamente ou saia do S3 Connect e faça login novamente."
+  ],
   "a13e24621d73dee1": [
     "O login deste dispositivo em ",
     ["host"],
@@ -7492,6 +7568,9 @@
     ["expected"],
     "). Remova esta conexão e adicione-a novamente."
   ],
+  "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
+  "4e35f20768655e8d": "A sessão do ambiente expirou.",
+  "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",
   "6a7eefcdebd51956": "A credencial do ambiente é inválida.",
   "0a923bdf389555ac": "A credencial do ambiente não concede o acesso necessário.",
   "b554ce38015db36b": "O ambiente rejeitou a solicitação de autenticação.",
@@ -7572,6 +7651,7 @@
   "52b4d993806cfd39": ["Este navegador não consegue decodificar ", ["codec"], "."],
   "76db937530aeb1a3": ["Decodificador de vídeo: ", ["message"]],
   "9689a1f05388dacc": "Este navegador não consegue reproduzir o stream WebRTC deste dispositivo.",
+  "fb333d76045b519b": "Este dispositivo não está mais disponível. Abra-o novamente para continuar.",
   "a39d28427152ff07": "Este Device Hub não fornece feeds fixos das telas do Duo.",
   "f87190afbed03e8a": "O stream do dispositivo parou de receber vídeo. Reconectando…",
   "734a300760368b8c": [
@@ -8097,6 +8177,8 @@
   "bebcd316dae945d9": "Isto remove apenas as entradas do projeto, não os arquivos no disco.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
+  "dfed99393c514126": "Esta sessão do ambiente expirou. Atualize a página ou pareie este dispositivo novamente.",
+  "e86e515f1ecc08b7": "Esta sessão do ambiente foi revogada. Pareie este dispositivo novamente para restaurar o acesso.",
   "57afcf5aaa0e925b": "Esta sessão do ambiente não é mais válida (invalid_credential). Atualize a página ou feche e reabra o S3 Code.",
   "f35ed412353e4761": "O ambiente não respondeu à solicitação do PR.",
   "fbd8f6c6e68baa18": "O ambiente foi removido.",
@@ -10868,9 +10950,9 @@
   ],
   "0e3ca59c02131255": "Não foi possível iniciar o sandbox nem conectar a ele.",
   "259e16a6497d937d": "O sandbox não ficou pronto com uma conexão.",
-  "bf0961c695fa9abd": ["Conectando a ", ["sandbox"], "…"],
   "2892a5efade0c31d": ["Não foi possível conectar ao sandbox pelo ", ["connect"], "."],
   "7b2ead993a617194": ["Tempo esgotado aguardando ", ["sandbox"], " terminar de sincronizar."],
+  "bf0961c695fa9abd": ["Conectando a ", ["sandbox"], "…"],
   "e7f28d4ac9d52bdf": ["Abrindo o workspace em ", ["sandbox"], "…"],
   "9f0810b6eef67ce0": "Não foi possível abrir o workspace dentro do sandbox.",
   "1da54b67f36cab20": "O workspace do sandbox ainda não chegou a este dispositivo.",
@@ -11614,6 +11696,7 @@
   "002002033d8524aa": ["“", ["title"], "” será removido."],
   "1abf6226cbbaa6cb": "Descartar",
   "12a912f709be37d3": "Não foi possível remover a tarefa pendente.",
+  "b7d0c28dad409144": ["Não foi possível despertar ", ["sandbox"]],
   "6a66deb361123960": "Publicando comentário",
   "75a44bdd14d5f8f2": "Comentar",
   "77a81425efc4d055": "Visibilidade do comentário",
@@ -12403,7 +12486,6 @@
   "95fa9b94ee3fb27d": ["Remover ", ["sandbox"], "?"],
   "aba77067074ae58c": "Isso exclui o sandbox e qualquer trabalho nele que não tenha sido enviado com push.",
   "7b32a4b06fd9e3cb": ["Não foi possível remover ", ["sandbox"]],
-  "b7d0c28dad409144": ["Não foi possível despertar ", ["sandbox"]],
   "9c239cd8bbce4799": "Nome da conta",
   "58e26374ba52ebca": ["Pasta de configuração do ", ["provider"]],
   "2ba0f280f63fb82d": ["Pesquisar modelos do ", ["provider"]],
@@ -12850,7 +12932,6 @@
   "42fe2a15ae1a545c": "navegador de pré-visualização",
   "04999b7c7a17727c": "concluir",
   "fdd539ba2fe4dd04": "adiar",
-  "c574c9ec59fa6145": "limites de uso",
   "0fd8b9a4441ca901": "retomada automática",
   "4fa5f8de74277060": "comportamento das threads",
   "71f9ecae9e2b676f": "coautores",
@@ -13268,7 +13349,7 @@
     "Abre uma visualização somente leitura da thread deste agente em ",
     ["label"]
   ],
-  "4c0433f2ec281a32": "Nenhum agente neste turno.",
+  "2a61b633ec5035a5": "Nenhum agente ainda",
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Mover para cima e Mover para baixo reordenam dentro desta seção. As outras ações movem entre seções.",
   "667bf02685203ecc": "Fechar organização de threads",
@@ -13492,7 +13573,6 @@
     ]
   ],
   "ad759f5617a56aad": "A thread dele ainda não está disponível",
-  "2a61b633ec5035a5": "Nenhum agente ainda",
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
@@ -13745,6 +13825,18 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Permitir",
   "25c7d7571a5d3ccf": "Não permitir",
+  "38d68ba0b865e92e": ["Segmento ", ["index"], ", ", ["account"], ", ", ["used"], "% usado"],
+  "97ae0f5d60afd341": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% usado, ",
+    ["timeLeft"],
+    "% da janela restante"
+  ],
   "ab1e5c251a7e98be": [
     "Segmento ",
     ["index"],
@@ -13766,6 +13858,52 @@
     "% da janela restante"
   ],
   "94cdb67e3a37baf6": "Mostrar detalhes da conta",
+  "9bf9b364249a5911": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% usado, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de redefinição guardado"],
+        "other": [["credits"], " créditos de redefinição guardados"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% usado, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% usado, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de redefinição guardado"],
+        "other": [["credits"], " créditos de redefinição guardados"]
+      }
+    ]
+  ],
   "4dc2eff55b627972": [
     "Segmento ",
     ["index"],
@@ -13814,6 +13952,21 @@
   ],
   "d0fa717d49d42313": "Ocultar e-mail da conta",
   "9028c87074e02483": "Mostrar e-mail da conta",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "usado"
+  ],
   "15e5138588b1ae1d": [
     {
       "t": "Text",
@@ -13837,6 +13990,13 @@
     " não conseguiu atualizar os limites. Mostrando os últimos valores conhecidos."
   ],
   "726ece0c7139ce8a": "Esta conta não está mais informando limites nos ambientes selecionados.",
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% usado"
+  ],
   "3ef5c308620f2dd2": [
     {
       "i": 1,
@@ -13851,6 +14011,14 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "e38451cf750023a4": [
+    "Ritmo uniforme: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% usado até agora"
   ],
   "d0c561575b60fb4c": [
     "Ritmo uniforme: ",

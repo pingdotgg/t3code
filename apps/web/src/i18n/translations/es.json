@@ -2720,6 +2720,19 @@
   "bc1e9f13486ec3a5": [["host"], " está esperando a que alguien apruebe este dispositivo"],
   "21728ee1a6bf87ff": [["host"], " ejecuta una versión antigua de S3 Code"],
   "1264a8595d7f54c0": "El reloj de este dispositivo no está en hora",
+  "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
+  "4f999b756625e3c9": ["El acceso de este dispositivo a ", ["host"], " fue revocado"],
+  "d51f2e0554fb13d5": [
+    "S3 Code en ",
+    ["host"],
+    " no recibió el inicio de sesión de este dispositivo"
+  ],
+  "eda6cc6e821f1aa6": "S3 Connect rechazó la prueba de inicio de sesión de este dispositivo",
+  "b14b1e6f6874954e": [
+    "S3 Code en ",
+    ["host"],
+    " rechazó la prueba de inicio de sesión de este dispositivo"
+  ],
   "e6633e7af152844e": [["host"], " no está vinculado a tu cuenta de S3 Connect"],
   "b16807cc5fc260f8": "S3 Connect devolvió un error",
   "9cb566bb725d2984": ["El túnel de ", ["host"], " aún se está configurando"],
@@ -2736,6 +2749,7 @@
   "da6a6ed2a8e29389": "Este dispositivo no puede acceder an S3 Connect",
   "8f820ec6dbabefd2": ["Este dispositivo no puede acceder al túnel de ", ["host"]],
   "7235593d8fdae09b": ["S3 Connect no pudo acceder al túnel de ", ["host"]],
+  "99764ff16fb386f2": ["Este dispositivo no tiene permiso para acceder a ", ["host"]],
   "f7da414690e659f6": ["S3 Code en ", ["host"], " no aceptó este dispositivo"],
   "2af68594d071869a": ["S3 Code en ", ["host"], " no respondió"],
   "45442e5377e76233": ["Wake ", ["host"], " to reconnect."],
@@ -2775,6 +2789,45 @@
     ["host"],
     ", y vuelve a intentarlo."
   ],
+  "1e8af85fe50b5b94": [
+    "La sesión de este dispositivo en ",
+    ["host"],
+    " caducó. Reintenta o cierra sesión en S3 Connect y vuelve a iniciar sesión."
+  ],
+  "296de0abdaad2844": [
+    "La sesión de este dispositivo en ",
+    ["host"],
+    " caducó. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "El acceso de este dispositivo a ",
+    ["host"],
+    " fue revocado. Reintenta o aprueba este dispositivo de nuevo en ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "El acceso de este dispositivo a ",
+    ["host"],
+    " fue revocado. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "4e26825b71d20ce3": "Reintenta. Si sigue fallando, cierra sesión en S3 Connect y vuelve a iniciar sesión.",
+  "16c7db717f07a9cc": [
+    "Comprueba si un proxy inverso delante de ",
+    ["host"],
+    " está eliminando la cabecera Authorization, o empareja este dispositivo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Reintenta. Si sigue fallando, revisa cualquier proxy entre este dispositivo y ",
+    ["host"],
+    ", o empareja este dispositivo de nuevo."
+  ],
   "a38864cbd68f091b": "Comprueba que este dispositivo ha iniciado sesión en la misma cuenta de S3 Connect que el host.",
   "338a4591be06a962": ["En ", ["host"], ", abre Ajustes > Compartir y acceso y activa S3 Connect."],
   "a306a8479b9625fe": "Espera un minuto. S3 Code lo reintenta solo.",
@@ -2803,6 +2856,23 @@
   "d3d1704cbf011d95": "Una VPN, un firewall o un bloqueador de anuncios en este dispositivo puede bloquear S3 Connect.",
   "78e71c35396e1200": "Una VPN, un firewall o un filtro DNS en este dispositivo puede bloquear el túnel.",
   "1a91e028fcc66d25": "Prueba otra red o añade una ruta directa, como una dirección de Tailscale.",
+  "3df13b0d516c0285": [
+    "El inicio de sesión de este dispositivo en ",
+    ["host"],
+    " no concede el acceso necesario. Reintenta o cierra sesión en S3 Connect y vuelve a iniciar sesión."
+  ],
+  "be9c037310085460": [
+    "El inicio de sesión de este dispositivo en ",
+    ["host"],
+    " no concede el acceso necesario. Emparéjalo de nuevo con un enlace de emparejamiento de ",
+    ["host"],
+    " que incluya los permisos necesarios."
+  ],
+  "297da6ebaac1994f": [
+    "S3 Code en ",
+    ["host"],
+    " no aceptó el inicio de sesión de este dispositivo. Reintenta o cierra sesión en S3 Connect y vuelve a iniciar sesión."
+  ],
   "a13e24621d73dee1": [
     "El inicio de sesión de este dispositivo en ",
     ["host"],
@@ -2836,6 +2906,9 @@
     ["expected"],
     "). Elimina esta conexión y vuelve a añadirla."
   ],
+  "57b997ea239b01eb": "El entorno no recibió credenciales para esta solicitud.",
+  "4e35f20768655e8d": "La sesión del entorno ha caducado.",
+  "3db2fe8775c0c11c": "La sesión del entorno fue revocada.",
   "6a7eefcdebd51956": "La credencial del entorno no es válida.",
   "0a923bdf389555ac": "La credencial del entorno no concede el acceso necesario.",
   "b554ce38015db36b": "El entorno rechazó la solicitud de autenticación.",
@@ -2922,6 +2995,7 @@
   "52b4d993806cfd39": ["Este navegador no puede decodificar ", ["codec"], "."],
   "76db937530aeb1a3": ["Decodificador de vídeo: ", ["message"]],
   "9689a1f05388dacc": "Este navegador no puede reproducir la transmisión WebRTC de este dispositivo.",
+  "fb333d76045b519b": "Este dispositivo ya no está disponible. Ábrelo de nuevo para continuar.",
   "a39d28427152ff07": "Este Device Hub no ofrece transmisiones fijas de las pantallas del Duo.",
   "f87190afbed03e8a": "La transmisión del dispositivo dejó de recibir vídeo. Reconectando…",
   "734a300760368b8c": [
@@ -3435,6 +3509,8 @@
   "bebcd316dae945d9": "Esto solo quita las entradas del proyecto, no los archivos del disco.",
   "35dbd4fa0d95b57e": "Las demás entradas de este proyecto agrupado no se ven afectadas.",
   "0e54bead1984a4c7": "Esta acción no se puede deshacer.",
+  "dfed99393c514126": "Esta sesión del entorno ha caducado. Actualiza la página o empareja este dispositivo de nuevo.",
+  "e86e515f1ecc08b7": "Esta sesión del entorno fue revocada. Empareja este dispositivo de nuevo para restaurar el acceso.",
   "57afcf5aaa0e925b": "Esta sesión del entorno ya no es válida (invalid_credential). Actualiza la página o cierra y vuelve a abrir S3 Code.",
   "f35ed412353e4761": "El entorno no respondió a la solicitud de la PR.",
   "fbd8f6c6e68baa18": "Se eliminó el entorno.",
@@ -6796,6 +6872,7 @@
   "646a8bc95b317f8c": "Copiar hilo",
   "a9d175e987c826db": "Vincular una pull request al hilo",
   "521642b9445bb6f1": "Mostrar elementos vinculados",
+  "1157f537c401b4c1": "Mostrar subagentes",
   "ee6c5844f9bfa854": "Compartir con un invitado",
   "2d3d7b18b952105e": "Reiniciar sesión del agente",
   "9f8126ae246984b2": "La sesión del agente se reiniciará",
@@ -7834,6 +7911,7 @@
   "a6eca6c52b605d23": "Este hilo no tiene elementos vinculados.",
   "fd215c4d11753922": "Sandboxes are unavailable here.",
   "7c0ef22b4d86d3b2": "Los dispositivos solo están disponibles desde un hilo.",
+  "812a2837be6f89a7": "Este hilo aún no tiene subagentes.",
   "55c60f20f43cc38d": "Solo disponible en la app de escritorio.",
   "867cd06c54968cc5": "Disponible cuando hay un proyecto abierto.",
   "087a6522627d7159": "Disponible para repositorios Git.",
@@ -7841,6 +7919,7 @@
   "e5fd2e5bc474f6f6": "No hay elementos vinculados disponibles.",
   "3df4d773c41ddf40": "Unavailable here.",
   "386a6a7a91f8971f": "Disponible desde un hilo.",
+  "af78759c2937cec5": "Aún no hay subagentes en este hilo.",
   "a431afada3e32d25": "Disponible después del primer mensaje.",
   "e16e8202786b7d0a": "Activar sonido de la pestaña",
   "b9a80f392159f169": "Silenciar pestaña",
@@ -7853,6 +7932,8 @@
   "c3117cc485d775d5": "Mira un simulador de iOS o un emulador de Android.",
   "5b132854834064d3": "Sandboxes",
   "c62396b3c824a0c9": "Manage cloud sandboxes and sync shared sessions.",
+  "9a471246c0b75e69": "Subagentes",
+  "87c43dba480dd8e0": "Sigue y abre los subagentes en ejecución de este hilo.",
   "e00d3a5841d2ccdc": "Haz una pregunta aparte mientras este hilo sigue trabajando.",
   "39727ba5f67a4a40": ["Hilo en ", ["label"]],
   "f95dc5670367329e": "necesita aprobación",
@@ -7994,7 +8075,6 @@
   "feb74aaaa671c005": "Esa hora para posponer ya pasó. Elige otra.",
   "9fc9c45ad6a9bd17": "Acción de hilo no disponible",
   "c09ae2eda0c0bdb5": "Esta conexión no puede cambiar uno o más de los hilos seleccionados.",
-  "b80b9f86f2172c46": "Todos los proyectos",
   "7f1ecb85ce32596b": "No se pudo copiar la rama",
   "373e4ba119612e4e": "No se pudo copiar el ID del hilo",
   "98fc8937fe327596": "El título del hilo no puede estar vacío",
@@ -8047,10 +8127,6 @@
   "bce781677dec6069": "No se pudo archivar el hilo",
   "5e26a7ec14a66804": ["¿Eliminar el hilo \"", ["title"], "\"?"],
   "58be89b53188dea6": "Esto borra de forma permanente el historial de conversación de este hilo.",
-  "2a75a0477e58f02c": ["Proyectos: ", ["projects"]],
-  "985e9f1dac7c604e": "Buscar proyectos",
-  "c5411f9b4e5753a8": "Buscar proyectos...",
-  "a39800db88f2d5c6": ["Ajustes del proyecto ", ["project"]],
   "67869bdb794465ef": "Resultados de búsqueda de hilos",
   "234faf7d865dd9e7": "No se pudo buscar en los mensajes de los hilos",
   "783b07af89f80cc1": "No se encontraron hilos",
@@ -8076,7 +8152,6 @@
   "663f4b255cfd45d7": "Resueltos",
   "3fa8f2db539948b2": "Cargando",
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
-  "08ff4b5e32bc46b8": "No hay proyectos que coincidan.",
   "6392f9e0f61ae70c": "Aún no hay proyectos",
   "19df05d390e2c3ae": "Mostrar todos los proyectos",
   "84fa7d3765db7e84": "Aún no hay hilos",
@@ -8168,6 +8243,9 @@
   "3cfff9baf0809826": "Solicitud de invitado",
   "fdfb7966ab932a7c": "Se necesita una respuesta",
   "c14ef1651db95d7f": "Abrir hilo",
+  "d1f5354a78226035": "Este hilo está en su propia ventana",
+  "8f854df0cff4fba4": "Traer de vuelta aquí",
+  "42b160509203f90d": "Mostrar ventana",
   "f3de0e2fedbaace6": "No se pudo cargar este hilo",
   "70bdebaa3d291d3b": "Hilo no disponible",
   "a351ebbdcf1a3f7a": "Este hilo está en un entorno al que esta app no está conectada.",
@@ -8762,6 +8840,8 @@
   "f5abe37d221769d7": "Nuevo grupo…",
   "78b96e6088c4cb45": "Quitar del grupo",
   "4764ea56fa675e1b": "Buscar en el hilo",
+  "4e4aef4304d3d46b": "Volver a la ventana principal",
+  "fdce7a834dd0dc4e": "Abrir en ventana independiente",
   "b0ee53f27b5d15c8": ["Nuevo hilo en ", ["branch"]],
   "b57c98da94af259e": "Desfijar hilo",
   "2d8ddf92810b7fc5": "Fijar hilo",
@@ -9056,6 +9136,7 @@
   "9f6d295cdaf7958b": "El servidor de este entorno aún no permite reordenar los hilos fijados. Actualiza el servidor para reordenarlos.",
   "3b890173a6021412": "Actualiza el servidor de este entorno para reordenar los hilos activos.",
   "705d2c620bd5c963": "Hilo eliminado, pero falló la navegación",
+  "40308bddef7e99b0": ["Waking sandbox ", ["sandbox"], "…"],
   "e7948a6f2bea1555": "No se pudo deshacer el archivado",
   "99a1e8b0fadf39c2": "Este hilo es el único vinculado a este worktree:",
   "82c8341b89d7abbf": "¿Eliminar también el worktree?",
@@ -9063,7 +9144,6 @@
   "e0cbb5c79ac6b295": "No se pudo eliminar el worktree",
   "3599d3336a5a308f": "Worktree eliminado, pero falló la actualización del estado de Git",
   "172d26ad9ab3c6e3": ["No se pudo quitar ", ["path"], ". ", ["message"]],
-  "40308bddef7e99b0": ["Waking sandbox ", ["sandbox"], "…"],
   "397b79de870fa784": "Se fijó 1 hilo",
   "f61766fb193b1c87": "No se pudo deshacer el desfijado",
   "94a54b6af4ff09a7": "No se pudo deshacer la resolución",
@@ -9560,6 +9640,9 @@
     },
     " caracteres."
   ],
+  "3c8a9de1773bb67a": "¿Descartar tu comentario?",
+  "97585565390197f6": "Descartar",
+  "abac141768d80661": "Seguir editando",
   "4ba4497d44b69930": "No se pudo abrir la respuesta citada",
   "9589508432b3f913": "Haz clic en la cita para volver a intentarlo.",
   "6d81f52fa8882a54": "El texto citado ha cambiado",
@@ -9953,9 +10036,11 @@
   "5c40f1cc9782862d": "Clic para mostrar la cuenta",
   "e8077c880effb48e": "Clic para ocultar la cuenta",
   "6df4c22a9ae17336": "Gestionar uso",
-  "4c363d865e9f082e": "Elige un proyecto",
   "348af08b0abfeedd": "Añade un proyecto",
+  "4c363d865e9f082e": "Elige un proyecto",
   "3054a3b9fe618eeb": ["En el grupo ", ["name"]],
+  "985e9f1dac7c604e": "Buscar proyectos",
+  "c5411f9b4e5753a8": "Buscar proyectos...",
   "1bbfd30a652f7e0f": "o empieza sin proyecto",
   "f003a9f95602d5f5": [
     {
@@ -9965,6 +10050,7 @@
     " para empezar"
   ],
   "99c183d2407cd36d": "Añade un proyecto para empezar",
+  "08ff4b5e32bc46b8": "No hay proyectos que coincidan.",
   "90f531e74be9f1ea": ["¿Qué construimos en ", ["project"], "?"],
   "e89f7d6b263386e0": "¿Qué construimos?",
   "2c283e575bd29741": "Multimedia",
@@ -10151,6 +10237,13 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Se muestra lo que se leyó antes.",
+  "df5fdc7a4d8c2be3": [
+    "en ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "40feda290b02e463": ["Lenguaje: ", ["language"]],
   "851e344cd1d660bb": "Desactivar ajuste de línea",
   "7680872380257a67": "Ajustar líneas",
@@ -10220,6 +10313,8 @@
     }
   ],
   "247271111f0b1553": ["Iniciar sesión en ", ["server"]],
+  "44217ed844aab32e": ["No volver a pedir iniciar sesión en ", ["server"]],
+  "7833bb766b06f6d4": "No volver a preguntar",
   "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
   "fde39c033140ae7b": [["server"], " necesita un inicio de sesión en S3 Code"],
   "40444c5493b45927": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
@@ -10564,13 +10659,20 @@
   "f5b66c481aa3e4df": "Editar",
   "d11234c744676a1e": ["Mostrar ", ["label"]],
   "993dcd04611f9571": "Guardar de forma segura",
+  "37369a29116b293b": "Volver a subagentes",
   "c4e024a0269050de": ["¿Eliminar el chat lateral \"", ["title"], "\"?"],
   "a64b88f40d61fcbb": "Esto borra de forma permanente su historial de conversación.",
   "a35ead4a249eb413": "No se pudo eliminar el chat lateral",
+  "82da957e7e4f0b27": "No se pudo detener el flujo de trabajo",
+  "4366cec76d6e7174": "No se pudo detener el subagente",
   "1c6364f171ad0ff0": "Añade este chat lateral al próximo mensaje del hilo principal.",
   "45c215da3febd92d": "Eliminar chat lateral",
   "62f78eb2a68beddf": "Cerrar chat lateral",
+  "8d085c9ed0273724": "Detener todo el flujo de trabajo",
+  "e7f34f4a3a1ad8ad": "Detener subagente",
   "a5e57fdfde50aade": "Añadir al chat",
+  "70821a606b7a7b4f": "Detener todo el flujo de trabajo",
+  "3237699bd13dd4bb": "Detener subagente",
   "492a438bf9dbd45d": "Este chat lateral se eliminó.",
   "255a537ab23ddd2d": "Este hilo ya no está disponible.",
   "40e1974e273b1144": ["Skill ", ["label"]],
@@ -10927,10 +11029,12 @@
   "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"],
   "faee49a94a7f52f7": ["Se restablece en ", ["duration"], " · ", ["time"]],
   "97e259062514b692": [["left"], " % restante"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % usado"],
   "b2623d5adf5b4887": [["label"], ": ", ["left"], " % restante"],
   "8e3bdf76bd97ef90": "Cuentas con sesión iniciada",
   "f6729ad1815600e9": ["+", ["percent"], " % en ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["De ", ["sources"]],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "bdcef6cf8a531442": [["label"], ": queda un ", ["left"], " % entre ", ["accounts"], " cuentas"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "La API del portapapeles no está disponible al copiar la solicitud de administrador.",
@@ -10994,7 +11098,6 @@
       }
     ]
   ],
-  "70821a606b7a7b4f": "Detener todo el flujo de trabajo",
   "14172f88d51d8511": "Falló",
   "2a61b633ec5035a5": "Aún no hay agentes",
   "46a1f59b084a6fbe": "Iniciando",
@@ -11027,8 +11130,6 @@
   "2f1833ad03b2c8e2": "Agentes anteriores",
   "a5e8accd9ab1ecdd": "No se pudo fusionar de vuelta",
   "23d9cb78e50a71b5": "No se pudo desconectar la sesión del agente",
-  "4366cec76d6e7174": "No se pudo detener el subagente",
-  "82da957e7e4f0b27": "No se pudo detener el flujo de trabajo",
   "7816664d19416de2": ["Fusionar de vuelta en ", ["parentTitle"]],
   "4573882893fc6858": "Fusionar de vuelta en la conversación original",
   "7de8abc5df9004cc": "Completa una ejecución en esta bifurcación antes de fusionarla de vuelta",
@@ -11037,6 +11138,7 @@
   "70072b424c800470": ["Detener el subagente ", ["threadTitle"]],
   "010274c4de338057": ["Linaje · ", ["runningCount"], " en ejecución"],
   "205aebd39280171b": "Linaje",
+  "06dea1c0b1c820eb": "Abrir subagentes en el panel",
   "e9cc11706d0f04d4": "Más acciones del hilo",
   "e570baebc968676c": ["Chats laterales · ", ["runningSideChats"], " en curso"],
   "f3867dc4375508d8": "Chats laterales",
@@ -11047,14 +11149,6 @@
     },
     " falló"
   ],
-  "df5fdc7a4d8c2be3": [
-    "en ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "3237699bd13dd4bb": "Detener subagente",
   "075398ac562d74b0": "Desconectar la sesión del agente",
   "dc702d4d869058ac": ["No se pudo añadir ", ["name"]],
   "e1aa7836151aae97": ["Repositorio ", ["name"]],
@@ -11096,6 +11190,9 @@
   ],
   "92347683e33e9f02": "Reenviar a este equipo, para cualquier app aquí",
   "3c7763243445b28d": "Detener servidor",
+  "ab3eb29c2afd79f9": "Necesita respuesta",
+  "bb587c71ad619254": "No se pudieron cargar los subagentes",
+  "56a3cb02e961194c": "Aún no hay subagentes",
   "98221e86b713e652": "Comprobando…",
   "82bae19370780d87": "Volver a comprobar",
   "16a8dea865f34121": "Proyecto de destino",
@@ -11617,6 +11714,7 @@
   "0a58171324dc365f": "No se pudo abrir la vista previa",
   "d20f79d41609a48e": "Bloque de código del chat",
   "31b60d3150b19482": "Esta pregunta no admite adjuntos.",
+  "422734bb99eac85f": ["Puedes adjuntar hasta ", ["max"], " archivos por mensaje."],
   "ae7c801438d57a3c": ["'", ["name"], "' no se pudo leer como imagen."],
   "e6fe89c225496515": [
     "'",
@@ -11628,7 +11726,6 @@
     ["name"],
     "' es demasiado grande para adjuntarlo, incluso después de comprimirlo."
   ],
-  "422734bb99eac85f": ["Puedes adjuntar hasta ", ["max"], " archivos por mensaje."],
   "d4e09351930b6f94": ["'", ["name"], "' está vacío o no se pudo leer."],
   "c6ccb0295c76cfbb": ["Texto pegado grande adjuntado como ", ["name"]],
   "e21de5544877528d": [
@@ -13084,6 +13181,7 @@
   "9d82ebf35bfb4043": "Aquí no ha pasado nada todavía.",
   "72676bb6ee0259c2": "Estado",
   "b41dac24853bef0c": "Participación",
+  "b80b9f86f2172c46": "Todos los proyectos",
   "5bcb1854d06fdb27": [["hidden"], " ocultos"],
   "e339f34bb2e4ad66": "Cualquiera",
   "2b234896c0ffea22": [
@@ -16270,16 +16368,16 @@
   "e15dec65e9af7991": "No hay hilos archivados",
   "d0091af66f464127": "Comprobando los entornos conectados.",
   "733f2678bd120c7e": "Los hilos archivados aparecerán aquí.",
-  "d0f1c09ce8cffc05": [
+  "5792186af998d39a": [
     "Archivado ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     },
     " · Creado ",
     {
       "i": 2,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "71b051cc106b540c": [
@@ -17911,6 +18009,8 @@
   "2f50aa20dc2b1bf0": "Grupos de hilos",
   "d15c3375b72fa1de": "Muestra los hilos de las carpetas en dos líneas: el título y, debajo, los elementos que colocas en la tarjeta de hilo de la barra lateral en Apariencia.",
   "6601877529f4e924": "Filas de carpeta en dos líneas",
+  "3c308ae0ad70a2b1": "Haz clic derecho en un hilo para abrirlo en su propia ventana.",
+  "d5955ff43dc976f4": "Ventanas emergentes de hilos",
   "cb33526fa6383acb": "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Inicia sesión en S3 Connect para usar enlaces de invitado.",
   "8d64869059ad6f90": "Enlaces de invitado",
   "1c1929d5704758d3": "Entornos vinculados",
@@ -18162,6 +18262,7 @@
   "c684ff9c409fc8c0": "Secreto de cliente",
   "2645be659a9140fb": "Emisor, si no es el del servidor",
   "7cdd2d273988c65d": "Endpoint de token, si no está en la dirección del emisor",
+  "ef9d2fa913e924e7": "Este servidor MCP ya no existe.",
   "27b44316eab62b46": "Añadir servidor",
   "d08a05af32045e33": "S3 Code ya tiene un servidor con este nombre.",
   "d5ae1220fef464ca": "Usa letras minúsculas, dígitos, - y _, empezando por una letra.",
@@ -19548,6 +19649,7 @@
   "a844a27ea5562bea": "La agrupación ejecuta una vez la carga más reciente cuando se cierra la ventana abierta por la primera entrega. Las claves vacías se ejecutan con normalidad.",
   "3251afd79525a3fd": "Exigir firma",
   "c44384bc2871dca0": "Rechaza las solicitudes sin una firma HMAC-SHA256 válida del cuerpo.",
+  "b2c855fe7aff25cf": "Ejecutar el",
   "aceef99b454c3fd2": "Ejecutar a las",
   "06c1387ed52a09c7": "los",
   "c252355a8f2e8f2d": "Ejecutar cada",
@@ -19749,6 +19851,7 @@
   "7be755d463d8e89c": "Colores del diff",
   "8093a166374c3111": "Animaciones de paneles",
   "4289aa2fe13992f5": "Idioma",
+  "c3a48b9bbe9004ae": "Mostrar uso consumido",
   "3ac964c639e5b2de": "Formato de hora",
   "6a994710fa6038b8": "Notificaciones en la app",
   "34e6a30e96e3a25c": "Agrupación de proyectos",
@@ -19765,7 +19868,7 @@
   "5b0e2687bc15a535": "Filas de hilos de la barra lateral",
   "7ab7e47220db2448": "Estado predeterminado de los archivos del diff",
   "705185649eb930eb": "Cambios de espacios en blanco en el diff",
-  "462923364881e9ec": "Abrir los paneles de pull requests y cambios de forma proactiva",
+  "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "086390aaf8ac8864": "Mostrar skills en el menú de barra",
   "a8b9148b7c375981": "Cuadro de mensaje con texto enriquecido",
   "707775b217e0ff0b": "Atajo de envío",
@@ -19814,6 +19917,7 @@
   "d270fb0473096c24": "Restablecer el comportamiento del atajo para salir al valor predeterminado",
   "3d5b9f9cfd475dd8": "Comportamiento del atajo para salir",
   "5800d26cbadde60a": "Pantalla",
+  "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "62510e88066336b3": "Restablecer el idioma al valor predeterminado",
   "3f671ca6449aa067": "Restablecer el formato de hora al valor predeterminado",
   "f2450e56e5c042ec": "Formato de marca de tiempo",
@@ -19881,7 +19985,7 @@
   "ff16061e72d7207b": "Restablecer el estado predeterminado de archivos del diff al valor predeterminado",
   "2af9803f8d97f2e2": "Contraídos",
   "0f2f621b14cb9594": "Expandidos",
-  "ac6e0ccffc526b89": "Abre primero las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
+  "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
   "04f0afcb696860e0": "Restablecer los paneles proactivos al valor predeterminado",
   "d0f59e3bd18a620a": "Cuándo compactar un hilo inactivo de Claude con más de 200 000 tokens: al volver, justo antes de que caduque su caché de prompts o nunca. Cada proveedor de Claude puede anularlo.",
   "c4187917b1a58a7f": "Restablecer la compactación de hilos inactivos al valor predeterminado",
@@ -19945,6 +20049,7 @@
   "84f3d2cefc8d2a74": "Pregunta antes de eliminar un hilo y su historial de chat.",
   "ca169211b232a6c4": "Pregunta antes de cerrar terminales y detener sus procesos en ejecución.",
   "3fc130f1e8170073": "El modo mantener también sale con dos pulsaciones rápidas.",
+  "3c6389b97a0c96f7": "Llenar las barras de límites del 0 % al 100 % usado en lugar de vaciar la cuota restante.",
   "72c7fda6ae301e6d": "Con «Del sistema» se usa el idioma de tu navegador o sistema operativo.",
   "b9ebecdb8db71466": "Con «Del sistema» se usa el formato de hora de tu navegador o sistema operativo.",
   "62f8a7774dc1ffb7": "Poner en cola",
@@ -20398,7 +20503,7 @@
       }
     ]
   ],
-  "10a85bb6ce4c7947": [
+  "4982cc81f15d2b83": [
     [
       "count",
       "plural",
@@ -20804,6 +20909,16 @@
   "06488e13efb35ebc": "Ubicación de los worktrees",
   "95e2dbc011342486": ["Reducir ", ["label"]],
   "d3f2820b22c3cd5c": [["label"], " en días"],
+  "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "día",
+        "other": "días"
+      }
+    ]
+  ],
   "878dfa56ffa95ed2": ["Aumentar ", ["label"]],
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Registros rotados",
@@ -20958,7 +21073,6 @@
       }
     }
   ],
-  "97585565390197f6": "Descartar",
   "9d751177d2dfe094": "Conectar",
   "1be0173cb31a7f78": "Usarlo",
   "55691ca2a2110600": "Títulos de hilos y otros textos generados",
@@ -21764,6 +21878,7 @@
   "743dda5e37bdd614": "beta carpetas proyecto árbol barra lateral clásica",
   "cb6e8342b756a092": "beta grupo hilos relacionados barra lateral máquinas",
   "43eeee8c6cc810b8": "beta barra lateral simple boring sidebar filas de carpetas multilínea rama pull request detalles",
+  "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
   "87826b0c9c56666e": "ocultar llamadas a herramientas comandos ediciones búsquedas registro de trabajo actividad chat silencioso zen solo respuestas finales",
   "c5fe746ec731243f": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador voz anunciar leer en voz alta mensajes actividad pasos",
   "6a6e92b79568d715": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador título de ventana título de pestaña alt tab barra de tareas estado del hilo orden en curso aprobación",
@@ -21803,12 +21918,13 @@
   "06fc34ffaa476b64": "notificación sonido alerta finalización respuesta aprobación escritorio",
   "e53926e46882fb86": "notificación aviso emergente finalización respuesta aprobación error",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
+  "c63e9a5eafa16acb": "uso límites barras dirección usado restante cuota porcentaje",
   "c07429ef849c64c3": "marca de tiempo reloj configuración regional sistema navegador so 12 horas 24 horas",
   "91e5a5c66217e7d0": "salida token párrafo en búfer esperar turno heredado",
   "70b8c36ffa9244b8": "diff ignorar espacios ediciones predeterminado",
   "3d6868c98d7d9bc1": "contraído expandido contraer expandir archivos pull request pr código pestaña",
   "569646fa8c570d95": "apilado dividido en paralelo unificado en línea vista",
-  "3e887183b5762f70": "proactivo abrir automáticamente diff pull request pr panel derecho agente finalización",
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
   "4a474a930795b92a": "menú de comandos dólar $ barra /",
   "6f260bda07e34519": "cuadro mensaje compositor texto enriquecido tiptap negrita cursiva markdown con estilo wysiwyg",
   "6aa85bf2d9d5f5e1": "enter intro comando ctrl multilínea prompt nueva línea cuadro mensaje compositor",
@@ -22059,6 +22175,8 @@
   "47b0ec14afc8d78e": ", con errores",
   "d65c42826207b5ea": ", terminado",
   "ed6d7d499e49f776": ", en curso",
+  "2a75a0477e58f02c": ["Proyectos: ", ["projects"]],
+  "a39800db88f2d5c6": ["Ajustes del proyecto ", ["project"]],
   "e2d530b6975f1016": "Descartar aviso de actualización del proveedor",
   "3cef7762c22f5fb1": "Descartar hasta que cambie el estado del proveedor",
   "0d3c18666db35887": ["Acciones del grupo ", ["name"]],
@@ -22637,6 +22755,24 @@
   "4a026afae5f2ff86": "Ahora mismo no hay nada que restablecer.",
   "31f9b9adac633168": "No quedan créditos de restablecimiento.",
   "24b652dda26e8062": "Ese crédito ya se canjeó.",
+  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], " % usado, ", ["resetsIn"]],
+  "cdf3d054142d3cdc": [
+    ["label"],
+    ": ",
+    ["used"],
+    " % usado, queda un ",
+    ["timeLeft"],
+    "% de la ventana, ",
+    ["resetsIn"]
+  ],
+  "10751469b037b920": [
+    ["label"],
+    ": ",
+    ["used"],
+    " % usado, queda un ",
+    ["timeLeft"],
+    "% de la ventana"
+  ],
   "db30cb90467b0d08": [["label"], ": queda un ", ["remaining"], "%, ", ["resetsIn"]],
   "2e9a6585b67178ab": [["label"], ": queda un ", ["remaining"], "%"],
   "c87fc6747c147890": [
@@ -22656,6 +22792,7 @@
     ["timeLeft"],
     "% de la ventana"
   ],
+  "1ce8ed8a85af072d": [["used"], " % usado · queda un ", ["timeLeft"], "% de la ventana"],
   "6977df3fb154ad9c": [
     "Queda un ",
     ["remaining"],
@@ -22673,17 +22810,21 @@
   "41f3328940bf1211": ["Cuenta ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Vía",
+  "1d28859f957f9a4b": "Usado",
   "b542cf2e60ab1a0a": "Restante",
   "d842db45f35ec58e": "Se restablece",
   "e686e0ac1986b577": "Ritmo uniforme",
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
   "9915572f1f5d2fac": ["Debería quedar un ", ["timeLeft"], "% a estas alturas"],
   "1c882890d60a10ff": "Restaura",
   "978ddc74c8ebe025": ["+", ["percent"], "% del total"],
   "1d276746d73a51bd": "Usando el crédito de restablecimiento…",
+  "aaece382549a115a": [["name"], ": ", ["used"], " % usado"],
   "06ec0d8964fa64d8": [["name"], ": queda un ", ["remaining"], "%"],
   "a8a79aa2f38c0d46": "Segmento",
   "6bbf019322d4310a": "Límite de 0 $",
   "809a44f7d19a7a67": "Gestionar uso",
+  "8df7cab528d61531": "usado",
   "a00e74aaa421c524": "restante",
   "79dc57b3b1a40f91": [
     {
@@ -22705,8 +22846,8 @@
       "v": "v"
     }
   ],
+  "7d3057d1dc779059": "S3 Code no puede mostrar los límites de las conexiones de ChatGPT. Consulta tu uso en ChatGPT o usa un inicio de sesión con suscripción de Codex CLI para ver los límites aquí.",
   "8bd6f07136317c8f": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
-  "87f5d0c61b335f38": "Consulta el uso en ChatGPT con tu cuenta conectada.",
   "d57eef71f53204b9": "Coste",
   "794c799ae95f95cd": "Sin precio",
   "f22f04439026c7a9": "Tokens",

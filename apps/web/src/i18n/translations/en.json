@@ -2684,6 +2684,11 @@
   "bc1e9f13486ec3a5": [["host"], " is waiting for someone to approve this device"],
   "21728ee1a6bf87ff": [["host"], " runs an older S3 Code"],
   "1264a8595d7f54c0": "This device's clock is off",
+  "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
+  "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
+  "d51f2e0554fb13d5": ["S3 Code on ", ["host"], " did not receive this device's sign-in"],
+  "eda6cc6e821f1aa6": "S3 Connect rejected this device's sign-in proof",
+  "b14b1e6f6874954e": ["S3 Code on ", ["host"], " rejected this device's sign-in proof"],
   "e6633e7af152844e": [["host"], " is not linked to your S3 Connect account"],
   "b16807cc5fc260f8": "S3 Connect returned an error",
   "9cb566bb725d2984": [["host"], "'s tunnel is still being set up"],
@@ -2700,6 +2705,7 @@
   "da6a6ed2a8e29389": "This device can't reach S3 Connect",
   "8f820ec6dbabefd2": ["This device can't reach ", ["host"], "'s tunnel"],
   "7235593d8fdae09b": ["S3 Connect could not reach ", ["host"], "'s tunnel"],
+  "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
   "f7da414690e659f6": ["S3 Code on ", ["host"], " did not accept this device"],
   "2af68594d071869a": ["S3 Code on ", ["host"], " did not answer"],
   "45442e5377e76233": ["Wake ", ["host"], " to reconnect."],
@@ -2733,6 +2739,45 @@
     ["host"],
     ", then retry."
   ],
+  "1e8af85fe50b5b94": [
+    "This device's session on ",
+    ["host"],
+    " expired. Retry, or sign out of S3 Connect and sign in again."
+  ],
+  "296de0abdaad2844": [
+    "This device's session on ",
+    ["host"],
+    " expired. Pair it again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "This device's access to ",
+    ["host"],
+    " was revoked. Retry, or approve this device again on ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "This device's access to ",
+    ["host"],
+    " was revoked. Pair it again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
+  "4e26825b71d20ce3": "Retry. If it keeps failing, sign out of S3 Connect and sign in again.",
+  "16c7db717f07a9cc": [
+    "Check whether a reverse proxy in front of ",
+    ["host"],
+    " is stripping the Authorization header, or pair this device again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Retry. If it keeps failing, check any proxy between this device and ",
+    ["host"],
+    ", or pair this device again."
+  ],
   "a38864cbd68f091b": "Check that this device is signed in to the same S3 Connect account as the host.",
   "338a4591be06a962": [
     "On ",
@@ -2761,6 +2806,23 @@
   "d3d1704cbf011d95": "A VPN, firewall, or ad blocker on this device can block S3 Connect.",
   "78e71c35396e1200": "A VPN, firewall, or DNS filter on this device can block the tunnel.",
   "1a91e028fcc66d25": "Try another network, or add a direct route such as a Tailscale address.",
+  "3df13b0d516c0285": [
+    "This device's sign-in to ",
+    ["host"],
+    " does not grant the required access. Retry, or sign out of S3 Connect and sign in again."
+  ],
+  "be9c037310085460": [
+    "This device's sign-in to ",
+    ["host"],
+    " does not grant the required access. Pair it again with a pairing link from ",
+    ["host"],
+    " that grants the needed permissions."
+  ],
+  "297da6ebaac1994f": [
+    "S3 Code on ",
+    ["host"],
+    " did not accept this device's sign-in. Retry, or sign out of S3 Connect and sign in again."
+  ],
   "a13e24621d73dee1": [
     "This device's sign-in to ",
     ["host"],
@@ -2794,6 +2856,9 @@
     ["expected"],
     "). Remove this connection and add it again."
   ],
+  "57b997ea239b01eb": "The environment did not receive credentials for this request.",
+  "4e35f20768655e8d": "The environment session has expired.",
+  "3db2fe8775c0c11c": "The environment session was revoked.",
   "6a7eefcdebd51956": "The environment credential is invalid.",
   "0a923bdf389555ac": "The environment credential does not grant the required access.",
   "b554ce38015db36b": "The environment rejected the authentication request.",
@@ -2872,6 +2937,7 @@
   "52b4d993806cfd39": ["This browser cannot decode ", ["codec"], "."],
   "76db937530aeb1a3": ["Video decoder: ", ["message"]],
   "9689a1f05388dacc": "This browser cannot play this device's WebRTC stream.",
+  "fb333d76045b519b": "This device is no longer available. Open it again to continue.",
   "a39d28427152ff07": "This Device Hub does not provide fixed Duo display feeds.",
   "f87190afbed03e8a": "Device stream stopped receiving video. Reconnecting…",
   "734a300760368b8c": ["This browser cannot decode this device's ", ["codec"], " stream."],
@@ -3354,6 +3420,8 @@
   "bebcd316dae945d9": "This removes only the project entries, not the files on disk.",
   "35dbd4fa0d95b57e": "Other entries in this grouped project are unaffected.",
   "0e54bead1984a4c7": "This action cannot be undone.",
+  "dfed99393c514126": "This environment session has expired. Refresh the page or pair this device again.",
+  "e86e515f1ecc08b7": "This environment session was revoked. Pair this device again to restore access.",
   "57afcf5aaa0e925b": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen S3 Code.",
   "f35ed412353e4761": "The environment did not respond to the PR request.",
   "fbd8f6c6e68baa18": "The environment was removed.",
@@ -6667,6 +6735,7 @@
   "646a8bc95b317f8c": "Copy thread",
   "a9d175e987c826db": "Link pull request to thread",
   "521642b9445bb6f1": "Show linked items",
+  "1157f537c401b4c1": "Show subagents",
   "ee6c5844f9bfa854": "Share with guest",
   "2d3d7b18b952105e": "Restart agent session",
   "9f8126ae246984b2": "Agent session will restart",
@@ -7695,6 +7764,7 @@
   "a6eca6c52b605d23": "This thread has no linked items.",
   "fd215c4d11753922": "Sandboxes are unavailable here.",
   "7c0ef22b4d86d3b2": "Devices are only available from a thread.",
+  "812a2837be6f89a7": "This thread has no subagents yet.",
   "55c60f20f43cc38d": "Only available in the desktop app.",
   "867cd06c54968cc5": "Available when a project is open.",
   "087a6522627d7159": "Available for Git repositories.",
@@ -7702,6 +7772,7 @@
   "e5fd2e5bc474f6f6": "No linked items available.",
   "3df4d773c41ddf40": "Unavailable here.",
   "386a6a7a91f8971f": "Available from a thread.",
+  "af78759c2937cec5": "No subagents in this thread yet.",
   "a431afada3e32d25": "Available after the first message.",
   "e16e8202786b7d0a": "Unmute tab",
   "b9a80f392159f169": "Mute tab",
@@ -7714,6 +7785,8 @@
   "c3117cc485d775d5": "Watch an iOS Simulator or Android Emulator.",
   "5b132854834064d3": "Sandboxes",
   "c62396b3c824a0c9": "Manage cloud sandboxes and sync shared sessions.",
+  "9a471246c0b75e69": "Subagents",
+  "87c43dba480dd8e0": "Watch and open subagents running for this thread.",
   "e00d3a5841d2ccdc": "Ask a side question while this thread keeps working.",
   "39727ba5f67a4a40": ["Thread on ", ["label"]],
   "f95dc5670367329e": "needs approval",
@@ -7855,7 +7928,6 @@
   "feb74aaaa671c005": "That snooze time has passed. Choose another time.",
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
-  "b80b9f86f2172c46": "All projects",
   "7f1ecb85ce32596b": "Failed to copy branch",
   "373e4ba119612e4e": "Failed to copy thread ID",
   "98fc8937fe327596": "Thread title cannot be empty",
@@ -7908,10 +7980,6 @@
   "bce781677dec6069": "Failed to archive thread",
   "5e26a7ec14a66804": ["Delete thread \"", ["title"], "\"?"],
   "58be89b53188dea6": "This permanently clears conversation history for this thread.",
-  "2a75a0477e58f02c": ["Projects: ", ["projects"]],
-  "985e9f1dac7c604e": "Search projects",
-  "c5411f9b4e5753a8": "Search projects...",
-  "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "67869bdb794465ef": "Thread search results",
   "234faf7d865dd9e7": "Couldn't search thread messages",
   "783b07af89f80cc1": "No threads found",
@@ -7937,7 +8005,6 @@
   "663f4b255cfd45d7": "Settled",
   "3fa8f2db539948b2": "Loading",
   "b655b62eded46c1a": "Could not load older threads. Retry",
-  "08ff4b5e32bc46b8": "No matching projects.",
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Show all projects",
   "84fa7d3765db7e84": "No threads yet",
@@ -8029,6 +8096,9 @@
   "3cfff9baf0809826": "Guest request",
   "fdfb7966ab932a7c": "Input needed",
   "c14ef1651db95d7f": "Open thread",
+  "d1f5354a78226035": "This thread is in its own window",
+  "8f854df0cff4fba4": "Bring back here",
+  "42b160509203f90d": "Show window",
   "f3de0e2fedbaace6": "Could not load this thread",
   "70bdebaa3d291d3b": "Thread unavailable",
   "a351ebbdcf1a3f7a": "This thread is on an environment this app is not connected to.",
@@ -8612,6 +8682,8 @@
   "f5abe37d221769d7": "New group…",
   "78b96e6088c4cb45": "Remove from group",
   "4764ea56fa675e1b": "Find in thread",
+  "4e4aef4304d3d46b": "Return to main window",
+  "fdce7a834dd0dc4e": "Pop out into window",
   "b0ee53f27b5d15c8": ["New thread on ", ["branch"]],
   "b57c98da94af259e": "Unpin thread",
   "2d8ddf92810b7fc5": "Pin thread",
@@ -8910,6 +8982,7 @@
   "9f6d295cdaf7958b": "This environment's server does not support reordering pinned threads yet. Update the server to reorder pins.",
   "3b890173a6021412": "Update this environment's server to reorder active threads.",
   "705d2c620bd5c963": "Thread deleted, but navigation failed",
+  "40308bddef7e99b0": ["Waking sandbox ", ["sandbox"], "…"],
   "e7948a6f2bea1555": "Failed to undo archive",
   "99a1e8b0fadf39c2": "This thread is the only one linked to this worktree:",
   "82c8341b89d7abbf": "Delete the worktree too?",
@@ -8917,7 +8990,6 @@
   "e0cbb5c79ac6b295": "Failed to delete worktree",
   "3599d3336a5a308f": "Worktree deleted, but Git status refresh failed",
   "172d26ad9ab3c6e3": ["Could not remove ", ["path"], ". ", ["message"]],
-  "40308bddef7e99b0": ["Waking sandbox ", ["sandbox"], "…"],
   "397b79de870fa784": "Pinned 1 thread",
   "f61766fb193b1c87": "Failed to undo unpin",
   "94a54b6af4ff09a7": "Failed to undo settle",
@@ -9417,6 +9489,9 @@
     },
     " characters."
   ],
+  "3c8a9de1773bb67a": "Discard your comment?",
+  "97585565390197f6": "Discard",
+  "abac141768d80661": "Keep editing",
   "4ba4497d44b69930": "Could not open the cited response",
   "9589508432b3f913": "Click the citation to try again.",
   "6d81f52fa8882a54": "The quoted text has changed",
@@ -9798,9 +9873,11 @@
   "5c40f1cc9782862d": "Click to reveal account",
   "e8077c880effb48e": "Click to hide account",
   "6df4c22a9ae17336": "Manage usage",
-  "4c363d865e9f082e": "Choose a project",
   "348af08b0abfeedd": "Add a project",
+  "4c363d865e9f082e": "Choose a project",
   "3054a3b9fe618eeb": ["In group ", ["name"]],
+  "985e9f1dac7c604e": "Search projects",
+  "c5411f9b4e5753a8": "Search projects...",
   "1bbfd30a652f7e0f": "or start without a project",
   "f003a9f95602d5f5": [
     {
@@ -9810,6 +9887,7 @@
     " to start"
   ],
   "99c183d2407cd36d": "Add a project to start",
+  "08ff4b5e32bc46b8": "No matching projects.",
   "90f531e74be9f1ea": ["What should we build in ", ["project"], "?"],
   "e89f7d6b263386e0": "What should we build?",
   "2c283e575bd29741": "Media",
@@ -9996,6 +10074,13 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Showing what was read before.",
+  "df5fdc7a4d8c2be3": [
+    "on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "40feda290b02e463": ["Language: ", ["language"]],
   "851e344cd1d660bb": "Disable line wrap",
   "7680872380257a67": "Wrap lines",
@@ -10067,6 +10152,8 @@
     " app"
   ],
   "247271111f0b1553": ["Sign in to ", ["server"]],
+  "44217ed844aab32e": ["Don't ask to sign in to ", ["server"], " again"],
+  "7833bb766b06f6d4": "Don't ask again",
   "03266c0790a8be16": ["Signed in to ", ["server"]],
   "fde39c033140ae7b": [["server"], " needs a sign-in in S3 Code"],
   "40444c5493b45927": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
@@ -10407,13 +10494,20 @@
   "f5b66c481aa3e4df": "Edit",
   "d11234c744676a1e": ["Show ", ["label"]],
   "993dcd04611f9571": "Save securely",
+  "37369a29116b293b": "Back to subagents",
   "c4e024a0269050de": ["Delete side chat \"", ["title"], "\"?"],
   "a64b88f40d61fcbb": "This permanently clears its conversation history.",
   "a35ead4a249eb413": "Could not delete the side chat",
+  "82da957e7e4f0b27": "Could not stop workflow",
+  "4366cec76d6e7174": "Could not stop subagent",
   "1c6364f171ad0ff0": "Adds this side chat to the main thread's next message.",
   "45c215da3febd92d": "Delete side chat",
   "62f78eb2a68beddf": "Close side chat",
+  "8d085c9ed0273724": "Stop entire workflow",
+  "e7f34f4a3a1ad8ad": "Stop subagent",
   "a5e57fdfde50aade": "Add to chat",
+  "70821a606b7a7b4f": "Stop entire workflow",
+  "3237699bd13dd4bb": "Stop subagent",
   "492a438bf9dbd45d": "This side chat was deleted.",
   "255a537ab23ddd2d": "This thread is no longer available.",
   "40e1974e273b1144": ["Skill ", ["label"]],
@@ -10770,10 +10864,12 @@
   "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
   "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],
   "97e259062514b692": [["left"], "% left"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
   "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
   "8e3bdf76bd97ef90": "Signed-in accounts",
   "f6729ad1815600e9": ["+", ["percent"], "% in ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["From ", ["sources"]],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "bdcef6cf8a531442": [["label"], ": ", ["left"], "% left across ", ["accounts"], " accounts"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Clipboard API is unavailable while copying admin request.",
@@ -10837,7 +10933,6 @@
       }
     ]
   ],
-  "70821a606b7a7b4f": "Stop entire workflow",
   "14172f88d51d8511": "Failed",
   "2a61b633ec5035a5": "No agents yet",
   "46a1f59b084a6fbe": "Starting",
@@ -10870,8 +10965,6 @@
   "2f1833ad03b2c8e2": "Previous agents",
   "a5e8accd9ab1ecdd": "Could not merge back",
   "23d9cb78e50a71b5": "Could not disconnect agent session",
-  "4366cec76d6e7174": "Could not stop subagent",
-  "82da957e7e4f0b27": "Could not stop workflow",
   "7816664d19416de2": ["Merge back to ", ["parentTitle"]],
   "4573882893fc6858": "Merge back to source conversation",
   "7de8abc5df9004cc": "Complete a run in this fork before merging it back",
@@ -10880,6 +10973,7 @@
   "70072b424c800470": ["Stop subagent ", ["threadTitle"]],
   "010274c4de338057": ["Lineage · ", ["runningCount"], " running"],
   "205aebd39280171b": "Lineage",
+  "06dea1c0b1c820eb": "Open subagents in panel",
   "e9cc11706d0f04d4": "More thread actions",
   "e570baebc968676c": ["Side chats · ", ["runningSideChats"], " running"],
   "f3867dc4375508d8": "Side chats",
@@ -10890,14 +10984,6 @@
     },
     " failed"
   ],
-  "df5fdc7a4d8c2be3": [
-    "on ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "3237699bd13dd4bb": "Stop subagent",
   "075398ac562d74b0": "Disconnect agent session",
   "dc702d4d869058ac": ["Could not add ", ["name"]],
   "e1aa7836151aae97": ["Repository ", ["name"]],
@@ -10939,6 +11025,9 @@
   ],
   "92347683e33e9f02": "Forward to this machine, for any app here",
   "3c7763243445b28d": "Stop server",
+  "ab3eb29c2afd79f9": "Needs input",
+  "bb587c71ad619254": "Could not load subagents",
+  "56a3cb02e961194c": "No subagents yet",
   "98221e86b713e652": "Checking…",
   "82bae19370780d87": "Check again",
   "16a8dea865f34121": "Destination project",
@@ -11456,6 +11545,7 @@
   "0a58171324dc365f": "Could not open preview",
   "d20f79d41609a48e": "Chat code block",
   "31b60d3150b19482": "This question cannot accept attachments.",
+  "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],
   "ae7c801438d57a3c": ["'", ["name"], "' could not be read as an image."],
   "e6fe89c225496515": [
     "'",
@@ -11463,7 +11553,6 @@
     "' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images."
   ],
   "019717b4c58809c6": ["'", ["name"], "' is too large to attach, even after compression."],
-  "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],
   "d4e09351930b6f94": ["'", ["name"], "' is empty or could not be read."],
   "c6ccb0295c76cfbb": ["Large paste attached as ", ["name"]],
   "e21de5544877528d": [["size"], " · Use ", ["shortcut"], " to keep a large paste inline."],
@@ -12892,6 +12981,7 @@
   "9d82ebf35bfb4043": "Nothing has happened here yet.",
   "72676bb6ee0259c2": "State",
   "b41dac24853bef0c": "Involvement",
+  "b80b9f86f2172c46": "All projects",
   "5bcb1854d06fdb27": [["hidden"], " hidden"],
   "e339f34bb2e4ad66": "Any",
   "2b234896c0ffea22": [
@@ -16080,16 +16170,17 @@
   "e15dec65e9af7991": "No archived threads",
   "d0091af66f464127": "Checking connected environments.",
   "733f2678bd120c7e": "Archived threads will appear here.",
-  "d0f1c09ce8cffc05": [
-    "Archived ",
+  "5792186af998d39a": [
+    "Archived",
+    " ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     },
     " · Created ",
     {
       "i": 2,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "71b051cc106b540c": [
@@ -17717,6 +17808,8 @@
   "2f50aa20dc2b1bf0": "Thread groups",
   "d15c3375b72fa1de": "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
   "6601877529f4e924": "Two-line folder rows",
+  "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
+  "d5955ff43dc976f4": "Thread pop-out windows",
   "cb33526fa6383acb": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to S3 Connect to use guest links.",
   "8d64869059ad6f90": "Guest links",
   "1c1929d5704758d3": "Linked environments",
@@ -17956,6 +18049,7 @@
   "c684ff9c409fc8c0": "Client secret",
   "2645be659a9140fb": "Issuer, if not the server's own",
   "7cdd2d273988c65d": "Token endpoint, if not on the issuer's address",
+  "ef9d2fa913e924e7": "This MCP server no longer exists.",
   "27b44316eab62b46": "Add server",
   "d08a05af32045e33": "S3 Code already has a server with this name.",
   "d5ae1220fef464ca": "Use lowercase letters, digits, - and _, starting with a letter.",
@@ -19330,6 +19424,7 @@
   "a844a27ea5562bea": "Coalescing runs the latest payload once when the window from the first delivery closes. Empty keys run normally.",
   "3251afd79525a3fd": "Require signature",
   "c44384bc2871dca0": "Reject requests without a valid HMAC-SHA256 signature of the body.",
+  "b2c855fe7aff25cf": "Run on",
   "aceef99b454c3fd2": "Run at",
   "06c1387ed52a09c7": "on",
   "c252355a8f2e8f2d": "Run every",
@@ -19531,6 +19626,7 @@
   "7be755d463d8e89c": "Diff colors",
   "8093a166374c3111": "Panel animations",
   "4289aa2fe13992f5": "Language",
+  "c3a48b9bbe9004ae": "Show usage consumed",
   "3ac964c639e5b2de": "Time format",
   "6a994710fa6038b8": "In-app notifications",
   "34e6a30e96e3a25c": "Project Grouping",
@@ -19547,7 +19643,7 @@
   "5b0e2687bc15a535": "Sidebar thread rows",
   "7ab7e47220db2448": "Default diff file state",
   "705185649eb930eb": "Diff whitespace changes",
-  "462923364881e9ec": "Open pull requests and changes panels proactively",
+  "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
   "086390aaf8ac8864": "Show skills in slash menu",
   "a8b9148b7c375981": "Rich text composer",
   "707775b217e0ff0b": "Send shortcut",
@@ -19596,6 +19692,7 @@
   "d270fb0473096c24": "Reset quit shortcut behavior to default",
   "3d5b9f9cfd475dd8": "Quit shortcut behavior",
   "5800d26cbadde60a": "Display",
+  "39b83a62239554fc": "Reset usage limit bar direction to default",
   "62510e88066336b3": "Reset language to default",
   "3f671ca6449aa067": "Reset time format to default",
   "f2450e56e5c042ec": "Timestamp format",
@@ -19663,7 +19760,7 @@
   "ff16061e72d7207b": "Reset default diff file state to default",
   "2af9803f8d97f2e2": "Collapsed",
   "0f2f621b14cb9594": "Expanded",
-  "ac6e0ccffc526b89": "Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
+  "5343a6d5a58c9fee": "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
   "04f0afcb696860e0": "Reset proactive panels to default",
   "d0f59e3bd18a620a": "When to compact an idle Claude thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Each Claude provider can override this.",
   "c4187917b1a58a7f": "Reset compact idle threads to default",
@@ -19727,6 +19824,7 @@
   "84f3d2cefc8d2a74": "Ask before deleting a thread and its chat history.",
   "ca169211b232a6c4": "Ask before closing terminals and stopping their running processes.",
   "3fc130f1e8170073": "Hold mode also quits on two quick presses.",
+  "3c6389b97a0c96f7": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
   "72c7fda6ae301e6d": "System default follows your browser or OS language.",
   "b9ebecdb8db71466": "System default follows your browser or OS clock preference.",
   "62f8a7774dc1ffb7": "Queue",
@@ -20180,7 +20278,7 @@
       }
     ]
   ],
-  "10a85bb6ce4c7947": [
+  "4982cc81f15d2b83": [
     [
       "count",
       "plural",
@@ -20589,6 +20687,16 @@
   "06488e13efb35ebc": "Worktree location",
   "95e2dbc011342486": ["Decrease ", ["label"]],
   "d3f2820b22c3cd5c": [["label"], " in days"],
+  "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "day",
+        "other": "days"
+      }
+    ]
+  ],
   "878dfa56ffa95ed2": ["Increase ", ["label"]],
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Rotated logs",
@@ -20736,7 +20844,6 @@
       }
     }
   ],
-  "97585565390197f6": "Discard",
   "9d751177d2dfe094": "Connect",
   "1be0173cb31a7f78": "Use it",
   "55691ca2a2110600": "Thread titles and other generated text",
@@ -21524,6 +21631,7 @@
   "743dda5e37bdd614": "beta folders project tree classic sidebar",
   "cb6e8342b756a092": "beta group related threads sidebar machines",
   "43eeee8c6cc810b8": "beta boring sidebar folder rows multiline branch pull request details",
+  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "87826b0c9c56666e": "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
   "c5fe746ec731243f": "accessibility a11y screen reader nvda jaws voiceover orca narrator speech announce read aloud messages activity steps",
   "6a6e92b79568d715": "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
@@ -21563,12 +21671,13 @@
   "06fc34ffaa476b64": "notification sound alert completion input approval desktop",
   "e53926e46882fb86": "notification toast popup completion input approval failure",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
+  "c63e9a5eafa16acb": "usage limits bars direction used remaining quota percent",
   "c07429ef849c64c3": "timestamp clock locale system browser os 12 hour 24 hour",
   "91e5a5c66217e7d0": "output token paragraph buffered wait turn legacy",
   "70b8c36ffa9244b8": "diff ignore spaces edits default",
   "3d6868c98d7d9bc1": "collapsed expanded collapse expand files pull request pr code tab",
   "569646fa8c570d95": "stacked split side by side unified inline view",
-  "3e887183b5762f70": "proactive automatically open diff pull request pr right panel agent completion",
+  "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion",
   "4a474a930795b92a": "command menu dollar $ slash /",
   "6f260bda07e34519": "composer rich text tiptap bold italic markdown styled wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return command ctrl multiline prompt new line composer",
@@ -21804,6 +21913,8 @@
   "47b0ec14afc8d78e": ", failed",
   "d65c42826207b5ea": ", done",
   "ed6d7d499e49f776": ", working",
+  "2a75a0477e58f02c": ["Projects: ", ["projects"]],
+  "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
   "0d3c18666db35887": ["Group actions for ", ["name"]],
@@ -22376,6 +22487,17 @@
   "4a026afae5f2ff86": "Nothing to reset right now.",
   "31f9b9adac633168": "No reset credit left.",
   "24b652dda26e8062": "That credit was already redeemed.",
+  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], "% used, ", ["resetsIn"]],
+  "cdf3d054142d3cdc": [
+    ["label"],
+    ": ",
+    ["used"],
+    "% used, ",
+    ["timeLeft"],
+    "% of the window left, ",
+    ["resetsIn"]
+  ],
+  "10751469b037b920": [["label"], ": ", ["used"], "% used, ", ["timeLeft"], "% of the window left"],
   "db30cb90467b0d08": [["label"], ": ", ["remaining"], "% left, ", ["resetsIn"]],
   "2e9a6585b67178ab": [["label"], ": ", ["remaining"], "% left"],
   "c87fc6747c147890": [
@@ -22395,6 +22517,7 @@
     ["timeLeft"],
     "% of the window left"
   ],
+  "1ce8ed8a85af072d": [["used"], "% used · ", ["timeLeft"], "% of the window left"],
   "6977df3fb154ad9c": [["remaining"], "% left · ", ["timeLeft"], "% of the window left"],
   "b7d2b3e87fd73e81": [["remaining"], "% left"],
   "8916271b7399914a": ["Resets ", ["resetsAt"], " · ", ["resetsIn"]],
@@ -22406,17 +22529,21 @@
   "41f3328940bf1211": ["Account ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Via",
+  "1d28859f957f9a4b": "Used",
   "b542cf2e60ab1a0a": "Left",
   "d842db45f35ec58e": "Resets",
   "e686e0ac1986b577": "Even pace",
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
   "9915572f1f5d2fac": [["timeLeft"], "% left by now"],
   "1c882890d60a10ff": "Restores",
   "978ddc74c8ebe025": ["+", ["percent"], "% of pool"],
   "1d276746d73a51bd": "Using reset credit…",
+  "aaece382549a115a": [["name"], ": ", ["used"], "% used"],
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], "% left"],
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "$0 cap",
   "809a44f7d19a7a67": "Manage usage",
+  "8df7cab528d61531": "used",
   "a00e74aaa421c524": "left",
   "79dc57b3b1a40f91": [
     {
@@ -22438,8 +22565,8 @@
       "v": "v"
     }
   ],
+  "7d3057d1dc779059": "S3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
-  "87f5d0c61b335f38": "View usage in ChatGPT with your connected account.",
   "d57eef71f53204b9": "Cost",
   "794c799ae95f95cd": "Unpriced",
   "f22f04439026c7a9": "Tokens",

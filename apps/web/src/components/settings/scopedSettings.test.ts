@@ -11,10 +11,15 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import {
+  applyPendingScopedWrites,
   createScopedSettingsWriter,
+  pendingScopedWritesAtom,
   persistScopedSettingsPatch,
   planScopedSettingsClear,
   planScopedSettingsPatch,
@@ -24,6 +29,33 @@ import {
   selectScopedSettingsEnvironments,
 } from "./scopedSettings";
 import { resolveSettingsScope } from "./settingsScope";
+import { useUpdateScopedSettings } from "./useScopedSettings";
+
+const hook = vi.hoisted(() => ({
+  settings: null as ServerSettings | null,
+  scope: null as unknown,
+  persistServer: vi.fn(),
+}));
+vi.mock(import("../../state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: (() => hook.persistServer) as never,
+}));
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  readEnvironment: (() => ({ serverConfig: { settings: hook.settings } })) as never,
+}));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: () => true,
+}));
+vi.mock(import("./SettingsScopeContext"), async (original) => ({
+  ...(await original()),
+  useSettingsScope: (() => ({
+    scope: hook.scope,
+    environments: [environment("Server", { settings: hook.settings! })],
+    deviceOnly: false,
+  })) as never,
+}));
 
 function environment(
   id: string,
@@ -628,6 +660,54 @@ describe("scoped settings writes", () => {
         enableAgentBrowserAccess: false,
         removeAgentCreditsOnMerge: true,
       });
+    });
+
+    it("shows every queued edit, and drops an earlier edit once its save fails", async () => {
+      hook.settings = DEFAULT_SERVER_SETTINGS;
+      hook.scope = checkout;
+      appAtomRegistry.set(pendingScopedWritesAtom, []);
+      const first = Promise.withResolvers<unknown>();
+      const second = Promise.withResolvers<unknown>();
+      const secondSent = Promise.withResolvers<void>();
+      const failure = { _tag: "Failure", cause: Cause.fail(new Error("Disconnected")) };
+      hook.persistServer.mockReset();
+      hook.persistServer.mockResolvedValue(failure);
+      hook.persistServer.mockReturnValueOnce(first.promise).mockImplementationOnce(() => {
+        secondSent.resolve();
+        return second.promise;
+      });
+      let update: ReturnType<typeof useUpdateScopedSettings> | undefined;
+      renderToStaticMarkup(
+        createElement(() => {
+          update = useUpdateScopedSettings();
+          return null;
+        }),
+      );
+      const shown = () =>
+        applyPendingScopedWrites(
+          [environment("Server", { settings: hook.settings! })],
+          appAtomRegistry.get(pendingScopedWritesAtom),
+        )[0]!.serverConfig!.settings.projectSettingsOverrides[projectId];
+
+      update!({ defaultAutoPull: true });
+      update!({ removeAgentCreditsOnMerge: true });
+      update!({ enableAgentBrowserAccess: true });
+      expect(shown()).toEqual({
+        defaultAutoPull: true,
+        removeAgentCreditsOnMerge: true,
+        enableAgentBrowserAccess: true,
+      });
+
+      first.resolve(failure);
+      await secondSent.promise;
+      expect(hook.persistServer).toHaveBeenLastCalledWith({
+        environmentId: server.environmentId,
+        input: {
+          patch: { projectSettingsOverrides: { [projectId]: { removeAgentCreditsOnMerge: true } } },
+        },
+      });
+      expect(shown()).toEqual({ removeAgentCreditsOnMerge: true, enableAgentBrowserAccess: true });
+      second.resolve(failure);
     });
   });
 });
