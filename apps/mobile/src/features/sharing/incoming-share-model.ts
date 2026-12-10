@@ -249,11 +249,16 @@ async function releaseOwnedFiles(
   }
 }
 
+function nonBlankName(name: string | null | undefined): string | undefined {
+  return name?.trim() ? name : undefined;
+}
+
 function fallbackName(uri: string, index: number, mimeType: string): string {
   try {
     const pathName = new URL(uri).pathname.split("/").findLast((segment) => segment.length > 0);
-    if (pathName) {
-      return decodeURIComponent(pathName);
+    const name = pathName && nonBlankName(decodeURIComponent(pathName));
+    if (name) {
+      return name;
     }
   } catch {}
   const family = mimeType.split("/")[0]?.toLowerCase();
@@ -323,11 +328,10 @@ export async function buildIncomingShareDraft(input: {
       payload.mimeType ??
       (payload.shareType === "image" ? "image/png" : "application/octet-stream")
     ).toLowerCase();
-    const sharedName =
-      typeof payload.originalName === "string" && payload.originalName.trim().length > 0
-        ? payload.originalName
-        : undefined;
-    const name = resolved?.originalName ?? sharedName ?? fallbackName(uri, index, mimeType);
+    const name =
+      nonBlankName(resolved?.originalName) ??
+      nonBlankName(payload.originalName) ??
+      fallbackName(uri, index, mimeType);
     if (payload.shareType !== "image") {
       if (!uri) {
         warnings.push(m(msg("One shared file could not be read.")));
@@ -443,7 +447,11 @@ export async function buildIncomingShareDraft(input: {
       });
       const base64 = fitted?.base64 ?? sharedBase64;
       const decodedSize = estimateBase64ByteSize(base64);
-      if (decodedSize <= 0 || decodedSize > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      if (decodedSize <= 0) {
+        warnings.push(m(msg`'${{ name }}' is empty or could not be read.`));
+        continue;
+      }
+      if (decodedSize > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         warnings.push(m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`));
         continue;
       }

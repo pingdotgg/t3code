@@ -1,8 +1,15 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
-import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
+import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
+
+export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
 
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
@@ -17,16 +24,24 @@ export const PI_T3_MCP_EXTENSION_SOURCE = `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { Type } from "typebox";
 
 const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
+const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
+const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const PI_SKILL_MENTION_PATTERN = /(^|\\s)\\$([^\\s]+)/gu;
+const PI_SKILL_SCRIPT_PUNCTUATION = new RegExp(${JSON.stringify(SCRIPT_PUNCTUATION.source)}, "u");
+const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
+const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -62,6 +77,69 @@ function runtimeMode(): RuntimeMode {
     value === "full-access"
     ? value
     : "full-access";
+}
+
+function isInside(root: string, target: string): boolean {
+  return target.startsWith(root.endsWith(NodePath.sep) ? root : root + NodePath.sep) &&
+    target !== root;
+}
+
+// Pi's built-in edit/write normalize these forms before resolving against cwd.
+// Leave Windows shell aliases, device paths, and ambiguous names for confirmation.
+function resolveEditPath(input: string, cwd: string): string | undefined {
+  let path = input.replace(/[\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]/g, " ");
+  if (path.startsWith("@")) path = path.slice(1);
+  if (path === "~") path = NodeOS.homedir();
+  else if (path.startsWith("~/") || (process.platform === "win32" && path.startsWith("~\\\\"))) {
+    path = NodePath.join(NodeOS.homedir(), path.slice(2));
+  }
+  if (path.startsWith("file://")) path = NodeURL.fileURLToPath(path);
+  if (path.length === 0 || path.includes("\\0")) return;
+  if (process.platform === "win32") {
+    if (path.startsWith("/") || path.startsWith("\\\\") || /^[a-z]:(?![\\\\/])/i.test(path)) return;
+    const segments = path.replace(/^[a-z]:/i, "").split(/[\\\\/]/);
+    if (segments.some((segment) => segment !== "." && segment !== ".." &&
+      (/[. ]$/.test(segment) || /[:<>"|?*]/.test(segment) ||
+        /^(con|conin\\$|conout\\$|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\\.|$)/i.test(segment)))) return;
+  }
+  return NodePath.resolve(cwd, path);
+}
+
+async function isWorkspaceEdit(toolName: string, input: unknown, cwd: string): Promise<boolean> {
+  if (typeof input !== "object" || input === null || !("path" in input) ||
+    typeof input.path !== "string" || typeof cwd !== "string" || !NodePath.isAbsolute(cwd)) return false;
+  try {
+    const launchCwd = process.cwd();
+    const root = await NodeFSP.realpath(launchCwd);
+    if (cwd !== launchCwd && await NodeFSP.realpath(cwd) !== root) return false;
+    const target = resolveEditPath(input.path, cwd);
+    if (target === undefined || (!isInside(cwd, target) && !isInside(root, target))) return false;
+    let candidate = target;
+    for (;;) {
+      const real = await NodeFSP.realpath(candidate).catch((error: NodeJS.ErrnoException) => {
+        if (toolName === "write" && error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (real !== undefined) {
+        if (candidate === target) {
+          if (!isInside(root, real)) return false;
+          const file = await NodeFSP.stat(real);
+          return file.isFile() && file.nlink === 1;
+        }
+        return (real === root || isInside(root, real)) && (await NodeFSP.stat(real)).isDirectory();
+      }
+      // A dangling symlink is an existing entry even though realpath returned ENOENT.
+      const exists = await NodeFSP.lstat(candidate).then(() => true, (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      });
+      const parent = NodePath.dirname(candidate);
+      if (exists || parent === candidate) return false;
+      candidate = parent;
+    }
+  } catch {
+    return false;
+  }
 }
 
 // T3 keys "Always allow this session" on this text, so a cut summary ends with the
@@ -275,9 +353,14 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const nativeSkill = /^\\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    for (const match of event.text.matchAll(/(^|\\s)\\$([^\\s]+)(?=\\s|$)/g)) {
-      const name = match[2];
-      if (name === undefined || seen.has(name)) continue;
+    for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
+      // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
+      const token = match[2] ?? "";
+      const scriptEnd = token.search(PI_SKILL_SCRIPT_PUNCTUATION);
+      let end = scriptEnd < 0 ? token.length : scriptEnd;
+      while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
+      const name = token.slice(0, end);
+      if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);
@@ -383,6 +466,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const hasBuiltinToolSearch = () =>
     typeof pi.getAllTools === "function" &&
     pi.getAllTools().some((tool) => tool.name === "tool_search" && BUILTIN_TOOL_SEARCH_PATHS.has(tool.sourceInfo?.path ?? ""));
+  const isBuiltinTool = (name: string) =>
+    (pi.getAllTools?.() ?? []).some((tool) => tool.name === name && tool.sourceInfo?.source === "builtin" &&
+      (tool.sourceInfo.path === "builtin:" + name || tool.sourceInfo.path === "<builtin:" + name + ">"));
 
   const readOnlyMcpTools = new Set<string>();
   const isReadOnlyMcpTool = (name: string) => {
@@ -398,12 +484,14 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   pi.on("tool_call", async (event, ctx) => {
     const mode = runtimeMode();
     if (mode === "full-access") return;
-    if ((event.toolName === "tool_search" ? hasBuiltinToolSearch() : READ_ONLY_TOOLS.has(event.toolName)) || isReadOnlyMcpTool(event.toolName)) {
-      return;
-    }
-    if (mode === "auto-accept-edits" && FILE_CHANGE_TOOLS.has(event.toolName)) {
-      return;
-    }
+    const { toolName, input } = event;
+    if (toolName === "tool_search" && hasBuiltinToolSearch()) return;
+    if (READ_ONLY_TOOLS.has(toolName) && isBuiltinTool(toolName)) return;
+    if (isReadOnlyMcpTool(toolName)) return;
+    if (
+      mode === "auto-accept-edits" && FILE_CHANGE_TOOLS.has(toolName) &&
+      isBuiltinTool(toolName) && await isWorkspaceEdit(toolName, input, ctx.cwd)
+    ) return;
     const approved = await ctx.ui.confirm(
       \`Allow \${event.toolName}?\`,
       toolInputSummary(event.input),
@@ -589,7 +677,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
-    const instructions = ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS;
+    const instructions = ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.

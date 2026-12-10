@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { splitMarkdown, type SplitMarkdown } from "@t3tools/shared/markdownChunks";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -6,6 +7,7 @@ import * as Stream from "effect/Stream";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
+import { useClientSettings } from "~/hooks/useSettings";
 
 import { FULL_TEXT_MAX_BYTES, RENDERED_MAX_LINES } from "./largeTextProtocol";
 
@@ -34,22 +36,61 @@ export function countLineBreaks(text: string, prevCr = false): number {
 const tooLarge = (file: Downloaded) =>
   file.lines > RENDERED_MAX_LINES || file.text.length > FULL_TEXT_MAX_BYTES;
 
+const EMPTY: Downloaded = { text: "", lines: 1, cr: false };
+const append = (chunk: string, file = EMPTY): Downloaded => ({
+  text: file.text + chunk,
+  lines: file.lines + countLineBreaks(chunk, file.cr),
+  cr: chunk ? chunk.endsWith("\r") : file.cr,
+});
+
+function decodeLegacy(chunks: ReadonlyArray<Uint8Array>): string | null {
+  const strict = (encoding: string) => {
+    const decoder = new TextDecoder(encoding, { fatal: true });
+    try {
+      const text = chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join("");
+      return text + decoder.decode();
+    } catch {
+      return null;
+    }
+  };
+  if (strict("utf-8") !== null) return null;
+  const detector = createLegacyTextEncodingDetector();
+  for (const chunk of chunks) detector.push(chunk);
+  return strict(detector.encoding());
+}
+
+// UTF-8 as it arrives, dropping a leading BOM as the 1 MB preview read does. Once the download
+// ends, text with replacement characters that reads as GBK or CP949 is swapped for that text.
+const decodeText = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>) =>
+  Stream.suspend(() => {
+    const chunks: Array<Uint8Array> = [];
+    let replaced = false;
+    return bytes.pipe(
+      Stream.tap((chunk) => Effect.sync(() => chunks.push(chunk))),
+      Stream.decodeText,
+      Stream.tap((text) => Effect.sync(() => (replaced ||= text.includes("\uFFFD")))),
+      Stream.concat(
+        Stream.suspend(() => {
+          const whole = replaced ? decodeLegacy(chunks) : null;
+          return whole === null ? Stream.empty : Stream.make({ whole });
+        }),
+      ),
+    );
+  });
+
 /** A file's text so far, at most once per interval, ending at its whole text or past a cap. */
 export const downloadText = (src: string) =>
   HttpClient.get(src).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.map((response) => response.stream),
     Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+    // The asset token is a path segment, which span URL redaction keeps.
+    Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
     Stream.unwrap,
-    // Drops a leading BOM, as the 1 MB preview read does.
-    Stream.decodeText,
+    decodeText,
     Stream.scan(
-      (): Downloaded => ({ text: "", lines: 1, cr: false }),
-      (file, chunk) => ({
-        text: file.text + chunk,
-        lines: file.lines + countLineBreaks(chunk, file.cr),
-        cr: chunk ? chunk.endsWith("\r") : file.cr,
-      }),
+      () => EMPTY,
+      (file, part) => (typeof part === "string" ? append(part, file) : append(part.whole)),
     ),
     Stream.takeUntil(tooLarge),
     Stream.groupedWithin(Number.MAX_SAFE_INTEGER, SWAP_INTERVAL),
@@ -83,16 +124,23 @@ export function useFullFileText(src: string, preview: string): FullFileText {
 }
 
 /** The finished text's Markdown pieces, kept as long as its text; splitting 12 MB takes 0.5 s. */
-const fullFileMarkdownAtom = Atom.family((src: string) =>
-  Atom.make((get) => {
-    const result = get(fullFileTextAtom(src));
-    return AsyncResult.isSuccess(result) && !result.waiting && !tooLarge(result.value)
-      ? splitMarkdown(result.value.text)
-      : null;
-  }).pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-markdown:${src}`)),
-);
+const makeFullFileMarkdownAtom = (math: boolean) =>
+  Atom.family((src: string) =>
+    Atom.make((get) => {
+      const result = get(fullFileTextAtom(src));
+      return AsyncResult.isSuccess(result) && !result.waiting && !tooLarge(result.value)
+        ? splitMarkdown(result.value.text, undefined, { math })
+        : null;
+    }).pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-markdown:${src}`)),
+  );
+const fullFileMarkdownAtoms = {
+  math: makeFullFileMarkdownAtom(true),
+  text: makeFullFileMarkdownAtom(false),
+};
 
 /** Markdown pieces of the text so far; a finished file's are split once and kept. */
 export function useFullFileMarkdown(src: string, text: string): SplitMarkdown {
-  return useAtomValue(fullFileMarkdownAtom(src)) ?? splitMarkdown(text);
+  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
+  const atom = fullFileMarkdownAtoms[math ? "math" : "text"](src);
+  return useAtomValue(atom) ?? splitMarkdown(text, undefined, { math });
 }

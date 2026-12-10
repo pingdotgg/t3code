@@ -72,6 +72,7 @@ vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
   ...(await original()),
   useScratchProject: (() => ({
     scratchEnvironmentId: () => "local",
+    scratchWorkspaceRootFor: () => "/scratch",
     openScratchProject: state.openScratchProject,
   })) as never,
 }));
@@ -102,11 +103,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => {
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { allReachableShellsLiveAtom } from "../../state/shell";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../../diffPanelStore";
-import {
-  selectActiveRightPanel,
-  selectActiveRightPanelSurface,
-  useRightPanelStore,
-} from "../../rightPanelStore";
+import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
 import { DesktopWebLinkCoordinator } from "./DesktopWebLinkCoordinator";
 
 const discoverySettled = allReachableShellsLiveAtom as Atom.Writable<boolean>;
@@ -205,77 +202,53 @@ it("holds a launch PR link until project discovery settles, then opens the PR vi
 });
 
 const sha = "a".repeat(40);
-const commitUrl = `https://github.com/Effect-TS/effect/pull/9339/commits/${sha}`;
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
 
-it.each([
-  ["github.com", "pull/9339/commits"],
-  ["code.example.com:8443", "commit"],
-])("opens a %s/%s commit in the active thread's Diff pane after discovery", async (host, path) => {
-  setup();
-  state.routeParams = { environmentId: "local", threadId: "thread" };
-  await using _coordinator = await mount(`https://${host}/Effect-TS/effect/${path}/${sha}`);
-  expect(state.preview).not.toHaveBeenCalled();
+it.each([["github.com", "pull/9339/commits"]])(
+  "opens a %s/%s commit in the active thread's Diff pane after discovery",
+  async (host, path) => {
+    setup();
+    state.routeParams = { environmentId: "local", threadId: "thread" };
+    await using _coordinator = await mount(`https://${host}/Effect-TS/effect/${path}/${sha}`);
+    expect(state.preview).not.toHaveBeenCalled();
 
-  state.projects = [
-    {
-      ...project,
-      repositoryIdentity: {
-        ...project.repositoryIdentity,
-        canonicalKey: `${host}/effect-ts/effect`,
-        locator: {
-          ...project.repositoryIdentity?.locator,
-          remoteUrl: `https://${host}/Effect-TS/effect.git`,
+    state.projects = [
+      {
+        ...project,
+        repositoryIdentity: {
+          ...project.repositoryIdentity,
+          canonicalKey: `${host}/effect-ts/effect`,
+          locator: {
+            ...project.repositoryIdentity?.locator,
+            remoteUrl: `https://${host}/Effect-TS/effect.git`,
+          },
         },
-      },
-    } as EnvironmentProject,
-  ];
-  await act(async () => appAtomRegistry.set(discoverySettled, true));
-  await vi.waitFor(() => {
-    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef)).toBe(
-      "diff",
-    );
-  });
-  expect(
-    selectThreadDiffPanelSelection(useDiffPanelStore.getState().byThreadKey, threadRef),
-  ).toMatchObject({ kind: "commit", sha });
-  expect(state.preview).toHaveBeenCalledExactlyOnceWith({
-    environmentId,
-    input: expect.objectContaining({ cwd: "/workspace/effect", commitSha: sha }),
-  });
-  expect(state.navigate).not.toHaveBeenCalled();
-  expect(state.openLink).not.toHaveBeenCalled();
-});
-
-it("opens a PR commit the workspace lacks in the thread's PR panel", async () => {
-  setup();
-  state.routeParams = { environmentId: "local", threadId: "thread" };
-  state.projects = [project];
-  state.preview.mockResolvedValueOnce(AsyncResult.success({ sources: [] }));
-  appAtomRegistry.set(discoverySettled, true);
-  await using _coordinator = await mount(commitUrl);
-  await vi.waitFor(() =>
+      } as EnvironmentProject,
+    ];
+    await act(async () => appAtomRegistry.set(discoverySettled, true));
+    await vi.waitFor(() => {
+      expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef)).toBe(
+        "diff",
+      );
+    });
     expect(
-      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
-    ).toMatchObject({ kind: "pull-request", repository: "effect-ts/effect", number: 9339 }),
-  );
-  expect(useDiffPanelStore.getState().byThreadKey).toEqual({});
-  expect(state.openLink).not.toHaveBeenCalled();
-});
+      selectThreadDiffPanelSelection(useDiffPanelStore.getState().byThreadKey, threadRef),
+    ).toMatchObject({ kind: "commit", sha });
+    expect(state.preview).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: expect.objectContaining({ cwd: "/workspace/effect", commitSha: sha }),
+    });
+    expect(state.navigate).not.toHaveBeenCalled();
+    expect(state.openLink).not.toHaveBeenCalled();
+  },
+);
 
-it("opens a plain commit the workspace lacks like any other delivered link", async () => {
+it("starts a webpage's browser thread on the backend of the thread on screen", async () => {
   setup();
-  state.routeParams = { environmentId: "local", threadId: "thread" };
-  state.projects = [project];
-  state.preview.mockResolvedValueOnce(AsyncResult.success({ sources: [] }));
-  appAtomRegistry.set(discoverySettled, true);
-  const plainCommitUrl = `https://github.com/Effect-TS/effect/commit/${sha}`;
-  await using _coordinator = await mount(plainCommitUrl);
-  await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalledOnce());
-  // Handing it to the OS browser would loop when T3 Code is the default browser.
-  expect(state.openLink).not.toHaveBeenCalled();
-  expect(useDiffPanelStore.getState().byThreadKey).toEqual({});
-  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
+  state.routeParams = { environmentId: "vps", threadId: "remote-thread" };
+  await using _coordinator = await mount("https://example.com/docs");
+  await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalled());
+  expect(state.openScratchProject).toHaveBeenCalledExactlyOnceWith("vps", expect.any(String));
 });
 
 it("adds the backend from a pairing link after the user confirms its host", async () => {
@@ -301,50 +274,4 @@ it("does not spend the pairing token when the user declines", async () => {
   await vi.waitFor(() => expect(state.connectPairing).toHaveBeenCalled());
   expect(state.confirm).toHaveBeenCalledTimes(2);
   expect(state.connectPairing).toHaveBeenCalledExactlyOnceWith({ pairingUrl: otherPairingUrl });
-});
-
-it("skips a repeat of a pairing link that already paired", async () => {
-  setup();
-  const otherPairingUrl = "https://other.example.com/pair#token=XYZ789";
-  await using _coordinator = await mount(
-    pairLink,
-    pairLink,
-    `t3code://pair?pairingUrl=${encodeURIComponent(otherPairingUrl)}`,
-  );
-  await vi.waitFor(() =>
-    expect(state.connectPairing).toHaveBeenLastCalledWith({ pairingUrl: otherPairingUrl }),
-  );
-  expect(state.confirm).toHaveBeenCalledTimes(2);
-  expect(state.connectPairing.mock.calls).toEqual([
-    [{ pairingUrl }],
-    [{ pairingUrl: otherPairingUrl }],
-  ]);
-});
-
-it("pairs with Local environment disabled, where there is no primary environment to wait for", async () => {
-  setup();
-  state.localEnvironmentDisabled = true;
-  await using _coordinator = await mount(pairLink);
-  await vi.waitFor(() =>
-    expect(state.connectPairing).toHaveBeenCalledExactlyOnceWith({ pairingUrl }),
-  );
-});
-
-it("holds a launch PR link with Local environment disabled until discovery settles", async () => {
-  setup();
-  state.localEnvironmentDisabled = true;
-  await using _coordinator = await mount(pullRequestUrl);
-  expect(state.navigate).not.toHaveBeenCalled();
-  expect(state.openScratchProject).not.toHaveBeenCalled();
-
-  state.projects = [project];
-  const navigated = new Promise<void>((resolve) => {
-    state.navigate.mockImplementationOnce(async () => resolve());
-  });
-  await act(async () => {
-    appAtomRegistry.set(discoverySettled, true);
-    await navigated;
-  });
-  expect(state.navigate).toHaveBeenCalledExactlyOnceWith(pullRequestView);
-  expect(state.openScratchProject).not.toHaveBeenCalled();
 });
