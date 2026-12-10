@@ -16,6 +16,7 @@ import {
   threadLinkLabelText,
   threadLinkRefs,
 } from "./threadLinks.ts";
+import { parseMarkdownWithMath } from "./markdownMath.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
 
 const ref = (environmentId: string, threadId = "chat-1") => ({
@@ -216,6 +217,25 @@ describe("thread links", () => {
     expect(threadLinkRefs(link, local)).toEqual([ref("there", "t1")]);
     expect(relabelThreadLinks("<t3-thread://v2/there/t1>", local, () => title)).toBe(link);
     expect(relabelThreadLinks(link, local, () => title)).toBe(link);
+  });
+
+  it("keeps a title's pipes and dollar signs literal in a table cell with math on", () => {
+    const title = "Audit | Fix $x + 1$ bug";
+    const link = formatThreadLink(ref("there", "t1"), title);
+    const table = parseMarkdownWithMath(`| Thread | Status |\n| --- | --- |\n| ${link} | done |`);
+    expect(table.children[0]).toMatchObject({
+      type: "table",
+      children: [
+        {},
+        {
+          children: [
+            { children: [{ type: "link", children: [{ type: "text", value: title }] }] },
+            { children: [{ type: "text", value: "done" }] },
+          ],
+        },
+      ],
+    });
+    expect(threadLinkLabelText(link.slice(1, link.indexOf("](")))).toBe(title);
   });
 
   it("keeps a link whose title ends a drive path with a backslash", () => {
