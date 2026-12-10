@@ -380,6 +380,7 @@ interface ActivePiTurn {
   readonly commandOutputBytes: Map<string, number>;
   interrupted: boolean;
   nativeAborted: boolean;
+  promptAborted: boolean;
   sawAgentActivity: boolean;
   adoptedWake: boolean;
   promptMayBeCommandOnly: boolean;
@@ -2127,7 +2128,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const turn = state.activeTurn;
         if (turn === null) return;
         state.activeTurn = null;
-        const interrupted = turn.interrupted || turn.nativeAborted;
+        const interrupted = turn.interrupted || turn.nativeAborted || turn.promptAborted;
         const completedAt = yield* DateTime.now;
         yield* completeOpenStreamItems(turn);
         if (turn.activeCompaction !== null) {
@@ -2649,7 +2650,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 class: "provider_error",
               });
             }
-            if (status === "aborted" && kind === "turn_start") turn.nativeAborted = true;
+            if (status === "aborted" && kind === "turn_start") turn.promptAborted = true;
             turn.awaitingOmpSettlement = true;
             // OMP can yield while background work will still wake the session.
             if (event["sessionSettled"] !== true || turn.promptResults.size > 0) return;
@@ -2764,7 +2765,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               (event["success"] === false || localPromptCompleted)
             ) {
               responseTurn.promptResults.delete(pendingPrompt.id);
-              if (localPromptCompleted) responseTurn.awaitingOmpSettlement = true;
+              if (localPromptCompleted) {
+                responseTurn.awaitingOmpSettlement = true;
+                if (event["success"] === true && responseTurn.promptResults.size === 0)
+                  responseTurn.settleWhenIdle = true;
+              }
             }
             if (
               event["success"] === false &&
@@ -3673,6 +3678,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               commandOutputBytes: new Map(),
               interrupted: false,
               nativeAborted: false,
+              promptAborted: false,
               sawAgentActivity: false,
               adoptedWake: false,
               promptMayBeCommandOnly:

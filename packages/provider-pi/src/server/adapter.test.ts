@@ -10,6 +10,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
+  MessageId,
   RunId,
   ThreadId,
   type ChatAttachment,
@@ -689,6 +690,7 @@ describe("PiAdapterV2", () => {
     { status: "completed", settled: true, terminal: "completed" },
     { status: "completed", settled: false, terminal: "completed" },
     { status: "aborted", settled: true, terminal: "interrupted" },
+    { status: "aborted", settled: false, terminal: "interrupted" },
     { status: "error", settled: true, terminal: "failed" },
   ])(
     "settles OMP prompts with $status and sessionSettled=$settled",
@@ -763,6 +765,65 @@ describe("PiAdapterV2", () => {
         const resumed = yield* takeEvent((event) => event.type === "turn.terminal");
         assert.isTrue(resumed.type === "turn.terminal" && resumed.status === "completed");
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("probes OMP settlement when a local steer completes after session_settled", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      const prompt = yield* fake.takeRequest("prompt");
+      const running = yield* takeEvent((event) => event.type === "provider_turn.updated");
+      if (running.type !== "provider_turn.updated") return;
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({
+        type: "prompt_result",
+        id: prompt["id"],
+        status: "completed",
+        sessionSettled: false,
+      });
+      fake.deferNextLifecycle("prompt");
+      yield* runtime.steerTurn({
+        threadId: THREAD_ID,
+        runId: RunId.make("run:thread-pi-test:1"),
+        providerThread,
+        providerTurnId: running.providerTurn.id,
+        message: {
+          messageId: MessageId.make("local-steer"),
+          text: "/local-command",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      const steer = yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "session_settled" });
+      const probeStarted = yield* Deferred.make<void>();
+      fake.deferNextState(probeStarted);
+      yield* fake.emit({
+        type: "response",
+        id: steer["id"],
+        command: "prompt",
+        success: true,
+        data: { agentInvoked: false },
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "local-barrier",
+        method: "input",
+        title: "Local completion processed",
+      });
+      yield* takeEvent((event) => event.type === "runtime_request.updated");
+      assert.isTrue(yield* Deferred.isDone(probeStarted));
+      yield* fake.resolveDeferredState(recordedIdleState(FAKE_SESSION_FILE));
+      const result = yield* takeEvent((event) => event.type === "turn.terminal");
+      assert.isTrue(result.type === "turn.terminal" && result.status === "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("rejects unsupported Plan mode before opening a session or starting a turn", () =>

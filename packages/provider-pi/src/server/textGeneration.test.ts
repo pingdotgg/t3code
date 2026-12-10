@@ -170,6 +170,34 @@ it.effect("keeps Pi's raw error text out of the error", () =>
   }),
 );
 
+it.effect.each(["error", "aborted"] as const)(
+  "preserves an OMP prompt %s after a successful background reply",
+  (status) =>
+    Effect.gen(function* () {
+      const error = yield* generateCommitMessage(
+        [
+          {
+            type: "prompt_result",
+            id: "t3-text-generation",
+            status,
+            sessionSettled: false,
+            error: { message: "Provider failed" },
+          },
+          { type: "agent_start" },
+          { type: "message_end", message: { role: "assistant", stopReason: "stop" } },
+          { type: "session_settled" },
+        ],
+        JSON.stringify({ subject: "Background reply", body: "" }),
+      ).pipe(Effect.flip);
+      assert.equal(
+        error.detail,
+        status === "aborted"
+          ? "Pi prompt was aborted."
+          : "Pi could not generate text: the model provider reported an error.",
+      );
+    }),
+);
+
 it.effect("keeps the reply when Pi answers after a failed attempt", () =>
   Effect.gen(function* () {
     const result = yield* generateCommitMessage(

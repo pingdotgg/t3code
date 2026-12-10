@@ -136,6 +136,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       // Provider failures (bad key, rate limit, 5xx) arrive on the assistant
       // `message_end`. Keep only the latest, since Pi can retry and still answer.
       let turnError: string | undefined;
+      let promptError: string | undefined;
       yield* Effect.gen(function* () {
         let awaitingSettlement = false;
         while (true) {
@@ -153,9 +154,9 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
             const status = piRecordString(event, "status");
             if (status !== "completed" && status !== "error" && status !== "aborted") continue;
             if (status === "error") {
-              turnError = piTurnErrorDetail(piRecordString(event["error"], "message"));
+              promptError = piTurnErrorDetail(piRecordString(event["error"], "message"));
             } else if (status === "aborted") {
-              turnError = "Pi prompt was aborted.";
+              promptError = "Pi prompt was aborted.";
             }
             if (event["sessionSettled"] === true) return;
             awaitingSettlement = true;
@@ -169,8 +170,9 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
           }
         }
       });
-      if (turnError !== undefined) {
-        return yield* new TextGenerationError({ operation, detail: turnError });
+      const failure = promptError ?? turnError;
+      if (failure !== undefined) {
+        return yield* new TextGenerationError({ operation, detail: failure });
       }
       const data = yield* connection.request({ type: "get_last_assistant_text" });
       const text =
