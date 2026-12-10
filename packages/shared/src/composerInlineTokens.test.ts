@@ -241,6 +241,17 @@ describe("collectComposerInlineTokens", () => {
     );
   });
 
+  it("keeps a file link chip wrapped in guillemets", () => {
+    const open = "«";
+    const close = "»";
+    expect(collectComposerInlineTokens(`See ${open}[a.md](a.md)${close} `)).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+    ]);
+    expect(composerFileLinksToPlainText(`See ${open}[a.md](a.md)${close}`)).toBe(
+      `See ${open}a.md${close}`,
+    );
+  });
+
   it("leaves a context reference link alone", () => {
     expect(
       collectComposerInlineTokens("see [checkout.png](t3-context://v1/image/ctx_abc) ok"),
