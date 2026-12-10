@@ -28,8 +28,43 @@ type bit = number;
 type byte = number;
 type int = number;
 
+class QrCodeEcc {
+  public static readonly LOW = new QrCodeEcc(0, 1);
+  public static readonly MEDIUM = new QrCodeEcc(1, 0);
+  public static readonly QUARTILE = new QrCodeEcc(2, 3);
+  public static readonly HIGH = new QrCodeEcc(3, 2);
+
+  public readonly ordinal: int;
+  public readonly formatBits: int;
+
+  private constructor(ordinal: int, formatBits: int) {
+    this.ordinal = ordinal;
+    this.formatBits = formatBits;
+  }
+}
+
+class QrSegmentMode {
+  public static readonly NUMERIC = new QrSegmentMode(0x1, [10, 12, 14]);
+  public static readonly ALPHANUMERIC = new QrSegmentMode(0x2, [9, 11, 13]);
+  public static readonly BYTE = new QrSegmentMode(0x4, [8, 16, 16]);
+  public static readonly KANJI = new QrSegmentMode(0x8, [8, 10, 12]);
+  public static readonly ECI = new QrSegmentMode(0x7, [0, 0, 0]);
+
+  public readonly modeBits: int;
+  private readonly numBitsCharCount: [int, int, int];
+
+  private constructor(modeBits: int, numBitsCharCount: [int, int, int]) {
+    this.modeBits = modeBits;
+    this.numBitsCharCount = numBitsCharCount;
+  }
+
+  public numCharCountBits(ver: int): int {
+    return this.numBitsCharCount[Math.floor((ver + 7) / 17)]!;
+  }
+}
+
 export class QrCode {
-  public static Ecc: typeof QrCodeEcc;
+  public static readonly Ecc = QrCodeEcc;
 
   public static encodeText(text: string, ecl: QrCodeEcc): QrCode {
     const segs: Array<QrSegment> = QrSegment.makeSegments(text);
@@ -72,7 +107,7 @@ export class QrCode {
       if (version >= maxVersion) throw new RangeError("Data too long");
     }
 
-    for (const newEcl of [QrCode.Ecc.MEDIUM, QrCode.Ecc.QUARTILE, QrCode.Ecc.HIGH]) {
+    for (const newEcl of [QrCodeEcc.MEDIUM, QrCodeEcc.QUARTILE, QrCodeEcc.HIGH]) {
       if (boostEcl && dataUsedBits <= QrCode.getNumDataCodewords(version, newEcl) * 8) ecl = newEcl;
     }
 
@@ -571,12 +606,12 @@ function assert(cond: boolean): void {
 }
 
 export class QrSegment {
-  public static Mode: typeof QrSegmentMode;
+  public static readonly Mode = QrSegmentMode;
 
   public static makeBytes(data: Readonly<Array<byte>>): QrSegment {
     let bb: Array<bit> = [];
     for (const b of data) appendBits(b, 8, bb);
-    return new QrSegment(QrSegment.Mode.BYTE, data.length, bb);
+    return new QrSegment(QrSegmentMode.BYTE, data.length, bb);
   }
 
   public static makeNumeric(digits: string): QrSegment {
@@ -588,7 +623,7 @@ export class QrSegment {
       appendBits(parseInt(digits.substring(i, i + n), 10), n * 3 + 1, bb);
       i += n;
     }
-    return new QrSegment(QrSegment.Mode.NUMERIC, digits.length, bb);
+    return new QrSegment(QrSegmentMode.NUMERIC, digits.length, bb);
   }
 
   public static makeAlphanumeric(text: string): QrSegment {
@@ -602,7 +637,7 @@ export class QrSegment {
       appendBits(temp, 11, bb);
     }
     if (i < text.length) appendBits(QrSegment.ALPHANUMERIC_CHARSET.indexOf(text.charAt(i)), 6, bb);
-    return new QrSegment(QrSegment.Mode.ALPHANUMERIC, text.length, bb);
+    return new QrSegment(QrSegmentMode.ALPHANUMERIC, text.length, bb);
   }
 
   public static makeSegments(text: string): Array<QrSegment> {
@@ -623,7 +658,7 @@ export class QrSegment {
       appendBits(0b110, 3, bb);
       appendBits(assignVal, 21, bb);
     } else throw new RangeError("ECI assignment value out of range");
-    return new QrSegment(QrSegment.Mode.ECI, 0, bb);
+    return new QrSegment(QrSegmentMode.ECI, 0, bb);
   }
 
   public static isNumeric(text: string): boolean {
@@ -686,41 +721,3 @@ export class QrSegment {
   private static readonly ALPHANUMERIC_CHARSET: string =
     "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
 }
-
-class QrCodeEcc {
-  public static readonly LOW = new QrCodeEcc(0, 1);
-  public static readonly MEDIUM = new QrCodeEcc(1, 0);
-  public static readonly QUARTILE = new QrCodeEcc(2, 3);
-  public static readonly HIGH = new QrCodeEcc(3, 2);
-
-  public readonly ordinal: int;
-  public readonly formatBits: int;
-
-  private constructor(ordinal: int, formatBits: int) {
-    this.ordinal = ordinal;
-    this.formatBits = formatBits;
-  }
-}
-
-class QrSegmentMode {
-  public static readonly NUMERIC = new QrSegmentMode(0x1, [10, 12, 14]);
-  public static readonly ALPHANUMERIC = new QrSegmentMode(0x2, [9, 11, 13]);
-  public static readonly BYTE = new QrSegmentMode(0x4, [8, 16, 16]);
-  public static readonly KANJI = new QrSegmentMode(0x8, [8, 10, 12]);
-  public static readonly ECI = new QrSegmentMode(0x7, [0, 0, 0]);
-
-  public readonly modeBits: int;
-  private readonly numBitsCharCount: [int, int, int];
-
-  private constructor(modeBits: int, numBitsCharCount: [int, int, int]) {
-    this.modeBits = modeBits;
-    this.numBitsCharCount = numBitsCharCount;
-  }
-
-  public numCharCountBits(ver: int): int {
-    return this.numBitsCharCount[Math.floor((ver + 7) / 17)]!;
-  }
-}
-
-QrCode.Ecc = QrCodeEcc;
-QrSegment.Mode = QrSegmentMode;
