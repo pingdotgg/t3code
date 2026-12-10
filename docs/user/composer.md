@@ -96,7 +96,7 @@ Enable **Settings → Labs → Suggest next prompt** (web and desktop) to show a
 On web and desktop, select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:
 
 - **Revert and keep changes**: Rewinds the conversation only.
-- **Revert files too**: Restores workspace files to the checkpoint before that message (including your own edits). Only available for worktree threads when no other thread or active session shares that directory. When files cannot be restored, the dialog offers only **Revert** and says why.
+- **Revert files too**: Restores workspace files to the checkpoint before that message (including your own edits). Only available for worktree threads when no other thread or active session shares that directory. When files cannot be restored, the dialog says why and offers only **Revert and keep changes**.
 
 Rewinding removes later messages from the active thread and provider history (requires provider rewind support), but cannot undo external actions or separate provider memory.
 

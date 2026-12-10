@@ -300,27 +300,21 @@ export function RevertConfirmHost(props: {
             <T>Cancel</T>
           </AlertDialogClose>
           {noFileRestore === null ? (
-            <>
-              <Button
-                variant="destructive-outline"
-                disabled={fileRestore === null}
-                onClick={() => confirm(true)}
-              >
-                {fileRestore === "repositories" ? (
-                  <T>Revert repositories too</T>
-                ) : (
-                  <T>Revert files too</T>
-                )}
-              </Button>
-              <Button onClick={() => confirm(false)}>
-                <T>Revert and keep changes</T>
-              </Button>
-            </>
-          ) : (
-            <Button onClick={() => confirm(false)}>
-              <T context="verb, rewinds the chat">Revert</T>
+            <Button
+              variant="destructive-outline"
+              disabled={fileRestore === null}
+              onClick={() => confirm(true)}
+            >
+              {fileRestore === "repositories" ? (
+                <T>Revert repositories too</T>
+              ) : (
+                <T>Revert files too</T>
+              )}
             </Button>
-          )}
+          ) : null}
+          <Button onClick={() => confirm(false)}>
+            <T>Revert and keep changes</T>
+          </Button>
         </AlertDialogFooter>
       </AlertDialogPopup>
     </AlertDialog>

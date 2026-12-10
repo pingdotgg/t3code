@@ -335,7 +335,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   await expect
     .element(page.getByRole("button", { name: "Revert files too" }))
     .not.toBeInTheDocument();
-  await page.getByRole("button", { name: "Revert", exact: true }).click();
+  await page.getByRole("button", { name: "Revert and keep changes" }).click();
   expect(onConfirm).toHaveBeenCalledWith(1, MessageId.make("destination"), false);
 });
 
