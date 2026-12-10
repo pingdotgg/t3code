@@ -372,7 +372,7 @@ const stepAs = <A, I, X, E>(
                 run.store.stepEnded(run.runId, name, "completed", null),
                 // For a person reading the run, so a `says` that throws costs only its words.
                 Effect.try({
-                  try: () => options.says?.(value).trim(),
+                  try: () => options.says?.(value),
                   catch: () => "says threw" as const,
                 }).pipe(
                   Effect.orElseSucceed(() => undefined),
