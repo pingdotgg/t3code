@@ -87,12 +87,19 @@ function useRunScopedPlan() {
       );
     appAtomRegistry.update(pendingScopedWritesAtom, (writes) => [
       ...writes,
-      ...plan.serverWrites.map(({ environmentId, patch }) => ({ save, environmentId, patch })),
+      ...plan.serverWrites.map((write) => ({ ...write, save, plan: planner })),
     ]);
     void writeScopedSettings(
       environments,
       planner,
       async (request) => {
+        appAtomRegistry.update(pendingScopedWritesAtom, (writes) =>
+          writes.map((write) =>
+            write.save === save && write.environmentId === request.environmentId
+              ? { ...write, patch: request.input.patch, plan: undefined }
+              : write,
+          ),
+        );
         const missing = requiredScopesForServerSettingsPatch(request.input.patch).find(
           (scope) => !readEnvironmentScope(request.environmentId, scope),
         );
