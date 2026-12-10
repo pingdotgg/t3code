@@ -1,9 +1,14 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  resolveScratchProjectScopeKey,
+  type ProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { msg } from "gt-react";
 
-import type {
-  SidebarProjectGroupMember,
-  SidebarProjectSnapshot,
+import {
+  resolveSidebarProjectScopeKey,
+  type SidebarProjectGroupMember,
+  type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { EnvironmentPresentation } from "../../state/environments";
@@ -56,6 +61,29 @@ export function validateSettingsScopeSearch(raw: Record<string, unknown>): Setti
     ...(machine !== undefined || Object.hasOwn(raw, "machine") ? { machine } : {}),
     ...(checkout !== undefined || Object.hasOwn(raw, "checkout") ? { checkout } : {}),
   };
+}
+
+/**
+ * Links name one machine's scratch folder; they open the shared No project group. A page that
+ * edits one machine at a time keeps the machine the link named.
+ */
+export function resolveSettingsProjectSearch(
+  search: SettingsScopeSearch,
+  groups: readonly SidebarProjectSnapshot[],
+  settings: ProjectGroupingSettings,
+  keepLinkedMachine: boolean,
+): SettingsScopeSearch {
+  const key = search.project ?? null;
+  const project = resolveSidebarProjectScopeKey({ key, groups, settings });
+  if (project === null || project === key) return search;
+  const linked = groups
+    .find((group) => group.projectKey === project)
+    ?.memberProjects.find(
+      (member) => resolveScratchProjectScopeKey(key, [member], settings) === project,
+    );
+  return keepLinkedMachine && search.machine === undefined && linked
+    ? { ...search, project, machine: linked.environmentId }
+    : { ...search, project };
 }
 
 /** An unavailable selection never broadens a subsequent write. */

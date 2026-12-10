@@ -19,6 +19,7 @@ export const projectGroupsAtom = Atom.make((get) =>
   buildProjectGroups(
     {
       projects: get(environmentProjects.projectsAtom),
+      groupScratchProjects: true,
       settings: {
         sidebarProjectGroupingMode: get(preferencesAtom).projectGroupingMode,
         sidebarProjectGroupingOverrides: {},

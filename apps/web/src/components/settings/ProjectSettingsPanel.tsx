@@ -292,6 +292,11 @@ function ProjectDetail({
     reportFailure: false,
   });
   const projectNameEditedRef = useRef(false);
+  // A shared scratch group is labeled No project, like the sidebar; the field edits its saved name.
+  const projectName =
+    group.isScratch && group.hasCustomTitle === true && group.title !== SCRATCH_PROJECT_TITLE
+      ? group.title
+      : group.displayName;
 
   const faviconPath = group.faviconPath ?? null;
   const projectIcon = group.projectIcon ?? null;
@@ -323,7 +328,7 @@ function ProjectDetail({
   const renameGroup = async (input: HTMLInputElement, wasEdited: boolean) => {
     const title = input.value.trim();
     if (!title) {
-      input.value = group.displayName;
+      input.value = projectName;
       toastManager.add({ type: "warning", title: gt`Project title cannot be empty` });
       return;
     }
@@ -580,12 +585,12 @@ function ProjectDetail({
             }
             control={
               <Input
-                key={`${group.projectKey}:${group.displayName}`}
+                key={`${group.projectKey}:${projectName}`}
                 size="sm"
                 className="w-full sm:w-64"
                 aria-label={gt`Project name`}
                 disabled={!canEditGroup}
-                defaultValue={group.displayName}
+                defaultValue={projectName}
                 onChange={() => {
                   projectNameEditedRef.current = true;
                 }}
