@@ -10,6 +10,8 @@ import {
   BookmarkPlusIcon,
   MessagesSquareIcon,
   QuoteIcon,
+  ThumbsUpIcon,
+  Trash2Icon,
   Volume2Icon,
   type LucideIcon,
 } from "lucide-react";
@@ -41,7 +43,7 @@ function SelectionIconAction({
   disabled = false,
   onClick,
 }: {
-  readonly icon: LucideIcon | string;
+  readonly icon: LucideIcon;
   readonly label: string;
   readonly tooltip: ReactNode;
   readonly disabled?: boolean;
@@ -59,11 +61,7 @@ function SelectionIconAction({
             onClick={onClick}
             className="flex h-full w-[25px] cursor-pointer items-center justify-center text-foreground outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64"
           >
-            {typeof Icon === "string" ? (
-              <span aria-hidden="true">{Icon}</span>
-            ) : (
-              <Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />
-            )}
+            <Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />
           </button>
         }
       />
@@ -410,14 +408,14 @@ export function AssistantSelectionToolbar({
             {onCite ? (
               <>
                 <SelectionIconAction
-                  icon="👍"
+                  icon={ThumbsUpIcon}
                   disabled={tooLong}
                   label={gt`This part is good`}
                   tooltip={gt`This part is good`}
                   onClick={() => addFeedback(gt`This part is good.`)}
                 />
                 <SelectionIconAction
-                  icon="❌"
+                  icon={Trash2Icon}
                   disabled={tooLong}
                   label={gt`Request deletion`}
                   tooltip={gt`Request deletion`}
