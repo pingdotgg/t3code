@@ -37,5 +37,10 @@ const NativeKeyboardInset = registerView("KeyboardInsetView", () => new Keyboard
  */
 export function KeyboardInset(props: ComponentProps<typeof NativeKeyboardInset>) {
   const m = useMessages();
-  return <NativeKeyboardInset {...props} scrollToEndLabel={m(msg("Scroll to end"))} />;
+  return (
+    <NativeKeyboardInset
+      {...props}
+      scrollToEndLabel={props.scrollToEndLabel ?? m(msg("Scroll to end"))}
+    />
+  );
 }
