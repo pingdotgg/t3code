@@ -1,9 +1,10 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -13,6 +14,7 @@ import { ChevronsLeftRightEllipsis } from "lucide";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as Environments from "../../services/Environments.ts";
+import * as T3Connect from "../../services/T3Connect.ts";
 import { Button, Empty, LucideIcon, Skeleton, Toast, Tooltip } from "../../ui/index.ts";
 import { MachineIcon } from "../settings/AgentsMachineIcon.ts";
 import { StatusDot } from "../settings/AgentsSettingsUi.ts";
@@ -22,7 +24,6 @@ import {
   ConnectOutcome,
   ConnectRelayEnvironment,
   connectDiscoverySubscription,
-  refreshDiscoveryOnMount,
   relayManagedSubscription,
   type ConnectMachine,
 } from "./cloudConnectionCommands.ts";
@@ -71,6 +72,8 @@ export const CloudEnvironmentConnectRowsProps = Schema.Struct({
   /** Keep machines already saved over T3 Connect, with their connection state. */
   showSavedEnvironments: Schema.optional(Schema.Boolean),
   empty: Schema.optional(CloudEmpty),
+  /** Poll discovery while no machine shows, as setup waits for one published meanwhile. */
+  refreshWhileEmpty: Schema.optional(Schema.Boolean),
 });
 
 const CloudEnvironmentConnectRowsMessage = UiSchema.TaggedEnum({
@@ -85,6 +88,9 @@ const CloudEnvironmentConnectRowsMessage = UiSchema.TaggedEnum({
     outcome: ConnectOutcome,
   },
   PressedTryAgain: {},
+  CompletedMountDiscovery: {},
+  PolledEmpty: {},
+  ChangedVisibility: { visible: Schema.Boolean },
 });
 type Msg = typeof CloudEnvironmentConnectRowsMessage.Type;
 type H = Html.H<Msg>;
@@ -143,6 +149,40 @@ const availabilityDot = (availability: ConnectMachine["availability"]) =>
         ? "bg-warning"
         : "bg-muted-foreground/35";
 
+// apps/web's EMPTY_DISCOVERY_REFRESH_INTERVAL_MS.
+const EMPTY_REFRESH_INTERVAL = "5 seconds";
+
+/** The machines the rows list, and the saved environments they are matched against. */
+const rowsOf = (
+  props: typeof CloudEnvironmentConnectRowsProps.Type,
+  model: {
+    readonly discovery: ConnectDiscovery | null;
+    readonly relayManaged: ReadonlyArray<EnvironmentId>;
+    readonly environments: ReadonlyArray<Environments.EnvironmentEntry>;
+  },
+) => {
+  const only = props.only ?? null;
+  const showSaved = props.showSavedEnvironments === true;
+  const saved = model.environments.filter((env) => !env.primary);
+  const primaryId = model.environments.find((env) => env.primary)?.environmentId ?? null;
+  const relayManaged = new Set<string>(model.relayManaged);
+  const savedById = new Map(
+    saved
+      .filter((env) => relayManaged.has(env.environmentId))
+      .map((env) => [env.environmentId as string, env]),
+  );
+  const savedWithoutRelay = new Set<string>(
+    saved.filter((env) => !relayManaged.has(env.environmentId)).map((env) => env.environmentId),
+  );
+  const visible = (model.discovery?.machines ?? []).filter(
+    (machine) =>
+      (only === null || machine.environmentId === only) &&
+      machine.environmentId !== primaryId &&
+      (showSaved || !savedById.has(machine.environmentId)),
+  );
+  return { savedById, savedWithoutRelay, visible, standalone: showSaved || saved.length === 0 };
+};
+
 const toneDot: Record<Tone, string> = {
   connected: "bg-success",
   connecting: "bg-warning",
@@ -162,39 +202,99 @@ export const CloudEnvironmentConnectRows = Html.component({
     relayManaged: Schema.Array(EnvironmentId),
     environments: Schema.Array(Environments.EnvironmentEntry),
     connecting: Schema.Array(EnvironmentId),
+    /** The list asked for on mount has returned, so an empty one means none are published. */
+    discoveryReady: Schema.Boolean,
+    visible: Schema.Boolean,
   }),
   message: CloudEnvironmentConnectRowsMessage,
   reads: { i18n: I18n },
   restore: (model) => ({ ...model, connecting: [] }),
 })
   .make({
-    init: () => ({ discovery: null, relayManaged: [], environments: [], connecting: [] }),
-    subscriptions: ({ props }) => [
-      connectDiscoverySubscription("cloud-discovery", (discovery) =>
-        CloudEnvironmentConnectRowsMessage.ReceivedDiscovery({ discovery }),
-      ),
-      relayManagedSubscription("cloud-relay-managed", (ids) =>
-        CloudEnvironmentConnectRowsMessage.ReceivedRelayManaged({ ids: [...ids] }),
-      ),
-      Subscription.make(
-        "cloud-environments",
-        Stream.unwrap(
-          Effect.map(Effect.service(Environments.Environments), (environments) =>
-            environments.entries.pipe(
-              Stream.map((entries) =>
-                CloudEnvironmentConnectRowsMessage.ChangedEnvironments({
-                  environments: [...entries],
-                }),
+    init: () => ({
+      discovery: null,
+      relayManaged: [],
+      environments: [],
+      connecting: [],
+      discoveryReady: false,
+      visible: true,
+    }),
+    subscriptions: ({ props, model }) => {
+      const pollWhileEmpty =
+        props.refreshWhileEmpty === true &&
+        (props.only ?? null) === null &&
+        rowsOf(props, model).visible.length === 0 &&
+        model.discovery?.offline !== true;
+      return [
+        connectDiscoverySubscription("cloud-discovery", (discovery) =>
+          CloudEnvironmentConnectRowsMessage.ReceivedDiscovery({ discovery }),
+        ),
+        relayManagedSubscription("cloud-relay-managed", (ids) =>
+          CloudEnvironmentConnectRowsMessage.ReceivedRelayManaged({ ids: [...ids] }),
+        ),
+        Subscription.make(
+          "cloud-environments",
+          Stream.unwrap(
+            Effect.map(Effect.service(Environments.Environments), (environments) =>
+              environments.entries.pipe(
+                Stream.map((entries) =>
+                  CloudEnvironmentConnectRowsMessage.ChangedEnvironments({
+                    environments: [...entries],
+                  }),
+                ),
               ),
             ),
           ),
         ),
-      ),
-      // A single row belongs to a view that already listed the machines; listing again empties it.
-      (props.only ?? null) === null ? refreshDiscoveryOnMount("cloud-discover-on-mount") : null,
-    ],
+        // A single row belongs to a view that already listed the machines; listing again empties it.
+        (props.only ?? null) === null
+          ? Subscription.make(
+              "cloud-discover-on-mount",
+              Stream.unwrap(
+                Effect.map(Effect.service(T3Connect.T3Connect), (connect) =>
+                  Stream.fromEffect(
+                    Effect.as(
+                      connect.refreshDiscovery,
+                      CloudEnvironmentConnectRowsMessage.CompletedMountDiscovery(),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
+        // Discovery clears its list on refresh, so it polls only until a machine appears.
+        pollWhileEmpty &&
+          Subscription.make(
+            "cloud-discovery-poll",
+            Stream.fromSchedule(Schedule.spaced(EMPTY_REFRESH_INTERVAL)).pipe(
+              Stream.map(() => CloudEnvironmentConnectRowsMessage.PolledEmpty()),
+            ),
+          ),
+        pollWhileEmpty &&
+          HtmlSubscription.onWindow("focus", CloudEnvironmentConnectRowsMessage.PolledEmpty()),
+        pollWhileEmpty &&
+          HtmlSubscription.onVisibility((visible) =>
+            CloudEnvironmentConnectRowsMessage.ChangedVisibility({ visible }),
+          ),
+      ];
+    },
     update: {
       ReceivedDiscovery: ($, { discovery }) => $.evolve({ discovery }),
+      CompletedMountDiscovery: ($) => $.evolve({ discoveryReady: true }),
+      PolledEmpty: ($) => {
+        const discovery = $.model.discovery;
+        if (discovery?.refreshing === true || discovery?.offline === true) return $.model;
+        if (!$.model.visible) return $.model;
+        return $.run(RefreshRelayDiscovery.make());
+      },
+      ChangedVisibility: ($, { visible }) => {
+        const shown = visible && !$.model.visible;
+        const step = $.evolve({ visible });
+        const discovery = $.model.discovery;
+        return shown && discovery?.refreshing !== true && discovery?.offline !== true
+          ? step.run(RefreshRelayDiscovery.make())
+          : step;
+      },
       ReceivedRelayManaged: ($, { ids }) => $.evolve({ relayManaged: ids }),
       ChangedEnvironments: ($, { environments }) => $.evolve({ environments }),
       PressedAddMachine: ($, { environmentId, label }) => {
@@ -256,27 +356,11 @@ export const CloudEnvironmentConnectRows = Html.component({
       const m = messagesFor(h.reads.i18n.locale);
       const props = h.props;
       const only = props.only ?? null;
-      const showSaved = props.showSavedEnvironments === true;
       const discovery = model.discovery;
-      const saved = model.environments.filter((env) => !env.primary);
-      const primaryId = model.environments.find((env) => env.primary)?.environmentId ?? null;
-      const relayManaged = new Set<string>(model.relayManaged);
-      const savedById = new Map(
-        saved
-          .filter((env) => relayManaged.has(env.environmentId))
-          .map((env) => [env.environmentId as string, env]),
-      );
-      const savedWithoutRelay = new Set<string>(
-        saved.filter((env) => !relayManaged.has(env.environmentId)).map((env) => env.environmentId),
-      );
-      const visible = (discovery?.machines ?? []).filter(
-        (machine) =>
-          (only === null || machine.environmentId === only) &&
-          machine.environmentId !== primaryId &&
-          (showSaved || !savedById.has(machine.environmentId)),
-      );
-      const standalone = showSaved || saved.length === 0;
+      const { savedById, savedWithoutRelay, visible, standalone } = rowsOf(props, model);
+      const polling = props.refreshWhileEmpty === true;
       if (
+        !polling &&
         standalone &&
         visible.length === 0 &&
         discovery !== null &&
@@ -309,6 +393,8 @@ export const CloudEnvironmentConnectRows = Html.component({
               .children(m(msg("Try again"))),
           );
         }
+        // Polling skips the skeleton, but "none published" is false until the first list returns.
+        if (polling && only === null && !model.discoveryReady) return RowsSkeleton(h);
         const empty = only === null ? EmptyRows(h, props.empty ?? "none", m) : null;
         return empty ?? h.div.class("hidden");
       }

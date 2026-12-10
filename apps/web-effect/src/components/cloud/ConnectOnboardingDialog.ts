@@ -505,7 +505,11 @@ const ConnectOnboardingWizard = Html.component({
                     )
                   : h.div.class("overflow-hidden rounded-lg border").children(
                       CloudEnvironmentConnectRows(h, {
-                        props: { showSavedEnvironments: true, empty: "onboarding" },
+                        props: {
+                          showSavedEnvironments: true,
+                          empty: "onboarding",
+                          refreshWhileEmpty: true,
+                        },
                       }),
                     ),
               ),

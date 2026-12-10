@@ -2,6 +2,7 @@ import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -10,6 +11,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
 
 import { CloudLinkError } from "./cloud/linkEnvironment.ts";
+import { CloudEnvironmentConnectRows } from "./components/cloud/CloudEnvironmentConnectList.ts";
 import { ConnectOnboardingDialog } from "./components/cloud/ConnectOnboardingDialog.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as CloudAuth from "./services/CloudAuth.ts";
@@ -178,5 +180,42 @@ it.effect("a link state the sign-in could not read is read again, and its error 
         ),
       ),
     );
+  }),
+);
+
+it.effect("Connect devices waits for the first list before saying none are published", () =>
+  Effect.gen(function* () {
+    const listed = yield* Deferred.make<void>();
+    const SlowDiscovery = Layer.effect(
+      T3Connect.T3Connect,
+      Effect.map(Effect.service(T3Connect.T3Connect), (connect) =>
+        T3Connect.T3Connect.of({ ...connect, refreshDiscovery: Deferred.await(listed) }),
+      ),
+    );
+    const Rows = Html.component({
+      name: "HostedConnectRows",
+      props: Schema.Struct({}),
+      model: Schema.Null,
+      message: Schema.Never,
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) =>
+        I18n(h, {
+          props: {},
+          view: () =>
+            CloudEnvironmentConnectRows(h, {
+              props: { showSavedEnvironments: true, empty: "onboarding", refreshWhileEmpty: true },
+            }),
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(Rows, {});
+      const none = Locator.text("No other environments are published", { exact: false });
+      yield* play.expect(Locator.attr("data-slot", "skeleton")).toExist();
+      yield* play.expect(none).toBeAbsent();
+      yield* Deferred.succeed(listed, undefined);
+      yield* play.expect(none).toExist();
+    }).pipe(Effect.provide(layersFixtures.makeTestWith({}, SlowDiscovery)));
   }),
 );
