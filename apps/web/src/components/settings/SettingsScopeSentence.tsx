@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
-import { fileDisplayName } from "@t3tools/shared/path";
+import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -70,6 +70,7 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   // Access picks its environment on the page itself.
   "/settings/access",
   "/settings/about",
+  "/settings/open-source-licenses",
 ]);
 
 interface SettingsScopeMenuProps {
@@ -291,17 +292,16 @@ function ScopeMenu({
           return allOption ? breakOptionIndex + 1 : breakOptionIndex;
         })()
       : -1;
-    const needle = hasPopupContent ? query.trim().normalize("NFD").toLowerCase() : "";
+    const needle = hasPopupContent ? foldSearchText(query.trim()) : "";
     const filteredValues =
       !hasPopupContent || needle.length === 0
         ? choiceValues
         : choiceValues.filter((choiceValue) => {
             const option = optionByValue.get(choiceValue);
             if (!option) return false;
-            return `${option.label} ${option.secondary ?? ""} ${option.value}`
-              .normalize("NFD")
-              .toLowerCase()
-              .includes(needle);
+            return foldSearchText(
+              `${option.label} ${option.secondary ?? ""} ${option.value}`,
+            ).includes(needle);
           });
     const selectedValue = choiceValues.includes(value) ? value : null;
     const initialSelectedIndex =
