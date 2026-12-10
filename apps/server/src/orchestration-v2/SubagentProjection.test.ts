@@ -20,6 +20,7 @@ import {
   delegatedTaskProgress,
   subagentResultForRun,
   makeSubagentConversationArtifacts,
+  subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -94,6 +95,15 @@ function taskFixture() {
   };
   return { projection: { ...projection, runs: [run] }, run };
 }
+
+it("truncates long subagent titles at a grapheme boundary", () => {
+  const title = subagentThreadTitle({
+    parentTitle: "Parent",
+    prompt: `${"a".repeat(67)}\u{1F1FA}\u{1F1F8} and more prompt text`,
+    ordinal: 1,
+  });
+  assert.strictEqual(title, `${"a".repeat(67)}...`);
+});
 
 it("waits for nested work and retains the report across monitor acknowledgements", () => {
   const { projection, run } = taskFixture();

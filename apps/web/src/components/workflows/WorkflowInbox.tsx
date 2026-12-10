@@ -1373,7 +1373,6 @@ export function WorkflowInbox({
               isShown={(reference) => showsReference(shownTab, reference)}
               onOpenLink={openLink}
               keysHere={KEY_AREAS.has(focusArea)}
-              reasonFocused={focusArea === "field"}
               viewer={viewer}
               narrow={!wide}
               onBack={() => setReading(false)}
@@ -1594,7 +1593,6 @@ function InboxPreview({
   isShown,
   onOpenLink,
   keysHere,
-  reasonFocused,
   viewer,
   narrow,
   onBack,
@@ -1622,8 +1620,6 @@ function InboxPreview({
   readonly onOpenLink: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
   /** Focus is where the queue's keys work, so the decision hint can offer them. */
   readonly keysHere: boolean;
-  /** Typing in the reason: Enter there is a new line, so the modified Enter sends. */
-  readonly reasonFocused: boolean;
   /** The linked item's own view, shown over the question; the decision below stays. */
   readonly viewer: ReactNode;
   readonly narrow: boolean;
@@ -1637,11 +1633,13 @@ function InboxPreview({
   readonly runDetail: ReactNode;
 }) {
   const gt = useGT();
+  const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
   const { run } = row;
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = answered !== null || closedElsewhere || pending !== null || !canAnswer;
+  if (locked && reasonFocused) setReasonFocused(false);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* The run's own header stands in for this one while the run shows; kept mounted so the
@@ -1796,6 +1794,8 @@ function InboxPreview({
               disabled={locked}
               aria-label={gt`Reason for ${{ title: view.title }}`}
               placeholder={gt`Reason (r). Goes with whichever answer you pick.`}
+              onFocus={() => setReasonFocused(true)}
+              onBlur={() => setReasonFocused(false)}
               onChange={(event) => onReason(event.currentTarget.value)}
             />
             <div className="mt-2 flex min-h-5 items-center gap-2 text-xs" aria-live="polite">
@@ -1825,7 +1825,7 @@ function InboxPreview({
                     )}
                   </span>
                   <Kbd>
-                    {needsReason || (armedChoice.requireReason === true && reasonFocused)
+                    {needsReason || reasonFocused
                       ? isMacPlatform(navigator.platform)
                         ? "⌘ Enter"
                         : "Ctrl Enter"

@@ -382,6 +382,47 @@ describe("synchronized mobile model visibility", () => {
     ).toEqual(["hidden", "first", "second", "custom"]);
   });
 
+  it("keeps a saved default alias on its catalog row and hides that row by its slug", () => {
+    const saved = {
+      instanceId: provider,
+      model: "antigravity-default",
+      options: [{ id: "thought_level", value: "high" }],
+    };
+    const withHidden = (hiddenModels: ReadonlyArray<string>) =>
+      ({
+        ...config,
+        settings: {
+          ...config.settings,
+          providerModelPreferences: { [provider]: { hiddenModels, modelOrder: [] } },
+        },
+        providers: config.providers.map((entry) => ({
+          ...entry,
+          driver: "antigravity",
+          models: models.map((model) =>
+            model.slug === "first" ? { ...model, isDefault: true, aliases: [saved.model] } : model,
+          ),
+        })),
+      }) as unknown as ServerConfig;
+    const slugs = (config: ServerConfig, includeHidden = false) =>
+      buildModelOptions(config, saved, provider, null, includeHidden).map((row) => row.slug);
+
+    const shown = withHidden([]);
+    expect(isModelSelectionUnavailable(shown, saved, null)).toBe(false);
+    expect(slugs(shown)).toEqual(["hidden", "first", "second", "custom"]);
+    expect(buildModelOptions(shown, saved, provider, null)[1]).toMatchObject({
+      isDefault: true,
+      selection: saved,
+    });
+
+    const hidden = withHidden(["first"]);
+    expect(slugs(hidden)).toEqual(["hidden", "second", "custom"]);
+    expect(buildModelOptions(hidden, saved, provider, null, true)[1]).toMatchObject({
+      slug: "first",
+      isHidden: true,
+      selection: saved,
+    });
+  });
+
   describe("managed provider policy", () => {
     const config = {
       providers: [

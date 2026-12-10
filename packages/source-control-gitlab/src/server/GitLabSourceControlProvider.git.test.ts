@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { GitCommandError } from "@t3tools/contracts";
+import { SourceControlProviderKind, type GitCommandError } from "@t3tools/contracts";
 
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -104,6 +104,58 @@ it.effect("names a fork merge request's source project from real glab list outpu
         ["api", "projects/102"],
       ]),
     );
+  }),
+);
+
+// glab resolves `:fullpath` from its own remote preference (upstream before origin), so a fork
+// checked out as origin gets merge requests created in upstream; GitManager must learn that.
+it.effect("reports that a fork as origin does not receive the merge requests glab creates", () =>
+  Effect.gen(function* () {
+    const provider = yield* GitLabSourceControlProvider.make.pipe(
+      Effect.provide(
+        GitLabCli.layer.pipe(
+          Layer.provideMerge(
+            TestSourceControlHost.layer({
+              process: {
+                run: (input) =>
+                  Effect.sync(() =>
+                    TestSourceControlHost.processOutput(
+                      input.args[0] === "api" && input.args[1] === "projects/:fullpath"
+                        ? JSON.stringify({
+                            id: 100,
+                            path: "repo",
+                            path_with_namespace: "group/repo",
+                            default_branch: "master",
+                          })
+                        : "",
+                    ),
+                  ),
+              },
+            }),
+          ),
+          Layer.provide(FileSystem.layerNoop({})),
+        ),
+      ),
+    );
+    const createsChangeRequestsIn = provider.createsChangeRequestsIn;
+    // Absent means the remote's own repository receives change requests.
+    const targetsFork =
+      createsChangeRequestsIn === undefined
+        ? true
+        : yield* createsChangeRequestsIn({
+            cwd: "/repo",
+            context: {
+              provider: {
+                kind: SourceControlProviderKind.make("gitlab"),
+                name: "GitLab",
+                baseUrl: "https://gitlab.com",
+              },
+              remoteName: "origin",
+              remoteUrl: "https://gitlab.com/you/repo.git",
+            },
+            repository: "you/repo",
+          });
+    expect(targetsFork).toBe(false);
   }),
 );
 

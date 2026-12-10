@@ -5,6 +5,8 @@ import { notebookStreamText } from "./notebookOutput.ts";
 it.each([
   ["Processing…\r\u001b[2KDone", "Done"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
+  ["10%\b\b\b20%\b\b\b30%", "30%"],
+  ["10%\u001b[3D20%", "20%"],
 ])(
   "applies horizontal cursor movement and line erases in a notebook stream (%#)",
   (input, expected) => {

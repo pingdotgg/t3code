@@ -20,6 +20,13 @@ Done.`),
   "subject": "Update README",
   "body": ""
 }`);
+    expect(
+      extractJsonObject('Here is the JSON for {subject}:\n{"subject":"fix(web): ok","body":""}'),
+    ).toBe('{"subject":"fix(web): ok","body":""}');
+    expect(extractJsonObject('Use the "{key}" placeholder, then {"subject":"x"}')).toBe(
+      '{"subject":"x"}',
+    );
+    expect(extractJsonObject("loaded nvm {default}\n{oops} {")).toBe("{default}");
   });
 
   it("ignores braces inside strings while finding the object boundary", () => {

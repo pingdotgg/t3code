@@ -121,6 +121,15 @@ export const PeerLinkThreadInput = Schema.Struct({
 });
 export type PeerLinkThreadInput = typeof PeerLinkThreadInput.Type;
 
+export const PeerLinkSubscribeThreadInput = Schema.Struct({
+  ...PeerLinkThreadInput.fields,
+  /** Opt in to compact snapshots where local turn items appear once in `visibleTurnItems`. */
+  acceptCompactTurnItems: Schema.optional(Schema.Boolean),
+  /** Opt in to body deduplication within the initial bounded snapshot. */
+  acceptDedupedBodies: Schema.optional(Schema.Boolean),
+});
+export type PeerLinkSubscribeThreadInput = typeof PeerLinkSubscribeThreadInput.Type;
+
 export const PeerLinkThreadHistoryInput = Schema.Struct({
   ...PeerLinkThreadInput.fields,
   /** The `historyCursor` of the snapshot or of the page before. */

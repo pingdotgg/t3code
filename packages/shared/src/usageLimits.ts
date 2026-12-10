@@ -56,7 +56,11 @@ export function modelUsageWindows(provider: ServerProvider | undefined, model: s
       case "opencode":
         return !window.id.startsWith("go_") || model.startsWith("opencode-go/");
       case "antigravity":
-        return antigravityWindowLimitsModel(window, model);
+        // A saved default is an alias of the model the instance advertises as its default.
+        return antigravityWindowLimitsModel(
+          window,
+          provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model,
+        );
       default:
         return true;
     }
@@ -92,126 +96,43 @@ export function exhaustedUsageWindow(
   return exhausted[0];
 }
 
-interface AccountChoiceInput {
+export function resolveNewThreadModelSelection(input: {
+  readonly defaultSelection: ModelSelection | null;
+  readonly explicitSelection?: ModelSelection | null;
+  readonly fallbackSelection: ModelSelection | null;
   readonly providers: readonly ServerProvider[];
   readonly now: number;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
-}
-
-function isUsableSelection(candidate: ModelSelection, input: AccountChoiceInput) {
-  const entry = input.providers.find((item) => item.instanceId === candidate.instanceId);
-  return (
-    entry !== undefined &&
-    entry.enabled &&
-    entry.installed &&
-    entry.auth.status !== "unauthenticated" &&
-    isProviderAvailable(entry) &&
-    !exhaustedUsageWindow(entry, input.now, candidate.model) &&
-    (!input.settings ||
-      resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        entry.instanceId,
-      ))
-  );
-}
-
-/**
- * With `fallbackToAvailableAccounts` on and the selection's account out of usage (`exhausted`
- * when a turn just said so), the same model on another account with usage left, else another
- * provider's default model.
- */
-export function availableAccountSelection(
-  input: AccountChoiceInput & { readonly selection: ModelSelection; readonly exhausted?: boolean },
-): ModelSelection | null {
-  if (!input.settings?.fallbackToAvailableAccounts) return null;
-  const provider = input.providers.find((entry) => entry.instanceId === input.selection.instanceId);
-  if (!provider) return null;
-  if (!input.exhausted && !exhaustedUsageWindow(provider, input.now, input.selection.model)) {
-    return null;
-  }
-  return (
-    automaticFallbackSelections(input.selection, provider, input.providers, input.now).find(
-      (candidate) => isUsableSelection(candidate, input),
-    ) ?? null
-  );
-}
-
-export function resolveNewThreadModelSelection(
-  input: AccountChoiceInput & {
-    readonly defaultSelection: ModelSelection | null;
-    readonly explicitSelection?: ModelSelection | null;
-    readonly fallbackSelection: ModelSelection | null;
-  },
-) {
+}) {
   const selection = input.explicitSelection ?? input.defaultSelection;
   const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection) return unchanged;
+  if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  if (!provider || !window) return unchanged;
-  const replacement =
-    (input.fallbackSelection && isUsableSelection(input.fallbackSelection, input)
-      ? input.fallbackSelection
-      : null) ?? availableAccountSelection({ ...input, selection, exhausted: true });
-  if (!replacement) return unchanged;
+  const fallback = input.providers.find(
+    (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
+  );
+  if (
+    !provider ||
+    !window ||
+    !fallback?.enabled ||
+    !fallback.installed ||
+    fallback.auth.status === "unauthenticated" ||
+    !isProviderAvailable(fallback) ||
+    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
+    (input.settings &&
+      !resolveProjectProviderInstanceEnabled(
+        input.settings,
+        input.projectId ?? null,
+        fallback.instanceId,
+      ))
+  )
+    return unchanged;
   return {
-    selection: replacement,
+    selection: input.fallbackSelection,
     fallback: { provider, resetsAt: window.resetsAt ?? null },
   };
-}
-
-/** Other accounts of the exhausted provider first, then other providers, most headroom first. */
-function automaticFallbackSelections(
-  selection: ModelSelection,
-  exhausted: ServerProvider,
-  providers: readonly ServerProvider[],
-  now: number,
-): ModelSelection[] {
-  // Only accounts that report limits: an unknown balance could be pay-per-use or already spent.
-  const headroom = (entry: ServerProvider, model: string) => {
-    const windows = entry.usageLimits?.unavailable ? [] : modelUsageWindows(entry, model);
-    if (windows.length === 0) return null;
-    const left = windows.map((window) =>
-      window.resetsAt && Date.parse(window.resetsAt) <= now ? 100 : remainingPercent(window),
-    );
-    return entry.driver === "cursor" && /^(auto|default|grok|composer)/.test(model)
-      ? Math.max(...left)
-      : Math.min(...left);
-  };
-  const resolveAccountKey = accountKeyResolver(providers.map(nativeReport));
-  const exhaustedLogin = resolveAccountKey(nativeReport(exhausted));
-  return providers
-    .flatMap((entry) => {
-      if (
-        entry.instanceId === exhausted.instanceId ||
-        // Two instances signed in to the same login share one quota.
-        (exhaustedLogin !== null && resolveAccountKey(nativeReport(entry)) === exhaustedLogin)
-      ) {
-        return [];
-      }
-      const sameDriver = entry.driver === exhausted.driver;
-      const model =
-        (sameDriver ? entry.models.find((item) => item.slug === selection.model) : undefined) ??
-        entry.models.find((item) => item.isDefault) ??
-        entry.models[0];
-      if (!model) return [];
-      const left = headroom(entry, model.slug);
-      if (left === null) return [];
-      const keepsModel = sameDriver && model.slug === selection.model;
-      const candidate: ModelSelection = keepsModel
-        ? { ...selection, instanceId: entry.instanceId }
-        : { instanceId: entry.instanceId, model: model.slug };
-      return [{ candidate, sameDriver, keepsModel, left }];
-    })
-    .sort(
-      (a, b) =>
-        Number(b.sameDriver) - Number(a.sameDriver) ||
-        Number(b.keepsModel) - Number(a.keepsModel) ||
-        b.left - a.left,
-    )
-    .map(({ candidate }) => candidate);
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
@@ -290,6 +211,7 @@ export function collectExternalUsageLinks(
     {
       readonly label: string;
       readonly url: string;
+      readonly driver: ServerProvider["driver"];
       readonly message: string | undefined;
       readonly accounts: readonly string[];
     }
@@ -302,10 +224,13 @@ export function collectExternalUsageLinks(
           provider.displayName ?? provider.instanceId,
           presentation.entry.target.label,
         );
-        links.set(external.url, {
+        const key = `${provider.driver}\0${external.url}`;
+        const existing = links.get(key);
+        links.set(key, {
           ...external,
-          message: provider.usageLimits?.unavailable?.message,
-          accounts: [...new Set([...(links.get(external.url)?.accounts ?? []), account])],
+          driver: provider.driver,
+          message: existing?.message ?? provider.usageLimits?.unavailable?.message,
+          accounts: [...new Set([...(existing?.accounts ?? []), account])],
         });
       }
     }
@@ -707,6 +632,66 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   other: 3,
 };
 
+function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {
+  readonly rank: number;
+  readonly key: string;
+} {
+  const separator = window.label.indexOf(" · ");
+  const labelGroup = separator > 0 ? window.label.slice(0, separator).trim().toLowerCase() : null;
+  const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase() ?? null;
+  const key =
+    (labelGroup !== "antigravity" ? labelGroup : null) ?? idPrefix ?? window.id.toLowerCase();
+  if (
+    idPrefix === "gemini" ||
+    idPrefix?.startsWith("gemini-") ||
+    labelGroup?.startsWith("gemini")
+  ) {
+    return { rank: 0, key };
+  }
+  if (
+    idPrefix === "3p" ||
+    idPrefix?.startsWith("3p-") ||
+    labelGroup?.includes("claude") ||
+    labelGroup?.includes("gpt")
+  ) {
+    return { rank: 1, key };
+  }
+  return { rank: 2, key };
+}
+
+function compareUsageWindows(
+  driver: ServerProvider["driver"] | undefined,
+  left: Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,
+  right: Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,
+): number {
+  if (driver === "antigravity") {
+    const leftGroup = antigravityWindowGroup(left);
+    const rightGroup = antigravityWindowGroup(right);
+    return (
+      leftGroup.rank - rightGroup.rank ||
+      leftGroup.key.localeCompare(rightGroup.key) ||
+      WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind] ||
+      left.id.localeCompare(right.id)
+    );
+  }
+  return WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind];
+}
+
+export function sortUsageWindows<
+  T extends Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,
+>(driver: ServerProvider["driver"] | undefined, windows: readonly T[]): readonly T[] {
+  if (driver !== "antigravity" || windows.length < 2) return windows;
+  return [...windows].sort((left, right) => compareUsageWindows(driver, left, right));
+}
+
+function withOrderedWindows(
+  driver: ServerProvider["driver"],
+  limits: ServerProviderUsageLimits,
+): ServerProviderUsageLimits {
+  const windows = sortUsageWindows(driver, limits.windows);
+  return windows === limits.windows ? limits : { ...limits, windows };
+}
+
 export function collectLimitPools(
   accounts: readonly LimitAccount[],
   now: number,
@@ -720,7 +705,7 @@ export function collectLimitPools(
   return [...byDriver].map(([driver, members]) => {
     const orderWindow = members
       .flatMap((account) => account.limits.windows)
-      .sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind])[0];
+      .sort((left, right) => compareUsageWindows(driver, left, right))[0];
     const orderReset = (account: LimitAccount) => {
       const window = account.limits.windows.find(
         (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
@@ -899,7 +884,8 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       resets,
     };
   });
-  return pools.sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind]);
+  const driver = accounts[0]?.driver;
+  return pools.sort((left, right) => compareUsageWindows(driver, left, right));
 }
 
 function limitsNotice(limits: ServerProviderUsageLimits): string | null {
@@ -916,6 +902,10 @@ export function remainingPercent(window: ServerProviderUsageWindow): number {
   return Math.round(100 - Math.max(0, Math.min(100, window.usedPercent)));
 }
 
+export function usageLimitDisplayPercent(remaining: number, showUsed: boolean): number {
+  return showUsed ? 100 - remaining : remaining;
+}
+
 function resetMillis(window: ServerProviderUsageWindow): number | null {
   if (window.resetsAt === undefined) return null;
   const at = Date.parse(window.resetsAt);
@@ -930,7 +920,7 @@ export function elapsedShare(window: ServerProviderUsageWindow, now: number): nu
   return Math.max(0, Math.min(1, (length - (resetsAt - now)) / length));
 }
 
-// Bars show quota remaining, so even pace tracks time remaining.
+// The remaining view places even pace at time remaining.
 export function paceRemainingPercent(
   window: ServerProviderUsageWindow,
   now: number,
@@ -1077,22 +1067,31 @@ export function antigravityWindowLimitsModel(
   const base = model?.slice(model.lastIndexOf("/") + 1);
   // An alias such as "fast" may route to either quota, so both hold it back.
   if (base === undefined || !/^(gemini|claude|gpt)/.test(base)) return true;
-  return antigravityQuotaFamily(window.id) === antigravityQuotaFamily(base);
+  const pool = antigravityQuotaFamily(window.id);
+  const family = antigravityQuotaFamily(base);
+  // `agy usage` reports one Gemini pool; the hub splits Argon and Carbon out of it.
+  return pool === family || (pool === "gemini" && family !== "shared");
 }
 
 /** The hub accounts that serve a model: those that list it, else every account of the driver. */
+/** The model id a hub lists for `model`. */
+export function hubModelSlug(sources: UsageLimitSourceSnapshots, model: string): string {
+  // Claude Code's 1M-context suffix is not part of the model id a hub routes.
+  const full = model.replace(/\[1m\]$/i, "");
+  // The hub routes a thinking suffix such as "gpt-5.2(high)" by its base model when one lists it.
+  const base = full.replace(/\([^)]*\)$/, "");
+  const lists = sources.some((source) =>
+    source.accounts.some((account) => account.models?.includes(base)),
+  );
+  return lists ? base : full;
+}
+
 export function hubRoutes(
   sources: UsageLimitSourceSnapshots,
   driver: ServerProvider["driver"],
   model: string | null,
 ): (account: UsageLimitSourceAccount) => boolean {
-  // Claude Code's 1M-context suffix is not part of the model id a hub routes.
-  const full = model?.replace(/\[1m\]$/i, "");
-  // The hub routes a thinking suffix such as "gpt-5.2(high)" by its base model when one lists it.
-  const base = full?.replace(/\([^)]*\)$/, "");
-  const lists = (id: string | undefined) =>
-    sources.some((source) => source.accounts.some((account) => account.models?.includes(id ?? "")));
-  const slug = lists(base) ? base : full;
+  const slug = model === null ? undefined : hubModelSlug(sources, model);
   const listed = (account: UsageLimitSourceAccount) =>
     slug !== undefined && account.models?.includes(slug) === true;
   const serving = new Set(
@@ -1206,6 +1205,7 @@ export function collectProviderUsageLimits(
         Date.parse(hubCredits.account.usageLimits.checkedAt) >
           Date.parse(credits.limits.checkedAt));
     const shownCredits = showHubCredits ? hubResetCredits : credits?.limits.resetCredits;
+    const orderedLimits = withOrderedWindows(provider.driver, limits);
     accounts.push({
       id: provider.instanceId,
       driver: provider.driver,
@@ -1223,7 +1223,7 @@ export function collectProviderUsageLimits(
       ...(provider.displayName ? { displayName: provider.displayName } : {}),
       ...(provider.accentColor ? { accentColor: provider.accentColor } : {}),
       ...(provider.auth.email ? { email: provider.auth.email } : {}),
-      limits: shownCredits ? { ...limits, resetCredits: shownCredits } : limits,
+      limits: shownCredits ? { ...orderedLimits, resetCredits: shownCredits } : orderedLimits,
     });
   }
   for (const source of shownHubs) {
@@ -1247,7 +1247,7 @@ export function collectProviderUsageLimits(
           : {}),
         ...(account.plan ? { plan: account.plan } : {}),
         ...(account.email ? { email: account.email } : {}),
-        limits: account.usageLimits,
+        limits: withOrderedWindows(account.driver, account.usageLimits),
       });
     }
     if (source.error && (matching.length > 0 || source.accounts.length === 0)) {

@@ -11,18 +11,7 @@ const NETWORK_SECURITY_CONFIG = `<?xml version="1.0" encoding="utf-8"?>
       <certificates src="system" />
       <certificates src="user" />
     </trust-anchors>
-  </base-config>${
-    Number(process.env.T3CODE_PRISM_ANDROID_VERSION_CODE) > 0
-      ? `
-  <domain-config cleartextTrafficPermitted="false">
-    <domain includeSubdomains="true">netbird.cloud</domain>
-    <trust-anchors>
-      <certificates src="system" />
-      <certificates src="@raw/prism_netbird_ca" />
-    </trust-anchors>
-  </domain-config>`
-      : ""
-  }
+  </base-config>
 </network-security-config>
 `;
 
@@ -57,14 +46,6 @@ function withNetworkSecurityConfigResource(config) {
       );
       fs.mkdirSync(xmlDir, { recursive: true });
       fs.writeFileSync(path.join(xmlDir, "network_security_config.xml"), NETWORK_SECURITY_CONFIG);
-      if (Number(process.env.T3CODE_PRISM_ANDROID_VERSION_CODE) > 0) {
-        const rawDir = path.join(xmlDir, "..", "raw");
-        fs.mkdirSync(rawDir, { recursive: true });
-        fs.copyFileSync(
-          path.join(__dirname, "prism-netbird-ca.crt"),
-          path.join(rawDir, "prism_netbird_ca.crt"),
-        );
-      }
       return config;
     },
   ]);

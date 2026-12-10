@@ -28,6 +28,7 @@ interface NativeMarkdownProps extends SharedViewProps {
   linkMenusJson?: string;
   hugsContent?: boolean;
   preserveSoftBreaks?: boolean;
+  literalMath?: boolean;
   blockSlotsJson?: string;
   streaming?: boolean;
 }
@@ -51,6 +52,9 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
   hugsContent: (view, hugsContent) => {
     view.hugsContent = hugsContent ?? false;
+  },
+  literalMath: (view, literalMath) => {
+    view.literalMath = literalMath ?? false;
   },
   preserveSoftBreaks: (view, preserveSoftBreaks) => {
     view.preserveSoftBreaks = preserveSoftBreaks ?? false;
@@ -252,6 +256,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       hugsContent={props.variant === "userBubble"}
       // apps/mobile's `preserveSoftBreaks`: a line break the user typed stays a line break.
       preserveSoftBreaks={props.variant === "userBubble"}
+      literalMath={props.variant === "userBubble"}
       blockSlotsJson={props.blockSlotsJson ?? ""}
       markdown={preparedText}
       streaming={props.streaming ?? false}

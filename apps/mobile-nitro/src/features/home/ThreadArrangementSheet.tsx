@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -40,7 +41,11 @@ import {
   useThreadListNow,
 } from "../../state/threadList.ts";
 import { pendingThreadOrderAtom, threadDropBusyAtom } from "../../state/threadOrder.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import {
+  steadyNavigationThreadShellsAtom,
+  steadyShellsHoldingEnvironmentIdsAtom,
+  useLiveThreadRows,
+} from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -197,7 +202,10 @@ export function ThreadArrangementSheet() {
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeArea("top", "bottom", "left", "right");
-  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const threads = useAtomValue(steadyNavigationThreadShellsAtom);
+  // Moves plan from the server's rows, so the sheet lists them as they come.
+  useLiveThreadRows();
+  const holdingEnvironmentIds = useAtomValue(steadyShellsHoldingEnvironmentIdsAtom);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
@@ -227,7 +235,7 @@ export function ThreadArrangementSheet() {
       active: boringSidebarEnabled
         ? sortWorkingThreadsBySend(active)
         : workingShelfEnabled
-          ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt)
+          ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
           : active,
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
@@ -239,20 +247,24 @@ export function ThreadArrangementSheet() {
   const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
 
   const planners = useMemo(() => {
-    const planner = (section: "pinned" | "active") =>
-      createThreadMovePlanner({
+    const planner = (section: "pinned" | "active") => {
+      const reorderable =
+        section === "pinned"
+          ? listEnvironments.pinReorderEnvironmentIds
+          : activeAutoSorted
+            ? new Set<EnvironmentId>()
+            : listEnvironments.activeReorderEnvironmentIds;
+      return createThreadMovePlanner({
         ordered: sections[section],
         allThreads: threads,
         section,
-        reorderableEnvironmentIds:
-          section === "pinned"
-            ? listEnvironments.pinReorderEnvironmentIds
-            : activeAutoSorted
-              ? new Set()
-              : listEnvironments.activeReorderEnvironmentIds,
+        reorderableEnvironmentIds: new Set(
+          [...reorderable].filter((id) => !holdingEnvironmentIds.has(id)),
+        ),
       });
+    };
     return { pinned: planner("pinned"), active: planner("active") };
-  }, [sections, threads, listEnvironments, activeAutoSorted]);
+  }, [sections, threads, listEnvironments, activeAutoSorted, holdingEnvironmentIds]);
 
   const rows = useMemo(() => {
     const result: Row[] = [];
@@ -512,8 +524,9 @@ export function ThreadArrangementSheet() {
                 dropBusy ||
                 pendingOrder !== null ||
                 (thread !== undefined &&
-                  !listEnvironments.pinReorderEnvironmentIds.has(thread.environmentId) &&
-                  !listEnvironments.activeReorderEnvironmentIds.has(thread.environmentId));
+                  (holdingEnvironmentIds.has(thread.environmentId) ||
+                    (!listEnvironments.pinReorderEnvironmentIds.has(thread.environmentId) &&
+                      !listEnvironments.activeReorderEnvironmentIds.has(thread.environmentId))));
 
               return (
                 <ArrangementRow
@@ -647,7 +660,7 @@ export function ThreadArrangementSheet() {
               {visiblePreview.thread.title}
             </Text>
             {visiblePreview.destination?.section ? (
-              <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+              <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
                 {threadDragAction(
                   visiblePreview.sourceSection,
                   visiblePreview.destination.section,

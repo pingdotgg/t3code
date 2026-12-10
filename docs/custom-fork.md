@@ -1,8 +1,8 @@
 # The T3 Code fork
 
 **`main`** is the fork and the default branch: upstream T3 Code nightlies plus
-the patches listed in `.fork-kit.toml` (account fallback, placement profiles and
-the Prism Android app), and the workflows that sync and release it. Feature
+the patches listed in `.fork-kit.toml` (placement profiles, thread moves, public
+preview shares and the Prism Android app), and the workflows that sync and release it. Feature
 work lands here through pull requests.
 
 ## Keeping up with upstream

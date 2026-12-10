@@ -111,11 +111,12 @@ function withoutPlanAgentOption(caps: ModelCapabilities): ModelCapabilities {
       if (options.length === 0) {
         return [];
       }
+      const { currentValue: storedValue, ...rest } = descriptor;
       const currentValue =
-        descriptor.currentValue && options.some((option) => option.id === descriptor.currentValue)
-          ? descriptor.currentValue
-          : (options.find((option) => option.isDefault)?.id ?? options[0]?.id);
-      return [{ ...descriptor, options, ...(currentValue ? { currentValue } : {}) }];
+        storedValue && options.some((option) => option.id === storedValue)
+          ? storedValue
+          : options.find((option) => option.isDefault)?.id;
+      return [{ ...rest, options, ...(currentValue ? { currentValue } : {}) }];
     }),
   };
 }

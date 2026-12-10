@@ -35,6 +35,7 @@ internal object TokenDecodeProbe {
     val entry = entries.incrementAndGet()
     onEntry?.invoke(entry)
   }
+
   fun publish() {
     publications.incrementAndGet()
   }

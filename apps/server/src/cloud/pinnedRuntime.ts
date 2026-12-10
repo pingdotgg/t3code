@@ -29,11 +29,22 @@ import * as HttpObservability from "@t3tools/shared/httpObservability";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
-import { isExactServiceVersion, parseServiceState, SERVICE_STATE_FILE } from "./serviceProtocol.ts";
+import {
+  isExactServiceVersion,
+  parseServiceState,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+  SERVICE_STATE_FILE,
+} from "./serviceProtocol.ts";
 
 const PINNED_RUNTIME_DIR = "runtime";
 const PINNED_RUNTIME_INSTALL_TIMEOUT = Duration.minutes(10);
 const PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1);
+// A trickling connection never stalls, so the stall bound alone let one bad path run at
+// 9-17 KB/s for 14 minutes. Under this rate across a window, the attempt reconnects and
+// resumes by Range, on a fresh path more often than not.
+const PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS = Duration.toMillis(Duration.seconds(60));
+const PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW = 3 * 1024 * 1024;
+const TRICKLE_DESCRIPTION = "download stayed below the minimum throughput";
 const PINNED_RUNTIME_ARCHIVE_FILE = "t3-runtime-archive";
 // Separate layers share one install lock across this process.
 const pinnedRuntimeInstallLock = Semaphore.makeUnsafe(1);
@@ -139,6 +150,13 @@ const isTransientDownloadFailure = (
   return status !== undefined && (status >= 500 || status === 429 || status === 408);
 };
 
+// Each trickle reconnect keeps the bytes it held, so a genuinely slow link still finishes
+// instead of spending the retry budget meant for failures.
+const isTrickle = (error: HttpClientError.HttpClientError | Cause.TimeoutError): boolean =>
+  error._tag !== "TimeoutError" &&
+  error.reason._tag === "DecodeError" &&
+  error.reason.description === TRICKLE_DESCRIPTION;
+
 const CONTENT_RANGE = /^bytes (\d+)-\d+\/(\d+|\*)$/;
 
 const concatChunks = (chunks: ReadonlyArray<Uint8Array>, length: number): Uint8Array => {
@@ -236,8 +254,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
   // Bytes from earlier attempts outlive the retry so a stalled download resumes with Range.
   let chunks: Array<Uint8Array> = [];
   let received = 0;
-  // Bound stalls while holding the install lock, but allow transfers that keep
-  // receiving bytes to finish regardless of their total duration.
+  // Bound stalls and unusable trickles while holding the install lock; a transfer that keeps
+  // receiving bytes at a usable rate finishes regardless of its total duration.
   return yield* Effect.suspend(() => {
     if (!resume) {
       chunks = [];
@@ -277,6 +295,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
             }),
           });
         }
+        // Reconnecting a trickle only helps when the held bytes carry over.
+        const checkThroughput = resume && (contentRange !== null || received === 0);
         if (contentRange === null) {
           chunks = [];
           received = 0;
@@ -287,16 +307,47 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
         const total = Number.isFinite(length) && length > 0 ? length : undefined;
         onProgress?.({ stage: "download", received, total });
         const attemptStart = received;
+        // The window starts at the first byte, so the retry backoff is not charged to the link.
+        let windowStart: number | undefined;
+        let windowBytes = 0;
+        let slowWindow = false;
         yield* response.stream.pipe(
           Stream.timeoutOrElse({
             duration: PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT,
             orElse: () => Stream.fail(new Cause.TimeoutError()),
           }),
           Stream.runForEach((chunk) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               chunks.push(chunk);
               received += chunk.byteLength;
               onProgress?.({ stage: "download", received, total });
+              // Only a lengthless response can end on a chunk that closes a slow window
+              // with nothing left to send, so its verdict waits for the next byte.
+              let trickled = slowWindow;
+              slowWindow = false;
+              const now = yield* Clock.currentTimeMillis;
+              windowStart ??= now;
+              windowBytes += chunk.byteLength;
+              if (
+                checkThroughput &&
+                now - windowStart >= PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS
+              ) {
+                const slow = windowBytes < PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW;
+                windowStart = now;
+                windowBytes = 0;
+                if (slow) {
+                  if (total === undefined) slowWindow = true;
+                  else if (received < total) trickled = true;
+                }
+              }
+              if (!trickled) return;
+              return yield* new HttpClientError.HttpClientError({
+                reason: new HttpClientError.DecodeError({
+                  request: response.request,
+                  response,
+                  description: TRICKLE_DESCRIPTION,
+                }),
+              });
             }),
           ),
         );
@@ -322,6 +373,7 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
         return concatChunks(chunks, received);
       }),
     ),
+    Effect.retry({ while: isTrickle }),
     Effect.retry({ ...DOWNLOAD_RETRY, while: isTransientDownloadFailure }),
     Effect.mapError(
       (cause) =>
@@ -669,6 +721,32 @@ export function launcherOwnsVersionsDir(
   return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
+/**
+ * A launch agent's PATH names the runtime it was installed with, and a launcher started before an
+ * update keeps passing that on. Point it at this runtime so agent shells run this `t3`.
+ */
+export const pointServicePathAtRuntime = Effect.fn("pinnedRuntime.pointServicePathAtRuntime")(
+  function* (baseDir: string, version: string) {
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const environment = yield* HostProcess.Environment;
+    const servicePath = environment.PATH;
+    if (environment[SERVICE_LAUNCHER_CONTEXT_ENV] === undefined || servicePath === undefined)
+      return;
+    const versionsDir = pinnedRuntimeVersionsDir(path, baseDir);
+    const { versionDir } = pinnedRuntimePaths(path, baseDir, version, platform);
+    const delimiter = platform === "win32" ? ";" : ":";
+    environment.PATH = servicePath
+      .split(delimiter)
+      .map((directory) =>
+        directory !== "" && launcherOwnsVersionsDir(path, versionsDir, directory)
+          ? versionDir
+          : directory,
+      )
+      .join(delimiter);
+  },
+);
+
 /** Node preserves argv0's spelling; resolve bare names on PATH to find the launcher symlink. */
 export const resolveLauncherPath = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -762,19 +840,21 @@ export const readPosixLauncherTarget = Effect.fn("cloud.pinned_runtime.read_posi
 );
 
 /**
- * The `t3` this executable was started through on macOS or Linux: a legacy symlink into this
- * home's runtime/versions, or, since a script execs the executable and argv0 names it, an unedited
- * {@link posixLauncherScript} that runs it.
+ * The `t3` launchers that may have started this executable on macOS or Linux: the legacy symlink
+ * into this home's runtime/versions it was run through, if any, then, since a script execs the
+ * executable and argv0 names it, every unedited {@link posixLauncherScript} that runs it, PATH first.
  */
-export const findPosixLauncher = Effect.fn("cloud.pinned_runtime.find_posix_launcher")(
+export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_launchers")(
   function* (input: { readonly launchedAs: string; readonly versionsDir: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
+    const launchers: Array<string> = [];
     const linkTarget = yield* fs.readLink(input.launchedAs).pipe(Effect.option);
     if (Option.isSome(linkTarget)) {
       const resolved = path.resolve(path.dirname(input.launchedAs), linkTarget.value);
-      return isVersionExecutable(path, input.versionsDir, resolved) ? input.launchedAs : undefined;
+      if (!isVersionExecutable(path, input.versionsDir, resolved)) return launchers;
+      launchers.push(input.launchedAs);
     }
     const realPath = (file: string) =>
       fs.realPath(file).pipe(Effect.orElseSucceed(() => undefined));
@@ -785,7 +865,7 @@ export const findPosixLauncher = Effect.fn("cloud.pinned_runtime.find_posix_laun
       realVersionsDir === undefined ||
       !isVersionExecutable(path, realVersionsDir, executable)
     ) {
-      return undefined;
+      return launchers;
     }
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(input.versionsDir), "launchers"))
@@ -808,16 +888,22 @@ export const findPosixLauncher = Effect.fn("cloud.pinned_runtime.find_posix_laun
     for (const candidate of candidates) {
       // The script itself, so an alias that links to it keeps working.
       const script = yield* realPath(candidate);
-      if (script === undefined) continue;
+      if (script === undefined || launchers.includes(script)) continue;
       // Like the shell, pass over a script nobody can execute.
       const info = yield* fs.stat(script).pipe(Effect.option);
       if (Option.isNone(info) || (info.value.mode & 0o111) === 0) continue;
       const target = yield* readPosixLauncherTarget(script);
-      if (target !== undefined && (yield* realPath(target)) === executable) return script;
+      if (target !== undefined && (yield* realPath(target)) === executable) launchers.push(script);
     }
-    return undefined;
+    return launchers;
   },
 );
+
+/** The first of {@link findPosixLaunchers}: the launcher a user most likely ran. */
+export const findPosixLauncher = (input: {
+  readonly launchedAs: string;
+  readonly versionsDir: string;
+}) => findPosixLaunchers(input).pipe(Effect.map((launchers) => launchers[0]));
 
 /** Writes {@link posixLauncherScript} at `launcher` in one rename, replacing a legacy symlink rather than writing through it. */
 export const writePosixLauncher = Effect.fn("cloud.pinned_runtime.write_posix_launcher")(

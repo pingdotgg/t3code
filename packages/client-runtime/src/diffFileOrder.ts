@@ -21,11 +21,14 @@ const GENERATED_FILE_NAMES = new Set([
   "packages.lock.json",
   "Pipfile.lock",
   "poetry.lock",
+  "pdm.lock",
   "uv.lock",
   "flake.lock",
   "Podfile.lock",
+  "Package.resolved",
   "pubspec.lock",
   "mix.lock",
+  ".terraform.lock.hcl",
 ]);
 const GENERATED_DIRECTORIES = new Set([
   "__snapshots__",

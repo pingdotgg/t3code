@@ -757,13 +757,13 @@ describe("makeManagedServerProvider", () => {
             refreshOnInterval: false,
           });
           yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
-          yield* provider.refreshUsage!;
+          yield* provider.refreshUsage!();
           assert.strictEqual(yield* Ref.get(providerChecks), 1);
           assert.strictEqual(yield* Ref.get(usageChecks), 1);
           const sameAccount = yield* provider.getSnapshot;
           assert.deepStrictEqual(sameAccount.usageLimits, updatedLimits);
           assert.strictEqual(sameAccount.auth.label, "Pro");
-          yield* provider.refreshUsage!;
+          yield* provider.refreshUsage!();
           const switched = yield* provider.getSnapshot;
           assert.strictEqual(switched.auth.email, "b@example.com");
           assert.deepStrictEqual(switched.usageLimits, switchedFailure);

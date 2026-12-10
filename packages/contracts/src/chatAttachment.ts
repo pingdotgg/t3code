@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
   IsoDateTime,
@@ -15,6 +16,8 @@ export const PROVIDER_SEND_TURN_MAX_ATTACHMENTS = 100;
 export const PROVIDER_SEND_TURN_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES = 80 * 1024 * 1024;
 export const PROVIDER_SEND_TURN_MAX_FILE_BYTES = 50 * 1024 * 1024;
+/** A person on a direct route (this machine or Tailscale) may send files past the usual cap. */
+export const PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 export const PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES = [
   "image/gif",
   "image/jpeg",
@@ -158,18 +161,51 @@ export type ChatImageAttachment = typeof ChatImageAttachment.Type;
 export const PastedTextAttachmentSource = Schema.TaggedStruct("pasted-text", {});
 export type PastedTextAttachmentSource = typeof PastedTextAttachmentSource.Type;
 
-export const ChatFileAttachment = Schema.Struct({
+const chatFileAttachmentFields = (maxBytes: number) => ({
   type: Schema.Literal("file"),
   id: ChatAttachmentId,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
   mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
   sizeBytes: NonNegativeInt.check(
     Schema.isGreaterThanOrEqualTo(1),
-    Schema.isLessThanOrEqualTo(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+    Schema.isLessThanOrEqualTo(maxBytes),
   ),
   /** Keep path-only so agents inspect selectively without consuming the context folding preserves. */
   source: Schema.optional(PastedTextAttachmentSource),
 });
+
+/** Files an agent tool may name stay within the usual cap. */
+export const AgentChatFileAttachment = Schema.Struct(
+  chatFileAttachmentFields(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+);
+
+const directFileAttachmentFields = chatFileAttachmentFields(
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+);
+// Older clients and servers refuse a `sizeBytes` past the usual cap and fail the whole thread, so
+// a larger file is written with `sizeBytes` held at that cap and its real size in `fullSizeBytes`.
+export const ChatFileAttachment = Schema.Struct({
+  ...directFileAttachmentFields,
+  fullSizeBytes: Schema.optionalKey(directFileAttachmentFields.sizeBytes),
+}).pipe(
+  Schema.decodeTo(
+    Schema.Struct(directFileAttachmentFields),
+    SchemaTransformation.transform({
+      decode: ({ fullSizeBytes, ...file }) => ({
+        ...file,
+        sizeBytes: fullSizeBytes ?? file.sizeBytes,
+      }),
+      encode: (file) =>
+        file.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+          ? {
+              ...file,
+              sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+              fullSizeBytes: file.sizeBytes,
+            }
+          : file,
+    }),
+  ),
+);
 export type ChatFileAttachment = typeof ChatFileAttachment.Type;
 
 /** Accepts unknown attachment types for older readers; malformed known types must fail their own schema. */

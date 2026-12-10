@@ -11,6 +11,7 @@ import {
   repositoryGroupingKeyOf,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { trimMessageText } from "@t3tools/shared/model";
 import {
   buildNewThreadLink,
   PROMPT_LINK_MAX_PROMPT_LENGTH,
@@ -36,7 +37,7 @@ export function promptLinkFor(
     readonly model: string | null;
   },
 ): string | null {
-  const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : prompt.trim();
+  const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : trimMessageText(prompt);
   if (trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
   if (sanitizeLinkedPrompt(trimmed).text.length === 0) return null;
   return buildNewThreadLink({ prompt: trimmed, ...context, origin: configuredHostedAppUrl() });

@@ -370,6 +370,7 @@ export function ThreadRowsScreen() {
                   fontWeight={active ? "bold" : "medium"}
                   color={active ? theme.foreground : theme.muted}
                   numberOfLines={1}
+                  iosRenderer="core-text"
                 >
                   {value ? m(msg("Multiple environments")) : m(msg("One environment"))}
                 </Text>
@@ -492,6 +493,7 @@ export function ThreadRowsScreen() {
                         fontWeight="medium"
                         color={line === "hidden" ? theme.secondary : theme.foreground}
                         numberOfLines={1}
+                        iosRenderer="core-text"
                       >
                         {tokenShortLabel(token, m)}
                       </Text>

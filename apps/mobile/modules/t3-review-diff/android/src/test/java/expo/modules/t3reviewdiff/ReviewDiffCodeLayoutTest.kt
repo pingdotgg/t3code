@@ -147,6 +147,7 @@ class ReviewDiffCodeLayoutTest {
     val context = RuntimeEnvironment.getApplication()
     val drawing = ReviewDiffCanvasDrawing(context)
     val style = DiffStyle.defaults(1f)
+
     fun assertFresh(
       rows: List<DiffRow>,
       tokens: Map<String, List<DiffToken>> = emptyMap(),

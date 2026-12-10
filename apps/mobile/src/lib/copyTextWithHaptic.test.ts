@@ -18,6 +18,7 @@ vi.mock("expo-haptics", () => ({
   selectionAsync: mocks.selectionAsync,
 }));
 
+import { subscribeClipboardWriteStart } from "./clipboardWriteObserver";
 import { tryCopyTextWithHaptic } from "./copyTextWithHaptic";
 
 describe("copyTextWithHaptic", () => {
@@ -57,5 +58,22 @@ describe("copyTextWithHaptic", () => {
     expect(diagnostics).not.toContain("private-state");
     expect(diagnostics).not.toContain("private-code");
     expect(diagnostics).not.toContain("cause");
+  });
+
+  it("notifies clipboard-write observers before writing so pending async copies cancel", async () => {
+    const events: string[] = [];
+    mocks.setStringAsync.mockImplementationOnce(async (value: string) => {
+      events.push(`clipboard:${value}`);
+    });
+    const unsubscribe = subscribeClipboardWriteStart(() => {
+      events.push("cancel-pending");
+    });
+    try {
+      const copied = await tryCopyTextWithHaptic("https://example.com/link");
+      expect(copied).toBe(true);
+      expect(events).toEqual(["cancel-pending", "clipboard:https://example.com/link"]);
+    } finally {
+      unsubscribe();
+    }
   });
 });

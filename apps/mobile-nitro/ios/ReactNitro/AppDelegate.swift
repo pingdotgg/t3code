@@ -20,6 +20,7 @@ final class AppDelegate: NitroUIAppDelegate {
   ) -> Bool {
     Self.markStartupPhase("App delegate entered")
     T3StartupPrefetch.shared.start()
+    T3RenderWarmup.start()
     nitroUIRegisterAppModules()
     registerDevLoader()
     T3AppEvents.shared.install()

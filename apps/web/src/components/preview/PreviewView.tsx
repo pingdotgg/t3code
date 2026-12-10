@@ -5,7 +5,6 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
-  DesktopPreviewRecordingArtifact,
   DesktopPreviewScreenshotArtifact,
 } from "@t3tools/contracts";
 import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
@@ -22,6 +21,7 @@ import {
   type ScopedThreadRef,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   PREVIEW_ZOOM_LEVELS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAdjustInput,
 } from "@t3tools/contracts";
 import {
@@ -83,6 +83,7 @@ import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu"
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
 import { browserResponsiveViewportForToggle, useBrowserDefaults } from "~/browser/browserDefaults";
 import { BrowserDeviceToolbar } from "~/browser/BrowserDeviceToolbar";
+import { lockedViewportAspectRatio } from "~/browser/browserDeviceToolbarState";
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT } from "~/browser/browserViewportLayout";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
@@ -109,6 +110,7 @@ import {
   isBrowserRecordingStartCancelledError,
   startBrowserRecording,
   stopBrowserRecording,
+  type SavedBrowserRecording,
   useActiveBrowserRecordingTabIds,
 } from "~/browser/browserRecording";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -118,9 +120,10 @@ import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 type SavedCaptureArtifact = Pick<
-  DesktopPreviewScreenshotArtifact | DesktopPreviewRecordingArtifact,
+  DesktopPreviewScreenshotArtifact | SavedBrowserRecording,
   "id" | "path" | "mimeType" | "sizeBytes"
->;
+> &
+  Pick<SavedBrowserRecording, "blob">;
 
 interface Props {
   threadRef: ScopedThreadRef;
@@ -243,7 +246,7 @@ export function PreviewView({
   const serverOwnsRendering = snapshot?.runtime === "server";
   const serverSurfaceRef = useRef<ServerBrowserHandle | null>(null);
   const serverSurfaceBoxRef = useRef<HTMLDivElement | null>(null);
-  const [serverAspectRatioLocked, setServerAspectRatioLocked] = useState(false);
+  const [serverAspectRatio, setServerAspectRatio] = useState<number | null>(null);
   const [serverToolbarWidth, setServerToolbarWidth] = useState(0);
   const serverToolbarShown =
     snapshot?.runtime === "server" && (snapshot.viewport ?? FILL_PREVIEW_VIEWPORT)._tag !== "fill";
@@ -275,6 +278,10 @@ export function PreviewView({
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";
   const viewport = snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT;
+  const serverLockedAspectRatio = lockedViewportAspectRatio(serverAspectRatio, viewport);
+  if (viewport._tag !== "fill" && serverLockedAspectRatio !== serverAspectRatio) {
+    setServerAspectRatio(serverLockedAspectRatio);
+  }
   const browserDefaults = useBrowserDefaults();
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
@@ -298,7 +305,9 @@ export function PreviewView({
       return activeProfileId;
     }
     const result = await openPreviewSession({ openPreview: open, threadRef, url: resolvedUrl });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (result._tag === "Success") {
+      useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId);
+    } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       if (isBrowserSettingsReadError(error)) {
         toastManager.add({
@@ -526,7 +535,11 @@ export function PreviewView({
   };
   const moreMenuActions: PreviewMoreMenuActions | null = serverOwnsRendering
     ? {
-        hardReload: () => void adjustServerTab({ hardReload: true }),
+        // The desktop asks before leaving a page that blocks unload; the server asks only viewers.
+        hardReload:
+          nativeServerTab && previewBridge
+            ? desktopCall(previewBridge.hardReload)
+            : () => void adjustServerTab({ hardReload: true }),
         setColorScheme: (colorScheme) => void adjustServerTab({ colorScheme }),
         zoomIn: handleZoomIn,
         zoomOut: handleZoomOut,
@@ -592,13 +605,31 @@ export function PreviewView({
       type: artifact.mimeType,
     });
     if (!limit) return wrongChat;
-    if ("error" in limit) return limit.error;
-    // Checked before reading so an oversized recording never crosses IPC.
-    if (artifact.sizeBytes > limit.maxBytes) {
-      return fileAttachmentTooLargeMessage(name, limit.maxBytes, m);
+    const maxBytes = "error" in limit ? 0 : limit.maxBytes;
+    // Checked before reading so an oversized recording never crosses IPC, whatever the chat takes.
+    const readableBytes = Math.min(maxBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+    let file: File;
+    if (artifact.sizeBytes <= readableBytes) {
+      const bytes = await bridge.readArtifact(artifact.id, readableBytes);
+      file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
+    } else {
+      const draftKey = composerRef?.current?.getAttachmentTargetKey();
+      // The capture is already a file on this machine, so an agent that may read it gets its path.
+      const byPath = composerRef?.current?.attachLocalFilePathToThread(
+        captureThreadRef,
+        artifact.path,
+      );
+      if (!byPath) return wrongChat;
+      if (await byPath) return null;
+      // Any other agent gets an upload of the recorder's bytes, where the route takes the size.
+      if (artifact.blob === undefined || artifact.sizeBytes > maxBytes) {
+        return "error" in limit
+          ? limit.error
+          : fileAttachmentTooLargeMessage(name, artifact.blob ? maxBytes : readableBytes, m);
+      }
+      if (composerRef?.current?.getAttachmentTargetKey() !== draftKey) return wrongChat;
+      file = new File([artifact.blob], name, { type: artifact.mimeType });
     }
-    const bytes = await bridge.readArtifact(artifact.id, limit.maxBytes);
-    const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
     const staging = composerRef?.current?.attachFilesToThread(captureThreadRef, [file]);
     if (!staging) return wrongChat;
     // The composer reports why its intake declined the file; this only keeps the toast honest.
@@ -1051,8 +1082,8 @@ export function PreviewView({
                 <BrowserDeviceToolbar
                   setting={viewport}
                   width={serverToolbarWidth}
-                  aspectRatio={serverAspectRatioLocked ? viewport.width / viewport.height : null}
-                  onAspectRatioChange={(ratio) => setServerAspectRatioLocked(ratio !== null)}
+                  aspectRatio={serverLockedAspectRatio}
+                  onAspectRatioChange={setServerAspectRatio}
                   onChange={(setting) =>
                     commitBrowserViewportChange(
                       { threadRef, tabId: snapshot.tabId, runtimeTabId },

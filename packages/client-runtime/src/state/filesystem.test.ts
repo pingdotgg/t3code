@@ -131,6 +131,32 @@ describe("filesystem browse model", () => {
     expect(
       getFilesystemBrowseTabCompletion([entry("e\u0301\u0323a"), entry("e\u0323\u0301b")], "e"),
     ).toBeNull();
+    // A decomposed raw prefix that only respells the composed query is not a completion.
+    expect(
+      getFilesystemBrowseTabCompletion([entry("E\u0301"), entry("e\u0301a")], "\u00e9"),
+    ).toBeNull();
+    // The shared prefix never ends inside a flag or a joined emoji.
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f1fa}\u{1f1f8} docs"), entry("\u{1f1fa}\u{1f1e6} docs")],
+        "",
+      ),
+    ).toBeNull();
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f469}\u200d\u{1f4bb} work"), entry("\u{1f469}\u200d\u{1f52c} lab")],
+        "",
+      ),
+    ).toBeNull();
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f1fa}\u{1f1f8} a"), entry("\u{1f1fa}\u{1f1f8} b")],
+        "",
+      ),
+    ).toEqual({
+      name: "\u{1f1fa}\u{1f1f8} ",
+      isComplete: false,
+    });
   });
 });
 

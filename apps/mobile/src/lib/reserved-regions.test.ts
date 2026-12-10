@@ -50,6 +50,7 @@ describe("a bar sharing the top band with the system status", () => {
   const foldedDuo: NativeLayoutMetrics = {
     width: 466,
     height: 678,
+    hasHinge: true,
     horizontalSizeClass: "compact",
     verticalBarEdge: "none",
     safeArea: { top: 82, bottom: 34, left: 0, right: 0 },
@@ -62,6 +63,7 @@ describe("a bar sharing the top band with the system status", () => {
   it.each([
     ["status block on the right", foldedDuo, { height: 82, left: 0, right: 200 }],
     ["no status block (a notch or island)", { ...foldedDuo, reservedRegions: [] }, null],
+    ["the same status block on a device without a hinge", { ...foldedDuo, hasHinge: false }, null],
   ])("%s", (_, metrics, expected) => {
     expect(deriveSharedTopBand(metrics)).toEqual(expected);
   });

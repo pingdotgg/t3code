@@ -21,9 +21,13 @@ import kotlinx.coroutines.withTimeout
 
 internal interface PcmCaptureSource {
   val capacityBytes: Int
+
   fun start()
+
   suspend fun read(buffer: ByteArray, blocking: Boolean): Int
+
   fun stop()
+
   fun release()
 }
 

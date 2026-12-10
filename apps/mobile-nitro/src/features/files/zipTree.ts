@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { msg, part as gtPart, plural } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
@@ -93,7 +94,7 @@ function flatten(
   query: string,
 ): boolean {
   if (node.entry) {
-    if (query && !node.entry.path.toLowerCase().includes(query)) return false;
+    if (query && !foldSearchText(node.entry.path).includes(query)) return false;
     output.push({ node, depth });
     return true;
   }
@@ -115,7 +116,7 @@ export function flattenZipTree(
   query: string,
 ): ReadonlyArray<ZipTreeRow> {
   const output: ZipTreeRow[] = [];
-  const normalized = query.trim().toLowerCase();
+  const normalized = foldSearchText(query.trim());
   for (const node of nodes) flatten(output, node, 0, collapsed, normalized);
   return output;
 }

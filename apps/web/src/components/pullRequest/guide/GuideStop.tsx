@@ -23,6 +23,7 @@ import { DiffWorkerPoolProvider } from "../../DiffWorkerPoolProvider";
 import { Alert, AlertDescription, AlertTitle } from "../../ui/alert";
 import { Button } from "../../ui/button";
 import { Kbd } from "../../ui/kbd";
+import { TooltipPath } from "../../ui/tooltip";
 import { PullRequestDiffStat } from "../pullRequestPresentation";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
 import { GuideExcerpt, type ExcerptCommenting } from "./GuideExcerpt";
@@ -191,7 +192,7 @@ export function GuideStop({
                   return (
                     <li key={file.path} className="border-border/60 not-first:border-t">
                       <Collapsible>
-                        <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+                        <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-2 data-panel-open:flex-wrap px-3 py-2 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
                           <ChevronRightIcon
                             aria-hidden
                             className="size-3.5 shrink-0 text-muted-foreground group-data-panel-open:rotate-90"
@@ -200,11 +201,17 @@ export function GuideStop({
                             aria-hidden
                             className="size-3.5 shrink-0 text-muted-foreground"
                           />
-                          <span className="min-w-0 truncate font-mono text-foreground">
+                          <span className="min-w-0 truncate font-mono text-foreground group-data-panel-open:sr-only">
                             {file.path}
                           </span>
+                          <span
+                            aria-hidden
+                            className="hidden min-w-0 flex-1 font-mono text-foreground group-data-panel-open:block"
+                          >
+                            <TooltipPath>{file.path}</TooltipPath>
+                          </span>
                           {file.note !== undefined && file.note.trim() !== "" ? (
-                            <span className="ml-auto min-w-0 truncate text-muted-foreground @max-[30rem]/guide:hidden">
+                            <span className="ml-auto min-w-0 truncate text-muted-foreground group-data-panel-open:order-last group-data-panel-open:basis-full group-data-panel-open:pl-11 group-data-panel-open:whitespace-normal group-data-panel-open:wrap-anywhere @max-[30rem]/guide:not-group-data-panel-open:hidden">
                               <GuideProse text={file.note} plain />
                             </span>
                           ) : null}

@@ -8,7 +8,11 @@ import type {
 
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { useClosedViewStore } from "~/closedViewStore";
-import { beginPreviewSessionClose, cancelPreviewSessionClose } from "~/previewStateStore";
+import {
+  beginPreviewSessionClose,
+  cancelPreviewSessionClose,
+  markPreviewSessionClosing,
+} from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
@@ -32,7 +36,8 @@ export async function closePreviewSession<E>(
     appAtomRegistry.get(primaryEnvironmentIdAtom),
     input.snapshot,
   );
-  if (!keepMounted) beginPreviewSessionClose(input.threadRef, input.tabId);
+  if (keepMounted) markPreviewSessionClosing(input.threadRef, input.tabId);
+  else beginPreviewSessionClose(input.threadRef, input.tabId);
   const result = await input.closePreview({
     environmentId: input.threadRef.environmentId,
     input: { threadId: input.threadRef.threadId, tabId: input.tabId },

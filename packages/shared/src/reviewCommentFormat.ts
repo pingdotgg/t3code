@@ -1,4 +1,9 @@
-import { diffChangeMarker, formatDiffExcerpt, type DiffExcerptLine } from "./diffExcerpt.ts";
+import {
+  diffChangeMarker,
+  findDiffExcerpt,
+  formatDiffExcerpt,
+  type DiffExcerptLine,
+} from "./diffExcerpt.ts";
 
 /** One diff line a review comment can cover. */
 export type ReviewCommentLine = DiffExcerptLine;
@@ -64,6 +69,37 @@ export function formatReviewSelectedRangeLabel<Line extends ReviewCommentLine>(
   return `${consistentMarker}${firstNumber} to ${consistentMarker}${lastNumber}`;
 }
 
+/**
+ * A queued comment moved onto the lines it quotes in a refreshed file, with its range, excerpt and
+ * label rewritten. Null when the quote is gone or did not move.
+ */
+export function relocateReviewComment<
+  Comment extends {
+    readonly startIndex: number;
+    readonly endIndex: number;
+    readonly rangeLabel: string;
+    readonly diff: string;
+    readonly label?: string;
+  },
+>(comment: Comment, lines: ReadonlyArray<ReviewCommentLine>): Comment | null {
+  const found = findDiffExcerpt(lines, comment.diff, comment.startIndex);
+  if (!found) return null;
+  const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
+  const diff = formatDiffExcerpt(getSelectedReviewCommentLines(target));
+  if (diff === comment.diff && found.startIndex === comment.startIndex) return null;
+  const rangeLabel = formatReviewSelectedRangeLabel(target);
+  const suffix = ` ${comment.rangeLabel}`;
+  return {
+    ...comment,
+    ...found,
+    rangeLabel,
+    diff,
+    ...(comment.label?.endsWith(suffix)
+      ? { label: `${comment.label.slice(0, -suffix.length)} ${rangeLabel}` }
+      : {}),
+  };
+}
+
 function escapeReviewCommentAttribute(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -104,4 +140,46 @@ export function formatReviewCommentContext<Line extends ReviewCommentLine>(
     fence,
     "</review_comment>",
   ].join("\n");
+}
+
+const PULL_REQUEST_GENERATED_ID_PREFIXES = [
+  "pull-request-context",
+  "pull-request-finding",
+  "pull-request-guide-stop",
+  "pr-comment",
+  "pr-reference",
+] as const;
+
+const PULL_REQUEST_USER_SELECTION_ID_PREFIX = "pull-request-selection";
+
+function hasProducerIdPrefix(id: string, prefix: string): boolean {
+  return id.startsWith(`${prefix}:`) || id.startsWith(`${prefix}-`);
+}
+
+/**
+ * Whether a review comment's text was typed by the user rather than generated from PR metadata,
+ * a review guide stop, or an imported PR review comment.
+ */
+export function isUserAuthoredReviewComment(comment: {
+  readonly id?: string | undefined;
+  readonly contextId?: string | undefined;
+  readonly sectionId: string;
+  readonly diff: string;
+  readonly pullRequest?: unknown;
+}): boolean {
+  if (comment.pullRequest !== undefined) return false;
+  if (!comment.sectionId.startsWith("pull-request:")) return true;
+  const rawId = comment.id ?? comment.contextId ?? "";
+  const normalizedId = rawId.startsWith("review-comment_")
+    ? rawId.slice("review-comment_".length)
+    : rawId;
+  if (
+    PULL_REQUEST_GENERATED_ID_PREFIXES.some((prefix) => hasProducerIdPrefix(normalizedId, prefix))
+  ) {
+    return false;
+  }
+  if (hasProducerIdPrefix(normalizedId, PULL_REQUEST_USER_SELECTION_ID_PREFIX)) {
+    return true;
+  }
+  return comment.diff.trim().length > 0;
 }

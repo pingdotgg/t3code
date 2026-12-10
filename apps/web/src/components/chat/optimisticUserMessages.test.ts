@@ -12,7 +12,7 @@ import {
 const threadA = ThreadId.make("thread-a");
 const threadB = ThreadId.make("thread-b");
 
-function message(id: string, previewUrl?: string): ChatMessage {
+function message(id: string, ...previewUrls: string[]): ChatMessage {
   return {
     id: MessageId.make(id),
     role: "user",
@@ -21,18 +21,16 @@ function message(id: string, previewUrl?: string): ChatMessage {
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
     streaming: false,
-    ...(previewUrl
+    ...(previewUrls.length > 0
       ? {
-          attachments: [
-            {
-              type: "image",
-              id: `${id}-image`,
-              name: "image.png",
-              mimeType: "image/png",
-              sizeBytes: 1,
-              previewUrl,
-            },
-          ],
+          attachments: previewUrls.map((previewUrl, index) => ({
+            type: "image",
+            id: `${id}-image-${index}`,
+            name: "image.png",
+            mimeType: "image/png",
+            sizeBytes: 1,
+            previewUrl,
+          })),
         }
       : {}),
   } as ChatMessage;
@@ -45,16 +43,19 @@ describe("optimistic user messages", () => {
     let state = applyOptimisticUserMessagesAction(emptyOptimisticUserMessages(threadA), threadA, [
       message("m1"),
       message("m2", "blob:two"),
+      // A draft image restored after a reload previews from a data URL, not a blob.
+      message("m3", "data:image/png;base64,AA==", "blob:three"),
     ]);
-    state = reconcileOptimisticUserMessages(state, threadA, ids("m1", "m2"));
+    state = reconcileOptimisticUserMessages(state, threadA, ids("m1", "m2", "m3"));
     expect(state.messages).toEqual([]);
-    expect(state.handoff).toEqual({ m2: ["blob:two"] });
+    expect(state.handoff).toEqual({ m2: ["blob:two"], m3: [null, "blob:three"] });
 
     // A cancelled queued run or a rewind removes the server's copy again.
     state = reconcileOptimisticUserMessages(state, threadA, ids());
     expect(state.messages).toEqual([]);
 
     state = dropOptimisticHandoff(state, threadA, MessageId.make("m2"));
+    state = dropOptimisticHandoff(state, threadA, MessageId.make("m3"));
     expect(state.handoff).toEqual({});
   });
 

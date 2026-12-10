@@ -3,6 +3,7 @@ import type {
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadShellPatch,
 } from "@t3tools/contracts";
 import { sameData } from "./sameData.ts";
 
@@ -120,6 +121,21 @@ export function mergeShellSnapshotProjects(
   return { ...next, projects: unchanged ? previous.projects : projects };
 }
 
+export function applyShellStreamThreadPatch(
+  existing: OrchestrationV2ThreadShell,
+  patch: OrchestrationV2ThreadShellPatch,
+): OrchestrationV2ThreadShell {
+  let next: Record<string, unknown> | undefined;
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    next ??= { ...existing };
+    next[key] = value;
+  }
+  if (next === undefined) return existing;
+  const patched = next as OrchestrationV2ThreadShell;
+  return sameData(existing, patched) ? existing : patched;
+}
+
 export function applyShellStreamEvent(
   snapshot: OrchestrationV2ShellSnapshot,
   event: ShellStreamEvent,
@@ -127,6 +143,8 @@ export function applyShellStreamEvent(
   if (event.sequence <= snapshot.snapshotSequence) return snapshot;
 
   switch (event.kind) {
+    case "cursor":
+      return { ...snapshot, snapshotSequence: event.sequence };
     case "project.updated": {
       // Enrichment is async. A project mutation can land with null
       // repositoryIdentity while an earlier snapshot already resolved it.
@@ -166,6 +184,30 @@ export function applyShellStreamEvent(
         // still send archive-located deltas here; remove them from the normal
         // shell instead of growing its persisted cache again.
         archivedThreads: withoutThread(snapshot.archivedThreads),
+        snapshotSequence: event.sequence,
+      };
+    }
+    case "thread.patched": {
+      if (event.location !== "active") {
+        const withoutThread = (threads: OrchestrationV2ShellSnapshot["threads"]) =>
+          threads.filter((thread) => thread.id !== event.threadId);
+        return {
+          ...snapshot,
+          threads: withoutThread(snapshot.threads),
+          archivedThreads: withoutThread(snapshot.archivedThreads),
+          snapshotSequence: event.sequence,
+        };
+      }
+      const existing = snapshot.threads.find((thread) => thread.id === event.threadId);
+      if (existing === undefined) return snapshot;
+      const patched = applyShellStreamThreadPatch(existing, event.patch);
+      if (patched === existing) {
+        return { ...snapshot, snapshotSequence: event.sequence };
+      }
+      return {
+        ...snapshot,
+        threads: upsertById(snapshot.threads, patched),
+        archivedThreads: snapshot.archivedThreads.filter((thread) => thread.id !== event.threadId),
         snapshotSequence: event.sequence,
       };
     }
@@ -210,20 +252,36 @@ export type ShellStreamEvent = Extract<
   { readonly sequence: number }
 >;
 
-/** Apply ordered deltas with one index and at most one new array per collection. */
-export function applyShellStreamEvents(
+/** Apply ordered deltas and report if a patch arrived for a thread absent from the local snapshot. */
+export function applyShellStreamEventsWithStatus(
   snapshot: OrchestrationV2ShellSnapshot,
   events: ReadonlyArray<ShellStreamEvent>,
-): OrchestrationV2ShellSnapshot {
-  // Avoid indexing the whole shell for the common single-event delivery.
-  if (events.length === 1) return applyShellStreamEvent(snapshot, events[0]!);
+): {
+  readonly snapshot: OrchestrationV2ShellSnapshot;
+  readonly missingPatchTarget: boolean;
+} {
+  if (events.length === 1) {
+    const event = events[0]!;
+    if (
+      event.kind === "thread.patched" &&
+      event.location === "active" &&
+      event.sequence > snapshot.snapshotSequence &&
+      !snapshot.threads.some((thread) => thread.id === event.threadId)
+    ) {
+      return { snapshot, missingPatchTarget: true };
+    }
+    return { snapshot: applyShellStreamEvent(snapshot, event), missingPatchTarget: false };
+  }
   const projects = batchRows(snapshot.projects);
   const threads = batchRows(snapshot.threads);
   const archivedThreads = batchRows(snapshot.archivedThreads);
   let sequence = snapshot.snapshotSequence;
+  let missingPatchTarget = false;
   for (const event of events) {
     if (event.sequence <= sequence) continue;
     switch (event.kind) {
+      case "cursor":
+        break;
       case "project.updated":
         projects.set(retainRepositoryIdentity(projects.get(event.project.id), event.project));
         break;
@@ -243,6 +301,22 @@ export function applyShellStreamEvents(
         archivedThreads.remove(id);
         break;
       }
+      case "thread.patched": {
+        const id = event.threadId;
+        if (event.location === "active") {
+          const previous = threads.get(id);
+          if (previous === undefined) {
+            missingPatchTarget = true;
+            break;
+          }
+          const patched = applyShellStreamThreadPatch(previous, event.patch);
+          if (patched !== previous) threads.set(patched);
+        } else {
+          threads.remove(id);
+        }
+        archivedThreads.remove(id);
+        break;
+      }
       case "thread.removed":
         threads.remove(event.threadId);
         archivedThreads.remove(event.threadId);
@@ -250,14 +324,28 @@ export function applyShellStreamEvents(
       default:
         continue;
     }
+    if (missingPatchTarget) break;
     sequence = event.sequence;
   }
-  if (sequence === snapshot.snapshotSequence) return snapshot;
+  if (sequence === snapshot.snapshotSequence) {
+    return { snapshot, missingPatchTarget };
+  }
   return {
-    ...snapshot,
-    snapshotSequence: sequence,
-    projects: projects.finish(),
-    threads: threads.finish(),
-    archivedThreads: archivedThreads.finish(),
+    snapshot: {
+      ...snapshot,
+      snapshotSequence: sequence,
+      projects: projects.finish(),
+      threads: threads.finish(),
+      archivedThreads: archivedThreads.finish(),
+    },
+    missingPatchTarget,
   };
+}
+
+/** Apply ordered deltas with one index and at most one new array per collection. */
+export function applyShellStreamEvents(
+  snapshot: OrchestrationV2ShellSnapshot,
+  events: ReadonlyArray<ShellStreamEvent>,
+): OrchestrationV2ShellSnapshot {
+  return applyShellStreamEventsWithStatus(snapshot, events).snapshot;
 }

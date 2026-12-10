@@ -21,6 +21,7 @@ import {
   appendComposerDraftAttachments,
   composerContextImportsAtom,
   createComposerDraftContextHistory,
+  cutComposerDraftImageIds,
   getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
   insertComposerDraftContext,
@@ -114,6 +115,7 @@ export function ComposerEditor({
     setComposerContextImporting(draftKey, true);
     const settled = await settlePromise(async () => {
       const retained = getComposerDraftAfterSelection(draftKey, insertion);
+      const cutImageIds = cutComposerDraftImageIds(retained, environmentId);
       const result = await importComposerContextClipboard(
         clipboard,
         retained.attachments.length,
@@ -121,14 +123,24 @@ export function ComposerEditor({
         retained.context?.records.length ?? 0,
         environmentId,
         linkedEnvironments,
-        queuedEditAttachmentIds(draftKey),
+        new Set([...queuedEditAttachmentIds(draftKey), ...cutImageIds.keys()]),
       );
       if (signal.aborted) return;
       if (!result) {
         insertComposerDraftText(draftKey, clipboard.text, insertion);
         return;
       }
-      if (!insertComposerDraftContext(draftKey, result, insertion)) {
+      const records = result.context.records.map((record) => {
+        const reused = "attachmentId" in record ? cutImageIds.get(record.attachmentId) : undefined;
+        return reused ? { ...record, attachmentId: reused } : record;
+      });
+      if (
+        !insertComposerDraftContext(
+          draftKey,
+          { ...result, context: { ...result.context, records } },
+          insertion,
+        )
+      ) {
         Dialog.alert(
           gt`Could not paste context`,
           gt`Remove some attachments or context items from the draft, then paste again.`,

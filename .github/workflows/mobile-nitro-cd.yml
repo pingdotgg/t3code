@@ -157,6 +157,18 @@ jobs:
           )
           echo "NITRO_ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
 
+      # Each finished upload saves a record under its own key, so the prefix restores the
+      # newest. Uploads run one at a time, so the previous one has saved its record by now.
+      - name: Restore the record of the last upload
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nitro-ios-upload
+          key: nitro-ios-testflight-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            nitro-ios-testflight-v1-
+
+      # App Store Connect lists a build only minutes after its upload finishes, and the next
+      # queued run starts within seconds, so the recorded number counts as already taken.
       - name: Compute next TestFlight build number
         id: build_number
         env:
@@ -167,23 +179,15 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
+          LAST_UPLOADED_BUILD="$(cat "$RUNNER_TEMP/nitro-ios-upload/build" 2>/dev/null || true)"
+          export LAST_UPLOADED_BUILD
           next_build="$(node .github/scripts/asc-next-build-number.mjs)"
           echo "value=$next_build" >> "$GITHUB_OUTPUT"
           echo "Next iOS TestFlight build number: $next_build"
 
       # A push that leaves the app as the newest TestFlight build has it uploads nothing.
-      # Each finished upload saves a record under its own key, so the prefix restores the
-      # newest. App Store Connect is the authority on what is newest: an upload this record
-      # missed (a dispatch, a failed save) took a later build number. A dispatch always builds.
-      - name: Restore the record of the last upload
-        if: github.event_name == 'push'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/nitro-ios-upload
-          key: nitro-ios-testflight-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            nitro-ios-testflight-v1-
-
+      # A later build number on App Store Connect means an upload the record missed (another
+      # branch's dispatch, a failed save). A dispatch always builds.
       - name: Compare with the last upload
         id: shipped
         if: github.event_name == 'push'
@@ -301,7 +305,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Write the upload record
-        if: steps.shipped.outputs.unchanged != 'true' && github.event_name == 'push'
+        if: steps.shipped.outputs.unchanged != 'true' && (github.event_name == 'push' || inputs.upload)
         env:
           IDENTITY: ${{ steps.release.outputs.identity }}
           NEXT_BUILD: ${{ steps.build_number.outputs.value }}
@@ -314,7 +318,7 @@ jobs:
           printf -- '- Build number: `%s`\n- Commit: `%s`\n' "$NEXT_BUILD" "$GITHUB_SHA" > "$record/summary.md"
 
       - name: Record the upload
-        if: steps.shipped.outputs.unchanged != 'true' && github.event_name == 'push'
+        if: steps.shipped.outputs.unchanged != 'true' && (github.event_name == 'push' || inputs.upload)
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/nitro-ios-upload

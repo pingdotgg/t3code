@@ -1,6 +1,7 @@
 import { useAtom } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
+import { foldSearchText } from "@t3tools/shared/path";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
@@ -13,7 +14,8 @@ import { unofferedIssueFilters } from "@t3tools/client-runtime/issue-list";
 import { issueListFiltersAtom } from "./issueListFilters";
 
 const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
-  needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
+  needle.length === 0 ||
+  fields.some((field) => field != null && foldSearchText(field).includes(needle));
 
 /** Searches every listed scope's labels or people for the issue list's filter. */
 export function IssueFilterSearchScreen({
@@ -28,7 +30,7 @@ export function IssueFilterSearchScreen({
   const known = useIssueFilterCandidates(scopes);
   const [filters, setFilters] = useAtom(issueListFiltersAtom);
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const labels = kind === "labels";
   const unoffered = unofferedIssueFilters(filters, known);
   const candidates = labels

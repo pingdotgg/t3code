@@ -1,11 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   canRemoveRoute,
+  ConnectionOnboarding,
   type ConnectionRoute,
   connectionRouteAddress,
   connectionRouteId,
   connectionRouteLabelText,
   connectionRoutes,
+  isLearned,
+  isPairedOverConnect,
+  isRelayLearnedRoute,
+  signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -29,7 +34,11 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
-import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
+import {
+  environmentCatalog,
+  environmentPresentations,
+  pairRouteDirectly,
+} from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   describeOutdatedServer,
@@ -66,6 +75,8 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
   );
   const presentation = useAtomValue(environmentPresentations.presentationAtom(props.environmentId));
   const [armed, setArmed] = useState<string | null>(null);
+  const [pairing, setPairing] = useState<string | null>(null);
+  const [pairFailure, setPairFailure] = useState<string | null>(null);
   if (entry === undefined) return null;
   const routes = connectionRoutes(entry);
   const ids = routes.map((route) => connectionRouteId(route.target));
@@ -73,6 +84,23 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
   const activeId =
     connected && Option.isSome(prepared) ? connectionRouteId(prepared.value.target) : null;
   const refused = new Set(presentation?.refusedRouteIds ?? []);
+  // A code is minted over the live session, on a host that can bind it to this device.
+  const canMintDirectPairing =
+    signsInThroughConnect(routes.find((route) => connectionRouteId(route.target) === activeId)) &&
+    Option.isSome(prepared) &&
+    ConnectionOnboarding.supportsDirectPairing(prepared.value.descriptor);
+  const pairDirectly = (route: ConnectionRoute) => {
+    const routeId = connectionRouteId(route.target);
+    setPairing(routeId);
+    setPairFailure(null);
+    void runAtomCommand(appAtomRegistry, pairRouteDirectly, {
+      environmentId: props.environmentId,
+      routeId,
+    }).then((result) => {
+      setPairing(null);
+      setPairFailure(failureText(result, mNow));
+    });
+  };
 
   const move = (from: number, to: number) => {
     if (to < 0 || to >= ids.length) return;
@@ -99,11 +127,14 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
   return (
     <GroupedSection
       title={m(msg("Routes"))}
-      footer={m(
-        msg(
-          "Tried in this order. Add a route by pairing this environment again with a link from another network.",
-        ),
-      )}
+      footer={
+        pairFailure ??
+        m(
+          msg(
+            "Tried in this order. Add a route by pairing this environment again with a link from another network.",
+          ),
+        )
+      }
     >
       {routes.map((route, index) => {
         const id = ids[index]!;
@@ -113,7 +144,14 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
             : refused.has(id)
               ? m(msg("Sign-in refused"))
               : undefined;
-        const subtitle = [connectionRouteAddress(route), status].filter(Boolean).join(" · ");
+        const origin = isLearned(route)
+          ? m(msg("found automatically"))
+          : isPairedOverConnect(route)
+            ? m(msg("paired directly"))
+            : undefined;
+        const subtitle = [connectionRouteAddress(route), origin, status]
+          .filter(Boolean)
+          .join(" · ");
         return (
           <GroupedRow
             key={id}
@@ -121,6 +159,16 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
             {...(subtitle === "" ? {} : { subtitle })}
             accessory={
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                {canMintDirectPairing && isRelayLearnedRoute(route) ? (
+                  <Pressable
+                    onPress={pairing === null ? () => pairDirectly(route) : () => undefined}
+                    layout={{ padding: 6 }}
+                  >
+                    <Text fontSize={15} color={pairing === id ? theme.tertiary : theme.primary}>
+                      {pairing === id ? m(msg("Pairing…")) : m(msg("Pair directly"))}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 {arrow("chevron.up", index > 0, () => move(index, index - 1))}
                 {arrow("chevron.down", index < routes.length - 1, () => move(index, index + 1))}
                 {canRemoveRoute(routes, route) ? (

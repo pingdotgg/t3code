@@ -99,7 +99,8 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
     if (protocol === "ssh") return `git@${host}:${decodeURIComponent(parsed.path)}`;
     const path = parsed.scp
       ? parsed.path.split("/").map(encodeURIComponent).join("/")
-      : parsed.path.replaceAll("#", "%23").replaceAll("?", "%3F");
+      : // Git sends an ssh:// path's space, `#`, `?` and lone `%` as typed.
+        parsed.path.replace(/%(?![\da-f]{2})|[#? ]/gi, encodeURIComponent);
     return `https://${host}/${path}`;
   } catch {
     return null;

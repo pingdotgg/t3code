@@ -175,6 +175,50 @@ describe("keepIdleConnections", () => {
   });
 });
 
+describe("exemptLongUploadsFromRequestTimeout", () => {
+  it("keeps the request limit on every request but an accepted upload", async () => {
+    const server = HttpResponseErrorGuard.exemptLongUploadsFromRequestTimeout(
+      NodeHttp.createServer({ requestTimeout: 50, connectionsCheckingInterval: 10 }),
+    );
+    const uploadArrived = Promise.withResolvers<void>();
+    server.on("request", (request, response) => {
+      if (request.url === "/upload") {
+        HttpResponseErrorGuard.allowLongUpload(request);
+        uploadArrived.resolve();
+      }
+      request.resume().on("end", () => response.end());
+    });
+    const port = await listen(server);
+    // Each request sends its headers and holds back its body.
+    const open = (path: string) => {
+      const request = NodeHttp.request({
+        host: "127.0.0.1",
+        port,
+        path,
+        method: "POST",
+        agent: false,
+        headers: { "content-length": 1 },
+      });
+      requests.push(request);
+      request.on("error", () => {});
+      request.flushHeaders();
+      return request;
+    };
+
+    const upload = open("/upload");
+    await uploadArrived.promise;
+    const other = open("/other");
+    // Only the server can end this request, and Node checks the older upload in the same pass.
+    await new Promise((resolve) => other.once("close", resolve));
+
+    const uploaded = new Promise<number | undefined>((resolve) =>
+      upload.once("response", (response) => resolve(response.statusCode)),
+    );
+    upload.end("x");
+    await expect(uploaded).resolves.toBe(200);
+  });
+});
+
 describe("rejectRequestsUntilServing", () => {
   it("rejects early HTTP and upgrades, then hands each off to its serving handler", async () => {
     const writeErrors: unknown[] = [];

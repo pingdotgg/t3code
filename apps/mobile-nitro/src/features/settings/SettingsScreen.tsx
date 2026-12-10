@@ -244,6 +244,14 @@ function settingsSections(input: {
           icon: "paintbrush",
           title: m(msg("Appearance")),
           terms: [
+            msg({ context: "settings search keyword" })`show usage consumed`,
+            msg({ context: "settings search keyword" })`usage limits`,
+            msg({ context: "settings search keyword" })`usage bars`,
+            msg({ context: "settings search keyword" })`bar direction`,
+            msg({ context: "settings search keyword" })`used`,
+            msg({ context: "settings search keyword" })`remaining`,
+            msg({ context: "settings search keyword" })`quota`,
+            msg({ context: "settings search keyword" })`percent`,
             msg({ context: "settings search keyword" })`theme`,
             msg({ context: "settings search keyword" })`dark mode`,
             msg({ context: "settings search keyword" })`light mode`,
@@ -309,6 +317,10 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`queue`,
             msg({ context: "settings search keyword" })`steer`,
             msg({ context: "settings search keyword" })`while the agent is running`,
+            msg({ context: "settings search keyword" })`haptics`,
+            msg({ context: "settings search keyword" })`streaming haptics`,
+            msg({ context: "settings search keyword" })`vibration`,
+            msg({ context: "settings search keyword" })`vibrate`,
           ],
           open: openPage("Chat"),
         },
@@ -543,6 +555,7 @@ export function SettingsScreen() {
     <View layout={{ flex: 1 }}>
       <NavigationBar
         title={showsBrandHeader ? { text: "T3 Code", brand: true } : { text: m(msg("Settings")) }}
+        railCompose
         search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />

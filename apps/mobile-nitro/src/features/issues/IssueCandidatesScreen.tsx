@@ -46,6 +46,7 @@ function CandidateRow(props: {
             fontSize={16}
             color={props.disabled ? theme.tertiary : theme.foreground}
             numberOfLines={1}
+            iosRenderer="label"
           >
             {candidate.title}
           </Text>

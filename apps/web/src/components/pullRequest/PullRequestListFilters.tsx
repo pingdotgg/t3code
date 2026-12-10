@@ -241,7 +241,14 @@ function PullRequestFilterRadioGroup<Value extends string>({
           </MenuRadioItem>
         );
         if (!option.unavailable) return item;
-        return <SharedTooltipTrigger key={option.value} render={item} label={option.unavailable} />;
+        return (
+          <SharedTooltipTrigger
+            key={option.value}
+            render={item}
+            label={option.unavailable}
+            disabled={false}
+          />
+        );
       })}
     </MenuRadioGroup>
   );

@@ -1,17 +1,69 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
+import {
+  flattenThemeColor,
+  isDarkThemeColor,
+  themeAccentWithContrast,
+} from "@t3tools/shared/mobileTheme";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
+import type { Theme } from "../../ui/theme.ts";
 import { type MarkdownLinkEntry, markdownLinkUrls } from "../markdown/markdownDocument.ts";
+import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 
 /** apps/mobile's "thread" chip accent (lib/composerChipPresentation.ts). */
 export const THREAD_CHIP_ACCENT = "#009c96";
 
 /** apps/mobile draws the linked thread's project favicon, else this glyph; the module bundles the glyph only. */
 export const THREAD_CHIP_ICON = "context-chip-icons/messages-square.png";
+
+/** The color of a message's text where it is drawn: on the thread's canvas, or in a user bubble. */
+export function messageTextColor(theme: Theme, variant?: MarkdownStyleVariant): string {
+  const v = theme.variables;
+  return variant === "userBubble"
+    ? flattenThemeColor(v["--color-user-bubble-foreground"], v["--color-user-bubble"])
+    : flattenThemeColor(v["--color-md-body"], v["--color-screen"]);
+}
+
+const chipColors = new WeakMap<Theme, Map<string, string>>();
+
+/**
+ * apps/mobile's contextChipAccent: `accent`, readable on every surface whose text is the shade of
+ * `textColor`, the text the chip sits in. A bubble with light text on a light theme shares no
+ * color with the canvas, so its chips are matched against the bubble alone.
+ */
+export function messageChipColor(theme: Theme, accent: string, textColor: string): string {
+  let colors = chipColors.get(theme);
+  if (colors === undefined) {
+    colors = new Map();
+    chipColors.set(theme, colors);
+  }
+  const darkText = isDarkThemeColor(textColor);
+  const key = `${darkText ? 1 : 0}${accent}`;
+  let color = colors.get(key);
+  if (color === undefined) {
+    const v = theme.variables;
+    const surfaces = (
+      [
+        ["--color-user-bubble", "--color-user-bubble-foreground"],
+        ["--color-thread-canvas", "--color-md-body"],
+        ["--color-composer-surface", "--color-foreground"],
+      ] as const
+    )
+      .map(([surface, text]) => {
+        const backdrop = flattenThemeColor(v[surface], v["--color-screen"]);
+        return { backdrop, dark: isDarkThemeColor(flattenThemeColor(v[text], backdrop)) };
+      })
+      .filter((entry) => entry.dark === darkText)
+      .map((entry) => entry.backdrop);
+    color = themeAccentWithContrast(accent, surfaces, 5);
+    colors.set(key, color);
+  }
+  return color;
+}
 
 /**
  * What a linked thread is called: its title, the localized "Thread" while its title is unknown,

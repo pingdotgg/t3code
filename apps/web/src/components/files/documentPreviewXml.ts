@@ -37,6 +37,7 @@ const namespacePrefixes: Record<string, string> = {
   "http://www.w3.org/ns/SMIL": "smil",
   "http://www.w3.org/ns/ttml": "ttml",
   "http://www.w3.org/2006/04/ttaf1": "ttml",
+  "http://www.w3.org/2006/10/ttaf1": "ttml",
   "http://www.idpf.org/2007/ops": "epub",
   "http://www.w3.org/XML/1998/namespace": "xml",
   "urn:oasis:names:tc:opendocument:xmlns:container": "",
@@ -67,9 +68,8 @@ export function parseXml(source: string): XmlNode {
   try {
     ordered = parser.parse(source) as OrderedXml[];
   } catch (cause) {
-    if (cause instanceof Error && cause.message === "Maximum nested tags exceeded")
-      throw new PreviewError({ code: "xml-too-deep" });
-    throw cause;
+    const deep = cause instanceof Error && cause.message === "Maximum nested tags exceeded";
+    throw new PreviewError({ code: deep ? "xml-too-deep" : "xml-invalid" });
   }
   let count = 0;
   function convert(

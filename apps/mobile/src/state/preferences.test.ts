@@ -114,6 +114,12 @@ describe("mobile preferences state", () => {
       );
       expect(persisted.modelFavorites).toEqual([{ provider, model: "sol" }]);
 
+      expect(persisted.streamingHapticsEnabled).toBeUndefined();
+      yield* Effect.promise(() => savePreferences({ streamingHapticsEnabled: true }));
+      expect(persisted.streamingHapticsEnabled).toBe(true);
+      yield* Effect.promise(() => savePreferences({ streamingHapticsEnabled: false }));
+      expect(persisted.streamingHapticsEnabled).toBe(false);
+
       unmountPreferences();
       registry.dispose();
     }),

@@ -28,6 +28,11 @@ export async function markNoCopyOnWrite(directory: string): Promise<void> {
   if (await onBtrfs(directory)) await run("chattr", ["+C", directory]);
 }
 
+/** Btrfs only changes the flag on empty files. */
+export async function setNoCopyOnWrite(file: string, enabled: boolean): Promise<void> {
+  if (await onBtrfs(file)) await run("chattr", [enabled ? "+C" : "-C", file]);
+}
+
 export async function isNoCopyOnWrite(file: string): Promise<boolean> {
   if (!(await onBtrfs(file))) return false;
   // lsattr skips symlinks; its first field is the flag string, e.g. "---------------C------".

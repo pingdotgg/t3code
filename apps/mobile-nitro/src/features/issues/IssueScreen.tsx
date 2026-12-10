@@ -210,11 +210,12 @@ function Identity(props: Rows["identity"]) {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {detail.author?.login ?? m(msg("Unknown author"))}
         </Text>
-        <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {detail.closedAt
             ? m(msg`Closed ${{ time: relativeTime(detail.closedAt, nowMs) }} ago`)
             : m(msg`Opened ${{ time: relativeTime(detail.createdAt, nowMs) }} ago`)}
@@ -408,7 +409,7 @@ function LinkCard(props: {
           {props.title}
         </Text>
         {props.subtitle === null ? null : (
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {props.subtitle}
           </Text>
         )}
@@ -585,6 +586,7 @@ function CommentRow(props: Rows["comment"]) {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="label"
             layout={{ flex: 1 }}
           >
             {comment.author?.login ?? m(msg("Unknown author"))}

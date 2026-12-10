@@ -236,6 +236,7 @@ export function renderThreadRowToken(
           lineHeight={METADATA_LINE_HEIGHT}
           color={tertiary}
           numberOfLines={1}
+          iosRenderer="core-text"
           ellipsizeMode="tail"
           style={dimStyle}
         >
@@ -258,6 +259,7 @@ export function renderThreadRowToken(
             lineHeight={METADATA_LINE_HEIGHT}
             color={tertiary}
             numberOfLines={1}
+            iosRenderer="core-text"
             ellipsizeMode="tail"
             layout={FLEX_SHRINK_LAYOUT}
             style={dimStyle}
@@ -283,6 +285,7 @@ export function renderThreadRowToken(
             lineHeight={METADATA_LINE_HEIGHT}
             color={tertiary}
             numberOfLines={1}
+            iosRenderer="core-text"
             ellipsizeMode="tail"
             layout={FLEX_SHRINK_LAYOUT}
             style={dimStyle}
@@ -317,6 +320,7 @@ export function renderThreadRowToken(
             lineHeight={METADATA_LINE_HEIGHT}
             color={tertiary}
             numberOfLines={1}
+            iosRenderer="core-text"
             style={dimStyle}
           >
             {issues.length === 1 ? first.displayKey.replace(/^#/, "") : `+${issues.length}`}
@@ -356,6 +360,7 @@ export function renderThreadRowToken(
               fontSize={12}
               color={tertiary}
               numberOfLines={1}
+              iosRenderer="core-text"
               ellipsizeMode="tail"
               layout={PROVIDER_NAME_LAYOUT}
               style={dimStyle}
@@ -384,6 +389,7 @@ export function renderThreadRowToken(
           lineHeight={METADATA_LINE_HEIGHT}
           color={content.tone?.time ?? theme.tertiary}
           numberOfLines={1}
+          iosRenderer="core-text"
           style={dimStyle}
         >
           {content.timeLabel}
@@ -504,6 +510,7 @@ export function ThreadRowLines(props: {
                     lineHeight={METADATA_LINE_HEIGHT}
                     color={props.error.color}
                     numberOfLines={1}
+                    iosRenderer="core-text"
                     ellipsizeMode="tail"
                     layout={FLEX_GROW_LAYOUT}
                   >

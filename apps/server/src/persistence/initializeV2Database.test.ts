@@ -160,6 +160,30 @@ it.effect("includes committed WAL data and does not publish a failed snapshot", 
   );
 });
 
+it.effect("snapshots a V1 database that already uses incremental auto_vacuum", () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-incremental-"));
+  const sourcePath = NodePath.join(directory, "state.sqlite");
+  const destinationPath = NodePath.join(directory, "statev2.sqlite");
+  const source = new NodeSqlite.DatabaseSync(sourcePath);
+  source.exec(
+    "PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; CREATE TABLE messages(text TEXT); INSERT INTO messages VALUES ('kept');",
+  );
+  source.close();
+  return Effect.gen(function* () {
+    yield* initializeV2Database(destinationPath);
+    const copy = new NodeSqlite.DatabaseSync(destinationPath, { readOnly: true });
+    try {
+      assert.deepEqual(copy.prepare("SELECT text FROM messages").get(), { text: "kept" });
+      assert.deepEqual(copy.prepare("PRAGMA auto_vacuum").get(), { auto_vacuum: 2 });
+    } finally {
+      copy.close();
+    }
+  }).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
+  );
+});
+
 it.effect("starts fresh without V1 and never imports over existing V2 state", () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-fresh-"));
   const destinationPath = NodePath.join(directory, "userdata", "statev2.sqlite");

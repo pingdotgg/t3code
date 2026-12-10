@@ -1,13 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
@@ -19,7 +16,7 @@ import {
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
-  waitForAntigravityProfileMcpServers,
+  readAntigravityProfileMcpNames,
 } from "./AntigravityAcpSupport.ts";
 
 const modelConfig = {
@@ -251,6 +248,17 @@ describe("applyAntigravityAcpModelSelection", () => {
       });
       expect(fallback).toBe("gemini-default");
       expect(otherSelections).toEqual([]);
+
+      // A runtime 1.3 ID also sets a thinking level, so the alias selects its listed family.
+      const { runtime: legacy, selections: legacySelections } = makeModelRuntime();
+      const family = yield* applyAntigravityAcpModelSelection({
+        runtime: legacy,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+        defaultModel: "gemini-saved-high",
+        mapError: (cause) => cause,
+      });
+      expect(family).toBe("gemini-saved");
+      expect(legacySelections).toEqual(["gemini-saved"]);
     }),
   );
 
@@ -521,59 +529,27 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
   );
 });
 
-it.layer(NodeServices.layer)("waitForAntigravityProfileMcpServers", (it) => {
-  const spawnedAt = Date.UTC(2026, 0, 1);
-  const writeProfile = Effect.fn(function* (servers: Record<string, number | "disabled">) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const profile = yield* fs.makeTempDirectoryScoped();
-    const mcpServers: Record<string, object> = {};
-    for (const [name, loadedAt] of Object.entries(servers)) {
-      mcpServers[name] =
-        loadedAt === "disabled" ? { command: "x", disabled: true } : { command: "x" };
-      if (loadedAt === "disabled") continue;
-      const directory = path.join(profile, "antigravity-acp", "mcp", name);
-      yield* fs.makeDirectory(directory, { recursive: true });
-      // Numbers are seconds here.
-      yield* fs.utimes(directory, loadedAt / 1000, loadedAt / 1000);
-    }
-    yield* fs.makeDirectory(path.join(profile, "config"));
-    yield* fs.writeFileString(
-      path.join(profile, "config", "mcp_config.json"),
-      JSON.stringify({ mcpServers }),
-    );
-    return profile;
-  });
-
-  it.effect("ignores tools left by an earlier process and gives up after the cap", () =>
+describe("readAntigravityProfileMcpNames", () => {
+  it.effect("waits only for servers of plugins agy loads", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const profile = yield* writeProfile({ hub: spawnedAt - 1_000 });
-      const staleInfo = yield* fs.stat(path.join(profile, "antigravity-acp", "mcp", "hub"));
-      const firstCheck = yield* Deferred.make<void>();
-      const secondCheck = yield* Deferred.make<void>();
-      let checks = 0;
-      const fiber = yield* Effect.forkChild(
-        waitForAntigravityProfileMcpServers(profile, spawnedAt).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            // Synchronous, so each check is judged and the next sleep starts before the test resumes.
-            stat: () =>
-              Effect.succeed(staleInfo).pipe(
-                Effect.tap(() =>
-                  Deferred.succeed(++checks === 1 ? firstCheck : secondCheck, undefined),
-                ),
-              ),
-          }),
-        ),
-      );
-      yield* Deferred.await(firstCheck);
-      yield* TestClock.adjust("100 millis");
-      // A second check means the stale folder did not count as ready.
-      yield* Deferred.await(secondCheck);
-      yield* TestClock.adjust("5 seconds");
-      yield* Fiber.join(fiber);
-    }),
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const plugins = path.join(profile, "config", "plugins");
+      const mcpConfig = JSON.stringify({ mcpServers: { srv: { command: "x" } } });
+      const addPlugin = Effect.fn("addPlugin")(function* (name: string, manifest?: object) {
+        const directory = path.join(plugins, name);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(path.join(directory, "mcp_config.json"), mcpConfig);
+        if (manifest !== undefined) {
+          yield* fs.writeFileString(path.join(directory, "plugin.json"), JSON.stringify(manifest));
+        }
+      });
+      yield* addPlugin("on", { name: "on" });
+      yield* addPlugin("shipoff", { name: "shipoff", disabled: true });
+      yield* addPlugin("nomanifest");
+
+      expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["on_srv"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

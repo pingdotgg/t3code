@@ -1,6 +1,6 @@
 import type { PreviewViewportSetting } from "@t3tools/contracts";
 import { useState } from "react";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
@@ -45,3 +45,27 @@ it.each([{ width: 1920, height: 1080, axis: "width", typed: "2560", expected: "2
       .toHaveTextContent(testCase.expected);
   },
 );
+
+it("keeps another client's resize when an untouched field loses focus", async () => {
+  const onChange = vi.fn(async () => {});
+  const toolbar = (width: number, height: number) => (
+    <>
+      <BrowserDeviceToolbar
+        setting={{ _tag: "freeform", width, height }}
+        width={800}
+        aspectRatio={null}
+        onAspectRatioChange={() => {}}
+        onChange={onChange}
+      />
+      <button type="button">Leave toolbar</button>
+    </>
+  );
+  await using screen = await render(toolbar(1280, 720));
+  const input = screen.getByRole("spinbutton", { name: "Viewport width" });
+  (input.element() as HTMLInputElement).focus();
+  await screen.rerender(toolbar(1024, 768));
+  await expect.element(input).toHaveValue(1024);
+  (screen.getByRole("button", { name: "Leave toolbar" }).element() as HTMLButtonElement).focus();
+  await expect.element(input).toHaveValue(1024);
+  expect(onChange).not.toHaveBeenCalled();
+});

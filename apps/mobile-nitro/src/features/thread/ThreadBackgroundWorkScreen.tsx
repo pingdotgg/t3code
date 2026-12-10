@@ -217,6 +217,7 @@ export function BackgroundWorkLine(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {presentation.title}

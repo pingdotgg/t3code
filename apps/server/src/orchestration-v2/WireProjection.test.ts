@@ -8,10 +8,12 @@ import {
   NodeId,
   EventId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
@@ -21,12 +23,16 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
+import { restoreSubagentBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
+  compactHistoryPageForWire,
+  compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
   projectTurnItemForWire,
   projectTurnItemForDetail,
   projectDomainEventForWire,
+  projectThreadProjectionForWire,
 } from "./WireProjection.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
 
@@ -441,5 +447,471 @@ describe("live body deduper", () => {
   it("ships a reply whole when its message arrives after it", () => {
     const first = reply(1, "a");
     expect([first, message(2, "a")].map(makeLiveBodyDeduper())[0]).toBe(first);
+  });
+
+  it("tracks message text-deltas so a subsequent fallback reply still omits duplicated text", () => {
+    const dedupe = makeLiveBodyDeduper();
+    const delta: OrchestrationV2ThreadStreamItem = {
+      kind: "text-delta",
+      sequence: 2,
+      target: "message",
+      id: messageId,
+      offset: 3,
+      chunk: "lo!",
+      occurredAt: at,
+      done: true,
+    };
+    const fallbackReply = reply(3, "Hello!");
+    const delivered = [message(1, "Hel"), delta, fallbackReply].map(dedupe);
+
+    expect(delivered[1]).toBe(delta);
+    expect(payloadOf(delivered[2]!)).toEqual({
+      ...fallbackReply.event.payload,
+      text: "",
+      textOmitted: true,
+    });
+  });
+
+  it("forgets tracked message text if a text-delta offset mismatches", () => {
+    const dedupe = makeLiveBodyDeduper();
+    const mismatched: OrchestrationV2ThreadStreamItem = {
+      kind: "text-delta",
+      sequence: 2,
+      target: "message",
+      id: messageId,
+      offset: 99,
+      chunk: "!",
+      occurredAt: at,
+    };
+    const fallbackReply = reply(3, "Hel");
+    const delivered = [message(1, "Hel"), mismatched, fallbackReply].map(dedupe);
+
+    expect(delivered[2]).toBe(fallbackReply);
+  });
+});
+
+describe("compactItemBodies wire projection", () => {
+  const at = base.updatedAt;
+  const { toolName: _toolName, input: _input, ...itemBase } = base;
+  const subagentId = NodeId.make("node:subagent-compact");
+  const checkpointId = CheckpointId.make("checkpoint-compact");
+  const scopeId = CheckpointScopeId.make("scope-compact");
+
+  const makeReasoning = (
+    text: string,
+    overrides?: Partial<Extract<OrchestrationV2TurnItem, { type: "reasoning" }>>,
+  ): Extract<OrchestrationV2TurnItem, { type: "reasoning" }> => ({
+    ...itemBase,
+    id: TurnItemId.make("reasoning-compact"),
+    type: "reasoning",
+    status: "completed",
+    title: null,
+    text,
+    streaming: false,
+    ...overrides,
+  });
+
+  const makeSubagentItem = (
+    overrides?: Partial<Extract<OrchestrationV2TurnItem, { type: "subagent" }>>,
+  ): Extract<OrchestrationV2TurnItem, { type: "subagent" }> => ({
+    ...itemBase,
+    id: TurnItemId.make("subagent-item-compact"),
+    type: "subagent",
+    subagentId,
+    origin: "app_owned",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    childThreadId: null,
+    status: "completed",
+    title: "Audit cache",
+    prompt: "Inspect the cache layer carefully. ".repeat(20),
+    result: "Cache audit findings with full trace. ".repeat(20),
+    ...overrides,
+  });
+
+  const makeSubagentRecord = (
+    overrides?: Partial<OrchestrationV2Subagent>,
+  ): OrchestrationV2Subagent => ({
+    id: subagentId,
+    threadId: base.threadId,
+    runId: null,
+    parentNodeId: NodeId.make("node:root"),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerThreadId: null,
+    childThreadId: null,
+    nativeTaskRef: null,
+    prompt: "Inspect the cache layer carefully. ".repeat(20),
+    title: "Audit cache",
+    model: null,
+    status: "completed",
+    result: "Cache audit findings with full trace. ".repeat(20),
+    startedAt: at,
+    completedAt: at,
+    updatedAt: at,
+    ...overrides,
+  });
+
+  const files = [
+    { path: "src/a.ts", kind: "modified", additions: 12, deletions: 4 },
+    { path: "src/b.ts", kind: "added", additions: 30, deletions: 0 },
+  ];
+
+  const makeCheckpointItem = (): Extract<OrchestrationV2TurnItem, { type: "checkpoint" }> => ({
+    ...itemBase,
+    id: TurnItemId.make("checkpoint-item-compact"),
+    type: "checkpoint",
+    checkpointId,
+    scopeId,
+    files,
+  });
+
+  it("leaves legacy callers untouched when compactItemBodies is not opted in", () => {
+    const reasoning = makeReasoning("Thinking deeply about the architecture.\n".repeat(20));
+    const subagent = makeSubagentItem();
+    const checkpoint = makeCheckpointItem();
+
+    expect(projectTurnItemForWire(reasoning)).toEqual(reasoning);
+    expect(projectTurnItemForWire(subagent)).toEqual(subagent);
+    expect(projectTurnItemForWire(checkpoint)).toEqual(checkpoint);
+  });
+
+  it("clips settled long reasoning without splitting UTF-16 surrogate pairs and keeps live or short reasoning full", () => {
+    const emojiBoundary = `${"a".repeat(198)}😀${"b".repeat(80)}`;
+    const compacted = projectTurnItemForWire(makeReasoning(emojiBoundary), {
+      compactItemBodies: true,
+    });
+    expect(compacted.type).toBe("reasoning");
+    if (compacted.type !== "reasoning") return;
+    expect(compacted.textOmitted).toBe(true);
+    expect(compacted.text.length).toBeLessThanOrEqual(200);
+    expect(compacted.text).toBe(`${"a".repeat(198)}…`);
+    expect(decodeTurnItem(compacted)).toEqual(compacted);
+    expect(projectTurnItemForWire(compacted, { compactItemBodies: true })).toBe(compacted);
+
+    for (const [prefixLength, cluster] of [
+      [197, "🇺🇸"],
+      [196, "👩‍💻"],
+      [198, "e\u0301"],
+      [198, "\u1000\u102b"],
+    ] as const) {
+      const graphemeCompacted = projectTurnItemForWire(
+        makeReasoning(`${"a".repeat(prefixLength)}${cluster}${"b".repeat(80)}`),
+        { compactItemBodies: true },
+      );
+      expect(graphemeCompacted).toMatchObject({
+        text: `${"a".repeat(prefixLength)}…`,
+        textOmitted: true,
+      });
+    }
+
+    const streaming = makeReasoning(emojiBoundary, { status: "running", streaming: true });
+    expect(projectTurnItemForWire(streaming, { compactItemBodies: true })).toBe(streaming);
+
+    const runningNotStreaming = makeReasoning(emojiBoundary, {
+      status: "running",
+      streaming: false,
+    });
+    expect(projectTurnItemForWire(runningNotStreaming, { compactItemBodies: true })).toBe(
+      runningNotStreaming,
+    );
+
+    const short = makeReasoning("Short settled thought.");
+    expect(projectTurnItemForWire(short, { compactItemBodies: true })).toBe(short);
+
+    const headed = `**Analyzing cache invalidation**\n\n${"Inspecting eviction paths and invalidation timing. ".repeat(10)}`;
+    const compactedHeaded = projectTurnItemForWire(makeReasoning(headed), {
+      compactItemBodies: true,
+    });
+    expect(compactedHeaded.type).toBe("reasoning");
+    if (compactedHeaded.type === "reasoning") {
+      expect(compactedHeaded.textOmitted).toBe(true);
+      expect(compactedHeaded.text.length).toBeLessThanOrEqual(200);
+      expect(compactedHeaded.text.startsWith("**Analyzing cache invalidation**\n")).toBe(true);
+      expect(/^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(compactedHeaded.text)?.[1]).toBe(
+        "Analyzing cache invalidation",
+      );
+    }
+
+    const detail = projectTurnItemForDetail(makeReasoning(emojiBoundary));
+    expect(detail).toMatchObject({ text: emojiBoundary });
+    expect("textOmitted" in detail).toBe(false);
+  });
+
+  it("compacts settled subagent prompts and results while preserving fallback previews and active subagents", () => {
+    const settled = makeSubagentItem();
+    const compacted = projectTurnItemForWire(settled, { compactItemBodies: true });
+    expect(compacted.type).toBe("subagent");
+    if (compacted.type !== "subagent") return;
+    expect(compacted.prompt).toBe("");
+    expect(compacted.promptOmitted).toBe(true);
+    expect(compacted.resultOmitted).toBe(true);
+    expect(compacted.result?.length).toBeLessThanOrEqual(320);
+    expect(compacted.result?.endsWith("…")).toBe(true);
+
+    // Empty result + empty progress keeps a <=280-char prompt preview so cards retain fallback text.
+    const emptyResult = makeSubagentItem({ result: null, progress: undefined });
+    const compactedFallback = projectTurnItemForWire(emptyResult, { compactItemBodies: true });
+    expect(compactedFallback).toMatchObject({ promptOmitted: true });
+    if (compactedFallback.type === "subagent") {
+      expect(compactedFallback.prompt.length).toBeGreaterThan(0);
+      expect(compactedFallback.prompt.length).toBeLessThanOrEqual(280);
+      expect(compactedFallback.resultOmitted).toBeUndefined();
+    }
+
+    // Untitled subagents retain a <=280-char prompt preview so title fallback stays intact.
+    const untitled = makeSubagentItem({ title: null });
+    const compactedUntitled = projectTurnItemForWire(untitled, { compactItemBodies: true });
+    if (compactedUntitled.type === "subagent") {
+      expect(compactedUntitled.prompt.length).toBeGreaterThan(0);
+      expect(compactedUntitled.prompt.length).toBeLessThanOrEqual(280);
+      expect(compactedUntitled.promptOmitted).toBe(true);
+    }
+
+    for (const activeStatus of ["pending", "running", "waiting", "idle"] as const) {
+      const active = makeSubagentItem({ status: activeStatus });
+      expect(projectTurnItemForWire(active, { compactItemBodies: true })).toEqual(active);
+    }
+
+    const detail = projectTurnItemForDetail(settled);
+    expect(detail).toMatchObject({ prompt: settled.prompt, result: settled.result });
+    expect("promptOmitted" in detail).toBe(false);
+    expect("resultOmitted" in detail).toBe(false);
+  });
+
+  it("keeps the text after a long Markdown link in a settled subagent result preview", () => {
+    const result = `See [the report](https://example.com/${"a".repeat(400)}) for the cache eviction fix.`;
+    const compacted = projectTurnItemForWire(makeSubagentItem({ result }), {
+      compactItemBodies: true,
+    });
+    expect(compacted).toMatchObject({
+      result: "See the report for the cache eviction fix.",
+      resultOmitted: true,
+    });
+  });
+
+  it("preserves failed subagent error results in full across records, items, history, and live streams", () => {
+    const failedError = `Unhandled rejection in worker:\n${"at frame() src/worker.ts:42\n".repeat(30)}`;
+    const failedItem = makeSubagentItem({ status: "failed", result: failedError });
+    const failedRecord = makeSubagentRecord({ status: "failed", result: failedError });
+
+    const compactedItem = projectTurnItemForWire(failedItem, { compactItemBodies: true });
+    expect(compactedItem).toMatchObject({
+      status: "failed",
+      prompt: "",
+      promptOmitted: true,
+      result: failedError,
+    });
+    expect("resultOmitted" in compactedItem).toBe(false);
+
+    const projection = {
+      thread: { id: base.threadId },
+      runs: [],
+      attempts: [],
+      nodes: [],
+      subagents: [failedRecord],
+      providerSessions: [],
+      providerThreads: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      messages: [],
+      plans: [],
+      turnItems: [failedItem],
+      checkpointScopes: [],
+      checkpoints: [],
+      contextHandoffs: [],
+      contextTransfers: [],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local" as const,
+          sourceThreadId: base.threadId,
+          sourceItemId: failedItem.id,
+          item: failedItem,
+        },
+      ],
+      updatedAt: at,
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const projected = projectThreadProjectionForWire(projection, { compactItemBodies: true });
+    expect(projected.subagents[0]?.result).toBe(failedError);
+    expect(projected.subagents[0]?.resultOmitted).toBeUndefined();
+    expect(projected.turnItems[0]).toMatchObject({ result: failedError });
+    expect("resultOmitted" in projected.turnItems[0]!).toBe(false);
+
+    const page = compactHistoryPageForWire({
+      items: projection.visibleTurnItems,
+      subagents: [failedRecord],
+    });
+    expect(page.subagents?.[0]?.result).toBe(failedError);
+    expect(page.subagents?.[0]?.resultOmitted).toBeUndefined();
+    expect(page.items[0]?.item).toMatchObject({ result: failedError });
+    expect("resultOmitted" in page.items[0]!.item).toBe(false);
+
+    const streamedRecord = compactThreadStreamItemForWire({
+      kind: "event",
+      sequence: 1,
+      event: {
+        id: EventId.make("compact-failed-subagent"),
+        threadId: base.threadId,
+        occurredAt: at,
+        type: "subagent.updated",
+        payload: failedRecord,
+      } as OrchestrationV2DomainEvent,
+    });
+    expect(
+      streamedRecord.kind === "event" &&
+        streamedRecord.event.type === "subagent.updated" &&
+        streamedRecord.event.payload.result,
+    ).toBe(failedError);
+    expect(
+      streamedRecord.kind === "event" &&
+        streamedRecord.event.type === "subagent.updated" &&
+        streamedRecord.event.payload.resultOmitted,
+    ).toBeUndefined();
+  });
+
+  it("empties checkpoint turn item files with exact totals while leaving projection.checkpoints untouched", () => {
+    const checkpointItem = makeCheckpointItem();
+    const checkpointRecord = {
+      id: checkpointId,
+      threadId: base.threadId,
+      scopeId,
+      runId: null,
+      nodeId: NodeId.make("node:checkpoint"),
+      parentCheckpointId: null,
+      ordinalWithinScope: 1,
+      appRunOrdinal: 1,
+      ref: CheckpointRef.make("refs/t3/checkpoints/compact"),
+      status: "ready" as const,
+      files,
+      capturedAt: at,
+    };
+    const projection = {
+      thread: { id: base.threadId },
+      runs: [],
+      attempts: [],
+      nodes: [],
+      subagents: [makeSubagentRecord()],
+      providerSessions: [],
+      providerThreads: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      messages: [],
+      plans: [],
+      turnItems: [checkpointItem],
+      checkpointScopes: [],
+      checkpoints: [checkpointRecord],
+      contextHandoffs: [],
+      contextTransfers: [],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local" as const,
+          sourceThreadId: base.threadId,
+          sourceItemId: checkpointItem.id,
+          item: checkpointItem,
+        },
+      ],
+      updatedAt: at,
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const projected = projectThreadProjectionForWire(projection, { compactItemBodies: true });
+    expect(projected.checkpoints[0]?.files).toEqual(files);
+    expect(projected.turnItems[0]).toMatchObject({
+      files: [],
+      filesOmitted: true,
+      filesTotal: { count: 2, additions: 42, deletions: 4 },
+    });
+    expect(projected.visibleTurnItems[0]?.item).toBe(projected.turnItems[0]);
+    expect(projected.subagents[0]).toMatchObject({
+      prompt: "",
+      promptOmitted: true,
+      resultOmitted: true,
+    });
+
+    const page = compactHistoryPageForWire({
+      items: [
+        {
+          position: 0,
+          visibility: "local" as const,
+          sourceThreadId: base.threadId,
+          sourceItemId: checkpointItem.id,
+          item: checkpointItem,
+        },
+      ],
+      subagents: [makeSubagentRecord()],
+    });
+    expect(page.items[0]?.item).toMatchObject({
+      files: [],
+      filesOmitted: true,
+      filesTotal: { count: 2, additions: 42, deletions: 4 },
+    });
+    expect(page.subagents?.[0]).toMatchObject({ prompt: "", promptOmitted: true });
+
+    const detail = projectTurnItemForDetail(checkpointItem);
+    expect(detail).toMatchObject({ files });
+    expect("filesOmitted" in detail).toBe(false);
+  });
+
+  it("round-trips compacted live subagent transitions through makeLiveBodyDeduper and restoreSubagentBodies", () => {
+    const runningRecord = makeSubagentRecord({ status: "running", result: null });
+    const settledRecord = makeSubagentRecord({ status: "completed" });
+    const settledItem = makeSubagentItem({ status: "completed" });
+    const dedupe = makeLiveBodyDeduper();
+
+    const stream = (
+      sequence: number,
+      event:
+        | { readonly type: "subagent.updated"; readonly payload: OrchestrationV2Subagent }
+        | { readonly type: "turn-item.updated"; readonly payload: OrchestrationV2TurnItem },
+    ): OrchestrationV2ThreadStreamItem =>
+      dedupe(
+        compactThreadStreamItemForWire({
+          kind: "event",
+          sequence,
+          event: {
+            id: EventId.make(`compact-live-${sequence}`),
+            threadId: base.threadId,
+            occurredAt: at,
+            ...event,
+          } as OrchestrationV2DomainEvent,
+        }),
+      );
+
+    const first = stream(1, { type: "subagent.updated", payload: runningRecord });
+    const second = stream(2, { type: "subagent.updated", payload: settledRecord });
+    const third = stream(3, { type: "turn-item.updated", payload: settledItem });
+
+    expect(first.kind === "event" && first.event.type === "subagent.updated").toBe(true);
+    expect(second.kind === "event" && second.event.type === "subagent.updated").toBe(true);
+    expect(third.kind === "event" && third.event.type === "turn-item.updated").toBe(true);
+    if (
+      first.kind !== "event" ||
+      first.event.type !== "subagent.updated" ||
+      second.kind !== "event" ||
+      second.event.type !== "subagent.updated" ||
+      third.kind !== "event" ||
+      third.event.type !== "turn-item.updated" ||
+      third.event.payload.type !== "subagent"
+    ) {
+      return;
+    }
+
+    const clientRunning = first.event.payload;
+    const clientSettled = restoreSubagentBodies(second.event.payload, clientRunning);
+    expect(clientSettled.prompt).toBe(runningRecord.prompt);
+    expect(clientSettled.promptOmitted).toBeUndefined();
+    expect(clientSettled.result?.length).toBeLessThanOrEqual(320);
+    expect(clientSettled.resultOmitted).toBe(true);
+
+    // Deduped turn item arrives with result: null and restores the compacted preview with resultOmitted kept.
+    expect(third.event.payload.result).toBeNull();
+    expect(third.event.payload.resultOmitted).toBe(true);
+    const clientItem = restoreSubagentBodies(third.event.payload, clientSettled);
+    expect(clientItem.result).toBe(clientSettled.result);
+    expect(clientItem.resultOmitted).toBe(true);
   });
 });

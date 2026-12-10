@@ -1180,6 +1180,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  // process.env enumeration costs O(N) getenv scans per key, so each copy is O(N²) in its size.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "does not copy the process environment once per PATH entry when resolving PATH agy",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-agy-env-test-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        const emptyDirectories = ["a", "b", "c", "d", "e"].map((name) => path.join(baseDir, name));
+        for (const directory of emptyDirectories) yield* fs.makeDirectory(directory);
+        const agyDirectory = path.join(baseDir, "bin");
+        yield* fs.makeDirectory(agyDirectory);
+        yield* fs.writeFileString(
+          path.join(agyDirectory, "agy"),
+          `#!/bin/sh\ncase "$1" in\n--version) printf '%s\\n' '1.5.18';;\nacp) exit 0;;\n*) exit 1;;\nesac\n`,
+          { mode: 0o755 },
+        );
+        let enumerations = 0;
+        const environment = new Proxy<NodeJS.ProcessEnv>(
+          { PATH: [...emptyDirectories, agyDirectory].join(":"), HOME: baseDir },
+          {
+            ownKeys: (target) => {
+              enumerations += 1;
+              return Reflect.ownKeys(target);
+            },
+          },
+        );
+        const { installation } = yield* makeHarness({ baseDir });
+        expect(yield* installation.resolve(undefined, environment)).toMatchObject({
+          source: "path",
+          version: "1.5.18",
+        });
+        // The script is a launcher: a cached resolution reads PATH and reuses its env hash.
+        enumerations = 0;
+        expect(yield* installation.resolve(undefined, environment)).toMatchObject({
+          source: "path",
+          version: "1.5.18",
+        });
+        expect(enumerations).toBe(0);
+      }),
+  );
+
   it.effect("keeps leased releases available while new sessions resolve the new release", () =>
     Effect.gen(function* () {
       const manifestEntered = yield* Deferred.make<void>();

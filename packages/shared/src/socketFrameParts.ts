@@ -1,13 +1,34 @@
+import { WS_METHODS } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
 
-// Old clients omit this; old servers ignore it.
+// Old clients omit these; old servers ignore them.
 export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
+export const SOCKET_ACK_WINDOW_QUERY_PARAM = "ackWindow";
+export const DEFAULT_SOCKET_ACK_WINDOW = 4;
+export const MAX_SOCKET_ACK_WINDOW = 4;
+// Byte-windowed streams enforce a 64 KiB cap and stay 1-for-1 on Ack across client and server.
+export const SOCKET_BYTE_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
+  WS_METHODS.terminalAttach,
+  WS_METHODS.terminalObserve,
+]);
 
 // WebSocket messages arrive whole. At 4,000 bytes/s each part takes about
 // 12 seconds, leaving margin before the client's 15-second liveness timeout.
-const SOCKET_FRAME_PART_BYTES = 48 * 1024;
+export const SOCKET_FRAME_PART_BYTES = 48 * 1024;
+
+export function parseSocketAckWindow(value: string | null | undefined): number {
+  if (value === null || value === undefined || !/^\d+$/.test(value)) return 1;
+  const parsed = Number.parseInt(value, 10);
+  return Math.max(1, Math.min(parsed, MAX_SOCKET_ACK_WINDOW));
+}
+
+function isSurrogatePairAt(text: string, index: number, code: number): boolean {
+  if (code < 0xd800 || code > 0xdbff || index + 1 >= text.length) return false;
+  const next = text.charCodeAt(index + 1);
+  return next >= 0xdc00 && next <= 0xdfff;
+}
 
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";
@@ -28,7 +49,7 @@ export function splitSocketFrame(
   let bytes = PART_PREFIX.length;
   for (let index = 0; index < frame.length;) {
     const code = frame.charCodeAt(index);
-    const pair = code >= 0xd800 && code <= 0xdbff && index + 1 < frame.length;
+    const pair = isSurrogatePairAt(frame, index, code);
     const size = pair ? 4 : code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
     if (bytes + size > partBytes) {
       parts.push(PART_PREFIX + frame.slice(start, index));

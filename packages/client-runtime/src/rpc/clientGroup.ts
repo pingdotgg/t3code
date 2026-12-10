@@ -1,8 +1,9 @@
 import {
-  OrchestrationV2ShellStreamItem,
+  OrchestrationV2ShellStreamItemBase,
   OrchestrationV2ThreadShell,
   ORCHESTRATION_V2_WS_METHODS,
   RpcScopeAuthorization,
+  withCompactShellStreamItemWire,
   WsOrchestrationV2SubscribeShellRpc,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -51,11 +52,13 @@ const ThreadShellReusingUnchanged = Schema.declareConstructor<
   { toCodecJson: () => undefined },
 );
 
-const ShellStreamItem = OrchestrationV2ShellStreamItem.mapMembers((members) =>
-  members.map((member) =>
-    "thread" in member.fields && member.fields.thread === OrchestrationV2ThreadShell
-      ? Schema.Struct({ ...member.fields, thread: ThreadShellReusingUnchanged })
-      : member,
+const ShellStreamItem = withCompactShellStreamItemWire(
+  OrchestrationV2ShellStreamItemBase.mapMembers((members) =>
+    members.map((member) =>
+      "thread" in member.fields && member.fields.thread === OrchestrationV2ThreadShell
+        ? Schema.Struct({ ...member.fields, thread: ThreadShellReusingUnchanged })
+        : member,
+    ),
   ),
 );
 

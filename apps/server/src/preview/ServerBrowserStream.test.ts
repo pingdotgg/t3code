@@ -109,6 +109,7 @@ it.effect.each([
           attachments.push(input);
           return {
             output,
+            setPaused: () => Effect.void,
             input: (message) =>
               Effect.sync(() => {
                 if (inputs.push(message) > mutations.length) delivered.resolve();
@@ -202,7 +203,8 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
       answerFileChooser: () => Effect.succeed(false),
-      attachViewer: () => Effect.succeed({ output, input: () => Effect.void }),
+      attachViewer: () =>
+        Effect.succeed({ output, setPaused: () => Effect.void, input: () => Effect.void }),
     });
     const services = yield* Layer.build(
       HttpRouter.serve(
@@ -544,5 +546,119 @@ it.effect.each([
     expect(messages.map((message) => JSON.parse(message))).toEqual([
       { type: "hostSetup", need, command: error.setupCommand },
     ]);
+  }),
+);
+
+it.effect("pauses and resumes frame streaming over the wire for read-only viewers", () =>
+  Effect.gen(function* () {
+    const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+    const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
+    const pausedCalls: boolean[] = [];
+    const pauseEvents = yield* Queue.unbounded<boolean>();
+    const ackedFrames = yield* Queue.unbounded<number>();
+    const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
+      _tag: "frame",
+      data: new Uint8Array([id]),
+      ack: Queue.offer(ackedFrames, id).pipe(Effect.asVoid),
+    });
+    const browser = ServerBrowser.ServerBrowser.of({
+      clearProfile: () => Effect.void,
+      profileReporter: Effect.succeed(() => Effect.void),
+      openDownload: () => Effect.succeedNone,
+      answerFileChooser: () => Effect.succeed(false),
+      attachViewer: (input) =>
+        Effect.sync(() => {
+          attachments.push(input);
+          return {
+            output,
+            setPaused: (paused) =>
+              Effect.sync(() => {
+                pausedCalls.push(paused);
+              }).pipe(Effect.andThen(Queue.offer(pauseEvents, paused)), Effect.asVoid),
+            input: () => Effect.die("read-only viewer must not forward page input"),
+          };
+        }),
+    });
+    const services = yield* Layer.build(
+      HttpRouter.serve(
+        routeLayer.pipe(
+          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(platformLayer),
+        ),
+        { disableListenLog: true },
+      ).pipe(
+        Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provide(makeAuth([AuthOrchestrationReadScope]).layer),
+      ),
+    );
+    const server = Context.get(services, HttpServer.HttpServer);
+    const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+    const receivedFrames: number[] = [];
+    const receivedControl: string[] = [];
+    let nextMessage = Promise.withResolvers<void>();
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(
+        () =>
+          new WebSocket(
+            `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&paused=true&wsTicket=one-use-ticket`,
+          ),
+      ),
+      (socket) => Effect.sync(() => socket.close()),
+    );
+    socket.binaryType = "arraybuffer";
+    const opened = Promise.withResolvers<void>();
+    socket.addEventListener("open", () => opened.resolve(), { once: true });
+    socket.addEventListener("message", (event) => {
+      if (typeof event.data === "string") {
+        receivedControl.push(JSON.parse(event.data).type);
+        nextMessage.resolve();
+        return;
+      }
+      const data = new Uint8Array(event.data as ArrayBuffer);
+      socket.send(JSON.stringify({ type: "ack" }));
+      if (data.byteLength > 0) {
+        receivedFrames.push(data[0]!);
+        nextMessage.resolve();
+      }
+    });
+
+    yield* Effect.promise(() => opened.promise);
+    expect(attachments).toEqual([
+      {
+        threadId: "thread",
+        tabId: "tab",
+        maxWidth: 1280,
+        maxHeight: 800,
+        quality: 70,
+        canOperate: false,
+        paused: true,
+      },
+    ]);
+
+    // Frames offered while paused are acked and never written to the WebSocket.
+    yield* Queue.offerAll(output, [frame(1), { _tag: "probe", x: 1, y: 2, editable: false }]);
+    yield* Effect.promise(() => nextMessage.promise);
+    expect(yield* Queue.take(ackedFrames)).toBe(1);
+    expect(receivedFrames).toEqual([]);
+    expect(receivedControl).toEqual(["probe"]);
+
+    // Resuming delivers frames again, even without operate scope.
+    socket.send(JSON.stringify({ type: "resume" }));
+    expect(yield* Queue.take(pauseEvents)).toBe(false);
+    nextMessage = Promise.withResolvers();
+    yield* Queue.offer(output, frame(2));
+    yield* Effect.promise(() => nextMessage.promise);
+    expect(yield* Queue.take(ackedFrames)).toBe(2);
+    expect(receivedFrames).toEqual([2]);
+
+    // Pausing again suppresses subsequent frames on the wire.
+    socket.send(JSON.stringify({ type: "pause" }));
+    expect(yield* Queue.take(pauseEvents)).toBe(true);
+    nextMessage = Promise.withResolvers();
+    yield* Queue.offerAll(output, [frame(3), { _tag: "probe", x: 3, y: 4, editable: true }]);
+    yield* Effect.promise(() => nextMessage.promise);
+    expect(yield* Queue.take(ackedFrames)).toBe(3);
+    expect(receivedFrames).toEqual([2]);
+    expect(pausedCalls).toEqual([false, true]);
   }),
 );

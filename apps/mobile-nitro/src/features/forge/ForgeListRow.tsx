@@ -187,6 +187,7 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
         fontWeight="medium"
         color={theme.secondary}
         numberOfLines={1}
+        iosRenderer="core-text"
         layout={visible && styles ? LABEL_TEXT_GAP_LAYOUT : FLEX_SHRINK_ONE_LAYOUT}
       >
         {label ? label.name : ""}
@@ -242,6 +243,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
               fontSize={12}
               color={theme.secondary}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={FLEX_SHRINK_ONE_LAYOUT}
             >
               {props.scope}

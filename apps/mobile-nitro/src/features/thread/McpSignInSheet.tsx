@@ -6,11 +6,12 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  OrchestrationV2TurnItem,
-  ProviderThreadId,
-  ThreadId,
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type OrchestrationV2TurnItem,
+  type ProviderThreadId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { T3UIKit } from "app-t3uikit";
 import * as DateTime from "effect/DateTime";
@@ -22,6 +23,7 @@ import { renderRoot, Text, ViewController } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { threadEnvironment } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -125,6 +127,10 @@ function McpSignIn(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const dismissedServers = useAtomValue(
+    serverEnvironment.settingsValueAtom(props.environmentId),
+  )?.dismissedMcpSignIns;
   const [url, setUrl] = useState<string | null>(null);
   const callbackUrl = useRef("");
   const [hasCallback, setHasCallback] = useState(false);
@@ -236,6 +242,35 @@ function McpSignIn(props: {
           fullWidth
           disabled={busy || !hasCallback}
           onPress={() => void finish()}
+        />
+      ) : null}
+      {canDismiss &&
+      dismissedServers !== undefined &&
+      !dismissedServers.includes(props.target.server) ? (
+        <Button
+          label={m(msg("Don't ask again"))}
+          tone="secondary"
+          fullWidth
+          disabled={busy}
+          onPress={async () => {
+            setBusy(true);
+            setError(null);
+            const result = await runAtomCommand(
+              appAtomRegistry,
+              serverEnvironment.updateSettings,
+              {
+                environmentId: props.environmentId,
+                input: {
+                  patch: { dismissedMcpSignIns: [...dismissedServers, props.target.server] },
+                },
+              },
+              quiet,
+            );
+            if (closed()) return;
+            setBusy(false);
+            if (result._tag === "Success") close();
+            else failed(result);
+          }}
         />
       ) : null}
       <Button label={m(msg("Cancel"))} tone="secondary" fullWidth onPress={close} />

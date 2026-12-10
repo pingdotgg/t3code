@@ -2,6 +2,7 @@ export {
   T3UIKit,
   type AttachmentPickerOptions,
   type AttachmentPickResult,
+  type ImageViewerItem,
   type PickedAttachment,
 } from "./T3UIKit.nitro";
 export { ActivityIndicatorView } from "./ActivityIndicatorView.nitro";

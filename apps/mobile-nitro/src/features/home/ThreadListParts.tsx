@@ -48,7 +48,14 @@ export function ShelfHeader(props: {
         paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
       }}
     >
-      <Text fontSize={13} fontWeight="medium" color={color} numberOfLines={1} layout={{ flex: 1 }}>
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={color}
+        numberOfLines={1}
+        iosRenderer="core-text"
+        layout={{ flex: 1 }}
+      >
         {m(SHELF_LABELS[props.kind])}
       </Text>
       <Text fontSize={13} color={color}>
@@ -115,6 +122,7 @@ export function ProjectFolderHeader(props: {
           fontWeight="medium"
           color={titleColor}
           numberOfLines={1}
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {props.scope.title}

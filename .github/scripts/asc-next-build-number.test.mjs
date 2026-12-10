@@ -72,6 +72,16 @@ NodeTest.test("computeNextBuildNumber takes max(ASC builds, pbxproj) + 1", () =>
   NodeAssert.equal(computeNextBuildNumber({ ascBuildNumbers: [], pbxprojMax: 0 }), "1");
 });
 
+NodeTest.test(
+  "computeNextBuildNumber goes past an upload App Store Connect does not list yet",
+  () => {
+    const ascBuildNumbers = ["153", "152"];
+    NodeAssert.equal(computeNextBuildNumber({ ascBuildNumbers, lastUploaded: "154" }), "155");
+    NodeAssert.equal(computeNextBuildNumber({ ascBuildNumbers, lastUploaded: "150" }), "154");
+    NodeAssert.equal(computeNextBuildNumber({ ascBuildNumbers, lastUploaded: "" }), "154");
+  },
+);
+
 NodeTest.test("computeNextBuildNumber honors and validates override", () => {
   NodeAssert.equal(
     computeNextBuildNumber({ ascBuildNumbers: ["50"], pbxprojMax: 47, override: "99" }),
