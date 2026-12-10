@@ -63,37 +63,47 @@ const formatBytes = (bytes: number) =>
     ? `${(bytes / 1024 / 1024).toFixed(2)} MB`
     : `${Math.round(bytes / 1024)} KB`;
 
-/**
- * Spans to keep from `freezedetect` output: each freeze keeps its first `holdSeconds` so a
- * pause still reads as one, and the rest of the dead air is cut.
- */
-export const keptSegments = (
-  freezeLog: string,
-  durationSeconds: number,
-  holdSeconds: number,
-): ReadonlyArray<readonly [number, number]> => {
-  const freezes: Array<[number, number]> = [];
-  for (const match of freezeLog.matchAll(/freeze_(start|end): ([\d.]+)/g)) {
-    const seconds = Number(match[2]);
-    if (match[1] === "start") freezes.push([seconds, durationSeconds]);
-    else if (freezes.length > 0) freezes[freezes.length - 1]![1] = seconds;
+// A UI recording changes a few percent of the frame at most: a row swap scores about 0.003 and a
+// one-second timer tick about 0.0001 at this analysis width. Whole-frame freeze detection treats
+// both as frozen, so activity is read from per-frame scene scores instead.
+const ANALYSIS_WIDTH = 640;
+const ACTIVITY_SCORE = 0.0005;
+// The cursor glides for 300 ms before the change it causes, and those frames score below the
+// threshold, so each change keeps a little more than that before it.
+const LEAD_SECONDS = 0.35;
+
+/** Per-frame `[seconds, score]` pairs from `select='gte(scene,0)',metadata=print` output. */
+const sceneScores = (log: string): ReadonlyArray<readonly [number, number]> => {
+  const scores: Array<readonly [number, number]> = [];
+  let seconds = 0;
+  for (const line of log.split("\n")) {
+    const time = /pts_time:([\d.]+)/.exec(line);
+    if (time) seconds = Number(time[1]);
+    const score = /lavfi\.scene_score=([\d.]+)/.exec(line);
+    if (score) scores.push([seconds, Number(score[1])]);
   }
-  const kept: Array<readonly [number, number]> = [];
-  let cursor = 0;
-  for (const [start, end] of freezes) {
-    const cutFrom = start + holdSeconds;
-    if (cutFrom >= end) continue;
-    if (cutFrom > cursor) kept.push([cursor, cutFrom]);
-    cursor = end;
-  }
-  if (cursor < durationSeconds) kept.push([cursor, durationSeconds]);
-  return kept;
+  return scores;
 };
 
-const decodedSeconds = (ffmpegLog: string) => {
-  const [, hours = "0", minutes = "0", seconds = "0"] =
-    [...ffmpegLog.matchAll(/time=(\d+):(\d+):([\d.]+)/g)].at(-1) ?? [];
-  return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+/**
+ * Spans to keep: each visible change with the cursor glide before it and `holdSeconds` after it,
+ * so a pause still reads as one and the rest of the dead air is cut. A recording with no
+ * detectable change is kept whole.
+ */
+export const keptSegments = (
+  scores: ReadonlyArray<readonly [number, number]>,
+  holdSeconds: number,
+): ReadonlyArray<readonly [number, number]> => {
+  const kept: Array<[number, number]> = [];
+  for (const [seconds, score] of scores) {
+    if (score < ACTIVITY_SCORE) continue;
+    const start = Math.max(0, seconds - LEAD_SECONDS);
+    const end = seconds + holdSeconds;
+    const last = kept.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else kept.push([start, end]);
+  }
+  return kept;
 };
 
 const run = Effect.fn("whatsNewClip.run")(function* (tool: string, args: ReadonlyArray<string>) {
@@ -163,22 +173,27 @@ export const makeClip = Effect.fn("whatsNewClip.makeClip")(function* (input: {
   const gif = `${base}.gif`;
 
   const hold = input.holdMs / 1000;
-  // Freezes shorter than the hold are left alone, so this only reports pauses worth cutting.
-  const { stderr: freezeLog } = yield* run("ffmpeg", [
+  // Recordings are variable frame rate; both passes resample to the output rate first so the
+  // times found here are the times cut there.
+  const { stdout: scoreLog } = yield* run("ffmpeg", [
     "-hide_banner",
+    "-v",
+    "error",
     "-i",
     recording,
     "-map",
     "0:v:0",
+    "-an",
     "-vf",
-    `freezedetect=n=0.003:d=${hold}`,
+    `fps=${FRAME_RATE},scale=${ANALYSIS_WIDTH}:-2,select='gte(scene,0)',metadata=print:file=-`,
     "-f",
     "null",
     "-",
   ]);
-  // MediaRecorder WebM has no duration header, so take it from the decode's last progress time.
-  const sourceSeconds = decodedSeconds(freezeLog);
-  const segments = keptSegments(freezeLog, sourceSeconds, hold);
+  const scores = sceneScores(scoreLog);
+  // MediaRecorder WebM has no duration header, so take it from the last decoded frame.
+  const sourceSeconds = (scores.at(-1)?.[0] ?? 0) + 1 / FRAME_RATE;
+  const segments = keptSegments(scores, hold);
   const select = segments
     .map(([start, end]) => `between(t,${start.toFixed(3)},${end.toFixed(3)})`)
     .join("+");
