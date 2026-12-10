@@ -100,6 +100,20 @@ it("ends every heading, list item, and table row as its own sentence", () => {
   );
 });
 
+it("reads only cells within the table's header columns", () => {
+  const markdown = [
+    "| Type | Meaning |",
+    "| --- | --- |",
+    "| `string | null` | nullable value |",
+    "| a | b | extra |",
+    "| only |",
+    "| text | value |",
+  ].join("\n");
+  expect(readAloudText(markdown, true)).toBe(
+    "Type, Meaning.\n`string, null`.\na, b.\nonly.\ntext, value.",
+  );
+});
+
 it("keeps a space the reply has before a mark, dropping only the padding it does not", () => {
   expect(readAloudText("Tout est prêt&nbsp;?", true)).toBe("Tout est prêt ?");
   expect(readAloudText("Go to https://example.com, now", true)).toBe("Go to example.com, now.");
