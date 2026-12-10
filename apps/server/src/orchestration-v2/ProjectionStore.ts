@@ -1210,18 +1210,28 @@ export function emptyProjection<
   };
 }
 
+// Session lifecycle and Stop's marker are written when nothing new ran (a restart stopping idle
+// sessions, Stop on a finished thread), so they do not count as thread activity.
+const isThreadBookkeepingEvent = (event: OrchestrationV2DomainEvent) =>
+  event.type === "provider-session.attached" ||
+  event.type === "provider-session.updated" ||
+  event.type === "provider-session.detached" ||
+  (event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request");
+
 export function applyToProjection(
   projection: OrchestrationV2ThreadProjection,
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2ThreadProjection {
-  const base = {
-    ...projection,
-    thread: {
-      ...projection.thread,
-      updatedAt: event.occurredAt,
-    },
-    updatedAt: event.occurredAt,
-  };
+  const base = isThreadBookkeepingEvent(event)
+    ? projection
+    : {
+        ...projection,
+        thread: {
+          ...projection.thread,
+          updatedAt: event.occurredAt,
+        },
+        updatedAt: event.occurredAt,
+      };
 
   switch (event.type) {
     case "thread.pull-request-link-updated":
@@ -3762,7 +3772,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.interaction-mode-updated" &&
             event.type !== "thread.model-selection-updated" &&
             event.type !== "thread.provider-switched" &&
-            event.type !== "thread.guest-share-updated"
+            event.type !== "thread.guest-share-updated" &&
+            !isThreadBookkeepingEvent(event)
           ) {
             const updatedAt = yield* encodeThreadUpdatedAt(event.occurredAt);
             if (batch !== undefined) batch.threadTouches.set(event.threadId, updatedAt);

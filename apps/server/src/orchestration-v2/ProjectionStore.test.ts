@@ -2591,6 +2591,38 @@ const backgroundThreadUpdatesKeepTimestamp = Effect.gen(function* () {
     payload: { ...pinned.thread, pinnedAt: null, pinOrderKey: null },
   });
   yield* readActivity;
+
+  // Stopping an idle provider session on shutdown or restart is not thread activity.
+  const stoppedAt = DateTime.add(createdAt, { minutes: 58 });
+  const session = {
+    id: ProviderSessionId.make("session:background-updates"),
+    driver,
+    providerInstanceId,
+    status: "ready" as const,
+    cwd: "/workspace",
+    model: modelSelection.model,
+    capabilities: CodexProviderCapabilitiesV2,
+    createdAt,
+    updatedAt: createdAt,
+    lastError: null,
+  };
+  yield* store.apply({
+    id: EventId.make("event:background-updates:session-attached"),
+    type: "provider-session.attached",
+    threadId,
+    driver,
+    providerInstanceId,
+    occurredAt: createdAt,
+    payload: session,
+  });
+  yield* store.apply({
+    id: EventId.make("event:background-updates:session-stopped"),
+    type: "provider-session.updated",
+    threadId,
+    occurredAt: stoppedAt,
+    payload: { ...session, status: "stopped", updatedAt: stoppedAt },
+  });
+  yield* readActivity;
 });
 
 it.effect("SQL projection keeps background thread updates out of updatedAt", () =>
