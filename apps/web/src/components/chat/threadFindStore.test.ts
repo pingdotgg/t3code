@@ -92,6 +92,9 @@ describe("findForMessageMatch", () => {
     expect(countThreadSearchOccurrences("le cafeteria", find.query)).toBe(0);
     const phrase = "First deploy the test build. Then deploy Café after approval.";
     expect(findForMessageMatch({ snippet: phrase }, "deploy cafe").query).toBe("deploy Café");
+    // The snippet joins paragraphs that find searches apart, so it opens on a word instead.
+    const parted = { snippet: "The alpha bravo update", quality: 1.1 };
+    expect(findForMessageMatch(parted, "alpha bravo").query).toBe("alpha");
   });
 
   it("opens on the whole word, else a word start, not an earlier hit inside a word", () => {
