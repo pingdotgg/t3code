@@ -28,7 +28,12 @@ import { createListDataSource, List, type ListRenderers, Text, View } from "nitr
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -96,6 +101,7 @@ export function UsageScreen() {
   const isPast24Hours = windowDays === 1;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const { usageHiddenEnvironments } = useAtomValue(preferencesAtom);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const presentedEnvironmentIds = useMemo(() => Array.from(presentations.keys()), [presentations]);
   const selectedEnvironmentIds = useMemo(
     () => usageEnvironmentSelection(presentedEnvironmentIds, usageHiddenEnvironments),
@@ -163,7 +169,9 @@ export function UsageScreen() {
     : merged.daily;
 
   const showEnvironmentFilter = environments.length > 1 || selectedEnvironmentIds !== null;
-  const selectEnvironment = (id: EnvironmentId | null) =>
+  const selectEnvironment = (id: EnvironmentId | null) => {
+    // A save before the file loads would overwrite every saved preference with defaults.
+    if (!preferencesLoaded) return;
     void savePreferences({
       usageHiddenEnvironments: hiddenUsageEnvironments(
         presentedEnvironmentIds,
@@ -171,6 +179,7 @@ export function UsageScreen() {
         id === null ? null : toggleUsageEnvironment(selectedEnvironmentIds, environments, id),
       ),
     });
+  };
 
   const environmentFilter = {
     items: [
