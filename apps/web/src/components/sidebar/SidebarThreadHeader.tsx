@@ -58,7 +58,7 @@ export function SidebarThreadHeader({
     : gt`New thread`;
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="isolate flex items-center gap-1">
       <InputGroup size="sidebar" className="min-w-0 flex-1">
         <InputGroupAddon>
           {/* A 16px slot like a row's favicon, pulled out like the addon's own
@@ -174,7 +174,11 @@ export function SidebarHeaderIconButton({
           type="button"
           aria-label={label}
           {...rest}
-          className={cn("relative shrink-0", size === "footer" ? "size-8" : "size-7", className)}
+          className={cn(
+            "relative shrink-0 not-pointer-fine:overflow-visible",
+            size === "footer" ? "size-8" : "size-7",
+            className,
+          )}
         />
       }
       label={tooltip}
@@ -182,7 +186,7 @@ export function SidebarHeaderIconButton({
       {children}
       <span
         aria-hidden
-        className="pointer-events-none absolute left-1/2 top-1/2 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden"
+        className="absolute left-1/2 top-1/2 -z-10 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden"
       />
     </SharedTooltipTrigger>
   );

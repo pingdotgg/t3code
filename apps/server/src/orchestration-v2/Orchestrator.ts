@@ -68,6 +68,8 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   latestProviderTurnForAttempt,
+  liveQuestionRequestIds,
+  orchestratorMcpQuestionBlocksSend,
   isIntermediateCheckpointBaseline,
   repositoryRewindCheckpoint,
   parseGoalCommand,
@@ -84,6 +86,7 @@ import {
   RunId,
   RUN_STOPPED_BY_USER_REASON,
   RuntimeMode,
+  RuntimeRequestId,
   ThreadLinkedPullRequest,
   ThreadId,
   TurnItemId,
@@ -366,6 +369,16 @@ export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<O
   }
 }
 
+/** An agent's steer into a turn that waits on a live question, which the message never reaches. */
+export class OrchestratorSteerBlockedByQuestionError extends Schema.TaggedError<OrchestratorSteerBlockedByQuestionError>()(
+  "OrchestratorSteerBlockedByQuestionError",
+  { commandId: CommandId, threadId: ThreadId, requestIds: Schema.Array(RuntimeRequestId) },
+) {
+  override get message(): string {
+    return orchestratorMcpQuestionBlocksSend(this.threadId, this.requestIds);
+  }
+}
+
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
@@ -433,6 +446,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
+  OrchestratorSteerBlockedByQuestionError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -7016,6 +7030,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | "nodes"
       | "thread"
       | "turnItems"
+      | "runtimeRequests"
     >;
     readonly modelSelection: ModelSelection;
     readonly targetRunId: OrchestrationV2Run["id"];
@@ -7281,6 +7296,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         input.command.threadId,
         turnStartedModes(input.projection.attempts, targetRun),
       );
+      // An agent's steer never reaches a live question the turn waits on; queued promotions still steer.
+      if (input.command.type === "message.dispatch" && input.creationSource === "mcp") {
+        const requestIds = liveQuestionRequestIds({
+          runtimeRequests: input.projection.runtimeRequests,
+          providerTurns: [providerTurn],
+        });
+        if (requestIds.length > 0) {
+          return yield* new OrchestratorSteerBlockedByQuestionError({
+            commandId: input.command.commandId,
+            threadId: input.command.threadId,
+            requestIds,
+          });
+        }
+      }
       const instanceChanged =
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
       // Only a user's steer carries the picker's selection; the adapter applies it to the live turn.
@@ -11331,8 +11360,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
             acceptedEnvironmentId: handoff.environmentId,
             acceptedLabel: handoff.label,
+            acceptedHandoffId: handoff.handoffId,
           },
         });
+      }
+      // The agent that asked reads its card, not the thread's move.
+      const failed = command.handoff?.state === "failed" ? command.handoff : undefined;
+      if (failed !== undefined) {
+        const { turnItems } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["turnItems"], {
+            turnItemTypes: ["handoff_request"],
+            messageRoles: [],
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        for (const request of turnItems) {
+          if (
+            request.type !== "handoff_request" ||
+            request.handoffStatus !== "accepted" ||
+            request.acceptedHandoffId !== failed.handoffId ||
+            request.failure !== undefined
+          ) {
+            continue;
+          }
+          const run = projection.runs.find((candidate) => candidate.id === request.runId);
+          if (run === undefined) continue;
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "turn-item.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            ...(request.nodeId === null ? {} : { nodeId: request.nodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...request,
+              failure: failed.lastError,
+              updatedAt: now,
+            },
+          });
+        }
       }
       const { handoff: _previous, ...rest } = thread;
       yield* emit(
@@ -14615,6 +14687,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly thread: OrchestrationV2AppThread;
     readonly run: OrchestrationV2Run;
     readonly now: DateTime.Utc;
+    readonly cleanup?: true;
   }) {
     const { command, events, thread, run, now } = input;
     if (run.rootNodeId === null || run.providerThreadId === null) return;
@@ -14636,6 +14709,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runId: run.id,
       nodeId: run.rootNodeId,
       providerInstanceId: run.providerInstanceId,
+      ...(input.cleanup === undefined ? {} : { cleanup: input.cleanup }),
       occurredAt: now,
       payload: {
         id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-request" }),
@@ -15681,11 +15755,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly now: DateTime.Utc;
   }) {
     const { command, task, now } = input;
+    // Only ever ends a task nothing is running, so none of this is thread activity.
     const emitEvent = emit(input.events, command);
     yield* emitEvent({
       type: "subagent.updated",
       threadId: command.threadId,
       nodeId: task.id,
+      cleanup: true,
       occurredAt: now,
       payload: task,
     });
@@ -15695,6 +15771,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "node.updated",
         threadId: command.threadId,
         nodeId: node.id,
+        cleanup: true,
         occurredAt: now,
         payload: { ...node, status: task.status, completedAt: task.completedAt },
       });
@@ -15704,6 +15781,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "turn-item.updated",
         threadId: command.threadId,
         nodeId: task.id,
+        cleanup: true,
         occurredAt: now,
         payload: { ...item, status: task.status, completedAt: task.completedAt, updatedAt: now },
       });
@@ -15957,7 +16035,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (target !== undefined) reached.set(target.id, target);
     if (executed !== null && !hasLiveRun({ runs: [executed] })) reached.set(executed.id, executed);
     for (const run of reached.values()) {
-      yield* markStoppedRun({ command, events, thread: projection.thread, run, now });
+      // The record still stops a late tool call, but a run that ended with nothing left to
+      // continue loses no work to Stop, so the thread's activity time stays.
+      const ended =
+        run.id !== target?.id &&
+        !(yield* awaitsRestartContinuation(run).pipe(mapDispatchError(command)));
+      yield* markStoppedRun({
+        command,
+        events,
+        thread: projection.thread,
+        run,
+        now,
+        ...(ended ? { cleanup: true as const } : {}),
+      });
     }
     // Record and item are written together, so an active record without a live item lost its end.
     const staleNative = (target === undefined ? projection.subagents : []).filter(
@@ -16543,6 +16633,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               session.capabilities.sessions.supportsMultipleProviderThreadsPerSession
             )
               continue;
+            // A native subagent that Claude resumed for its own finished background task is in
+            // no roster; closing now kills it mid-turn. The idle timer releases the process later.
+            if (yield* sessionHasBackgroundWork(session, child.providerThreads)) continue;
             yield* dispatchWithReceiptEffect({
               type: "provider-session.detach",
               commandId: CommandId.make(
@@ -18149,10 +18242,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes the user can change; a recorded rejection would block the retry.
+          // Refusals depend on modes or an open question the user can change; a recorded rejection
+          // would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
-            cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
+            cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+            cause._tag === "OrchestratorSteerBlockedByQuestionError"
           ) {
             return yield* cause;
           }

@@ -3762,7 +3762,6 @@
   "8596c2ed86e11334": "Resposta inválida do stream de fala.",
   "f821e2d5a7b9f13b": "A conexão de voz foi encerrada. Grave novamente.",
   "08a665e9d68c0120": "Não foi possível conectar à transcrição ao vivo.",
-  "83d4b58f3b272668": "As gravações de voz são limitadas a cinco minutos.",
   "e5dd1bc7e06d05c5": "Não foi possível enviar o áudio do microfone.",
   "2aa7bc5b038bc9b2": "Não foi possível concluir a transcrição ao vivo.",
   "35bce3e0c031e2f9": "Falha ao compactar o contexto",
@@ -16029,20 +16028,6 @@
   "e15dec65e9af7991": "Nenhuma thread arquivada",
   "d0091af66f464127": "Verificando os ambientes conectados.",
   "733f2678bd120c7e": "As threads arquivadas aparecerão aqui.",
-  "ab67052aeac0fb2c": [
-    "Arquivada ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
-  "ebe56b790e3d15f5": [
-    "Criada ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
   "71b051cc106b540c": [
     [
       "count",
@@ -22048,7 +22033,6 @@
   ],
   "3ea294de7a865364": "Nenhum limite para mostrar",
   "8bd6f07136317c8f": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
-  "87f5d0c61b335f38": "Veja o uso no ChatGPT com sua conta conectada.",
   "d57eef71f53204b9": "Custo",
   "794c799ae95f95cd": "Sem preço",
   "f22f04439026c7a9": "Tokens",
@@ -23816,5 +23800,39 @@
   "1d28859f957f9a4b": "Usado",
   "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
   "aaece382549a115a": [["name"], ": ", ["used"], "% usado"],
-  "8df7cab528d61531": "usado"
+  "8df7cab528d61531": "usado",
+  "3a642798c6a63f6d": "As menções a threads guardadas pertencem a outro ambiente",
+  "766a05f89d701f65": "Restaure este prompt em um ambiente que consiga ler essas threads.",
+  "80b5e637e4e2b99b": "Os comentários devem estar vinculados a uma linha dentro do diff.",
+  "e1e8654e70eb2cf8": [
+    "Archived",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9de62e437c494090": [
+    "Created",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2a2a42b92a143046": "Este host de dispositivos não existe mais.",
+  "ef9d2fa913e924e7": "Este servidor MCP não existe mais.",
+  "b2c855fe7aff25cf": "Executar em",
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "dia",
+        "other": "dias"
+      }
+    ]
+  ],
+  "ab87d14b862648c5": "Este gerador de texto não existe mais.",
+  "2bebb2c9c65ced7b": "O T3 Code não consegue mostrar os limites das conexões do ChatGPT. Veja seu uso no ChatGPT ou use um login de assinatura do Codex CLI para ver os limites aqui."
 }
