@@ -166,6 +166,7 @@ export function buildMenuItems(
   resolve: M = mSource,
 ): GitActionMenuItem[] {
   if (!gitStatus) return [];
+  isBusy ||= gitStatus.localStatusError !== undefined;
   const terminology = changeRequestTerminologyFor(gitStatus);
 
   const needsRestack = getStackRestackRequired(gitStatus, stack);
@@ -288,6 +289,10 @@ export function resolveQuickAction(
       kind: "show_hint",
       hint: resolve(msg("Git status is unavailable.")),
     };
+  }
+
+  if (gitStatus.localStatusError) {
+    return { label: "Commit", disabled: true, kind: "show_hint", hint: gitStatus.localStatusError };
   }
 
   const hasBranch = gitStatus.refName !== null;
@@ -506,6 +511,7 @@ export function getGitActionDisabledReason(
   if (!item.disabled) return null;
   if (isBusy) return resolve(msg("Git action in progress."));
   if (!gitStatus) return resolve(msg("Git status is unavailable."));
+  if (gitStatus.localStatusError) return gitStatus.localStatusError;
 
   const hasBranch = gitStatus.refName !== null;
   const hasChanges = gitStatus.hasWorkingTreeChanges;

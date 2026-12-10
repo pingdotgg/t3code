@@ -23,6 +23,28 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
 }
 
 describe("git action copy", () => {
+  it.each([false, true])(
+    "treats a locked status as unavailable with cached changes %s",
+    (hasWorkingTreeChanges) => {
+      const localStatusError = "Git index is locked. Retrying status automatically.";
+      const locked = status({ localStatusError, hasWorkingTreeChanges });
+      const commit = buildMenuItems(locked, false).find((item) => item.id === "commit")!;
+      expect(commit.disabled).toBe(true);
+      expect(
+        getGitActionDisabledReason({
+          item: commit,
+          gitStatus: locked,
+          isBusy: false,
+          hasOriginRemote: true,
+        }),
+      ).toBe(localStatusError);
+      expect(resolveQuickAction(locked, false)).toMatchObject({
+        disabled: true,
+        hint: localStatusError,
+      });
+    },
+  );
+
   it("offers creating a PR after the feature branch has been fully pushed", () => {
     const pushed = status({ aheadCount: 0, behindCount: 0, aheadOfDefaultCount: 1 });
     expect(resolveQuickAction(pushed, false)).toMatchObject({

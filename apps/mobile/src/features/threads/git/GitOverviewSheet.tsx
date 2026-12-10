@@ -543,6 +543,13 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       {workflowQuery.data ? <GitWorkflowProgressView progress={workflowQuery.data} /> : null}
       <CiActivities environmentId={environmentId} />
       <ListSection>
+        {gitStatus.data?.localStatusError ? (
+          <ListRowLayout
+            icon="exclamationmark.triangle"
+            label="Git status unavailable"
+            description={gitStatus.data.localStatusError}
+          />
+        ) : null}
         {sheetMenuItems
           .filter(({ item }) => item.id === "branch")
           .map(({ item }) => (
@@ -562,10 +569,12 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           }}
           icon="checkmark.circle"
           label={gt`Commit`}
+          description={gitStatus.data?.localStatusError}
           disabled={
             !canWriteSourceControl ||
             busy ||
             !isRepo ||
+            Boolean(gitStatus.data?.localStatusError) ||
             !gitStatus.data?.hasWorkingTreeChanges ||
             ((!gitStatus.data?.refName || (isDefaultRef && createFeatureBranchOnMain)) &&
               !canChangeThreadBranch)

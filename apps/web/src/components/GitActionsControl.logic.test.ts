@@ -487,13 +487,14 @@ describe("commit menu actions", () => {
     }
   });
 
-  it("disables commit while busy or when the worktree is clean", () => {
-    for (const { hasWorkingTreeChanges, isBusy } of [
+  it("disables commit while busy, clean, or unavailable", () => {
+    for (const { hasWorkingTreeChanges, isBusy, localStatusError } of [
       { hasWorkingTreeChanges: true, isBusy: true },
       { hasWorkingTreeChanges: false, isBusy: true },
       { hasWorkingTreeChanges: false, isBusy: false },
+      { hasWorkingTreeChanges: true, isBusy: false, localStatusError: "Git index is locked." },
     ]) {
-      const items = buildMenuItems(status({ hasWorkingTreeChanges }), isBusy);
+      const items = buildMenuItems(status({ hasWorkingTreeChanges, localStatusError }), isBusy);
       assert.isTrue(items.find((item) => item.id === "commit")?.disabled);
     }
   });
