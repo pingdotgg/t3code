@@ -143,6 +143,18 @@ describe("collectComposerInlineTokens", () => {
       },
     ]);
     expect(collectComposerInlineTokens("Ignore @... and @expo/ui, next")).toEqual([]);
+    for (const [text, value, start] of [
+      ["看 @AGENTS.md。 谢谢", "AGENTS.md", 2],
+      ["（看 @AGENTS.md）。 谢谢", "AGENTS.md", 3],
+      ["See @AGENTS.md… then", "AGENTS.md", 4],
+      ["看 @文档（旧）。 谢谢", "文档（旧）", 2],
+      ["(see @foo（1) next", "foo（1", 5],
+    ] as const) {
+      const end = start + 1 + value.length;
+      expect(collectComposerInlineTokens(text)).toEqual([
+        { type: "mention", value, source: `@${value}`, start, end },
+      ]);
+    }
   });
 
   it("keeps a file link chip when sentence punctuation follows it", () => {
@@ -288,6 +300,8 @@ describe("restoreTrailingTokenSpace", () => {
       "use $ui-taste $ui-ux-pro-max ",
     );
     expect(restoreTrailingTokenSpace("look at @AGENTS.md", collect)).toBe("look at @AGENTS.md ");
+    expect(restoreTrailingTokenSpace("看 @AGENTS.md。", collect)).toBe("看 @AGENTS.md。 ");
+    expect(restoreTrailingTokenSpace("See @AGENTS.md…", collect)).toBe("See @AGENTS.md… ");
     expect(restoreTrailingTokenSpace("Review [package.json](package.json).", collect)).toBe(
       "Review [package.json](package.json). ",
     );
