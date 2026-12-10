@@ -284,11 +284,7 @@ final class GitViewController: UITableViewController {
                         title: repository.name, detail: repository.path, symbol: "t3-folder",
                         action: { [weak self] in
                             guard let self else { return }
-                            let child = GitViewController(rpc: rpc, environment: environment, cwd: repository.path)
-                            child.title = repository.name
-                            child.reviewProjectID = reviewProjectID
-                            child.isRunning = isRunning
-                            navigationController?.pushViewController(child, animated: true)
+                            navigationController?.pushViewController(repositoryPage(repository), animated: true)
                         }))
             }
             if taskFolder != .null, threadID != nil, canWrite {
@@ -381,22 +377,57 @@ final class GitViewController: UITableViewController {
         Row(title: title, detail: detail, symbol: symbol, action: { [weak self] in self?.openReview(page, title) })
     }
 
-    private func reviewCheckout(_ repository: String) -> DiffReview.Checkout? {
+    private func repositoryPage(_ repository: GitRepository) -> GitViewController {
+        let child = GitViewController(rpc: rpc, environment: environment, cwd: repository.path)
+        child.title = repository.name
+        child.reviewProjectID = reviewProjectID
+        child.isRunning = isRunning
+        return child
+    }
+
+    private func reviewCheckout(_ repository: String, branch: String?) -> DiffReview.Checkout? {
         guard let chat = (navigationController as? ThreadTools)?.activeSource, chat.canCompose, chat.rpc === rpc,
               chat.thread?.archivedAt == nil else { return nil }
         return DiffReview.Checkout(machine: environment.id, directory: chat.cwd, threadBranch: chat.thread?.branch,
                                    repository: repository, branch: branch)
     }
 
+    private func reviewList(_ page: GitReviewViewController.Page, _ title: String,
+                            directory: String, root: String, branch: String?) -> GitReviewViewController {
+        let list = GitReviewViewController(call: { [rpc] in try await rpc.call($0, $1) },
+                                           cwd: directory, page: page, title: title,
+                                           quote: reviewCheckout(root, branch: branch), branch: branch)
+        list.workspace = WorkspaceFiles(rpc: rpc, environment: environment, cwd: root)
+        return list
+    }
+
     private func openReview(_ page: GitReviewViewController.Page, _ title: String, path: String? = nil) {
         let root = local["workingTree"]["rootPath"].string ?? cwd
-        let list = GitReviewViewController(call: { [rpc] in try await rpc.call($0, $1) },
-                                           cwd: cwd, page: page, title: title, quote: reviewCheckout(root))
-        list.workspace = WorkspaceFiles(rpc: rpc, environment: environment, cwd: root)
+        let list = reviewList(page, title, directory: cwd, root: root, branch: branch)
         let files = local["workingTree"]["files"].array
         let onlyPath = page == .workingTree && files?.count == 1 ? files?.first?["path"].string : nil
         let destination: UIViewController = (path ?? onlyPath).map { list.workingTreeFile($0) } ?? list
         navigationController?.pushViewController(destination, animated: !pendingWorkingTree && UIView.areAnimationsEnabled)
+    }
+
+    func restoreDiff(_ saved: GitDiffBookmark, file: GitReviewFile, sibling: GitRepository?) {
+        guard let nav = navigationController as? ThreadTools, nav.topViewController === self,
+              nav.activeSource?.git === self, (sibling?.path ?? cwd).utf8.elementsEqual(saved.directory.utf8) else { return }
+        let title: String
+        switch saved.page {
+        case .workingTree: title = String(localized: "Uncommitted")
+        case .branch:
+            title = saved.baseRef.map { String(localized: "Changes since \($0)") } ?? String(localized: "Branch changes")
+        case .commit(let sha): title = String(sha.prefix(8))
+        case .commits: return
+        }
+        let list = reviewList(saved.page, title, directory: saved.directory, root: saved.repository, branch: saved.branch)
+        let diff = list.diff(for: file, restoring: saved)
+        var pages: [UIViewController] = [self]
+        if let sibling { pages.append(repositoryPage(sibling)) }
+        if saved.page != .workingTree { pages.append(list) }
+        pages.append(diff)
+        nav.setViewControllers(pages, animated: false)
     }
 
     func openWorkingTree() {
@@ -447,7 +478,7 @@ final class GitViewController: UITableViewController {
                     }
                     return patches
                 }
-                if let checkout = reviewCheckout(cwd) {
+                if let checkout = reviewCheckout(cwd, branch: branch) {
                     diff.review = DiffReview(checkout: checkout, sectionID: full ? "thread:\(turn)" : "turn:\(turn)", title: title)
                 }
                 if permissions.contains("filesystem:read") {

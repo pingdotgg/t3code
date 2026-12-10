@@ -43,9 +43,9 @@ final class ChatController: UIViewController {
     }
     func queueCheckout() throws -> JSON? {
         guard let thread else { return nil }
-        if workspace?.catalogReady == true, workspace?.catalog?.supportsQueueCheckout == true {
-            return thread.queueCheckout(in: cwd)
-        }
+        // The thread can sync before this socket has advertised checkout checks.
+        guard let workspace, workspace.catalogReady, let catalog = workspace.catalog else { throw RPCSubscription.changed }
+        if catalog.supportsQueueCheckout { return thread.queueCheckout(in: cwd) }
         guard detail?.queuedRuns.contains(where: { $0["queueHeld"] == true }) != true else {
             throw ComposerProblem("Update the host to send without resuming the paused queue.")
         }
@@ -724,9 +724,17 @@ final class ChatController: UIViewController {
             let checkout = try queueCheckout()
             attempt = try composer.beginSend(message, threadID: threadID, workspace: target, selection: submission.selection)
             if let thread {
-                try await commands.send(thread: thread, text: submission.text, selection: submission.selection,
-                    attachments: uploads, context: context, delivery: submission.delivery, freshContext: message.freshContext,
-                    messageID: attempt.messageID, queueCheckout: checkout)
+                do {
+                    try await commands.send(thread: thread, text: submission.text, selection: submission.selection,
+                        attachments: uploads, context: context, delivery: submission.delivery, freshContext: message.freshContext,
+                        messageID: attempt.messageID, queueCheckout: checkout)
+                } catch let error as RPCError where error.detail["rejected"] == true && error.detail["reason"] == "checkout" {
+                    composer.rejectedSend(attempt)
+                    if let checkout, let detail, let subscription = commands.subscription {
+                        showCheckoutChange(detail, .send(checkout), directory: cwd, on: subscription)
+                    }
+                    throw ComposerProblem("Not sent · Review message")
+                }
                 created = nil
             } else if let target {
                 updateDirectory()
@@ -1143,8 +1151,7 @@ final class ChatController: UIViewController {
         composer.threadID = threadID
         updateDirectory()
         composer.update(catalog: catalog, selection: choice, isRunning: thread?.isRunning == true,
-                        canSend: canCompose && canOperate && thread?.archivedAt == nil &&
-                            (thread != nil || workspace?.catalogReady == true),
+                        canSend: canCompose && canOperate && thread?.archivedAt == nil && workspace?.catalogReady == true,
                         catalogReady: workspace?.catalogReady == true,
                         lockedProviderID: detail?.lockedProviderID,
                         supportsSteer: detail?.supportsSteer, redirectingApproval: prompts.redirectingApproval)

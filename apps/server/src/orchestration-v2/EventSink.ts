@@ -439,16 +439,24 @@ const layerBase: Layer.Layer<
           }
           // Avoid repeating a full project path in snapshots for every finished turn.
           // A guarded start already owns the same destination in expectedCheckout.
-          if (
-            event.type === "run.updated" &&
-            event.payload.resumeCheckout &&
-            (event.payload.expectedCheckout ||
-              event.payload.status === "completed" ||
-              event.payload.status === "cancelled" ||
-              event.payload.status === "rolled_back")
-          ) {
-            const { resumeCheckout: _, guardQueuedStart: _guard, ...payload } = event.payload;
-            return Effect.succeed({ ...event, payload });
+          if (event.type === "run.updated") {
+            const { status, expectedCheckout, resumeCheckout } = event.payload;
+            if (
+              (expectedCheckout || resumeCheckout) &&
+              (status === "completed" || status === "rolled_back")
+            ) {
+              const {
+                expectedCheckout: _expected,
+                resumeCheckout: _resume,
+                guardQueuedStart: _guard,
+                ...payload
+              } = event.payload;
+              return Effect.succeed({ ...event, payload });
+            }
+            if (resumeCheckout && (expectedCheckout || status === "cancelled")) {
+              const { resumeCheckout: _, guardQueuedStart: _guard, ...payload } = event.payload;
+              return Effect.succeed({ ...event, payload });
+            }
           }
           return Effect.succeed(event);
         },

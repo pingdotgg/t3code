@@ -288,6 +288,7 @@
 "Check remaining usage and upcoming resets." = "残りの使用量と次のリセット時刻を確認できます。";
 "Check send" = "送信を確認";
 "Check sign-in or pairing" = "ログインまたはペアリングを確認してください";
+"Check the connection and reopen the task to get the current URL." = "接続を確認し、タスクを開き直して現在の URL を取得してください。";
 "Check the latest limits." = "最新の上限を確認します。";
 "Check the previous send before changing this draft." = "下書きを変更する前に、前のメッセージが送信されたか確認してください。";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "プロンプトを確認してください。「挿入」は Return キーを押さずにテキストを送信します。プログラムがすぐに反応する場合があります。";
@@ -351,6 +352,7 @@
 "Code" = "コード";
 "Code excerpts are hidden until the guide matches the current revision." = "ガイドが現在のリビジョンに対応するまで、コードの抜粋は表示されません。";
 "Code size" = "コードの文字サイズ";
+"Codex will send this thread’s ID, diagnostic logs and any note you entered. Logs may contain private code." = "Codex はこのスレッドの ID、診断ログ、入力したメモを送信します。ログには非公開のコードが含まれる場合があります。";
 "Collapse" = "折りたたむ";
 "Collapsed" = "折りたたみ";
 "Command" = "コマンド";
@@ -404,14 +406,17 @@
 "Copy All" = "すべてコピー";
 "Copy as Markdown" = "Markdown としてコピー";
 "Copy quote" = "引用をコピー";
+"Copy webhook URL" = "Webhook URL をコピー";
 "Could not answer the request. Check the thread and try again." = "リクエストに回答できませんでした。スレッドを確認して、もう一度お試しください。";
 "Could not confirm the change. Refresh and check access." = "変更を確認できませんでした。リストを更新し、アクセス権を確認してください。";
 "Could not get a pairing code. Enter a code from that machine." = "ペアリングコードを取得できませんでした。リンク先のマシンで取得したコードを入力してください。";
 "Could not load linked machines." = "リンク済みのマシンを読み込めませんでした。";
 "Could not load linked machines. Close this request and try again." = "リンク済みのマシンを読み込めませんでした。このリクエストを閉じて、もう一度お試しください。";
+"Could not send feedback to OpenAI." = "OpenAI にフィードバックを送信できませんでした。";
 "Couldn’t add repository" = "リポジトリを追加できませんでした";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "このローカルサーバーを開けませんでした。ポートとプレビュー用トンネルを確認してから、ページを再読み込みしてください。";
 "Couldn’t resume this thread" = "このスレッドを再開できませんでした";
+"Couldn’t verify the checkout. Try again or save a copy." = "チェックアウトを確認できませんでした。再試行するかコピーを保存してください。";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "もう一方のマシンの「共有とアクセス」でリンクを作成し、そのコードをここに貼り付けてください。";
 "Current branch %@" = "現在のブランチ %@";
 "Delete thread…" = "スレッドを削除…";
@@ -648,10 +653,12 @@
 "Fast" = "高速";
 "Fast-forward" = "早送りマージ";
 "Favorites" = "お気に入り";
+"Feedback delivery was not confirmed." = "フィードバックの受信を確認できませんでした。";
 "Feedback for the T3 team" = "T3 チームへのフィードバック";
 "Feedback if you decline (optional)" = "拒否する場合のコメント（任意）";
 "Feedback not sent" = "フィードバック未送信";
 "Feedback sent" = "フィードバックを送信しました";
+"Feedback sent to OpenAI. Thread ID %@" = "OpenAI にフィードバックを送信しました。スレッド ID %@";
 "Fetch latest from remote" = "リモートから最新情報を取得";
 "File access is disabled" = "ファイルアクセスは無効です";
 "File access is required to review the working tree." = "作業ツリーの確認にはファイルアクセスが必要です。";
@@ -880,6 +887,7 @@
 "Message %@…" = "%@ にメッセージを送信…";
 "Message from %@" = "%@ からのメッセージ";
 "Message kept as a draft." = "メッセージを下書きに残しました。";
+"Message not sent" = "メッセージ未送信";
 "Message search failed. Tap to retry." = "メッセージを検索できませんでした。タップして再試行してください。";
 "Messages can contain up to 120,000 characters." = "メッセージは 120,000 文字以内で入力してください。";
 "Minutes between runs" = "実行間隔 (分)";
@@ -1028,6 +1036,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "このリンクで1人が24時間、コマンド出力や推論を含むスレッド全体を閲覧できます。";
 "Only people with access to this environment can open the thread link." = "この環境にアクセスできる人だけがスレッドのリンクを開けます。";
 "Only the first results are shown. Refine your search to see more." = "他にも検索結果があります。表示するには検索を絞り込んでください。";
+"Only this machine can use this URL." = "この URL を使えるのはこのマシンだけです。";
 "Open %@" = "%@ を開く";
 "Open Changes" = "変更を開く";
 "Open on host" = "ホストで開く";
@@ -1122,6 +1131,7 @@
 "Providers and limits" = "プロバイダーと上限";
 "PRs" = "PR";
 "PRs Requesting My Review" = "自分にレビューが依頼された PR";
+"Public URL via T3 Connect" = "T3 Connect 経由の公開 URL";
 "Pull clean default branches automatically" = "変更のない既定ブランチを自動でプル";
 "Pull into %@?" = "%@ にプルしますか？";
 "Pull request" = "プルリクエスト";
@@ -1191,6 +1201,7 @@
 "Reload stream" = "ストリームを再読み込み";
 "Reload the stream to reconnect device controls." = "デバイスを再び操作するには、ストリームを再読み込みしてください。";
 "Reload without cache" = "キャッシュを使わず再読み込み";
+"Remove attachments and references before sending feedback." = "フィードバックを送信する前に添付ファイルと参照を削除してください。";
 "Remove link" = "リンクを解除";
 "Remove link to %@?" = "%@ へのリンクを解除しますか？";
 "Remove unused worktrees before the disk fills up and agents fail." = "ディスクがいっぱいになってエージェントが失敗する前に、不要なワークツリーを削除してください。";
@@ -1319,7 +1330,10 @@
 "Rewrite guide" = "ガイドを書き直す";
 "Right" = "右";
 "Risk" = "リスク";
+"Rotate" = "再生成";
 "Rotate device" = "デバイスを回転";
+"Rotate URL" = "URL を再生成";
+"Rotate webhook URL?" = "Webhook URL を再生成しますか？";
 "Routes" = "ルート";
 "Row details" = "行の詳細";
 "Run %@" = "%@ を実行";
@@ -1364,6 +1378,7 @@
 "Save plan to workspace" = "プランをワークスペースに保存";
 "Save result as a copy…" = "結果のコピーを保存…";
 "Save result to Files" = "結果を「ファイル」に保存";
+"Save the task to get its webhook URL." = "Webhook URL を取得するにはタスクを保存してください。";
 "Save This File Once" = "今回だけこのファイルを保存";
 "Save stopped. Check the recovery folder %@ beside the server file before saving again." = "保存が中断されました。再度保存する前に、サーバー上のファイルと同じ場所にある復旧用フォルダ %@ を確認してください。";
 "Save stopped. The server file may contain part of your edit. Check it before saving again." = "保存が中断されました。サーバー上のファイルに編集内容の一部が反映されている可能性があります。もう一度保存する前に確認してください。";
@@ -1410,6 +1425,9 @@
 "Select threads" = "スレッドを選択";
 "Select Tokens to see activity." = "利用状況を表示するには「トークン」を選択してください。";
 "Select up to 128 additional folders." = "追加で選択できるフォルダは 128 個までです。";
+"Send a message in a Codex thread before submitting feedback." = "フィードバックを送信する前に Codex のスレッドでメッセージを送信してください。";
+"Send feedback" = "フィードバックを送信";
+"Send feedback to OpenAI?" = "OpenAI にフィードバックを送信しますか？";
 "Send now" = "今すぐ送信";
 "Send unconfirmed · Check send" = "送信未確認 · 送信を確認";
 "Send when connected" = "再接続時に送信";
@@ -1425,6 +1443,7 @@
 "Send to the T3 team" = "T3 チームに送信";
 "Send was not confirmed. Check the original thread before sending again." = "送信を確認できませんでした。再送する前に元のスレッドを確認してください。";
 "Send was not confirmed. Tap Send to check and retry." = "送信を確認できませんでした。「送信」をタップすると、送信状況を確認して再試行します。";
+"Sending feedback to OpenAI…" = "OpenAI にフィードバックを送信しています…";
 "Sending…" = "送信しています…";
 "Sent by T3 Code" = "T3 Code から送信";
 "Server controls" = "サーバー操作";
@@ -1555,7 +1574,6 @@
 "Subagent work" = "サブエージェントの作業";
 "Subject" = "件名";
 "Submit" = "送信";
-"Submit Codex feedback on desktop." = "Codex へのフィードバックはデスクトップアプリから送信してください。";
 "Submit review" = "レビューを送信";
 "Submodules" = "サブモジュール";
 "Subscription usage" = "サブスクリプションの使用状況";
@@ -1607,15 +1625,18 @@
 "The browser disconnected." = "ブラウザの接続が切れました。";
 "The browser needs setup on this host." = "このホストでブラウザを設定してください。";
 "The changes are ready for review." = "変更をレビューできるようになりました。";
+"The chat changed. Check your feedback before sending." = "チャットが変更されました。送信前にフィードバックを確認してください。";
 "The chat changed. Select the message again." = "スレッドが変更されました。巻き戻すメッセージをもう一度選択してください。";
 "The connection changed. Check the thread and try again." = "接続が変わりました。スレッドを確認してから、もう一度お試しください。";
 "The conversation and code will move. This copy will become read-only." = "会話とコードを移動します。このコピーは読み取り専用になります。";
 "The conversation stays with the thread. Files stay in their current folder." = "会話はスレッドに残ります。ファイルは現在のフォルダーに残ります。";
 "The copy stays in this folder and can appear in Changes." = "コピーはこのフォルダーに保存され、「変更」に表示されることがあります。";
+"The current URL stops working immediately." = "現在の URL はすぐに使えなくなります。";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "スレッドは会話とコードごと移動します。プッシュしていないコミットや未コミットの変更も含まれます。このコピーは読み取り専用になります。";
 "The device lease ended." = "デバイスの利用期間が終了しました。";
 "The device stream stopped." = "デバイスのストリームが停止しました。";
 "The draft changed. Open the quote again." = "下書きが変更されました。引用をもう一度開いてください。";
+"The draft changed. Open the review comment again." = "下書きが変更されました。レビューコメントをもう一度開いてください。";
 "The file changed on the server. Your edits are still here." = "サーバー上でファイルが変更されました。編集内容はここに残っています。";
 "The guest loses access and the link stops working." = "ゲストはアクセスできなくなり、リンクは使えなくなります。";
 "The guest loses access. Waiting messages and their attachments will be removed." = "ゲストのアクセスを取り消します。保留中のメッセージと添付ファイルは削除されます。";
@@ -1638,6 +1659,7 @@
 "The request was declined or failed." = "リクエストが拒否されたか、処理に失敗しました。";
 "The requests changed. Review them before sending." = "リクエストが変更されました。送信前に確認してください。";
 "The response has no request ID." = "応答にリクエスト ID がありません。";
+"The sender needs network access to this machine." = "送信元からネットワーク経由でこのマシンにアクセスできる必要があります。";
 "The server already has your draft." = "下書きはすでにサーバーに保存されています。";
 "The server has your draft. Couldn’t update the local copy." = "下書きはサーバーに保存されています。このデバイスのコピーを更新できませんでした。";
 "The server and this app use different versions of the T3 Code protocol." = "サーバーとこのアプリで T3 Code プロトコルのバージョンが異なります。";
@@ -1698,6 +1720,8 @@
 "This device" = "このデバイス";
 "This draft already has changes. Send or clear it before opening the prompt." = "下書きに変更があります。送信または消去してからプロンプトを開いてください。";
 "This draft contains a NUL byte." = "この下書きには NUL バイトが含まれています。";
+"This draft has no saved checkout. Use %@ for this draft?" = "この下書きにはチェックアウトが記録されていません。%@ を使いますか？";
+"This draft is for %@. The file is on %@. Switch back, then tap Save." = "この下書きは %@ 用です。ファイルは %@ にあります。元に切り替えてから「保存」をタップしてください。";
 "This draft will use %@." = "この下書きでは %@ を使います。";
 "This ends all sessions and erases %@." = "すべてのセッションが終了し、%@ のデータがすべて消去されます。";
 "This ends all sessions for %@." = "%@ のすべてのセッションが終了します。";
@@ -1706,6 +1730,7 @@
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "現在のゲストのアクセスを取り消します。新しいリンクで1人が24時間このスレッドを閲覧できます。";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "このセッションを終了します。T3 Connect デバイスの場合はアクセスを取り消し、他のセッションも終了します。";
 "This file is already open for editing." = "このファイルはすでに編集中です。";
+"This file is in a different checkout. Restore the original checkout, then tap Save." = "このファイルは別のチェックアウトにあります。元のチェックアウトに戻してから「保存」をタップしてください。";
 "This file is unavailable in the diff. Open the pull request in the browser." = "このファイルは差分に表示できません。ブラウザでプルリクエストを開いてください。";
 "This file would exceed the 1 MiB limit." = "このファイルはサイズの上限（1 MiB）を超えます。";
 "This folder protects the original." = "このフォルダーでは元のファイルが保護されています。";
@@ -1814,6 +1839,7 @@
 "Undo unpin" = "ピン留め解除を取り消す";
 "Undo unsettle" = "再開を取り消す";
 "Undo unsnooze" = "スヌーズ解除を取り消す";
+"Unknown" = "不明";
 "Unknown author" = "不明な作成者";
 "Unknown project" = "不明なプロジェクト";
 "Unknown WebSocket frame." = "不明な WebSocket フレームです。";
@@ -1843,6 +1869,7 @@
 "Update the host to send without resuming the paused queue." = "キューを一時停止したまま送信するには、ホストを更新してください。";
 "Updated from the server." = "サーバーの内容に更新しました。";
 "URL or localhost:port" = "URL または localhost:ポート";
+"URL rotated. Copy the new URL." = "URL を再生成しました。新しい URL をコピーしてください。";
 "Usage" = "使用量";
 "Usage access" = "使用状況へのアクセス";
 "Usage access required" = "使用状況へのアクセスが必要です";
@@ -1861,15 +1888,16 @@
 "Use as separate draft" = "別の下書きとして使う";
 "Use credit" = "クレジットを使用";
 "Use default" = "デフォルトを使用";
-"Use desktop or web for the webhook URL and signature settings." = "Webhook URL と署名はデスクトップまたはウェブで設定してください。";
+"Use desktop or web to change signature settings." = "署名設定はデスクトップまたはウェブで変更してください。";
 "Use folder" = "このフォルダーを使用";
 "Use local branch" = "ローカルブランチを使用";
 "Use one line of visible text." = "表示できる文字だけを使い、1 行で入力してください。";
 "Use project default" = "プロジェクトの既定値を使用";
-"Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "プロンプトに {{body.issue.title}} などのリクエストフィールドを使えます。保存後、デスクトップまたはウェブで Webhook URL を取得してください。";
+"Use request fields such as {{body.issue.title}} in the prompt." = "プロンプトに {{body.issue.title}} などのリクエストフィールドを使えます。";
 "Use T3 Connect" = "T3 Connect を使う";
 "Use the full sign-in page to finish signing in." = "サインインページを開いてサインインを完了してください。";
 "Use the keyboard button to type in the selected field." = "キーボードボタンで選択した欄に入力します。";
+"Use This Checkout" = "このチェックアウトを使用";
 "Use this link" = "このリンクを使用";
 "Use this value" = "この値を使用";
 "Use up to 64 characters. Tags are case-sensitive." = "64文字以内で入力してください。タグは大文字と小文字を区別します。";
@@ -1902,6 +1930,7 @@
 "Watch live" = "リアルタイムで見る";
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhook 設定";
+"Webhook URL unavailable." = "Webhook URL を取得できません。";
 "Weekdays" = "平日";
 "Weekly" = "週間";
 "What happened" = "経過";

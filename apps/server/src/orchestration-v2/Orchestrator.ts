@@ -466,6 +466,14 @@ type DispatchCommand =
   | DispatchMessage
   | RunInterruptCommand;
 
+function checkoutRefusal(command: DispatchMessage | QueueAction) {
+  return new OrchestratorCommandRejectedError({
+    commandId: command.commandId,
+    commandType: command.type,
+    cause: CHECKOUT_REFUSAL,
+  });
+}
+
 function checkoutAt(thread: OrchestrationV2AppThread, directory: string): Checkout {
   const { projectId, branch, worktreePath } = thread;
   return { projectId, directory, branch, worktreePath };
@@ -8000,6 +8008,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // output alone must not prevent a second queued message from reaching a busy run.
     const expected = command.expectedThread;
     const checkout = command[verifiedCheckout];
+    // A declined steer is already accepted. It must stay queued at its original destination.
+    if (
+      command.queueCheckout &&
+      command.steerFollowUpOfRunId === undefined &&
+      (!checkout ||
+        !sameCheckout(command.queueCheckout, checkout) ||
+        !sameCheckout(checkout, checkoutAt(projection.thread, checkout.directory)))
+    ) {
+      return yield* checkoutRefusal(command);
+    }
     const checkoutChanged =
       expected !== undefined &&
       (expected.projectId !== projection.thread.projectId ||
@@ -8132,11 +8150,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               !canStartInCheckout(run, checkout),
           ))
       ) {
-        return yield* new OrchestratorCommandRejectedError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: CHECKOUT_REFUSAL,
-        });
+        return yield* checkoutRefusal(command);
       }
       if (modes !== undefined) {
         yield* refuseAboveDispatchModeLimit(command, command.threadId, modes);
@@ -8448,6 +8462,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 turn.status !== "running"))))
       ) {
         dispatchMode = { type: "start_immediately" };
+      } else if (
+        target &&
+        command.queueCheckout &&
+        !canStartInCheckout(target, command.queueCheckout)
+      ) {
+        return yield* checkoutRefusal(command);
       }
     }
     // Stop leaves the run reading as running until its provider stops. A plain
@@ -8518,12 +8538,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: schemaProblem,
       });
     }
-    const runOptions = {
-      ...(outputSchema === undefined ? {} : { outputSchema }),
-      ...(checkout === undefined ? {} : { expectedCheckout: checkout }),
-    };
     if (
-      (freshContext || command.outputSchema !== undefined || checkout !== undefined) &&
+      (freshContext || command.outputSchema !== undefined || expected?.directory !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       dispatchMode = { type: "queue_after_active" };
@@ -8829,6 +8845,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         events,
         effects,
         projection,
+        expectedCheckout: checkout,
         modelSelection:
           delegatedCompletion === undefined && notification === undefined
             ? modelSelection
@@ -8898,6 +8915,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    // An online reply can still steer from the queue. Bind it to a separate turn only at start.
+    const startCheckout =
+      expected?.directory !== undefined || (!shouldQueue && dispatchMode.type !== "defer_start")
+        ? checkout
+        : undefined;
+    const runOptions = {
+      ...(outputSchema === undefined ? {} : { outputSchema }),
+      ...(startCheckout === undefined ? {} : { expectedCheckout: startCheckout }),
+    };
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -8954,7 +8980,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Deferred launches have no checkpoint scope until workspace setup finishes.
     // Keep their original root in case Stop arrives during preparation.
     const resumeLocation = Effect.fnUntraced(function* (cwd: string | undefined) {
-      if (!sentByUserFromClient || checkout !== undefined) return {};
+      if (!sentByUserFromClient || startCheckout !== undefined) return {};
       const thread = projection.thread;
       const directory =
         cwd ??
@@ -9074,11 +9100,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (location.resumeCheckout === undefined ||
           !sameCheckout(location.resumeCheckout, command.queueCheckout))
       ) {
-        return yield* new OrchestratorCommandRejectedError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: CHECKOUT_REFUSAL,
-        });
+        return yield* checkoutRefusal(command);
       }
       // Buffered wakes need a T3 run for output the CLI already started producing.
       // Stop still holds wakes that arrive before the active run settles.
@@ -13521,11 +13543,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? queuedRun.steerWhenReadyRunId !== target.id
           : !sameCheckout(checked, original)))
     ) {
-      return yield* new OrchestratorCommandRejectedError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: CHECKOUT_REFUSAL,
-      });
+      return yield* checkoutRefusal(command);
     }
     if (queuedRun.freshContext === true) {
       return yield* new OrchestratorDispatchError({
@@ -18014,11 +18032,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 !canStartInCheckout(run, checkout),
             ))
         ) {
-          return yield* new OrchestratorCommandRejectedError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: CHECKOUT_REFUSAL,
-          });
+          return yield* checkoutRefusal(command);
         }
         const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
         const nextInstanceId =

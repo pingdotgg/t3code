@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct GitPatch: Sendable {
@@ -161,6 +162,31 @@ struct GitPatch: Sendable {
             guard rows.indices.contains(start + count - 1) else { return nil }
             return rows[start]...rows[start + count - 1]
         }
+    }
+
+    // A unique line such as "return nil" can disappear in one function and
+    // appear in another. Keep the nearby code private to the saved draft.
+    func reviewContext(around range: ClosedRange<Int>) -> Data? {
+        guard !lines[range].contains(where: { $0.kind == .header }) else { return nil }
+        func neighbor(_ indices: some Sequence<Int>) -> String {
+            for index in indices {
+                let line = lines[index]
+                if line.kind == .header { break }
+                guard line.number != nil, line.text.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+                let sign = line.kind == .addition ? "+" : line.kind == .deletion ? "-" : " "
+                return sign + line.text
+            }
+            return ""
+        }
+        let preceding = lines.indices[..<range.lowerBound].reversed()
+        let before = neighbor(preceding.prefix(3))
+        let after = neighbor(lines.indices.dropFirst(range.upperBound + 1).prefix(3))
+        let header = preceding.first { lines[$0].kind == .header }.map { lines[$0].text } ?? ""
+        let scope = header.dropFirst(2).range(of: "@@").map { String(header[$0.upperBound...]) } ?? ""
+        guard !before.isEmpty || !after.isEmpty || !scope.isEmpty else { return nil }
+        // A one-line note can follow inserted lines, but not a different site in the base file.
+        let base = range.count == 1 ? String(lines[range.lowerBound].oldPosition) : ""
+        return Data(SHA256.hash(data: Data([base, scope, before, after].joined(separator: "\n").utf8)))
     }
 
     // Additions and deletions can share a line number. Follow the text if

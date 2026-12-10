@@ -30,7 +30,14 @@ final class TerminalContextViewController: UITableViewController {
         let font = UIFont.monospacedSystemFont(ofSize: max(14, ReadingPreferences().terminalSize), weight: .regular)
         let page = TerminalTextSelectionViewController(text: text, font: font)
         page.loadViewIfNeeded()
-        page.title = label
+        let heading = UILabel()
+        heading.font = .preferredFont(forTextStyle: .subheadline)
+        heading.adjustsFontForContentSizeCategory = true
+        heading.textAlignment = .center
+        heading.numberOfLines = 2
+        heading.text = label
+        heading.accessibilityTraits = .header
+        page.navigationItem.titleView = heading
         let nav = HorizontalNavigation(rootViewController: page)
         workspace?.placeSheet(nav, leading: workspace?.hasInspector == true)
         let bounds = (text as NSString).boundingRect(with: CGSize(width: 320, height: 520),

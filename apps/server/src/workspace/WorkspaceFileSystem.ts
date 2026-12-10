@@ -26,6 +26,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
@@ -39,7 +40,7 @@ import {
   isFileExchangeUnsupported,
 } from "./fileExchange.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
-import { withWorkspaceLease } from "./workspaceLease.ts";
+import { withGitCheckoutLease, withWorkspaceLease } from "./workspaceLease.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 
@@ -211,6 +212,23 @@ async function matchesFileVersion(filePath: string, stat: NodeFS.BigIntStats) {
   );
 }
 
+const checkoutProbe = <A>(read: () => Promise<A>) =>
+  Effect.tryPromise({ try: read, catch: () => "unavailable" as const });
+
+// A task folder can contain several Git worktrees. Start at the resolved file.
+async function fileWorktree(file: string) {
+  let root = NodePath.dirname(file);
+  while (true) {
+    const marker = await NodeFSP.lstat(NodePath.join(root, ".git"), { bigint: true }).catch(
+      changedPathAsNull,
+    );
+    if (marker) return { root, marker };
+    const parent = NodePath.dirname(root);
+    if (root === parent) return null;
+    root = parent;
+  }
+}
+
 function savedTextBytes(output: string) {
   if (
     output.includes("\0") ||
@@ -236,6 +254,7 @@ async function exchangeCheckedFile(
   requestedPath: string,
   bytes: Buffer,
   next: Buffer,
+  checkCheckout?: () => Promise<boolean>,
 ) {
   const parent = NodePath.dirname(filePath);
   const name = NodePath.basename(filePath);
@@ -306,7 +325,8 @@ async function exchangeCheckedFile(
       const ready = await draft.stat({ bigint: true });
       if (
         !(await matches(draft, stage, next, ready)) ||
-        !(await stillNamesFile(requestedPath, filePath, stat))
+        !(await stillNamesFile(requestedPath, filePath, stat)) ||
+        (checkCheckout && !(await checkCheckout()))
       ) {
         return false;
       }
@@ -317,7 +337,8 @@ async function exchangeCheckedFile(
       const draftMatches = () => matches(draft, filePath, next, ready);
       const changed =
         (await NodeFSP.realpath(requestedPath).catch(changedPathAsNull)) !== filePath ||
-        !(await matches(handle, stage, bytes, stat));
+        !(await matches(handle, stage, bytes, stat)) ||
+        (checkCheckout && !(await checkCheckout()));
       if (changed) {
         if (!(await draftMatches())) throw new Error("Both files changed.");
         await exchange();
@@ -364,10 +385,11 @@ async function writeExisting(
   requestedPath: string,
   request: Exclude<ProjectWriteFileInput, { create: object }>,
   platform: ExchangePlatform | undefined,
+  checkCheckout?: () => Promise<boolean>,
 ) {
   // Recheck after taking the lease. The preceding save may have changed the file.
   const stat = await handle.stat({ bigint: true });
-  const input = request.exchange ?? request;
+  const input = request.exchange?.update ?? request.exchange ?? request;
   if (!input.repair && input.expectedContentSha256 === undefined) {
     const keepsBom = !input.contents.startsWith(UTF8_BOM) && (await startsWithUtf8Bom(filePath));
     if (!(await stillNamesFile(requestedPath, filePath, stat))) return false;
@@ -402,9 +424,23 @@ async function writeExisting(
   }
   const output = hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents;
   const next = savedTextBytes(output);
-  if (next.equals(bytes)) return stillNamesFile(requestedPath, filePath, stat);
+  if (next.equals(bytes)) {
+    return (
+      (!checkCheckout || (await checkCheckout())) &&
+      (await stillNamesFile(requestedPath, filePath, stat))
+    );
+  }
   if (platform && stat.nlink === 1n && (platform === "darwin" || request.exchange)) {
-    return exchangeCheckedFile(platform, handle, stat, filePath, requestedPath, bytes, next);
+    return exchangeCheckedFile(
+      platform,
+      handle,
+      stat,
+      filePath,
+      requestedPath,
+      bytes,
+      next,
+      checkCheckout,
+    );
   }
   if (request.exchange) throw new FileExchangeUnsupported({ cause: undefined });
   const stillMatches = async (expected: Uint8Array, start = 0, fileSize = expected.length) => {
@@ -478,6 +514,92 @@ export const make = Effect.gen(function* () {
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const vcs = yield* VcsProcess.VcsProcess;
+
+  const checkoutForFile = Effect.fn("WorkspaceFileSystem.checkoutForFile")(function* (
+    file: string,
+    worktree: Awaited<ReturnType<typeof fileWorktree>>,
+  ) {
+    if (!worktree) {
+      return { value: "plain" as const, current: async () => (await fileWorktree(file)) === null };
+    }
+    const { root, marker } = worktree;
+    const git = (args: readonly string[]) =>
+      vcs.run({
+        operation: "WorkspaceFileSystem.checkoutForFile",
+        command: "git",
+        cwd: root,
+        args: [...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS, ...args],
+        timeoutMs: 5_000,
+        allowNonZeroExit: true,
+      });
+    const paths = yield* git(["rev-parse", "--show-toplevel", "--absolute-git-dir"]);
+    const [top, directory, ...rest] = paths.stdout.replace(/\n$/, "").split("\n");
+    if (
+      paths.exitCode !== 0 ||
+      paths.stdoutTruncated ||
+      paths.stdoutInvalidUtf8 ||
+      rest.length ||
+      !top ||
+      !directory ||
+      path.relative(root, top) !== "" ||
+      !path.isAbsolute(directory) ||
+      isNetworkPath(directory)
+    ) {
+      return null;
+    }
+    // Reftable leaves a static HEAD placeholder and publishes updates through tables.list.
+    const table = path.join(directory, "reftable", "tables.list");
+    const head = (yield* fileSystem.exists(table)) ? table : path.join(directory, "HEAD");
+    const version = yield* checkoutProbe(() => NodeFSP.lstat(head, { bigint: true }));
+    const metadata = yield* checkoutProbe(() => NodeFSP.stat(directory, { bigint: true }));
+    const ref = yield* git(["symbolic-ref", "--quiet", "HEAD"]);
+    let branch: string | null = null;
+    let detached: string | undefined;
+    if (ref.exitCode === 0) {
+      if (ref.stdoutTruncated || ref.stdoutInvalidUtf8) return null;
+      branch = /^refs\/heads\/([^\r\n]+)\n$/.exec(ref.stdout)?.[1] ?? null;
+      if (!branch) return null;
+    } else if (ref.exitCode === 1) {
+      const commit = yield* git(["rev-parse", "--verify", "HEAD"]);
+      if (commit.exitCode !== 0 || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})\n$/.test(commit.stdout)) {
+        return null;
+      }
+      detached = commit.stdout.trim();
+    } else return null;
+    const repository = NodeCrypto.hash(
+      "sha256",
+      [root, directory, metadata.dev, metadata.ino, detached].join("\0"),
+    );
+    // External Git processes do not hold our lease. Check HEAD again on both sides of the swap.
+    const current = async () => {
+      const latest = await fileWorktree(file);
+      return (
+        latest?.root === root &&
+        latest.marker.dev === marker.dev &&
+        latest.marker.ino === marker.ino &&
+        (marker.isDirectory() || (await matchesFileVersion(path.join(root, ".git"), marker))) &&
+        (await matchesFileVersion(head, version))
+      );
+    };
+    return { value: { repository, branch }, current };
+  });
+
+  const readCheckout = Effect.fn("WorkspaceFileSystem.readCheckout")(
+    function* (file: string, requested: string, stat: NodeFS.BigIntStats) {
+      const worktree = yield* checkoutProbe(() => fileWorktree(file));
+      const checkout = yield* checkoutForFile(file, worktree);
+      if (
+        !checkout ||
+        !(yield* checkoutProbe(
+          async () => (await checkout.current()) && (await stillNamesFile(requested, file, stat)),
+        ))
+      )
+        return "unavailable" as const;
+      return checkout.value;
+    },
+    Effect.orElseSucceed(() => "unavailable" as const),
+  );
 
   const toHostPath = (requestedPath: string) =>
     toHostDrivePath(requestedPath).pipe(
@@ -809,6 +931,9 @@ export const make = Effect.gen(function* () {
                   hasExtendedAttributes(handle.fd).catch(() => true),
                 ))));
           const capabilities = {
+            ...(savePath && input.includeCheckout
+              ? { checkout: yield* readCheckout(realTargetPath, savePath, stat) }
+              : {}),
             supportsConditionalWrite: true,
             supportsCreateOnly: true,
             supportsFileExchange,
@@ -1095,14 +1220,43 @@ export const make = Effect.gen(function* () {
         }
         // Hard links share bytes but have different real paths. Lock the
         // opened file and keep its inode when there are multiple names.
-        return yield* withWorkspaceLease(
-          `file:${stat.dev}:${stat.ino}`,
+        const write = (checkCheckout?: () => Promise<boolean>) =>
           Effect.tryPromise({
             try: () =>
-              writeExisting(handle, realTargetPath, requestedPath, input, exchangePlatform),
+              writeExisting(
+                handle,
+                realTargetPath,
+                requestedPath,
+                input,
+                exchangePlatform,
+                checkCheckout,
+              ),
             catch: writeError,
-          }).pipe(Effect.uninterruptible),
-        );
+          }).pipe(Effect.uninterruptible);
+        const expected = input.exchange?.checkout;
+        const checkedWrite = Effect.gen(function* () {
+          if (!expected) return yield* write();
+          const tree = yield* Effect.tryPromise({
+            try: () => fileWorktree(realTargetPath),
+            catch: writeError,
+          });
+          const guarded = Effect.gen(function* () {
+            const checkout = yield* checkoutForFile(realTargetPath, tree).pipe(
+              Effect.orElseSucceed(() => null),
+            );
+            if (!checkout) return false;
+            const actual = checkout.value;
+            if (
+              expected === "plain" || actual === "plain"
+                ? expected !== actual
+                : expected.repository !== actual.repository || expected.branch !== actual.branch
+            )
+              return false;
+            return yield* write(checkout.current);
+          });
+          return yield* tree ? withGitCheckoutLease(tree.root, guarded) : guarded;
+        });
+        return yield* withWorkspaceLease(`file:${stat.dev}:${stat.ino}`, checkedWrite);
       }),
       (handle) =>
         handle ? Effect.tryPromise({ try: () => handle.close(), catch: writeError }) : Effect.void,
@@ -1123,4 +1277,4 @@ export const make = Effect.gen(function* () {
   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
 });
 
-export const layer = Layer.effect(WorkspaceFileSystem, make);
+export const layer = Layer.effect(WorkspaceFileSystem, make).pipe(Layer.provide(VcsProcess.layer));

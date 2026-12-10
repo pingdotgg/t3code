@@ -108,7 +108,8 @@ const layerTest = Layer.empty.pipe(
   Layer.provideMerge(layerProject),
   Layer.provideMerge(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
   Layer.provideMerge(WorkspacePaths.layer),
-  Layer.provideMerge(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer))),
+  Layer.provideMerge(VcsDriverRegistry.layer),
+  Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(
     ServerConfig.ServerConfig.layerTest(process.cwd(), {
       prefix: "t3-workspace-files-test-",
@@ -719,6 +720,51 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     );
 
     describe.skipIf(!nativeExchange)("checked file exchange", () => {
+      it.effect("keeps a checked edit on the file’s own branch across a same-commit switch", () =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const vcs = yield* VcsProcess.VcsProcess;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTempDir;
+          const relativePath = "nested/file";
+          yield* writeTextFile(cwd, relativePath, "original");
+          const git = (...args: string[]) =>
+            vcs.run({ command: "git", operation: "WorkspaceFileSystem.test.git", cwd, args });
+          yield* git("init", "-b", "outer");
+          yield* git("init", "-b", "work", "nested");
+          yield* git("-C", "nested", "add", "file");
+          yield* git(
+            "-C",
+            "nested",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-m",
+            "start",
+          );
+          const { checkout } = yield* files.readFile({ cwd, relativePath, includeCheckout: true });
+          if (!checkout || typeof checkout === "string")
+            throw new Error("Expected the nested checkout");
+          expect(checkout.branch).toBe("work");
+          const { contents, expectedContentSha256 } = conditionalSave;
+          const save = files.writeFile({
+            cwd,
+            relativePath,
+            exchange: { checkout, update: { contents, expectedContentSha256 } },
+          });
+          yield* git("-C", "nested", "switch", "-c", "other");
+          expect((yield* save.pipe(Effect.flip))._tag).toBe("WorkspaceFileChangedError");
+          expect(yield* fs.readFileString(`${cwd}/${relativePath}`)).toBe("original");
+          yield* git("-C", "nested", "switch", "work");
+          yield* save;
+          expect(yield* fs.readFileString(`${cwd}/${relativePath}`)).toBe(contents);
+        }),
+      );
+
       it.effect("refuses replacement if the volume rejects the swap", () =>
         Effect.gen(function* () {
           const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;

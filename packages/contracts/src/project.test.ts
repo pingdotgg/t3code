@@ -66,7 +66,13 @@ describe("checked file writes", () => {
     const checked = { ...path, exchange };
     expect(encodeProjectWriteFileInput(decodeProjectWriteFileInput(checked))).toEqual(checked);
     expect(() => Schema.decodeUnknownSync(legacyWrite)(checked)).toThrow();
+    const checkout = { repository: "ab".repeat(32), branch: "feature" };
+    const guarded = { ...path, exchange: { checkout, update: exchange } };
+    expect(encodeProjectWriteFileInput(decodeProjectWriteFileInput(guarded))).toEqual(guarded);
     for (const mixed of [
+      { ...path, exchange: { ...exchange, checkout } },
+      { ...path, exchange: { ...guarded.exchange, ...exchange } },
+      { ...path, exchange: { checkout: "unavailable", update: exchange } },
       { ...checked, contents: "unconditional" },
       { ...copy, exchange },
       { ...copy, contents: "" },

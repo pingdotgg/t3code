@@ -123,6 +123,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private let editor = ComposerEditor()
     private var restoringText = false
     private var refreshReferenceColor = false
+    private weak var reviewNotes: ComposerStrip?
     private let input = UIView()
     private var inlineLayout: [NSLayoutConstraint] = []
     private var expandedLayout: [NSLayoutConstraint] = []
@@ -536,6 +537,17 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         return pending
     }
 
+    // A definitive refusal is replayed by command ID. Keep the current draft
+    // and use a new ID on retry. An unknown delivery must keep its old ID.
+    func rejectedSend(_ pending: PendingSend) {
+        guard let target, draft.pendingSend == pending,
+              ComposerDrafts.readIfValid(target.id) == draft else { return }
+        draft.pendingSend = nil
+        save()
+        persist()
+        ComposerDrafts.removeUnused(pending.message.attachments)
+    }
+
     func checkSendBeforeMove(_ pending: PendingSend, on subscription: RPCSubscription) async throws -> Bool {
         guard let chat = parent as? ChatController, !sendBusy, draft.pendingSend == pending,
               draft.queue.isEmpty, activeSubscription == subscription else { throw RPCSubscription.changed }
@@ -731,20 +743,20 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     func insertTerminalContext(_ record: JSON) throws {
         guard threadID != nil, record["kind"] == "terminal" else { throw ComposerProblem("Open a writable draft first.") }
-        try insertContext(record, checkout: nil)
+        try insertContext(record, origin: nil)
     }
 
-    func reviewInsertion(_ record: JSON, checkout: Data?) -> (String) throws -> Void {
+    func reviewInsertion(_ record: JSON, checkout origin: DiffReview.Origin?) -> (String) throws -> Void {
         { [weak self, draftIdentity, draftKey] note in
             guard let self, draftIdentity == self.draftIdentity, self.draftKey == draftKey else {
-                throw ComposerProblem("The draft changed. Open the quote again.")
+                throw ComposerProblem("The draft changed. Open the review comment again.")
             }
-            try insertContext(ComposerReference.commenting(record, with: note), checkout: checkout)
+            try insertContext(ComposerReference.commenting(record, with: note), origin: origin)
         }
     }
 
     var reviewReferences: [ComposerReference]? {
-        guard let refs = draft.references, refs.contains(where: { $0.reviewCheckout != nil }),
+        guard let refs = draft.references, refs.contains(where: { $0.reviewContext != nil }),
               !sendBusy, draft.pendingSend == nil, draft.edit == nil else { return nil }
         return refs
     }
@@ -759,7 +771,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         persist()
     }
 
-    private func insertContext(_ record: JSON, checkout: Data?) throws {
+    private func insertContext(_ record: JSON, origin: DiffReview.Origin?) throws {
         guard let key = draftKey, !sendBusy, draft.pendingSend == nil, draft.edit == nil,
               editor.isEditable, editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft,
               let label = ComposerReference.label(record),
@@ -775,8 +787,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         var next = draft
         next.adjustReferences(replacing: NSRange(location: caret, length: 0), delta: insertion.utf16.count)
         next.text.insert(contentsOf: insertion, at: index)
-        next.references = ((next.references ?? []) + [ComposerReference(range: range, record: record, reviewCheckout: checkout)])
-            .sorted { $0.range.location < $1.range.location }
+        let ref = ComposerReference(range: range, record: record, reviewCheckout: origin?.checkout, reviewContext: origin?.context)
+        next.references = ((next.references ?? []) + [ref]).sorted { $0.range.location < $1.range.location }
         let wire = next.message.wire
         guard let records = wire.context?["records"].array, records.contains(record),
               (draft.references?.count ?? 0) + 1 == next.references?.count else {
@@ -896,7 +908,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         notice.numberOfLines = 3
         notice.font = .preferredFont(forTextStyle: .footnote)
         notice.adjustsFontForContentSizeCategory = true
-        notice.textColor = .systemRed
         notice.isHidden = true
         notice.isUserInteractionEnabled = true
         notice.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(clearError)))
@@ -1138,7 +1149,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     @objc private func clearError() { error(nil) }
 
-    private func error(_ message: String?) {
+    private func error(_ message: String?) { showNotice(message, color: .systemRed) }
+
+    private func showNotice(_ message: String?, color: UIColor) {
+        notice.textColor = color
         notice.text = message
         notice.isHidden = message == nil
         if let message {
@@ -1167,6 +1181,41 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             editor.typingAttributes[.foregroundColor] = UIColor.label
         }
         refreshReferenceColor = false
+        showReviewNotes()
+    }
+
+    private func showReviewNotes() {
+        let buttons = draft.references?.enumerated().compactMap { index, ref -> UIButton? in
+            guard let note = ref.reviewNotePreview, let id = ref.record["contextId"].string else { return nil }
+            var config = UIButton.Configuration.plain()
+            config.title = note
+            config.titleLineBreakMode = .byTruncatingTail
+            config.image = UIImage(systemName: "text.bubble")
+            config.imagePadding = 8
+            config.baseForegroundColor = .label
+            let button = UIButton(configuration: config)
+            button.accessibilityIdentifier = "composer.reviewPreview"
+            button.accessibilityLabel = ref.record["label"].string
+            button.accessibilityValue = note
+            button.accessibilityHint = String(localized: "Edit comment")
+            button.addAction(UIAction { [weak self] _ in
+                // Typing before the label changes its range without rebuilding the strip.
+                guard let self, let refs = draft.references, refs.indices.contains(index),
+                      refs[index].record["contextId"].string == id else { return }
+                openReference(refs[index])
+            }, for: .touchUpInside)
+            return button
+        } ?? []
+        guard !buttons.isEmpty else { reviewNotes?.removeFromSuperview(); return }
+        let strip = reviewNotes ?? ComposerStrip()
+        if strip.superview == nil {
+            surface.insertArrangedSubview(strip, at: surface.arrangedSubviews.count - 1)
+            reviewNotes = strip
+        }
+        strip.show(buttons)
+        for button in buttons {
+            button.widthAnchor.constraint(lessThanOrEqualTo: strip.frameLayoutGuide.widthAnchor, constant: -12).isActive = true
+        }
     }
 
     private func bind(_ references: [ComposerReference], at offset: Int) {
@@ -1622,10 +1671,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let wire = draft.message.wire
         let text = wire.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let command = SlashInput(text) else { return (text, false) }
-        if command.name == "feedback" && provider?.machineCommands["driver"].string == "codex" {
-            error(String(localized: "Submit Codex feedback on desktop."))
-            return nil
-        }
         if command.name == "compact" && (threadID == nil || !draft.attachments.isEmpty) {
             error(String(localized: "Use /compact in an existing thread without attachments."))
             return nil
@@ -1657,6 +1702,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private func submit(_ intent: ComposerFollowUp? = nil, fromKeyboard: Bool = false) {
         guard send.isEnabled else { return }
         if offline { queueOffline(); return }
+        if let command = SlashInput(draft.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+           command.name == "feedback", provider?.driver == "codex" || provider?.driver == nil {
+            confirmFeedback(command.arguments)
+            return
+        }
         if draft.edit != nil { saveEdit(); return }
         guard let target, let prepared = prepareText(), let selection else { return }
         let side = prepared.side
@@ -1709,6 +1759,87 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 suggest()
             } catch {
                 if self.target?.id == target.id { self.error(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func confirmFeedback(_ reason: String) {
+        guard draft.edit == nil else {
+            error(String(localized: "Run this command outside the queued message."))
+            return
+        }
+        guard draft.attachments.isEmpty, draft.references?.isEmpty != false else {
+            error(String(localized: "Remove attachments and references before sending feedback."))
+            return
+        }
+        guard let chat = parent as? ChatController, let thread = chat.thread,
+              let session = chat.detail?.thread.raw["activeProviderThreadId"].string, !session.isEmpty else {
+            error(String(localized: "Send a message in a Codex thread before submitting feedback."))
+            return
+        }
+        guard let target, let subscription = activeSubscription, let selection, provider?.driver == "codex",
+              selection.instanceId == current?.instanceId, catalogReady, !redirectingApproval,
+              draft.pendingSend == nil, presentedViewController == nil else {
+            error(String(localized: "This command is unavailable here."))
+            return
+        }
+        let warning = String(localized: "Codex will send this thread’s ID, diagnostic logs and any note you entered. Logs may contain private code.")
+        let source = visibleApprovalText("\(chat.machineName) · \(thread.title.prefix(96))")
+        let note = reason.isEmpty ? "" : "\n\n" + visibleApprovalText(String(reason.prefix(500))) + (reason.count > 500 ? "…" : "")
+        let alert = UIAlertController(title: String(localized: "Send feedback to OpenAI?"),
+                                      message: warning + "\n\n" + source + note, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Send feedback"), style: .default) {
+            [weak self, weak chat, draftIdentity, submitted = draft] _ in
+            guard let self, self.draftIdentity == draftIdentity else { return }
+            guard let chat, chat.workspace?.chat === chat, chat.isChatVisible, chat.canCompose,
+                  self.threadID == thread.id, chat.threadID == thread.id, chat.thread?.archivedAt == nil,
+                  chat.detail?.thread.raw["activeProviderThreadId"].string == session,
+                  self.target?.id == target.id, self.target?.rpc === target.rpc, chat.rpc === target.rpc,
+                  self.activeSubscription == subscription,
+                  catalogReady, catalog?.synchronizedSocketID == subscription.socketID, provider?.driver == "codex",
+                  self.selection == selection, current?.instanceId == selection.instanceId,
+                  send.isEnabled, !redirectingApproval, editor.markedTextRange == nil,
+                  draft == submitted, ComposerDrafts.readIfValid(target.id) == submitted else {
+                error(String(localized: "The chat changed. Check your feedback before sending."))
+                return
+            }
+            var payload: JSON = ["threadId": .string(thread.id)]
+            if !reason.isEmpty { payload["reason"] = .string(reason) }
+            uploadFeedback(payload, on: subscription)
+        })
+        present(alert, animated: true)
+    }
+
+    private func uploadFeedback(_ payload: JSON, on subscription: RPCSubscription) {
+        guard let target else { return }
+        sending.insert(target.id)
+        showNotice(String(localized: "Sending feedback to OpenAI…"), color: .secondaryLabel)
+        updateSend()
+        Task { [draftIdentity, submitted = draft] in
+            defer { sending.remove(target.id); updateSend() }
+            do {
+                let result = try await target.rpc.call("provider.uploadFeedback", payload, whileActive: subscription)
+                guard self.draftIdentity == draftIdentity else { return }
+                guard let id = result["feedbackId"].string, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    error(String(localized: "Feedback delivery was not confirmed."))
+                    return
+                }
+                if draft == submitted, editor.markedTextRange == nil, ComposerDrafts.readIfValid(target.id) == submitted {
+                    draft.text = ""
+                    displayDraftText()
+                    save()
+                    persist()
+                    suggest(force: true)
+                }
+                let receipt = id.wholeMatch(of: #/[A-Za-z0-9_-]{1,128}/#) != nil
+                    ? String(localized: "Feedback sent to OpenAI. Thread ID \(id)") : String(localized: "Feedback sent")
+                showNotice(receipt, color: .systemGreen)
+            } catch {
+                guard self.draftIdentity == draftIdentity else { return }
+                self.error((error as? RPCError)?.detail["_tag"] == "ProviderUploadFeedbackError"
+                    ? String(localized: "Could not send feedback to OpenAI.")
+                    : String(localized: "Feedback delivery was not confirmed."))
             }
         }
     }
@@ -1899,6 +2030,7 @@ private extension ComposerViewController {
         var names = ["model"]
         if provider?.supportsPlan == true { names += ["plan", "default"] }
         if threadID != nil {
+            if provider?.driver == "codex" { names.append("feedback") }
             if catalog?.supportsFreshContext == true { names.append("clear") }
             if onUsage != nil { names.append("usage-limits") }
             if onSideChat != nil { names += ["side", "btw"] }
@@ -1928,7 +2060,7 @@ private extension ComposerViewController {
         suggestions.show(items.map { item in
             suggestion(item.token, detail: item.detail) { [weak self] in
                 guard let self else { return }
-                if item.kind == .local, item.name != "side", item.name != "btw" {
+                if item.kind == .local, !["side", "btw", "feedback"].contains(item.name) {
                     replace(trigger, with: "")
                     runLocal(item.name)
                 } else {
@@ -2039,7 +2171,7 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
         if let reader = TerminalContextViewController.reader(for: ref.record, in: (parent as? ChatController)?.workspace) {
             present(reader, animated: true)
         } else {
-            openQuote(ref)
+            openReference(ref)
         }
     }
 
@@ -2047,13 +2179,15 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
         guard let ref = draft.references?.first(where: {
             NSLocationInRange(range.location, $0.range) && NSMaxRange(range) <= NSMaxRange($0.range)
         }), ref.citation != nil || ComposerReference.isReview(ref.record) else { return nil }
-        let open = UIAction(title: String(localized: "Open quote"), image: UIImage(systemName: "text.quote")) { [weak self] _ in
-            self?.openQuote(ref)
+        let review = ComposerReference.isReview(ref.record)
+        let title = review ? String(localized: "Edit comment") : String(localized: "Open quote")
+        let open = UIAction(title: title, image: UIImage(systemName: review ? "text.bubble" : "text.quote")) { [weak self] _ in
+            self?.openReference(ref)
         }
         return UIMenu(children: [open] + suggestedActions)
     }
 
-    private func openQuote(_ reference: ComposerReference) {
+    private func openReference(_ reference: ComposerReference) {
         guard let key = draftKey, !sendBusy, editor.isEditable, editor.markedTextRange == nil,
               presentedViewController == nil, draft.references?.contains(reference) == true else { return }
         let sheet: CitationViewController
@@ -2066,7 +2200,7 @@ extension ComposerViewController: UIGestureRecognizerDelegate {
             guard let self, self.draftIdentity == draftIdentity, draftKey == key,
                   self.editingQueuedRunID == editingQueuedRunID, !sendBusy, editor.isEditable,
                   editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft else {
-                throw ComposerProblem("The draft changed. Open the quote again.")
+                throw reference.changedDraft
             }
             let range = try draft.setComment(note, for: reference)
             displayDraftText()

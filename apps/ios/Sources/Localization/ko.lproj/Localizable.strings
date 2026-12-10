@@ -288,6 +288,7 @@
 "Check remaining usage and upcoming resets." = "남은 사용량과 다음 초기화 시간을 확인합니다.";
 "Check send" = "전송 확인";
 "Check sign-in or pairing" = "로그인 또는 페어링 확인";
+"Check the connection and reopen the task to get the current URL." = "연결을 확인한 후 작업을 다시 열어 현재 URL을 확인하세요.";
 "Check the latest limits." = "최신 한도를 확인하세요.";
 "Check the previous send before changing this draft." = "초안을 변경하기 전에 이전 메시지가 전송되었는지 확인하세요.";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "명령 프롬프트를 확인하세요. ‘삽입’은 Return 키를 누르지 않고 텍스트를 보냅니다. 프로그램이 즉시 반응할 수 있습니다.";
@@ -351,6 +352,7 @@
 "Code" = "코드";
 "Code excerpts are hidden until the guide matches the current revision." = "가이드가 현재 버전과 일치할 때까지 코드 발췌 내용이 표시되지 않습니다.";
 "Code size" = "코드 텍스트 크기";
+"Codex will send this thread’s ID, diagnostic logs and any note you entered. Logs may contain private code." = "Codex가 이 스레드의 ID와 진단 로그, 입력한 메모를 보냅니다. 로그에 비공개 코드가 포함될 수 있습니다.";
 "Collapse" = "접기";
 "Collapsed" = "접힘";
 "Command" = "명령";
@@ -404,14 +406,17 @@
 "Copy All" = "모두 복사";
 "Copy as Markdown" = "Markdown으로 복사";
 "Copy quote" = "인용문 복사";
+"Copy webhook URL" = "웹훅 URL 복사";
 "Could not answer the request. Check the thread and try again." = "요청에 응답할 수 없습니다. 스레드를 확인한 후 다시 시도하세요.";
 "Could not confirm the change. Refresh and check access." = "변경 사항을 확인할 수 없습니다. 목록을 새로 고친 후 접근 권한을 확인하세요.";
 "Could not get a pairing code. Enter a code from that machine." = "페어링 코드를 가져올 수 없습니다. 해당 기기에서 받은 코드를 입력하세요.";
 "Could not load linked machines." = "연결된 기기를 불러올 수 없습니다.";
 "Could not load linked machines. Close this request and try again." = "연결된 기기를 불러올 수 없습니다. 이 요청을 닫고 다시 시도하세요.";
+"Could not send feedback to OpenAI." = "OpenAI에 의견을 보내지 못했습니다.";
 "Couldn’t add repository" = "저장소를 추가할 수 없습니다";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "이 로컬 서버를 열 수 없습니다. 포트와 미리보기 터널을 확인한 다음 페이지를 새로 고치세요.";
 "Couldn’t resume this thread" = "이 스레드를 재개할 수 없음";
+"Couldn’t verify the checkout. Try again or save a copy." = "체크아웃을 확인할 수 없습니다. 다시 시도하거나 사본을 저장하세요.";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "다른 기기의 ‘공유 및 액세스’에서 링크를 만든 후 여기에 코드를 붙여 넣으세요.";
 "Current branch %@" = "현재 브랜치 %@";
 "Delete thread…" = "스레드 삭제…";
@@ -648,10 +653,12 @@
 "Fast" = "빠름";
 "Fast-forward" = "빨리 감기";
 "Favorites" = "즐겨찾기";
+"Feedback delivery was not confirmed." = "의견이 전달되었는지 확인하지 못했습니다.";
 "Feedback for the T3 team" = "T3 팀에 보내는 피드백";
 "Feedback if you decline (optional)" = "거절 사유(선택 사항)";
 "Feedback not sent" = "의견을 보내지 못함";
 "Feedback sent" = "의견 전송됨";
+"Feedback sent to OpenAI. Thread ID %@" = "OpenAI에 의견을 보냈습니다. 스레드 ID %@";
 "Fetch latest from remote" = "원격 저장소에서 최신 변경 사항 가져오기";
 "File access is disabled" = "파일 접근이 꺼져 있습니다";
 "File access is required to review the working tree." = "작업 트리를 검토하려면 파일 접근 권한이 필요합니다.";
@@ -880,6 +887,7 @@
 "Message %@…" = "%@에 메시지 보내기…";
 "Message from %@" = "%@의 메시지";
 "Message kept as a draft." = "메시지를 초안으로 보관했습니다.";
+"Message not sent" = "메시지를 보내지 못함";
 "Message search failed. Tap to retry." = "메시지를 검색하지 못했습니다. 탭하여 다시 시도하세요.";
 "Messages can contain up to 120,000 characters." = "메시지는 최대 120,000자까지 입력할 수 있습니다.";
 "Minutes between runs" = "실행 간격(분)";
@@ -1028,6 +1036,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "한 사람이 이 링크로 24시간 동안 명령 출력과 추론을 포함한 전체 스레드를 읽을 수 있습니다.";
 "Only people with access to this environment can open the thread link." = "이 환경에 접근할 수 있는 사람만 스레드 링크를 열 수 있습니다.";
 "Only the first results are shown. Refine your search to see more." = "검색 결과가 더 있습니다. 보려면 검색어를 구체화하세요.";
+"Only this machine can use this URL." = "이 기기에서만 이 URL을 사용할 수 있습니다.";
 "Open %@" = "%@ 열기";
 "Open Changes" = "변경 사항 열기";
 "Open on host" = "호스트에서 열기";
@@ -1122,6 +1131,7 @@
 "Providers and limits" = "공급자 및 한도";
 "PRs" = "PR";
 "PRs Requesting My Review" = "나에게 검토를 요청한 PR";
+"Public URL via T3 Connect" = "T3 Connect를 통한 공개 URL";
 "Pull clean default branches automatically" = "변경 사항이 없는 기본 브랜치 자동 풀";
 "Pull into %@?" = "%@에 풀할까요?";
 "Pull request" = "풀 리퀘스트";
@@ -1191,6 +1201,7 @@
 "Reload stream" = "스트림 새로고침";
 "Reload the stream to reconnect device controls." = "기기를 다시 제어하려면 스트림을 새로고침하세요.";
 "Reload without cache" = "캐시 없이 새로고침";
+"Remove attachments and references before sending feedback." = "의견을 보내기 전에 첨부 파일과 참조를 삭제하세요.";
 "Remove link" = "연결 해제";
 "Remove link to %@?" = "%@ 연결을 해제할까요?";
 "Remove unused worktrees before the disk fills up and agents fail." = "디스크가 가득 차서 에이전트가 실패하기 전에 사용하지 않는 작업 트리를 삭제하세요.";
@@ -1319,7 +1330,10 @@
 "Rewrite guide" = "가이드 다시 작성";
 "Right" = "오른쪽";
 "Risk" = "위험";
+"Rotate" = "교체";
 "Rotate device" = "기기 회전";
+"Rotate URL" = "URL 교체";
+"Rotate webhook URL?" = "웹훅 URL을 교체할까요?";
 "Routes" = "경로";
 "Row details" = "행 세부 정보";
 "Run %@" = "%@ 실행";
@@ -1364,6 +1378,7 @@
 "Save plan to workspace" = "계획을 작업 영역에 저장";
 "Save result as a copy…" = "결과 사본 저장…";
 "Save result to Files" = "결과를 파일 앱에 저장";
+"Save the task to get its webhook URL." = "웹훅 URL을 받으려면 작업을 저장하세요.";
 "Save This File Once" = "이번에만 이 파일 저장";
 "Save stopped. Check the recovery folder %@ beside the server file before saving again." = "저장이 중단되었습니다. 다시 저장하기 전에 서버 파일과 같은 위치에 있는 복구 폴더 %@을 확인하세요.";
 "Save stopped. The server file may contain part of your edit. Check it before saving again." = "저장이 중단되었습니다. 서버 파일에 편집 내용의 일부가 반영되었을 수 있습니다. 다시 저장하기 전에 확인하세요.";
@@ -1410,6 +1425,9 @@
 "Select threads" = "스레드 선택";
 "Select Tokens to see activity." = "활동을 보려면 ‘토큰’을 선택하세요.";
 "Select up to 128 additional folders." = "폴더를 최대 128개까지 추가로 선택할 수 있습니다.";
+"Send a message in a Codex thread before submitting feedback." = "의견을 보내기 전에 Codex 스레드에서 메시지를 보내세요.";
+"Send feedback" = "의견 보내기";
+"Send feedback to OpenAI?" = "OpenAI에 의견을 보낼까요?";
 "Send now" = "지금 보내기";
 "Send unconfirmed · Check send" = "전송 미확인 · 전송 확인";
 "Send when connected" = "다시 연결되면 보내기";
@@ -1425,6 +1443,7 @@
 "Send to the T3 team" = "T3 팀에 보내기";
 "Send was not confirmed. Check the original thread before sending again." = "전송 여부가 확인되지 않았습니다. 다시 보내기 전에 원래 스레드를 확인하세요.";
 "Send was not confirmed. Tap Send to check and retry." = "전송 여부가 확인되지 않았습니다. ‘보내기’를 탭해 확인한 후 다시 시도하세요.";
+"Sending feedback to OpenAI…" = "OpenAI에 의견을 보내는 중…";
 "Sending…" = "보내는 중…";
 "Sent by T3 Code" = "T3 Code에서 보냄";
 "Server controls" = "서버 제어";
@@ -1555,7 +1574,6 @@
 "Subagent work" = "서브에이전트 작업";
 "Subject" = "제목";
 "Submit" = "제출";
-"Submit Codex feedback on desktop." = "데스크톱 앱에서 Codex 의견을 보내세요.";
 "Submit review" = "검토 제출";
 "Submodules" = "하위 모듈";
 "Subscription usage" = "구독 사용량";
@@ -1607,15 +1625,18 @@
 "The browser disconnected." = "브라우저 연결이 끊겼습니다.";
 "The browser needs setup on this host." = "이 호스트에서 브라우저를 설정하세요.";
 "The changes are ready for review." = "변경 사항을 검토할 준비가 되었습니다.";
+"The chat changed. Check your feedback before sending." = "채팅이 변경되었습니다. 보내기 전에 의견을 확인하세요.";
 "The chat changed. Select the message again." = "스레드가 변경되었습니다. 되감을 메시지를 다시 선택하세요.";
 "The connection changed. Check the thread and try again." = "연결이 변경되었습니다. 스레드를 확인한 후 다시 시도하세요.";
 "The conversation and code will move. This copy will become read-only." = "대화와 코드가 이동합니다. 이 사본은 읽기 전용이 됩니다.";
 "The conversation stays with the thread. Files stay in their current folder." = "대화는 스레드에 남고 파일은 현재 폴더에 그대로 유지됩니다.";
 "The copy stays in this folder and can appear in Changes." = "사본은 이 폴더에 저장되며 ‘변경 사항’에 표시될 수 있습니다.";
+"The current URL stops working immediately." = "현재 URL은 즉시 사용할 수 없게 됩니다.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "스레드는 대화와 코드와 함께 이동하며, 푸시하지 않은 커밋과 커밋하지 않은 변경 사항도 포함됩니다. 이 사본은 읽기 전용이 됩니다.";
 "The device lease ended." = "기기 사용 기간이 끝났습니다.";
 "The device stream stopped." = "기기 스트림이 중지되었습니다.";
 "The draft changed. Open the quote again." = "초안이 변경되었습니다. 인용문을 다시 여세요.";
+"The draft changed. Open the review comment again." = "초안이 변경되었습니다. 검토 댓글을 다시 여세요.";
 "The file changed on the server. Your edits are still here." = "서버에서 파일이 변경되었습니다. 수정 내용은 여기에 그대로 있습니다.";
 "The guest loses access and the link stops working." = "게스트가 액세스 권한을 잃고 링크가 더 이상 작동하지 않습니다.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "게스트의 접근 권한이 사라집니다. 대기 중인 메시지와 첨부 파일이 삭제됩니다.";
@@ -1638,6 +1659,7 @@
 "The request was declined or failed." = "요청이 거절되었거나 실패했습니다.";
 "The requests changed. Review them before sending." = "요청이 변경되었습니다. 보내기 전에 확인하세요.";
 "The response has no request ID." = "응답에 요청 ID가 없습니다.";
+"The sender needs network access to this machine." = "보내는 쪽에서 네트워크를 통해 이 기기에 접근할 수 있어야 합니다.";
 "The server already has your draft." = "초안이 이미 서버에 저장되어 있습니다.";
 "The server has your draft. Couldn’t update the local copy." = "초안이 서버에 저장되어 있습니다. 이 기기의 사본을 업데이트하지 못했습니다.";
 "The server and this app use different versions of the T3 Code protocol." = "서버와 앱의 T3 Code 프로토콜 버전이 다릅니다.";
@@ -1698,6 +1720,8 @@
 "This device" = "이 기기";
 "This draft already has changes. Send or clear it before opening the prompt." = "초안에 변경 사항이 있습니다. 보내거나 지운 후 프롬프트를 여세요.";
 "This draft contains a NUL byte." = "이 초안에 NUL 바이트가 포함되어 있습니다.";
+"This draft has no saved checkout. Use %@ for this draft?" = "이 초안에 저장된 체크아웃이 없습니다. 이 초안에 %@을(를) 사용할까요?";
+"This draft is for %@. The file is on %@. Switch back, then tap Save." = "이 초안은 %@용입니다. 파일은 %@에 있습니다. 원래 상태로 전환한 후 ‘저장’을 탭하세요.";
 "This draft will use %@." = "이 초안은 %@을(를) 사용합니다.";
 "This ends all sessions and erases %@." = "모든 세션이 종료되고 %@의 모든 데이터가 지워집니다.";
 "This ends all sessions for %@." = "%@의 모든 세션이 종료됩니다.";
@@ -1706,6 +1730,7 @@
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "현재 게스트의 접근 권한이 사라집니다. 새 링크로 한 사람이 24시간 동안 이 스레드를 읽을 수 있습니다.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "세션을 종료합니다. T3 Connect 기기라면 접근 권한을 취소하고 다른 세션도 종료합니다.";
 "This file is already open for editing." = "이 파일은 이미 편집 중입니다.";
+"This file is in a different checkout. Restore the original checkout, then tap Save." = "이 파일은 다른 체크아웃에 있습니다. 원래 체크아웃으로 복원한 후 ‘저장’을 탭하세요.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "변경 사항에서 이 파일을 볼 수 없습니다. 브라우저에서 풀 리퀘스트를 여세요.";
 "This file would exceed the 1 MiB limit." = "이 파일은 1MiB 제한을 초과하게 됩니다.";
 "This folder protects the original." = "이 폴더에서는 원본이 보호됩니다.";
@@ -1814,6 +1839,7 @@
 "Undo unpin" = "고정 해제 취소";
 "Undo unsettle" = "완료 해제 취소";
 "Undo unsnooze" = "다시 알림 해제 취소";
+"Unknown" = "알 수 없음";
 "Unknown author" = "알 수 없는 작성자";
 "Unknown project" = "알 수 없는 프로젝트";
 "Unknown WebSocket frame." = "알 수 없는 WebSocket 프레임입니다.";
@@ -1843,6 +1869,7 @@
 "Update the host to send without resuming the paused queue." = "대기열을 일시 중지한 채로 메시지를 보내려면 호스트를 업데이트하세요.";
 "Updated from the server." = "서버의 내용으로 업데이트했습니다.";
 "URL or localhost:port" = "URL 또는 localhost:포트";
+"URL rotated. Copy the new URL." = "URL을 교체했습니다. 새 URL을 복사하세요.";
 "Usage" = "사용량";
 "Usage access" = "사용량 접근";
 "Usage access required" = "사용량 접근 권한 필요";
@@ -1861,15 +1888,16 @@
 "Use as separate draft" = "별도 초안으로 사용";
 "Use credit" = "크레딧 사용";
 "Use default" = "기본값 사용";
-"Use desktop or web for the webhook URL and signature settings." = "웹훅 URL 및 서명은 데스크톱 또는 웹에서 설정하세요.";
+"Use desktop or web to change signature settings." = "데스크톱 또는 웹에서 서명 설정을 변경하세요.";
 "Use folder" = "폴더 사용";
 "Use local branch" = "로컬 브랜치 사용";
 "Use one line of visible text." = "표시할 수 있는 문자만 한 줄로 입력하세요.";
 "Use project default" = "프로젝트 기본값 사용";
-"Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "프롬프트에 {{body.issue.title}} 같은 요청 필드를 사용하세요. 저장 후 데스크톱 또는 웹에서 웹훅 URL을 확인하세요.";
+"Use request fields such as {{body.issue.title}} in the prompt." = "프롬프트에 {{body.issue.title}} 같은 요청 필드를 사용하세요.";
 "Use T3 Connect" = "T3 Connect 사용";
 "Use the full sign-in page to finish signing in." = "전체 로그인 페이지에서 로그인을 완료하세요.";
 "Use the keyboard button to type in the selected field." = "키보드 버튼을 눌러 선택한 필드에 입력하세요.";
+"Use This Checkout" = "이 체크아웃 사용";
 "Use this link" = "이 연결 사용";
 "Use this value" = "이 값 사용";
 "Use up to 64 characters. Tags are case-sensitive." = "최대 64자입니다. 태그는 대소문자를 구분합니다.";
@@ -1902,6 +1930,7 @@
 "Watch live" = "실시간으로 보기";
 "Webhook" = "웹후크";
 "Webhook settings" = "웹훅 설정";
+"Webhook URL unavailable." = "웹훅 URL을 사용할 수 없습니다.";
 "Weekdays" = "평일";
 "Weekly" = "주간";
 "What happened" = "진행 내역";

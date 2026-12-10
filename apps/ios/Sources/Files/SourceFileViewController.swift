@@ -4,17 +4,25 @@ import UIKit
 struct FileWriteOptions: Sendable {
     let exchange: Bool
     let createOnly: Bool
+    let checkout: FileCheckout?
     fileprivate(set) var hasBOM: Bool
 
     init(_ json: JSON, hasBOM: Bool) {
         exchange = json["supportsFileExchange"] == true
         createOnly = json["supportsCreateOnly"] == true
+        checkout = json.object?["checkout"].map(FileCheckout.init)
         self.hasBOM = hasBOM
     }
 
+    func matches(_ draft: FileEdits.Draft) -> Bool {
+        checkout != .unavailable && checkout == draft.checkout
+    }
+
     func copy(_ draft: FileEdits.Draft, cwd: String, path: String) -> JSON? {
-        guard createOnly, draft.saveIssue(retainingBOM: hasBOM) == nil else { return nil }
-        let contents = WorkspaceDocument(saved: draft.text, using: self).source
+        var options = self
+        if !matches(draft), let original = draft.hasBOM { options.hasBOM = original }
+        guard createOnly, draft.saveIssue(retainingBOM: options.hasBOM) == nil else { return nil }
+        let contents = WorkspaceDocument(saved: draft.text, using: options).source
         return ["cwd": .string(cwd), "relativePath": .string(path), "create": ["contents": .string(contents)]]
     }
 }
@@ -54,7 +62,7 @@ struct WorkspaceDocument {
     }
 
     func contains(_ draft: FileEdits.Draft) -> Bool {
-        guard !truncated else { return false }
+        guard !truncated, writes.matches(draft) else { return false }
         if text.utf8.elementsEqual(draft.text.utf8) { return true }
         return writes.hasBOM && draft.text.utf8.starts(with: Self.bom)
             && text.utf8.elementsEqual(draft.text.utf8.dropFirst(Self.bom.count))
@@ -77,6 +85,7 @@ struct WorkspaceDocument {
 
     func save(_ draft: FileEdits.Draft, cwd: String, path: String, agentWorking: Bool = false,
               deletingCopiesMatching expected: Data? = nil) -> Save {
+        guard writes.matches(draft) else { return .review }
         // Permission to remove local copies never authorizes a host write.
         if let expected {
             return contains(draft) && bytes == expected ? .current : .review
@@ -88,7 +97,7 @@ struct WorkspaceDocument {
         guard !agentWorking, writes.exchange else { return .protected }
         return .write([
             "cwd": .string(cwd), "relativePath": .string(path),
-            "exchange": ["contents": .string(draft.text), "expectedContentSha256": .string(draft.baseline)],
+            "exchange": draft.exchange(["contents": .string(draft.text), "expectedContentSha256": .string(draft.baseline)]),
         ])
     }
 
@@ -143,6 +152,9 @@ extension WorkspaceFiles {
     func read(_ path: String, forDraft: Bool = false) async throws -> WorkspaceDocument {
         var input: JSON = ["cwd": .string(cwd), "relativePath": .string(path)]
         if forDraft { input["includeInvalidUtf8"] = true }
+        if !Self.isAbsolute(path), environment.permissions.contains("filesystem:write") {
+            input["includeCheckout"] = true
+        }
         let result = try await rpc.call("projects.readFile", input)
         return try WorkspaceDocument(result)
     }
@@ -165,7 +177,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var copyLanguage: String?
     private var document: WorkspaceDocument? {
         didSet {
-            if let document, !document.truncated { edit?.hasBOM = document.writes.hasBOM }
+            if let document, !document.truncated, let edit, document.writes.matches(edit) {
+                self.edit?.hasBOM = document.writes.hasBOM
+            }
         }
     }
     private var hasRecovery = false
@@ -515,12 +529,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 }
             } catch {
                 guard let self, !Task.isCancelled, !saving else { return }
-                if edit != nil, error is DamagedFile {
+                if let edit, let damage = error as? DamagedFile {
                     document = nil
                     updateControls()
                     persist(immediate: true)
                     guard localFailure == nil else { return }
-                    showConflict(damaged: true)
+                    if checkCheckout(damage.writes, draft: edit) { showConflict(damaged: true) }
                 } else if notice.isHidden || refreshNotice {
                     if let rpc = error as? RPCError, rpc.message == String(localized: "Reconnecting…") {
                         showUnavailableFile(rpc.message)
@@ -543,7 +557,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         // An interrupted write may match the draft we reopened, even if the
         // user typed more while the read was in flight.
         let matchesBaseline = edit.matches(latest.text)
-        if latest.contains(edit) || (edit.backup != nil && pending.map(latest.contains) == true) {
+        if !latest.truncated, !latest.writes.matches(edit) {
+            if localFailure == nil { checkCheckout(latest.writes, draft: edit) }
+        } else if latest.contains(edit) || (edit.backup != nil && pending.map(latest.contains) == true) {
             if !matchesBaseline || (needed && !hadCopies) {
                 saved(latest, keepingCopies: edit.backup != nil)
                 return
@@ -914,7 +930,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         render?.cancel()
         let original = editable
         let contents = original?.text ?? ""
-        let draft = recovered ?? .init(original: contents, text: contents)
+        let draft = recovered ?? .init(original: contents, text: contents, checkout: original?.writes.checkout)
         edit = draft
         if let original { edit?.hasBOM = original.writes.hasBOM }
         contentUnavailableConfiguration = nil
@@ -1143,7 +1159,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func stillEditing(_ draft: FileEdits.Draft) -> Bool {
         guard let current = edit, !saving else { return false }
-        return current.baseline == draft.baseline && current.backup == draft.backup
+        return current.checkout == draft.checkout && current.baseline == draft.baseline && current.backup == draft.backup
             && current.textBackup == draft.textBackup && current.repairBackup == draft.repairBackup
             && current.previousBackups == draft.previousBackups
             && current.text.utf8.elementsEqual(draft.text.utf8)
@@ -1174,6 +1190,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             showError(String(localized: "Partial file. Open the full file from the menu."))
             return
         }
+        guard checkCheckout(latest.writes, draft: draft) else { return }
         if !draft.needsRecovery(against: latest) { saved(latest); return }
         if latest.contains(draft) {
             saved(latest, keepingCopies: true)
@@ -1522,6 +1539,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func reviewDamage(_ damage: DamagedFile, draft: FileEdits.Draft) {
         document = nil
+        guard checkCheckout(damage.writes, draft: draft) else { return }
         showConflict(damaged: true)
         configureEditorButtons()
         guard canEditDraft, navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
@@ -1819,6 +1837,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             let original: Data
             let writes: FileWriteOptions
             if let repair {
+                guard checkCheckout(repair.writes, draft: draft) else { return }
                 payload = repair.replacement(draft, cwd: files.cwd, path: path)
                 original = repair.bytes
                 writes = repair.writes
@@ -1895,7 +1914,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             if FileEditConflict.matches(error) {
                 if attemptedWrite { writeConflict = true }
                 showConflict()
-                if repair == nil { compare() }
+                compare()
             } else {
                 showSaveError(error, attemptedWrite: attemptedWrite)
             }
@@ -1970,9 +1989,44 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private func cleanupBlocked(_ latest: WorkspaceDocument?) {
         document = latest
         updateControls()
+        if let latest, let edit, !latest.truncated, !checkCheckout(latest.writes, draft: edit) { return }
         let message = String(localized: "The server file changed. All recovery copies are still on this device.")
         if hasSavedCopies { showNotice(message, action: reviewCopies) }
         else { offerComparison(message) }
+    }
+
+    @discardableResult
+    private func checkCheckout(_ writes: FileWriteOptions, draft: FileEdits.Draft) -> Bool {
+        if writes.matches(draft) { return true }
+        operation = .idle
+        updateControls()
+        let retry = UIAction(title: String(localized: "Try Again"), image: UIImage(systemName: "arrow.clockwise")) {
+            [weak self] _ in self?.checkForChanges()
+        }
+        if let current = writes.checkout, current != .unavailable {
+            if let expected = draft.checkout, expected != .unavailable {
+                let message = expected.name.utf8.elementsEqual(current.name.utf8)
+                    ? String(localized: "This file is in a different checkout. Restore the original checkout, then tap Save.")
+                    : String(localized: "This draft is for \(expected.name). The file is on \(current.name). Switch back, then tap Save.")
+                showNotice(message, action: retry)
+            } else {
+                // A draft from an older host has no branch to restore. Only the user can bind it.
+                let use = UIAction(title: String(localized: "Use This Checkout"), image: UIImage(systemName: "checkmark")) {
+                    [weak self, previous = draft.checkout] _ in
+                    guard let self, !saving, edit != nil, edit?.checkout == previous else { return }
+                    edit?.checkout = current
+                    persist(immediate: true)
+                    hideNotice()
+                    updateControls()
+                    checkForChanges()
+                }
+                showNotice(String(localized: "This draft has no saved checkout. Use \(current.name) for this draft?"), action: use)
+            }
+        } else {
+            showNotice(String(localized: "Couldn’t verify the checkout. Try again or save a copy."), action: retry)
+        }
+        refreshNotice = true
+        return false
     }
 
     private var conflictWarning: String? {

@@ -31,7 +31,7 @@ struct ComposerCommands: Sendable {
         commands = (snapshot["slashCommands"].array ?? []).compactMap { command in
             guard let name = command["name"].string, !name.isEmpty,
                   !Self.reserved.contains(name.lowercased()),
-                  !(driver == "codex" && name == "feedback"),
+                  !(driver == "codex" && name.lowercased() == "feedback"),
                   names.insert(name.lowercased()).inserted else { return nil }
             return ComposerCommand(name: name, detail: command["input"]["hint"].string ?? command["description"].string,
                                    kind: .provider)

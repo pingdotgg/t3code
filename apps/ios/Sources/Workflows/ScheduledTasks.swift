@@ -48,7 +48,7 @@ struct ScheduleDraft: Equatable {
     func canReplace(_ current: JSON?) -> Bool {
         guard let original else { return current == nil }
         guard let current else { return false }
-        let fields = ["id", "title", "prompt", "projectId", "workspaceStrategy", "schedule",
+        let fields = ["id", "createdAt", "title", "prompt", "projectId", "workspaceStrategy", "schedule",
                       "modelSelection", "runtimeMode", "interactionMode", "threadMode", "enabled"]
         guard fields.allSatisfy({ original[$0] == current[$0] }) else { return false }
         if original["threadId"] == current["threadId"] { return true }

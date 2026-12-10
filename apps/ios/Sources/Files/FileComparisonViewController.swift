@@ -101,7 +101,8 @@ struct FileBackup: Equatable, Sendable {
 
 extension FileEdits.Draft {
     func draftExport(using writes: FileWriteOptions?) -> FileBackup {
-        .source(text, label: "draft", hasBOM: writes?.hasBOM ?? hasBOM ?? (backup?.starts(with: WorkspaceDocument.bom) == true))
+        let serverBOM = writes?.matches(self) == true ? writes?.hasBOM : nil
+        return .source(text, label: "draft", hasBOM: serverBOM ?? hasBOM ?? (backup?.starts(with: WorkspaceDocument.bom) == true))
     }
 
     var backupExports: [FileBackup] {

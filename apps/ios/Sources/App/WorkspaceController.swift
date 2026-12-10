@@ -30,7 +30,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             for page in openChats { page.visitReturnButton = visitCloseButton() }
         }
     }
-    private let primaryNavigation = WorkspaceColumn()
+    private var primaryNavigation = WorkspaceColumn()
     var inbox: MachinesViewController? { primaryNavigation.viewControllers.first as? MachinesViewController }
     private(set) var inboxDestination: ThreadDestination?
     private var incomingChat: ChatController?
@@ -62,7 +62,18 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         primaryNavigation.setViewControllers([root] + primaryNavigation.viewControllers.dropFirst(), animated: false)
     }
 
-    func releaseInbox() {
+    func releaseInbox(to next: WorkspaceController?) {
+        // Keep the visible list and its bars together during a compact push.
+        // A navigation stack with detail pages still belongs to its machine.
+        if let next, next.inboxDestination != nil, isCollapsed, inbox != nil,
+           primaryNavigation.viewControllers.count == 1, next.primaryNavigation.viewControllers.count <= 1 {
+            let shared = primaryNavigation
+            primaryNavigation = WorkspaceColumn()
+            setViewController(primaryNavigation, for: .primary)
+            next.primaryNavigation = shared
+            next.setViewController(shared, for: .primary)
+            return
+        }
         // The combined list is moving to the next window root. Avoid loading
         // an outgoing machine's own list just to remove it in the same turn.
         guard inbox != nil, primaryNavigation.viewControllers.count == 1 else { setInbox(nil); return }
@@ -251,6 +262,22 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    // Choose the saved conversation before UIKit draws the inbox. Never wait
+    // for a connection, and let a live shell supersede the disk preview.
+    func prepareForLaunch() async {
+        guard savedThreadID != nil, sidebar.hasTagSettings, !receivedShell,
+              environment.permissions.contains("orchestration:read"),
+              let saved = await data.shellPreview(), !Task.isCancelled, !stopped, !receivedShell else { return }
+        receivedShell = true
+        snapshot = saved
+        sidebar.display(saved)
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        if !restoredSelection { UIView.performWithoutAnimation { restoreIfNeeded() } }
+    }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -913,6 +940,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                 do {
                     for try await value in await data.shell() {
                         guard !Task.isCancelled, let self else { return }
+                        if value.isCached && receivedShell { continue }
                         let statusChanged = snapshot.isCached != value.isCached || snapshot.synchronizedSocketID != value.synchronizedSocketID
                         let projectsChanged = snapshot.projects != value.projects
                         receivedShell = true
@@ -994,6 +1022,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         enum Page: Codable {
             case terminal(TerminalRestoration)
             case source(directory: String, path: String, line: Int?, dirty: Bool)
+            case diff(GitDiffBookmark)
             case files, changes
         }
         let threadID: String
@@ -1014,6 +1043,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             page = file.restorationLocation.map {
                 .source(directory: $0.directory, path: $0.path, line: file.readingLine, dirty: file.hasFileDraft)
             }
+        case let diff as GitDiffViewController: page = diff.restorationLocation.map(ToolBookmark.Page.diff)
         case is FilesViewController: page = .files
         case is GitViewController: page = .changes
         default: page = nil
@@ -1029,7 +1059,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         restoreToolIfReady()
     }
 
-    func restoreToolIfReady(taskFolder: JSON? = nil) {
+    func restoreToolIfReady(taskFolder: JSON? = nil, diffFile: GitReviewFile? = nil) {
         guard let saved = pendingTool, let chat, let thread = chat.thread, let subscription = chat.activeSubscription,
               canShowInspector, viewIfLoaded?.window != nil, repositoryLookup == nil else { return }
         guard !hasInspector, chat.threadTools == nil, saved.threadID == thread.id,
@@ -1041,16 +1071,47 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let actions = availableActions(for: chat)
         let cwd = chat.cwd
         let inWorktree = !cwd.utf8.elementsEqual(chat.project.workspaceRoot.utf8)
-        // A diff can open a sibling worktree. Check current membership before reading the file.
-        if case .source(let directory, _, _, _) = saved.page, actions.contains(.files),
-           !directory.utf8.elementsEqual(cwd.utf8), inWorktree, taskFolder == nil {
+        // Both a diff and its source file can belong to a sibling worktree.
+        let directory: String
+        switch saved.page {
+        case .source(let folder, _, _, _): directory = folder
+        case .diff(let diff): directory = diff.directory
+        default: directory = cwd
+        }
+        var sibling: GitRepository?
+        if !directory.utf8.elementsEqual(cwd.utf8) {
+            guard actions.contains(.files) else { pendingTool = nil; return }
+            if inWorktree, taskFolder == nil {
+                repositoryLookup = Task { [weak self, rpc] in
+                    let response = try? await rpc.call("workspace.taskFolder", ["worktreePath": .string(cwd)],
+                                                       whileActive: subscription)
+                    guard let self, !Task.isCancelled else { return }
+                    repositoryLookup = nil
+                    guard self.chat?.activeSubscription == subscription else { restoreToolIfReady(); return }
+                    restoreToolIfReady(taskFolder: response?["taskFolder"] ?? .null)
+                }
+                return
+            }
+            if inWorktree {
+                guard let taskFolder, taskFolder["projectId"].string == chat.project.id,
+                      taskFolder["projectPath"].string?.utf8.elementsEqual(cwd.utf8) == true else { pendingTool = nil; return }
+            }
+            let repositories = GitRepository.tracked(chat.project.raw["trackedFolders"].array ?? [],
+                                                     inWorktree: inWorktree, taskFolder: taskFolder ?? .null)
+            let matches = repositories.filter { $0.path.utf8.elementsEqual(directory.utf8) }
+            guard matches.count == 1 else { pendingTool = nil; return }
+            sibling = matches.first
+        }
+        if case .diff(let diff) = saved.page, diffFile == nil, actions.contains(.changes), actions.contains(.files) {
             repositoryLookup = Task { [weak self, rpc] in
-                let response = try? await rpc.call("workspace.taskFolder", ["worktreePath": .string(cwd)],
-                                                   whileActive: subscription)
+                let file = try? await GitReviewViewController.restoredFile(diff) { method, input in
+                    try await rpc.call(method, input, whileActive: subscription)
+                }
                 guard let self, !Task.isCancelled else { return }
                 repositoryLookup = nil
                 guard self.chat?.activeSubscription == subscription else { restoreToolIfReady(); return }
-                restoreToolIfReady(taskFolder: response?["taskFolder"] ?? .null)
+                guard let file else { pendingTool = nil; return }
+                restoreToolIfReady(taskFolder: taskFolder, diffFile: file)
             }
             return
         }
@@ -1065,18 +1126,15 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                 else { chat.files(path: path, line: line) }
                 return
             }
-            if inWorktree {
-                guard let taskFolder, taskFolder["projectId"].string == chat.project.id,
-                      taskFolder["projectPath"].string?.utf8.elementsEqual(cwd.utf8) == true else { return }
-            }
-            let repositories = GitRepository.tracked(chat.project.raw["trackedFolders"].array ?? [],
-                                                     inWorktree: inWorktree, taskFolder: taskFolder ?? .null)
-            guard repositories.contains(where: { $0.path.utf8.elementsEqual(directory.utf8) }) else { return }
             showTool(.files, from: chat, replacing: true) {
                 let browser = FilesViewController(rpc: rpc, environment: environment, cwd: cwd)
                 browser.prepareSource(in: directory, path: path, line: line, edit: edit)
                 return browser
             }
+        case .diff(let diff) where actions.contains(.changes) && actions.contains(.files):
+            guard let diffFile else { return }
+            chat.changes()
+            chat.git?.restoreDiff(diff, file: diffFile, sibling: sibling)
         case .files: runTool(.files, from: chat)
         case .changes: runTool(.changes, from: chat)
         default: break

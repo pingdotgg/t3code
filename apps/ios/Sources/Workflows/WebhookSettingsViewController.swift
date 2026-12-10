@@ -25,7 +25,7 @@ final class WebhookSettingsViewController: SettingsList {
         let signed = schedule["signature"] != .null
         let message = signed ? String(localized: "Signature verification is on.") : String(localized: "Signature verification is off.")
         var next = [Section(nil, [Row(message, symbol: signed ? "checkmark.shield" : "shield")],
-                            footer: String(localized: "Use desktop or web for the webhook URL and signature settings."))]
+                            footer: String(localized: "Use desktop or web to change signature settings."))]
         let filters = schedule["filters"].array ?? []
         var rows = filters.enumerated().map { index, raw in
             let filter = WebhookFilter(raw)

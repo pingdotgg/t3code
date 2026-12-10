@@ -2,6 +2,50 @@ import CryptoKit
 import Darwin
 import Foundation
 
+// Missing checkout data means an older host. A failed lookup must never select that write path.
+enum FileCheckout: Codable, Sendable, Equatable {
+    case plain, unavailable
+    case git(repository: String, branch: String?)
+
+    init(_ value: JSON) {
+        if value == "plain" { self = .plain; return }
+        guard let repository = value["repository"].string, repository.utf8.count == 64,
+              repository.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let branch = value.object?["branch"], branch == .null || branch.string?.isEmpty == false
+        else { self = .unavailable; return }
+        self = .git(repository: repository, branch: branch.string)
+    }
+
+    var json: JSON {
+        switch self {
+        case .plain: "plain"
+        case .unavailable: "unavailable"
+        case let .git(repository, branch): ["repository": .string(repository), "branch": branch.map(JSON.string) ?? .null]
+        }
+    }
+
+    init(from decoder: Decoder) throws { self.init(try JSON(from: decoder)) }
+    func encode(to encoder: Encoder) throws { try json.encode(to: encoder) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+        case (.plain, .plain), (.unavailable, .unavailable): true
+        case let (.git(a, first), .git(b, second)):
+            // Git can distinguish Unicode spellings that Swift treats as equal.
+            a == b && (first ?? "").utf8.elementsEqual((second ?? "").utf8)
+        default: false
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .plain: String(localized: "No repository")
+        case .unavailable: String(localized: "Unknown")
+        case let .git(_, branch): branch.map(visibleApprovalText) ?? String(localized: "Detached HEAD")
+        }
+    }
+}
+
 actor FileEdits {
     static let maximumBytes = 1024 * 1024
     static let shared = FileEdits(root: URL.applicationSupportDirectory.appending(path: "FileEdits"))
@@ -55,10 +99,20 @@ actor FileEdits {
             return
         }
         let exchange = payload["exchange"]
-        let write = exchange.object?["repair"] == nil && exchange["contents"].string != nil &&
-            exchange["expectedContentSha256"].string != nil
-        let repair = exchange.object?["contents"] == nil && exchange.object?["expectedContentSha256"] == nil &&
-            exchange["repair"]["contents"].string != nil && exchange["repair"]["expectedBytesSha256"].string != nil
+        let update: JSON
+        if let checkout = exchange.object?["checkout"] {
+            guard FileCheckout(checkout) != .unavailable, exchange.object?["contents"] == nil,
+                  exchange.object?["expectedContentSha256"] == nil, exchange.object?["repair"] == nil
+            else { throw OriginalProtected() }
+            update = exchange["update"]
+        } else {
+            update = exchange
+        }
+        guard update.object?["checkout"] == nil, update.object?["update"] == nil else { throw OriginalProtected() }
+        let write = update.object?["repair"] == nil && update["contents"].string != nil &&
+            update["expectedContentSha256"].string != nil
+        let repair = update.object?["contents"] == nil && update.object?["expectedContentSha256"] == nil &&
+            update["repair"]["contents"].string != nil && update["repair"]["expectedBytesSha256"].string != nil
         let policy = savePolicy(environment: environment, cwd: cwd, path: path)
         if let savingOnce {
             let target = Key(environment: environment, cwd: cwd, path: path)
@@ -124,6 +178,7 @@ actor FileEdits {
         var text: String
         // An offline export can outlive the document that supplied the encoding.
         var hasBOM: Bool?
+        var checkout: FileCheckout?
         var position: SourcePosition?
         private(set) var backup: Data?
         private(set) var textBackup: Data?
@@ -135,7 +190,7 @@ actor FileEdits {
         // Value copies share a revision until one changes its recovery bytes.
         fileprivate var revision = UUID()
         private enum CodingKeys: String, CodingKey {
-            case baseline, text, hasBOM, position, backup, textBackup, repairBackup, previousBackups, path, cwd
+            case baseline, text, hasBOM, checkout, position, backup, textBackup, repairBackup, previousBackups, path, cwd
         }
 
         fileprivate mutating func takeCopies() -> Copies {
@@ -148,12 +203,18 @@ actor FileEdits {
             return copies
         }
 
-        init(original: String, text: String) {
+        init(original: String, text: String, checkout: FileCheckout? = nil) {
+            self.checkout = checkout
             baseline = digest(original)
             self.text = text
         }
 
         func matches(_ original: String) -> Bool { baseline == digest(original) }
+
+        func exchange(_ update: JSON) -> JSON {
+            guard let checkout else { return update }
+            return ["checkout": checkout.json, "update": update]
+        }
 
         mutating func merge(_ merged: String, against original: String) {
             baseline = digest(original)

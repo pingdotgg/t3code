@@ -17,6 +17,8 @@ import {
   type VcsCreateWorktreeResult,
   type WorkspaceAddTaskFolderRepositoryInput,
   type WorkspaceLayoutCommandsResult,
+  type WorkspaceTaskFolderInput,
+  type WorkspaceTaskFolderResult,
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
@@ -208,6 +210,9 @@ export class TaskFolders extends Context.Service<
     ) => Effect.Effect<TaskFolder, TaskFolderError>;
     /** The task folder that is, or contains, `target`. */
     readonly find: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
+    readonly inspect: (
+      input: WorkspaceTaskFolderInput,
+    ) => Effect.Effect<WorkspaceTaskFolderResult, TaskFolderError>;
     /** The named branch of the project's registered checkout, or the first repository in a plain folder. */
     readonly checkoutBranch: (taskFolder: TaskFolder) => Effect.Effect<string | null>;
     /**
@@ -634,6 +639,19 @@ const make = Effect.gen(function* () {
     }
     return (yield* linkedBranch(checkout)) ?? null;
   });
+  const inspect: TaskFolders["Service"]["inspect"] = Effect.fn("TaskFolders.inspect")(
+    function* (input) {
+      const taskFolder = yield* store.findContaining(input.worktreePath);
+      return {
+        taskFolder,
+        supportsGuardedAdd: true,
+        supportsBranchGuardedAdd: true,
+        ...(input.includeCheckoutBranch && taskFolder
+          ? { checkoutBranch: yield* checkoutBranch(taskFolder) }
+          : {}),
+      };
+    },
+  );
   const unadoptable = Effect.fnUntraced(function* (checkout: TaskFolderCheckout, branch: string) {
     const head = yield* linkedBranch(checkout);
     if (head === undefined)
@@ -1955,6 +1973,7 @@ const make = Effect.gen(function* () {
     createForProjectFolder,
     addRepository,
     find: store.findContaining,
+    inspect,
     checkoutBranch,
     remove,
     removeIfTaskFolder,

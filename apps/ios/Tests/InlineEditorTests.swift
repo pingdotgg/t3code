@@ -100,6 +100,28 @@ final class InlineEditorTests: XCTestCase {
         XCTAssertFalse(FileEditConflict.matches(RPCError("offline")))
     }
 
+    func testRecoveredEditNeedsTheOriginalBranchEvenWhenTheFileBytesMatch() throws {
+        let repo = String(repeating: "a", count: 64)
+        let draft = FileEdits.Draft(original: "old", text: "new", checkout: .git(repository: repo, branch: "work"))
+        let recovered = try JSONDecoder().decode(FileEdits.Draft.self, from: JSONEncoder().encode(draft))
+        func file(_ branch: String, _ text: String) throws -> WorkspaceDocument {
+            try WorkspaceDocument([
+                "contents": .string(text), "byteLength": 3, "truncated": false, "supportsFileExchange": true,
+                "checkout": ["repository": .string(repo), "branch": .string(branch)],
+            ])
+        }
+        let other = try file("other", "old")
+        guard case .review = other.save(recovered, cwd: "/repo", path: "file") else {
+            return XCTFail("The original bytes on another branch cannot authorize a save")
+        }
+        XCTAssertTrue(try recovered.needsRecovery(against: file("other", "new")))
+        guard case .write(let payload) = try file("work", "old").save(recovered, cwd: "/repo", path: "file") else {
+            return XCTFail("Restoring the original branch should allow a retry")
+        }
+        XCTAssertEqual(payload["exchange"]["checkout"]["branch"], "work")
+        XCTAssertEqual(payload["exchange"]["update"]["contents"], "new")
+    }
+
     func testSaveChecksTheEncodedFileIncludingOneRetainedByteOrderMark() throws {
         let limit = 1024 * 1024
         var draft = FileEdits.Draft(original: "", text: String(repeating: "π", count: limit / 2 - 1))

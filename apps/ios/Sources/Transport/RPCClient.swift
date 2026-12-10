@@ -141,7 +141,7 @@ actor RPCClient {
             if case .cancelled = reason { Task { await self?.cancel(id) } }
         }
         requests[id] = request
-        outbox?.yield(request.envelope)
+        if let outbox { requests[id]?.send(to: outbox) }
         connectIfNeeded()
         return (id, stream)
     }
@@ -285,7 +285,7 @@ actor RPCClient {
         ]
         socket.resume()
         outbox.yield(["_tag": "Ping"])
-        for request in requests.values.sorted(by: { $0.id < $1.id }) { outbox.yield(request.envelope) }
+        for id in requests.keys.sorted() { requests[id]?.send(to: outbox) }
     }
 
     private func received(_ batch: [JSON], on source: URLSessionWebSocketTask, origin: URL) throws {

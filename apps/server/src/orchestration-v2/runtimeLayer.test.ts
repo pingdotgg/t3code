@@ -10954,6 +10954,45 @@ it.effect(
     }).pipe(Effect.provide(layerCheckout)),
 );
 
+it.effect("ordinary Send checks the branch at acceptance and before provider delivery", () =>
+  Effect.gen(function* () {
+    const { target, directory, git, threads, threadId, worker } = yield* checkoutFixture;
+    const send = (id: string) =>
+      threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(id),
+        threadId,
+        messageId: MessageId.make(id),
+        text: id,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "mobile",
+        dispatchMode: { type: "start_immediately" },
+        deliveryIntent: "auto",
+        queueCheckout: {
+          projectId: target.projectId,
+          directory,
+          branch: "main",
+          worktreePath: null,
+        },
+      });
+    const refused = yield* send("stale").pipe(Effect.flip);
+    assert.ok(refused._tag === "OrchestratorCommandRejectedError");
+    assert.equal(refused.cause, CHECKOUT_REFUSAL);
+    yield* git("switch", "--orphan", "main");
+    yield* send("accepted");
+    yield* git("switch", "--orphan", "other");
+    yield* worker.drain();
+    const { runs, turnItems, providerTurns } = yield* threads.getThreadProjection(threadId);
+    assert.deepEqual(
+      runs.map((run) => run.status),
+      ["failed"],
+    );
+    assert.isEmpty(providerTurns);
+    assert.equal(turnItems.find((item) => item.type === "error")?.failure.code, "checkout_changed");
+  }).pipe(Effect.provide(layerCheckout)),
+);
+
 it.effect("Steer now checks the original branch of a message queued on the web", () =>
   Effect.gen(function* () {
     const { git, threads, threadId } = yield* checkoutFixture;

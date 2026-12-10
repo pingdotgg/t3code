@@ -415,22 +415,43 @@ extension ChatController {
                 do {
                     try await commands.resume(detail: latest, directory: directory, runID: target.runID, selection: selection)
                 } catch let error as RPCError where error.detail["rejected"] == true && error.detail["reason"] == "checkout" {
-                    showCheckoutChange(latest, run: latest.rewindRuns[target.runID], directory: directory, on: subscription)
+                    showCheckoutChange(latest, .resume(latest.rewindRuns[target.runID]), directory: directory, on: subscription)
                 }
             }
         }
     }
 
-    private func showCheckoutChange(_ detail: ThreadDetail, run: JSON?, directory: String, on subscription: RPCSubscription,
-                                    queue: Bool = false) {
+    enum CheckoutAction {
+        case send(JSON), queue(JSON?), resume(JSON?)
+    }
+
+    func showCheckoutChange(_ detail: ThreadDetail, _ action: CheckoutAction, directory: String, on subscription: RPCSubscription) {
         let thread = detail.thread
         guard workspace?.chat === self, isChatVisible, threadID == thread.id, activeSubscription == subscription else { return }
-        let displayed = thread.queueCheckout(in: directory)
-        let held = detail.queuedRuns.filter { $0["queueHeld"] == true }
-        let sources = [run].compactMap { $0 } + (queue && run != nil ? [] : held)
-        let origin = sources.lazy.map { source in
-            source["expectedCheckout"] == .null ? source["resumeCheckout"] : source["expectedCheckout"]
-        }.first { $0["directory"].string != nil && $0 != displayed } ?? displayed
+        func original(_ run: JSON?, includeHeld: Bool) -> JSON {
+            let displayed = thread.queueCheckout(in: directory)
+            let held = includeHeld ? detail.queuedRuns.filter { $0["queueHeld"] == true } : []
+            return ([run].compactMap { $0 } + held).lazy.map { source in
+                source["expectedCheckout"] == .null ? source["resumeCheckout"] : source["expectedCheckout"]
+            }.first { $0["directory"].string != nil && $0 != displayed } ?? displayed
+        }
+        let title: String
+        let origin: JSON
+        let restore: String
+        switch action {
+        case .send(let checkout):
+            title = String(localized: "Message not sent")
+            origin = checkout
+            restore = String(localized: "Restore the original checkout, then try again.")
+        case .queue(let run):
+            title = String(localized: "Queue paused")
+            origin = original(run, includeHeld: run == nil)
+            restore = String(localized: "Restore the original checkout, then try again.")
+        case .resume(let run):
+            title = String(localized: "Couldn’t resume this thread")
+            origin = original(run, includeHeld: true)
+            restore = String(localized: "Restore the original checkout, then tap Resume.")
+        }
         let originalFolder = origin["directory"].string ?? directory
         let originalBranch = origin["branch"].string
         func canInspect(_ chat: ChatController) -> Bool {
@@ -441,17 +462,11 @@ extension ChatController {
         let folder = visibleApprovalText("\(machineName)\n\(originalFolder)")
         let required = originalBranch.map { String(localized: "Requires branch \(visibleApprovalText($0))") }
             ?? String(localized: "No saved branch")
-        let restore = queue ? String(localized: "Restore the original checkout, then try again.")
-            : String(localized: "Restore the original checkout, then tap Resume.")
-        func message(_ current: String?) -> String {
-            let moved = directory.utf8.elementsEqual(originalFolder.utf8) ? nil : visibleApprovalText(directory)
-            let branches = [required, moved, current].compactMap { $0 }.joined(separator: "\n")
-            return [folder, branches, restore].joined(separator: "\n\n")
-        }
+        let moved = directory.utf8.elementsEqual(originalFolder.utf8) ? nil : visibleApprovalText(directory)
+        let message = [folder, moved, restore].compactMap { $0 }.joined(separator: "\n\n")
         let inspect = canInspect(self)
         let canOpen = inspect && workspace?.availableActions(for: self).contains(.changes) == true
-        let alert = UIAlertController(title: queue ? String(localized: "Queue paused") : String(localized: "Couldn’t resume this thread"),
-                                      message: message(inspect ? String(localized: "Reading repository…") : nil), preferredStyle: .alert)
+        let alert = UIAlertController(title: title + "\n" + required, message: message, preferredStyle: .alert)
         if canOpen {
             alert.addAction(UIAlertAction(title: String(localized: "Open Changes"), style: .default) { [weak self] _ in
                 guard let self, canInspect(self), workspace?.availableActions(for: self).contains(.changes) == true else { return }
@@ -462,8 +477,9 @@ extension ChatController {
         present(alert, animated: true)
         guard inspect else { return }
         // Thread metadata can change with the branch. Read Git independently of both snapshots.
-        Task { [weak self, weak alert, rpc] in
-            let status = try? await rpc.call("vcs.refreshStatus", ["cwd": .string(directory), "localOnly": true], whileActive: subscription)
+        Task { [weak self, weak alert, rpc, project] in
+            let status = try? await rpc.checkoutStatus(in: directory, project: project, worktreePath: thread.worktreePath,
+                                                       whileActive: subscription)
             guard let self, let alert else { return }
             let available = canInspect(self)
             alert.actions.first(where: { $0.style == .default })?.isEnabled = available
@@ -475,7 +491,7 @@ extension ChatController {
                     current = isRepo ? String(localized: "Detached HEAD") : String(localized: "No repository")
                 }
             }
-            alert.message = message(current)
+            if let current { alert.title = [title, required, current].joined(separator: "\n") }
         }
     }
 
@@ -582,7 +598,7 @@ extension ChatController {
                         do {
                             try await commands.steerQueued(threadID: id, runID: runID, targetRunID: active, revision: revision)
                         } catch let error as RPCError where error.detail["rejected"] == true && error.detail["reason"] == "checkout" {
-                            chat.showCheckoutChange(fresh, run: run, directory: chat.cwd, on: subscription, queue: true)
+                            chat.showCheckoutChange(fresh, .queue(run), directory: chat.cwd, on: subscription)
                         }
                     }
                 })
@@ -647,7 +663,7 @@ extension ChatController {
                     try await commands.resumeQueue(threadID: id, sequence: sequence, checkout: checkout)
                 }
             } catch let error as RPCError where error.detail["rejected"] == true && error.detail["reason"] == "checkout" {
-                showCheckoutChange(detail, run: run, directory: directory, on: subscription, queue: true)
+                showCheckoutChange(detail, .queue(run), directory: directory, on: subscription)
             }
         }
     }

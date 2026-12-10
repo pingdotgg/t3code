@@ -4006,7 +4006,7 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("message.dispatch"),
     /** Compatibility with hosts that released paused messages on a new send. */
     preserveHeldQueue: Schema.optional(Schema.Literal(true)),
-    /** Bind an online message to this checkout if it waits in the queue. */
+    /** Bind an online message to this checkout, including direct steering and queued delivery. */
     queueCheckout: Schema.optional(RunCheckout),
     /** Explicit Resume can release a held queue. Bind it to the state the user reviewed. */
     ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),

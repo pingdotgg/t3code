@@ -80,6 +80,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 let saved = try await EnvironmentAuth.shared.saved()
                 guard !Task.isCancelled else { return }
                 sessions.restore(saved)
+                if pendingRoute == nil, incomingURL == nil {
+                    await sessions.preferred?.prepareForLaunch()
+                    guard !Task.isCancelled else { return }
+                }
                 activate(sessions.preferred)
             } catch {
                 activate(nil)

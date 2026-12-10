@@ -82,6 +82,15 @@ struct RPCRequest {
         ["_tag": "Request", "id": .string(String(id)), "tag": .string(method), "headers": [], "payload": payload]
     }
 
+    mutating func send(to outbox: AsyncStream<JSON>.Continuation) {
+        let result = outbox.yield(envelope)
+        guard method == "terminal.attach", case .enqueued = result else { return }
+        // The host can start a shell and disconnect before its first snapshot. A replay must only look it up.
+        var resume: JSON = ["threadId": payload["threadId"], "terminalId": payload["terminalId"], "resume": true]
+        if let limit = payload.object?["maxHistoryBytes"] { resume["maxHistoryBytes"] = limit }
+        payload = resume
+    }
+
     // Some streams execute commands, including git.runStackedAction. Only repeat subscriptions.
     var canResume: Bool {
         guard isStream else { return false }
@@ -102,8 +111,6 @@ struct RPCRequest {
             guard case .enqueued = results.yield(.value(value, socketID: socketID)) else { return }
             // Reconnect keeps this queue. Discarding the queue also discards its cursor.
             switch method {
-            case "terminal.attach" where value["type"] == "snapshot":
-                payload["resume"] = true
             case "orchestration.subscribeThread", "orchestration.subscribeShell":
                 if value["kind"] == "snapshot" {
                     if value["resolvedRepositoryIdentityRoots"] != .null { continue }

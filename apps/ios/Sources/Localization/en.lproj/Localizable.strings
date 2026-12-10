@@ -84,6 +84,7 @@
 "Every %@" = "Every %@";
 "Exit code %lld" = "Exit code %lld";
 "Expires %@" = "Expires %@";
+"Feedback sent to OpenAI. Thread ID %@" = "Feedback sent to OpenAI. Thread ID %@";
 "Files confirmed %lld of %lld" = "Files confirmed %lld of %lld";
 "First line %lld. Tap the last line." = "First line %lld. Tap the last line.";
 "Force stop %@" = "Force stop %@";
@@ -171,6 +172,8 @@
 "This agent is using %@ while memory is low." = "This agent is using %@ while memory is low.";
 "This agent is using %@ while the CPU is overloaded." = "This agent is using %@ while the CPU is overloaded.";
 "This changes the default branch %@." = "This changes the default branch %@.";
+"This draft has no saved checkout. Use %@ for this draft?" = "This draft has no saved checkout. Use %@ for this draft?";
+"This draft is for %@. The file is on %@. Switch back, then tap Save." = "This draft is for %@. The file is on %@. Switch back, then tap Save.";
 "This draft will use %@." = "This draft will use %@.";
 "This ends all sessions and erases %@." = "This ends all sessions and erases %@.";
 "This ends all sessions for %@." = "This ends all sessions for %@.";

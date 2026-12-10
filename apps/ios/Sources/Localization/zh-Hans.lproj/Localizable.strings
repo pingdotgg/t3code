@@ -288,6 +288,7 @@
 "Check remaining usage and upcoming resets." = "查看剩余额度和下次重置时间。";
 "Check send" = "检查发送状态";
 "Check sign-in or pairing" = "检查登录或配对状态";
+"Check the connection and reopen the task to get the current URL." = "请检查连接并重新打开任务，以获取当前 URL。";
 "Check the latest limits." = "查看最新限额。";
 "Check the previous send before changing this draft." = "修改草稿前，请确认上一条消息是否已发送。";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "请检查命令提示符。“插入”只发送文本，不发送回车键。程序仍可能立即作出响应。";
@@ -351,6 +352,7 @@
 "Code" = "代码";
 "Code excerpts are hidden until the guide matches the current revision." = "导览与当前版本不一致，暂不显示代码摘录。";
 "Code size" = "代码文字大小";
+"Codex will send this thread’s ID, diagnostic logs and any note you entered. Logs may contain private code." = "Codex 将发送此会话的 ID、诊断日志和你填写的备注。日志可能包含私有代码。";
 "Collapse" = "收起";
 "Collapsed" = "折叠";
 "Command" = "命令";
@@ -404,14 +406,17 @@
 "Copy All" = "全部复制";
 "Copy as Markdown" = "复制为 Markdown";
 "Copy quote" = "复制引文";
+"Copy webhook URL" = "复制 Webhook 地址";
 "Could not answer the request. Check the thread and try again." = "无法答复请求。请检查会话后重试。";
 "Could not confirm the change. Refresh and check access." = "无法确认更改。请刷新列表并检查访问权限。";
 "Could not get a pairing code. Enter a code from that machine." = "无法获取配对码。请输入从那台机器获取的配对码。";
 "Could not load linked machines." = "无法加载已关联的机器。";
 "Could not load linked machines. Close this request and try again." = "无法加载已关联的机器。请关闭此请求后重试。";
+"Could not send feedback to OpenAI." = "无法向 OpenAI 发送反馈。";
 "Couldn’t add repository" = "无法添加仓库";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "无法打开此本地服务器。请检查端口和预览隧道，然后重新加载页面。";
 "Couldn’t resume this thread" = "无法继续此对话";
+"Couldn’t verify the checkout. Try again or save a copy." = "无法验证工作副本。请重试或保存副本。";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "请在另一台机器的“共享与访问”中创建关联，然后将配对码粘贴到这里。";
 "Current branch %@" = "当前分支 %@";
 "Delete thread…" = "删除对话…";
@@ -648,10 +653,12 @@
 "Fast" = "快速";
 "Fast-forward" = "快进合并";
 "Favorites" = "收藏";
+"Feedback delivery was not confirmed." = "未能确认反馈是否已送达。";
 "Feedback for the T3 team" = "给 T3 团队的反馈";
 "Feedback if you decline (optional)" = "拒绝时的反馈（可选）";
 "Feedback not sent" = "反馈未发送";
 "Feedback sent" = "反馈已发送";
+"Feedback sent to OpenAI. Thread ID %@" = "已向 OpenAI 发送反馈。会话 ID %@";
 "Fetch latest from remote" = "从远程仓库获取最新更改";
 "File access is disabled" = "文件访问已停用";
 "File access is required to review the working tree." = "查看工作树需要文件访问权限。";
@@ -880,6 +887,7 @@
 "Message %@…" = "向 %@ 发送消息…";
 "Message from %@" = "来自 %@ 的消息";
 "Message kept as a draft." = "消息已保留为草稿。";
+"Message not sent" = "消息未发送";
 "Message search failed. Tap to retry." = "消息搜索失败。轻点重试。";
 "Messages can contain up to 120,000 characters." = "消息最多可包含 120,000 个字符。";
 "Minutes between runs" = "运行间隔分钟数";
@@ -1028,6 +1036,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "一人可通过此链接在 24 小时内阅读完整会话，包括命令输出和推理过程。";
 "Only people with access to this environment can open the thread link." = "只有能访问此环境的人才能打开会话链接。";
 "Only the first results are shown. Refine your search to see more." = "还有更多搜索结果。请细化搜索以查看。";
+"Only this machine can use this URL." = "只有本机能使用此 URL。";
 "Open %@" = "打开 %@";
 "Open Changes" = "打开更改";
 "Open on host" = "在主机上打开";
@@ -1122,6 +1131,7 @@
 "Providers and limits" = "提供商与限额";
 "PRs" = "PR";
 "PRs Requesting My Review" = "请求我审查的 PR";
+"Public URL via T3 Connect" = "通过 T3 Connect 提供的公网 URL";
 "Pull clean default branches automatically" = "自动拉取无本地改动的默认分支";
 "Pull into %@?" = "拉取到 %@？";
 "Pull request" = "PR";
@@ -1191,6 +1201,7 @@
 "Reload stream" = "重新加载画面";
 "Reload the stream to reconnect device controls." = "请重新加载画面以恢复设备控制。";
 "Reload without cache" = "忽略缓存并刷新";
+"Remove attachments and references before sending feedback." = "发送反馈前，请移除附件和引用。";
 "Remove link" = "移除关联";
 "Remove link to %@?" = "移除与 %@ 的关联？";
 "Remove unused worktrees before the disk fills up and agents fail." = "请移除不再使用的工作树，以免磁盘占满导致智能体运行失败。";
@@ -1319,7 +1330,10 @@
 "Rewrite guide" = "重写导览";
 "Right" = "向右";
 "Risk" = "风险";
+"Rotate" = "更换";
 "Rotate device" = "旋转设备";
+"Rotate URL" = "更换 URL";
+"Rotate webhook URL?" = "更换 Webhook 地址？";
 "Routes" = "线路";
 "Row details" = "行详情";
 "Run %@" = "运行 %@";
@@ -1364,6 +1378,7 @@
 "Save plan to workspace" = "将计划保存到工作区";
 "Save result as a copy…" = "保存结果副本…";
 "Save result to Files" = "将结果保存到“文件”";
+"Save the task to get its webhook URL." = "保存任务以获取 Webhook 地址。";
 "Save This File Once" = "仅本次保存此文件";
 "Save stopped. Check the recovery folder %@ beside the server file before saving again." = "保存已停止。再次保存前，请检查服务器上与该文件位于同一目录的恢复文件夹 %@。";
 "Save stopped. The server file may contain part of your edit. Check it before saving again." = "保存已中断。服务器上的文件可能已包含你的部分修改。请先检查文件，再重新保存。";
@@ -1410,6 +1425,9 @@
 "Select threads" = "选择会话";
 "Select Tokens to see activity." = "选择“token”查看活动。";
 "Select up to 128 additional folders." = "最多可额外选择 128 个文件夹。";
+"Send a message in a Codex thread before submitting feedback." = "提交反馈前，请先在 Codex 会话中发送一条消息。";
+"Send feedback" = "发送反馈";
+"Send feedback to OpenAI?" = "向 OpenAI 发送反馈？";
 "Send now" = "立即发送";
 "Send unconfirmed · Check send" = "发送未确认 · 检查发送状态";
 "Send when connected" = "连接后发送";
@@ -1425,6 +1443,7 @@
 "Send to the T3 team" = "发送给 T3 团队";
 "Send was not confirmed. Check the original thread before sending again." = "无法确认是否已发送。请先检查原会话，再决定是否重新发送。";
 "Send was not confirmed. Tap Send to check and retry." = "无法确认是否已发送。轻点“发送”即可检查并重试。";
+"Sending feedback to OpenAI…" = "正在向 OpenAI 发送反馈…";
 "Sending…" = "正在发送…";
 "Sent by T3 Code" = "由 T3 Code 发送";
 "Server controls" = "服务器控制";
@@ -1555,7 +1574,6 @@
 "Subagent work" = "子智能体工作";
 "Subject" = "主题";
 "Submit" = "提交";
-"Submit Codex feedback on desktop." = "请在桌面端提交 Codex 反馈。";
 "Submit review" = "提交审查";
 "Submodules" = "子模块";
 "Subscription usage" = "订阅用量";
@@ -1607,15 +1625,18 @@
 "The browser disconnected." = "浏览器已断开连接。";
 "The browser needs setup on this host." = "请在此主机上设置浏览器。";
 "The changes are ready for review." = "更改已准备好，可以审查了。";
+"The chat changed. Check your feedback before sending." = "会话已更改。发送前请检查反馈内容。";
 "The chat changed. Select the message again." = "会话已更改。请选择一条消息重新回退。";
 "The connection changed. Check the thread and try again." = "连接已更改。请先查看会话，再重试。";
 "The conversation and code will move. This copy will become read-only." = "对话和代码将一起迁移。此副本将变为只读。";
 "The conversation stays with the thread. Files stay in their current folder." = "对话记录将随会话一起保留。文件仍留在当前文件夹中。";
 "The copy stays in this folder and can appear in Changes." = "副本会保存在此文件夹中，可能会出现在“改动”中。";
+"The current URL stops working immediately." = "当前 URL 将立即失效。";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "会话会连同对话和代码一起移动，包括尚未推送的提交和未提交的更改。此副本将变为只读。";
 "The device lease ended." = "设备租期已结束。";
 "The device stream stopped." = "设备画面传输已停止。";
 "The draft changed. Open the quote again." = "草稿已更改。请重新打开引用。";
+"The draft changed. Open the review comment again." = "草稿已更改。请重新打开审查评论。";
 "The file changed on the server. Your edits are still here." = "服务器上的文件已更改。你的修改仍保留在这里。";
 "The guest loses access and the link stops working." = "访客将失去访问权限，链接将失效。";
 "The guest loses access. Waiting messages and their attachments will be removed." = "访客将失去访问权限。待处理的消息及其附件将被移除。";
@@ -1638,6 +1659,7 @@
 "The request was declined or failed." = "请求被拒绝或执行失败。";
 "The requests changed. Review them before sending." = "请求已更改。请先检查再发送。";
 "The response has no request ID." = "响应中缺少请求 ID。";
+"The sender needs network access to this machine." = "发送方必须能通过网络访问这台机器。";
 "The server already has your draft." = "你的草稿已保存在服务器上。";
 "The server has your draft. Couldn’t update the local copy." = "你的草稿已保存在服务器上。无法更新本地副本。";
 "The server and this app use different versions of the T3 Code protocol." = "服务器与此 App 使用的 T3 Code 协议版本不同。";
@@ -1698,6 +1720,8 @@
 "This device" = "本设备";
 "This draft already has changes. Send or clear it before opening the prompt." = "草稿已有更改。请先发送或清空草稿，再打开提示词。";
 "This draft contains a NUL byte." = "此草稿包含空字节（NUL）。";
+"This draft has no saved checkout. Use %@ for this draft?" = "此草稿未记录工作副本。要为此草稿使用 %@ 吗？";
+"This draft is for %@. The file is on %@. Switch back, then tap Save." = "此草稿适用于 %@。文件当前位于 %@。请切换回去，再轻点“保存”。";
 "This draft will use %@." = "此草稿将使用 %@。";
 "This ends all sessions and erases %@." = "这会结束所有会话连接，并抹掉 %@ 上的全部数据。";
 "This ends all sessions for %@." = "这会结束 %@ 的所有会话连接。";
@@ -1706,6 +1730,7 @@
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "当前访客将失去访问权限。新链接允许一人在 24 小时内阅读此会话。";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "这会结束当前会话。如果是 T3 Connect 设备，还会撤销该设备的访问权限并结束其余会话。";
 "This file is already open for editing." = "此文件已在编辑中。";
+"This file is in a different checkout. Restore the original checkout, then tap Save." = "此文件位于另一个工作副本中。请恢复原工作副本，再轻点“保存”。";
 "This file is unavailable in the diff. Open the pull request in the browser." = "无法在差异中查看此文件。请在浏览器中打开拉取请求。";
 "This file would exceed the 1 MiB limit." = "此文件将超出 1 MiB 的大小限制。";
 "This folder protects the original." = "此文件夹中的原文件受保护。";
@@ -1814,6 +1839,7 @@
 "Undo unpin" = "撤销取消置顶";
 "Undo unsettle" = "撤销重新打开";
 "Undo unsnooze" = "恢复稍后提醒";
+"Unknown" = "未知";
 "Unknown author" = "未知作者";
 "Unknown project" = "未知项目";
 "Unknown WebSocket frame." = "未知的 WebSocket 帧。";
@@ -1843,6 +1869,7 @@
 "Update the host to send without resuming the paused queue." = "如需在队列暂停时单独发送消息，请更新主机。";
 "Updated from the server." = "已从服务器更新文件。";
 "URL or localhost:port" = "网址或 localhost:端口";
+"URL rotated. Copy the new URL." = "已更换 URL。请复制新 URL。";
 "Usage" = "用量";
 "Usage access" = "用量访问";
 "Usage access required" = "需要用量访问权限";
@@ -1861,15 +1888,16 @@
 "Use as separate draft" = "用作单独的草稿";
 "Use credit" = "使用额度";
 "Use default" = "使用默认值";
-"Use desktop or web for the webhook URL and signature settings." = "请在桌面端或网页端设置 Webhook 地址和签名。";
+"Use desktop or web to change signature settings." = "请在桌面端或网页端更改签名设置。";
 "Use folder" = "使用此文件夹";
 "Use local branch" = "使用本地分支";
 "Use one line of visible text." = "请只输入一行可见文本。";
 "Use project default" = "使用项目默认值";
-"Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "在提示词中使用 {{body.issue.title}} 等请求字段。保存后，在桌面端或网页端获取 Webhook 地址。";
+"Use request fields such as {{body.issue.title}} in the prompt." = "在提示词中使用 {{body.issue.title}} 等请求字段。";
 "Use T3 Connect" = "使用 T3 Connect";
 "Use the full sign-in page to finish signing in." = "请在完整的登录页面上完成登录。";
 "Use the keyboard button to type in the selected field." = "使用键盘按钮在所选字段中输入。";
+"Use This Checkout" = "使用此工作副本";
 "Use this link" = "使用此关联";
 "Use this value" = "使用此值";
 "Use up to 64 characters. Tags are case-sensitive." = "最多 64 个字符。标签区分大小写。";
@@ -1902,6 +1930,7 @@
 "Watch live" = "实时查看";
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhook 设置";
+"Webhook URL unavailable." = "Webhook 地址不可用。";
 "Weekdays" = "周一至周五";
 "Weekly" = "每周";
 "What happened" = "经过";

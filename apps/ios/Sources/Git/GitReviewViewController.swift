@@ -2,7 +2,7 @@ import UIKit
 
 /// Request paths and counts first. Fetch the patch only for the file the user opens.
 final class GitReviewViewController: UITableViewController, UISearchResultsUpdating {
-    enum Page: Sendable, Equatable {
+    enum Page: Codable, Sendable, Equatable {
         case workingTree, branch, commits
         case commit(String)
     }
@@ -28,6 +28,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     private let cwd: String
     private let page: Page
     private let quote: DiffReview.Checkout?
+    private let branch: String?
     var workspace: WorkspaceFiles?
     private var allRows: [Row] = []
     private var rows: [Row] = []
@@ -36,11 +37,12 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     private var firstOpen = true
     var isWorkingTree: Bool { page == .workingTree }
 
-    init(call: @escaping Call, cwd: String, page: Page, title: String, quote: DiffReview.Checkout?) {
+    init(call: @escaping Call, cwd: String, page: Page, title: String, quote: DiffReview.Checkout?, branch: String? = nil) {
         self.call = call
         self.cwd = cwd
         self.page = page
         self.quote = quote
+        self.branch = branch
         super.init(style: .plain)
         self.title = title
     }
@@ -136,15 +138,25 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     }
 
     private nonisolated static func entries(call: (String, JSON) async throws -> JSON, cwd: String, page: Page) async throws -> [Row] {
-        var input: JSON = ["cwd": .string(cwd)]
-        let kind: String
-        switch page {
-        case .commits:
-            let result = try await call("review.getBranchCommits", input)
+        if page == .commits {
+            let result = try await call("review.getBranchCommits", ["cwd": .string(cwd)])
             return (result["commits"].array ?? []).compactMap {
                 guard let sha = $0["sha"].string else { return nil }
                 return .commit(sha, $0["subject"].string ?? sha)
             }
+        }
+        guard let source = try await metadata(call: call, cwd: cwd, page: page) else { return [] }
+        guard let files = source["files"].array else {
+            return source["diff"].string.map { [.partial($0)] } ?? []
+        }
+        return files.compactMap { GitReviewFile(file: $0, source: source, cwd: cwd).map(Row.file) }
+    }
+
+    private nonisolated static func metadata(call: (String, JSON) async throws -> JSON, cwd: String, page: Page) async throws -> JSON? {
+        var input: JSON = ["cwd": .string(cwd), "metadataOnly": true]
+        let kind: String
+        switch page {
+        case .commits: return nil
         case .commit(let sha):
             kind = "commit"
             input["commitSha"] = .string(sha)
@@ -152,13 +164,34 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         case .branch: kind = "branch-range"
         }
         if kind != "commit" { input["sourceKind"] = .string(kind) }
-        input["metadataOnly"] = true
         let result = try await call("review.getDiffPreview", input)
-        guard let source = result["sources"].array?.first(where: { $0["kind"].string == kind }) else { return [] }
-        guard let files = source["files"].array else {
-            return source["diff"].string.map { [.partial($0)] } ?? []
+        if let directory = result["cwd"].string, !directory.utf8.elementsEqual(cwd.utf8) { return nil }
+        let sources = result["sources"].array?.filter { $0["kind"].string == kind } ?? []
+        return sources.count == 1 ? sources.first : nil
+    }
+
+    // Resolve the name against fresh metadata. A rename or a changed comparison
+    // base must not silently turn the bookmarked review into a different one.
+    nonisolated static func restoredFile(_ saved: GitDiffBookmark, call: Call) async throws -> GitReviewFile? {
+        guard saved.page != .commits, !saved.branch.isEmpty, !saved.path.isEmpty else { return nil }
+        let status = try await call("vcs.refreshStatus", ["cwd": .string(saved.directory), "localOnly": true])
+        guard status["isRepo"] == true, status["refName"].string?.utf8.elementsEqual(saved.branch.utf8) == true,
+              status["workingTree"]["rootPath"].string?.utf8.elementsEqual(saved.repository.utf8) == true else { return nil }
+        try Task.checkCancellation()
+        guard let source = try await metadata(call: call, cwd: saved.directory, page: saved.page),
+              source["truncated"] != true, let files = source["files"].array else { return nil }
+        switch saved.page {
+        case .workingTree: break
+        case .branch:
+            guard let base = saved.baseRef, source["baseRef"].string?.utf8.elementsEqual(base.utf8) == true,
+                  source["headRef"].string?.utf8.elementsEqual(saved.branch.utf8) == true else { return nil }
+        case .commit(let sha):
+            guard source["headRef"].string == sha else { return nil }
+        case .commits: return nil
         }
-        return files.compactMap { GitReviewFile(file: $0, source: source, cwd: cwd).map(Row.file) }
+        let matches = files.filter { $0["path"].string?.utf8.elementsEqual(saved.path.utf8) == true }
+        guard matches.count == 1, let file = matches.first else { return nil }
+        return GitReviewFile(file: file, source: source, cwd: saved.directory)
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
@@ -191,7 +224,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         tableView.deselectRow(at: indexPath, animated: true)
         switch rows[indexPath.row] {
         case .commit(let sha, let subject):
-            let page = GitReviewViewController(call: call, cwd: cwd, page: .commit(sha), title: subject, quote: quote)
+            let page = GitReviewViewController(call: call, cwd: cwd, page: .commit(sha), title: subject, quote: quote, branch: branch)
             page.workspace = workspace
             navigationController?.pushViewController(page, animated: true)
         case .partial(let text):
@@ -212,22 +245,33 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     func workingTreeFile(_ path: String) -> GitDiffViewController {
         diff(path: path) { [call, cwd] in
             let entries = try await Self.entries(call: call, cwd: cwd, page: .workingTree)
-            for case .file(let file) in entries where file.path == path { return file }
+            for case .file(let file) in entries where file.path.utf8.elementsEqual(path.utf8) { return file }
             return nil
         }
     }
 
-    private func diff(for file: GitReviewFile) -> GitDiffViewController {
-        diff(path: file.path) { file }
+    func diff(for file: GitReviewFile, restoring saved: GitDiffBookmark? = nil) -> GitDiffViewController {
+        diff(path: file.path, baseRef: file.request["baseRef"].string, restoring: saved) { file }
     }
 
-    private func diff(path: String, resolve: @escaping @Sendable () async throws -> GitReviewFile?) -> GitDiffViewController {
+    private func diff(path: String, baseRef: String? = nil, restoring saved: GitDiffBookmark? = nil,
+                      resolve: @escaping @Sendable () async throws -> GitReviewFile?) -> GitDiffViewController {
         let diff = GitDiffViewController(title: (path as NSString).lastPathComponent) { [call] ignoreWhitespace in
             guard let file = try await resolve() else { return [] }
             try Task.checkCancellation()
             var request = file.request
             request["ignoreWhitespace"] = .bool(ignoreWhitespace)
             let result = try await call("review.getDiffPreview", request)
+            if let saved {
+                let sources = result["sources"].array?.filter { $0["kind"] == request["file"]["sourceKind"] } ?? []
+                guard sources.count == 1, let source = sources.first, source["truncated"] != true,
+                      result["cwd"].string?.utf8.elementsEqual(saved.directory.utf8) == true,
+                      let entries = source["files"].array, entries.count == 1,
+                      entries[0]["path"].string?.utf8.elementsEqual(saved.path.utf8) == true else { return [] }
+                let patches = GitPatch.parse(source["diff"].string ?? "", fallback: file.path)
+                guard patches.count == 1, patches[0].path.utf8.elementsEqual(saved.path.utf8) else { return [] }
+                return patches
+            }
             return (result["sources"].array ?? []).flatMap { source in
                 var text = source["diff"].string ?? ""
                 if source["truncated"].bool == true {
@@ -237,6 +281,12 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
             }
         }
         configure(diff)
+        if let saved {
+            diff.setBookmark(saved)
+        } else if let branch, let workspace, page != .branch || baseRef != nil {
+            diff.setBookmark(GitDiffBookmark(directory: cwd, repository: workspace.cwd, branch: branch,
+                                             page: page, path: path, baseRef: baseRef))
+        }
         return diff
     }
 

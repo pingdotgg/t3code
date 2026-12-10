@@ -890,8 +890,15 @@ const make = Effect.gen(function* () {
       commandId: command.commandId,
       instanceId: (command.modelSelection ?? thread.modelSelection).instanceId,
     });
-    const expected = command.expectedThread;
-    if (expected?.directory !== undefined && !(yield* hasReceipt(command.commandId))) {
+    const expected =
+      command.expectedThread?.directory === undefined
+        ? command.queueCheckout
+        : command.expectedThread;
+    if (
+      expected?.directory !== undefined &&
+      command.steerFollowUpOfRunId === undefined &&
+      !(yield* hasReceipt(command.commandId))
+    ) {
       const { projectId, directory, worktreePath, branch } = expected;
       const checkout = { projectId, directory, worktreePath, branch };
       if (yield* worktreeRestore.matchesCheckout(thread, checkout)) {

@@ -87,12 +87,16 @@ export type TaskFolder = typeof TaskFolder.Type;
 export const WorkspaceTaskFolderInput = Schema.Struct({
   /** A thread's `worktreePath`, or any path inside its task folder. */
   worktreePath: TrimmedNonEmptyString,
+  /** Only actions that need the current branch require a Git lookup. */
+  includeCheckoutBranch: Schema.optionalKey(Schema.Boolean),
 });
 export type WorkspaceTaskFolderInput = typeof WorkspaceTaskFolderInput.Type;
 
 export const WorkspaceTaskFolderResult = Schema.Struct({
   /** Null for a thread whose worktree is a single checkout. */
   taskFolder: Schema.NullOr(TaskFolder),
+  /** The registered primary checkout's branch, or null if it could not be verified. */
+  checkoutBranch: Schema.optionalKey(Schema.NullOr(NonBlankString)),
   supportsGuardedAdd: Schema.optionalKey(Schema.Boolean),
   /** Checks the picked branch against both the thread and its Git checkout. */
   supportsBranchGuardedAdd: Schema.optionalKey(Schema.Boolean),

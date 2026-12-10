@@ -288,6 +288,7 @@
 "Check remaining usage and upcoming resets." = "Consulta el uso restante y los próximos reinicios.";
 "Check send" = "Comprobar envío";
 "Check sign-in or pairing" = "Comprueba el inicio de sesión o el emparejamiento";
+"Check the connection and reopen the task to get the current URL." = "Comprueba la conexión y vuelve a abrir la tarea para obtener la URL actual.";
 "Check the latest limits." = "Consultar los límites actuales.";
 "Check the previous send before changing this draft." = "Antes de cambiar el borrador, comprueba si se envió el mensaje anterior.";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "Comprueba la línea de comandos. «Insertar» envía el texto sin pulsar Intro. Un programa puede reaccionar de inmediato.";
@@ -351,6 +352,7 @@
 "Code" = "Código";
 "Code excerpts are hidden until the guide matches the current revision." = "Los fragmentos de código se ocultan hasta que la guía coincida con la versión actual.";
 "Code size" = "Tamaño de letra del código";
+"Codex will send this thread’s ID, diagnostic logs and any note you entered. Logs may contain private code." = "Codex enviará el ID de este hilo, los registros de diagnóstico y cualquier nota que hayas escrito. Los registros pueden contener código privado.";
 "Collapse" = "Contraer";
 "Collapsed" = "Contraídos";
 "Command" = "Comando";
@@ -404,14 +406,17 @@
 "Copy All" = "Copiar todo";
 "Copy as Markdown" = "Copiar como Markdown";
 "Copy quote" = "Copiar cita";
+"Copy webhook URL" = "Copiar URL del webhook";
 "Could not answer the request. Check the thread and try again." = "No se pudo responder a la solicitud. Revisa el hilo y vuelve a intentarlo.";
 "Could not confirm the change. Refresh and check access." = "No se pudo confirmar el cambio. Actualiza la lista y revisa los permisos.";
 "Could not get a pairing code. Enter a code from that machine." = "No se pudo obtener un código de emparejamiento. Introduce un código de ese equipo.";
 "Could not load linked machines." = "No se pudieron cargar los equipos vinculados.";
 "Could not load linked machines. Close this request and try again." = "No se pudieron cargar los equipos vinculados. Cierra esta solicitud y vuelve a intentarlo.";
+"Could not send feedback to OpenAI." = "No se pudieron enviar los comentarios a OpenAI.";
 "Couldn’t add repository" = "No se pudo añadir el repositorio";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "No se pudo abrir este servidor local. Comprueba el puerto y el túnel de vista previa y vuelve a cargar la página.";
 "Couldn’t resume this thread" = "No se pudo reanudar este hilo";
+"Couldn’t verify the checkout. Try again or save a copy." = "No se pudo verificar el checkout. Vuelve a intentarlo o guarda una copia.";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Crea un vínculo en «Compartir y acceso» en el otro equipo y pega aquí el código.";
 "Current branch %@" = "Rama actual %@";
 "Delete thread…" = "Eliminar hilo…";
@@ -648,10 +653,12 @@
 "Fast" = "Rápida";
 "Fast-forward" = "Avance rápido";
 "Favorites" = "Favoritos";
+"Feedback delivery was not confirmed." = "No se confirmó la entrega de los comentarios.";
 "Feedback for the T3 team" = "Comentarios para el equipo de T3";
 "Feedback if you decline (optional)" = "Comentario si rechazas (opcional)";
 "Feedback not sent" = "Comentarios no enviados";
 "Feedback sent" = "Comentarios enviados";
+"Feedback sent to OpenAI. Thread ID %@" = "Comentarios enviados a OpenAI. ID del hilo %@";
 "Fetch latest from remote" = "Obtener cambios del remoto";
 "File access is disabled" = "El acceso a archivos está desactivado";
 "File access is required to review the working tree." = "Se necesita acceso a archivos para revisar el árbol de trabajo.";
@@ -880,6 +887,7 @@
 "Message %@…" = "Mensaje para %@…";
 "Message from %@" = "Mensaje de %@";
 "Message kept as a draft." = "El mensaje se guardó como borrador.";
+"Message not sent" = "Mensaje no enviado";
 "Message search failed. Tap to retry." = "No se pudieron buscar mensajes. Toca para reintentar.";
 "Messages can contain up to 120,000 characters." = "Los mensajes pueden tener hasta 120.000 caracteres.";
 "Minutes between runs" = "Minutos entre ejecuciones";
@@ -1028,6 +1036,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "Una persona puede usar este enlace durante 24 horas para leer todo el hilo, incluidas la salida de comandos y el razonamiento.";
 "Only people with access to this environment can open the thread link." = "Solo quienes tienen acceso a este entorno pueden abrir el enlace del hilo.";
 "Only the first results are shown. Refine your search to see more." = "Hay más resultados de búsqueda. Afina la búsqueda para verlos.";
+"Only this machine can use this URL." = "Solo este equipo puede usar esta URL.";
 "Open %@" = "Abrir %@";
 "Open Changes" = "Abrir cambios";
 "Open on host" = "Abrir en el servidor";
@@ -1122,6 +1131,7 @@
 "Providers and limits" = "Proveedores y límites";
 "PRs" = "PR";
 "PRs Requesting My Review" = "PR que solicitan mi revisión";
+"Public URL via T3 Connect" = "URL pública a través de T3 Connect";
 "Pull clean default branches automatically" = "Actualizar automáticamente las ramas predeterminadas sin cambios";
 "Pull into %@?" = "¿Hacer pull en %@?";
 "Pull request" = "Pull request";
@@ -1191,6 +1201,7 @@
 "Reload stream" = "Recargar transmisión";
 "Reload the stream to reconnect device controls." = "Recarga la transmisión para volver a conectar los controles del dispositivo.";
 "Reload without cache" = "Recargar sin caché";
+"Remove attachments and references before sending feedback." = "Elimina los archivos adjuntos y las referencias antes de enviar comentarios.";
 "Remove link" = "Eliminar vínculo";
 "Remove link to %@?" = "¿Eliminar el vínculo con %@?";
 "Remove unused worktrees before the disk fills up and agents fail." = "Elimina los árboles de trabajo que no uses antes de que el disco se llene y los agentes fallen.";
@@ -1319,7 +1330,10 @@
 "Rewrite guide" = "Reescribir guía";
 "Right" = "Derecha";
 "Risk" = "Riesgo";
+"Rotate" = "Renovar";
 "Rotate device" = "Girar dispositivo";
+"Rotate URL" = "Renovar URL";
+"Rotate webhook URL?" = "¿Renovar la URL del webhook?";
 "Routes" = "Rutas";
 "Row details" = "Detalles de la fila";
 "Run %@" = "Ejecutar %@";
@@ -1364,6 +1378,7 @@
 "Save plan to workspace" = "Guardar el plan en el espacio de trabajo";
 "Save result as a copy…" = "Guardar una copia del resultado…";
 "Save result to Files" = "Guardar resultado en Archivos";
+"Save the task to get its webhook URL." = "Guarda la tarea para obtener la URL del webhook.";
 "Save This File Once" = "Guardar este archivo solo esta vez";
 "Save stopped. Check the recovery folder %@ beside the server file before saving again." = "Se detuvo el guardado. Antes de volver a guardar, revisa la carpeta de recuperación %@ junto al archivo en el servidor.";
 "Save stopped. The server file may contain part of your edit. Check it before saving again." = "Se detuvo el guardado. Es posible que el archivo del servidor contenga parte de tus cambios. Revísalo antes de volver a guardar.";
@@ -1410,6 +1425,9 @@
 "Select threads" = "Seleccionar hilos";
 "Select Tokens to see activity." = "Selecciona «Tokens» para ver la actividad.";
 "Select up to 128 additional folders." = "Selecciona hasta 128 carpetas adicionales.";
+"Send a message in a Codex thread before submitting feedback." = "Envía un mensaje en un hilo de Codex antes de enviar comentarios.";
+"Send feedback" = "Enviar comentarios";
+"Send feedback to OpenAI?" = "¿Enviar comentarios a OpenAI?";
 "Send now" = "Enviar ahora";
 "Send unconfirmed · Check send" = "Envío sin confirmar · Comprobar";
 "Send when connected" = "Enviar al conectar";
@@ -1425,6 +1443,7 @@
 "Send to the T3 team" = "Enviar al equipo de T3";
 "Send was not confirmed. Check the original thread before sending again." = "No se confirmó el envío. Revisa el hilo original antes de volver a enviar el mensaje.";
 "Send was not confirmed. Tap Send to check and retry." = "No se confirmó el envío. Toca «Enviar» para comprobarlo y volver a intentarlo.";
+"Sending feedback to OpenAI…" = "Enviando comentarios a OpenAI…";
 "Sending…" = "Enviando…";
 "Sent by T3 Code" = "Enviado por T3 Code";
 "Server controls" = "Controles del servidor";
@@ -1555,7 +1574,6 @@
 "Subagent work" = "Trabajo del subagente";
 "Subject" = "Asunto";
 "Submit" = "Enviar";
-"Submit Codex feedback on desktop." = "Envía comentarios sobre Codex en la aplicación de escritorio.";
 "Submit review" = "Enviar revisión";
 "Submodules" = "Submódulos";
 "Subscription usage" = "Uso de la suscripción";
@@ -1607,15 +1625,18 @@
 "The browser disconnected." = "Se desconectó el navegador.";
 "The browser needs setup on this host." = "Configura el navegador en este host.";
 "The changes are ready for review." = "Los cambios están listos para su revisión.";
+"The chat changed. Check your feedback before sending." = "El chat cambió. Revisa tus comentarios antes de enviarlos.";
 "The chat changed. Select the message again." = "El hilo ha cambiado. Selecciona un mensaje para volver atrás de nuevo.";
 "The connection changed. Check the thread and try again." = "La conexión ha cambiado. Revisa el hilo y vuelve a intentarlo.";
 "The conversation and code will move. This copy will become read-only." = "Se moverán la conversación y el código. Esta copia será de solo lectura.";
 "The conversation stays with the thread. Files stay in their current folder." = "La conversación se mantiene en el hilo. Los archivos se quedan en su carpeta actual.";
 "The copy stays in this folder and can appear in Changes." = "La copia se queda en esta carpeta y puede aparecer en «Cambios».";
+"The current URL stops working immediately." = "La URL actual dejará de funcionar de inmediato.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.";
 "The device lease ended." = "Terminó el periodo de uso del dispositivo.";
 "The device stream stopped." = "Se detuvo la transmisión del dispositivo.";
 "The draft changed. Open the quote again." = "El borrador cambió. Vuelve a abrir la cita.";
+"The draft changed. Open the review comment again." = "El borrador cambió. Vuelve a abrir el comentario de revisión.";
 "The file changed on the server. Your edits are still here." = "El archivo cambió en el servidor. Tus cambios siguen aquí.";
 "The guest loses access and the link stops working." = "El invitado pierde el acceso y el enlace deja de funcionar.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "El invitado perderá el acceso. Se eliminarán los mensajes pendientes y sus adjuntos.";
@@ -1638,6 +1659,7 @@
 "The request was declined or failed." = "La solicitud se rechazó o falló.";
 "The requests changed. Review them before sending." = "Las solicitudes cambiaron. Revísalas antes de enviar.";
 "The response has no request ID." = "La respuesta no incluye el ID de la solicitud.";
+"The sender needs network access to this machine." = "El remitente necesita acceso a este equipo a través de la red.";
 "The server already has your draft." = "Tu borrador ya está guardado en el servidor.";
 "The server has your draft. Couldn’t update the local copy." = "Tu borrador está guardado en el servidor. No se pudo actualizar la copia local.";
 "The server and this app use different versions of the T3 Code protocol." = "El servidor y la app usan versiones distintas del protocolo de T3 Code.";
@@ -1698,6 +1720,8 @@
 "This device" = "Este dispositivo";
 "This draft already has changes. Send or clear it before opening the prompt." = "El borrador tiene cambios. Envíalo o vacíalo antes de abrir el prompt.";
 "This draft contains a NUL byte." = "Este borrador contiene un byte NUL.";
+"This draft has no saved checkout. Use %@ for this draft?" = "Este borrador no tiene un checkout guardado. ¿Quieres usar %@ para el borrador?";
+"This draft is for %@. The file is on %@. Switch back, then tap Save." = "Este borrador es para %@. El archivo está en %@. Vuelve al checkout anterior y toca «Guardar».";
 "This draft will use %@." = "Este borrador usará %@.";
 "This ends all sessions and erases %@." = "Se cerrarán todas las sesiones y se borrarán todos los datos de %@.";
 "This ends all sessions for %@." = "Se cerrarán todas las sesiones de %@.";
@@ -1706,6 +1730,7 @@
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "El invitado actual perderá el acceso. El nuevo enlace permite a una persona leer este hilo durante 24 horas.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "Se cerrará la sesión. Si es un dispositivo de T3 Connect, también se revocará su acceso y se cerrarán sus demás sesiones.";
 "This file is already open for editing." = "Este archivo ya está abierto en el editor.";
+"This file is in a different checkout. Restore the original checkout, then tap Save." = "Este archivo está en otro checkout. Restaura el checkout original y toca «Guardar».";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Este archivo no está disponible en el diff. Abre la pull request en el navegador.";
 "This file would exceed the 1 MiB limit." = "Este archivo superaría el límite de 1 MiB.";
 "This folder protects the original." = "Esta carpeta protege el original.";
@@ -1814,6 +1839,7 @@
 "Undo unpin" = "Deshacer desfijación";
 "Undo unsettle" = "Deshacer reapertura";
 "Undo unsnooze" = "Deshacer fin del aplazamiento";
+"Unknown" = "Desconocido";
 "Unknown author" = "Autor desconocido";
 "Unknown project" = "Proyecto desconocido";
 "Unknown WebSocket frame." = "Trama de WebSocket desconocida.";
@@ -1843,6 +1869,7 @@
 "Update the host to send without resuming the paused queue." = "Actualiza el servidor para enviar mensajes sin reanudar la cola en pausa.";
 "Updated from the server." = "Se ha actualizado el archivo desde el servidor.";
 "URL or localhost:port" = "URL o localhost:puerto";
+"URL rotated. Copy the new URL." = "Se renovó la URL. Copia la nueva URL.";
 "Usage" = "Uso";
 "Usage access" = "Acceso al uso";
 "Usage access required" = "Se requiere acceso a los datos de uso";
@@ -1861,15 +1888,16 @@
 "Use as separate draft" = "Usar como borrador independiente";
 "Use credit" = "Usar crédito";
 "Use default" = "Usar valor predeterminado";
-"Use desktop or web for the webhook URL and signature settings." = "Configura la URL del webhook y la firma en la aplicación de escritorio o en la web.";
+"Use desktop or web to change signature settings." = "Cambia la configuración de la firma en la aplicación de escritorio o en la web.";
 "Use folder" = "Usar esta carpeta";
 "Use local branch" = "Usar rama local";
 "Use one line of visible text." = "Usa una sola línea de texto visible.";
 "Use project default" = "Usar el valor del proyecto";
-"Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "Usa campos como {{body.issue.title}} en el prompt. Tras guardar, obtén la URL del webhook en la aplicación de escritorio o en la web.";
+"Use request fields such as {{body.issue.title}} in the prompt." = "Usa campos de la solicitud como {{body.issue.title}} en el prompt.";
 "Use T3 Connect" = "Usar T3 Connect";
 "Use the full sign-in page to finish signing in." = "Usa la página completa de inicio de sesión para terminar.";
 "Use the keyboard button to type in the selected field." = "Usa el botón del teclado para escribir en el campo seleccionado.";
+"Use This Checkout" = "Usar este checkout";
 "Use this link" = "Usar este vínculo";
 "Use this value" = "Usar este valor";
 "Use up to 64 characters. Tags are case-sensitive." = "Usa hasta 64 caracteres. Las etiquetas distinguen mayúsculas de minúsculas.";
@@ -1902,6 +1930,7 @@
 "Watch live" = "Ver en directo";
 "Webhook" = "Webhook";
 "Webhook settings" = "Ajustes del webhook";
+"Webhook URL unavailable." = "La URL del webhook no está disponible.";
 "Weekdays" = "Entre semana";
 "Weekly" = "Semanal";
 "What happened" = "Qué ocurrió";

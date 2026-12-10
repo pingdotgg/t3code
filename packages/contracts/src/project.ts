@@ -481,12 +481,23 @@ const projectFilePath = {
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
 };
 
+const FileSha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+const FileCheckout = Schema.Union([
+  Schema.Literal("plain"),
+  Schema.Struct({
+    // Identity of the resolved worktree, including the commit when detached.
+    repository: FileSha256,
+    branch: Schema.NullOr(Schema.NonEmptyString),
+  }),
+]);
+
 export const ProjectReadFileInput = Schema.Struct({
   // Reads also accept absolute host paths. Writes require workspace-relative paths.
   ...projectFilePath,
   // Optional files can be absent without failing the read.
   allowMissing: Schema.optional(Schema.Boolean),
   includeInvalidUtf8: Schema.optional(Schema.Boolean),
+  includeCheckout: Schema.optional(Schema.Boolean),
 });
 export type ProjectReadFileInput = typeof ProjectReadFileInput.Type;
 
@@ -503,6 +514,7 @@ export const ProjectReadFileResult = Schema.Struct({
   supportsConditionalWrite: Schema.optional(Schema.Boolean),
   // This file is eligible for a checked exchange. The write rechecks before publishing.
   supportsFileExchange: Schema.optional(Schema.Boolean),
+  checkout: Schema.optional(Schema.Union([FileCheckout, Schema.Literal("unavailable")])),
   supportsCreateOnly: Schema.optional(Schema.Boolean),
   // Opt-in repair only. These are the complete bytes, including any BOM, and contents is empty.
   invalidUtf8Base64: Schema.optional(Schema.NonEmptyString),
@@ -568,12 +580,28 @@ export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileErro
   }
 }
 
-const FileSha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 const FileRepair = Schema.Struct({
   contents: Schema.String,
   // Hash the exact bytes from invalidUtf8Base64, including any BOM.
   expectedBytesSha256: FileSha256,
 });
+
+const FileExchange = Schema.Union([
+  Schema.Struct({
+    contents: Schema.String,
+    expectedContentSha256: FileSha256,
+    repair: Schema.optionalKey(Schema.Never),
+    checkout: Schema.optionalKey(Schema.Never),
+    update: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    repair: FileRepair,
+    contents: Schema.optionalKey(Schema.Never),
+    expectedContentSha256: Schema.optionalKey(Schema.Never),
+    checkout: Schema.optionalKey(Schema.Never),
+    update: Schema.optionalKey(Schema.Never),
+  }),
+]);
 
 export const ProjectWriteFileInput = Schema.Union([
   Schema.Struct({
@@ -612,13 +640,12 @@ export const ProjectWriteFileInput = Schema.Union([
     repair: Schema.optionalKey(Schema.Never),
     create: Schema.optionalKey(Schema.Never),
     exchange: Schema.Union([
+      FileExchange,
       Schema.Struct({
-        contents: Schema.String,
-        expectedContentSha256: FileSha256,
+        // Nest the update so an older host cannot ignore the checkout and still write.
+        checkout: FileCheckout,
+        update: FileExchange,
         repair: Schema.optionalKey(Schema.Never),
-      }),
-      Schema.Struct({
-        repair: FileRepair,
         contents: Schema.optionalKey(Schema.Never),
         expectedContentSha256: Schema.optionalKey(Schema.Never),
       }),

@@ -1,5 +1,49 @@
 import Foundation
 
+// The URL can start a task. Keep it in the live subscription, outside editable task data.
+struct WebhookAddress: Equatable {
+    let taskID: String
+    let createdAt: String
+    let subscription: RPCSubscription
+    let url: URL
+    let origin: String
+    let reachability: String
+
+    init?(task: JSON, environment: SavedEnvironment, subscription: RPCSubscription) {
+        let endpoint = task["webhook"]
+        guard environment.permissions.contains("orchestration:operate"),
+              task["schedule"]["type"] == "webhook", let id = task["id"].string, !id.isEmpty,
+              let createdAt = task["createdAt"].string,
+              let path = endpoint["path"].string, path.hasPrefix("/api/hooks/") else { return nil }
+        let suffix = path.dropFirst("/api/hooks/".count)
+        let parts = suffix.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0].removingPercentEncoding?.utf8.elementsEqual(id.utf8) == true,
+              parts[1].wholeMatch(of: #/[A-Za-z0-9_-]+/#) != nil else { return nil }
+        let address: URL
+        if let relay = endpoint["url"].string {
+            guard let value = URL(string: relay, encodingInvalidCharacters: false),
+                  value.scheme == "https", value.path().hasSuffix("/" + suffix) else { return nil }
+            address = value
+            reachability = String(localized: "Public URL via T3 Connect")
+        } else {
+            guard endpoint.object?["url"] == .null,
+                  let value = URL(string: path, relativeTo: environment.baseURL)?.absoluteURL,
+                  value.path() == path, (try? PairingLink.origin(value)) == environment.baseURL else { return nil }
+            address = value
+            reachability = BrowserAddress.isLoopback(value)
+                ? String(localized: "Only this machine can use this URL.")
+                : String(localized: "The sender needs network access to this machine.")
+        }
+        guard address.query() == nil, address.fragment() == nil,
+              let base = try? PairingLink.origin(address) else { return nil }
+        self.taskID = id
+        self.createdAt = createdAt
+        self.subscription = subscription
+        url = address
+        origin = String(base.absoluteString.dropLast())
+    }
+}
+
 struct WebhookFilter: Equatable {
     static let operators = [
         ("equals", String(localized: "Equals")),

@@ -1,5 +1,31 @@
 import UIKit
 
+struct GitDiffBookmark: Codable, Sendable {
+    struct Position: Codable, Sendable {
+        let line: Int
+        let deletion: Bool
+        let fraction: CGFloat
+    }
+
+    let directory: String
+    let repository: String
+    let branch: String
+    let page: GitReviewViewController.Page
+    let path: String
+    let baseRef: String?
+    var ignoreWhitespace = false
+    var position: Position?
+
+    func readingPosition(in files: [GitPatch]) -> (row: Int, fraction: CGFloat)? {
+        guard let position, files.count == 1, let file = files.first, !file.isPartial,
+              file.path.utf8.elementsEqual(path.utf8),
+              let row = file.lines.firstIndex(where: {
+                  $0.number == position.line && ($0.kind == .deletion) == position.deletion
+              }) else { return nil }
+        return (row, position.fraction)
+    }
+}
+
 final class GitDiffViewController: UITableViewController {
     var review: DiffReview?
     var onQuote: ((String) -> Void)?
@@ -11,6 +37,33 @@ final class GitDiffViewController: UITableViewController {
     private let load: @Sendable (Bool) async throws -> [GitPatch]
     private var canIgnoreWhitespace = true
     private var ignoreWhitespace = false
+    private var bookmark: GitDiffBookmark?
+
+    func setBookmark(_ location: GitDiffBookmark) {
+        bookmark = location
+        ignoreWhitespace = location.ignoreWhitespace
+    }
+
+    var restorationLocation: GitDiffBookmark? {
+        guard var saved = bookmark else { return nil }
+        saved.ignoreWhitespace = ignoreWhitespace
+        guard let file = files.first else { return saved }
+        guard files.count == 1, !file.isPartial, file.path.utf8.elementsEqual(saved.path.utf8) else { return nil }
+        saved.position = readingPosition.flatMap { anchor in
+            guard file.lines.indices.contains(anchor.index.row),
+                  let row = file.lines[anchor.index.row...].first(where: { $0.number != nil }),
+                  let number = row.number else { return nil }
+            return .init(line: number, deletion: row.kind == .deletion, fraction: anchor.fraction)
+        }
+        return saved
+    }
+
+    private func rememberDiff() {
+        guard bookmark != nil, let tools = navigationController as? ThreadTools,
+              tools.topViewController === self else { return }
+        tools.activeSource?.workspace?.rememberTool()
+    }
+
     private(set) var task: Task<Void, Never>?
     private var highlights: Task<Void, Never>?
     private var reviewTask: Task<Void, Never>?
@@ -143,7 +196,10 @@ final class GitDiffViewController: UITableViewController {
                     restore(IndexPath(row: row, section: section), fraction: anchor.fraction)
                 } else if let file = files.first, let row = initialRow?(file), file.lines.indices.contains(row) {
                     tableView.scrollToRow(at: IndexPath(row: row, section: 0), at: .middle, animated: false)
+                } else if let position = bookmark?.readingPosition(in: files) {
+                    restore(IndexPath(row: position.row, section: 0), fraction: position.fraction)
                 }
+                bookmark?.position = nil
                 initialRow = nil
                 if files.isEmpty {
                     var empty = UIContentUnavailableConfiguration.empty()
@@ -154,6 +210,7 @@ final class GitDiffViewController: UITableViewController {
                 }
                 options.isEnabled = true
                 navigationItem.rightBarButtonItem = options
+                rememberDiff()
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 task = nil
@@ -288,11 +345,11 @@ final class GitDiffViewController: UITableViewController {
     }
 
     override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { highlightVisibleLines() }
+        if !decelerate { highlightVisibleLines(); rememberDiff() }
     }
 
-    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { highlightVisibleLines() }
-    override func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { highlightVisibleLines() }
+    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { highlightVisibleLines(); rememberDiff() }
+    override func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { highlightVisibleLines(); rememberDiff() }
 
     private func highlightVisibleLines() {
         guard !tableView.isDragging, !tableView.isDecelerating else { return }
@@ -438,7 +495,7 @@ final class GitDiffViewController: UITableViewController {
         }
     }
 
-    private func presentReview(_ record: JSON, checkout: Data?, in chat: ChatController, immediately: Bool) {
+    private func presentReview(_ record: JSON, checkout: DiffReview.Origin?, in chat: ChatController, immediately: Bool) {
         let insert = chat.composer.reviewInsertion(record, checkout: checkout)
         let finish = { [weak self, weak chat] in
             guard let self, let chat, reviewChat === chat else { return }

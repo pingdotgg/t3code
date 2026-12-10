@@ -8,6 +8,7 @@ actor WorkspaceData {
     private let environmentID: String
     private let cacheOwner: WorkspaceCache.Owner
     private var shellState: ShellProjection?
+    private var previewRead: Task<ShellSnapshot?, Never>?
     private let shellFeed = Feed<ShellSnapshot>()
     private var threads: [String: ThreadProjection] = [:]
     private var feeds: [String: Feed<ThreadDetail>] = [:]
@@ -45,6 +46,16 @@ actor WorkspaceData {
         await WorkspaceCache.shared.flushPending(cacheOwner)
     }
 
+    // Launch restoration and the first subscription share the same disk read.
+    func shellPreview() async -> ShellSnapshot? {
+        guard shellState == nil else { return nil }
+        if let previewRead { return await previewRead.value }
+        let read = Task { [cacheOwner] in await WorkspaceCache.shared.shell(cacheOwner) }
+        previewRead = read
+        defer { previewRead = nil }
+        return await read.value
+    }
+
     func shell() -> AsyncThrowingStream<ShellSnapshot, Error> {
         let token = UUID()
         let stream = shellFeed.observe(token, initial: shellState?.snapshot) { [weak self] in
@@ -52,7 +63,7 @@ actor WorkspaceData {
         }
         if shellState == nil {
             Task {
-                guard let saved = await WorkspaceCache.shared.shell(cacheOwner), shellState == nil else { return }
+                guard let saved = await shellPreview(), shellState == nil else { return }
                 shellFeed.observers[token]?.yield(saved)
             }
         }

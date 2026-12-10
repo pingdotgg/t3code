@@ -55,6 +55,20 @@ final class TransportTests: XCTestCase {
         XCTAssertFalse(dispatch.canResume)
     }
 
+    func testReconnectingBeforeTheFirstTerminalSnapshotCannotLaunchAnotherShell() async {
+        let (_, output) = AsyncThrowingStream<RPCRequest.Delivery, Error>.makeStream()
+        let launch: JSON = ["threadId": "t", "terminalId": "term-1", "maxHistoryBytes": 524288,
+                            "cwd": "/repo", "restartIfNotRunning": true, "env": ["MODE": "test"]]
+        var request = RPCRequest(id: 1, method: "terminal.attach", payload: launch, isStream: true, results: output)
+        let (outgoing, outbox) = AsyncStream<JSON>.makeStream()
+        request.send(to: outbox)
+        request.send(to: outbox)
+        outbox.finish()
+        var payloads: [JSON] = []
+        for await message in outgoing { payloads.append(message["payload"]) }
+        XCTAssertEqual(payloads, [launch, ["threadId": "t", "terminalId": "term-1", "maxHistoryBytes": 524288, "resume": true]])
+    }
+
     func testTypedFailureIncludesTheServerMessage() async throws {
         let (stream, output) = AsyncThrowingStream<RPCRequest.Delivery, Error>.makeStream()
         let call = RPCRequest(id: 3, method: "server.probe", payload: [:], isStream: false, results: output)

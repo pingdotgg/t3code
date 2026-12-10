@@ -1,5 +1,28 @@
 import UIKit
 
+extension RPCClient {
+    func checkoutStatus(in directory: String, project: Project, worktreePath: String?,
+                        whileActive subscription: RPCSubscription) async throws -> JSON? {
+        if let worktreePath {
+            guard directory.utf8.elementsEqual(worktreePath.utf8) else { return nil }
+            // A task folder can be a plain directory. The host verifies its registered primary checkout.
+            let result = try await call("workspace.taskFolder", [
+                "worktreePath": .string(directory), "includeCheckoutBranch": true
+            ], whileActive: subscription)
+            guard let folder = result.object?["taskFolder"] else { return nil }
+            if folder != .null {
+                guard folder["projectId"].string == project.id,
+                      folder["projectRoot"].string?.utf8.elementsEqual(project.workspaceRoot.utf8) == true,
+                      folder["projectPath"].string?.utf8.elementsEqual(directory.utf8) == true,
+                      let branch = result["checkoutBranch"].string, !branch.isEmpty else { return nil }
+                return ["isRepo": true, "refName": .string(branch)]
+            }
+        }
+        return try await call("vcs.refreshStatus", ["cwd": .string(directory), "localOnly": true],
+                              whileActive: subscription)
+    }
+}
+
 // A script menu can outlive its checkout, and opening the terminal can outlive the menu.
 @MainActor
 struct TerminalScriptRun {

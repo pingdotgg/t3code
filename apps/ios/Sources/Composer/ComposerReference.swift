@@ -7,6 +7,7 @@ struct ComposerReference: Codable, Equatable, Sendable {
     let record: JSON
     // Local provenance only. An imported or sent comment stays a snapshot.
     var reviewCheckout: Data?
+    var reviewContext: Data?
 
     static func isReview(_ record: JSON) -> Bool {
         guard record["kind"] == "review-comment", record["pullRequest"] == .null,
@@ -22,6 +23,17 @@ struct ComposerReference: Codable, Equatable, Sendable {
         guard record["kind"] == "assistant-citation", let source = record["source"].string,
               let citation = AssistantCitation(source), citation.matchesLabel(record["label"].string) else { return nil }
         return citation
+    }
+
+    var reviewNotePreview: String? {
+        guard Self.isReview(record), let note = record["text"].string else { return nil }
+        let preview = note.prefix(200).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return preview.isEmpty ? nil : preview
+    }
+
+    var changedDraft: ComposerProblem {
+        Self.isReview(record) ? ComposerProblem("The draft changed. Open the review comment again.")
+                              : ComposerProblem("The draft changed. Open the quote again.")
     }
 
     static func label(_ record: JSON) -> String? {
@@ -216,6 +228,11 @@ private extension GitPatch.Excerpt {
 }
 
 struct DiffReview: Sendable {
+    struct Origin: Sendable {
+        let checkout: Data
+        let context: Data
+    }
+
     struct Checkout: Sendable {
         let machine: String
         let directory: String
@@ -260,14 +277,16 @@ struct DiffReview: Sendable {
     }
 
     func matches(_ ref: ComposerReference) -> Bool {
-        ref.reviewCheckout != nil && ref.reviewCheckout == checkout.identity && ref.record["sectionId"].string == sectionID
+        ref.reviewContext != nil && ref.reviewCheckout != nil && ref.reviewCheckout == checkout.identity &&
+            ref.record["sectionId"].string == sectionID
     }
 
     // If a duplicate later disappears, the remaining copy must not inherit its comment.
-    @concurrent func origin(of record: JSON, in file: GitPatch) async -> Data? {
+    @concurrent func origin(of record: JSON, in file: GitPatch) async -> Origin? {
         guard sectionID == "git:working-tree", !file.isPartial, let key = checkout.identity,
-              let diff = record["diff"].string, GitPatch.ReviewRows(file).match(diff) != nil else { return nil }
-        return key
+              let diff = record["diff"].string, let range = GitPatch.ReviewRows(file).match(diff),
+              let context = file.reviewContext(around: range) else { return nil }
+        return Origin(checkout: key, context: context)
     }
 
     // A missing, duplicated or renamed selection keeps the snapshot the user approved.
@@ -282,6 +301,7 @@ struct DiffReview: Sendable {
             let rows = GitPatch.ReviewRows(file)
             for (index, ref) in inFile {
                 guard let diff = ref.record["diff"].string, let range = rows.match(diff),
+                      ref.reviewContext == file.reviewContext(around: range),
                       let excerpt = file.excerpt(from: range.lowerBound, through: range.upperBound),
                       excerpt.diff.utf16.count <= 32_000 else { continue }
                 var record = ref.record
@@ -314,7 +334,8 @@ extension ComposerDraft {
             end = moved(end)
             updated.replaceSubrange(span, with: label)
             refs[index] = ComposerReference(range: NSRange(location: range.location, length: label.utf16.count),
-                                             record: record, reviewCheckout: refs[index].reviewCheckout)
+                                             record: record, reviewCheckout: refs[index].reviewCheckout,
+                                             reviewContext: refs[index].reviewContext)
             for i in refs.indices where i > index { refs[i].range.location += delta }
         }
         guard ComposerReference.encode(updated, references: refs).text.utf16.count <= Self.maxInputLength else { return nil }
@@ -324,9 +345,7 @@ extension ComposerDraft {
     }
 
     mutating func setComment(_ comment: String, for reference: ComposerReference) throws -> NSRange {
-        guard let index = references?.firstIndex(of: reference) else {
-            throw ComposerProblem("The draft changed. Open the quote again.")
-        }
+        guard let index = references?.firstIndex(of: reference) else { throw reference.changedDraft }
         let note = comment.trimmingCharacters(in: .whitespacesAndNewlines)
         let record: JSON
         if ComposerReference.isReview(reference.record) {
@@ -340,7 +359,7 @@ extension ComposerDraft {
                 throw ComposerProblem("This comment makes the message too long. Shorten the comment or draft.")
             }
             record = ["kind": "assistant-citation", "source": .string(source), "label": .string(revised.label)]
-        } else { throw ComposerProblem("The draft changed. Open the quote again.") }
+        } else { throw reference.changedDraft }
         guard let range = replaceReferences([index: record], selection: reference.range) else {
             throw ComposerProblem("This comment makes the message too long. Shorten the comment or draft.")
         }

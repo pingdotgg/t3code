@@ -886,7 +886,7 @@ export const layer: Layer.Layer<
           itemProviderThreadId: providerThread.id,
           item: {
             type: "error",
-            title: "Queued reply did not start",
+            title: "Reply did not start",
             failure: makeProviderFailure({
               class: "validation_error",
               message: checkout?.branch
@@ -1710,9 +1710,9 @@ export const layer: Layer.Layer<
           const missedHistory =
             missedRunIds.size === 0
               ? []
-              : (yield* projectionStore.getTurnStartHistory(input.threadId, [
-                  ...missedRunIds,
-                ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
+              : ContextHandoffService.withoutRefusedCheckoutAttempts(
+                  yield* projectionStore.getTurnStartHistory(input.threadId, [...missedRunIds]),
+                ).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
           const missedItems = missedHistory.filter(
             (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
           );
