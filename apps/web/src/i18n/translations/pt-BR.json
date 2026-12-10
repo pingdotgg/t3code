@@ -23161,6 +23161,14 @@
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "O modelo do OpenRouter que transcreve seu ditado.",
   "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs",
+  "ac0e7f48d9a9bd7e": "Adiar",
+  "d49a2e7210b8429e": "Arquivar",
+  "2eb81788ba8a24d5": "Nova thread",
+  "8ad516b50a2c64c7": "Inclinar à esquerda",
+  "0128d4d78d50b4cb": "Para cima",
+  "e59a48527a6297e9": "Inclinar à direita",
+  "fed89221ff09df66": "Desativado",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
   "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
   "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente.",
   "a00650204a67f954": "Só é possível parear diretamente um endereço encontrado pelo T3 Connect.",
@@ -23229,5 +23237,8 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "fecdabe6799fc04c": "Chat paralelo",
+  "2ddf87b62aac164d": "Ramificar",
+  "ee18aa2a561e71ff": "Próxima thread"
 }

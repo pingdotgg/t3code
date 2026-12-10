@@ -1,4 +1,9 @@
-import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import {
+  ProjectId,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
@@ -301,6 +306,42 @@ export function partitionThreadList<T extends PartitionableThread>(
     ],
     nextSnoozeWakeAt,
   };
+}
+
+export interface SelectNextAttentionThreadInput<T extends PartitionableThread> {
+  readonly threads: readonly T[];
+  readonly current: ScopedThreadRef;
+  readonly now: string;
+  readonly settlementEnvironmentIds?: EnvironmentLookup | undefined;
+  readonly snoozeEnvironmentIds?: EnvironmentLookup | undefined;
+  readonly isWorking?: ((thread: T) => boolean) | undefined;
+}
+
+export function selectNextAttentionThread<T extends PartitionableThread>(
+  input: SelectNextAttentionThreadInput<T>,
+): T | null {
+  const checkWorking = input.isWorking ?? isThreadWorking;
+  const partition = partitionThreadList({
+    threads: input.threads,
+    now: input.now,
+    settlementEnvironmentIds: input.settlementEnvironmentIds,
+    snoozeEnvironmentIds: input.snoozeEnvironmentIds,
+    workingShelfEnabled: true,
+    isWorking: checkWorking,
+  });
+  const ordered = [...partition.pinnedThreads, ...partition.activeThreads];
+  if (ordered.length === 0) return null;
+  const currentIndex = ordered.findIndex(
+    (thread) =>
+      thread.environmentId === input.current.environmentId && thread.id === input.current.threadId,
+  );
+  const start = currentIndex === -1 ? 0 : currentIndex + 1;
+  const limit = currentIndex === -1 ? ordered.length : ordered.length - 1;
+  for (let offset = 0; offset < limit; offset += 1) {
+    const candidate = ordered[(start + offset) % ordered.length]!;
+    if (!checkWorking(candidate)) return candidate;
+  }
+  return null;
 }
 
 function pushToSection<T>(

@@ -13057,6 +13057,7 @@
       }
     ]
   ],
+  "1e01e7ee94404b0a": "Nuevo",
   "5661986afecc9e5e": "Redirección · esperando a que se lea",
   "270bc6ec122a3a2f": "Redirección esperando a que el agente la lea cuando termine el comando en ejecución",
   "f79d0bbc0cdc88f6": "Redirigido",
@@ -13983,6 +13984,19 @@
   "7e2ae05570ad9a39": "Selecciona este hilo.",
   "56ef974c72b05473": "Hacer foto",
   "b3e9819921187846": "No se pudo abrir la cámara.",
+  "3e1fbabde8266a44": "Direcciones",
+  "79fbc25b2f3ab014": "Desliza más allá del final de un hilo, inclínate hacia una acción y suelta.",
+  "3beb48745904aca2": "Acciones al deslizar",
+  "bed086db0fdeddf5": "Acciones al deslizar",
+  "aa23be4aee02bc11": "barra de deslizar",
+  "b2d40436b4a3798b": "gesto",
+  "79fe996741d3d35a": "nuevo hilo",
+  "2eb81788ba8a24d5": "Nuevo hilo",
+  "8ad516b50a2c64c7": "Inclinar a la izquierda",
+  "0128d4d78d50b4cb": "Hacia arriba",
+  "e59a48527a6297e9": "Inclinar a la derecha",
+  "fed89221ff09df66": "Desactivado",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
   "ee904ce2d9eb12e8": "No se pudo cargar esta imagen.",
   "3b4425712658dc07": "Permite que T3 Code añada fotos en Ajustes.",
   "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
@@ -14104,5 +14118,13 @@
       "v": "v"
     },
     "% a estas alturas"
-  ]
+  ],
+  "31443589e1570718": "Chat lateral",
+  "fecdabe6799fc04c": "Chat lateral",
+  "2ddf87b62aac164d": "Bifurcar",
+  "4b322e3f114a36ef": "chat lateral",
+  "481b310236a86177": "bifurcar",
+  "be5067506ea258a6": "Siguiente",
+  "ee18aa2a561e71ff": "Siguiente hilo",
+  "b7d236f046545388": "siguiente hilo"
 }

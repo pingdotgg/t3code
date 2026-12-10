@@ -261,6 +261,11 @@ export function impactHaptic(): void {
   native.impactHaptic();
 }
 
+export function selectionHaptic(): void {
+  native ??= new T3UIKit();
+  native.selectionHaptic();
+}
+
 /** See T3UIKit.setFocusedTextSelection: places the focused input's caret after a `setText`. */
 export function setFocusedTextSelection(start: number, end: number = start): void {
   native ??= new T3UIKit();

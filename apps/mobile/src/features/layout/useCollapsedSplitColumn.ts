@@ -1,5 +1,5 @@
 import type { NavigationAction, NavigationState } from "@react-navigation/native";
-import { useEffect, useRef, type RefObject } from "react";
+import { createContext, useEffect, useRef, type RefObject } from "react";
 import type { SplitHostCommands } from "react-native-screens";
 import {
   collapsedSplitTransition,
@@ -8,6 +8,8 @@ import {
 import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-selection";
 
 type Appearance = "willAppear" | "didAppear" | "willDisappear" | "didDisappear";
+
+export const CollapsedSplitBackContext = createContext<(() => boolean) | null>(null);
 
 /** Keeps the column a collapsed split shows in step with the router's active detail. */
 export function useCollapsedSplitColumn(input: {
@@ -35,6 +37,11 @@ export function useCollapsedSplitColumn(input: {
   useEffect(showCompactColumn);
 
   return {
+    revealList: () => {
+      if (!collapsed.current || column.current.visible !== "secondary") return false;
+      hostRef.current?.show("primary");
+      return true;
+    },
     followAppearance: (type: Appearance, key: string) => {
       if (!collapsed.current || usesSplitView) return;
       const transition = collapsedSplitTransition(

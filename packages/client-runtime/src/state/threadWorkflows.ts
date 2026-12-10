@@ -3,6 +3,8 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
+  type RunId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -263,6 +265,30 @@ export function canForkProjectedAssistantItem(input: {
     capabilities.threads.canForkFromTurn &&
     capabilities.identity.nativeThreadIds === "strong";
   return canForkNatively || capabilities.context.supportsFullThreadHandoff;
+}
+
+export function latestForkableAssistantTarget(
+  visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  capabilitiesFor: (
+    projectedItem: OrchestrationV2ProjectedTurnItem,
+  ) => OrchestrationV2ProviderCapabilities | undefined,
+): { readonly sourceThreadId: ThreadId; readonly runId: RunId } | null {
+  for (let index = visibleTurnItems.length - 1; index >= 0; index -= 1) {
+    const projectedItem = visibleTurnItems[index]!;
+    const item = projectedItem.item;
+    if (item.type !== "assistant_message" || item.runId === null || item.status !== "completed") {
+      continue;
+    }
+    if (
+      canForkProjectedAssistantItem({
+        projectedItem,
+        capabilities: capabilitiesFor(projectedItem),
+      })
+    ) {
+      return { sourceThreadId: projectedItem.sourceThreadId, runId: item.runId };
+    }
+  }
+  return null;
 }
 
 export function canDetachThreadProviderSession(projection: Projection): boolean {

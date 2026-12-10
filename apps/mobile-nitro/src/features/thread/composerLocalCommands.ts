@@ -33,6 +33,8 @@ import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
+import { hasQueuedRunEdit } from "../../state/threadRun.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -100,6 +102,31 @@ export function useComposerLocalCommands(threadRef: ScopedThreadRef, hasThread: 
     codexFeedback: hasThread && provider?.driver === "codex",
     activeProviderThreadId: shell?.activeProviderThreadId ?? null,
   };
+}
+
+export function canOfferSideChat(threadRef: ScopedThreadRef): boolean {
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef));
+  if (
+    shell === null ||
+    shell.lineage.sideChat === true ||
+    shell.lineage.relationshipToParent === "subagent"
+  ) {
+    return false;
+  }
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(threadRef.environmentId));
+  if (config?.environment.capabilities.sideChats !== true) return false;
+  const detail = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
+  if (
+    orchestrationV2WorktreePending(
+      detail?.projection.thread.worktreePath ?? shell.worktreePath ?? null,
+      detail?.projection.runs ?? [],
+    )
+  ) {
+    return false;
+  }
+  const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(threadRef));
+  if ((requests?.approvals.length ?? 0) > 0 || (requests?.userInputs.length ?? 0) > 0) return false;
+  return !hasQueuedRunEdit(threadRef);
 }
 
 function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean> {

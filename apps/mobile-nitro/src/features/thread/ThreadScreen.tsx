@@ -74,6 +74,7 @@ import {
   type SplitInspectorConfig,
   useCanUseInspectorSheet,
   useCanUseSplitInspector,
+  useIsSplitExpanded,
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -107,6 +108,7 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { ScrollPull } from "../../ui/ScrollPull.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -158,6 +160,8 @@ import {
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
+import { createPullController } from "./threadPull.ts";
+import { ThreadPullBar } from "./ThreadPullBar.tsx";
 import {
   createRunFoldExpansionController,
   INITIAL_RUN_FOLD_EXPANSION_STATE,
@@ -363,6 +367,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canUseInspectorColumn = useCanUseSplitInspector() && inspectorPreview === undefined;
   const canUseInspector = useCanUseInspectorSheet() && inspectorPreview === undefined;
   const split = useOptionalSplitView();
+  const splitExpanded = useIsSplitExpanded();
+  const [pullController] = useState(createPullController);
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
   const [inspectorTerminalId, setInspectorTerminalId] = useState<string | undefined>(undefined);
   const [previewTarget, setPreviewTarget] = useState<ThreadInspectorPreviewTarget | null>(null);
@@ -462,6 +468,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   };
 
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
+  const pullSettings = useAtomValue(preferencesAtom, (p) => p.threadPull);
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
   const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
@@ -1358,6 +1365,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   ]);
 
   const canQuote = !isProviderSubagent && !handoffClosesComposer && canOperate;
+  const showsPullBar =
+    !isProviderSubagent && !handoffClosesComposer && canOperate && pullSettings.enabled;
+  // Back would close the inspector's host thread, or empty the detail column beside the list.
+  const returnToList =
+    inspectorPreview !== undefined || splitExpanded ? undefined : () => navigation.goBack();
   useEffect(
     () => navigation.addListener("blur", () => workRowCopyRef.current?.cancel()),
     [navigation],
@@ -1412,21 +1424,23 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const timeline = useMemo(
     () => (
-      <List
-        dataSource={rows}
-        renderers={renderers}
-        estimatedItemSize={140}
-        // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
-        contentPadding={{
-          left: contentSides.left,
-          right: contentSides.right,
-          top: 8,
-          bottom: 12,
-        }}
-        layout={{ flex: 1 }}
-      />
+      <ScrollPull listener={showsPullBar ? pullController : null}>
+        <List
+          dataSource={rows}
+          renderers={renderers}
+          estimatedItemSize={140}
+          // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
+          contentPadding={{
+            left: contentSides.left,
+            right: contentSides.right,
+            top: 8,
+            bottom: 12,
+          }}
+          layout={{ flex: 1 }}
+        />
+      </ScrollPull>
     ),
-    [rows, contentSides.left, contentSides.right],
+    [rows, contentSides.left, contentSides.right, showsPullBar, pullController],
   );
 
   const providerSubagentProvider =
@@ -1600,6 +1614,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 onStop: stop,
                 onResume: resume,
               }}
+              overlay={
+                showsPullBar ? (
+                  <ThreadPullBar
+                    controller={pullController}
+                    threadRef={threadRef}
+                    onReturnToList={returnToList}
+                    settings={pullSettings}
+                    pinned={shell?.pinnedAt != null}
+                  />
+                ) : undefined
+              }
               accessory={
                 <>
                   {shell && missingWorkspace ? (

@@ -126,6 +126,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   language: { name: "Language" },
   "project-grouping": { name: "General" },
   "follow-ups": { name: "Chat" },
+  "pull-actions": { name: "PullActions" },
   keyboard: { name: "Keyboard" },
   voice: { name: "Voice" },
   microphone: { name: "Voice" },

@@ -699,6 +699,7 @@ function ThreadRouteContent(
   const gt = useGT();
   const m = useMessages();
   const { layout, showInspector, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
+  const goBack = useWorkspaceBackNavigation();
   const { connectionState } = useRemoteConnectionStatus();
   const { onReconnectEnvironment } = useRemoteConnections();
   const {
@@ -1590,6 +1591,8 @@ function ThreadRouteContent(
         dispatchingMessageId={composer.dispatchingQueuedMessageId}
         layoutVariant={layout.variant}
         usesAutomaticContentInsets={usesNativeHeaderGlass}
+        // Back would close the inspector's host thread, or empty the detail pane beside the list.
+        onReturnToList={props.inspectorPresentation || layout.usesSplitView ? undefined : goBack}
         onOpenConnectionEditor={handleOpenConnectionEditor}
         onChangeDraftMessage={composer.onChangeDraftMessage}
         onPickDraftMedia={composer.onPickDraftMedia}

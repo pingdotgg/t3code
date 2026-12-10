@@ -1029,6 +1029,19 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  override fun selectionHaptic() {
+    mainHandler.post {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
+      val tick =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+          HapticFeedbackConstants.SEGMENT_TICK
+        } else {
+          HapticFeedbackConstants.CLOCK_TICK
+        }
+      activity.window.decorView.performHapticFeedback(tick)
+    }
+  }
+
   override fun isHitchRecording(): Boolean = AndroidHitchMonitor.isEnabled(AndroidHost.context)
 
   override fun setHitchRecording(enabled: Boolean) {
