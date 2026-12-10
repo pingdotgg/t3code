@@ -1,6 +1,44 @@
+import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
-import { filterModelEntries, shownCheckedAt } from "./AgentsProviderLogic.ts";
+import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
+import { buildProviderRows, filterModelEntries, shownCheckedAt } from "./AgentsProviderLogic.ts";
+
+describe("buildProviderRows", () => {
+  it("lists an ACP instance once when its id is a built-in driver's default id (#51499)", () => {
+    const id = ProviderInstanceId.make("antigravity");
+    const environment: AgentsEnvironment = {
+      environmentId: EnvironmentId.make("local"),
+      environmentLabel: "Local",
+      serverVersion: "0.0.0",
+      platform: "darwin",
+      cwd: "/tmp",
+      providers: [],
+      providerInstances: {
+        [id]: {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          enabled: true,
+          displayName: "Antigravity",
+        },
+      },
+      hiddenModels: {},
+      secretProviderSettings: false,
+      secretProviders: [],
+      secretSources: [],
+      secretSourceCheck: false,
+      enableAgentBrowserAccess: false,
+      enableDeviceSupport: false,
+      enableAgentDeviceAccess: false,
+      projectSettingsOverrides: {},
+      offeredSourceControlProviders: {},
+    };
+    const rows = buildProviderRows(environment).filter((row) => row.instanceId === id);
+    assert.deepStrictEqual(
+      rows.map((row) => [row.driver, row.isDefault]),
+      [["acpRegistry", false]],
+    );
+  });
+});
 
 describe("filterModelEntries", () => {
   it("finds an accented model name however the accent was written", () => {

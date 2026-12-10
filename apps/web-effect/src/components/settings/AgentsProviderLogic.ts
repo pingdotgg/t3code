@@ -95,8 +95,11 @@ export function buildProviderRows(
     const defaultId = defaultInstanceIdForDriver(driver);
     const explicit = instances[defaultId];
     const hasDefaultSlot = definition.hasDefaultInstance !== false || explicit !== undefined;
+    // An instance of another driver can own this id; it is listed under its own driver.
+    const slotTakenByOtherDriver = explicit !== undefined && explicit.driver !== driver;
     if (
       hasDefaultSlot &&
+      !slotTakenByOtherDriver &&
       (ALWAYS_LISTED_DRIVERS.has(driver) ||
         explicit !== undefined ||
         resolveProviderInstanceEnabled(explicit ?? { driver }) ||
@@ -111,9 +114,7 @@ export function buildProviderRows(
   }
   for (const [id, instance] of Record.toEntries(instances)) {
     if (visibleDrivers.has(instance.driver)) continue;
-    rows.push(
-      makeRow(id, instance.driver, instance, id === defaultInstanceIdForDriver(instance.driver)),
-    );
+    rows.push(makeRow(id, instance.driver, instance, false));
   }
   return rows;
 }
