@@ -11891,6 +11891,109 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("releases a turn held by t3_background_wait once the hold limit passes", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      let applyMutation: AcpAdapterV2ExtensionContext["applyBackgroundTaskMutation"] | undefined;
+      const promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const instanceId = ProviderInstanceId.make("acp-test");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          enablePostSettleContinuation: true,
+          deferFinalizeForBackgroundWork: true,
+          awaitsReportedBackgroundTasks: { holdLimit: "1 hour" },
+          registerExtensions: (context) =>
+            Effect.sync(() => {
+              applyMutation = context.applyBackgroundTaskMutation;
+            }),
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+            wrapRuntime: (runtime) => ({ ...runtime, prompt: () => Deferred.await(promptGate) }),
+          }),
+        },
+        selfInvocation,
+        continuationRequests: { offer: () => Effect.void },
+      });
+      const threadId = ThreadId.make("thread-acp-background-wait-limit");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-background-wait-limit"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerTurnId = idAllocator.derive.providerTurn({
+        driver: ACP_TEST_DRIVER,
+        nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+      });
+      const terminals = Effect.map(Queue.takeAll(events), (taken) =>
+        Array.from(taken).flatMap((event) =>
+          event.type === "turn.terminal" && event.providerTurnId === providerTurnId
+            ? [event.status]
+            : [],
+        ),
+      );
+      yield* runtime
+        .startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        )
+        .pipe(Effect.forkScoped);
+      while (true) {
+        const event = yield* Queue.take(events);
+        if (event.type === "provider_turn.updated") break;
+      }
+      if (applyMutation === undefined) return yield* Effect.die("extensions must be wired");
+      yield* applyMutation({ sessionId: "mock-session-1", taskId: "task-lost", status: "running" });
+      const awaitBackgroundTasks = runtime.awaitBackgroundTasks;
+      if (awaitBackgroundTasks === undefined) return yield* Effect.die("the flavor must wait");
+      assert.deepEqual(
+        yield* awaitBackgroundTasks({ providerThread, taskIds: ["task-lost"], awaited: true }),
+        { matched: ["task-lost"] },
+      );
+      yield* Deferred.succeed(promptGate, { stopReason: "end_turn" });
+      // The task's end report never comes, as when the jcode daemon reloads under it.
+      yield* TestClock.adjust("59 minutes");
+      assert.deepEqual(yield* terminals, [], "the wait holds the turn within its limit");
+      yield* TestClock.adjust("2 minutes");
+      let status = yield* terminals;
+      // The release goes through the deferred finalize's debounce.
+      for (let tick = 0; tick < 30 && status.length === 0; tick++) {
+        yield* TestClock.adjust("1 second");
+        status = yield* terminals;
+      }
+      assert.deepEqual(status, ["completed"]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("a wake names work that ended while the previous wake was queued", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

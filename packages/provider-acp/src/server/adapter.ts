@@ -719,9 +719,10 @@ export interface AcpAdapterV2Flavor {
   /**
    * The agent reports its background tasks by id outside tool calls (jcode's
    * `_jcode/background_task`). `t3_background_wait` marks running ones, and with
-   * `deferFinalizeForBackgroundWork` a marked task holds the turn until it ends.
+   * `deferFinalizeForBackgroundWork` a marked task holds the turn until it ends, or until
+   * `holdLimit` passes after the last wait, since a lost end report would hold it forever.
    */
-  readonly awaitsReportedBackgroundTasks?: boolean;
+  readonly awaitsReportedBackgroundTasks?: { readonly holdLimit: Duration.Input };
   /**
    * Finalize a settled turn held only by running commands once the session has been silent for
    * `timeout`, so a command that never reports back cannot leave the thread in Working forever.
@@ -2166,6 +2167,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ),
           );
   const driver = flavor.driver;
+  const awaitedTaskHold = flavor.awaitsReportedBackgroundTasks;
   const continuationRequests = options.continuationRequests;
 
   const readCapabilities = Effect.gen(function* () {
@@ -2807,6 +2809,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const runningBackgroundTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         // Reported tasks the agent waits on through `t3_background_wait`; they hold the turn.
         const awaitedBackgroundTaskIds = new Set<string>();
+        // Bumped by each wait, so only the latest wait's limit releases the turn.
+        let awaitedHoldGeneration = 0;
         // Background command task id → the completed turn that owns its row. Ended commands stay,
         // bounded, so a later authoritative terminal still corrects the row on its run.
         const detachedBackgroundCommands = yield* Ref.make<ReadonlyMap<string, ActiveAcpTurn>>(
@@ -10806,10 +10810,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   Effect.catchIf(
                     (error) => steering.declined?.(error) === true,
                     () =>
-                      new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                        driver,
-                        providerThreadId: turnInput.providerThread.id,
-                        providerTurnId: turnInput.providerTurnId,
+                      Effect.gen(function* () {
+                        // The agent is idle and the turn is held only for a wait: release it so
+                        // the declined message starts now instead of queueing behind the task.
+                        if (context.promptSettled && awaitedBackgroundTaskIds.size > 0) {
+                          awaitedBackgroundTaskIds.clear();
+                          yield* rearmDeferredFinalize(context);
+                        }
+                        return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                          driver,
+                          providerThreadId: turnInput.providerThread.id,
+                          providerTurnId: turnInput.providerTurnId,
+                        });
                       }),
                   ),
                 );
@@ -10895,35 +10907,49 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // The held turn already waits on these commands; their tool calls carry no task id,
           // so any id matches while one runs on this thread.
           ...(flavor.toolOutlivesPrompt === undefined
-            ? flavor.awaitsReportedBackgroundTasks === true
+            ? awaitedTaskHold !== undefined
               ? {
                   // Like Claude's: ids the agent reported as running are marked, others come
-                  // back unmatched. A marked task holds the turn until it ends or the turn stops.
+                  // back unmatched. A marked task holds the turn until it ends, the turn stops,
+                  // or the hold limit passes.
                   awaitBackgroundTasks: Effect.fn("AcpAdapterV2.awaitReportedBackgroundTasks")(
                     function* ({ providerThread, taskIds, awaited }) {
                       const sessionId = yield* Ref.get(activeSessionId);
+                      const context = yield* Ref.get(activeTurn);
+                      // With no live turn there is nothing to hold, and a mark would hold the next.
                       if (
                         !defersFinalizeForBackgroundWork ||
                         sessionId === null ||
-                        sessionId !== providerThread.nativeThreadRef?.nativeId
+                        sessionId !== providerThread.nativeThreadRef?.nativeId ||
+                        context === null ||
+                        context.finalized
                       ) {
                         return { matched: [] };
                       }
                       const running = yield* Ref.get(runningBackgroundTaskIds);
-                      const requested = [...new Set(taskIds)];
-                      if (awaited) {
-                        const matched = requested.filter((taskId) => running.has(taskId));
-                        for (const taskId of matched) awaitedBackgroundTaskIds.add(taskId);
+                      const matched = [...new Set(taskIds)].filter((taskId) => running.has(taskId));
+                      if (matched.length === 0) return { matched };
+                      if (!awaited) {
+                        for (const taskId of matched) awaitedBackgroundTaskIds.delete(taskId);
+                        yield* rearmDeferredFinalize(context);
                         return { matched };
                       }
-                      const matched = requested.filter(
-                        (taskId) => running.has(taskId) || awaitedBackgroundTaskIds.has(taskId),
+                      for (const taskId of matched) awaitedBackgroundTaskIds.add(taskId);
+                      const generation = ++awaitedHoldGeneration;
+                      yield* Effect.sleep(awaitedTaskHold.holdLimit).pipe(
+                        Effect.andThen(
+                          Effect.suspend(() => {
+                            if (generation !== awaitedHoldGeneration || context.finalized) {
+                              return Effect.void;
+                            }
+                            // An end report lost on the way (a jcode daemon reload) would
+                            // otherwise hold the thread in Working until Stop.
+                            awaitedBackgroundTaskIds.clear();
+                            return rearmDeferredFinalize(context);
+                          }),
+                        ),
+                        Effect.forkIn(sessionScope),
                       );
-                      for (const taskId of matched) awaitedBackgroundTaskIds.delete(taskId);
-                      const context = yield* Ref.get(activeTurn);
-                      if (matched.length > 0 && context !== null) {
-                        yield* rearmDeferredFinalize(context);
-                      }
                       return { matched };
                     },
                   ),
