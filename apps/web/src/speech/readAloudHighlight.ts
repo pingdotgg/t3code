@@ -45,7 +45,8 @@ let highlights: {
   readonly hover: Highlight;
 } | null = null;
 let subscribed = false;
-let activeHoverRoot: HTMLElement | null = null;
+// The one root whose cursor hover set, so idle pointer moves write no styles.
+let pointerRoot: HTMLElement | null = null;
 let scroller: HTMLElement | null = null;
 let userScrolledAt: number | null = null;
 let hoveredAt: number | null = null;
@@ -118,6 +119,12 @@ function ensureHighlights() {
   return highlights;
 }
 
+function releasePointer() {
+  if (!pointerRoot) return;
+  pointerRoot.style.cursor = "";
+  pointerRoot = null;
+}
+
 /**
  * A ref for the element that renders message `id`'s markdown. Rows mount and unmount as the
  * timeline virtualizes, so the highlight is painted again whenever the row returns.
@@ -135,10 +142,7 @@ export function readAloudHighlightRoot(id: string) {
     if (readAloudController.getHighlight() !== null) paint();
     return () => {
       if (roots.get(id) === element) roots.delete(id);
-      if (activeHoverRoot === element) {
-        activeHoverRoot.style.cursor = "";
-        activeHoverRoot = null;
-      }
+      if (pointerRoot === element) releasePointer();
     };
   };
 }
@@ -178,17 +182,11 @@ function markReading() {
   const { status } = readAloudController.getSnapshot();
   const active = status !== "idle" && status !== "error";
   document.documentElement.toggleAttribute(HIGHLIGHT_MARKER, active);
-  if (active) {
-    ensureHighlights();
-  } else if (activeHoverRoot) {
-    activeHoverRoot.style.cursor = "";
-    activeHoverRoot = null;
-  }
+  if (!active) releasePointer();
 }
 
 function paint() {
   const highlight = readAloudController.getHighlight();
-  if (!highlight && !highlights) return;
   const activeHighlights = highlight ? ensureHighlights() : highlights;
   if (!activeHighlights) return;
   activeHighlights.block.clear();
@@ -200,10 +198,7 @@ function paint() {
     alignedBlock = null;
     readingRange = null;
     activeHighlights.hover.clear();
-    if (activeHoverRoot) {
-      activeHoverRoot.style.cursor = "";
-      activeHoverRoot = null;
-    }
+    releasePointer();
     watchScroller(null);
     measureAway();
     return;
@@ -393,42 +388,25 @@ function caretAt(x: number, y: number) {
 
 /** While message `id` is read aloud, marks the word under the pointer as one a click reads from. */
 export function hoverReadAloudWord(id: string, event: MouseEvent) {
-  if (!readAloudController.isReading(id)) {
-    if (activeHoverRoot !== null || (highlights !== null && highlights.hover.size > 0)) {
-      clearReadAloudHover(id);
-    }
-    return;
-  }
+  if (!readAloudController.isReading(id)) return clearReadAloudHover();
   const activeHighlights = ensureHighlights();
   if (!activeHighlights) return;
   const word = wordAtPoint(id, event);
   if (activeHighlights.hover.size > 0) activeHighlights.hover.clear();
   if (word) activeHighlights.hover.add(word);
   hoveredAt = word ? performance.now() : null;
-  const root = roots.get(id) ?? null;
-  if (word && root) {
-    if (activeHoverRoot !== root) {
-      if (activeHoverRoot) activeHoverRoot.style.cursor = "";
-      root.style.cursor = "pointer";
-      activeHoverRoot = root;
-    }
-  } else if (activeHoverRoot) {
-    activeHoverRoot.style.cursor = "";
-    activeHoverRoot = null;
-  }
+  const root = word ? roots.get(id) : undefined;
+  if (root === pointerRoot) return;
+  releasePointer();
+  if (!root) return;
+  root.style.cursor = "pointer";
+  pointerRoot = root;
 }
 
-export function clearReadAloudHover(id: string) {
+export function clearReadAloudHover() {
   if (highlights && highlights.hover.size > 0) highlights.hover.clear();
   hoveredAt = null;
-  const root = roots.get(id);
-  if (root && root === activeHoverRoot) {
-    root.style.cursor = "";
-    activeHoverRoot = null;
-  } else if (activeHoverRoot) {
-    activeHoverRoot.style.cursor = "";
-    activeHoverRoot = null;
-  }
+  releasePointer();
 }
 
 /**
