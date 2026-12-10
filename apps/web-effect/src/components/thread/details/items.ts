@@ -12,6 +12,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "scripts", label: msg("Project scripts"), defaultVisible: true },
   { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
   { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
+  { id: "repositories", label: msg("Repositories"), defaultVisible: true },
   {
     id: "changes",
     label: msg({ context: "thread details item: version control changes" })`Changes`,
@@ -59,10 +60,12 @@ export const itemSettingsOf = (settings: ClientSettings): ThreadDetailsItemSetti
 type ThreadDetailsItem = (typeof THREAD_DETAILS_ITEMS)[number];
 
 // People who turned on the retired Labs toggle keep Usage and Context until they change them here.
-const defaultVisible = (item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) =>
-  item.id === "usage" || item.id === "context"
-    ? settings.threadDetailsUsageEnabled
-    : item.defaultVisible;
+// Repositories follows Git actions until it is set, as it once shared that toggle.
+const defaultVisible = (item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) => {
+  if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
+  if (item.id === "repositories") return settings.threadDetailsItems.gitActions ?? true;
+  return item.defaultVisible;
+};
 
 export function resolveThreadDetailsVisibility(
   settings: ThreadDetailsItemSettings,
@@ -75,15 +78,16 @@ export function resolveThreadDetailsVisibility(
     scripts: visible(THREAD_DETAILS_ITEMS[2]),
     branch: visible(THREAD_DETAILS_ITEMS[3]),
     gitActions: visible(THREAD_DETAILS_ITEMS[4]),
-    changes: visible(THREAD_DETAILS_ITEMS[5]),
-    servers: visible(THREAD_DETAILS_ITEMS[6]),
-    automations: visible(THREAD_DETAILS_ITEMS[7]),
-    lineage: visible(THREAD_DETAILS_ITEMS[8]),
-    sideChats: visible(THREAD_DETAILS_ITEMS[9]),
-    tasks: visible(THREAD_DETAILS_ITEMS[10]),
-    usage: visible(THREAD_DETAILS_ITEMS[11]),
-    context: visible(THREAD_DETAILS_ITEMS[12]),
-    machineLoad: visible(THREAD_DETAILS_ITEMS[13]),
+    repositories: visible(THREAD_DETAILS_ITEMS[5]),
+    changes: visible(THREAD_DETAILS_ITEMS[6]),
+    servers: visible(THREAD_DETAILS_ITEMS[7]),
+    automations: visible(THREAD_DETAILS_ITEMS[8]),
+    lineage: visible(THREAD_DETAILS_ITEMS[9]),
+    sideChats: visible(THREAD_DETAILS_ITEMS[10]),
+    tasks: visible(THREAD_DETAILS_ITEMS[11]),
+    usage: visible(THREAD_DETAILS_ITEMS[12]),
+    context: visible(THREAD_DETAILS_ITEMS[13]),
+    machineLoad: visible(THREAD_DETAILS_ITEMS[14]),
   };
 }
 
@@ -96,9 +100,13 @@ export function setThreadDetailsItem(
   const item = THREAD_DETAILS_ITEMS.find((entry) => entry.id === id);
   if (item === undefined) return {};
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
+  const next = visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
+  // Turning Git actions off or on keeps Repositories as it was shown.
   return {
     threadDetailsItems:
-      visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible },
+      item.id === "gitActions" && rest.repositories === undefined
+        ? { ...next, repositories: settings.threadDetailsItems.gitActions ?? true }
+        : next,
   };
 }
 

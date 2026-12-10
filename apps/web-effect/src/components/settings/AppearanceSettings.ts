@@ -137,6 +137,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "scripts", label: msg("Project scripts"), defaultVisible: true },
   { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
   { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
+  { id: "repositories", label: msg("Repositories"), defaultVisible: true },
   {
     id: "changes",
     label: msg({ context: "thread details item: version control changes" })`Changes`,
@@ -167,9 +168,9 @@ export const THREAD_DETAILS_ITEMS = [
 type ThreadDetailsItem = (typeof THREAD_DETAILS_ITEMS)[number];
 
 function threadDetailsDefault(item: ThreadDetailsItem, settings: ClientSettings): boolean {
-  return item.id === "usage" || item.id === "context"
-    ? settings.threadDetailsUsageEnabled
-    : item.defaultVisible;
+  if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
+  if (item.id === "repositories") return settings.threadDetailsItems.gitActions ?? true;
+  return item.defaultVisible;
 }
 
 function threadDetailsVisible(item: ThreadDetailsItem, settings: ClientSettings): boolean {
@@ -179,7 +180,11 @@ function threadDetailsVisible(item: ThreadDetailsItem, settings: ClientSettings)
 /** Stores only choices that differ from the default, as apps/web does. */
 function setThreadDetailsItem(settings: ClientSettings, item: ThreadDetailsItem, visible: boolean) {
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
-  return visible === threadDetailsDefault(item, settings) ? rest : { ...rest, [item.id]: visible };
+  const next =
+    visible === threadDetailsDefault(item, settings) ? rest : { ...rest, [item.id]: visible };
+  return item.id === "gitActions" && rest.repositories === undefined
+    ? { ...next, repositories: settings.threadDetailsItems.gitActions ?? true }
+    : next;
 }
 
 const isChatWidth = Schema.is(ChatWidth);

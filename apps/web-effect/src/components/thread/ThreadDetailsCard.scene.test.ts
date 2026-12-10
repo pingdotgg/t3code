@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import { I18n } from "../../i18n/I18n.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
+import { setThreadDetailsItem } from "./details/items.ts";
 import { deriveThreadRelations } from "../../domain/thread/detailsData.ts";
 import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
 import {
@@ -175,6 +176,44 @@ it.effect("draws the agent tasks block only when it is turned on and the agent h
       })
       .expect(tasksBlock)
       .toExist();
+  }),
+);
+
+it.effect("hides Repositories on its own toggle, not Git actions', as apps/web (#50033)", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(ThreadDetailsCard, { ...props, threadId: null });
+    const repositoriesBlock = HtmlLocator.role("button", { name: "Move Repositories" });
+    s.shared(I18n, { locale: "en" })
+      .shared(StoredLastInvokedScripts, {})
+      .shared(ThreadDetailsPullRequestsExpanded, false)
+      .shared(ThreadDetailsIssuesExpanded, false)
+      .keepPending("vcs")
+      .keepPending("access")
+      .keepPending("config")
+      .keepPending("remoteOpen")
+      .keepPending("remoteEditors")
+      .loaded("settings", {
+        ...DEFAULT_CLIENT_SETTINGS,
+        threadDetailsItems: { gitActions: false, repositories: true },
+      })
+      .expectMount(FitDetailsDensity({ density: "full" }))
+      .expect(repositoriesBlock)
+      .toExist();
+    s.loaded("settings", {
+      ...DEFAULT_CLIENT_SETTINGS,
+      threadDetailsItems: { gitActions: true, repositories: false },
+    })
+      .expect(repositoriesBlock)
+      .toBeAbsent();
+    // Turning Git actions off keeps Repositories as it was shown.
+    assert.deepStrictEqual(
+      setThreadDetailsItem(
+        { threadDetailsItems: {}, threadDetailsOrder: [], threadDetailsUsageEnabled: false },
+        "gitActions",
+        false,
+      ),
+      { threadDetailsItems: { gitActions: false, repositories: true } },
+    );
   }),
 );
 

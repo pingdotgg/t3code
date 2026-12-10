@@ -306,6 +306,9 @@ export const RepositoryRow = Html.component({
       const access = accessOf(h.queries.access);
       const summary = repositorySectionSummary(status);
       const bodyId = `thread-repository-${props.sectionKey}`;
+      // With no git actions and nothing to remove, the row has no body to open.
+      const expandable = props.showActions || props.removable;
+      const expanded = props.expanded && expandable;
       const detail =
         summary === null
           ? Option.match(AsyncResult.error(result), {
@@ -321,13 +324,16 @@ export const RepositoryRow = Html.component({
         .attr("data-thread-details-repository-overflow", props.overflow ? "true" : undefined)
         .class("flex flex-col")
         .children(
-          PlainButton(h, { onPress: RepositoryRowMessage.PressedHeader() })
-            .attr("aria-expanded", props.expanded ? "true" : "false")
-            .attr("aria-controls", props.expanded ? bodyId : undefined)
+          (expandable
+            ? PlainButton(h, { onPress: RepositoryRowMessage.PressedHeader() })
+                .attr("aria-expanded", expanded ? "true" : "false")
+                .attr("aria-controls", expanded ? bodyId : undefined)
+            : h.div
+          )
             .attr("title", props.cwd)
             .class(ROW)
             .children(
-              icon(h, props.expanded ? ChevronDown : ChevronRight),
+              icon(h, expanded ? ChevronDown : ChevronRight, expandable ? "" : "invisible"),
               h.span
                 .class("flex min-w-0 flex-1 items-baseline gap-1.5")
                 .children(
@@ -356,7 +362,7 @@ export const RepositoryRow = Html.component({
                       ),
                 ),
             ),
-          props.expanded &&
+          expanded &&
             h.div
               .attr("id", bodyId)
               .class("flex flex-col ps-4")

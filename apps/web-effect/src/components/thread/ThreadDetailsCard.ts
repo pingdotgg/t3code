@@ -1536,7 +1536,7 @@ export const ThreadDetailsCard = Html.component({
         ],
         repositories: [
           density !== "essential" &&
-            visible.gitActions &&
+            visible.repositories &&
             (props.threadId === null || facts !== null) &&
             RepositoriesSection(h, {
               key: "repositories",
