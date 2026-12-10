@@ -414,7 +414,8 @@ export function ChunkedMarkdown(props: {
 
     let destination: { readonly index: number; readonly id: string } | null = null;
     if (isFootnoteTarget) {
-      if (footnotesItemIndex !== null) destination = { index: footnotesItemIndex, id: normalizedId };
+      if (footnotesItemIndex !== null)
+        destination = { index: footnotesItemIndex, id: normalizedId };
     } else if (props.footnotes && refMatch) {
       const fnNumber = Number(refMatch[1]);
       const occurrence = refMatch[2] ? Number(refMatch[2]) : 1;
