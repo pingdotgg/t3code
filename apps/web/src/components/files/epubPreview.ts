@@ -851,20 +851,28 @@ export async function openEpub(archive: JSZip) {
       const namespace = tag === "svg" ? "svg" : tag === "math" ? "math" : mode;
       const formTag = namespace === undefined && formTags.has(tag);
       if (tag === "object" && namespace === undefined) {
-        const target = localPath(archive, base, node.attrs.data ?? "");
+        const data = (node.attrs.data ?? "").trim();
+        const embedded = /^data:/i.test(data);
+        const target = embedded ? null : localPath(archive, base, data);
         const type = normalizeImageMime(node.attrs.type?.trim().toLowerCase());
         const ext = target ? extension(target) : "";
         const imageObject =
           target &&
           (!type || imageTypes.has(type)) &&
           (ext === "svg" || Object.hasOwn(images, ext) || imageTypes.has(media.get(target) ?? ""));
-        const src = imageObject ? await resource(target) : "";
+        const src = embedded
+          ? !type || imageTypes.has(type)
+            ? embeddedAsset(data, "raster")
+            : ""
+          : imageObject
+            ? await resource(target)
+            : "";
         if (src) {
           // Images use the sanitized image path. Other objects keep their authored fallback.
           const props = await attributes(node, htmlAttrs, base);
           const alt = node.attrs.alt === undefined ? attr("alt", shortTitle(text(node)) ?? "") : "";
           return bounded(
-            `<img${props}${alt}${attr("src", src + urlFragment(node.attrs.data ?? ""))}>`,
+            `<img${props}${alt}${attr("src", src + (embedded ? "" : urlFragment(data)))}>`,
           );
         }
       }
