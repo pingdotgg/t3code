@@ -3070,6 +3070,61 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect(
+    "settles a thread whose turn waits on a provider question and cancels the question",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("runtime-settle-live-question-thread");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("runtime-settle-live-question-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make("runtime-settle-live-question-project"),
+          title: "Settle while asked",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("runtime-settle-live-question-run"),
+          threadId,
+          messageId: MessageId.make("runtime-settle-live-question-message"),
+          text: "Ask me a question",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.id ?? null;
+        const { requestId } = yield* seedPendingQuestion(threadId, runId, {
+          type: "live",
+          providerSessionId: ProviderSessionId.make("runtime-settle-live-question-session"),
+        });
+
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("runtime-settle-live-question-settle"),
+          threadId,
+        });
+
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(projection.thread.settledOverride, "settled");
+        const request = projection.runtimeRequests.find((candidate) => candidate.id === requestId);
+        assert.equal(request?.status, "resolved");
+        assert.equal(request?.decision, "cancel");
+        assert.notInclude(
+          ["preparing", "starting", "running", "waiting"],
+          projection.runs[0]?.status,
+        );
+      }),
+  );
+
   it.effect("refuses busy merge-back targets without blocking the queue", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
