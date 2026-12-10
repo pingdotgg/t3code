@@ -152,10 +152,14 @@ const androidSdk = Effect.gen(function* () {
     path.join(home, "Android", "Sdk"),
     path.join(environment.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "Android", "Sdk"),
   ];
+  // A stale ANDROID_HOME can name a partial SDK while a complete one sits in a standard location.
+  let partial: { root: string; adb: boolean; emulator: boolean } | undefined;
   for (const root of candidates) {
     const sdk = yield* inspect(root);
-    if (sdk.adb || sdk.emulator) return sdk;
+    if (sdk.adb && sdk.emulator) return sdk;
+    if (!partial && (sdk.adb || sdk.emulator)) partial = sdk;
   }
+  if (partial) return partial;
   // PATH entries can be slow to stat (network shares), so only consult them after the standard locations miss.
   const searchPath = environment.PATH ?? environment.Path ?? "";
   for (const directory of searchPath.split(windows ? ";" : ":")) {
