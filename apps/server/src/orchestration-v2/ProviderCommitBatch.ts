@@ -83,10 +83,10 @@ interface StreamState {
   unsettled: number;
   servedAt: number;
   /**
-   * What waits for this stream's queued snapshots: a control, failure or EOF, which flushes them
-   * at once, or a snapshot that does not batch, which lets an unviewed stream's hold run out.
+   * Something that does not batch (a control, a snapshot that does not batch, a failure or EOF)
+   * waits for this stream's queued snapshots, so they flush at once.
    */
-  finishing: false | "control" | "snapshot";
+  finishing: boolean;
 }
 interface Job {
   readonly stream: StreamState;
@@ -284,7 +284,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   const holds = (stream: StreamState, awaited: ReadonlySet<StreamState>) =>
     isViewed !== undefined &&
     stream.priority !== undefined &&
-    stream.finishing !== "control" &&
+    !stream.finishing &&
     !awaited.has(stream) &&
     !isViewed(stream.priority.threadId) &&
     !stream.jobs.some((job) => isViewed(job.threadId));
@@ -525,12 +525,9 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               false,
             );
           } else {
-            // A snapshot that does not batch writes little or nothing, so it leaves a hold running;
-            // ending it there would commit a streamed reply's snapshots one by one.
             if (stream.unsettled > 0) {
-              stream.finishing =
-                signal._tag === "Event" && isSnapshot(signal.event) ? "snapshot" : "control";
-              if (stream.finishing === "control") Queue.offerUnsafe(wake, undefined);
+              stream.finishing = true;
+              Queue.offerUnsafe(wake, undefined);
             }
             if (signal._tag === "End") reply = Effect.succeed(true);
             else if (signal._tag === "Failure") reply = Effect.failCause(signal.cause);

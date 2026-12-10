@@ -656,8 +656,6 @@ it.effect("holds unviewed streams to coalesce updates while viewed streams flush
   Effect.gen(function* () {
     const viewed = new Set(["viewed"]);
     const recorder = yield* recordBatches(Effect.void, (threadId) => viewed.has(threadId));
-    const held = (raw: ProviderAdapter.ProviderAdapterV2Event) =>
-      raw.type === "message.updated" && raw.message.text === "held";
     const queues = {
       viewed: yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>(),
       a: yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>(),
@@ -673,10 +671,9 @@ it.effect("holds unviewed streams to coalesce updates while viewed streams flush
         recorder
           .consume(
             Stream.fromQueue(queues[key]),
-            (raw) => (held(raw) ? Effect.void : recorder.process(raw)),
+            recorder.process,
             Effect.succeed(false),
-            // Held streamed text does not batch, and must not end the hold.
-            (raw) => Effect.succeed(!held(raw)),
+            Effect.succeed(true),
             { threadId: key, delegated },
           )
           .pipe(Effect.forkScoped({ startImmediately: true })),
@@ -688,7 +685,6 @@ it.effect("holds unviewed streams to coalesce updates while viewed streams flush
     yield* Queue.offer(queues.a, snapshot("item-a", "a:2", "a"));
     yield* Queue.offer(queues.a, snapshot("item-a", "a:3", "a"));
     yield* Queue.offer(queues.b, snapshot("item-b", "b:2", "b"));
-    yield* Queue.offer(queues.b, snapshot("item-held", "held", "b"));
     yield* TestClock.adjust("100 millis");
     assert.equal(yield* Queue.size(recorder.output), 0);
 
@@ -708,7 +704,7 @@ it.effect("holds unviewed streams to coalesce updates while viewed streams flush
   }),
 );
 
-it.effect.each(["view", "control", "barrier", "limit"] as const)(
+it.effect.each(["view", "control", "snapshot", "barrier", "limit"] as const)(
   "flushes held unviewed snapshots before the window expires on %s",
   (trigger) =>
     Effect.gen(function* () {
@@ -720,7 +716,9 @@ it.effect.each(["view", "control", "barrier", "limit"] as const)(
           Stream.fromQueue(input),
           recorder.process,
           Effect.succeed(false),
-          Effect.succeed(true),
+          // A snapshot that does not batch blocks its stream until processed, so it ends the hold.
+          (raw) =>
+            Effect.succeed(!(raw.type === "message.updated" && raw.message.text === "unbatched")),
           { threadId: "bg", delegated: true },
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
@@ -737,6 +735,9 @@ it.effect.each(["view", "control", "barrier", "limit"] as const)(
         yield* Queue.offer(input, control);
         assert.deepEqual(yield* Queue.take(recorder.output), [snapshot("item", "v1", "bg")]);
         assert.deepEqual(yield* Queue.take(recorder.output), [control]);
+      } else if (trigger === "snapshot") {
+        yield* Queue.offer(input, snapshot("item", "unbatched", "bg"));
+        assert.deepEqual((yield* Queue.take(recorder.output))[0], snapshot("item", "v1", "bg"));
       } else if (trigger === "barrier") {
         yield* recorder.barrier(Effect.void, ["bg"]);
         assert.deepEqual(yield* Queue.take(recorder.output), [snapshot("item", "v1", "bg")]);
