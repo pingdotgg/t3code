@@ -310,8 +310,9 @@ export function ServerBrowserSurface(props: {
   const controlChanged = useEffectEvent((next: PreviewStreamControl | null) => onControl?.(next));
   const popupOpened = useEffectEvent((popupTabId: string) => onPopup?.(popupTabId));
   // A ref, not state: a new cap goes to the open stream, since reconnecting drops control.
+  // Bumping the generation reconnects with it when the stream cannot take it in place.
   const capRef = useRef<{ width: number; height: number } | null>(null);
-  const [measured, setMeasured] = useState(false);
+  const [capGeneration, setCapGeneration] = useState(0);
 
   // Keep clearInput stable: a new identity reconnects the stream.
   const send = (input: PreviewStreamInput) => {
@@ -480,8 +481,9 @@ export function ServerBrowserSurface(props: {
           : current.height;
       if (current?.width === nextWidth && current.height === nextHeight) return;
       capRef.current = { width: nextWidth, height: nextHeight };
-      clientRef.current?.setFrameCap(nextWidth, nextHeight);
-      setMeasured(true);
+      if (!clientRef.current?.setFrameCap(nextWidth, nextHeight)) {
+        setCapGeneration((generation) => generation + 1);
+      }
     };
     const measure = () => {
       timer = null;
@@ -517,7 +519,7 @@ export function ServerBrowserSurface(props: {
       hostSetup ||
       unavailable !== null ||
       !access ||
-      !measured ||
+      capGeneration === 0 ||
       !cap ||
       !canvas
     )
@@ -648,11 +650,11 @@ export function ServerBrowserSurface(props: {
   }, [
     access,
     accessDenied,
+    capGeneration,
     clearInput,
     environmentId,
     followSize,
     hostSetup,
-    measured,
     tabId,
     threadId,
     unavailable,

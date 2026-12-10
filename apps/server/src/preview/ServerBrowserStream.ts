@@ -41,6 +41,7 @@ const textDecoder = new TextDecoder();
 
 const MAX_FRAME_WIDTH = 7680;
 const MAX_FRAME_HEIGHT = 4320;
+const FRAME_CAP_SUPPORTED = JSON.stringify({ type: "frameCapSupported" });
 
 const intValue = (raw: unknown, fallback: number, max: number) => {
   const value = Number(raw);
@@ -196,6 +197,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           return writer.writeAll(messages);
         });
       const write = (data: Uint8Array | string) => writeAll([data]);
+      // Clients older servers never told this keep reconnecting to change the cap.
+      yield* write(FRAME_CAP_SUPPORTED);
       // Frames are frequent and share the session span.
       const sendFrame = Effect.fnUntraced(function* (frame: Frame, now: number) {
         // Viewers ack every binary message and cannot decode an empty one, so it paints

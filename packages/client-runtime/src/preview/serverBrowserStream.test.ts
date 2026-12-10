@@ -109,20 +109,27 @@ describe("preview stream control", () => {
     }
   });
 
-  it("changes the frame cap on the open socket and asks for it on later connections", () => {
+  it("changes the frame cap in place only on a server that supports it", () => {
     vi.useFakeTimers();
     try {
       const { client, socket } = connect();
       socket.control(agent);
-      client.setFrameCap(1600, 1200);
+      // An older server never says it supports the message, so the caller must reconnect.
+      expect(client.setFrameCap(1200, 900)).toBe(false);
+      expect(socket.sent).toEqual([]);
+
+      socket.message(JSON.stringify({ type: "frameCapSupported" }));
+      expect(client.setFrameCap(1600, 1200)).toBe(true);
       expect(socket.sent).toEqual(['{"type":"frameCap","maxWidth":1600,"maxHeight":1200}']);
-      client.setFrameCap(1600, 1200);
+      expect(client.setFrameCap(1600, 1200)).toBe(true);
       expect(socket.sent).toHaveLength(1);
 
       socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
       vi.advanceTimersByTime(500);
       const params = new URL(FakeSocket.current.url).searchParams;
       expect([params.get("maxWidth"), params.get("maxHeight")]).toEqual(["1600", "1200"]);
+      // Support is per connection.
+      expect(client.setFrameCap(1800, 1300)).toBe(false);
       client.stop();
     } finally {
       vi.useRealTimers();
