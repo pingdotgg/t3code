@@ -240,28 +240,32 @@ export const make = Effect.gen(function* () {
 
   /**
    * `onExit` records outcomes even on interruption; `matchCause` would be skipped.
-   * Mark the clone done before the post-clone hook so a late Cancel cannot remove it.
+   * After git succeeds the rest is uninterruptible: the post-clone hook settles the
+   * project's folder before "done" is published, and a late Cancel waits, sees
+   * "done" and keeps the checkout.
    */
   const runClone = (projectId: ProjectId, tracked: TrackedClone) =>
-    cloneWatchingForStall(projectId, tracked).pipe(
-      Effect.onExit((exit) =>
-        Exit.isSuccess(exit)
-          ? finish(projectId, "done", null)
-          : Cause.hasInterruptsOnly(exit.cause)
-            ? finish(projectId, "cancelled", null)
-            : finish(projectId, "failed", describeCloneFailure(exit.cause)),
+    Effect.uninterruptibleMask((restore) =>
+      restore(cloneWatchingForStall(projectId, tracked)).pipe(
+        Effect.onExit((exit) =>
+          Exit.isSuccess(exit)
+            ? Effect.void
+            : Cause.hasInterruptsOnly(exit.cause)
+              ? finish(projectId, "cancelled", null)
+              : finish(projectId, "failed", describeCloneFailure(exit.cause)),
+        ),
+        Effect.flatMap(() =>
+          tracked.hooks
+            .onCloned({
+              projectId,
+              workspaceRoot: tracked.input.destinationPath,
+              subdirectory: tracked.input.subdirectory,
+            })
+            .pipe(Effect.ignoreCause({ log: true })),
+        ),
+        Effect.andThen(finish(projectId, "done", null)),
       ),
-      Effect.flatMap(() =>
-        tracked.hooks
-          .onCloned({
-            projectId,
-            workspaceRoot: tracked.input.destinationPath,
-            subdirectory: tracked.input.subdirectory,
-          })
-          .pipe(Effect.ignoreCause({ log: true })),
-      ),
-      Effect.ignoreCause(),
-    );
+    ).pipe(Effect.ignoreCause());
 
   const launch = Effect.fn("ProjectCloneTracker.launch")(function* (projectId: ProjectId) {
     const current = yield* Ref.get(clones);
