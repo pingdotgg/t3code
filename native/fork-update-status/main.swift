@@ -281,7 +281,7 @@ final class StatusController: NSObject {
     var parts = [effectiveResult]
     parts.append(contentsOf: status.stages.map { "\($0.id):\($0.finishedAt == nil ? "open" : "done")" })
     parts.append(status.builtSha == nil ? "no-sha" : "sha")
-    parts.append((status.detail ?? status.error) == nil ? "no-subtitle" : "subtitle")
+    parts.append(status.detail ?? status.error ?? "")
     return parts.joined(separator: "|")
   }
 
@@ -334,7 +334,20 @@ final class StatusController: NSObject {
 
     if effectiveResult == "failed" {
       addHeader()
-      if (status.detail ?? status.error) != nil { addSubtitle() }
+      if let text = status.detail ?? status.error {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: 11)
+        label.textColor = .secondaryLabelColor
+        let width: CGFloat = 250
+        label.preferredMaxLayoutWidth = width
+        let height = ceil(label.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude)).height)
+        label.frame = NSRect(x: 29, y: 3, width: width, height: height)
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 29 + width + 12, height: height + 6))
+        view.addSubview(label)
+        let row = NSMenuItem()
+        row.view = view
+        menu.addItem(row)
+      }
       for stage in status.stages {
         guard let index = stageOrder.firstIndex(of: stage.id) else { continue }
         addStageRow(tag: stageTagBase + index)
@@ -394,14 +407,6 @@ final class StatusController: NSObject {
 
     if effectiveResult == "failed" {
       updateHeader(left: "Update failed", right: elapsedText(totalTime(status, now: now)))
-      if let text = status.detail ?? status.error, let subtitle = menu.item(withTag: subtitleTag) {
-        subtitle.attributedTitle = attributedLine(
-          text,
-          right: nil,
-          small: true,
-          color: .secondaryLabelColor
-        )
-      }
       for (offset, stage) in status.stages.enumerated() {
         guard let index = stageOrder.firstIndex(of: stage.id) else { continue }
         let isLast = offset == status.stages.count - 1
