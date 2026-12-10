@@ -2859,7 +2859,7 @@ describe("linked timeline resources", () => {
       ],
     });
     expect(rows.find((row) => row.kind === "thinking")).toMatchObject({
-      label: "Waiting on 2 subagents",
+      label: "Waiting on subagents",
     });
   });
 
