@@ -69,6 +69,10 @@ const draftsAtom = Atom.make<Readonly<Record<string, Draft>>>({}).pipe(Atom.keep
 const draftAttachmentsAtom = Atom.family((key: string) =>
   Atom.map(draftsAtom, (drafts) => drafts[key]?.attachments ?? EMPTY),
 );
+const preparingCountsAtom = Atom.make<Readonly<Record<string, number>>>({}).pipe(Atom.keepAlive);
+const preparingCountAtom = Atom.family((key: string) =>
+  Atom.map(preparingCountsAtom, (counts) => counts[key] ?? 0),
+);
 const uploadStatusesAtom = Atom.make<Readonly<Record<string, AttachmentUploadStatus>>>({}).pipe(
   Atom.keepAlive,
 );
@@ -82,6 +86,16 @@ const uploadKey = (environmentId: EnvironmentId, attachmentId: string) =>
 
 export function useDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
   return useAtomValue(draftAttachmentsAtom(key));
+}
+
+/** Photos chosen in the picker that are still being copied into the draft `key`. */
+export function usePreparingAttachmentCount(key: string): number {
+  return useAtomValue(preparingCountAtom(key));
+}
+
+function addPreparing(key: string, delta: number): void {
+  const counts = appAtomRegistry.get(preparingCountsAtom);
+  appAtomRegistry.set(preparingCountsAtom, { ...counts, [key]: (counts[key] ?? 0) + delta });
 }
 
 export function useAttachmentUploadStatus(
@@ -603,13 +617,18 @@ export async function pickDraftAttachments(input: {
   }
   picker ??= new T3UIKit();
   const options = pickerOptions(remaining, maxUploadBytes !== undefined);
+  let preparing = 0;
+  const onSelected = (count: number) => {
+    preparing = Math.min(count, remaining);
+    addPreparing(key, preparing);
+  };
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
   try {
     result =
       source === "media"
-        ? await picker.pickMedia(options)
+        ? await picker.pickMedia(options, onSelected)
         : source === "camera"
-          ? await picker.takePhoto(options)
+          ? await picker.takePhoto(options, onSelected)
           : await picker.pickDocuments(options);
   } catch {
     void showAlert(
@@ -621,6 +640,9 @@ export async function pickDraftAttachments(input: {
           : mNow(msg("Could not open the file picker.")),
     );
     return;
+  } finally {
+    // Settles in the same tick the draft gains the attachments, so no frame shows both.
+    if (preparing > 0) addPreparing(key, -preparing);
   }
   const fileLimit = clampFileAttachmentUploadBytes(
     maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
