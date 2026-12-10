@@ -74,7 +74,7 @@ final class ArchiveViewController: UITableViewController, UISearchBarDelegate {
                     continue
                 }
                 if relative.isEmpty { continue }
-            } else if entry.path.hasSuffix("/") || !entry.path.localizedStandardContains(query) { continue }
+            } else if entry.path.hasSuffix("/") || !relative.localizedStandardContains(query) { continue }
             files.append(Row(name: entry.name, file: entry))
         }
         return folders.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { Row(name: $0, file: nil) }

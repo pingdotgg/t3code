@@ -23,13 +23,13 @@ extension ComposerPreview: QLPreviewControllerDataSource {
 }
 
 extension ComposerViewController: QLPreviewControllerDelegate {
-    func presentPreview(_ preview: ComposerPreview) {
+    func presentPreview(_ preview: ComposerPreview, source: ComposerAttachment) {
         let file = preview.files[preview.index]
         let chat = parent as? ChatController
         let machine = chat?.machineName ?? destination
         if file.prefersText || file.type == .zip {
             let viewer = AssetViewer(name: file.url.lastPathComponent) { file }
-            viewer.open(from: chat ?? self, machine: machine)
+            viewer.open(from: chat ?? self, machine: machine, archive: file.type == .zip ? source : nil)
         } else if QLPreviewController.canPreview(file.url as NSURL) {
             preview.machine = machine
             draftPreview = preview

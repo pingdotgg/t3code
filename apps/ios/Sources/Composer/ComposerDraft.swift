@@ -408,6 +408,35 @@ extension ComposerDraft {
         edit?.files.removeAll { $0["type"] == "file" && removed.contains($0["id"].string ?? "") }
     }
 
+    mutating func replaceAttachment(_ original: ComposerAttachment, with file: ComposerAttachment,
+                                    selection: NSRange) throws -> NSRange {
+        let id = original.id.uuidString
+        guard let index = attachments.firstIndex(of: original),
+              attachments.count(where: { $0.id == original.id }) == 1,
+              edit?.files.contains(where: { $0["id"].string == id }) != true else {
+            throw ComposerProblem("Open a writable draft first.")
+        }
+        var next = self
+        next.attachments[index] = file
+        try ComposerAttachment.validate(next.attachments, existing: edit?.files ?? [])
+        // Each mention keeps its context ID. The new bytes need a separate attachment ID for Undo.
+        var updates: [Int: JSON] = [:]
+        for (index, ref) in (references ?? []).enumerated() where ref.attachmentID == id {
+            var record = ComposerReference.attachment(file)
+            record["contextId"] = ref.record["contextId"]
+            updates[index] = record
+        }
+        var caret = selection
+        if !updates.isEmpty {
+            guard let moved = next.replaceReferences(updates, selection: selection),
+                  let records = next.message.context?["records"].array, updates.values.allSatisfy(records.contains)
+            else { throw ComposerAttachment.invalidReference }
+            caret = moved
+        }
+        self = next
+        return caret
+    }
+
     mutating func attach(_ files: [ComposerAttachment], at insertion: AttachmentInsertion,
                          selection: NSRange) throws -> NSRange {
         let caption = message.hasPromptText

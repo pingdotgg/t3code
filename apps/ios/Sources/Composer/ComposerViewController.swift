@@ -625,7 +625,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }
     }
 
-    func archiveInsertion() -> ((ComposerAttachment) throws -> ChatController)? {
+    func archiveInsertion(replacing archive: ComposerAttachment? = nil) -> ((ComposerAttachment) throws -> ChatController)? {
         guard let chat = parent as? ChatController, chat.canCompose, chat.thread?.archivedAt == nil,
               catalog?.maxFileUploadBytes != nil, let key = draftKey else { return nil }
         return { [weak self, weak chat, draftIdentity] file in
@@ -638,9 +638,14 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             guard file.isImage || file.sizeBytes <= (catalog?.maxFileUploadBytes ?? 0) else {
                 throw ComposerProblem("This machine cannot accept one of the files. Deselect it or choose another machine.")
             }
-            let caret = NSRange(location: NSMaxRange(editor.selectedRange), length: 0)
             var next = draft
-            let selection = try next.attach([file], at: .init(text: draft.text, selection: caret), selection: caret)
+            let selection: NSRange
+            if let archive {
+                selection = try next.replaceAttachment(archive, with: file, selection: editor.selectedRange)
+            } else {
+                let caret = NSRange(location: NSMaxRange(editor.selectedRange), length: 0)
+                selection = try next.attach([file], at: .init(text: draft.text, selection: caret), selection: caret)
+            }
             applyReferenceEdit(next, selection: selection)
             return chat
         }
@@ -1405,15 +1410,16 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private func preview(_ file: ComposerAttachment) {
         let attachments = draft.attachments
         guard attachments.contains(file), presentedViewController == nil else { return }
-        Task {
+        Task { [draftIdentity] in
             do {
                 let preview = try await Task.detached(priority: .userInitiated) {
                     try ComposerPreview(file: file, attachments: attachments)
                 }.value
-                guard draft.attachments.contains(file), presentedViewController == nil, view.window != nil else { return }
-                presentPreview(preview)
+                guard self.draftIdentity == draftIdentity, draft.attachments.contains(file),
+                      presentedViewController == nil, view.window != nil else { return }
+                presentPreview(preview, source: file)
             } catch {
-                if draft.attachments.contains(file) { self.error(error.localizedDescription) }
+                if self.draftIdentity == draftIdentity, draft.attachments.contains(file) { self.error(error.localizedDescription) }
             }
         }
     }
