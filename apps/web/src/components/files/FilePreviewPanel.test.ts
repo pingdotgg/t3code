@@ -828,6 +828,32 @@ describe("document preview contents", () => {
     for (const url of page.assets) URL.revokeObjectURL(url);
   });
 
+  it("shows an EPUB object image given as a data URL", async () => {
+    const jpeg = Buffer.from(
+      "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
+      "hex",
+    ).toString("base64");
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        `<html><body><object data="data:image/jpeg;base64,${jpeg}" type="image/jpeg">Map</object></body></html>`,
+      );
+    const page = await (await openEpub(archive)).page(0);
+    const src = /<img[^>]* src="([^"]+)"/.exec(page.html)?.[1];
+    expect(src).toBeDefined();
+    expect(page.assets).toContain(src);
+    expect(page.html).toContain('alt="Map"');
+    for (const url of page.assets) URL.revokeObjectURL(url);
+  });
+
   it("keeps EPUB data URL images declared as image/jpg", async () => {
     const jpeg = Buffer.from(
       "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
