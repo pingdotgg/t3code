@@ -4,6 +4,11 @@ import { withAssistantCitationComment } from "@t3tools/shared/assistantCitations
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import {
+  compactSnippetTitle,
+  snippetTitleSuggestion,
+  localSnippetHeadline,
+} from "../lib/snippetTitle";
 import { resolveStorage } from "../lib/storage";
 
 export type SnippetSource = "chat" | "manual";
@@ -13,21 +18,28 @@ export interface SessionSnippet {
   readonly text: string;
   readonly createdAt: number;
   readonly source: SnippetSource;
+  readonly title?: string;
+  readonly messageId?: string;
   readonly citation?: AssistantCitation;
 }
 
 export interface AddSnippetInput {
+  readonly heading?: string;
   readonly text: string;
   readonly source: SnippetSource;
+  readonly title?: string;
+  readonly messageId?: string;
   readonly citation?: AssistantCitation;
 }
 
 export interface UpdateSnippetInput {
+  readonly title?: string;
   readonly text?: string;
   readonly comment?: string;
 }
 
 interface SnippetBoxStoreState {
+  readonly naming: Readonly<Record<string, string | null>>;
   readonly byThreadKey: Readonly<Record<string, ReadonlyArray<SessionSnippet>>>;
   addSnippet: (threadRef: ScopedThreadRef, input: AddSnippetInput) => SessionSnippet | null;
   updateSnippet: (threadRef: ScopedThreadRef, snippetId: string, input: UpdateSnippetInput) => void;
@@ -54,25 +66,66 @@ export function selectThreadSnippets(
 
 export const useSnippetBoxStore = create<SnippetBoxStoreState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
+      naming: {},
       byThreadKey: {},
       addSnippet: (threadRef, input) => {
         const trimmed = input.text.trim();
         if (trimmed.length === 0) return null;
+        const key = scopedThreadKey(threadRef);
+        if (
+          input.messageId &&
+          get().byThreadKey[key]?.some((item) => item.messageId === input.messageId)
+        )
+          return null;
+        const custom = compactSnippetTitle(input.title ?? "");
+        const naming = !custom && input.source === "chat" && "Summarizer" in globalThis;
         const snippet: SessionSnippet = {
           id: createSnippetId(),
-          text: trimmed,
+          text: input.messageId ? input.text : trimmed,
+          title: custom || snippetTitleSuggestion(trimmed, input.heading),
+          ...(input.messageId ? { messageId: input.messageId } : {}),
           createdAt: Date.now(),
           source: input.source,
           ...(input.citation ? { citation: input.citation } : {}),
         };
-        const key = scopedThreadKey(threadRef);
         set((state) => ({
+          ...(naming
+            ? {
+                naming: {
+                  ...state.naming,
+                  [snippet.id]: input.heading ? compactSnippetTitle(input.heading) : null,
+                },
+              }
+            : {}),
           byThreadKey: {
             ...state.byThreadKey,
             [key]: [snippet, ...(state.byThreadKey[key] ?? [])],
           },
         }));
+        if (naming)
+          void localSnippetHeadline(trimmed, input.heading)
+            .catch(() => null)
+            .then((title) => {
+              set((state) => {
+                if (!(snippet.id in state.naming)) return state;
+                const { [snippet.id]: _finished, ...rest } = state.naming;
+                const items = state.byThreadKey[key];
+                return {
+                  naming: rest,
+                  ...(title && items
+                    ? {
+                        byThreadKey: {
+                          ...state.byThreadKey,
+                          [key]: items.map((item) =>
+                            item.id === snippet.id ? { ...item, title } : item,
+                          ),
+                        },
+                      }
+                    : {}),
+                };
+              });
+            });
         return snippet;
       },
       updateSnippet: (threadRef, snippetId, input) => {
@@ -83,6 +136,10 @@ export const useSnippetBoxStore = create<SnippetBoxStoreState>()(
           let changed = false;
           const next = existing.map((item) => {
             if (item.id !== snippetId) return item;
+            if (input.title !== undefined && compactSnippetTitle(input.title)) {
+              changed = true;
+              return { ...item, title: compactSnippetTitle(input.title) };
+            }
             if (item.citation && input.comment !== undefined) {
               changed = true;
               return {
@@ -99,7 +156,9 @@ export const useSnippetBoxStore = create<SnippetBoxStoreState>()(
             return item;
           });
           if (!changed) return state;
+          const { [snippetId]: _pending, ...rest } = state.naming;
           return {
+            ...(input.title !== undefined ? { naming: rest } : {}),
             byThreadKey: {
               ...state.byThreadKey,
               [key]: next,
@@ -137,6 +196,7 @@ export const useSnippetBoxStore = create<SnippetBoxStoreState>()(
     {
       name: "t3code:session-snippets:v1",
       version: 1,
+      partialize: (state) => ({ byThreadKey: state.byThreadKey }),
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),

@@ -33,6 +33,8 @@ import { useSnippetBoxStore } from "~/state/snippetBoxStore";
 import { usePortalContainer } from "../ui/portal-container";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { SnippetTitleField } from "./SnippetTitleField";
+import { nearbySnippetHeading } from "~/lib/snippetTitle";
 import { AssistantCitationCommentEditor } from "./AssistantCitationCommentEditor";
 import { BackgroundThreadContext } from "./backgroundThread";
 
@@ -98,6 +100,7 @@ export function AssistantSelectionToolbar({
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
+  const [customTitle, setCustomTitle] = useState("");
   const [saveEditorOpen, setSaveEditorOpen] = useState(false);
   const saveEditorOpenRef = useRef(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -320,6 +323,7 @@ export function AssistantSelectionToolbar({
   };
   const openSaveEditor = () => {
     saveEditorOpenRef.current = true;
+    setCustomTitle("");
     setSaveEditorOpen(true);
   };
   const closeSaveEditor = () => {
@@ -345,11 +349,16 @@ export function AssistantSelectionToolbar({
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
+  const heading = saveEditorOpen
+    ? nearbySnippetHeading(selection.sourceAnchor.source, selection.sourceAnchor.range)
+    : undefined;
   const saveSnippet = (comment: string) => {
     const citation = withAssistantCitationComment(selection.citation, comment);
     const added = useSnippetBoxStore.getState().addSnippet(threadRef, {
       text: citation.text,
       source: "chat",
+      ...(heading ? { heading } : {}),
+      ...(customTitle ? { title: customTitle } : {}),
       citation,
     });
     if (!added) return false;
@@ -378,6 +387,12 @@ export function AssistantSelectionToolbar({
         <div className="dropdown-glass w-80 max-w-[calc(100vw-2rem)] rounded-lg px-3 py-2 shadow-xl">
           <AssistantCitationCommentEditor
             citation={selection.citation}
+            footerStart={
+              <SnippetTitleField
+                title={customTitle || heading || gt`Message`}
+                onCommit={setCustomTitle}
+              />
+            }
             inputRef={commentInputRef}
             onSubmit={saveSnippet}
             onCancel={closeSaveEditor}

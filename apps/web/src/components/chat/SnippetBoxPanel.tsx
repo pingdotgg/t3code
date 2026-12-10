@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var, part as gtPart, plural } from "gt-react";
 import {
   BookmarkIcon,
+  TextCursorInputIcon,
   CheckIcon,
   CopyIcon,
   CornerDownLeftIcon,
@@ -41,14 +42,17 @@ import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import { SnippetTitleField } from "./SnippetTitleField";
 import { AssistantCitationCommentEditor } from "./AssistantCitationCommentEditor";
 
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 
 const CitationJumpBody = memo(function CitationJumpBody({
   citation,
+  hasTitle,
 }: {
   readonly citation: AssistantCitation;
+  readonly hasTitle: boolean;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -86,9 +90,11 @@ const CitationJumpBody = memo(function CitationJumpBody({
         </>
       ) : (
         <>
-          <span className="block text-2xs font-medium text-muted-foreground">
-            <T>Message</T>
-          </span>
+          {!hasTitle && (
+            <span className="block text-2xs font-medium text-muted-foreground">
+              <T>Message</T>
+            </span>
+          )}
           <span className="block truncate text-sm text-foreground/90">
             <T>
               &ldquo;<Var>{quote}</Var>&rdquo;
@@ -116,6 +122,8 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
   const removeSnippet = useSnippetBoxStore((state) => state.removeSnippet);
   const clearSnippets = useSnippetBoxStore((state) => state.clearSnippets);
 
+  const naming = useSnippetBoxStore((state) => state.naming);
+  const [editingTitle, setEditingTitle] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [editingCitationId, setEditingCitationId] = useState<string | null>(null);
@@ -198,7 +206,7 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {snippets.length > 0 ? (
-        <div className="flex h-8 items-center justify-between gap-1.5 border-b border-border px-3">
+        <div className="flex h-8 items-center justify-between gap-1.5 px-3">
           <span
             aria-label={gt`${plural(
               { count: snippets.length },
@@ -322,19 +330,43 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
 
               return (
                 <PreviewCard key={snippet.id}>
-                  <article className="group relative rounded-xl border border-border/70 bg-secondary/50 px-3 py-2 transition-colors hover:bg-secondary/80">
+                  <article className="group relative rounded-xl bg-secondary/50 px-3 py-2 transition-colors hover:bg-secondary/80">
+                    {snippet.title && (
+                      <div
+                        className={
+                          editingTitle === snippet.id
+                            ? ""
+                            : "group-hover:pe-36 group-focus-within:pe-36"
+                        }
+                      >
+                        <SnippetTitleField
+                          title={
+                            snippet.id in naming
+                              ? (naming[snippet.id] ?? gt`Message`)
+                              : snippet.title
+                          }
+                          pending={snippet.id in naming}
+                          doubleClick
+                          editing={editingTitle === snippet.id}
+                          onEditing={(editing) => setEditingTitle(editing ? snippet.id : null)}
+                          onCommit={(title) => updateSnippet(threadRef, snippet.id, { title })}
+                        />
+                      </div>
+                    )}
                     <PreviewCardTrigger
                       delay={250}
                       closeDelay={80}
                       render={<div className="min-w-0 pr-1" />}
                     >
                       {snippet.citation ? (
-                        <CitationJumpBody citation={snippet.citation} />
+                        <CitationJumpBody citation={snippet.citation} hasTitle={!!snippet.title} />
                       ) : (
                         <div className="flex flex-col gap-0.5">
-                          <span className="block text-2xs font-medium text-muted-foreground">
-                            <T>Note</T>
-                          </span>
+                          {!snippet.title && (
+                            <span className="block text-2xs font-medium text-muted-foreground">
+                              <T>Note</T>
+                            </span>
+                          )}
                           <span className="block truncate text-sm text-foreground">
                             {flat(snippet.text)}
                           </span>
@@ -346,11 +378,29 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
                     <div
                       className={cn(
                         "absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-lg border border-border/80 bg-popover/95 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity",
-                        isEditingThis
-                          ? "opacity-100"
-                          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+                        editingTitle === snippet.id
+                          ? "hidden"
+                          : isEditingThis
+                            ? "opacity-100"
+                            : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
                       )}
                     >
+                      {snippet.title && (
+                        <SharedTooltipTrigger
+                          label={gt`Rename snippet`}
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label={gt`Rename snippet`}
+                              onClick={() => setEditingTitle(snippet.id)}
+                            />
+                          }
+                        >
+                          <TextCursorInputIcon className="size-3" />
+                        </SharedTooltipTrigger>
+                      )}
                       {snippet.citation ? (
                         <Popover
                           open={editingCitationId === snippet.id}
@@ -393,7 +443,7 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
                             </PopoverPopup>
                           ) : null}
                         </Popover>
-                      ) : (
+                      ) : snippet.messageId ? null : (
                         <SharedTooltipTrigger
                           render={
                             <Button
@@ -465,7 +515,7 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
                   <PreviewCardPopup side="top" align="start" className="w-80">
                     <div className="p-3 text-xs leading-relaxed">
                       <div className="mb-1 text-2xs font-medium text-muted-foreground">
-                        {snippet.citation ? <T>Message</T> : <T>Note</T>}
+                        {snippet.title ?? (snippet.citation ? <T>Message</T> : <T>Note</T>)}
                       </div>
                       {comment ? (
                         <>

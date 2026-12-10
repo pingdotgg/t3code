@@ -1,5 +1,5 @@
 import { EnvironmentId, MessageId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { selectThreadSnippets, useSnippetBoxStore } from "./snippetBoxStore";
 
@@ -103,4 +103,31 @@ describe("snippetBoxStore", () => {
     useSnippetBoxStore.getState().clearSnippets(threadA);
     expect(selectThreadSnippets(useSnippetBoxStore.getState().byThreadKey, threadA)).toEqual([]);
   });
+});
+
+it("saves the exact Copy text once per message, and permits saving again after removal", () => {
+  const store = useSnippetBoxStore.getState();
+  const input = {
+    text: "  ```ts\n  hello()\n  ```\n",
+    messageId: "full-msg",
+    source: "chat" as const,
+  };
+  const saved = store.addSnippet(threadB, input)!;
+  expect(saved.text).toBe(input.text);
+  expect(store.addSnippet(threadB, input)).toBeNull();
+  store.removeSnippet(threadB, saved.id);
+  expect(store.addSnippet(threadB, input)).not.toBeNull();
+});
+it("renames the heading without changing the saved passage", () => {
+  const store = useSnippetBoxStore.getState();
+  const saved = store.addSnippet(threadB, {
+    text: "vp run check:changed",
+    heading: "Before you push",
+    source: "chat",
+  })!;
+  expect(saved.title).toBe("Before you push");
+  store.updateSnippet(threadB, saved.id, { title: "Pre-push checks" });
+  expect(selectThreadSnippets(useSnippetBoxStore.getState().byThreadKey, threadB)[0]).toMatchObject(
+    { title: "Pre-push checks", text: "vp run check:changed" },
+  );
 });

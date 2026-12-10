@@ -23221,5 +23221,9 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "3d5b19cc15efef79": "Renomear trecho",
+  "6197ac70de15f793": "Título do trecho",
+  "c1b05fe989762711": "Mensagem salva como trecho",
+  "dcc8fa4bfc226cbc": "Salvar mensagem como trecho"
 }
