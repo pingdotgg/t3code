@@ -445,7 +445,9 @@ func machineSwitch(name: String, enabled: Bool, change: @escaping (Bool) -> Void
 final class PairViewController: UIViewController, UITextFieldDelegate {
     private let onConnected: (SavedEnvironment) -> Void
     private let machine: SavedEnvironment?
+    private let method = UISegmentedControl(items: [String(localized: "Pairing link"), String(localized: "Pairing code")])
     private let link = UITextField()
+    private let address = UITextField()
     private let code = UITextField()
     private let destination = UILabel()
     private let connect = UIButton(type: .system)
@@ -464,14 +466,29 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
         super.viewDidLoad()
         title = machine == nil ? String(localized: "Pair environment") : String(localized: "Add route")
         view.backgroundColor = .black
-        link.placeholder = String(localized: "Pairing link or server URL")
-        link.text = incomingLink
-        link.keyboardType = .URL
-        link.returnKeyType = .next
-        code.placeholder = String(localized: "Pairing code")
-        code.returnKeyType = .go
-        code.isSecureTextEntry = true
+        method.selectedSegmentIndex = 0
+        method.addTarget(self, action: #selector(changeMethod), for: .valueChanged)
+        // Changing secure entry on a focused field can discard the prefix on the next keystroke.
         for field in [link, code] {
+            field.isSecureTextEntry = true
+            field.textContentType = .oneTimeCode
+            field.writingToolsBehavior = .none
+            field.returnKeyType = .go
+        }
+        link.placeholder = String(localized: "Pairing link")
+        link.keyboardType = .URL
+        link.text = incomingLink
+        incomingLink = nil
+        address.placeholder = String(localized: "Address")
+        address.keyboardType = .URL
+        address.returnKeyType = .next
+        code.placeholder = String(localized: "Pairing code")
+        for field in [link, address, code] {
+            field.font = .preferredFont(forTextStyle: .body)
+            field.adjustsFontForContentSizeCategory = true
+            field.backgroundColor = .secondarySystemBackground
+            field.clearButtonMode = .whileEditing
+            field.spellCheckingType = .no
             field.borderStyle = .roundedRect
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
@@ -480,7 +497,7 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
             field.delegate = self
             field.accessibilityLabel = field.placeholder
             field.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
-            field.addTarget(self, action: #selector(changed), for: .editingChanged)
+            field.addTarget(self, action: #selector(changed(_:)), for: .editingChanged)
         }
         destination.font = .preferredFont(forTextStyle: .footnote)
         destination.adjustsFontForContentSizeCategory = true
@@ -491,7 +508,7 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
         config.buttonSize = .large
         connect.configuration = config
         connect.addTarget(self, action: #selector(pair), for: .touchUpInside)
-        let stack = UIStackView(arrangedSubviews: [link, code, destination, connect])
+        let stack = UIStackView(arrangedSubviews: [method, link, address, code, destination, connect])
         if let machine {
             let target = visibleApprovalText(machine.name + " · " + machine.address)
             stack.insertArrangedSubview(promptLabel(target, style: .headline), at: 0)
@@ -517,54 +534,89 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
             stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
             stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)
         ])
-        changed()
+        update()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if view.window == nil { pairing?.cancel() }
+        if view.window == nil {
+            pairing?.cancel()
+            link.text = nil
+            code.text = nil
+            update()
+        }
     }
 
-    @objc private func changed() {
-        let parsed = try? PairingLink(link.text ?? "")
-        code.isHidden = parsed != nil
-        link.isSecureTextEntry = parsed != nil
-        destination.text = parsed.map { String(localized: "Connect to \($0.baseURL.absoluteString)") }
-            ?? String(localized: "In T3 Code, open Sharing & access and create a pairing link.")
-        connect.isEnabled = parsed != nil || (!(link.text ?? "").isEmpty && !(code.text ?? "").isEmpty)
+    private var usingLink: Bool { method.selectedSegmentIndex == 0 }
+
+    @objc private func changeMethod() {
+        link.text = nil
+        code.text = nil
+        update()
+        (usingLink ? link : address).becomeFirstResponder()
+    }
+
+    // Divert a link pasted or typed into the public address field before it can display a secret.
+    func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+        guard textField === address, string.contains(where: { "?#@".contains($0) }) else { return true }
+        let value = (address.text ?? "") as NSString
+        method.selectedSegmentIndex = 0
+        changeMethod()
+        link.text = value.replacingCharacters(in: range, with: string)
+        update()
+        return false
+    }
+
+    @objc private func changed(_ field: UITextField) {
+        if field === address { code.text = nil }
+        update()
+    }
+
+    private var target: (url: URL, credential: String)? {
+        if usingLink {
+            guard let parsed = try? PairingLink(link.text ?? "") else { return nil }
+            return (parsed.baseURL, parsed.credential)
+        }
+        guard let url = try? PairingLink.address(address.text ?? ""),
+              let credential = code.text?.trimmingCharacters(in: .whitespacesAndNewlines), !credential.isEmpty else { return nil }
+        return (url, credential)
+    }
+
+    private func update() {
+        link.isHidden = !usingLink
+        address.isHidden = usingLink
+        code.isHidden = usingLink
+        let target = target
+        destination.text = target.map { String(localized: "Connect to \($0.url.absoluteString)") }
+            ?? (usingLink ? String(localized: "In T3 Code, open Sharing & access and create a pairing link.")
+                : String(localized: "Enter the pairing code from T3 Code."))
+        connect.isEnabled = target != nil && pairing == nil
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        if connect.isEnabled { pair() } else { code.becomeFirstResponder() }
-        return true
+        if textField === address { code.becomeFirstResponder() }
+        else if connect.isEnabled { pair() }
+        return false
     }
 
     @objc private func pair() {
-        guard connect.isEnabled, pairing == nil else { return }
-        let value = (link.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let credential = (code.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasLink = code.isHidden
+        guard pairing == nil, let target else { return }
         view.endEditing(true)
-        link.isEnabled = false
-        code.isEnabled = false
+        method.isEnabled = false
+        for field in [link, address, code] { field.isEnabled = false }
         connect.isEnabled = false
         connect.configuration?.showsActivityIndicator = true
         pairing = Task {
             defer {
                 pairing = nil
-                link.isEnabled = true
-                code.isEnabled = true
+                method.isEnabled = true
+                for field in [link, address, code] { field.isEnabled = true }
                 connect.configuration?.showsActivityIndicator = false
-                changed()
+                update()
             }
             do {
-                let environment: SavedEnvironment
-                if hasLink {
-                    environment = try await EnvironmentAuth.shared.pair(value, addingRouteTo: machine)
-                } else {
-                    let url = try PairingLink.address(value)
-                    environment = try await EnvironmentAuth.shared.pair(baseURL: url, credential: credential, addingRouteTo: machine)
-                }
+                let environment = try await EnvironmentAuth.shared.pair(
+                    baseURL: target.url, credential: target.credential, addingRouteTo: machine)
                 // A committed route must also replace the running session if this page just closed.
                 if machine == nil { try Task.checkCancellation() }
                 onConnected(environment)
