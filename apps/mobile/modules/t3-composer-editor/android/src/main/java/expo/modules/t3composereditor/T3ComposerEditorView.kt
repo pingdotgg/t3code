@@ -701,9 +701,8 @@ internal class SelectionAwareEditText(
   fun wrappedHintLayout(): Layout? {
     val hint = hint
     val availableWidth = width - compoundPaddingLeft - compoundPaddingRight
-    if (placeholderHint.isEmpty() || !text.isNullOrEmpty() || hint == null || availableWidth <= 0) {
-      return null
-    }
+    if (placeholderHint.isEmpty() || !text.isNullOrEmpty()) return null
+    if (hint == null || availableWidth <= 0) return null
     return StaticLayout.Builder.obtain(hint, 0, hint.length, paint, availableWidth)
       .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
       .setIncludePad(includeFontPadding)
@@ -1055,7 +1054,7 @@ private object HintPillSpan : ReplacementSpan() {
     text: CharSequence?,
     start: Int,
     end: Int,
-    fm: Paint.FontMetricsInt?,
+    fm: Paint.FontMetricsInt?
   ): Int = ceil(textPaint(paint).measureText(text, start, end) + 2 * padding(paint)).toInt()
 
   override fun draw(
@@ -1067,7 +1066,7 @@ private object HintPillSpan : ReplacementSpan() {
     top: Int,
     y: Int,
     bottom: Int,
-    paint: Paint,
+    paint: Paint
   ) {
     val label = textPaint(paint)
     val metrics = label.fontMetrics
