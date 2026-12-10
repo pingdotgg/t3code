@@ -125,3 +125,22 @@ it("the assignee search asks the trackers that search people, and lists who they
   );
   assert.deepStrictEqual(choices, [found]);
 });
+
+it("label and people filters find a name typed without its accents, as apps/web (#51603)", () => {
+  const people: ReadonlyArray<{ login: string; name: string | null }> = [
+    { login: "jose", name: "José Martínez" },
+    { login: "theo", name: "Theo" },
+  ];
+  const choices = issueFilterChoices(
+    people,
+    [],
+    "martinez",
+    (actor) => actor.login,
+    (actor) => [actor.login, actor.name],
+    (login) => ({ login, name: null }),
+  );
+  assert.deepStrictEqual(
+    choices.map((actor) => actor.login),
+    ["jose"],
+  );
+});

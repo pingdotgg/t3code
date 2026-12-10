@@ -36,6 +36,7 @@ import {
   Toast,
 } from "../../ui/index.ts";
 import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
+import { foldSearchText } from "@t3tools/shared/path";
 
 /** What moving a thread's workspace needs from its machine: the server's support and this session's scope. */
 export interface WorkspaceMoveAccess {
@@ -251,14 +252,12 @@ const ThreadWorkspaceDialogDef = Html.component({
 });
 
 // NFC, so a decomposed accent typed or stored still matches its composed spelling.
-const searchable = (value: string) => value.normalize("NFC").toLowerCase();
-
 function destinations(
   props: ThreadWorkspaceDialogProps,
   model: { readonly scratchRoot: string | null; readonly search: string },
 ) {
   const current = props.projects.find((project) => project.id === props.projectId);
-  const query = searchable(model.search.trim());
+  const query = foldSearchText(model.search.trim());
   return {
     current,
     projects: props.projects.filter(
@@ -267,8 +266,8 @@ function destinations(
         !isScratchProject(project, model.scratchRoot) &&
         (project.id !== props.projectId || props.worktreePath !== null) &&
         (query === "" ||
-          searchable(project.title).includes(query) ||
-          searchable(project.workspaceRoot).includes(query)),
+          foldSearchText(project.title).includes(query) ||
+          foldSearchText(project.workspaceRoot).includes(query)),
     ),
     offersScratch:
       query === "" && (current === undefined || !isScratchProject(current, model.scratchRoot)),

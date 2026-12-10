@@ -18,6 +18,7 @@ import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { boundIssueFilterText } from "./issueListPreferences.ts";
 import { IssueRefArgs, IssueScopeArgs, issueRefKey, toIssueScopeRef } from "./issueRef.ts";
 import type { IssuesSearch } from "./issuesRoute.ts";
+import { foldSearchText } from "@t3tools/shared/path";
 
 export type IssueSearchPatch = Router.SearchPatch<{ readonly search: IssuesSearch }>;
 
@@ -362,7 +363,7 @@ export function issueFilterChoices<A>(
   missing: (key: string) => A,
   found: ReadonlyArray<A> = [],
 ): ReadonlyArray<A> {
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const knownKeys = new Set(known.map(keyOf));
   const foundKeys = new Set(found.map(keyOf));
   return [
@@ -376,7 +377,7 @@ export function issueFilterChoices<A>(
       (choice) =>
         needle.length === 0 ||
         foundKeys.has(keyOf(choice)) ||
-        fieldsOf(choice).some((field) => field?.toLowerCase().includes(needle)),
+        fieldsOf(choice).some((field) => field != null && foldSearchText(field).includes(needle)),
     )
     .slice(0, 30);
 }
