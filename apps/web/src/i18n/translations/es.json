@@ -3883,6 +3883,7 @@
   "5b8c82da953a2290": "La entrada de voz se detuvo al pasar la app a segundo plano.",
   "1d14864a4e15c953": "No se pudo terminar la grabación de voz.",
   "30ddc1e7b6b674a5": "El borrador cambió mientras la entrada de voz estaba activa. No se añadió la transcripción.",
+  "962444c728b72bab": "El borrador cambió mientras la entrada de voz estaba activa. Se detuvo el dictado.",
   "b41988d3bac56d0c": "No se detectó voz.",
   "7f312331e19e4fea": "La transcripción en directo dejó de responder.",
   "2dbbedc82a1e6f3b": "Se canceló la transcripción de voz.",
