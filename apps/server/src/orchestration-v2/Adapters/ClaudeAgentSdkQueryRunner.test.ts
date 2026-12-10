@@ -577,6 +577,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           selected.map((row) => row.pid),
           [5100, 5101, 6001],
         );
+
+        const fallback = yield* selectMarkedMacOsDescendants(
+          rows,
+          psEnvOutput,
+          () => Effect.fail("ps-timeout"),
+          marker,
+        );
+        assert.deepStrictEqual(
+          fallback.map((row) => row.pid),
+          [6001],
+        );
       }),
   );
 

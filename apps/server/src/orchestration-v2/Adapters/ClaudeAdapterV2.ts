@@ -604,7 +604,7 @@ export function selectMarkedMacOsDescendants<E = never, R = never>(
   psEnvOutput: string,
   readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string, E, R>,
   marker: string,
-): Effect.Effect<ReadonlyArray<ClaudeProcessRow>, E, R> {
+): Effect.Effect<ReadonlyArray<ClaudeProcessRow>, never, R> {
   const marked = parseMarkedMacOsPsPids(psEnvOutput, marker);
   if (marked.size === 0) return Effect.succeed([]);
   const byPid = new Map(rows.map((row) => [row.pid, row] as const));
@@ -621,6 +621,7 @@ export function selectMarkedMacOsDescendants<E = never, R = never>(
   }
   // `comm` reports only the executable path, never argv or env, so a CLI job passing
   // a `.app` path as an argument is still stopped while LaunchServices apps are spared.
+  // If lookup fails, still stop non-launchd children while sparing unverified launchd roots.
   return readExecutables([...launchdRoots]).pipe(
     Effect.map((psCommOutput) => {
       const executables = parsePsExecutablePaths(psCommOutput);
@@ -632,6 +633,9 @@ export function selectMarkedMacOsDescendants<E = never, R = never>(
           : [row];
       });
     }),
+    Effect.orElseSucceed(() =>
+      candidates.flatMap(({ row, root }) => (root.ppid !== 1 ? [row] : [])),
+    ),
   );
 }
 
@@ -1902,7 +1906,11 @@ export const layerQueryRunner: Layer.Layer<
                     timeout: "5 seconds",
                     maxOutputBytes: 8 * 1024 * 1024,
                   })
-                  .pipe(Effect.map((comm) => comm.stdout)),
+                  .pipe(
+                    Effect.flatMap((comm) =>
+                      comm.code === 0 ? Effect.succeed(comm.stdout) : Effect.fail(comm.code),
+                    ),
+                  ),
               marker,
             ),
           ),
