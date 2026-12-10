@@ -198,15 +198,22 @@ export const isLocalEditorFileUrl = (url: URL): boolean =>
   url.password.length === 0 &&
   url.pathname.length > 1;
 
+// VS Code-family editors open a distro through the Remote-WSL `wsl+<distro>` authority.
+export const opensWslRemote = (id: EditorId): boolean => {
+  const scheme = remoteSchemeForEditor(id);
+  return scheme !== undefined && LOCAL_FILE_LINK_SCHEMES.includes(scheme);
+};
+
 export const buildRemoteOpenUrl = (input: {
   readonly editor: EditorId;
+  readonly kind?: RemoteOpenTargetKind | "ssh-alias";
   readonly host: string;
   readonly username?: string;
   readonly absolutePath: string;
   readonly isFile?: boolean;
 }): string | undefined => {
   const scheme = remoteSchemeForEditor(input.editor);
-  if (scheme === undefined) {
+  if (scheme === undefined || (input.kind === "wsl" && !opensWslRemote(input.editor))) {
     return undefined;
   }
   const editor = EDITORS.find((candidate) => candidate.id === input.editor);
@@ -238,6 +245,10 @@ export const buildRemoteOpenUrl = (input: {
     return `${scheme}://ssh/${zedDestination}${encodedZedPath}`;
   }
   const encodedPath = rootedPath.split("/").map(encodeURIComponent).join("/");
+  const suffix = input.isFile ? ":1:1" : "?windowId=_blank";
+  if (input.kind === "wsl") {
+    return `${scheme}://vscode-remote/wsl+${encodeURIComponent(input.host)}${encodedPath}${suffix}`;
+  }
   const plainDestination =
     input.username === undefined ? input.host : `${input.username}@${input.host}`;
   // Remote-SSH splits the decoded authority on "+", so a destination containing one must use its
@@ -250,10 +261,11 @@ export const buildRemoteOpenUrl = (input: {
     : plainDestination;
   // VS Code opens a bare vscode-remote path as a folder; a trailing position makes it open the file.
   // Without windowId=_blank, a folder link replaces the user's last active window.
-  return `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(destination)}${encodedPath}${input.isFile ? ":1:1" : "?windowId=_blank"}`;
+  return `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(destination)}${encodedPath}${suffix}`;
 };
 
-export const RemoteOpenTargetKind = Schema.Literals(["tailscale", "mdns"]);
+/** `wsl` names the server's WSL distro in `host`; only a Windows client on the same PC reaches it. */
+export const RemoteOpenTargetKind = Schema.Literals(["tailscale", "mdns", "wsl"]);
 export type RemoteOpenTargetKind = typeof RemoteOpenTargetKind.Type;
 
 export const RemoteOpenTarget = Schema.Struct({

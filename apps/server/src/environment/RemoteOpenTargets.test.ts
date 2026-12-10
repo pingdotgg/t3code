@@ -83,11 +83,15 @@ const resolveTargets = (input: {
   readonly tailscale: { readonly status: CommandResult; readonly prefs: CommandResult };
   readonly hostname: string;
   readonly username?: string | null;
+  readonly environment?: NodeJS.ProcessEnv;
+  readonly kernelRelease?: string;
 }) => {
   const resolve = Effect.flatMap(RemoteOpenTargets.RemoteOpenTargets, (service) =>
     service.resolveTargets(),
   ).pipe(
     Effect.provideService(HostProcess.Hostname, input.hostname),
+    Effect.provideService(HostProcess.Environment, input.environment ?? {}),
+    Effect.provideService(HostProcess.KernelRelease, input.kernelRelease ?? "6.8.0-generic"),
     Effect.provide(
       RemoteOpenTargets.layer.pipe(
         Layer.provide(Layer.mergeAll(layerNet(input.sshd), layerSpawner(input.tailscale))),
@@ -163,6 +167,52 @@ describe("RemoteOpenTargets", () => {
         username: "t3-user",
       });
       expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t3-user" }]);
+    }),
+  );
+
+  // Under WSL2 NAT, <hostname>.local resolves to the Windows host, not the distro.
+  it.effect("does not advertise the mDNS name from inside WSL", () =>
+    Effect.gen(function* () {
+      const targets = yield* resolveTargets({
+        sshd: { ipv4: true, ipv6: true },
+        tailscale: { status: { exitCode: 1, stdout: "" }, prefs: { exitCode: 1, stdout: "" } },
+        hostname: "win-pc",
+        username: "t3-user",
+        environment: { WSL_DISTRO_NAME: "Ubuntu", WSL_INTEROP: "/run/WSL/1_interop" },
+      });
+      expect(targets.map((target) => target.kind)).not.toContain("mdns");
+      expect(targets).toEqual([{ kind: "wsl", host: "Ubuntu" }]);
+    }),
+  );
+
+  it.effect("advertises the WSL distro after SSH targets, even without sshd", () =>
+    Effect.gen(function* () {
+      const targets = yield* resolveTargets({
+        sshd: { ipv4: false, ipv6: false },
+        tailscale: TAILSCALE_SSH,
+        hostname: "win-pc",
+        username: "t3-user",
+        environment: { WSL_DISTRO_NAME: "Ubuntu" },
+      });
+      expect(targets).toEqual([
+        { kind: "tailscale", host: "bb-1.tail1234.ts.net", username: "t3-user" },
+        { kind: "wsl", host: "Ubuntu" },
+      ]);
+    }),
+  );
+
+  it.effect("does not advertise the mDNS name from a WSL service without WSL env vars", () =>
+    Effect.gen(function* () {
+      const targets = yield* resolveTargets({
+        sshd: { ipv4: true, ipv6: true },
+        tailscale: TAILSCALE_UP,
+        hostname: "win-pc",
+        username: "t3-user",
+        kernelRelease: "6.6.87.2-microsoft-standard-WSL2",
+      });
+      expect(targets).toEqual([
+        { kind: "tailscale", host: "bb-1.tail1234.ts.net", username: "t3-user" },
+      ]);
     }),
   );
 });

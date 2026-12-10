@@ -26,7 +26,7 @@ export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const net = yield* NetService.NetService;
 
-  const discoverTargets = Effect.gen(function* () {
+  const discoverSshTargets = Effect.gen(function* () {
     // Check both loopback families: sshd can be bound IPv6-only.
     const sshdListening = yield* Effect.zipWith(
       net.hasListenerOnHost(SSH_PORT, "127.0.0.1"),
@@ -76,6 +76,15 @@ export const make = Effect.gen(function* () {
       });
     }
 
+    // Under WSL2 NAT, <hostname>.local resolves to the Windows host, not the distro.
+    // Services started by systemd lack the WSL env vars; the kernel release does not.
+    const env = yield* HostProcess.Environment;
+    const isWsl =
+      env.WSL_DISTRO_NAME !== undefined ||
+      env.WSL_INTEROP !== undefined ||
+      (yield* HostProcess.KernelRelease).toLowerCase().includes("microsoft");
+    if (isWsl) return targets;
+
     // hostname() may be an FQDN; mDNS always uses <first-label>.local.
     const hostname = yield* HostProcess.Hostname;
     const shortHostname = hostname.split(".")[0]?.trim();
@@ -88,6 +97,15 @@ export const make = Effect.gen(function* () {
     }
 
     return targets;
+  });
+
+  // Last, so a client that cannot use it (anything but Windows on the same PC) takes an SSH target.
+  const discoverTargets = Effect.gen(function* () {
+    const targets = yield* discoverSshTargets;
+    const distro = (yield* HostProcess.Environment).WSL_DISTRO_NAME?.trim();
+    return distro === undefined || distro.length === 0
+      ? targets
+      : [...targets, { kind: "wsl" as const, host: distro }];
   });
 
   // Advertised on every client connect; probing sshd and tailscaled is slow

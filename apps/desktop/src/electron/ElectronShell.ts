@@ -35,6 +35,9 @@ const isAppLaunchUrl = (url: URL) =>
 // Zed embeds [user@]host in the path; reject passwords and ports there.
 const ZED_SSH_PATHNAME = /^\/(?:[^/@:]+@)?[^/@:]+\/.*$/;
 
+// Remote-SSH, and Remote-WSL for a T3 server in a distro on this PC.
+const VSCODE_REMOTE_AUTHORITIES = ["/ssh-remote+", "/wsl+"];
+
 const isRemoteEditorUrl = (url: URL) =>
   REMOTE_EDITOR_PROTOCOLS.has(url.protocol) &&
   url.username.length === 0 &&
@@ -46,8 +49,9 @@ const isRemoteEditorUrl = (url: URL) =>
         url.pathname === "/ssh/environment" &&
         (url.searchParams.get("h") ?? "").length > 0
       : url.host === "vscode-remote" &&
-        url.pathname.startsWith("/ssh-remote+") &&
-        url.pathname.length > "/ssh-remote+".length);
+        VSCODE_REMOTE_AUTHORITIES.some(
+          (prefix) => url.pathname.startsWith(prefix) && url.pathname.length > prefix.length,
+        ));
 
 export function parseSafeExternalUrl(rawUrl: unknown): Option.Option<string> {
   if (typeof rawUrl !== "string") {
