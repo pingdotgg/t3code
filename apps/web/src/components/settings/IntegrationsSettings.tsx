@@ -3,7 +3,7 @@ import {
   ConnectionTransientError,
 } from "@t3tools/client-runtime/connection";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import { EnvironmentRpcUnavailableError, isRpcClientError } from "@t3tools/client-runtime/rpc";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -141,9 +141,12 @@ export interface ServerProfileData {
   readonly clear: (environmentId: EnvironmentId, profileId: string) => Promise<void>;
 }
 
-const isEnvironmentUnreachable = Schema.is(
+const isConnectionUnavailable = Schema.is(
   Schema.Union([ConnectionTransientError, ConnectionBlockedError, EnvironmentRpcUnavailableError]),
 );
+// An RpcClientError is a dropped socket, not an answer from the server.
+const isEnvironmentUnreachable = (cause: unknown) =>
+  isConnectionUnavailable(cause) || isRpcClientError(cause);
 
 /** Environments whose copy was not deleted. `unreachable` copies are left in place on that machine. */
 export interface BrowserProfileDataFailures {
@@ -1330,10 +1333,16 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
         toastManager.add({
           type: "error",
           title: gt`Could not clear ${{ name }}'s data`,
-          description:
+          description: [
             failed.length > 0
               ? gt`Its data on ${{ environments: environmentNames(failed) }} could not be deleted.`
-              : gt`Couldn't reach ${{ environments: environmentNames(unreachable) }}.`,
+              : null,
+            unreachable.length > 0
+              ? gt`Couldn't reach ${{ environments: environmentNames(unreachable) }}.`
+              : null,
+          ]
+            .filter((line) => line !== null)
+            .join(" "),
         });
       })
       .catch(() => {
@@ -1665,7 +1674,8 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
               <p aria-live="polite" className="text-sm text-destructive">
                 {profileRemovalError.message}
               </p>
-            ) : disconnectedServerEnvironmentIds.length > 0 ? (
+            ) : null}
+            {disconnectedServerEnvironmentIds.length > 0 ? (
               <Alert variant="warning">
                 <TriangleAlertIcon />
                 <AlertDescription>
@@ -1700,8 +1710,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
             >
               {profileRemovalInFlight
                 ? gt`Removing…`
-                : removeAnyway ||
-                    (profileRemovalError === null && disconnectedServerEnvironmentIds.length > 0)
+                : removeAnyway || disconnectedServerEnvironmentIds.length > 0
                   ? gt`Remove anyway`
                   : gt`Remove profile`}
             </Button>
