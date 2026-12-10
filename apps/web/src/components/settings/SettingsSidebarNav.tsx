@@ -7,6 +7,7 @@ import {
   type ComponentType,
   type KeyboardEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   ArchiveIcon,
   FlaskConicalIcon,
@@ -146,6 +147,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const currentHash = useLocation({ select: (location) => location.hash });
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
@@ -278,10 +280,20 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     }
   };
 
+  const handleNavKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (!compactSearchOpen || isSearching || !window.matchMedia("(width < 48rem)").matches) return;
+    event.preventDefault();
+    event.stopPropagation();
+    flushSync(() => setCompactSearchOpen(false));
+    if (event.target === searchInputRef.current) compactSearchButtonRef.current?.focus();
+  };
+
   return (
     <nav
       {...navArea}
       role="navigation"
+      onKeyDown={handleNavKeyDown}
       onBlur={(event) => {
         if (!isSearching && !event.currentTarget.contains(event.relatedTarget)) {
           setCompactSearchOpen(false);
@@ -423,6 +435,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                   <SidebarMenu className="md:hidden">
                     <SidebarMenuItem>
                       <SidebarMenuButton
+                        ref={compactSearchButtonRef}
                         aria-label={gt`Search settings`}
                         onClick={() => setCompactSearchOpen(true)}
                       >
