@@ -33,6 +33,8 @@ import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as ProjectService from "./project/ProjectService.ts";
+import * as WorktreeRestore from "./workspace/restoreMissingWorktree.ts";
 import * as Settings from "./serverSettings.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
@@ -2861,13 +2863,51 @@ describe("storage cleanup reports and local file policies", () => {
           Effect.provide(Settings.ServerSettingsService.layerTest()),
         );
         expect(yield* canRestore(worktree.path)).toBe(true);
-        yield* git.createWorktree({ cwd: primary, refName: "t3-owned", path: worktree.path });
+        const restoreLayer = WorktreeRestore.layerThreadWorktreeRestore.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Settings.ServerSettingsService.layerTest(),
+              Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) }),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () => Effect.succeedSome({ workspaceRoot: primary } as never),
+              }),
+              Layer.mock(GitWorkflowService.GitWorkflowService)({
+                pruneWorktrees: git.pruneWorktrees,
+                listLocalBranchNames: () => Effect.succeed(["t3-owned"]),
+                createWorktree: (input, options) =>
+                  git.createWorktree(input, options).pipe(Effect.andThen(Effect.interrupt)),
+                updateWorktreeSubmodules: ({ worktreePath }) =>
+                  git.updateWorktreeSubmodules(worktreePath),
+              }),
+            ),
+          ),
+        );
+        const restore = WorktreeRestore.ThreadWorktreeRestore.use((service) =>
+          service.restore(owned),
+        ).pipe(Effect.provide(restoreLayer));
+        expect((yield* Effect.exit(restore))._tag).toBe("Failure");
         expect(yield* fs.exists(`${worktree.path}/tracked.txt`)).toBe(true);
+        const adminDir = (yield* command(worktree.path, [
+          "rev-parse",
+          "--absolute-git-dir",
+        ])).stdout.trim();
+        const pendingSubmodules = path.join(adminDir, "t3-submodules-pending");
+        expect(yield* fs.exists(pendingSubmodules)).toBe(true);
+        yield* restore;
+        expect(yield* fs.exists(pendingSubmodules)).toBe(false);
 
         // Git assigns a fresh admin directory even when the manual checkout uses the old path and branch.
         yield* command(primary, ["worktree", "remove", worktree.path]);
         yield* command(primary, ["worktree", "add", worktree.path, "t3-owned"]);
         expect(yield* canRestore(worktree.path)).toBe(false);
+        const replacementAdminDir = (yield* command(worktree.path, [
+          "rev-parse",
+          "--absolute-git-dir",
+        ])).stdout.trim();
+        const replacementPending = path.join(replacementAdminDir, "t3-submodules-pending");
+        yield* fs.writeFileString(replacementPending, "");
+        yield* restore;
+        expect(yield* fs.exists(replacementPending)).toBe(true);
         const replacement = yield* fixture.service.runNow;
         expect(replacement.entries.find((entry) => entry.path === worktree.path)?.outcome).toBe(
           "kept",
