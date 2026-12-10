@@ -12045,6 +12045,67 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     );
 
+    it.effect("reactivates a blocked goal on /goal resume", () =>
+      Effect.gen(function* () {
+        const requests: Array<[string, unknown]> = [];
+        const transcript = makeCodexReplayTranscript({
+          scenario: "goal-resume-blocked",
+          entries: [
+            ...sessionStart,
+            ...request(
+              3,
+              "thread/goal/get",
+              { threadId: nativeThreadId },
+              { goal: codexGoal("blocked", 10) },
+            ),
+            ...withReplayRequestId(
+              codexReplayPreamble({ nativeThreadId, nativeTurnId: "resume-turn", prompt: "" })
+                .slice(5)
+                .map((entry) =>
+                  entry.type === "expect_outbound" && entry.label === "turn/start"
+                    ? {
+                        ...entry,
+                        frame: {
+                          ...entry.frame,
+                          params: { ...(entry.frame.params as object), input: [] },
+                        },
+                      }
+                    : entry,
+                ),
+              4,
+            ),
+            ...request(
+              5,
+              "thread/goal/set",
+              { threadId: nativeThreadId, status: "active" },
+              { goal: codexGoal("active", 10) },
+            ),
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript, undefined, (method, params) =>
+          Effect.sync(() => {
+            requests.push([method, params]);
+          }),
+        );
+        yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "/goal resume"));
+
+        assert.deepInclude(requests, [
+          "thread/goal/set",
+          { threadId: nativeThreadId, status: "active" },
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
     it.effect("moves a Stop that names an earlier goal turn to the turn Codex continued with", () =>
       Effect.gen(function* () {
         const prompt = "Keep going";
