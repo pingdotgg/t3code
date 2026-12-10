@@ -29,6 +29,7 @@ private constructor(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var dirtySource = false
   private var onMessageListener: Callback<(data: String) -> Unit>? = null
+  private var onOpenLinkListener: Callback<(url: String) -> Unit>? = null
   private var onLoadEndListener: Callback<(url: String) -> Unit>? = null
   private var onLoadErrorListener: Callback<(status: Double, description: String) -> Unit>? = null
   private var onTerminateListener: Callback<() -> Unit>? = null
@@ -99,6 +100,10 @@ private constructor(
     onMessageListener = listener
   }
 
+  override fun setOnOpenLink(listener: Callback<(url: String) -> Unit>?) {
+    onOpenLinkListener = listener
+  }
+
   override fun setOnLoadEnd(listener: Callback<(url: String) -> Unit>?) {
     onLoadEndListener = listener
   }
@@ -137,7 +142,10 @@ private constructor(
         if (target == "about:blank") return false
         val normalized = target.substringBefore('#').trimEnd('/')
         if (allowedURLs.isNotEmpty() && allowedURLs.none { it.substringBefore('#').trimEnd('/') == normalized }) {
-          if (opensLinksExternally) {
+          val onOpenLink = onOpenLinkListener
+          if (opensLinksExternally && onOpenLink != null) {
+            onOpenLink.callAndForget(target)
+          } else if (opensLinksExternally) {
             runCatching {
               val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

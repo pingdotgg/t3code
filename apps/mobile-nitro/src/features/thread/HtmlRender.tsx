@@ -7,12 +7,14 @@ import {
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -22,6 +24,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
+import { openThreadLink } from "./MessageMarkdown.tsx";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -67,15 +70,19 @@ function htmlRenderResource(attachmentId: string, title: string) {
 }
 
 /**
- * An agent's HTML render: only its own document may load in the top frame, and links it opens go
- * to Safari. Theme changes reach the loaded page as host-context messages.
+ * An agent's HTML render: only its own document may load in the top frame. A link the reader taps
+ * opens a thread of the render's own environment in the app, and anything else in Safari. Theme
+ * changes reach the loaded page as host-context messages.
  */
 function HtmlRenderFrame(props: {
   readonly uri: string;
   readonly nested: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -129,6 +136,16 @@ function HtmlRenderFrame(props: {
         }}
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
+        // The native view reports tapped links and new windows only, never a message from the page.
+        onOpenLink={(url) => {
+          const { environmentId, threadId } = props;
+          const link = parseThreadLinkHref(url);
+          if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
+            openThreadLink(navigation, { environmentId, threadId }, link);
+          } else if (/^(?:https?|mailto):/i.test(url)) {
+            void t3Platform().openURL(url);
+          }
+        }}
         onMessage={(data) => {
           const next = props.nested ? readOverflowMessage(data) : null;
           if (next !== null) setOverflow(next);
@@ -229,6 +246,8 @@ export function TimelineHtmlRender(props: {
             key={`${uri}:${attempt}`}
             uri={uri}
             nested
+            environmentId={props.environmentId}
+            threadId={props.threadId}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (
@@ -271,7 +290,13 @@ export function HtmlRenderScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {uri !== null && !failed ? (
-        <HtmlRenderFrame uri={uri} nested={false} onLoadError={() => setFailed(true)} />
+        <HtmlRenderFrame
+          uri={uri}
+          nested={false}
+          environmentId={params.environmentId}
+          threadId={params.threadId}
+          onLoadError={() => setFailed(true)}
+        />
       ) : failed || asset._tag === "Failure" ? (
         <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           <Text fontSize={14} color={theme.muted}>

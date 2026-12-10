@@ -1,5 +1,6 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
@@ -11,6 +12,7 @@ import {
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
@@ -22,8 +24,11 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { resolveThreadLink } from "../../state/entities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { useOpenThreadLink } from "./useOpenThreadLink";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -98,10 +103,13 @@ export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
+  /** The render's environment; only its threads open from the page's thread links. */
+  readonly environmentId: EnvironmentId | null;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
+  const openThreadLink = useOpenThreadLink(props.environmentId);
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -163,7 +171,22 @@ export function HtmlRenderWebView(props: {
           withoutFragment(request.url) === withoutFragment(props.uri)
         }
         onOpenWindow={(event) => {
+          // Only a tapped link gets here: the page posts no link messages, and the WebView
+          // refuses new windows that scripts open without a tap.
           const url = event.nativeEvent.targetUrl;
+          const { environmentId } = props;
+          const link = parseThreadLinkHref(url);
+          if (
+            environmentId !== null &&
+            link !== null &&
+            (link.environmentId ?? environmentId) === environmentId
+          ) {
+            openThreadLink(
+              resolveThreadLink((atom) => appAtomRegistry.get(atom), link, environmentId) ??
+                scopeThreadRef(environmentId, link.threadId),
+            );
+            return;
+          }
           if (/^https?:/i.test(url)) void openLink(url);
         }}
         onLoadEnd={() => {
@@ -278,6 +301,7 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
+            environmentId={props.environmentId}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (
