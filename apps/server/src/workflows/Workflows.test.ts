@@ -423,7 +423,9 @@ const control = [
     "keeper",
     {
       version: 1,
-      payload: Schema.Struct({ act: Schema.Literals(["look", "open", "dismiss", "leave"]) }),
+      payload: Schema.Struct({
+        act: Schema.Literals(["look", "page", "open", "dismiss", "leave"]),
+      }),
       returns: Schema.Json,
     },
     (payload, run) =>
@@ -431,6 +433,19 @@ const control = [
         "act",
         { returns: Schema.Json, ...once },
         Effect.gen(function* () {
+          if (payload.act === "page") {
+            const keys: Array<string> = [];
+            let before: string | undefined;
+            let pages = 0;
+            while (true) {
+              const page = yield* runs({ workflow: gate, keyPrefix: "visit/", limit: 2, before });
+              pages++;
+              keys.push(...page.map((visit) => visit.key));
+              if (page.length < 2) break;
+              before = page.at(-1)!.id;
+            }
+            return { pages, keys: keys.toSorted() };
+          }
           const waiting = yield* runs({ workflow: gate, keyPrefix: "visit/" });
           if (payload.act === "open") return yield* signalAll({ channel: "north" }, "go on");
           if (payload.act === "leave") return yield* Effect.as(cancel(run.id, "done here"), null);
@@ -2886,7 +2901,7 @@ it.effect("a step finds runs by their key, wakes everyone at a key, and cancels 
         const workflows = yield* Workflows.Workflows;
         const visit = (key: string, at: string) =>
           workflows.start("gate", { gate: at }, { idempotencyKey: key });
-        const keeper = Effect.fn(function* (act: "look" | "open" | "dismiss" | "leave") {
+        const keeper = Effect.fn(function* (act: "look" | "page" | "open" | "dismiss" | "leave") {
           const run = yield* workflows.start("keeper", { act }, { idempotencyKey: act });
           return yield* workflows.waitFor(run.runId, status("completed", "paused"));
         });
@@ -2904,6 +2919,23 @@ it.effect("a step finds runs by their key, wakes everyone at a key, and cancels 
           "visit/2 waiting",
           "visit/3 waiting",
         ]);
+        assert.deepStrictEqual((yield* keeper("page")).result, {
+          pages: 2,
+          keys: ["visit/1", "visit/2", "visit/3"],
+        });
+        // The server's own list pages the same way.
+        const listed = (yield* workflows.list({ limit: 500 })).map((run) => run.runId);
+        const firstPage = yield* workflows.list({ limit: 2 });
+        const rest = yield* workflows.list({ before: firstPage[1]!.runId, limit: 500 });
+        assert.deepStrictEqual(
+          [...firstPage, ...rest].map((run) => run.runId),
+          listed,
+        );
+        assert.lengthOf(listed, 6);
+        const unknown = yield* workflows
+          .list({ before: "no-such-run", limit: 2 })
+          .pipe(Effect.flip);
+        assert.equal(unknown._tag, "WorkflowInputError");
         // Both at the north gate go through on one signal; the one at the south gate stays.
         assert.equal((yield* keeper("open")).result, 2);
         for (const run of [one, two]) {
