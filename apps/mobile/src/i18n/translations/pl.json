@@ -9015,7 +9015,6 @@
   "8596c2ed86e11334": "Nieprawidłowa odpowiedź strumienia mowy.",
   "f821e2d5a7b9f13b": "Połączenie głosowe zostało zamknięte. Nagraj ponownie.",
   "08a665e9d68c0120": "Nie udało się połączyć z transkrypcją na żywo.",
-  "83d4b58f3b272668": "Nagrania głosowe są ograniczone do pięciu minut.",
   "e5dd1bc7e06d05c5": "Nie udało się wysłać audio z mikrofonu.",
   "2aa7bc5b038bc9b2": "Nie udało się zakończyć transkrypcji na żywo.",
   "35bce3e0c031e2f9": "Kompaktowanie kontekstu nie powiodło się",
@@ -15187,5 +15186,17 @@
       "v": "v"
     },
     "% wykorzystano do tej pory"
+  ],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " działają"],
+        "many": [["count"], " działa"],
+        "one": [["count"], " działa"],
+        "other": [["count"], " działa"]
+      }
+    ]
   ]
 }

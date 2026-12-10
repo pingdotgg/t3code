@@ -39,7 +39,6 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly getStreamingEnabled: () => boolean;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
-  readonly onDurationLimit: () => void;
   readonly onText: (text: SpeechStreamText) => void;
   readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
 }) {
@@ -165,7 +164,6 @@ export function createAppleSpeechVoiceInputPlatform(input: {
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
-  readonly onDurationLimit: () => void;
   readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
 }) {
   return createBrowserPcmCapture(input, async ({ signal }) => {

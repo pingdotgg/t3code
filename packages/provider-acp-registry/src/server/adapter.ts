@@ -1,8 +1,4 @@
-import {
-  extractClaudeSubagentUpdate,
-  extractClaudeSubagentSessionEvent,
-  isClaudeProvisionalSubagentTool,
-} from "./claudeAcp.ts";
+import { extractClaudeSubagentUpdate, isClaudeProvisionalSubagentTool } from "./claudeAcp.ts";
 import {
   normalizeDevinSessionUpdate,
   normalizeDevinToolCall,
@@ -14,6 +10,7 @@ import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
+import { extractAcpSubagentSessionEvent } from "./subagentSessions.ts";
 import {
   copilotClientCapabilitiesMeta,
   extractCopilotSubagentUpdate,
@@ -306,12 +303,13 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
             ),
         }),
     ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
+    // Both take effect only when the agent negotiates ACP v2.
+    followAgentWorkState: true,
+    extractSubagentSessionEvent: extractAcpSubagentSessionEvent,
     ...(isClaude
       ? {
-          followAgentWorkState: true,
           extractSubagentUpdate: extractClaudeSubagentUpdate,
           isProvisionalSubagentTool: isClaudeProvisionalSubagentTool,
-          extractSubagentSessionEvent: extractClaudeSubagentSessionEvent,
         }
       : {}),
     // Hermes replies on the root session when a background process it started exits; no

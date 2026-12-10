@@ -8103,7 +8103,6 @@
   "8596c2ed86e11334": "Invalid speech stream response.",
   "f821e2d5a7b9f13b": "The voice connection closed. Please record again.",
   "08a665e9d68c0120": "Could not connect to live transcription.",
-  "83d4b58f3b272668": "Voice recordings are limited to five minutes.",
   "e5dd1bc7e06d05c5": "Could not send microphone audio.",
   "2aa7bc5b038bc9b2": "Could not finish live transcription.",
   "35bce3e0c031e2f9": "Context compaction failed",
@@ -13881,5 +13880,8 @@
       "v": "v"
     },
     "% used by now"
+  ],
+  "7a101aceb8045610": [
+    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
   ]
 }
