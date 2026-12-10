@@ -41,7 +41,7 @@ export const make = Effect.gen(function* () {
       userMessageId,
     );
     if (message?.scheduledTaskId === undefined) return null;
-    const task = yield* scheduledTasks.find(message.scheduledTaskId);
+    const task = yield* scheduledTasks.findSettled(message.scheduledTaskId);
     if (
       task === null ||
       !task.enabled ||

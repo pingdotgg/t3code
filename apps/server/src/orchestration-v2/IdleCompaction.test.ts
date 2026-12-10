@@ -40,7 +40,7 @@ const instanceId = ProviderInstanceId.make("claudeAgent");
 const providerThreadId = ProviderThreadId.make("provider-thread");
 const modelSelection = { instanceId, model: "claude-opus-5-5" };
 const noScheduledTasks = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-  find: () => Effect.succeed(null),
+  findSettled: () => Effect.succeed(null),
 });
 
 function records(
@@ -504,7 +504,7 @@ describe("IdleCompactionService", () => {
           getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, idleCompaction: "onReturn" }),
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          find: () =>
+          findSettled: () =>
             Effect.succeed({
               id: taskId,
               title: "Daily check",
