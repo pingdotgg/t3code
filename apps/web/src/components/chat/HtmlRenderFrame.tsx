@@ -106,6 +106,7 @@ export function HtmlRenderFrame(props: {
             src={src}
             title={title}
             threadRef={props.threadRef}
+            renderId={attachmentId}
             className="block size-full"
             containScroll
             awaitingHeight={knownHeight === undefined}

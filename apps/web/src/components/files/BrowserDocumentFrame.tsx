@@ -19,10 +19,13 @@ import {
   htmlRenderThemeMessage,
   htmlRenderHeightFollower,
   htmlRenderResult,
+  htmlRenderStateMessage,
+  isHtmlRenderStateRequest,
   readHtmlRenderContentSize,
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
+  readHtmlRenderStateChange,
 } from "@t3tools/shared/htmlRender";
 import {
   isMacPlatform,
@@ -50,6 +53,11 @@ import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
+import {
+  htmlRenderStateKey,
+  readHtmlRenderState,
+  writeHtmlRenderState,
+} from "~/htmlRenderStateStore";
 import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
@@ -364,6 +372,8 @@ export function HtmlRenderDocument(props: {
   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
+  /** The HTML render's id; with `threadRef`, keeps the page's state across remounts and reloads. */
+  readonly renderId?: string | undefined;
   readonly onContentHeight?: (
     displayHeight: number,
     measured: { readonly width: number | undefined; readonly height: number },
@@ -495,6 +505,20 @@ export function HtmlRenderDocument(props: {
     if (size !== undefined) {
       report("hasHeight");
       props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
+      return;
+    }
+    const stateKey =
+      props.threadRef !== undefined && props.renderId !== undefined
+        ? htmlRenderStateKey(props.threadRef, props.renderId)
+        : null;
+    const state = readHtmlRenderStateChange(event.data);
+    if (state !== undefined) {
+      if (stateKey !== null) writeHtmlRenderState(stateKey, state);
+      return;
+    }
+    if (isHtmlRenderStateRequest(event.data)) {
+      const saved = stateKey === null ? null : readHtmlRenderState(stateKey);
+      if (saved !== null) frame.contentWindow?.postMessage(htmlRenderStateMessage(saved), "*");
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;

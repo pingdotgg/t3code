@@ -301,6 +301,12 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
   "Let content set height; vh or height:100% on html/body is rejected or loops.",
 ].join(" ");
 
+// A sandboxed page has no storage of its own, so the host keeps a page-defined state string for it.
+const STATE_CHANGED_METHOD = "t3/notifications/state-changed";
+const STATE_REQUEST_METHOD = "t3/notifications/state-request";
+const STATE_METHOD = "t3/notifications/state";
+export const HTML_RENDER_STATE_MAX_LENGTH = 64 * 1024;
+
 export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
 
 // Served with the fullscreen document so previously published pages get the bridge too.
@@ -347,6 +353,31 @@ export function htmlRenderHeightFollower() {
     previous = height;
     return held ?? height;
   };
+}
+
+function readHtmlRenderNotification(data: unknown, method: string) {
+  if (typeof data !== "object" || data === null) return undefined;
+  const message = data as Record<string, unknown>;
+  if (message.jsonrpc !== "2.0" || message.method !== method) return undefined;
+  return typeof message.params === "object" && message.params !== null
+    ? (message.params as Record<string, unknown>)
+    : {};
+}
+
+/** The page's new state, or undefined for any other message or a state over the size cap. */
+export function readHtmlRenderStateChange(data: unknown): string | undefined {
+  const state = readHtmlRenderNotification(data, STATE_CHANGED_METHOD)?.state;
+  return typeof state === "string" && state.length <= HTML_RENDER_STATE_MAX_LENGTH
+    ? state
+    : undefined;
+}
+
+export function isHtmlRenderStateRequest(data: unknown): boolean {
+  return readHtmlRenderNotification(data, STATE_REQUEST_METHOD) !== undefined;
+}
+
+export function htmlRenderStateMessage(state: string) {
+  return { jsonrpc: "2.0", method: STATE_METHOD, params: { state } } as const;
 }
 
 export function readHtmlRenderLinkRequest(data: unknown):
