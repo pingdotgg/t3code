@@ -304,6 +304,9 @@ vi.mock("../components/ui/FilePreviewModal", () => ({
 vi.mock("../components/ui/Toast", () => ({ Toast: () => null }));
 vi.mock("../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
 vi.mock("../components/ComposerContextSheet", () => ({}));
+vi.mock("../features/spaces/SpacesSaveToPageButton", () => ({
+  SpacesSaveToPageButton: () => null,
+}));
 vi.mock("../native/useOpenPullRequest", () => ({ useOpenPullRequest: () => vi.fn() }));
 vi.mock("../native/useMarkdownImageSource", () => ({ useMarkdownImageSource: () => vi.fn() }));
 vi.mock("../native/useEnrichedLinkVariants", () => ({

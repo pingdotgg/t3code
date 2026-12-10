@@ -6,10 +6,16 @@ import type {
   PageContextRecord,
   SpaceContextSelector,
 } from "@t2code/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useState } from "react";
 import { Switch, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
+import { environmentPresentations } from "../../state/presentation";
+import { useEnvironmentQuery } from "../../state/query";
+import { spacesEnvironment } from "../../state/spaces";
+import { useThreadSelection } from "../../state/use-thread-selection";
 import { MobileSpaceReferenceNavigation } from "./references";
+import { editedInSession } from "./saveToPage";
 import { SpacesReferenceOpen } from "./SpacesReferences";
 
 export function SpaceChatContext({
@@ -24,6 +30,19 @@ export function SpaceChatContext({
   onOpen: () => void;
 }) {
   const gt = useGT();
+  const { selectedThreadRef } = useThreadSelection();
+  const sessionsEnabled =
+    useAtomValue(environmentPresentations.presentationAtom(entry.environmentId))?.serverConfig
+      ?.environment.capabilities.spaces?.features?.pageSessions === true &&
+    selectedThreadRef?.environmentId === entry.environmentId;
+  const sessions = useEnvironmentQuery(
+    sessionsEnabled && selectedThreadRef
+      ? spacesEnvironment.pageSessions({
+          environmentId: entry.environmentId,
+          input: { environmentId: entry.environmentId, threadId: selectedThreadRef.threadId },
+        })
+      : null,
+  );
 
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const [model] = useState(
@@ -98,6 +117,11 @@ export function SpaceChatContext({
           ) : null}
         </>
       )}
+      {editedInSession(sessions.data, "pageId" in entry ? entry.pageId : undefined) ? (
+        <Text className="text-foreground-muted">
+          <T>Edited in this session</T>
+        </Text>
+      ) : null}
       <SpacesReferenceOpen model={model} environmentId={entry.environmentId} />
       <Text className="text-foreground-muted">
         <T>A block outside the loaded window requires manual First/Next browsing.</T>

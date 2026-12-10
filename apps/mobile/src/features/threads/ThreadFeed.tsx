@@ -64,6 +64,7 @@ import { parseWorkflowRunHref } from "@t2code/shared/workflowRunLinks";
 import { formatComposerContextHref, parseComposerContextHref, collectComposerContextReferences, replaceComposerContextReferences, formatComposerContextReference, sanitizeComposerContextLabel } from "@t2code/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
+import { SpacesSaveToPageButton } from "../spaces/SpacesSaveToPageButton";
 import { composerContextEntry, spaceContextEntry } from "../../lib/composerSpaceContext";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t2code/shared/codexArtifactTemplates";
@@ -3649,7 +3650,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       path: fileRoutePathSegments(path),
     });
   };
-  // The message's own server serves T3 Code, so its thread routes open here too.
+  // The message's own server serves T2 Code, so its thread routes open here too.
   const parseMessageThreadLink = (href: string) => {
     const connection = appAtomRegistry.get(
       environmentSession.preparedConnectionValueAtom(props.environmentId),
