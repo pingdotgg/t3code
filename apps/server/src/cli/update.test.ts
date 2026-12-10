@@ -199,36 +199,56 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
 });
 
 it.layer(NodeServices.layer)("t3 update launcher", (it) => {
-  it.effect("replaces a legacy symlink with a script that execs the new version", () =>
+  it.effect.each([
+    { home: "the physical T3 home", symlinked: false },
+    { home: "a symlink to the T3 home", symlinked: true },
+  ])("updates the version a legacy symlink runs using $home", ({ symlinked }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const oldExe = path.join(root, "runtime/versions/1.0.0/t3");
-      const newExe = path.join(root, "runtime/versions/2.0.0/t3");
+      const home = path.join(root, "home");
+      const alias = path.join(root, "home-link");
+      const baseDir = symlinked ? alias : home;
+      const oldExe = path.join(home, "runtime/versions/1.0.0/t3");
+      const newExe = path.join(baseDir, "runtime/versions/2.0.0/t3");
       const launcher = path.join(root, "bin/t3");
-      for (const file of [oldExe, newExe]) {
+      yield* fs.makeDirectory(home);
+      if (symlinked) yield* fs.symlink(home, alias);
+      const executable = (version: string) => `#!/bin/sh\necho 't3 v${version}'\n`;
+      for (const [file, version] of [
+        [oldExe, "1.0.0"],
+        [newExe, "2.0.0"],
+      ] as const) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-        yield* fs.writeFileString(file, "");
+        yield* fs.writeFileString(file, executable(version), { mode: 0o755 });
       }
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.symlink(oldExe, launcher);
       const script = path.join(root, "bin/t3-script");
       yield* fs.writeFileString(script, posixLauncherScript(oldExe), { mode: 0o755 });
-      yield* fs.writeFileString(path.join(root, "runtime/launchers"), `${script}\n`);
+      yield* fs.writeFileString(path.join(home, "runtime/launchers"), `${script}\n`);
 
       const repointed = yield* repointLauncher({
         launchedAs: launcher,
-        baseDir: root,
+        baseDir,
         targetEntryPath: newExe,
       });
 
+      // Windows cannot exec a #!/bin/sh script.
+      if (HostProcess.Platform.defaultValue() !== "win32") {
+        assert.equal(
+          (yield* spawner.string(ChildProcess.make(launcher, ["--version"]))).trim(),
+          "t3 v2.0.0",
+        );
+      }
       assert.deepStrictEqual(Option.getOrUndefined(repointed), launcher);
       for (const file of [launcher, script]) {
         assert.equal(yield* fs.readFileString(file), posixLauncherScript(newExe));
       }
       // Replaced, not written through.
-      assert.equal(yield* fs.readFileString(oldExe), "");
+      assert.equal(yield* fs.readFileString(oldExe), executable("1.0.0"));
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
