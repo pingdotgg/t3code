@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
+import { RelayEnvironmentConnectNotAuthorizedError } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -7,15 +8,19 @@ import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
 import * as RpcSession from "../rpc/session.ts";
-import type { ConnectionCatalogEntry } from "./catalog.ts";
+import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
+import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import * as ConnectionDriver from "./driver.ts";
+import { mapManagedRelayError } from "./errors.ts";
 import {
   BearerConnectionTarget,
   ConnectionBlockedError,
   ConnectionTransientError,
   RelayConnectionTarget,
   SshConnectionTarget,
+  AVAILABLE_CONNECTION_STATE,
   type PreparedConnection,
 } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
@@ -35,6 +40,68 @@ const ENTRY: ConnectionCatalogEntry = {
 };
 
 describe("ConnectionDriver", () => {
+  it.effect("a host unlinked from T3 Connect is diagnosed on the found route that was tried", () =>
+    Effect.gen(function* () {
+      const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
+      const found = (connectionId: string, httpBaseUrl: string, tailscale: boolean) => ({
+        target: new BearerConnectionTarget({ ...environment, connectionId }),
+        profile: Option.some(
+          new BearerConnectionProfile({
+            ...environment,
+            connectionId,
+            httpBaseUrl,
+            wsBaseUrl: httpBaseUrl.replace("http", "ws"),
+            learned: true,
+            authorization: "t3-connect",
+            ...(tailscale ? { network: "tailscale" as const } : {}),
+          }),
+        ),
+      });
+      const tailscale = found("learned:tailscale", "http://100.64.0.2:3773/", true);
+      const lan = found("learned:lan", "http://192.168.1.2:3773/", false);
+      // What resolving a T3 Connect token answers once the host is unlinked, on every route.
+      const relayError = new RelayEnvironmentConnectNotAuthorizedError({
+        code: "environment_connect_not_authorized",
+        reason: "environment_link_not_found",
+        traceId: "trace-1",
+      });
+      const notLinked = mapManagedRelayError(
+        new ManagedRelayRequestFailedError({
+          action: "connect relay environment",
+          cause: relayError,
+          relayError,
+        }),
+      );
+      const failure = yield* ConnectionDriver.connectOverRoutes(
+        {
+          ...tailscale,
+          enabled: true,
+          alternateRoutes: [
+            lan,
+            { target: new RelayConnectionTarget(environment), profile: Option.none() },
+          ],
+        },
+        () => Effect.succeed<ConnectionDriver.RouteCheck>("answered"),
+        () => Effect.fail(notLinked),
+      ).pipe(Effect.scoped, Effect.flip);
+
+      // Settings passes "direct" for an environment that has direct routes.
+      const diagnosis = presentConnectionDiagnosis({
+        hostLabel: "Host",
+        state: {
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          network: "online",
+          phase: "backoff",
+          attempt: 1,
+          lastFailure: failure,
+        },
+        via: "direct",
+      });
+      const route = diagnosis?.facts.find(([label]) => label === "Route")?.[1];
+      expect(route).toContain("Tailscale");
+    }),
+  );
   it.effect("a silent route's network failure does not hide an answered route's refusal", () =>
     Effect.gen(function* () {
       const refused = new ConnectionBlockedError({
