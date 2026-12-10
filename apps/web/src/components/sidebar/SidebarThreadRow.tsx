@@ -1460,7 +1460,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isRenaming
       ? "bg-transparent sidebar-rename-ring ring-inset ring-ring"
       : props.isActive
-        ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 dark:ring-1 dark:ring-inset dark:ring-sidebar-contrast-rim"
+        ? "surface-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 dark:ring-1 dark:ring-inset dark:ring-sidebar-contrast-rim"
         : isSelected || props.sweepAction !== null
           ? "surface-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
           : hasUnsentDraft

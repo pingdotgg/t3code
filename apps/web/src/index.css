@@ -1846,12 +1846,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
         )
     );
 }
+/* The pressed and the current sidebar row. A style may lay a sheen over the fill. */
 @utility surface-sidebar-row-active {
-  background: color-mix(
-    in srgb,
-    var(--sidebar-row-active) var(--appearance-contrast-base),
-    transparent
-  );
+  background:
+    var(--sidebar-row-active-sheen, none),
+    color-mix(in srgb, var(--sidebar-row-active) var(--appearance-contrast-base), transparent);
 }
 @utility surface-timeline-divider {
   background: var(--timeline-divider-fill);
@@ -5581,12 +5580,18 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
 @layer material {
   :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
     [data-app-sidebar] {
+    /* The current row is three lines tall: a smooth fall from a lit top, never the split. */
+    --sidebar-row-active-sheen: linear-gradient(rgb(255 255 255 / 0.5), rgb(0 0 0 / 0.035));
     @variant dark {
       --contrast-placeholder: color-mix(in oklab, var(--foreground) 85%, var(--background));
       --well-fill: linear-gradient(
         180deg in srgb,
         oklch(from var(--ss-background) calc(l + 0.045) c h) 0%,
         oklch(from var(--ss-background) calc(l + 0.015) c h) 100%
+      );
+      --sidebar-row-active-sheen: linear-gradient(
+        rgb(255 255 255 / 0.07),
+        rgb(255 255 255 / 0.015)
       );
     }
   }
