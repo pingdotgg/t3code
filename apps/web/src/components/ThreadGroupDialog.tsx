@@ -5,6 +5,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
 import { useState } from "react";
@@ -189,7 +190,7 @@ function ThreadGroupDialog({ request }: { request: Request }) {
                   .filter(
                     (g) =>
                       request.threads.some((t) => t.group?.id !== g.id) &&
-                      g.name.toLowerCase().includes(name.trim().toLowerCase()),
+                      foldSearchText(g.name).includes(foldSearchText(name.trim())),
                   )
                   .map((g) => (
                     <button
