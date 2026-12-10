@@ -622,9 +622,7 @@ final class MachinesViewController: ThreadListViewController {
         let top = -tableView.adjustedContentInset.top
         let offset = tableView.contentOffset.y
         let viewport = tableView.bounds.inset(by: tableView.adjustedContentInset)
-        let selected = revealedSelection != nil && revealedSelection == active?.recentChatID && !selecting &&
-            !interactingWithRows && allowsSelectionReveal && active?.displayMode == .oneBesideSecondary
-            ? tableView.indexPathForSelectedRow : nil
+        let selected = revealedRow
         let anchors = tableView.indexPathsForVisibleRows?.compactMap { path -> (row: Row, delta: CGFloat, stable: Bool, current: Bool)? in
             guard let row = source.itemIdentifier(for: path), case .thread(let id) = row,
                   let entry = fresh.entries[id] else { return nil }

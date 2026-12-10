@@ -1,6 +1,33 @@
 import UIKit
 
 private final class ThreadTableView: UITableView {
+    private var anchor: (chat: RecentChatID, path: IndexPath, y: CGFloat, height: CGFloat, viewport: CGSize)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let list = delegate as? ThreadListViewController, let chat = list.revealedSelection,
+              let path = list.revealedRow else {
+            anchor = nil
+            return
+        }
+        let viewport = bounds.inset(by: adjustedContentInset)
+        // Accessibility can measure offscreen rows long after the last snapshot.
+        // UIKit may then animate a second offset correction past the selected row.
+        if let previous = anchor, previous.chat == chat, previous.path == path,
+           previous.viewport == viewport.size, previous.height != contentSize.height, !hasUncommittedUpdates {
+            anchor = nil
+            let bottom = contentSize.height - bounds.height + adjustedContentInset.bottom
+            let target = max(-adjustedContentInset.top, min(bottom, rectForRow(at: path).minY - previous.y))
+            stopScrollingAndZooming()
+            if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
+        }
+        if let cell = cellForRow(at: path), bounds.inset(by: adjustedContentInset).contains(cell.frame) {
+            anchor = (chat, path, cell.frame.minY - contentOffset.y, contentSize.height, viewport.size)
+        } else {
+            anchor = nil
+        }
+    }
+
     // With immediate highlights, a drag on a row's button must still scroll.
     override func touchesShouldCancel(in view: UIView) -> Bool {
         view is UIButton || super.touchesShouldCancel(in: view)
@@ -133,6 +160,11 @@ class ThreadListViewController: UITableViewController {
         pendingReveal = nil
     }
 
+    override func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        pendingReveal = nil
+        return true
+    }
+
     override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate && deferredRefresh { refresh() }
     }
@@ -156,6 +188,13 @@ class ThreadListViewController: UITableViewController {
     func selectCurrent() {}
     var allowsSelectionReveal: Bool { false }
     var loadingRows: Bool { false }
+
+    var revealedRow: IndexPath? {
+        guard let revealedSelection, !selecting, !tableView.isTracking, !interactingWithRows, allowsSelectionReveal,
+              let workspace = splitViewController as? WorkspaceController, workspace.displayMode == .oneBesideSecondary,
+              workspace.recentChatID == revealedSelection else { return nil }
+        return tableView.indexPathForSelectedRow
+    }
 
     func revealSelection(_ target: RecentChatID) {
         pendingReveal = target
