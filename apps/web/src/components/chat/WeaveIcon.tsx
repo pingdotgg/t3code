@@ -1,13 +1,14 @@
-import { useEffect, useRef } from "react";
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 
 const TAU = Math.PI * 2;
+// Keep in sync with the weave-icon-animate utility in index.css.
 const PERIOD_SECONDS = 2.4;
-const RESTING_SECONDS = 1.8;
-const FRAMES_PER_PERIOD = 30;
-const FRAME_MS = (PERIOD_SECONDS * 1000) / FRAMES_PER_PERIOD;
+const FRAMES = 30;
+const RESTING_FRAME = 22;
 const SIZE = 16;
 const PAD = 4;
+const BOX = SIZE + PAD * 2;
 
 const cl = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const ss = (x: number) => {
@@ -92,28 +93,48 @@ function weave(g: ReturnType<typeof pen>, t: number) {
   }
 }
 
-function draw(canvas: HTMLCanvasElement, t: number, color: string) {
+function drawStrip(dpr: number): string {
+  const frame = Math.round(BOX * dpr);
+  const canvas = document.createElement("canvas");
+  canvas.width = frame * FRAMES;
+  canvas.height = frame;
   const ctx = canvas.getContext("2d");
-  if (ctx === null) return;
-  const dpr = Math.max(1, window.devicePixelRatio || 1);
-  const width = SIZE + PAD * 2;
-  const pixels = Math.round(width * dpr);
-  if (canvas.width !== pixels) {
-    canvas.width = pixels;
-    canvas.height = pixels;
-  }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, width);
-  ctx.translate(PAD, PAD);
-  ctx.fillStyle = color;
-  ctx.strokeStyle = color;
-  ctx.shadowColor = color;
+  if (ctx === null) return "";
+  ctx.fillStyle = "#000";
+  ctx.strokeStyle = "#000";
+  ctx.shadowColor = "#000";
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  weave(pen(ctx, SIZE, dpr), t);
+  for (let k = 0; k < FRAMES; k++) {
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, k * frame, 0);
+    ctx.beginPath();
+    ctx.rect(0, 0, BOX, BOX);
+    ctx.clip();
+    ctx.translate(PAD, PAD);
+    weave(pen(ctx, SIZE, dpr), (k * PERIOD_SECONDS) / FRAMES);
+    ctx.restore();
+  }
+  return canvas.toDataURL();
 }
 
-/** A 3×3 bracketed matrix whose rows and columns weave across while the agent thinks. */
+const strips = new Map<number, string>();
+
+function weaveStrip(): string {
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  let strip = strips.get(dpr);
+  if (strip === undefined) {
+    strip = drawStrip(dpr);
+    strips.set(dpr, strip);
+  }
+  return strip;
+}
+
+/**
+ * A 3×3 bracketed matrix whose rows and columns weave across while the agent thinks.
+ * The frames are drawn once into a mask strip that a stepped CSS transform slides through,
+ * so the animation runs on the compositor instead of repainting a canvas every frame.
+ */
 export function WeaveIcon({
   className,
   animate = false,
@@ -121,62 +142,23 @@ export function WeaveIcon({
   className?: string;
   animate?: boolean;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- draws the canvas and runs its stepped animation timer while mounted
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (canvas === null) return;
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (!animate || reducedMotion.matches) {
-      draw(canvas, RESTING_SECONDS, getComputedStyle(canvas).color);
-      return;
-    }
-    // Stepped like the live-activity shimmer: a requestAnimationFrame loop repaints the
-    // blurred canvas at the display rate and pegs the GPU on 120Hz screens.
-    let timer: ReturnType<typeof setInterval> | undefined;
-    let color = "";
-    let colorCycle = -1;
-    const tick = () => {
-      if (document.visibilityState !== "visible") return;
-      const step = Math.floor(performance.now() / FRAME_MS);
-      const cycle = Math.floor(step / FRAMES_PER_PERIOD);
-      // getComputedStyle forces a style recalc, so read the theme color once per cycle.
-      if (cycle !== colorCycle) {
-        color = getComputedStyle(canvas).color;
-        colorCycle = cycle;
-      }
-      draw(canvas, (step * FRAME_MS) / 1000, color);
-    };
-    const observer = new IntersectionObserver(([entry]) => {
-      const visible = entry?.isIntersecting ?? true;
-      if (visible && timer === undefined) {
-        tick();
-        timer = setInterval(tick, FRAME_MS);
-      } else if (!visible && timer !== undefined) {
-        clearInterval(timer);
-        timer = undefined;
-      }
-    });
-    observer.observe(canvas);
-    return () => {
-      clearInterval(timer);
-      observer.disconnect();
-    };
-  }, [animate]);
-
   return (
     <span aria-hidden className={cn("relative block size-4 shrink-0", className)}>
-      <canvas
-        ref={canvasRef}
-        className="absolute"
-        style={{
-          left: -PAD,
-          top: -PAD,
-          width: SIZE + PAD * 2,
-          height: SIZE + PAD * 2,
-        }}
-      />
+      <span
+        className="absolute overflow-hidden"
+        style={{ left: -PAD, top: -PAD, width: BOX, height: BOX }}
+      >
+        <span
+          ref={animate ? observeVisibleAnimation : undefined}
+          className={cn("block h-full bg-current", animate && "weave-icon-animate")}
+          style={{
+            width: BOX * FRAMES,
+            maskImage: `url(${weaveStrip()})`,
+            maskSize: "100% 100%",
+            transform: `translateX(${(-100 * RESTING_FRAME) / FRAMES}%)`,
+          }}
+        />
+      </span>
     </span>
   );
 }
