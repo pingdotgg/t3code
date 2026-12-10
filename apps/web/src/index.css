@@ -5549,6 +5549,15 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --selected-soft-fill: var(--ghost-smooth-fill);
     --ghost-hover-fill: var(--ghost-smooth-fill);
   }
+
+  /* Alerts are containers: the tint's split would cross between their title and description.
+     Tinted buttons keep it. */
+  :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
+    [role="alert"]:is(.surface-tint, .surface-tint-fill):not([data-surface-preview] *),
+  :is([data-surface-preview="aqua-gloss-full"], [data-surface-preview="aqua-blue"])
+    [role="alert"]:is(.surface-tint, .surface-tint-fill) {
+    --tint-overlay: linear-gradient(180deg, #ffffff14, #00000006);
+  }
 }
 
 :root[data-surface-style]:not([data-surface-style="gradient-rim"], [data-surface-style="flat"])
