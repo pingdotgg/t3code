@@ -36,4 +36,14 @@ describe("findFailedWebhookFilter", () => {
       { index: 0, path: "body.issue.labels[].name" },
     );
   });
+
+  it("reads a form field named with [] as one field", () => {
+    assert.isNull(
+      findFailedWebhookFilter([{ path: "body.tags[]", op: "equals", value: "urgent" }], {
+        ...issueComment,
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        bodyText: "tags[]=urgent",
+      }),
+    );
+  });
 });
