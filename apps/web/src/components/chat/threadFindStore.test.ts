@@ -94,11 +94,14 @@ describe("findForMessageMatch", () => {
     expect(findForMessageMatch({ snippet: phrase }, "deploy cafe").query).toBe("deploy Café");
   });
 
-  it("opens on the whole word, not an earlier hit inside a word", () => {
+  it("opens on the whole word, else a word start, not an earlier hit inside a word", () => {
     for (const before of ["auto", "e\u0301"]) {
       const find = findForMessageMatch({ snippet: `${before}resume, then Résumé` }, "resume");
       expect(find.query).toBe("Résumé");
     }
+    expect(
+      findForMessageMatch({ snippet: "Check autoresume before résumés" }, "resume").query,
+    ).toBe("résumé");
   });
 
   it("starts at the snippet's hit, which the message can hold earlier too", () => {
