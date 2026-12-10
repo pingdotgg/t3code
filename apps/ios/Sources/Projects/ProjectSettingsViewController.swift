@@ -325,15 +325,19 @@ struct ProjectThreadDefaults: Equatable, Sendable {
     enum Field: String, CaseIterable, Sendable {
         case permissions = "defaultRuntimeMode"
         case workspace = "defaultThreadEnvMode"
+        case replies = "responseStreamingMode"
         case remote = "newWorktreesStartFromOrigin"
         case submodules = "worktreeSubmodules"
+        case autoPull = "defaultAutoPull"
 
         var title: String {
             switch self {
             case .permissions: String(localized: "Default permissions")
             case .workspace: String(localized: "Workspace")
+            case .replies: String(localized: "Show replies")
             case .remote: String(localized: "Start worktrees from origin")
             case .submodules: String(localized: "Submodules")
+            case .autoPull: String(localized: "Pull clean default branches automatically")
             }
         }
 
@@ -344,7 +348,9 @@ struct ProjectThreadDefaults: Equatable, Sendable {
                  ("auto", String(localized: "Auto")), ("full-access", String(localized: "Full access"))]
             case .workspace:
                 [("local", String(localized: "Current checkout")), ("worktree", String(localized: "New worktree"))]
-            case .remote:
+            case .replies:
+                [("paragraph", String(localized: "By paragraph")), ("turn", String(localized: "After each turn"))]
+            case .remote, .autoPull:
                 [(true, String(localized: "On")), (false, String(localized: "Off"))]
             case .submodules:
                 [("recursive", String(localized: "Recursive")), ("top-level", String(localized: "Top level")),
@@ -363,11 +369,13 @@ struct ProjectThreadDefaults: Equatable, Sendable {
 
     let machine: [Field: JSON]
     let policy: JSON
+    let canCheckChanges: Bool
 
     init?(config: JSON) {
         let settings = config["settings"]
         guard config["environment"]["capabilities"]["projectSettingsOverrides"] == true,
               settings["projectSettingsFolded"] == true else { return nil }
+        canCheckChanges = config["environment"]["capabilities"]["projectSettingsPrecondition"] == true
         let managed = config["managedPolicy"]
         policy = ["organization": managed["organization"], "lockedSettings": managed["lockedSettings"],
                   "maxRuntimeMode": managed["limits"]["maxRuntimeMode"]]
@@ -376,32 +384,38 @@ struct ProjectThreadDefaults: Equatable, Sendable {
 
     func allows(_ field: Field, projectID: String, permissions: Set<String>, entry: JSON) -> Bool {
         let rules = ServerPreferences(permissions: permissions, config: ["managedPolicy": policy])
-        guard rules.allows(field.rawValue), rules.allows("projectSettingsOverrides." + projectID + "." + field.rawValue),
+        guard canCheckChanges, rules.allows(field.rawValue), rules.allows("projectSettingsOverrides." + projectID + "." + field.rawValue),
               permissions.contains("orchestration:operate") else { return false }
         // A project server with a transport carries a command, even when echoed unchanged.
         return permissions.contains("providers:manage") ||
             entry["mcpServers"].object?.values.contains(where: { $0["transport"] != .null }) != true
     }
 
-    // The wire replaces a complete project entry. Merge unrelated changes from the latest read.
+    // Merge unrelated changes from the latest read. The host checks that snapshot before replacing the entry.
     func patch(projectID: String, original: JSON, edits: [Field: JSON], settings: JSON,
                permissions: Set<String>, allowedModes: Set<String>) throws -> JSON? {
         guard settings["projectSettingsFolded"] == true,
               let entries = settings["projectSettingsOverrides"].object else { throw Self.changed }
         let live = entries[projectID] ?? [:]
         guard var next = live.object else { throw Self.changed }
+        var inherited: [String: JSON] = [:]
         for (field, value) in edits {
             let key = field.rawValue
             guard allows(field, projectID: projectID, permissions: permissions, entry: live),
                   value == .null || field.choices.contains(where: { $0.0 == value }),
                   field != .permissions || value == .null || allowedModes.contains(value.string ?? ""),
-                  (value != .null && live[key] != .null) || settings[key] == machine[field],
                   live[key] == original[key] || live[key] == value else { throw Self.changed }
+            if value == .null || live[key] == .null {
+                guard settings[key] == machine[field] else { throw Self.changed }
+                inherited[key] = settings[key]
+            }
             next[key] = value == .null ? nil : value
         }
         guard next != live.object else { return nil }
         let replacement: JSON = next.isEmpty ? .null : .object(next)
-        return ["patch": ["projectSettingsOverrides": .object([projectID: replacement])]]
+        return ["patch": ["projectSettingsOverrides": .object([projectID: replacement])],
+                "expectedProjectSettings": ["projectId": .string(projectID), "overrides": entries[projectID] ?? .null,
+                                            "inherited": .object(inherited)]]
     }
 }
 
@@ -433,6 +447,7 @@ private final class ProjectDefaultsPage: SettingsList {
     private var current: WorkspaceController? {
         guard let owner, owner.canOperate, owner.catalogReady, owner.configuration?.subscription == subscription,
               owner.configuration?.projectDefaults?.policy == defaults.policy,
+              owner.configuration?.projectDefaults?.canCheckChanges == defaults.canCheckChanges,
               owner.sessions == nil || owner.sessions?.active === owner,
               let live = owner.project(project.id), live.workspaceRoot.utf8.elementsEqual(project.workspaceRoot.utf8),
               live.raw["archivedAt"] == project.raw["archivedAt"] else { return nil }
@@ -482,12 +497,17 @@ private final class ProjectDefaultsPage: SettingsList {
     private func render() {
         let name = visibleApprovalText(project.title)
         let location = visibleApprovalText(machine + "\n" + project.workspaceRoot)
-        let managed = owner?.environment.permissions.contains("settings:write") == true
-            ? defaults.policy["organization"].string.map { String(localized: "Some settings are managed by \($0).") }
-            : String(localized: "Read only")
+        let managed: String?
+        if owner?.environment.permissions.contains("settings:write") != true {
+            managed = String(localized: "Read only")
+        } else if !defaults.canCheckChanges {
+            managed = String(localized: "Update T3 Code on \(visibleApprovalText(machine)) to edit project defaults.")
+        } else {
+            managed = defaults.policy["organization"].string.map { String(localized: "Some settings are managed by \($0).") }
+        }
         sections = [Section(nil, [Row(name, detail: location, symbol: "folder")]),
-                    Section(nil, [row(.permissions), row(.workspace)], footer: managed),
-                    Section(String(localized: "Worktrees"), [row(.remote), row(.submodules)])]
+                    Section(nil, [row(.permissions), row(.workspace), row(.replies)], footer: managed),
+                    Section(String(localized: "Worktrees"), [row(.remote), row(.submodules), row(.autoPull)])]
         navigationItem.rightBarButtonItem?.isEnabled = !saving && !edits.isEmpty
     }
 
@@ -518,20 +538,22 @@ private final class ProjectDefaultsPage: SettingsList {
                     guard saved["projectSettingsOverrides"].object != nil, edits.allSatisfy({ entry[$0.key.rawValue] == $0.value }) else { throw ProjectThreadDefaults.changed }
                 }
                 if navigationController?.topViewController === self { navigationController?.popViewController(animated: true) }
+            } catch let error as RPCError where error.detail["operation"] == "project-settings-changed" {
+                failure(ProjectThreadDefaults.changed.localizedDescription)
             } catch { failure(error.localizedDescription) }
         }
     }
 }
 
 // The first account of each tracker has no ID. A project can use only one account at a time.
-private struct ProjectTrackers {
+struct ProjectTrackers {
     struct Key: Hashable {
         let tracker: String
         let accountID: String?
 
         init(_ row: JSON, added: Bool) throws {
             guard let tracker = row["tracker"].string, !tracker.isEmpty,
-                  added == (row["accountId"].string != nil), row["accountId"].string?.isEmpty != true else {
+                  added ? row["accountId"].string?.isEmpty == false : row["accountId"] == .null else {
                 throw ProjectThreadDefaults.changed
             }
             self.tracker = tracker
@@ -539,65 +561,59 @@ private struct ProjectTrackers {
         }
     }
 
-    struct Account: Equatable {
-        let key: Key
-        let title: String
-        let identity: JSON
-        let scopes: [String: String]
-    }
-
     struct Link: Equatable {
         let account: Key
         var scopes: [String]
-    }
 
-    let accounts: [Account]
-    let saved: Link?
-    var pick: Link?
-
-    init(_ list: JSON, projectID: String, multiple: Bool) throws {
-        guard let first = list["trackers"].array, let bindings = list["bindings"].object,
-              list["accounts"] == .null || list["accounts"].array != nil,
-              list["accountBindings"] == .null || list["accountBindings"].object != nil else { throw ProjectThreadDefaults.changed }
-        let extra = list["accountBindings"][projectID]
-        guard extra == .null || (multiple && bindings[projectID] == nil) else { throw ProjectThreadDefaults.changed }
-        let binding = bindings[projectID] ?? extra
-        if binding != .null {
-            let key = try Key(binding, added: extra != .null)
+        init(_ binding: JSON, added: Bool) throws {
+            account = try Key(binding, added: added)
             let additional = binding["additionalScopes"]
             guard let primary = binding["scope"].string, !primary.isEmpty,
                   additional == .null || additional.array != nil else { throw ProjectThreadDefaults.changed }
-            let keys = [primary] + (additional.array ?? []).compactMap(\.string)
-            guard keys.count == 1 + (additional.array?.count ?? 0), !keys.contains(""),
-                  keys.count <= 251, Set(keys).count == keys.count else { throw ProjectThreadDefaults.changed }
-            saved = Link(account: key, scopes: keys)
-        } else { saved = nil }
-        pick = saved
-        var entries: [Account] = []
-        let others = multiple ? list["accounts"].array ?? [] : []
-        for (index, row) in (first + others).enumerated() {
-            guard row["connected"] == true, let account = row["account"].string, !account.isEmpty else { continue }
-            let key = try Key(row, added: index >= first.count)
-            guard let name = row["displayName"].string, let scopes = row["scopes"].array,
-                  !entries.contains(where: { $0.key == key }) else { throw ProjectThreadDefaults.changed }
-            var offered: [String: String] = [:]
-            for item in scopes {
-                guard let id = item["key"].string, !id.isEmpty, let title = item["name"].string, offered[id] == nil else {
-                    throw ProjectThreadDefaults.changed
-                }
-                offered[id] = title
-            }
-            let title = [name, row["workspace"].string, account].compactMap { $0 }.joined(separator: " · ")
-            let identity: JSON = ["account": row["account"], "host": row["host"], "workspace": row["workspace"], "fields": row["fields"]]
-            entries.append(Account(key: key, title: visibleApprovalText(title), identity: identity, scopes: offered))
+            scopes = [primary] + (additional.array ?? []).compactMap(\.string)
+            guard scopes.count == 1 + (additional.array?.count ?? 0), !scopes.contains(""),
+                  scopes.count <= 251, Set(scopes).count == scopes.count else { throw ProjectThreadDefaults.changed }
         }
-        accounts = entries
+
+        init(account: Key, scopes: [String]) {
+            self.account = account
+            self.scopes = scopes
+        }
     }
 
-    func account(_ key: Key) -> Account? { accounts.first { $0.key == key } }
+    let revision: String?
+    let multiple: Bool
+    let entries: [Account]
+    let bindings: [String: Link]
+    let saved: Link?
+    var pick: Link?
+
+    init(_ list: JSON, projectID: String? = nil, multiple: Bool) throws {
+        guard let first = list["trackers"].array, let links = list["bindings"].object,
+              list["accounts"] == .null || list["accounts"].array != nil,
+              list["accountBindings"] == .null || list["accountBindings"].object != nil,
+              list["revision"] == .null || list["revision"].string?.isEmpty == false else { throw ProjectThreadDefaults.changed }
+        self.multiple = multiple
+        revision = list["revision"].string
+        var bound = try links.mapValues { try Link($0, added: false) }
+        for (id, binding) in list["accountBindings"].object ?? [:] {
+            guard multiple, bound[id] == nil else { throw ProjectThreadDefaults.changed }
+            bound[id] = try Link(binding, added: true)
+        }
+        bindings = bound
+        saved = projectID.flatMap { bound[$0] }
+        pick = saved
+        let others = multiple ? list["accounts"].array ?? [] : []
+        entries = try first.map { try Account($0, added: false) } + others.map { try Account($0, added: true) }
+        guard Set(entries.map(\.key)).count == entries.count else { throw ProjectThreadDefaults.changed }
+    }
+
+    var accounts: [Account] { entries.filter(\.usable) }
+
+    func account(_ key: Key) -> Account? { entries.first { $0.key == key && $0.usable } }
 
     func label(_ account: Account) -> String {
-        guard accounts.contains(where: { $0.title == account.title && $0.key != account.key }) else { return account.title }
+        guard entries.contains(where: { $0.title == account.title && $0.key != account.key }) else { return account.title }
         return account.title + " · " + (account.key.accountID ?? String(localized: "Default"))
     }
 
@@ -619,13 +635,14 @@ private struct ProjectTrackers {
         return saved.scopes.filter { !kept.contains($0) }
     }
 
-    // bindProject has no compare-and-swap. Recheck only this project's binding and the accounts it uses.
+    // Older hosts have no revision. Keep the binding and account checks on both paths.
     func request(projectID: String, checking live: Self) throws -> JSON {
-        guard saved != pick, live.saved == saved else { throw ProjectThreadDefaults.changed }
+        guard saved != pick, live.saved == saved, live.revision == revision else { throw ProjectThreadDefaults.changed }
         for key in [saved?.account, pick?.account].compactMap({ $0 }) {
             guard let previous = account(key), previous == live.account(key) else { throw ProjectThreadDefaults.changed }
         }
         var request: JSON = ["projectId": .string(projectID), "binding": .null]
+        if let revision { request["expectedRevision"] = .string(revision) }
         if let pick {
             let original = saved?.account == pick.account ? saved?.scopes ?? [] : []
             guard let first = pick.scopes.first, let target = account(pick.account), pick.scopes.count <= 251,
@@ -640,44 +657,40 @@ private struct ProjectTrackers {
     }
 }
 
-private final class ProjectTrackersPage: SettingsList {
-    private weak var owner: WorkspaceController?
+final class ProjectTrackersPage: SettingsList {
+    private var access: IssueTrackerAccess
     private let project: Project
     private let machine: String
-    private let subscription: RPCSubscription
-    private let multiple: Bool
+    private let manageAccounts: Bool
+    private var reloadAccounts = false
     private var directory: ProjectTrackers?
     private var busy = false
 
-    init?(owner: WorkspaceController, project: Project, machine: String) {
-        guard let configuration = owner.configuration else { return nil }
-        self.owner = owner
+    init?(owner: WorkspaceController, project: Project, machine: String, manageAccounts: Bool = true) {
+        guard let access = IssueTrackerAccess(owner, project: project) else { return nil }
+        self.access = access
         self.project = project
         self.machine = machine
-        subscription = configuration.subscription
-        multiple = configuration.catalog.supportsIssueTrackerAccounts
+        self.manageAccounts = manageAccounts
         super.init(style: .insetGrouped)
-        guard current != nil else { return nil }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var current: WorkspaceController? {
-        guard let owner, owner.canOperate, owner.catalogReady, owner.configuration?.subscription == subscription,
-              owner.environment.permissions.contains("orchestration:read"), owner.catalog?.supportsIssueTrackers == true,
-              owner.catalog?.supportsIssueTrackerAccounts == multiple, owner.sessions == nil || owner.sessions?.active === owner,
-              let live = owner.project(project.id), live.workspaceRoot.utf8.elementsEqual(project.workspaceRoot.utf8),
-              live.title == project.title, live.raw["archivedAt"] == .null,
-              !live.isScratch(root: owner.catalog?.scratchWorkspaceRoot) else { return nil }
-        return owner
-    }
-
-    private var writable: Bool { current?.environment.permissions.contains("settings:write") == true }
+    private var writable: Bool { access.writable }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "Issue trackers")
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localized: "Save"), style: .done, target: self, action: #selector(save))
+        refresh()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard reloadAccounts else { return }
+        reloadAccounts = false
+        directory = nil
         refresh()
     }
 
@@ -695,10 +708,20 @@ private final class ProjectTrackersPage: SettingsList {
         navigationItem.rightBarButtonItem?.isEnabled = edit && directory.pick != directory.saved
         let note = !available ? String(localized: "No longer available") : !writable ? String(localized: "Read only")
             : String(localized: "Choose one account. New issues go to the first team or project you select.")
-        if directory.accounts.isEmpty {
-            result.append(Section(nil, [Row(String(localized: "Connect an issue tracker on desktop or web."))]))
-        } else { result[0] = Section(nil, [header], footer: note) }
-        for account in directory.accounts {
+        let accounts = directory.accounts
+        let footer = accounts.isEmpty && edit ? nil : note
+        result[0] = Section(nil, [header], footer: footer)
+        if manageAccounts {
+            let enabled = !busy && directory.saved == directory.pick
+            result.append(Section(nil, [Row(String(localized: "Manage accounts"), symbol: "person.crop.circle",
+                color: enabled ? .label : .secondaryLabel, accessory: .disclosure, action: enabled ? { [weak self] in
+                guard let self, !busy, let directory = self.directory, directory.saved == directory.pick,
+                      let owner = access.current, let page = IssueTrackerAccountsPage(owner: owner, project: project) else { return }
+                reloadAccounts = true
+                navigationController?.pushViewController(page, animated: true)
+            } : nil)]))
+        } else if accounts.isEmpty { result.append(Section(nil, [Row(String(localized: "No results"))])) }
+        for account in accounts {
             let keys = directory.bound(account.key)
             let selected = Set(keys)
             let visible = account.scopes.keys.sorted() + keys.filter { account.scopes[$0] == nil }
@@ -749,7 +772,9 @@ private final class ProjectTrackersPage: SettingsList {
     }
 
     private func refresh(saving: Bool = false) {
-        guard !busy, let owner = current, !saving || writable else { return failure(ProjectThreadDefaults.changed.localizedDescription) }
+        guard !busy else { return }
+        if !saving, let refreshed = access.refreshed() { access = refreshed }
+        guard let owner = access.current, !saving || writable else { return failure(ProjectThreadDefaults.changed.localizedDescription) }
         let change = saving ? directory : nil
         busy = true
         navigationItem.hidesBackButton = saving
@@ -769,25 +794,28 @@ private final class ProjectTrackersPage: SettingsList {
             } catch {
                 directory = nil
                 guard navigationController?.topViewController === self else { return }
-                failure(saving ? String(localized: "Could not confirm the change. Refresh and check access.") : error.localizedDescription)
+                failure(saving ? String(localized: "Could not confirm the change. Refresh and check access.") : String(localized: "The request failed."))
             }
         }
     }
 
     private func sync(_ owner: WorkspaceController, change: ProjectTrackers?) async throws -> ProjectTrackers {
         func read() async throws -> ProjectTrackers {
-            guard current === owner, navigationController?.topViewController === self else { throw ProjectThreadDefaults.changed }
-            let list = try await owner.rpc.call("issueTrackers.list", [:], whileActive: subscription)
-            guard current === owner, navigationController?.topViewController === self else { throw ProjectThreadDefaults.changed }
-            return try ProjectTrackers(list, projectID: project.id, multiple: multiple)
+            guard navigationController?.topViewController === self else { throw ProjectThreadDefaults.changed }
+            let list = try await access.read(owner)
+            guard navigationController?.topViewController === self else { throw ProjectThreadDefaults.changed }
+            return list
         }
         let live = try await read()
         guard let change else { return live }
         let input = try change.request(projectID: project.id, checking: live)
         guard writable else { throw ProjectThreadDefaults.changed }
-        _ = try await owner.rpc.call("issueTrackers.bindProject", input, whileActive: subscription)
+        _ = try await owner.rpc.call("issueTrackers.bindProject", input, whileActive: access.subscription)
         let result = try await read()
-        guard result.saved == change.pick else { throw ProjectThreadDefaults.changed }
+        guard result.saved == change.pick,
+              change.revision == nil || (result.revision != nil && result.revision != change.revision) else {
+            throw ProjectThreadDefaults.changed
+        }
         if let key = result.saved?.account, result.account(key) != change.account(key) { throw ProjectThreadDefaults.changed }
         return result
     }

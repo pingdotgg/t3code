@@ -116,6 +116,7 @@
 "Actions (%lld)" = "Åtgärder (%lld)";
 "Activity" = "Aktivitet";
 "Activity included in the report" = "Aktivitet i rapporten";
+"Add account" = "Lägg till konto";
 "Add repository" = "Lägg till repo";
 "Add route" = "Lägg till rutt";
 "Add" = "Lägg till";
@@ -376,7 +377,6 @@
 "Compare with server" = "Jämför med serverversionen";
 "Completed" = "Slutförd";
 "Connect" = "Anslut";
-"Connect an issue tracker on desktop or web." = "Anslut en ärendehanterare i datorappen eller på webben.";
 "Connect to %@" = "Anslut till %@";
 "Connect to a machine to add this to a draft." = "Anslut till en dator för att lägga till objektet i ett utkast.";
 "Connect to load models" = "Anslut för att läsa in modeller";
@@ -421,17 +421,22 @@
 "Could not load linked machines." = "Det gick inte att läsa in länkade datorer.";
 "Could not load linked machines. Close this request and try again." = "Det gick inte att läsa in länkade datorer. Stäng den här begäran och försök igen.";
 "Could not send feedback to OpenAI." = "Det gick inte att skicka synpunkter till OpenAI.";
+"Could not verify the saved credential." = "Det gick inte att verifiera de sparade inloggningsuppgifterna.";
 "Couldn’t add repository" = "Det gick inte att lägga till repot";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "Det gick inte att öppna den lokala servern. Kontrollera porten och tunneln för förhandsvisning och läs sedan in sidan igen.";
 "Couldn’t resume this thread" = "Tråden kunde inte återupptas";
 "Couldn’t verify the checkout. Try again or save a copy." = "Det gick inte att kontrollera arbetskopian. Försök igen eller spara en kopia.";
 "Couldn’t verify the update. Check the installed version." = "Det gick inte att bekräfta uppdateringen. Kontrollera vilken version som är installerad.";
+"Create a credential" = "Skapa inloggningsuppgifter";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Skapa en länk under Delning och åtkomst på den andra datorn och klistra sedan in koden här.";
 "Current branch %@" = "Aktuell gren %@";
 "Delete thread…" = "Radera tråd…";
 "Delivery unconfirmed" = "Leverans ej bekräftad";
 "Detached HEAD" = "Frikopplad HEAD";
 "Discard all messages in this draft?" = "Vill du kasta alla meddelanden i det här utkastet?";
+"Disconnect" = "Koppla från";
+"Disconnect this account?" = "Koppla från det här kontot?";
+"Disconnecting removes these project links." = "Om du kopplar från kontot tas länkarna till de här projekten bort.";
 "Drag code" = "Dra kod";
 "Copy checkout path" = "Kopiera sökvägen till utcheckningen";
 "Copy code" = "Kopiera kod";
@@ -670,6 +675,7 @@
 "Feedback not sent" = "Synpunkterna skickades inte";
 "Feedback sent" = "Synpunkterna skickades";
 "Feedback sent to OpenAI. Thread ID %@" = "Synpunkterna har skickats till OpenAI. Tråd-ID %@";
+"Fetch base branch" = "Hämta basgren";
 "Fetch latest from remote" = "Hämta de senaste ändringarna från fjärrarkivet";
 "File access is disabled" = "Filåtkomst är avstängd";
 "File access is required to review the working tree." = "Filåtkomst krävs för att granska arbetsträdet.";
@@ -838,6 +844,7 @@
 "Link request closed" = "Länkningsbegäran avslutad";
 "Linked" = "Länkad";
 "Linked from %@" = "Länkade från %@";
+"Linked projects will use the new credential." = "Länkade projekt kommer att använda de nya inloggningsuppgifterna.";
 "Linked thread · Read only" = "Länkad tråd · Skrivskyddad";
 "Link…" = "Länka…";
 "Live Activities" = "Liveaktiviteter";
@@ -882,6 +889,7 @@
 "Machines" = "Datorer";
 "Make normal" = "Gör till vanlig tråd";
 "Make this a normal thread?" = "Göra det här till en vanlig tråd?";
+"Manage accounts" = "Hantera konton";
 "Manage T3 Connect" = "Hantera T3 Connect";
 "Mark as unviewed" = "Markera som ej sedd";
 "Mark as viewed" = "Markera som sedd";
@@ -1256,6 +1264,7 @@
 "Replace guest link?" = "Ersätta gästlänken?";
 "Replace queued message…" = "Ersätt meddelandet i kön…";
 "Replace selection" = "Ersätt markering";
+"Replace the saved credential?" = "Ersätta de sparade inloggningsuppgifterna?";
 "Replace the server file with your draft?" = "Ersätta filen på servern med ditt utkast?";
 "Replace the webhook?" = "Ersätta webhooken?";
 "Replace with server version" = "Ersätt med serverversionen";
@@ -1367,6 +1376,7 @@
 "Run %@" = "Kör %@";
 "Run saved files" = "Kör med sparade filer";
 "Run script" = "Kör skript";
+"Run setup script" = "Kör konfigurationsskript";
 "Run tests" = "Kör tester";
 "Run" = "Körning";
 "Run at" = "Kör kl.";
@@ -1486,12 +1496,15 @@
 "Server time" = "Servertid";
 "Session" = "Session";
 "Sessions" = "Sessioner";
+"Setting up worktree…" = "Konfigurerar worktree…";
 "Settings" = "Inställningar";
 "Settle" = "Markera som klar";
 "Settle after merge" = "Markera mergade trådar som klara automatiskt";
 "Settle inactive threads" = "Markera inaktiva trådar som klara automatiskt";
 "Settled" = "Klara";
 "Settled thread" = "Klar tråd";
+"Setup changed. Check its progress before stopping it." = "Konfigurationen har ändrats. Kontrollera hur långt den har kommit innan du stoppar den.";
+"Setup script failed" = "Konfigurationsskriptet misslyckades";
 "Share" = "Dela";
 "Share guest link" = "Dela gästlänk";
 "Share text, links or files to T3 Native from another app." = "Dela text, länkar eller filer från en annan app till T3 Native.";
@@ -1574,6 +1587,7 @@
 "Start a new worktree from" = "Utgångspunkt för ny worktree";
 "Start a thread" = "Starta en tråd";
 "Start a thread on the first run" = "Starta en tråd vid första körningen";
+"Start agent" = "Starta agent";
 "Start on the first run" = "Starta vid första körningen";
 "Start side chat" = "Starta sidochatt";
 "Start with ~/ or enter an absolute path." = "Börja med ~/ eller ange en absolut sökväg.";
@@ -1593,12 +1607,14 @@
 "Stop all work" = "Stoppa allt arbete";
 "Stop allowing maintainer edits" = "Tillåt inte längre ändringar från projektansvariga";
 "Stop loading" = "Stoppa inläsning";
+"Stop setup" = "Stoppa konfigurationen";
 "Stop sharing" = "Sluta dela";
 "Stop sharing?" = "Sluta dela?";
 "Stop turn" = "Stoppa tur";
 "Stop watching" = "Sluta bevaka";
 "Stop work in this thread?" = "Stoppa arbetet i den här tråden?";
 "Stop workflow?" = "Stoppa arbetsflödet?";
+"Stop worktree setup?" = "Stoppa konfigurationen av worktree?";
 "Stopped" = "Stoppat";
 "Stopping…" = "Stoppar…";
 "Storage unavailable" = "Lagringen är inte tillgänglig";
@@ -1916,6 +1932,7 @@
 "Update saved view" = "Uppdatera sparad vy";
 "Update succeeded" = "Uppdateringen lyckades";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "Uppdatera T3 Code på %@ för att kontrollera mappen och grenen. Meddelandet kan köras i en annan arbetskopia.";
+"Update T3 Code on %@ to edit project defaults." = "Uppdatera T3 Code på %@ för att ändra projektets standardinställningar.";
 "Update T3 Code on %@ to send safely." = "Uppdatera T3 Code på %@ för att skicka meddelanden säkert.";
 "Update T3 Code on this machine to preview local servers." = "Uppdatera T3 Code på den här datorn för att förhandsvisa lokala servrar.";
 "Update T3 Code on this machine." = "Uppdatera T3 Code på den här datorn.";
@@ -1925,6 +1942,7 @@
 "Update the host to resume this thread safely." = "Uppdatera värden för att återuppta tråden på ett säkert sätt.";
 "Update the host to rotate webhook URLs." = "Uppdatera värddatorn för att byta webhook-URL:er.";
 "Update the host to send queued messages." = "Uppdatera värden för att skicka köade meddelanden.";
+"Update the host to stop worktree setup." = "Uppdatera värddatorn för att kunna stoppa konfigurationen av worktree.";
 "Update this provider on the host." = "Uppdatera den här leverantören på värddatorn.";
 "Update to %@" = "Uppdatera till %@";
 "Updated from the server." = "Filen har uppdaterats från servern.";
@@ -1988,6 +2006,7 @@
 "Waiting in the original thread" = "Väntar i den ursprungliga tråden";
 "Wake now" = "Väck nu";
 "Wake time" = "Tid för återupptagning";
+"Warning" = "Varning";
 "Warnings on %lld machines" = "Varningar på %lld datorer";
 "Watch for changes" = "Bevaka ändringar";
 "Watch live" = "Följ live";
@@ -2015,6 +2034,10 @@
 "Workspace" = "Arbetsyta";
 "Workspace tools" = "Verktyg för arbetsytan";
 "Worktree" = "Worktree";
+"Worktree ready" = "Worktree:n är redo";
+"Worktree setup" = "Konfiguration av worktree";
+"Worktree setup failed" = "Det gick inte att konfigurera worktree";
+"Worktree setup stopped" = "Konfigurationen av worktree stoppades";
 "Worktrees" = "Worktrees";
 "Worktrees and Git" = "Arbetsträd och Git";
 "Wrap long titles" = "Radbryt långa titlar";

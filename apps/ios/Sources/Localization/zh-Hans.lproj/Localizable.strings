@@ -116,6 +116,7 @@
 "Actions (%lld)" = "操作（%lld）";
 "Activity" = "活动";
 "Activity included in the report" = "报告中包含的活动";
+"Add account" = "添加账户";
 "Add repository" = "添加仓库";
 "Add route" = "添加线路";
 "Add" = "添加";
@@ -376,7 +377,6 @@
 "Compare with server" = "与服务器版本比较";
 "Completed" = "已完成";
 "Connect" = "连接";
-"Connect an issue tracker on desktop or web." = "请在桌面端或网页端连接 issue 跟踪器。";
 "Connect to %@" = "连接到 %@";
 "Connect to a machine to add this to a draft." = "连接到一台机器后，即可将此项目添加到草稿。";
 "Connect to load models" = "连接以加载模型";
@@ -421,17 +421,22 @@
 "Could not load linked machines." = "无法加载已关联的机器。";
 "Could not load linked machines. Close this request and try again." = "无法加载已关联的机器。请关闭此请求后重试。";
 "Could not send feedback to OpenAI." = "无法向 OpenAI 发送反馈。";
+"Could not verify the saved credential." = "无法验证已保存的凭据。";
 "Couldn’t add repository" = "无法添加仓库";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "无法打开此本地服务器。请检查端口和预览隧道，然后重新加载页面。";
 "Couldn’t resume this thread" = "无法继续此对话";
 "Couldn’t verify the checkout. Try again or save a copy." = "无法验证工作副本。请重试或保存副本。";
 "Couldn’t verify the update. Check the installed version." = "无法确认是否已更新。请检查已安装的版本。";
+"Create a credential" = "创建凭据";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "请在另一台机器的“共享与访问”中创建关联，然后将配对码粘贴到这里。";
 "Current branch %@" = "当前分支 %@";
 "Delete thread…" = "删除对话…";
 "Delivery unconfirmed" = "尚未确认送达";
 "Detached HEAD" = "HEAD 已分离";
 "Discard all messages in this draft?" = "要丢弃此草稿中的所有消息吗？";
+"Disconnect" = "断开连接";
+"Disconnect this account?" = "断开与此账户的连接吗？";
+"Disconnecting removes these project links." = "断开连接后，将移除与这些项目的关联。";
 "Drag code" = "拖动代码";
 "Copy checkout path" = "复制工作副本路径";
 "Copy code" = "复制代码";
@@ -670,6 +675,7 @@
 "Feedback not sent" = "反馈未发送";
 "Feedback sent" = "反馈已发送";
 "Feedback sent to OpenAI. Thread ID %@" = "已向 OpenAI 发送反馈。会话 ID %@";
+"Fetch base branch" = "获取基础分支";
 "Fetch latest from remote" = "从远程仓库获取最新更改";
 "File access is disabled" = "文件访问已停用";
 "File access is required to review the working tree." = "查看工作树需要文件访问权限。";
@@ -838,6 +844,7 @@
 "Link request closed" = "关联请求已关闭";
 "Linked" = "已关联";
 "Linked from %@" = "从 %@ 关联的机器";
+"Linked projects will use the new credential." = "已关联的项目将使用新凭据。";
 "Linked thread · Read only" = "关联会话 · 只读";
 "Link…" = "关联…";
 "Live Activities" = "实时活动";
@@ -882,6 +889,7 @@
 "Machines" = "机器";
 "Make normal" = "设为普通会话";
 "Make this a normal thread?" = "将此会话设为普通会话？";
+"Manage accounts" = "管理账户";
 "Manage T3 Connect" = "管理 T3 Connect";
 "Mark as unviewed" = "标记为未查看";
 "Mark as viewed" = "标记为已查看";
@@ -1256,6 +1264,7 @@
 "Replace guest link?" = "替换访客链接？";
 "Replace queued message…" = "替换队列中的消息…";
 "Replace selection" = "替换所选内容";
+"Replace the saved credential?" = "替换已保存的凭据吗？";
 "Replace the server file with your draft?" = "用你的草稿替换服务器上的文件？";
 "Replace the webhook?" = "替换 Webhook？";
 "Replace with server version" = "替换为服务器版本";
@@ -1367,6 +1376,7 @@
 "Run %@" = "运行 %@";
 "Run saved files" = "使用已保存的文件运行";
 "Run script" = "运行脚本";
+"Run setup script" = "运行设置脚本";
 "Run tests" = "运行测试";
 "Run" = "运行";
 "Run at" = "运行时间";
@@ -1486,12 +1496,15 @@
 "Server time" = "服务器时间";
 "Session" = "会话";
 "Sessions" = "会话";
+"Setting up worktree…" = "正在设置工作树…";
 "Settings" = "设置";
 "Settle" = "搞定";
 "Settle after merge" = "合并后自动将会话标为已搞定";
 "Settle inactive threads" = "自动将不活跃的会话标为已搞定";
 "Settled" = "已搞定";
 "Settled thread" = "已搞定的会话";
+"Setup changed. Check its progress before stopping it." = "设置状态已更改。请先查看进度，再决定是否停止。";
+"Setup script failed" = "设置脚本失败";
 "Share" = "分享";
 "Share guest link" = "分享访客链接";
 "Share text, links or files to T3 Native from another app." = "从其他 App 将文本、链接或文件共享到 T3 Native。";
@@ -1574,6 +1587,7 @@
 "Start a new worktree from" = "新工作树的基准";
 "Start a thread" = "发起会话";
 "Start a thread on the first run" = "首次运行时新建会话";
+"Start agent" = "启动智能体";
 "Start on the first run" = "首次运行时开始";
 "Start side chat" = "发起侧聊";
 "Start with ~/ or enter an absolute path." = "请以 ~/ 开头或输入绝对路径。";
@@ -1593,12 +1607,14 @@
 "Stop all work" = "停止全部任务";
 "Stop allowing maintainer edits" = "不再允许维护者编辑";
 "Stop loading" = "停止加载";
+"Stop setup" = "停止设置";
 "Stop sharing" = "停止分享";
 "Stop sharing?" = "停止共享？";
 "Stop turn" = "停止本轮";
 "Stop watching" = "停止关注";
 "Stop work in this thread?" = "停止此会话中的任务？";
 "Stop workflow?" = "停止工作流？";
+"Stop worktree setup?" = "停止设置工作树吗？";
 "Stopped" = "已停止";
 "Stopping…" = "正在停止…";
 "Storage unavailable" = "存储空间不可用";
@@ -1916,6 +1932,7 @@
 "Update saved view" = "更新已保存视图";
 "Update succeeded" = "更新成功";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "请更新 %@ 上的 T3 Code 以检查文件夹和分支。此消息可能会在其他工作副本中执行。";
+"Update T3 Code on %@ to edit project defaults." = "请更新 %@ 上的 T3 Code，以便修改项目的默认设置。";
 "Update T3 Code on %@ to send safely." = "请更新 %@ 上的 T3 Code，以便安全发送消息。";
 "Update T3 Code on this machine to preview local servers." = "请在这台机器上更新 T3 Code，以预览本地服务器。";
 "Update T3 Code on this machine." = "请在这台机器上更新 T3 Code。";
@@ -1925,6 +1942,7 @@
 "Update the host to resume this thread safely." = "请更新主机，以安全恢复此会话。";
 "Update the host to rotate webhook URLs." = "请更新主机以更换 Webhook 地址。";
 "Update the host to send queued messages." = "请更新主机以发送队列中的消息。";
+"Update the host to stop worktree setup." = "请更新主机，以便停止工作树设置。";
 "Update this provider on the host." = "请在主机上更新此提供方。";
 "Update to %@" = "更新至 %@";
 "Updated from the server." = "已从服务器更新文件。";
@@ -1988,6 +2006,7 @@
 "Waiting in the original thread" = "正在原会话中等待";
 "Wake now" = "立即唤醒";
 "Wake time" = "唤醒时间";
+"Warning" = "警告";
 "Warnings on %lld machines" = "%lld 台主机有警告";
 "Watch for changes" = "关注更改";
 "Watch live" = "实时查看";
@@ -2015,6 +2034,10 @@
 "Workspace" = "工作区";
 "Workspace tools" = "工作区工具";
 "Worktree" = "工作树";
+"Worktree ready" = "工作树已就绪";
+"Worktree setup" = "工作树设置";
+"Worktree setup failed" = "工作树设置失败";
+"Worktree setup stopped" = "工作树设置已停止";
 "Worktrees" = "工作树";
 "Worktrees and Git" = "工作树和 Git";
 "Wrap long titles" = "长标题换行";

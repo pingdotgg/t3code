@@ -116,6 +116,7 @@
 "Actions (%lld)" = "操作（%lld 件）";
 "Activity" = "アクティビティ";
 "Activity included in the report" = "レポートに含まれるアクティビティ";
+"Add account" = "アカウントを追加";
 "Add repository" = "リポジトリを追加";
 "Add route" = "ルートを追加";
 "Add" = "追加";
@@ -376,7 +377,6 @@
 "Compare with server" = "サーバー上のファイルと比較";
 "Completed" = "完了";
 "Connect" = "接続";
-"Connect an issue tracker on desktop or web." = "デスクトップアプリまたはウェブで Issue トラッカーを接続してください。";
 "Connect to %@" = "%@ に接続";
 "Connect to a machine to add this to a draft." = "下書きに追加するには、マシンに接続してください。";
 "Connect to load models" = "接続してモデルを読み込む";
@@ -421,17 +421,22 @@
 "Could not load linked machines." = "リンク済みのマシンを読み込めませんでした。";
 "Could not load linked machines. Close this request and try again." = "リンク済みのマシンを読み込めませんでした。このリクエストを閉じて、もう一度お試しください。";
 "Could not send feedback to OpenAI." = "OpenAI にフィードバックを送信できませんでした。";
+"Could not verify the saved credential." = "保存済みの認証情報を確認できませんでした。";
 "Couldn’t add repository" = "リポジトリを追加できませんでした";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "このローカルサーバーを開けませんでした。ポートとプレビュー用トンネルを確認してから、ページを再読み込みしてください。";
 "Couldn’t resume this thread" = "このスレッドを再開できませんでした";
 "Couldn’t verify the checkout. Try again or save a copy." = "チェックアウトを確認できませんでした。再試行するかコピーを保存してください。";
 "Couldn’t verify the update. Check the installed version." = "更新を確認できませんでした。インストール済みのバージョンを確認してください。";
+"Create a credential" = "認証情報を作成";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "もう一方のマシンの「共有とアクセス」でリンクを作成し、そのコードをここに貼り付けてください。";
 "Current branch %@" = "現在のブランチ %@";
 "Delete thread…" = "スレッドを削除…";
 "Delivery unconfirmed" = "送信未確認";
 "Detached HEAD" = "HEAD が分離されています";
 "Discard all messages in this draft?" = "この下書きのすべてのメッセージを破棄しますか？";
+"Disconnect" = "切断";
+"Disconnect this account?" = "このアカウントとの接続を解除しますか？";
+"Disconnecting removes these project links." = "接続を解除すると、これらのプロジェクトとのリンクが削除されます。";
 "Drag code" = "コードをドラッグ";
 "Copy checkout path" = "チェックアウトのパスをコピー";
 "Copy code" = "コードをコピー";
@@ -670,6 +675,7 @@
 "Feedback not sent" = "フィードバック未送信";
 "Feedback sent" = "フィードバックを送信しました";
 "Feedback sent to OpenAI. Thread ID %@" = "OpenAI にフィードバックを送信しました。スレッド ID %@";
+"Fetch base branch" = "ベースブランチをフェッチ";
 "Fetch latest from remote" = "リモートから最新情報を取得";
 "File access is disabled" = "ファイルアクセスは無効です";
 "File access is required to review the working tree." = "作業ツリーの確認にはファイルアクセスが必要です。";
@@ -838,6 +844,7 @@
 "Link request closed" = "リンクリクエスト終了";
 "Linked" = "リンク済み";
 "Linked from %@" = "%@ からのリンク先";
+"Linked projects will use the new credential." = "リンク済みのプロジェクトでは、新しい認証情報が使われます。";
 "Linked thread · Read only" = "リンク先のスレッド · 読み取り専用";
 "Link…" = "リンク…";
 "Live Activities" = "ライブアクティビティ";
@@ -882,6 +889,7 @@
 "Machines" = "マシン";
 "Make normal" = "通常のスレッドにする";
 "Make this a normal thread?" = "通常のスレッドにしますか？";
+"Manage accounts" = "アカウントを管理";
 "Manage T3 Connect" = "T3 Connect を管理";
 "Mark as unviewed" = "未確認にする";
 "Mark as viewed" = "確認済みにする";
@@ -1256,6 +1264,7 @@
 "Replace guest link?" = "ゲストリンクを置き換えますか？";
 "Replace queued message…" = "キュー内のメッセージを置き換える…";
 "Replace selection" = "選択範囲を置き換え";
+"Replace the saved credential?" = "保存済みの認証情報を置き換えますか？";
 "Replace the server file with your draft?" = "サーバー上のファイルを下書きで置き換えますか？";
 "Replace the webhook?" = "Webhook を置き換えますか？";
 "Replace with server version" = "サーバーの内容に置き換える";
@@ -1367,6 +1376,7 @@
 "Run %@" = "%@ を実行";
 "Run saved files" = "保存済みのファイルで実行";
 "Run script" = "スクリプトを実行";
+"Run setup script" = "セットアップスクリプトを実行";
 "Run tests" = "テストを実行";
 "Run" = "実行";
 "Run at" = "実行時刻";
@@ -1486,12 +1496,15 @@
 "Server time" = "サーバー時刻";
 "Session" = "セッション";
 "Sessions" = "セッション";
+"Setting up worktree…" = "ワークツリーをセットアップ中…";
 "Settings" = "設定";
 "Settle" = "対応済みにする";
 "Settle after merge" = "マージされたスレッドを自動的に対応済みにする";
 "Settle inactive threads" = "非アクティブなスレッドを自動的に対応済みにする";
 "Settled" = "対応済み";
 "Settled thread" = "対応済みのスレッド";
+"Setup changed. Check its progress before stopping it." = "セットアップの状況が変わりました。停止する前に進行状況を確認してください。";
+"Setup script failed" = "セットアップスクリプトの実行に失敗";
 "Share" = "共有";
 "Share guest link" = "ゲストリンクを共有";
 "Share text, links or files to T3 Native from another app." = "ほかのアプリから T3 Native にテキスト、リンク、ファイルを共有できます。";
@@ -1574,6 +1587,7 @@
 "Start a new worktree from" = "新しいワークツリーの作成元";
 "Start a thread" = "スレッドを開始";
 "Start a thread on the first run" = "初回実行時にスレッドを開始";
+"Start agent" = "エージェントを開始";
 "Start on the first run" = "初回実行時に開始";
 "Start side chat" = "サイドチャットを開始";
 "Start with ~/ or enter an absolute path." = "~/ で始めるか、絶対パスを入力してください。";
@@ -1593,12 +1607,14 @@
 "Stop all work" = "すべての作業を停止";
 "Stop allowing maintainer edits" = "メンテナーの編集許可を取り消す";
 "Stop loading" = "読み込みを停止";
+"Stop setup" = "セットアップを停止";
 "Stop sharing" = "共有を停止";
 "Stop sharing?" = "共有を停止しますか？";
 "Stop turn" = "ターンを停止";
 "Stop watching" = "監視を停止";
 "Stop work in this thread?" = "このスレッドの作業を停止しますか？";
 "Stop workflow?" = "ワークフローを停止しますか？";
+"Stop worktree setup?" = "ワークツリーのセットアップを停止しますか？";
 "Stopped" = "停止済み";
 "Stopping…" = "停止しています…";
 "Storage unavailable" = "ストレージを利用できません";
@@ -1916,6 +1932,7 @@
 "Update saved view" = "保存済みビューを更新";
 "Update succeeded" = "更新に成功しました";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "フォルダーとブランチを確認するには、%@ の T3 Code を更新してください。このメッセージは別のチェックアウトで実行される可能性があります。";
+"Update T3 Code on %@ to edit project defaults." = "プロジェクトのデフォルト設定を変更するには、%@ の T3 Code を更新してください。";
 "Update T3 Code on %@ to send safely." = "安全に送信するには、%@ の T3 Code を更新してください。";
 "Update T3 Code on this machine to preview local servers." = "ローカルサーバーをプレビューするには、このマシンの T3 Code を更新してください。";
 "Update T3 Code on this machine." = "このマシンで T3 Code を更新してください。";
@@ -1925,6 +1942,7 @@
 "Update the host to resume this thread safely." = "このスレッドを安全に再開するには、ホストを更新してください。";
 "Update the host to rotate webhook URLs." = "Webhook URL を再生成するには、ホストを更新してください。";
 "Update the host to send queued messages." = "送信待ちのメッセージを送るにはホストを更新してください。";
+"Update the host to stop worktree setup." = "ワークツリーのセットアップを停止するには、ホストを更新してください。";
 "Update this provider on the host." = "ホスト側でこのプロバイダーを更新してください。";
 "Update to %@" = "%@ に更新";
 "Updated from the server." = "サーバーの内容に更新しました。";
@@ -1988,6 +2006,7 @@
 "Waiting in the original thread" = "元のスレッドで待機中";
 "Wake now" = "今すぐ再開";
 "Wake time" = "再開時刻";
+"Warning" = "警告";
 "Warnings on %lld machines" = "%lld 台のマシンで警告";
 "Watch for changes" = "変更を監視";
 "Watch live" = "リアルタイムで見る";
@@ -2015,6 +2034,10 @@
 "Workspace" = "ワークスペース";
 "Workspace tools" = "ワークスペースのツール";
 "Worktree" = "ワークツリー";
+"Worktree ready" = "ワークツリーの準備完了";
+"Worktree setup" = "ワークツリーのセットアップ";
+"Worktree setup failed" = "ワークツリーのセットアップに失敗";
+"Worktree setup stopped" = "ワークツリーのセットアップを停止しました";
 "Worktrees" = "ワークツリー";
 "Worktrees and Git" = "ワークツリーと Git";
 "Wrap long titles" = "長いタイトルを折り返す";

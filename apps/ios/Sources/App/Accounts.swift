@@ -101,7 +101,8 @@ final class AccountsViewController: UITableViewController {
     func connectionLabel(_ machine: SavedEnvironment) -> String {
         let id = machine.id
         let state = enabled(id) ? status?(id) ?? String(localized: "Connecting…") : String(localized: "Off")
-        let address = machine.isCloud ? String(localized: "Saved address") + " " + machine.address : machine.address
+        let active = workspace?.sessions?.machine(id)?.environment ?? machine
+        let address = machine.isCloud ? String(localized: "Saved address") + " " + machine.address : active.address
         return state + " · " + address
     }
 
@@ -243,7 +244,7 @@ final class AccountsViewController: UITableViewController {
             case 1: next = workspace.workflows()
             case 2: next = workspace.schedules()
             default:
-                next = ServerSettingsViewController(rpc: workspace.rpc, environment: workspace.environment)
+                next = ServerSettingsViewController(rpc: workspace.rpc, environment: workspace.environment, workspace: workspace)
             }
         }
         navigationController?.pushViewController(next, animated: true)

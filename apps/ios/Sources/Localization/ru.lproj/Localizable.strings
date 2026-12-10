@@ -116,6 +116,7 @@
 "Actions (%lld)" = "Действия (%lld)";
 "Activity" = "Активность";
 "Activity included in the report" = "Действия в отчёте";
+"Add account" = "Добавить аккаунт";
 "Add repository" = "Добавить репозиторий";
 "Add route" = "Добавить маршрут";
 "Add" = "Добавить";
@@ -376,7 +377,6 @@
 "Compare with server" = "Сравнить с версией на сервере";
 "Completed" = "Завершено";
 "Connect" = "Подключить";
-"Connect an issue tracker on desktop or web." = "Подключите issue-трекер в настольном приложении или веб-версии.";
 "Connect to %@" = "Подключиться к %@";
 "Connect to a machine to add this to a draft." = "Подключитесь к компьютеру, чтобы добавить этот объект в черновик.";
 "Connect to load models" = "Подключитесь, чтобы загрузить модели";
@@ -421,17 +421,22 @@
 "Could not load linked machines." = "Не удалось загрузить список привязанных компьютеров.";
 "Could not load linked machines. Close this request and try again." = "Не удалось загрузить список привязанных компьютеров. Закройте этот запрос и повторите попытку.";
 "Could not send feedback to OpenAI." = "Не удалось отправить отзыв в OpenAI.";
+"Could not verify the saved credential." = "Не удалось проверить сохранённые данные доступа.";
 "Couldn’t add repository" = "Не удалось добавить репозиторий";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "Не удалось открыть локальный сервер. Проверьте порт и туннель предпросмотра, затем перезагрузите страницу.";
 "Couldn’t resume this thread" = "Не удалось возобновить диалог";
 "Couldn’t verify the checkout. Try again or save a copy." = "Не удалось проверить рабочую копию. Повторите попытку или сохраните копию файла.";
 "Couldn’t verify the update. Check the installed version." = "Не удалось подтвердить обновление. Проверьте установленную версию.";
+"Create a credential" = "Создать данные доступа";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "На другом компьютере создайте привязку в разделе «Общий доступ» и вставьте её код сюда.";
 "Current branch %@" = "Текущая ветка %@";
 "Delete thread…" = "Удалить ветку…";
 "Delivery unconfirmed" = "Доставка не подтверждена";
 "Detached HEAD" = "Отсоединённый HEAD";
 "Discard all messages in this draft?" = "Удалить все сообщения из этого черновика?";
+"Disconnect" = "Отключить";
+"Disconnect this account?" = "Отключить этот аккаунт?";
+"Disconnecting removes these project links." = "При отключении аккаунта будут удалены связи с этими проектами.";
 "Drag code" = "Перетащить код";
 "Copy checkout path" = "Копировать путь к рабочей копии";
 "Copy code" = "Копировать код";
@@ -670,6 +675,7 @@
 "Feedback not sent" = "Отзыв не отправлен";
 "Feedback sent" = "Отзыв отправлен";
 "Feedback sent to OpenAI. Thread ID %@" = "Отзыв отправлен в OpenAI. ID треда %@";
+"Fetch base branch" = "Получение базовой ветки";
 "Fetch latest from remote" = "Получить изменения из удалённого репозитория";
 "File access is disabled" = "Доступ к файлам отключён";
 "File access is required to review the working tree." = "Для просмотра рабочего дерева нужен доступ к файлам.";
@@ -838,6 +844,7 @@
 "Link request closed" = "Запрос на привязку закрыт";
 "Linked" = "Привязан";
 "Linked from %@" = "Привязки с компьютера %@";
+"Linked projects will use the new credential." = "Связанные проекты будут использовать новые данные доступа.";
 "Linked thread · Read only" = "Связанный тред · Только чтение";
 "Link…" = "Привязать…";
 "Live Activities" = "Эфир активности";
@@ -882,6 +889,7 @@
 "Machines" = "Машины";
 "Make normal" = "Сделать обычным";
 "Make this a normal thread?" = "Сделать этот тред обычным?";
+"Manage accounts" = "Управление аккаунтами";
 "Manage T3 Connect" = "Управление T3 Connect";
 "Mark as unviewed" = "Отметить как непросмотренный";
 "Mark as viewed" = "Отметить как просмотренный";
@@ -1256,6 +1264,7 @@
 "Replace guest link?" = "Заменить гостевую ссылку?";
 "Replace queued message…" = "Заменить сообщение в очереди…";
 "Replace selection" = "Заменить выделенное";
+"Replace the saved credential?" = "Заменить сохранённые данные доступа?";
 "Replace the server file with your draft?" = "Заменить файл на сервере вашим черновиком?";
 "Replace the webhook?" = "Заменить вебхук?";
 "Replace with server version" = "Заменить версией с сервера";
@@ -1367,6 +1376,7 @@
 "Run %@" = "Запустить %@";
 "Run saved files" = "Запустить версию с диска";
 "Run script" = "Запустить скрипт";
+"Run setup script" = "Запуск скрипта настройки";
 "Run tests" = "Запустить тесты";
 "Run" = "Запуск";
 "Run at" = "Запускать в";
@@ -1486,12 +1496,15 @@
 "Server time" = "Время сервера";
 "Session" = "Сеанс";
 "Sessions" = "Сеансы";
+"Setting up worktree…" = "Настройка рабочего дерева…";
 "Settings" = "Настройки";
 "Settle" = "Разобрать";
 "Settle after merge" = "Авторазбор слитых тредов";
 "Settle inactive threads" = "Авторазбор неактивных тредов";
 "Settled" = "Разобранные";
 "Settled thread" = "Разобранный тред";
+"Setup changed. Check its progress before stopping it." = "Состояние настройки изменилось. Проверьте ход настройки, прежде чем останавливать её.";
+"Setup script failed" = "Ошибка скрипта настройки";
 "Share" = "Поделиться";
 "Share guest link" = "Поделиться гостевой ссылкой";
 "Share text, links or files to T3 Native from another app." = "Передайте текст, ссылки или файлы в T3 Native из другого приложения.";
@@ -1574,6 +1587,7 @@
 "Start a new worktree from" = "Основа нового рабочего дерева";
 "Start a thread" = "Начать тред";
 "Start a thread on the first run" = "Создать тред при первом запуске";
+"Start agent" = "Запуск агента";
 "Start on the first run" = "Начать при первом запуске";
 "Start side chat" = "Начать боковой чат";
 "Start with ~/ or enter an absolute path." = "Начните с ~/ или введите абсолютный путь.";
@@ -1593,12 +1607,14 @@
 "Stop all work" = "Остановить всю работу";
 "Stop allowing maintainer edits" = "Запретить правки мейнтейнерам";
 "Stop loading" = "Остановить загрузку";
+"Stop setup" = "Остановить настройку";
 "Stop sharing" = "Прекратить общий доступ";
 "Stop sharing?" = "Прекратить общий доступ?";
 "Stop turn" = "Остановить ход";
 "Stop watching" = "Перестать следить";
 "Stop work in this thread?" = "Остановить работу в этом треде?";
 "Stop workflow?" = "Остановить воркфлоу?";
+"Stop worktree setup?" = "Остановить настройку рабочего дерева?";
 "Stopped" = "Остановлено";
 "Stopping…" = "Остановка…";
 "Storage unavailable" = "Хранилище недоступно";
@@ -1916,6 +1932,7 @@
 "Update saved view" = "Обновить сохранённое представление";
 "Update succeeded" = "Обновление выполнено";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "Чтобы проверить папку и ветку, обновите T3 Code на компьютере %@. Команда из этого сообщения может быть выполнена в другой рабочей копии.";
+"Update T3 Code on %@ to edit project defaults." = "Чтобы изменить настройки проекта по умолчанию, обновите T3 Code на компьютере %@.";
 "Update T3 Code on %@ to send safely." = "Для безопасной отправки обновите T3 Code на компьютере %@.";
 "Update T3 Code on this machine to preview local servers." = "Обновите T3 Code на этой машине, чтобы просматривать страницы локальных серверов.";
 "Update T3 Code on this machine." = "Обновите T3 Code на этом компьютере.";
@@ -1925,6 +1942,7 @@
 "Update the host to resume this thread safely." = "Обновите сервер, чтобы безопасно возобновить этот тред.";
 "Update the host to rotate webhook URLs." = "Обновите хост, чтобы менять URL вебхуков.";
 "Update the host to send queued messages." = "Обновите сервер, чтобы отправить сообщения из очереди.";
+"Update the host to stop worktree setup." = "Обновите хост, чтобы остановить настройку рабочего дерева.";
 "Update this provider on the host." = "Обновите этого провайдера на хосте.";
 "Update to %@" = "Обновить до %@";
 "Updated from the server." = "Файл обновлён с сервера.";
@@ -1988,6 +2006,7 @@
 "Waiting in the original thread" = "Ожидание в исходном треде";
 "Wake now" = "Разбудить сейчас";
 "Wake time" = "Время возобновления";
+"Warning" = "Предупреждение";
 "Warnings on %lld machines" = "Предупреждения на %lld компьютерах";
 "Watch for changes" = "Следить за изменениями";
 "Watch live" = "Следить в реальном времени";
@@ -2015,6 +2034,10 @@
 "Workspace" = "Рабочая область";
 "Workspace tools" = "Инструменты рабочей области";
 "Worktree" = "Рабочее дерево";
+"Worktree ready" = "Рабочее дерево готово";
+"Worktree setup" = "Настройка рабочего дерева";
+"Worktree setup failed" = "Не удалось настроить рабочее дерево";
+"Worktree setup stopped" = "Настройка рабочего дерева остановлена";
 "Worktrees" = "Рабочие деревья";
 "Worktrees and Git" = "Рабочие деревья и Git";
 "Wrap long titles" = "Переносить длинные заголовки";

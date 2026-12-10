@@ -3,6 +3,7 @@ import UIKit
 final class ServerSettingsViewController: SettingsList {
     let rpc: RPCClient
     private let environment: SavedEnvironment
+    private weak var workspace: WorkspaceController?
     private let providerID: String?
     private var subscription: Task<Void, Never>?
     private(set) var config: JSON = .null
@@ -23,9 +24,10 @@ final class ServerSettingsViewController: SettingsList {
         return value
     }
 
-    init(rpc: RPCClient, environment: SavedEnvironment, providerID: String? = nil) {
+    init(rpc: RPCClient, environment: SavedEnvironment, providerID: String? = nil, workspace: WorkspaceController? = nil) {
         self.rpc = rpc
         self.environment = environment
+        self.workspace = workspace
         self.providerID = providerID
         super.init(style: .insetGrouped)
         title = String(localized: "Server settings")
@@ -134,12 +136,23 @@ final class ServerSettingsViewController: SettingsList {
             title = preferences.provider(providerID)?["displayName"].string ?? providerID
             result += providerDetails(providerID)
         } else if config["settings"].object != nil {
-            let controls = [
+            var controls = [
                 page(String(localized: "Providers and limits"), "cpu") { [weak self] _ in self?.providerSections() ?? [] },
                 page(String(localized: "Threads"), "bubble.left.and.bubble.right") { [weak self] _ in self?.threads() ?? [] },
                 page(String(localized: "Worktrees and Git"), "arrow.triangle.branch") { [weak self] _ in self?.worktrees() ?? [] },
                 page(String(localized: "Server controls"), "server.rack") { [weak self] _ in self?.serverControls() ?? [] }
             ]
+            if workspace != nil, environment.permissions.contains("orchestration:read"),
+               config["environment"]["capabilities"]["issues"] == true {
+                controls.insert(Row(String(localized: "Issue trackers"), symbol: "checklist", accessory: .disclosure) { [weak self] in
+                    guard let self, let workspace, workspace.rpc === rpc, workspace.environment.id == environment.id,
+                          updateSource != nil, let page = IssueTrackerAccountsPage(owner: workspace) else {
+                        self?.failure(String(localized: "No longer available"))
+                        return
+                    }
+                    navigationController?.pushViewController(page, animated: true)
+                }, at: 3)
+            }
             let managed = config["managedPolicy"]["organization"].string.map { String(localized: "Some settings are managed by \($0).") }
             result.append(Section(nil, controls, footer: managed))
         }

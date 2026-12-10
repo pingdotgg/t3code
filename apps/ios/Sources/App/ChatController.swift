@@ -88,6 +88,7 @@ final class ChatController: UIViewController {
     private lazy var goal = ThreadGoalBar(chat: self)
     private lazy var fileRecovery = FileRecoveryButton(chat: self)
     private lazy var workspaceRecovery = WorkspaceRecoveryButton(chat: self)
+    private lazy var worktreeSetup = WorktreeSetupButton(chat: self)
     var workspaceMissing: Bool { !workspaceRecovery.isHidden }
     func checkWorkspaceAgain() { workspaceRecovery.update(force: true) }
     private let guest = GuestStatusButton()
@@ -163,7 +164,7 @@ final class ChatController: UIViewController {
     private var bottomClearance: NSLayoutConstraint!
     private var finding = false
     private var warning: HostPressure.Kind?
-    private lazy var controls = ComposerStack(rows: [banner, stopNotice, guest, agents, queue, goal, draftActions, workspaceRecovery],
+    private lazy var controls = ComposerStack(rows: [banner, stopNotice, worktreeSetup, guest, agents, queue, goal, draftActions, workspaceRecovery],
                                               content: [fileRecovery, composer.view])
     private var controlsCenter: NSLayoutConstraint!
     private var controlsWidth: NSLayoutConstraint!
@@ -268,7 +269,8 @@ final class ChatController: UIViewController {
         }, for: .touchUpInside)
         queue.isHidden = true
         queue.showsMenuAsPrimaryAction = true
-        for button in [banner, stopNotice, queue, start, copyProject, workspaceRecovery] {
+        worktreeSetup.onShow = { [weak self] in self?.controls.includeVisibleRows() }
+        for button in [banner, stopNotice, worktreeSetup, queue, start, copyProject, workspaceRecovery] {
             let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
             height.priority = .init(999)
             height.isActive = true
@@ -544,6 +546,7 @@ final class ChatController: UIViewController {
 
     func stop() {
         sendWarning?.cancel()
+        if isViewLoaded { worktreeSetup.detach() }
         timeline.detachReadingAloud()
         if subscription != nil { workspace?.rememberVisibleText(of: self) }
         timeline.closeOutput()
@@ -696,7 +699,7 @@ final class ChatController: UIViewController {
         }
         composer.onUsage = { [weak self] in
             guard let self, let workspace else { return }
-            workspace.showInspector(ServerSettingsViewController(rpc: rpc, environment: environment))
+            workspace.showInspector(ServerSettingsViewController(rpc: rpc, environment: environment, workspace: workspace))
         }
         composer.onSideChat = { [weak self] submission in
             guard let self, let threadID else { throw WorkspaceError.unavailable }
@@ -704,6 +707,7 @@ final class ChatController: UIViewController {
         }
         composer.onInterrupt = { [weak self] in
             guard let self, let threadID, let commands = liveCommands else { throw WorkspaceError.unavailable }
+            if worktreeSetup.requestStopIfPreparing() { return }
             try await commands.stop(threadID: threadID)
         }
         composer.onSubmit = { [weak self] submission in
@@ -925,6 +929,10 @@ final class ChatController: UIViewController {
             refreshComposer()
         } else {
             agents.update(detail: next, canOperate: canOperate, catalog: workspace?.catalog)
+            if old?.thread.status != next.thread.status || old?.thread.activeRunId != next.thread.activeRunId ||
+                old?.queuedRuns != next.queuedRuns || old?.items.count != next.items.count {
+                worktreeSetup.update()
+            }
             if old?.queuedRuns != next.queuedRuns || old?.queuedItems != next.queuedItems ||
                 old?.resumableRunID != next.resumableRunID || old?.pendingRequests.isEmpty != next.pendingRequests.isEmpty ||
                 old?.thread.activeRunId != next.thread.activeRunId {
@@ -1182,6 +1190,7 @@ final class ChatController: UIViewController {
     func refreshComposer() {
         guard isViewLoaded else { return }
         workspaceRecovery.update()
+        worktreeSetup.update()
         updateStopNotice()
         agents.update(detail: detail, canOperate: canOperate, catalog: workspace?.catalog)
         prompts.commands = liveCommands ?? commands

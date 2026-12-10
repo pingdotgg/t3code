@@ -192,6 +192,7 @@
 "Update %@" = "Update %@";
 "Update %@?" = "Update %@?";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout.";
+"Update T3 Code on %@ to edit project defaults." = "Update T3 Code on %@ to edit project defaults.";
 "Update T3 Code on %@ to send safely." = "Update T3 Code on %@ to send safely.";
 "Update T3 Code to %@?" = "Update T3 Code to %@?";
 "Update to %@" = "Update to %@";

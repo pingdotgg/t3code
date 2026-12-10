@@ -116,6 +116,7 @@
 "Actions (%lld)" = "작업(%lld개)";
 "Activity" = "활동";
 "Activity included in the report" = "보고서에 포함된 활동";
+"Add account" = "계정 추가";
 "Add repository" = "저장소 추가";
 "Add route" = "경로 추가";
 "Add" = "추가";
@@ -376,7 +377,6 @@
 "Compare with server" = "서버 파일과 비교";
 "Completed" = "완료됨";
 "Connect" = "연결";
-"Connect an issue tracker on desktop or web." = "데스크톱 앱이나 웹에서 이슈 트래커를 연결하세요.";
 "Connect to %@" = "%@에 연결";
 "Connect to a machine to add this to a draft." = "초안에 추가하려면 기기에 연결하세요.";
 "Connect to load models" = "연결하여 모델 불러오기";
@@ -421,17 +421,22 @@
 "Could not load linked machines." = "연결된 기기를 불러올 수 없습니다.";
 "Could not load linked machines. Close this request and try again." = "연결된 기기를 불러올 수 없습니다. 이 요청을 닫고 다시 시도하세요.";
 "Could not send feedback to OpenAI." = "OpenAI에 의견을 보내지 못했습니다.";
+"Could not verify the saved credential." = "저장된 자격 증명을 확인할 수 없습니다.";
 "Couldn’t add repository" = "저장소를 추가할 수 없습니다";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "이 로컬 서버를 열 수 없습니다. 포트와 미리보기 터널을 확인한 다음 페이지를 새로 고치세요.";
 "Couldn’t resume this thread" = "이 스레드를 재개할 수 없음";
 "Couldn’t verify the checkout. Try again or save a copy." = "체크아웃을 확인할 수 없습니다. 다시 시도하거나 사본을 저장하세요.";
 "Couldn’t verify the update. Check the installed version." = "업데이트 여부를 확인하지 못했습니다. 설치된 버전을 확인하세요.";
+"Create a credential" = "자격 증명 만들기";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "다른 기기의 ‘공유 및 액세스’에서 링크를 만든 후 여기에 코드를 붙여 넣으세요.";
 "Current branch %@" = "현재 브랜치 %@";
 "Delete thread…" = "스레드 삭제…";
 "Delivery unconfirmed" = "전달 여부 미확인";
 "Detached HEAD" = "분리된 HEAD";
 "Discard all messages in this draft?" = "이 초안의 모든 메시지를 버릴까요?";
+"Disconnect" = "연결 끊기";
+"Disconnect this account?" = "이 계정의 연결을 끊을까요?";
+"Disconnecting removes these project links." = "연결을 끊으면 이 프로젝트들과의 연결이 해제됩니다.";
 "Drag code" = "코드 드래그";
 "Copy checkout path" = "체크아웃 경로 복사";
 "Copy code" = "코드 복사";
@@ -670,6 +675,7 @@
 "Feedback not sent" = "의견을 보내지 못함";
 "Feedback sent" = "의견 전송됨";
 "Feedback sent to OpenAI. Thread ID %@" = "OpenAI에 의견을 보냈습니다. 스레드 ID %@";
+"Fetch base branch" = "기준 브랜치 가져오기";
 "Fetch latest from remote" = "원격 저장소에서 최신 변경 사항 가져오기";
 "File access is disabled" = "파일 접근이 꺼져 있습니다";
 "File access is required to review the working tree." = "작업 트리를 검토하려면 파일 접근 권한이 필요합니다.";
@@ -838,6 +844,7 @@
 "Link request closed" = "연결 요청 종료";
 "Linked" = "연결됨";
 "Linked from %@" = "%@에서 연결한 기기";
+"Linked projects will use the new credential." = "연결된 프로젝트는 새 자격 증명을 사용합니다.";
 "Linked thread · Read only" = "연결된 스레드 · 읽기 전용";
 "Link…" = "연결…";
 "Live Activities" = "실시간 현황";
@@ -882,6 +889,7 @@
 "Machines" = "머신";
 "Make normal" = "일반 스레드로 바꾸기";
 "Make this a normal thread?" = "일반 스레드로 바꿀까요?";
+"Manage accounts" = "계정 관리";
 "Manage T3 Connect" = "T3 Connect 관리";
 "Mark as unviewed" = "미확인으로 표시";
 "Mark as viewed" = "확인함으로 표시";
@@ -1256,6 +1264,7 @@
 "Replace guest link?" = "게스트 링크를 교체할까요?";
 "Replace queued message…" = "대기 중인 메시지 바꾸기…";
 "Replace selection" = "선택한 텍스트 바꾸기";
+"Replace the saved credential?" = "저장된 자격 증명을 교체할까요?";
 "Replace the server file with your draft?" = "서버 파일을 초안으로 바꿀까요?";
 "Replace the webhook?" = "웹훅을 교체할까요?";
 "Replace with server version" = "서버 버전으로 교체";
@@ -1367,6 +1376,7 @@
 "Run %@" = "%@ 실행";
 "Run saved files" = "저장된 파일로 실행";
 "Run script" = "스크립트 실행";
+"Run setup script" = "설정 스크립트 실행";
 "Run tests" = "테스트 실행";
 "Run" = "실행";
 "Run at" = "실행 시간";
@@ -1486,12 +1496,15 @@
 "Server time" = "서버 시간";
 "Session" = "세션";
 "Sessions" = "세션";
+"Setting up worktree…" = "워크트리 설정 중…";
 "Settings" = "설정";
 "Settle" = "정리";
 "Settle after merge" = "병합된 스레드 자동 정리";
 "Settle inactive threads" = "비활성 스레드 자동 정리";
 "Settled" = "정리됨";
 "Settled thread" = "정리된 스레드";
+"Setup changed. Check its progress before stopping it." = "설정 상태가 변경되었습니다. 중지하기 전에 진행 상황을 확인하세요.";
+"Setup script failed" = "설정 스크립트 실패";
 "Share" = "공유";
 "Share guest link" = "게스트 링크 공유";
 "Share text, links or files to T3 Native from another app." = "다른 앱에서 텍스트, 링크 또는 파일을 T3 Native로 공유하세요.";
@@ -1574,6 +1587,7 @@
 "Start a new worktree from" = "새 워크트리의 기준 브랜치";
 "Start a thread" = "스레드 시작";
 "Start a thread on the first run" = "첫 실행 시 스레드 시작";
+"Start agent" = "에이전트 시작";
 "Start on the first run" = "첫 실행 시 시작";
 "Start side chat" = "사이드 채팅 시작";
 "Start with ~/ or enter an absolute path." = "~/로 시작하거나 절대 경로를 입력하세요.";
@@ -1593,12 +1607,14 @@
 "Stop all work" = "모든 작업 중지";
 "Stop allowing maintainer edits" = "관리자의 편집 허용 해제";
 "Stop loading" = "로드 중지";
+"Stop setup" = "설정 중지";
 "Stop sharing" = "공유 중지";
 "Stop sharing?" = "공유를 중지할까요?";
 "Stop turn" = "턴 중지";
 "Stop watching" = "확인 중지";
 "Stop work in this thread?" = "이 스레드의 작업을 중지할까요?";
 "Stop workflow?" = "워크플로를 중지할까요?";
+"Stop worktree setup?" = "워크트리 설정을 중지할까요?";
 "Stopped" = "중지됨";
 "Stopping…" = "중지하는 중…";
 "Storage unavailable" = "저장 공간을 확인할 수 없음";
@@ -1916,6 +1932,7 @@
 "Update saved view" = "저장된 보기 업데이트";
 "Update succeeded" = "업데이트 성공";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "폴더와 브랜치를 확인하려면 %@에서 T3 Code를 업데이트하세요. 이 메시지가 다른 체크아웃에서 실행될 수 있습니다.";
+"Update T3 Code on %@ to edit project defaults." = "프로젝트 기본 설정을 변경하려면 %@에서 T3 Code를 업데이트하세요.";
 "Update T3 Code on %@ to send safely." = "안전하게 보내려면 %@에서 T3 Code를 업데이트하세요.";
 "Update T3 Code on this machine to preview local servers." = "로컬 서버를 미리 보려면 이 머신에서 T3 Code를 업데이트하세요.";
 "Update T3 Code on this machine." = "이 기기에서 T3 Code를 업데이트하세요.";
@@ -1925,6 +1942,7 @@
 "Update the host to resume this thread safely." = "이 스레드를 안전하게 재개하려면 호스트를 업데이트하세요.";
 "Update the host to rotate webhook URLs." = "웹훅 URL을 교체하려면 호스트를 업데이트하세요.";
 "Update the host to send queued messages." = "대기 중인 메시지를 보내려면 호스트를 업데이트하세요.";
+"Update the host to stop worktree setup." = "워크트리 설정을 중지하려면 호스트를 업데이트하세요.";
 "Update this provider on the host." = "호스트에서 이 제공자를 업데이트하세요.";
 "Update to %@" = "%@ 버전으로 업데이트";
 "Updated from the server." = "서버의 내용으로 업데이트했습니다.";
@@ -1988,6 +2006,7 @@
 "Waiting in the original thread" = "원래 스레드에서 대기 중";
 "Wake now" = "지금 깨우기";
 "Wake time" = "다시 시작할 시간";
+"Warning" = "경고";
 "Warnings on %lld machines" = "머신 %lld대에서 경고 발생";
 "Watch for changes" = "변경 사항 확인";
 "Watch live" = "실시간으로 보기";
@@ -2015,6 +2034,10 @@
 "Workspace" = "작업 영역";
 "Workspace tools" = "작업 영역 도구";
 "Worktree" = "워크트리";
+"Worktree ready" = "워크트리 준비됨";
+"Worktree setup" = "워크트리 설정";
+"Worktree setup failed" = "워크트리 설정 실패";
+"Worktree setup stopped" = "워크트리 설정 중지됨";
 "Worktrees" = "워크트리";
 "Worktrees and Git" = "작업 트리 및 Git";
 "Wrap long titles" = "긴 제목 줄 바꿈";

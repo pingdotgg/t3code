@@ -116,6 +116,7 @@
 "Actions (%lld)" = "Acciones (%lld)";
 "Activity" = "Actividad";
 "Activity included in the report" = "Actividad incluida en el informe";
+"Add account" = "Añadir cuenta";
 "Add repository" = "Añadir repositorio";
 "Add route" = "Añadir ruta";
 "Add" = "Añadir";
@@ -376,7 +377,6 @@
 "Compare with server" = "Comparar con la versión del servidor";
 "Completed" = "Completado";
 "Connect" = "Conectar";
-"Connect an issue tracker on desktop or web." = "Conecta un gestor de issues en la aplicación de escritorio o en la web.";
 "Connect to %@" = "Conectar a %@";
 "Connect to a machine to add this to a draft." = "Conéctate a un equipo para añadir este elemento a un borrador.";
 "Connect to load models" = "Conéctate para cargar los modelos";
@@ -421,17 +421,22 @@
 "Could not load linked machines." = "No se pudieron cargar los equipos vinculados.";
 "Could not load linked machines. Close this request and try again." = "No se pudieron cargar los equipos vinculados. Cierra esta solicitud y vuelve a intentarlo.";
 "Could not send feedback to OpenAI." = "No se pudieron enviar los comentarios a OpenAI.";
+"Could not verify the saved credential." = "No se pudo verificar la credencial guardada.";
 "Couldn’t add repository" = "No se pudo añadir el repositorio";
 "Couldn’t open this local server. Check the port and preview tunnel, then reload." = "No se pudo abrir este servidor local. Comprueba el puerto y el túnel de vista previa y vuelve a cargar la página.";
 "Couldn’t resume this thread" = "No se pudo reanudar este hilo";
 "Couldn’t verify the checkout. Try again or save a copy." = "No se pudo verificar el checkout. Vuelve a intentarlo o guarda una copia.";
 "Couldn’t verify the update. Check the installed version." = "No se pudo verificar la actualización. Comprueba la versión instalada.";
+"Create a credential" = "Crear una credencial";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Crea un vínculo en «Compartir y acceso» en el otro equipo y pega aquí el código.";
 "Current branch %@" = "Rama actual %@";
 "Delete thread…" = "Eliminar hilo…";
 "Delivery unconfirmed" = "Entrega sin confirmar";
 "Detached HEAD" = "HEAD separado";
 "Discard all messages in this draft?" = "¿Descartar todos los mensajes de este borrador?";
+"Disconnect" = "Desconectar";
+"Disconnect this account?" = "¿Desconectar esta cuenta?";
+"Disconnecting removes these project links." = "Al desconectar la cuenta, se eliminarán los vínculos con estos proyectos.";
 "Drag code" = "Arrastrar código";
 "Copy checkout path" = "Copiar ruta del checkout";
 "Copy code" = "Copiar código";
@@ -670,6 +675,7 @@
 "Feedback not sent" = "Comentarios no enviados";
 "Feedback sent" = "Comentarios enviados";
 "Feedback sent to OpenAI. Thread ID %@" = "Comentarios enviados a OpenAI. ID del hilo %@";
+"Fetch base branch" = "Obtener la rama base";
 "Fetch latest from remote" = "Obtener cambios del remoto";
 "File access is disabled" = "El acceso a archivos está desactivado";
 "File access is required to review the working tree." = "Se necesita acceso a archivos para revisar el árbol de trabajo.";
@@ -838,6 +844,7 @@
 "Link request closed" = "Solicitud de vinculación cerrada";
 "Linked" = "Vinculado";
 "Linked from %@" = "Equipos vinculados desde %@";
+"Linked projects will use the new credential." = "Los proyectos vinculados usarán la nueva credencial.";
 "Linked thread · Read only" = "Hilo vinculado · Solo lectura";
 "Link…" = "Vincular…";
 "Live Activities" = "Actividades en directo";
@@ -882,6 +889,7 @@
 "Machines" = "Máquinas";
 "Make normal" = "Convertir en hilo normal";
 "Make this a normal thread?" = "¿Convertirlo en un hilo normal?";
+"Manage accounts" = "Gestionar cuentas";
 "Manage T3 Connect" = "Gestionar T3 Connect";
 "Mark as unviewed" = "Marcar como no visto";
 "Mark as viewed" = "Marcar como visto";
@@ -1256,6 +1264,7 @@
 "Replace guest link?" = "¿Sustituir el enlace de invitado?";
 "Replace queued message…" = "Reemplazar mensaje en cola…";
 "Replace selection" = "Reemplazar selección";
+"Replace the saved credential?" = "¿Reemplazar la credencial guardada?";
 "Replace the server file with your draft?" = "¿Reemplazar el archivo del servidor por tu borrador?";
 "Replace the webhook?" = "¿Sustituir el webhook?";
 "Replace with server version" = "Reemplazar por la versión del servidor";
@@ -1367,6 +1376,7 @@
 "Run %@" = "Ejecutar %@";
 "Run saved files" = "Ejecutar versión guardada";
 "Run script" = "Ejecutar script";
+"Run setup script" = "Ejecutar script de configuración";
 "Run tests" = "Ejecutar pruebas";
 "Run" = "Ejecución";
 "Run at" = "Ejecutar a las";
@@ -1486,12 +1496,15 @@
 "Server time" = "Hora del servidor";
 "Session" = "Sesión";
 "Sessions" = "Sesiones";
+"Setting up worktree…" = "Configurando el worktree…";
 "Settings" = "Ajustes";
 "Settle" = "Resolver";
 "Settle after merge" = "Resolver automáticamente los hilos fusionados";
 "Settle inactive threads" = "Resolver automáticamente los hilos inactivos";
 "Settled" = "Resueltos";
 "Settled thread" = "Hilo resuelto";
+"Setup changed. Check its progress before stopping it." = "La configuración ha cambiado. Comprueba su progreso antes de detenerla.";
+"Setup script failed" = "Falló el script de configuración";
 "Share" = "Compartir";
 "Share guest link" = "Compartir enlace de invitado";
 "Share text, links or files to T3 Native from another app." = "Comparte texto, enlaces o archivos con T3 Native desde otra app.";
@@ -1574,6 +1587,7 @@
 "Start a new worktree from" = "Base del nuevo worktree";
 "Start a thread" = "Iniciar un hilo";
 "Start a thread on the first run" = "Crear un hilo en la primera ejecución";
+"Start agent" = "Iniciar agente";
 "Start on the first run" = "Iniciar en la primera ejecución";
 "Start side chat" = "Iniciar chat lateral";
 "Start with ~/ or enter an absolute path." = "Empieza con ~/ o escribe una ruta absoluta.";
@@ -1593,12 +1607,14 @@
 "Stop all work" = "Detener todo";
 "Stop allowing maintainer edits" = "Revocar el permiso de edición de los mantenedores";
 "Stop loading" = "Detener carga";
+"Stop setup" = "Detener configuración";
 "Stop sharing" = "Dejar de compartir";
 "Stop sharing?" = "¿Dejar de compartir?";
 "Stop turn" = "Detener turno";
 "Stop watching" = "Dejar de seguir";
 "Stop work in this thread?" = "¿Detener el trabajo en este hilo?";
 "Stop workflow?" = "¿Detener el flujo de trabajo?";
+"Stop worktree setup?" = "¿Detener la configuración del worktree?";
 "Stopped" = "Detenido";
 "Stopping…" = "Deteniendo…";
 "Storage unavailable" = "Almacenamiento no disponible";
@@ -1916,6 +1932,7 @@
 "Update saved view" = "Actualizar vista guardada";
 "Update succeeded" = "Actualización completada";
 "Update T3 Code on %@ to check the folder and branch. This message could run in a different checkout." = "Actualiza T3 Code en %@ para comprobar la carpeta y la rama. Este mensaje podría ejecutarse en otro checkout.";
+"Update T3 Code on %@ to edit project defaults." = "Actualiza T3 Code en %@ para cambiar los ajustes predeterminados del proyecto.";
 "Update T3 Code on %@ to send safely." = "Actualiza T3 Code en %@ para enviar mensajes de forma segura.";
 "Update T3 Code on this machine to preview local servers." = "Actualiza T3 Code en este equipo para ver una vista previa de los servidores locales.";
 "Update T3 Code on this machine." = "Actualiza T3 Code en este equipo.";
@@ -1925,6 +1942,7 @@
 "Update the host to resume this thread safely." = "Actualiza el servidor para reanudar este hilo de forma segura.";
 "Update the host to rotate webhook URLs." = "Actualiza el servidor para renovar las URL de los webhooks.";
 "Update the host to send queued messages." = "Actualiza el servidor para enviar los mensajes en cola.";
+"Update the host to stop worktree setup." = "Actualiza el servidor para poder detener la configuración del worktree.";
 "Update this provider on the host." = "Actualiza este proveedor en el servidor.";
 "Update to %@" = "Actualizar a %@";
 "Updated from the server." = "Se ha actualizado el archivo desde el servidor.";
@@ -1988,6 +2006,7 @@
 "Waiting in the original thread" = "En espera en el hilo original";
 "Wake now" = "Reactivar ahora";
 "Wake time" = "Hora de reactivación";
+"Warning" = "Advertencia";
 "Warnings on %lld machines" = "Avisos en %lld equipos";
 "Watch for changes" = "Seguir cambios";
 "Watch live" = "Ver en directo";
@@ -2015,6 +2034,10 @@
 "Workspace" = "Espacio de trabajo";
 "Workspace tools" = "Herramientas del espacio de trabajo";
 "Worktree" = "Worktree";
+"Worktree ready" = "Worktree listo";
+"Worktree setup" = "Configuración del worktree";
+"Worktree setup failed" = "Falló la configuración del worktree";
+"Worktree setup stopped" = "Se detuvo la configuración del worktree";
 "Worktrees" = "Worktrees";
 "Worktrees and Git" = "Worktrees y Git";
 "Wrap long titles" = "Ajustar títulos largos";
