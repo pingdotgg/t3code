@@ -2056,10 +2056,12 @@ function secretRequestAsPendingInput(
 const waitsOnUser = (
   item: OrchestrationV2TurnItem,
   liveRunIds: ReadonlySet<RunId>,
+  rolledBackRunIds: ReadonlySet<RunId>,
   latestUserAuthoredMessageAt: DateTime.Utc | null,
   latestCompletedRunRequestedAt: DateTime.Utc | null,
 ) =>
   (AFTER_RUN_CARD_TYPES.has(item.type) &&
+    (item.runId === null || !rolledBackRunIds.has(item.runId)) &&
     cardStillAsks(item, latestUserAuthoredMessageAt) &&
     cardStillAsks(item, latestCompletedRunRequestedAt)) ||
   (item.type === "secret_request" && item.runId !== null && liveRunIds.has(item.runId));
@@ -2094,6 +2096,9 @@ export function threadShellFromProjection(
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
   const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
+  const rolledBackRunIds = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
   let pendingRuntimeRequest = pendingRuntimeRequestSummary(
     projection.runtimeRequests
       .filter((request) => request.status === "pending")
@@ -2130,6 +2135,7 @@ export function threadShellFromProjection(
             waitsOnUser(
               item,
               liveRunIds,
+              rolledBackRunIds,
               latestUserAuthoredMessageAt,
               latestCompletedRunRequestedAt,
             ),
@@ -10438,6 +10444,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ${item}.type IN ('link_request', 'handoff_request', 'feedback_request')
         AND ${item}.status IN ('pending', 'running', 'waiting')
         AND ${item}.status = 'waiting'
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs owner
+          WHERE owner.run_id = ${item}.run_id AND owner.status = 'rolled_back'
+        )
       )`;
     };
     // The newest run not held or outlived before it started, matching latestUnheldRun.

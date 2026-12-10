@@ -615,3 +615,50 @@ it.effect("sql: a move or feedback card left for the user keeps a delegated thre
     }
   }).pipe(Effect.provide(layerSql)),
 );
+
+it.effect("sql: a card from a rolled-back run does not keep its thread open", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const askedAt = DateTime.add(old, { minutes: 1 });
+    const threadId = yield* createThread("card-rolled-back");
+    const runId = yield* createRun(threadId, "rolled_back");
+    yield* store.apply({
+      id: EventId.make("event:settlement:rolled-back-card"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: askedAt,
+      payload: {
+        id: TurnItemId.make("item:rolled-back-card"),
+        threadId,
+        runId,
+        nodeId: NodeId.make("node:rolled-back-card"),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "waiting",
+        title: null,
+        startedAt: askedAt,
+        completedAt: null,
+        updatedAt: askedAt,
+        type: "handoff_request",
+        handoffStatus: "pending",
+      },
+    });
+
+    const rows = yield* store.getSettlementCandidates(threadId);
+    assert.isTrue(
+      rows.some(
+        (row) => row.id === threadId && isAutoSettlementCandidate(row, DateTime.toEpochMillis(now)),
+      ),
+    );
+    const snapshot = yield* store.getShellSnapshot();
+    for (const shell of [
+      snapshot.threads.find((thread) => thread.id === threadId),
+      ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+    ]) {
+      assert.isNull(shell?.pendingRuntimeRequest ?? null);
+    }
+  }).pipe(Effect.provide(layerSql)),
+);
