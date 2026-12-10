@@ -6,7 +6,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/provid
 import { WS_METHODS, WsRpcGroup } from "@t2code/contracts/rpc";
 import { SecretProviderId } from "@t2code/contracts/secretReference";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import { RpcScopeAuthorization, WsSpacesSharesCreateRpc, WsSpacesSharesGetRpc, WsSpacesSharesStopRpc, CLIENT_GUARDED_RPC_SCOPES, WsSpacesCommentsDispatchRpc, WsSpacesSharesSetResponsesRpc, WsSpacesFormLinksCreateRpc, WsSpacesFormLinksGetRpc, WsSpacesFormLinksStopRpc, WsSpacesAgentAskRpc } from "@t2code/contracts";
+import { RpcScopeAuthorization, WsSpacesSharesCreateRpc, WsSpacesSharesGetRpc, WsSpacesSharesStopRpc, CLIENT_GUARDED_RPC_SCOPES, WsSpacesCommentsDispatchRpc, WsSpacesSharesSetResponsesRpc, WsSpacesFormLinksCreateRpc, WsSpacesFormLinksGetRpc, WsSpacesFormLinksStopRpc, WsSpacesAgentAskRpc, WsSpacesBookmarksPreviewRpc } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as C from "@t2code/contracts/spaces";
@@ -1450,6 +1450,7 @@ it.effect("gates page share links: managing needs operate scope and viewing need
       WsSpacesFormLinksStopRpc,
       WsSpacesCommentsDispatchRpc,
       WsSpacesAgentAskRpc,
+      WsSpacesBookmarksPreviewRpc,
     ).middleware(RpcScopeAuthorization);
     const clientWith = (
       scope: typeof AuthOrchestrationReadScope | typeof AuthOrchestrationOperateScope,
@@ -1467,6 +1468,7 @@ it.effect("gates page share links: managing needs operate scope and viewing need
               "spaces.formLinks.stop": handler as never,
               "spaces.comments.dispatch": handler as never,
               "spaces.agent.ask": handler as never,
+              "spaces.bookmarks.preview": handler as never,
             }),
             RpcAuthorization.layer([scope]),
           ),
@@ -1518,6 +1520,11 @@ it.effect("gates page share links: managing needs operate scope and viewing need
       _tag: "EnvironmentAuthorizationError",
       requiredPermission: AuthOrchestrationOperateScope,
     });
+    const previewInput = { environmentId: "env", url: "https://example.com/" } as never;
+    expect(yield* denied(reader[WS_METHODS.spacesBookmarksPreview](previewInput))).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
     const operator = yield* clientWith(AuthOrchestrationOperateScope);
     expect(yield* denied(operator[WS_METHODS.spacesSharesGet](input))).toMatchObject({
       _tag: "EnvironmentAuthorizationError",
@@ -1537,6 +1544,7 @@ it.effect("gates page share links: managing needs operate scope and viewing need
     yield* operator[WS_METHODS.spacesFormLinksStop](formInput);
     yield* operator[WS_METHODS.spacesCommentsDispatch](dispatchInput);
     yield* operator[WS_METHODS.spacesAgentAsk](askInput);
-    expect(handled).toBe(9);
+    yield* operator[WS_METHODS.spacesBookmarksPreview](previewInput);
+    expect(handled).toBe(10);
   }).pipe(Effect.scoped),
 );

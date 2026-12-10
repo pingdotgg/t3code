@@ -200,6 +200,8 @@ import * as SpaceFormLinkService from "./spaces/FormLinkService.ts";
 import * as SpacePageShareService from "./spaces/PageShareService.ts";
 import * as CommentDispatchService from "./spaces/CommentDispatchService.ts";
 import * as SpaceAgentService from "./spaces/agent/SpaceAgentService.ts";
+import * as SpaceBookmarkFetcher from "./spaces/bookmarks/BookmarkFetcher.ts";
+import * as SpaceBookmarkService from "./spaces/bookmarks/SpaceBookmarkService.ts";
 import * as SpacesService from "./spaces/SpacesService.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as PrivateNetworkListener from "./environment/PrivateNetworkListener.ts";
@@ -816,6 +818,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   KeepAwake.layer,
   SpacePageShareService.layer.pipe(Layer.provide(layerSpaces)),
   SpaceFormLinkService.layer.pipe(Layer.provide(layerSpaces)),
+  SpaceBookmarkService.layer.pipe(
+    Layer.provide(SpaceBookmarkFetcher.layer),
+    Layer.provide(layerSpaces),
+  ),
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* CommentDispatchService.CommentDispatchService;

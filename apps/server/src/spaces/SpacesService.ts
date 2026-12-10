@@ -97,6 +97,10 @@ export class SpacesService extends Context.Service<
     readonly getCapability: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<C.SpaceCapability | null, C.SpaceServiceError>;
+    /** Fails like any call would when Spaces is off or the environment is not this server's. */
+    readonly checkAvailable: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<void, C.SpaceServiceError>;
     // Inputs remain raw until the service's strict, size-bounded decoding boundary.
     readonly search: (input: unknown) => Effect.Effect<C.SpaceSearchResult, C.SpaceServiceError>;
     readonly listSpaces: (input: unknown) => Effect.Effect<C.SpaceListResult, C.SpaceServiceError>;
@@ -482,6 +486,11 @@ const make = Effect.fn("SpacesService.make")(function* (
     resolveAssetFile: assets.resolveAssetFile,
     receiveAssetUpload: assets.receiveAssetUpload,
     getCapability: maintenance.getCapability,
+    checkAvailable: Effect.fn("SpacesService.checkAvailable")(function* (
+      environmentId: EnvironmentId,
+    ) {
+      yield* runtime.checkEnvironment(yield* runtime.admit(), environmentId);
+    }),
     search: reads.search,
     listSpaces: lists.listSpaces,
     listPages: lists.listPages,

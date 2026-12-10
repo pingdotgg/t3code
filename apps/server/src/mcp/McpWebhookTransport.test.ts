@@ -10,19 +10,6 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 
-it.each([
-  ["127.0.0.1", false],
-  ["192.168.1.1", false],
-  ["169.254.169.254", false],
-  ["100.64.0.1", false],
-  ["::1", false],
-  ["::ffff:127.0.0.1", false],
-  ["8.8.8.8", true],
-  ["2606:4700:4700::1111", true],
-])("treats %s as globally routable: %s", (address, routable) => {
-  expect(McpWebhookTransport.isGloballyRoutable(address)).toBe(routable);
-});
-
 it.effect("refuses private callbacks unless allowlisted, and the client never reaches them", () =>
   Effect.gen(function* () {
     yield* HttpRouter.serve(

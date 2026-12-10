@@ -72,6 +72,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.spacesCommentsReopen]: "spaces",
   [WS_METHODS.spacesCommentsDispatch]: "spaces",
   [WS_METHODS.spacesAgentAsk]: "spaces",
+  [WS_METHODS.spacesBookmarksPreview]: "spaces",
   [WS_METHODS.spacesDatabasesList]: "spaces",
   [WS_METHODS.spacesDatabasesGet]: "spaces",
   [WS_METHODS.spacesDatabasesQuery]: "spaces",

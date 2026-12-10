@@ -159,6 +159,7 @@ import * as SourceControlRepositoryService from "../src/sourceControl/SourceCont
 import * as SourceControlSignIn from "../src/sourceControl/SourceControlSignIn.ts";
 import * as CommentDispatchService from "../src/spaces/CommentDispatchService.ts";
 import * as SpaceAgentService from "../src/spaces/agent/SpaceAgentService.ts";
+import * as SpaceBookmarkService from "../src/spaces/bookmarks/SpaceBookmarkService.ts";
 import * as PageSharingMock from "../src/spaces/PageSharing.testkit.ts";
 import * as SpacesService from "../src/spaces/SpacesService.ts";
 import * as StorageCleanup from "../src/storageCleanup.ts";
@@ -1344,6 +1345,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         PageSharingMock.layer,
         Layer.mock(CommentDispatchService.CommentDispatchService)({}),
         Layer.mock(SpaceAgentService.SpaceAgentService)({}),
+        Layer.mock(SpaceBookmarkService.SpaceBookmarkService)({}),
         Layer.mock(StorageCleanup.StorageCleanup)({}),
         Layer.mock(DatabaseStorage.DatabaseStorage)({}),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
@@ -1351,11 +1353,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(UsageService.UsageService)({}),
         Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
         Layer.mock(WorkspaceEntries.WorkspaceEntries)({
-          list: () =>
-            Effect.succeed({
-              entries: WORKSPACE_ENTRIES_FIXTURE,
-              truncated: false,
-            }),
+          list: () => Effect.succeed({ entries: WORKSPACE_ENTRIES_FIXTURE, truncated: false }),
         }),
         Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
         Layer.mock(TaskFolders.TaskFolders)({}),

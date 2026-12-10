@@ -212,6 +212,7 @@ describe("command permissions", () => {
             WS_METHODS.spacesCommentsReopen,
             WS_METHODS.spacesCommentsDispatch,
             WS_METHODS.spacesAgentAsk,
+            WS_METHODS.spacesBookmarksPreview,
           ]) {
             const permission = createCommandPermissions(runtime, tag);
             expect(registry.get(permission.permissionAtom(env))).toBe(false);

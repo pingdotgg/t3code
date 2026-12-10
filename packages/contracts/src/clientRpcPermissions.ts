@@ -70,6 +70,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.spacesCommentsReopen]: AuthOrchestrationOperateScope,
   [WS_METHODS.spacesCommentsDispatch]: AuthOrchestrationOperateScope,
   [WS_METHODS.spacesAgentAsk]: AuthOrchestrationOperateScope,
+  [WS_METHODS.spacesBookmarksPreview]: AuthOrchestrationOperateScope,
   [WS_METHODS.spacesDatabasesList]: AuthOrchestrationReadScope,
   [WS_METHODS.spacesDatabasesGet]: AuthOrchestrationReadScope,
   [WS_METHODS.spacesDatabasesQuery]: AuthOrchestrationReadScope,

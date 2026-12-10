@@ -591,6 +591,7 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
             tableOfContents: true,
             tables: true,
             columns: true,
+            bookmarks: true,
           });
           const value = {
             ...block("search-moving"),

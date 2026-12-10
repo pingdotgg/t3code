@@ -79,6 +79,7 @@ export const make = (rt: Runtime) => {
               tableOfContents: true,
               tables: true,
               columns: true,
+              bookmarks: true,
             },
           } satisfies C.SpaceCapability;
         }),
