@@ -1053,3 +1053,32 @@ it("an old server's thread detail follows the tool call setting too", () => {
   assert.deepStrictEqual(shown("zen"), ["u1", "answer"]);
   assert.deepStrictEqual(shown("zen", "running"), ["u1", "working:thread-1"]);
 });
+
+it("a rewound turn's context usage no longer fills the context meter (#50794)", () => {
+  const usage = (status: "completed" | "rolled_back") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, status, "msg-user")],
+      attempts: [attempt("attempt-1", 1, "running")],
+      providerTurns: [
+        decodeProviderTurn({
+          id: "provider-turn-1",
+          providerThreadId: "provider-thread-1",
+          nodeId: "node-1",
+          runAttemptId: "attempt-1",
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "completed",
+          startedAt: at(1),
+          completedAt: at(2),
+          tokenUsage: {
+            usedTokens: 120_000,
+            maxTokens: 200_000,
+            updatedAt: "2026-01-01T00:00:02.000Z",
+          },
+        }),
+      ],
+    }).meta.contextUsage?.usedTokens ?? null;
+  assert.strictEqual(usage("completed"), 120_000);
+  assert.isNull(usage("rolled_back"));
+});

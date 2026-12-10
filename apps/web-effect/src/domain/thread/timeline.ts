@@ -2,6 +2,7 @@ import { UiSchema } from "effect/ui";
 import {
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
+  keptProviderTurns,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
 import {
@@ -3511,7 +3512,7 @@ export function projectThreadSnapshot(
     (thread) => thread.id === projection.thread.activeProviderThreadId,
   );
   const liveUsage = latestProviderTurnTokenUsage(
-    projection.providerTurns,
+    keptProviderTurns(projection),
     projection as never,
     activeProviderThread,
   );
