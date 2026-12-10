@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { isSpentOnceTask } from "@t3tools/client-runtime/scheduled-task-spent";
+import { isSpentOnceTask, onceTaskRunAts } from "@t3tools/client-runtime/scheduled-task-spent";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -20,10 +20,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import { useNowMinute } from "../../hooks/useNowMinute";
+import { useNowAfterEach } from "../../hooks/useDeadline";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
-import { ScheduledRelativeLabel } from "../settings/ScheduledTasksSettings";
+import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -99,7 +99,6 @@ export function ThreadAutomationsPanel(props: {
     label: "thread automation run now",
   });
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const now = Date.parse(`${useNowMinute()}:00.000Z`);
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
@@ -108,6 +107,7 @@ export function ThreadAutomationsPanel(props: {
   const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
     (task) => task.threadId === props.threadId,
   );
+  const now = useNowAfterEach(onceTaskRunAts(boundTasks));
 
   if (tasksQuery.error === null && boundTasks.length === 0) return null;
 

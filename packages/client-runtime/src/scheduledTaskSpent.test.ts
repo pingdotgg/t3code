@@ -9,6 +9,7 @@ const paused = {
   schedule: { type: "once", runAt } as const,
   nextRunAt: null,
   lastRunStatus: "succeeded",
+  enabled: false,
 } as const;
 
 it("is spent once its run time has passed and nothing is scheduled", () => {
@@ -18,7 +19,11 @@ it("is spent once its run time has passed and nothing is scheduled", () => {
   expect(isSpentOnceTask({ ...paused, lastRunStatus: "never" }, after)).toBe(true);
 });
 
-it("keeps its controls while a run is in progress or a run is scheduled", () => {
-  expect(isSpentOnceTask({ ...paused, lastRunStatus: "running" }, after)).toBe(false);
+it("keeps Pause while a run is in progress or a run is scheduled", () => {
+  expect(isSpentOnceTask({ ...paused, enabled: true, lastRunStatus: "running" }, after)).toBe(
+    false,
+  );
+  // The server rejects resuming it even mid-run.
+  expect(isSpentOnceTask({ ...paused, lastRunStatus: "running" }, after)).toBe(true);
   expect(isSpentOnceTask({ ...paused, nextRunAt: runAt }, after)).toBe(false);
 });
