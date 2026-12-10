@@ -994,7 +994,7 @@ describe("native table preparation", () => {
       markdownForNativeRendering("- Item\n\n  | A | B |\n  | --- | --- |\n  Alice | Bo")
         .split("\n")
         .at(-1),
-    ).toBe("  Alice | Bo");
+    ).toBe("  | Alice | Bo");
 
     for (const ending of ["\n", "\r\n", "\r"]) {
       const tail = ["- Item", "  Name", "  :---:", "  Alic"].join(ending);
@@ -1006,8 +1006,22 @@ describe("native table preparation", () => {
       expect(markdownForNativeRendering(tail + ending)).toContain("| Alic |");
     }
 
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const rows = [
+        "- Item",
+        "",
+        "  | Name | Value |",
+        "  | --- | --- |",
+        "  Alice | 1",
+        "  | Bob | 2 |",
+      ].join(ending);
+      expect(markdownForNativeRendering(rows)).toContain(
+        ["  | Alice | 1 |", "  | Bob | 2 |"].join(ending),
+      );
+    }
+
     const sameLine = "1. Name | Value\n   --- | ---\n   Alice | 1";
-    expect(nativeMarkdownDocument(sameLine).text).toBe(sameLine);
+    expect(nativeMarkdownDocument(sameLine).text).toBe(sameLine.replace("   Alice", "   | Alice"));
     for (const marker of ["-", "3."]) {
       const indent = " ".repeat(marker.length + 1);
       const header = `${indent}| Name | Value |`;

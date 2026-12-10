@@ -588,11 +588,7 @@ private class TableGridView(context: Context) : View(context) {
 
     override fun onVirtualViewKeyboardFocusChanged(id: Int, hasFocus: Boolean) {
       if (!hasFocus) return
-      val shown = grid ?: return
-      val columns = shown.columnWidths.size
-      val cellId = id - virtualIdBase
-      if (columns == 0 || cellId !in 0 until shown.rowHeights.size * columns) return
-      requestRectangleOnScreen(cellBounds(shown, cellId / columns, cellId % columns), true)
+      revealKeyboardFocus()
     }
 
     override fun onPerformActionForVirtualView(id: Int, action: Int, arguments: Bundle?): Boolean {
@@ -606,6 +602,18 @@ private class TableGridView(context: Context) : View(context) {
       sendEventForVirtualView(id, AccessibilityEvent.TYPE_VIEW_CLICKED)
       return true
     }
+  }
+
+  fun keyboardFocusBounds(): Rect? {
+    val shown = grid ?: return null
+    val columns = shown.columnWidths.size
+    val cellId = accessibility.keyboardFocusedVirtualViewId - virtualIdBase
+    if (columns == 0 || cellId !in 0 until shown.rowHeights.size * columns) return null
+    return cellBounds(shown, cellId / columns, cellId % columns)
+  }
+
+  fun revealKeyboardFocus() {
+    keyboardFocusBounds()?.let { requestRectangleOnScreen(it, true) }
   }
 
   private fun cellBounds(shown: TableGrid, row: Int, column: Int): Rect {
@@ -829,7 +837,7 @@ internal class TableView(context: Context) : ViewGroup(context) {
     gridView.grid = next.grid
     gridView.requestLayout()
     gridView.invalidate()
-    scrollView.scrollTo(0, 0)
+    if (gridView.keyboardFocusBounds() == null) scrollView.scrollTo(0, 0)
     requestLayout()
   }
 
@@ -850,6 +858,7 @@ internal class TableView(context: Context) : ViewGroup(context) {
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     scrollView.layout(0, 0, r - l, b - t)
+    gridView.revealKeyboardFocus()
   }
 }
 

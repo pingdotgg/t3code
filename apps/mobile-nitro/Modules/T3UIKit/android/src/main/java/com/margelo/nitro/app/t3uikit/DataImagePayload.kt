@@ -9,7 +9,7 @@ internal fun decodeDataImage(url: String): ByteArray? {
   val comma = url.indexOf(',')
   if (comma < 5) return null
   val meta = url.substring(5, comma)
-  val base64 = meta.endsWith(";base64", ignoreCase = true)
+  val base64 = meta.split(';').any { it.equals("base64", ignoreCase = true) }
   val literalPercent = !base64 && meta.substringBefore(';').equals("image/svg+xml", ignoreCase = true)
   val raw = url.substring(comma + 1)
   val payload = if (literalPercent) raw else raw.substringBefore('#')

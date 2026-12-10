@@ -950,14 +950,7 @@ function transformNativeMarkdown(
             if (rowStart === undefined || rowEnd === undefined) continue;
             const raw = source.slice(rowStart, rowEnd);
             const trimmed = raw.trimEnd();
-            if (
-              !raw.includes("|") ||
-              (row !== child.children[0] &&
-                (/^(?:\d+[.)][ \t]|`{3,})/.test(raw) ||
-                  (!raw.startsWith("|") &&
-                    trimmed.endsWith("|") &&
-                    !isEscaped(trimmed, trimmed.length - 1))))
-            ) {
+            if (!raw.includes("|") || (row !== child.children[0] && !raw.startsWith("|"))) {
               tableEdits.push({ start: rowStart, end: rowStart, content: "| " });
               // A terminal body row can still be streaming; its leading pipe is enough when settled.
               const ended =

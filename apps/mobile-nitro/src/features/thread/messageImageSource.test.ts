@@ -72,6 +72,29 @@ it("keeps a signed table image associated with its original gallery entry per re
       rewriteInlineMarkdownImageUrls(original, new Map([[plot.url, "https://signed.test/plot"]])),
     ).toContain("![Plot](<https://signed.test/plot>)");
   }
+  for (const [spelling, canonical] of [
+    ["./R&amp;D.png", "./R&D.png"],
+    ["./R\\&amp;D.png", "./R&amp;D.png"],
+    ["./R&amp;amp;D.png", "./R&amp;D.png"],
+    ["./a\\(b\\).png", "./a(b).png"],
+  ] as const) {
+    const plain = `- Results\n\n  | Plot |\n  | --- |\n  | ![Plot](<${spelling}>) |`;
+    const part = markdownParts(plain)[0];
+    if (part?.kind !== "markdown") throw new Error("Missing plain table");
+    const images = part.images ?? extractInlineMarkdownImages(part.text, undefined, true);
+    expect(images).toEqual([{ url: canonical, alt: "Plot" }]);
+    const duplicate = markdownParts(`![Again](<${spelling}>)`)[0];
+    if (duplicate?.kind !== "image") throw new Error("Missing standalone duplicate");
+    expect(duplicate.image.url).toBe(canonical);
+    const doc = nativeMarkdownDocument(plain);
+    const gallery = buildMessageImageGallery(images, baseContext, doc.imageUrlByHref);
+    const rendered = doc.imageUrlByHref.get(canonical)!;
+    expect(doc.canonicalImageHrefByUrl.get(rendered)).toBe(canonical);
+    expect(gallery.indexByUrl.get(doc.canonicalImageHrefByUrl.get(rendered)!)).toBe(0);
+    expect(
+      rewriteInlineMarkdownImageUrls(plain, new Map([[canonical, "https://signed.test/plain"]])),
+    ).toContain("![Plot](<https://signed.test/plain>)");
+  }
   const refreshed = new Map<string, string>();
   rewriteInlineMarkdownImageUrls(
     source,
@@ -136,6 +159,13 @@ it("composes prepared callback aliases with a signed image rewrite snapshot", ()
   const native = "https://signed.test/p.png?t=one&view=2#x%7Cy";
   const intermediate = document.imageHrefByUrl.get(native) ?? native;
   expect(rewritten.get(intermediate)).toBe("./plot.png");
+  const rendered = new Map<string, string>();
+  rewriteInlineMarkdownImageUrls(
+    source,
+    new Map([["./plot.png", "https://signed.test/p.png?t=one&view=2#x|y"]]),
+    (href, url) => rendered.set(url, href),
+  );
+  expect(rendered.get(document.canonicalImageHrefByUrl.get(native) ?? native)).toBe("./plot.png");
 });
 
 it("preserves escaped entity text while decoding ordinary entities once", () => {
@@ -401,6 +431,15 @@ it("gives decoded native callbacks precedence over another image's serialized al
   );
   expect(gallery.items).toHaveLength(2);
   expect(gallery.indexByUrl.get(document.imageHrefByUrl.get(first) ?? "")).toBe(1);
+  const canonical = extractInlineMarkdownImages(`![A](${first}) ![B](${second})`, undefined, true);
+  const actualGallery = buildMessageImageGallery(canonical, baseContext, document.imageUrlByHref);
+  expect(actualGallery.items).toHaveLength(2);
+  expect(
+    actualGallery.indexByUrl.get(
+      document.canonicalImageHrefByUrl.get("https://example.com/p.png?q=&b")!,
+    ),
+  ).toBe(0);
+  expect(actualGallery.indexByUrl.get(document.canonicalImageHrefByUrl.get(first)!)).toBe(1);
 });
 
 it("normalizes prepared protocol-relative gallery URLs before deduplication", () => {

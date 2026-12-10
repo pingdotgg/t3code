@@ -630,8 +630,9 @@ function InlineResolvedMarkdown(props: {
     [handleLinkMenuAction, hrefByRenderedUrl],
   );
   const onImagePress = useCallback(
-    (url: string) => handleImagePress(hrefBySerializedUrl.get(url) ?? url),
-    [hrefBySerializedUrl, handleImagePress],
+    (url: string) =>
+      handleImagePress(hrefByRenderedUrl.get(url) ?? hrefBySerializedUrl.get(url) ?? url),
+    [hrefByRenderedUrl, hrefBySerializedUrl, handleImagePress],
   );
   const renderImage = useCallback(
     (image: MarkdownImage, index: number) =>
@@ -783,7 +784,8 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       if (part.kind === "image") {
         images.push(part.image);
       } else {
-        for (const image of part.images ?? extractInlineMarkdownImages(part.text)) {
+        for (const image of part.images ??
+          extractInlineMarkdownImages(part.text, undefined, true)) {
           const href = image.url;
           if (seenNested.has(href)) continue;
           seenNested.add(href);

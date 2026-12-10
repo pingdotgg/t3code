@@ -87,6 +87,18 @@ static UIImage *T3MarkdownLoadLocalImage(NSString *url)
   if (!svgText) payload = [[payload componentsSeparatedByString:@"#"] firstObject];
   NSData *bytes = T3MarkdownDataImagePayload(payload, svgText);
   if (bytes == nil) return nil;
+  if (base64) {
+    // Base64 permits ASCII whitespace, but other invalid bytes must still fail decoding.
+    NSMutableData *compact = [bytes mutableCopy];
+    unsigned char *buffer = (unsigned char *)compact.mutableBytes;
+    NSUInteger length = 0;
+    for (NSUInteger index = 0; index < compact.length; index++) {
+      unsigned char byte = buffer[index];
+      if (byte != ' ' && byte != '\t' && byte != '\r' && byte != '\n' && byte != '\f') buffer[length++] = byte;
+    }
+    compact.length = length;
+    bytes = compact;
+  }
   NSData *data = base64
     ? [[NSData alloc] initWithBase64EncodedData:bytes options:0]
     : bytes;

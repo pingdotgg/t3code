@@ -54,7 +54,7 @@ describe("tables right under a line of text", () => {
     }
     const rows =
       "- Intro\n  | Name | Other |\n  | --- | --- |\n  | Alice | value |\n  Bob | note\n- Next | note";
-    expect(markdownWithTableBreaks(rows)).toContain("  Bob | note\n\n- Next | note");
+    expect(markdownWithTableBreaks(rows)).toContain("  | Bob | note |\n\n- Next | note");
   });
 
   it("separates a table from the paragraph it interrupts", () => {
@@ -105,7 +105,7 @@ describe("tables right under a line of text", () => {
 
   it("keeps an ordered marker in an AST-confirmed table header", () => {
     const source = "- Intro\n  2. Name | Value\n  --- | ---\n  a | 1";
-    const expected = "- Intro\n\n  | 2. Name | Value\n  --- | ---\n  a | 1";
+    const expected = "- Intro\n\n  | 2. Name | Value\n  --- | ---\n  | a | 1";
     expect(markdownWithTableBreaks(source)).toBe(expected);
     expect(markdownWithTableBreaks(expected)).toBe(expected);
     const piped = source.replace("2. Name", "| 2. Name");

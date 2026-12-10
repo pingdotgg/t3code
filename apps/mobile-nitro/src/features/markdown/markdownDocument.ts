@@ -269,6 +269,7 @@ function embeddedLinkPrefix(markdown: string, kind: "video" | "file"): string {
 /** Keeps native image destinations associated with their authored callback identity. */
 export const nativeMarkdownDocument = cached((markdown: string) => {
   const imageHrefByUrl = new Map<string, string>();
+  const canonicalImageHrefByUrl = new Map<string, string>();
   const videoByAlias = new Map<string, MarkdownImage>();
   const fileHrefByAlias = new Map<string, string>();
   const embeddedLinks: Array<{ url: string; destination: string; preserveLabel?: true }> = [];
@@ -285,10 +286,11 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
     rewritten.markdown,
     new Map(),
     true,
-    (href, url, markdownUrl) => {
+    (href, url, markdownUrl, canonicalHref) => {
       if (!imageHrefByUrl.has(url)) imageHrefByUrl.set(url, href);
       if (!serializedHrefByUrl.has(markdownUrl)) serializedHrefByUrl.set(markdownUrl, href);
-      if (!imageUrlByHref.has(href)) imageUrlByHref.set(href, url);
+      if (!canonicalImageHrefByUrl.has(url)) canonicalImageHrefByUrl.set(url, canonicalHref);
+      if (!imageUrlByHref.has(canonicalHref)) imageUrlByHref.set(canonicalHref, url);
     },
     (url, image) => {
       videoPrefix ??= embeddedLinkPrefix(markdown, "video");
@@ -312,6 +314,7 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
     tableSource,
     lineBySourceLine,
     imageHrefByUrl,
+    canonicalImageHrefByUrl,
     imageUrlByHref,
     videoByAlias,
     fileHrefByAlias,
@@ -726,7 +729,7 @@ function splitParagraphLineImages(
   if (!line.includes("![") && !/<img(?=[\s/>])/i.test(line)) return null;
   if (BLOCK_PREFIX.test(line)) return null;
 
-  const tokens = findLineImages(line, definitions, skipCode, lineStart);
+  const tokens = findLineImages(line, definitions, skipCode, lineStart, true);
   if (tokens.length === 0) return null;
 
   // Ensure nothing non-whitespace (other than a trailing Markdown hard-break `\`) follows the last image.
@@ -897,7 +900,12 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
 export function rewriteInlineMarkdownImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
-  onRewrittenImage?: (href: string, renderedUrl: string, markdownUrl: string) => void,
+  onRewrittenImage?: (
+    href: string,
+    renderedUrl: string,
+    markdownUrl: string,
+    canonicalHref: string,
+  ) => void,
 ): string {
   return rewriteImageUrls(markdown, replacements, false, onRewrittenImage);
 }
@@ -917,7 +925,12 @@ function rewriteImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
   normalizeForNative: boolean,
-  onRewrittenImage?: (href: string, renderedUrl: string, markdownUrl: string) => void,
+  onRewrittenImage?: (
+    href: string,
+    renderedUrl: string,
+    markdownUrl: string,
+    canonicalHref: string,
+  ) => void,
   onRewrittenVideo?: (url: string, image: MarkdownImage, markdownUrl: string) => string,
   onRewrittenFile?: (href: string) => string,
   referenceDefinitions?: ReadonlyMap<string, string>,
@@ -983,7 +996,7 @@ function rewriteImageUrls(
                 : decodeMarkdownDestination(parsed.image.url);
           const nativeUrl = decodedUrl.startsWith("//") ? `https:${decodedUrl}` : decodedUrl;
           if (referencesOnly && parsed.destStart >= 0) {
-            onRewrittenImage?.(decodedUrl, nativeUrl, parsed.image.url);
+            onRewrittenImage?.(decodedUrl, nativeUrl, parsed.image.url, decodedUrl);
             pos = parsed.end;
             continue;
           }
@@ -1040,6 +1053,7 @@ function rewriteImageUrls(
                 ? decodeHtmlAttr(destination)
                 : decodeMarkdownDestination(destination),
               destination,
+              decodedUrl,
             );
           }
           if (replacement !== undefined) {
@@ -1071,6 +1085,7 @@ function rewriteImageUrls(
               image.url,
               image.url.startsWith("//") ? `https:${image.url}` : image.url,
               image.url,
+              image.url,
             );
           pos += tag.length;
           continue;
@@ -1087,7 +1102,12 @@ function rewriteImageUrls(
           changed = true;
           const fileLabel = normalizeForNative ? fileImageLabel(parsed.url, parsed.alt) : undefined;
           if (fileLabel === undefined)
-            onRewrittenImage?.(parsed.url, decodeMarkdownDestination(replacement), replacement);
+            onRewrittenImage?.(
+              parsed.url,
+              decodeMarkdownDestination(replacement),
+              replacement,
+              parsed.url,
+            );
           const escapedAlt = (fileLabel ?? parsed.alt)
             .replace(/\r\n|[\r\n]/g, " ")
             .replace(/[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g, "\\$&");

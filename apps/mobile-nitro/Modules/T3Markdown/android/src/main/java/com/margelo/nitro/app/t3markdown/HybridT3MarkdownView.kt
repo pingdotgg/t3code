@@ -1583,7 +1583,10 @@ private constructor(
       if (isTableRow(markdown, lastStart, end) && !delimiter) {
         var rowEnd = end
         while (rowEnd > lastStart && markdown[rowEnd - 1].isWhitespace()) rowEnd--
-        if (rowEnd - lastStart < 2 || markdown[rowEnd - 1] != '|') end = lastStart
+        var backslashes = 0
+        var at = rowEnd - 2
+        while (at >= lastStart && markdown[at] == '\\') { backslashes++; at-- }
+        if (rowEnd - lastStart < 2 || markdown[rowEnd - 1] != '|' || backslashes % 2 == 1) end = lastStart
       }
       var textEnd = end
       while (textEnd > 0 && markdown[textEnd - 1].isWhitespace()) textEnd--
@@ -1593,9 +1596,12 @@ private constructor(
           var previousEnd = rowStart - 1
           if (previousEnd > 0 && markdown[previousEnd] == '\n' && markdown[previousEnd - 1] == '\r') previousEnd--
           val previousStart = lineStart(previousEnd - 1)
+          var headerEnd = previousStart - 1
+          if (headerEnd > 0 && markdown[headerEnd] == '\n' && markdown[headerEnd - 1] == '\r') headerEnd--
+          val headerStart = lineStart(headerEnd - 1)
           val previousIsRow = previousEnd > 0 && (
             isTableRow(markdown, previousStart, previousEnd) ||
-              TABLE_SEP_RE.matches(markdown.substring(previousStart, previousEnd).trim().trimStart('>', ' ')) ||
+              (headerEnd > 0 && startsTailTable(headerStart, headerEnd, previousStart, previousEnd)) ||
               (if (rowStart == lastStart) delimiter else startsTailTable(previousStart, previousEnd, rowStart, textEnd))
             )
           if (!previousIsRow) end = rowStart

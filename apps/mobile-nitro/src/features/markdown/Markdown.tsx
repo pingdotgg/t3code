@@ -220,7 +220,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   const styleJson = markdownStyleJson(theme, m, typography, props.variant);
   const {
     text: preparedText,
-    imageHrefByUrl,
+    canonicalImageHrefByUrl,
     embeddedLinksJson,
     videoByAlias,
     fileHrefByAlias,
@@ -257,7 +257,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       }
       if (imagePress !== undefined) {
         view.setOnImagePress((url) => {
-          imagePress(authoredImageHrefByUrl?.get(url) ?? imageHrefByUrl.get(url) ?? url);
+          imagePress(authoredImageHrefByUrl?.get(url) ?? canonicalImageHrefByUrl.get(url) ?? url);
         });
       }
       if (onTaskListItemPress !== undefined) {
@@ -280,7 +280,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       onLinkPress,
       onLinkMenuAction,
       imagePress,
-      imageHrefByUrl,
+      canonicalImageHrefByUrl,
       authoredImageHrefByUrl,
       videoByAlias,
       fileHrefByAlias,
