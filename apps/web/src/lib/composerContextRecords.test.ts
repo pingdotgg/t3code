@@ -3,6 +3,7 @@ import {
   MessageId,
   OrchestrationMessageContext,
   ThreadId,
+  TurnItemId,
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -14,6 +15,7 @@ import {
   previewAnnotationFromRecord,
   previewAnnotationTargetText,
   resolveUserMessageContext,
+  responseContextRecord,
   selectedMessageContextFragment,
   reviewCommentContextRecord,
   terminalContextRecord,
@@ -303,6 +305,26 @@ describe("composerContextRecords", () => {
     expect(decodeMessageContext({ version: 1, records: [terminal] }).records).toMatchObject([
       { kind: "terminal", text: terminal.text },
     ]);
+  });
+
+  it("ends a long response label before a flag that crosses the limit", () => {
+    const text = `${"a".repeat(62)}🇩🇪 rest of the reply`;
+    const record = responseContextRecord({
+      citation: {
+        version: 1,
+        environmentId: EnvironmentId.make("env"),
+        threadId: ThreadId.make("t"),
+        messageId: MessageId.make("m"),
+        text,
+        start: 0,
+        end: text.length,
+        prefix: "",
+        suffix: "",
+      },
+      itemId: TurnItemId.make("item"),
+      subagents: [],
+    });
+    expect(record.label).toBe("a".repeat(62));
   });
 
   it("keeps marked regions and drawings that older messages list only in their summary", () => {
