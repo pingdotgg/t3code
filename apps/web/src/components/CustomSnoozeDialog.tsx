@@ -76,7 +76,6 @@ export function CustomSnoozeDialog() {
           onSubmit={(event) => {
             event.preventDefault();
             const unparsed = unparsedAmounts.current.has(amountInputRef.current?.value ?? "");
-            if (unparsed) setAmount("");
             const snoozedUntil = unparsed ? null : resolveCustomSnooze(input, new Date());
             if (!snoozedUntil) {
               setError(
