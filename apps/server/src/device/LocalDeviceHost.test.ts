@@ -388,6 +388,17 @@ describe("Android SDK availability", () => {
         { HOME: "/test/home" },
       );
       expect(reason).toBeNull();
+      expect(
+        yield* diagnose(
+          [
+            "/old-sdk/emulator/emulator",
+            `${root}/platform-tools/adb`,
+            `${root}/emulator/emulator`,
+            `${root}/cmdline-tools/latest/bin/avdmanager`,
+          ],
+          { HOME: "/test/home", ANDROID_HOME: "/old-sdk" },
+        ),
+      ).toBeNull();
     }),
   );
 });
