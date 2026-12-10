@@ -13,6 +13,8 @@ import {
   AssetWorkspacePathValidationError,
   AssetWorkspaceResolutionError,
   AssetWorkspaceRootNormalizationError,
+  ISSUE_TRACKER_MEDIA_ASSET,
+  IssueTrackerKind,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   NativeAppIconReference,
@@ -58,6 +60,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
+import { issueTrackerMediaUrl } from "../issue/issueTrackerMedia.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
@@ -210,6 +213,14 @@ const AssetClaimsSchema = Schema.Union([
     repository: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Number,
   }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal(ISSUE_TRACKER_MEDIA_ASSET),
+    tracker: IssueTrackerKind,
+    /** The tracker's canonical upload URL, narrowed at mint time like a host's `fetchUrl`. */
+    url: Schema.String,
+    expiresAt: Schema.Number,
+  }),
 ]);
 type AssetClaims = typeof AssetClaimsSchema.Type;
 
@@ -238,6 +249,12 @@ export type ResolvedAsset =
       readonly url: string;
       readonly cwd: string;
       readonly repository?: string;
+      readonly expiresAt: number;
+    }
+  | {
+      readonly kind: "issue-tracker-media";
+      readonly tracker: IssueTrackerKind;
+      readonly url: string;
       readonly expiresAt: number;
     };
 
@@ -984,6 +1001,21 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = media.fileName;
       break;
     }
+    case ISSUE_TRACKER_MEDIA_ASSET: {
+      const media = issueTrackerMediaUrl(input.resource.tracker, input.resource.url);
+      if (media === null) {
+        return yield* new AssetSourceControlMediaUrlValidationError({});
+      }
+      claims = {
+        version: 1,
+        kind: ISSUE_TRACKER_MEDIA_ASSET,
+        tracker: input.resource.tracker,
+        url: media.fetchUrl,
+        expiresAt,
+      };
+      fileName = media.fileName;
+      break;
+    }
   }
 
   if (claims.kind === "project-favicon" || claims.kind === "project-favicon-external") {
@@ -1107,6 +1139,11 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   if (claims.kind === SOURCE_CONTROL_MEDIA_ASSET) {
     const { version: _version, ...media } = claims;
     return { ...media, kind: "source-control-media" } satisfies ResolvedAsset;
+  }
+
+  if (claims.kind === ISSUE_TRACKER_MEDIA_ASSET) {
+    const { version: _version, ...media } = claims;
+    return { ...media, kind: "issue-tracker-media" } satisfies ResolvedAsset;
   }
 
   if (claims.kind === "tool-output-image") {

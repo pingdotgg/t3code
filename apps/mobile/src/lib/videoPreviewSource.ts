@@ -1,4 +1,5 @@
 import {
+  ISSUE_TRACKER_MEDIA_ASSET,
   SOURCE_CONTROL_MEDIA_ASSET,
   type AssetResource,
   type ChatFileAttachment,
@@ -27,7 +28,8 @@ export type MediaVideoPreviewSource = {
             | "attachment"
             | "media-file"
             | "draft-workspace-file"
-            | typeof SOURCE_CONTROL_MEDIA_ASSET;
+            | typeof SOURCE_CONTROL_MEDIA_ASSET
+            | typeof ISSUE_TRACKER_MEDIA_ASSET;
         }
       >;
     }
@@ -65,14 +67,22 @@ export function mediaVideoThumbnailKey(source: MediaVideoPreviewSource): string 
                 source.resource.url,
                 source.resource.repository ?? "",
               ]
-            : [
-                "media-video",
-                "draft-workspace-file",
-                source.environmentId,
-                source.resource.cwd,
-                source.resource.path,
-                source.srcFragment ?? "",
-              ],
+            : source.resource._tag === ISSUE_TRACKER_MEDIA_ASSET
+              ? [
+                  "media-video",
+                  ISSUE_TRACKER_MEDIA_ASSET,
+                  source.environmentId,
+                  source.resource.tracker,
+                  source.resource.url,
+                ]
+              : [
+                  "media-video",
+                  "draft-workspace-file",
+                  source.environmentId,
+                  source.resource.cwd,
+                  source.resource.path,
+                  source.srcFragment ?? "",
+                ],
   );
 }
 
