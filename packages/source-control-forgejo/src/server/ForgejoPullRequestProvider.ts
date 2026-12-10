@@ -395,6 +395,9 @@ export const make = Effect.gen(function* () {
     getViewer,
     listChangeRequests: Effect.fn("ForgejoPullRequestProvider.listChangeRequests")(
       function* (input) {
+        // An unknown viewer authors and reviews nothing: never group rows under "Authored"/"Reviewing".
+        if (input.viewer.trim() === "" && input.involvement !== "all")
+          return { items: [], truncated: false, continues: false };
         const offset = input.cursor?.delivered ?? 0;
         const items: ReturnType<typeof forgejoChangeRequest>[] = [];
         const state = input.state === "merged" ? "closed" : input.state;
@@ -420,8 +423,13 @@ export const make = Effect.gen(function* () {
           const [id] = ids;
           if (ids.size === 1 && id !== undefined) params.set("labels", String(id));
         }
-        if (filters?.author !== undefined)
-          params.set("poster", resolvePullRequestAuthorFilter(filters.author, input.viewer));
+        if (filters?.author !== undefined) {
+          const poster = resolvePullRequestAuthorFilter(filters.author, input.viewer);
+          // An unknown viewer is nobody: `@me` lists nothing rather than asking Forgejo for "@me".
+          if (input.viewer.trim() === "" && /^@?me$/i.test(poster))
+            return { items: [], truncated: false, continues: false };
+          params.set("poster", poster);
+        }
         const query = { ...input, path: `${repoPath(input)}/pulls?${params}` };
         // Self-hosted servers may cap pages below 50. Establish their actual page size before
         // translating the service's row offset into an API page number.
