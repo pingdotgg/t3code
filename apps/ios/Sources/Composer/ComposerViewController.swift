@@ -1290,8 +1290,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         if editor.text != draft.text || old.references != draft.references {
             undo?.disableUndoRegistration()
             restoringText = true
-            let storage = editor.textStorage
-            storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: draft.text)
+            editor.text = draft.text
             refreshReferenceColor = true
             colorReferences()
             editor.selectedRange = selection
