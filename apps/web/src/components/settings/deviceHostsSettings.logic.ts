@@ -81,8 +81,9 @@ export function updateDeviceHosts(
   hosts: ReadonlyArray<SshDeviceHostConfig>,
   host: SshDeviceHostConfig,
   remove: boolean,
-  original = host,
+  edited?: SshDeviceHostConfig,
 ): ReadonlyArray<SshDeviceHostConfig> {
+  const original = edited ?? host;
   const findDestination = (destination: SshDeviceHostConfig) => {
     const matches = hosts.filter((candidate) => sameDestination(candidate, destination));
     if (matches.length > 1) {
@@ -96,14 +97,13 @@ export function updateDeviceHosts(
     }
     return matches[0];
   };
-  const existing =
-    hosts.find((candidate) => candidate.id === original.id) ??
-    findDestination(original) ??
-    (remove ? undefined : findDestination(host));
-  // A host matched only by destination under another name replaced the one being edited.
-  if (existing && existing.id !== original.id && existing.label !== original.label) {
+  const byId = hosts.find((candidate) => candidate.id === original.id);
+  const byOriginalDestination = byId ? undefined : findDestination(original);
+  // An edited host found only by destination under another name was replaced, not renamed.
+  if (edited && byOriginalDestination && byOriginalDestination.label !== original.label) {
     throw new Error(m(msg("This device host no longer exists.")));
   }
+  const existing = byId ?? byOriginalDestination ?? (remove ? undefined : findDestination(host));
   if (remove) return hosts.filter((candidate) => candidate.id !== existing?.id);
   return existing
     ? hosts.map((candidate) =>
