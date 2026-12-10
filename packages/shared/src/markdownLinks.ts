@@ -19,15 +19,16 @@ const RELATIVE_PATH_PREFIX_PATTERN = /^(~\/|\.{1,2}\/)/;
 // Escaped currency (`\$0.50`, `~\$235/mo`), not a rooted or home path.
 const ESCAPED_CURRENCY_PATTERN = /^~?\\\$\d/;
 
-// Names may use any script (`線性代數/考試.pdf`) and routing punctuation (`posts.$id.tsx`,
-// `(group)/[id]/+page.svelte`, `@scope/pkg`). The final segment is optional so an explicit
+// Names may use any script (`線性代數/考試.pdf`), routing punctuation (`posts.$id.tsx`,
+// `(group)/[id]/+page.svelte`, `@scope/pkg`) and `&',!` (`docs/R&D/notes.md`). A `#`, `%` or `?`
+// here was percent-encoded in the link. The final segment is optional so an explicit
 // folder link may end in `/` (`patches/`, `docs/My Folder/`). A bare name with no slash still fails.
 const RELATIVE_FILE_PATH_PATTERN =
-  /^(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: +[\p{L}\p{M}\p{N}._$+@()[\]-]+)*\/)+(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: +[\p{L}\p{M}\p{N}._$+@()[\]-]+)*(?::\d+(?::\d+|-\d+)?)?)?$/u;
+  /^(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+(?: +[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+)*\/)+(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+(?: +[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+)*(?::\d+(?::\d+|-\d+)?)?)?$/u;
 
 // No `@` here: `me@example.com` is an address, not a file.
 const RELATIVE_FILE_NAME_PATTERN =
-  /^[\p{L}\p{M}\p{N}._$+()[\]-]+(?: +[\p{L}\p{M}\p{N}._$+()[\]-]+)*\.[\p{L}\p{M}\p{N}_-]+(?::\d+(?::\d+|-\d+)?)?$/u;
+  /^[\p{L}\p{M}\p{N}._$+()[\]&',!#%?-]+(?: +[\p{L}\p{M}\p{N}._$+()[\]&',!#%?-]+)*\.[\p{L}\p{M}\p{N}_-]+(?::\d+(?::\d+|-\d+)?)?$/u;
 
 const EXTERNAL_SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):(.*)$/;
 
@@ -249,6 +250,12 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     // Markdown destinations accept `patches/`. Inline code still needs a
     // file-shaped final segment, so a trailing slash stays plain code.
     if (withoutPosition.endsWith("/")) return null;
+    // Link destinations allow these in a name; in code they are `!dist/a.js`, `a.ts,b.ts`,
+    // `make&&./run.sh`. Tested decoded, so `docs/My%20File.md` is still a file.
+    const decodedPath = safeDecodeURIComponent(
+      splitMarkdownLinkSearchAndHash(withoutPosition).path,
+    );
+    if (/[&',!#%?]/.test(decodedPath)) return null;
     const firstSegment = withoutPosition.split("/")[0] ?? withoutPosition;
     if (looksLikeHostname(firstSegment, hasPosition)) return null;
     const basename =

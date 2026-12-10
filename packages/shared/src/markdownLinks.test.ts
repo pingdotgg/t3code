@@ -32,6 +32,12 @@ describe("inlineCodeFilePathCandidate", () => {
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
     ["docker/Dockerfile", "docker/Dockerfile"],
+    // punctuation that names a file in a link destination is syntax in code
+    ["!dist/index.js", null],
+    ["src/a.ts,src/b.ts", null],
+    ["make&&./run.sh", null],
+    ["docs/R&D/notes.md", null],
+    ["odd/C%23.md", null],
     // regression: #30757 an agent's shortened path is not a file
     ["/tmp/claude-1000/...", null],
     // regression: #37740 absolute paths with spaces are files, commands are not
@@ -52,8 +58,25 @@ describe("parseMarkdownFileLink", () => {
     ["app/(marketing)/page.tsx:12", "app/(marketing)/page.tsx"],
     ["pages/posts/%5Bid%5D.tsx", "pages/posts/[id].tsx"],
     ["~\\@work\\notes.md", "~/@work/notes.md"],
+    ["docs/R&D/notes.md", "docs/R&D/notes.md"],
+    ["it's.md", "it's.md"],
+    ["a,b.md", "a,b.md"],
+    ["hi!.md", "hi!.md"],
+    ["odd/C%23.md", "odd/C#.md"],
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);
+  });
+
+  it.each(["Q&A", "foo&bar", "?a=1&b=2"])("leaves %s as a non-file", (href) => {
+    expect(parseMarkdownFileLink(href)).toBeNull();
+  });
+
+  it.each([
+    ["docs/My%20File.md", "/workspace/project/docs/My File.md"],
+    ["pages/posts/%5Bid%5D.tsx", "/workspace/project/pages/posts/[id].tsx"],
+  ])("resolves the encoded inline code path %s", (code, target) => {
+    const candidate = inlineCodeFilePathCandidate(code);
+    expect(resolveMarkdownFileLinkTarget(candidate ?? "", "/workspace/project")).toBe(target);
   });
 
   it.each(["pages/posts/[id].tsx", "docs/My File (draft).md"])(
