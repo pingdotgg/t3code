@@ -1,5 +1,4 @@
 import type { ChatComposerProps } from "./ChatComposer";
-import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
@@ -52,8 +51,6 @@ export function ComposerControlsBar(props: {
   selectedProviderModels: ServerProvider["models"];
   composerModelOptions: ReturnType<typeof useComposerProviderModel>["composerModelOptions"];
   reportedModelSelection: ChatComposerProps["reportedModelSelection"];
-  promptUltrathink: PromptUltrathink;
-  onPromptEdit: (edit: (prompt: string) => string) => void;
   effortDisplay: EffortDisplay;
   /** The strip under a new thread names the permissions, so the row does not repeat them. */
   permissionsShownInStrip: boolean;
@@ -86,7 +83,6 @@ export function ComposerControlsBar(props: {
   terminalOpen: boolean;
   modelPickerOpen: boolean;
   onModelPickerOpenChange: (open: boolean) => void;
-  modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
 }) {
   const {
@@ -100,8 +96,6 @@ export function ComposerControlsBar(props: {
     selectedProviderModels,
     composerModelOptions,
     reportedModelSelection,
-    promptUltrathink,
-    onPromptEdit,
     compatibleRuntimeMode,
     defaultRuntimeMode,
     compatibleRuntimeModeOptions,
@@ -131,7 +125,6 @@ export function ComposerControlsBar(props: {
     terminalOpen,
     modelPickerOpen,
     onModelPickerOpenChange,
-    modelPickerIconClassName,
     getModelDisabledReason,
   } = props;
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
@@ -163,8 +156,6 @@ export function ComposerControlsBar(props: {
     models: selectedProviderModels,
     modelOptions: composerModelOptions?.[selectedInstanceId],
     reportedModelSelection,
-    promptUltrathink,
-    onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
   const restingBlockDefs = showModeBlock
@@ -242,9 +233,6 @@ export function ComposerControlsBar(props: {
           ? "color-mix(in srgb, var(--chat-composer-glass-surface) var(--glass-opacity), transparent)"
           : "var(--contrast-input)"
       }
-      {...(modelPickerIconClassName
-        ? { activeProviderIconClassName: modelPickerIconClassName }
-        : {})}
       onOpenChange={onModelPickerOpenChange}
       getModelDisabledReason={getModelDisabledReason}
       onOpenProviderSetup={onOpenProviderSetup}

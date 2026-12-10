@@ -1,9 +1,6 @@
 import type { ModelSelection, ProviderDriverKind } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import {
-  buildTraitsTriggerDisplay,
-  getPromptControlledTraits,
-} from "@t3tools/client-runtime/model-traits";
+import { buildTraitsTriggerDisplay } from "@t3tools/client-runtime/model-traits";
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";
@@ -15,7 +12,6 @@ export function ComposerModelControl(props: {
   readonly selection: ModelSelection | null;
   readonly provider: ProviderDriverKind | undefined;
   readonly reportedSelection?: ModelSelection | null | undefined;
-  readonly prompt: string;
   readonly surfaceColor: string;
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
@@ -28,13 +24,10 @@ export function ComposerModelControl(props: {
     capabilities: props.modelOption?.capabilities,
     selections: props.selection?.options,
   });
-  const promptTraits = getPromptControlledTraits(descriptors, props.prompt);
   const summary = props.provider
     ? buildTraitsTriggerDisplay(
         {
           descriptors,
-          primarySelectDescriptorId: promptTraits.primarySelectDescriptor?.id ?? null,
-          ultrathinkPromptControlled: promptTraits.ultrathinkPromptControlled,
           modelSelection: props.selection,
           reportedModelSelection: props.reportedSelection,
         },

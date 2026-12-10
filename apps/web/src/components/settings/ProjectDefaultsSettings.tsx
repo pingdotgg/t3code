@@ -201,7 +201,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 models={activeEntry.models}
                 model={selection.model}
                 modelOptions={selection.options ?? []}
-                allowPromptInjectedEffort={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 onModelOptionsChange={(options) =>
                   setModel(createModelSelection(selection.instanceId, selection.model, options))
@@ -325,7 +324,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 models={fallbackEntry.models}
                 model={fallbackSelection.model}
                 modelOptions={fallbackSelection.options ?? []}
-                allowPromptInjectedEffort={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 onModelOptionsChange={(options) =>
                   updateSettings({

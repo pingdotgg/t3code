@@ -11,37 +11,26 @@ import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
-  isClaudeUltrathinkPrompt,
   resolveSelectableModel,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
 
 import type { DraftId } from "../../composerDraftStore";
 import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
-import {
-  getReasoningTraitStep,
-  type PromptUltrathink,
-  type TraitsSelectionInput,
-} from "./TraitsPicker";
+import { getReasoningTraitStep, type TraitsSelectionInput } from "./TraitsPicker";
 
 type ComposerProviderStateInput = {
   provider: ProviderDriverKind;
   model: string;
   models: ReadonlyArray<ServerProviderModel>;
-  promptInjectionState?: ComposerPromptInjectionState;
   modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined;
   includePlanAgent?: boolean | undefined;
 };
-
-type ComposerPromptInjectionState = "none" | "ultrathink";
 
 type ComposerProviderState = {
   provider: ProviderDriverKind;
   promptEffort: string | null;
   modelOptionsForDispatch: ReadonlyArray<ProviderOptionSelection> | undefined;
-  composerFrameClassName?: string;
-  composerSurfaceClassName?: string;
-  modelPickerIconClassName?: string;
 };
 
 type ComposerTraitsTarget = {
@@ -54,14 +43,8 @@ type ComposerTraitsTarget = {
   models: ReadonlyArray<ServerProviderModel>;
   modelOptions: ReadonlyArray<ProviderOptionSelection> | undefined;
   reportedModelSelection?: ModelSelection | null | undefined;
-  promptUltrathink: PromptUltrathink;
-  onPromptEdit: (edit: (prompt: string) => string) => void;
   includePlanAgent?: boolean | undefined;
 };
-
-export function getComposerPromptInjectionState(prompt: string): ComposerPromptInjectionState {
-  return isClaudeUltrathinkPrompt(prompt) ? "ultrathink" : "none";
-}
 
 function resolveComposerOptionSelections(
   models: ReadonlyArray<ServerProviderModel>,
@@ -78,14 +61,7 @@ function resolveComposerOptionSelections(
 }
 
 export function getComposerProviderState(input: ComposerProviderStateInput): ComposerProviderState {
-  const {
-    provider,
-    model,
-    models,
-    modelOptions,
-    promptInjectionState = "none",
-    includePlanAgent,
-  } = input;
+  const { provider, model, models, modelOptions, includePlanAgent } = input;
   if (keepsUnavailableModelOptions(provider, model)) {
     if (resolveSelectableModel(provider, model, models) === null) {
       const preservedOptions = modelOptions?.filter(
@@ -113,9 +89,6 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
   );
   const primaryValue = getProviderOptionCurrentValue(primarySelectDescriptor ?? null);
   const promptEffort = typeof primaryValue === "string" ? primaryValue : null;
-  const ultrathinkActive =
-    (primarySelectDescriptor?.promptInjectedValues?.length ?? 0) > 0 &&
-    promptInjectionState === "ultrathink";
 
   return {
     provider,
@@ -124,17 +97,9 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
       descriptors,
       selections,
     ),
-    ...(ultrathinkActive
-      ? {
-          composerFrameClassName: "ultrathink-frame",
-          composerSurfaceClassName: "shadow-[0_0_0_1px_rgba(255,255,255,0.07)_inset]",
-          modelPickerIconClassName: "ultrathink-chroma",
-        }
-      : {}),
   };
 }
 
-/** The caret stays on the same character when stepping strips a typed Ultrathink prefix. */
 export function getComposerReasoningStep(input: {
   provider: ProviderDriverKind;
   instanceId: ProviderInstanceId;
@@ -142,16 +107,9 @@ export function getComposerReasoningStep(input: {
   models: ReadonlyArray<ServerProviderModel>;
   modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined;
   reportedModelSelection?: ModelSelection | null | undefined;
-  prompt: string;
-  cursor: number;
   includePlanAgent?: boolean | undefined;
   direction: 1 | -1;
-}): {
-  prompt: string;
-  cursor: number;
-  modelOptions: ReadonlyArray<ProviderOptionSelection>;
-} | null {
-  const { prompt, cursor } = input;
+}) {
   const { selections } = resolveComposerOptionSelections(
     input.models,
     input.model,
@@ -159,23 +117,16 @@ export function getComposerReasoningStep(input: {
     input.modelOptions,
     input.includePlanAgent,
   );
-  const step = getReasoningTraitStep({
+  return getReasoningTraitStep({
     provider: input.provider,
     instanceId: input.instanceId,
     model: input.model,
     models: input.models,
     modelOptions: selections,
     reportedModelSelection: input.reportedModelSelection,
-    prompt,
     includePlanAgent: input.includePlanAgent,
     direction: input.direction,
   });
-  if (!step) return null;
-  return {
-    prompt: step.prompt,
-    cursor: Math.max(0, cursor + step.prompt.length - prompt.length),
-    modelOptions: step.modelOptions,
-  };
 }
 
 /**
