@@ -2526,6 +2526,100 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("replaces and clears directed reply rows by message ID", () =>
+    Effect.gen(function* () {
+      const { update, childState } = claudeFrames;
+      const child = "child-1";
+      const root = CLAUDE_ROOT_SESSION;
+      const message = (sessionId: string, messageId: string, patch: Record<string, unknown>) =>
+        update(sessionId, { sessionUpdate: "session_message", messageId, ...patch });
+      const text = (value: string) => [{ type: "text", text: value }];
+      const outgoing = (id: string, value: string) =>
+        message(child, id, {
+          senderSessionId: child,
+          recipientSessionId: root,
+          recipientMessageId: `parent-${id}`,
+          content: text(value),
+        });
+      const incoming = (id: string, value: string) =>
+        message(root, `parent-${id}`, {
+          senderSessionId: child,
+          recipientSessionId: root,
+          senderMessageId: id,
+          content: text(value),
+        });
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          childState(root, child, "running"),
+          message(child, "delegation", {
+            senderSessionId: root,
+            recipientSessionId: child,
+            content: text("Read package.json"),
+          }),
+          outgoing("c1", "A"),
+          outgoing("c2", "B"),
+          incoming("c1", "A"),
+          incoming("c2", "B"),
+          outgoing("c1", "B"),
+          message(root, "parent-c1", { content: text("B") }),
+          message(child, "c2", { content: text("Revised") }),
+          message(root, "parent-c2", { content: text("Revised") }),
+          outgoing("c3", "Clear this"),
+          incoming("c3", "Clear this"),
+          message(child, "c3", { content: null }),
+          message(root, "parent-c3", { content: [] }),
+          outgoing("c4", "Clear this too"),
+          incoming("c4", "Clear this too"),
+          message(child, "c4", { content: [] }),
+          message(root, "parent-c4", { content: null }),
+          outgoing("c5", "B"),
+          incoming("c5", "B"),
+          message(child, "c5", { content: text("Revised") }),
+          message(root, "parent-c5", { content: text("Revised") }),
+          childState(root, child, "idle"),
+          claudeFrames.idle("end_turn"),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/qoder-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const card = events.findLast((event) => event.type === "subagent.updated");
+      if (card?.type !== "subagent.updated") throw new Error("Missing subagent card");
+      const replies = new Map<string, string | null>();
+      for (const event of events) {
+        if (
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.threadId === card.subagent.childThreadId
+        ) {
+          const replyId = event.turnItem.nativeItemRef?.nativeId?.split(":session-reply:")[1];
+          if (replyId !== undefined) replies.set(replyId, event.turnItem.text);
+        }
+      }
+      assert.deepEqual(
+        [...replies],
+        [
+          ["c1", "B"],
+          ["c2", "Revised"],
+          ["c3", ""],
+          ["c4", ""],
+          ["c5", "Revised"],
+        ],
+      );
+      assert.isFalse(
+        events.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.title === "Unsupported ACP update: session_message",
+        ),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not take a nested child's reply on its parent as new work for the parent", () =>
     Effect.gen(function* () {
       const { update, childState } = claudeFrames;
