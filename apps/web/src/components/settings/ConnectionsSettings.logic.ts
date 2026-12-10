@@ -110,7 +110,7 @@ export function resolveWslUnavailableDescription(
   return resolve(
     state.blockedByPolicy
       ? msg(
-          "WSL is blocked by an administrator's policy, so Windows is running instead. Turn WSL off to clear this preference.",
+          "WSL is blocked by an administrator's policy or by a policy that couldn't be read, so Windows is running instead. Turn WSL off to clear this preference.",
         )
       : msg(
           "WSL is unavailable, so Windows is running instead. Turn WSL off to clear this preference.",
