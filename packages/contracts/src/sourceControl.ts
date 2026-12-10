@@ -66,6 +66,30 @@ export const SourceControlRepositoryLookupInput = Schema.Struct({
 });
 export type SourceControlRepositoryLookupInput = typeof SourceControlRepositoryLookupInput.Type;
 
+/** A repository the signed-in account can clone, as a repository picker lists it. */
+export const SourceControlRepositorySummary = Schema.Struct({
+  provider: SourceControlProviderKind,
+  nameWithOwner: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+  sshUrl: TrimmedNonEmptyString,
+  visibility: SourceControlRepositoryVisibility,
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  updatedAt: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type SourceControlRepositorySummary = typeof SourceControlRepositorySummary.Type;
+
+export const SourceControlListRepositoriesInput = Schema.Struct({
+  provider: SourceControlProviderKind,
+  cwd: Schema.optional(TrimmedNonEmptyString),
+  limit: Schema.optional(PositiveInt),
+});
+export type SourceControlListRepositoriesInput = typeof SourceControlListRepositoriesInput.Type;
+
+export const SourceControlListRepositoriesResult = Schema.Struct({
+  repositories: Schema.Array(SourceControlRepositorySummary),
+});
+export type SourceControlListRepositoriesResult = typeof SourceControlListRepositoriesResult.Type;
+
 export const SourceControlCloneRepositoryInput = Schema.Struct({
   provider: Schema.optional(SourceControlProviderKind),
   repository: Schema.optional(TrimmedNonEmptyString),

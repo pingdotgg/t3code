@@ -93,7 +93,7 @@ export type CommandPaletteOpenIntent =
   | { readonly kind: "new-thread-in" | "change-theme" }
   | { readonly kind: "change-workspace-folder"; readonly target: WorkspaceFolderPickerTarget }
   | {
-      readonly kind: "add-project";
+      readonly kind: "add-project" | "add-project-github";
       /** The draft a project is being picked for; one with user content moves to it. */
       readonly draftId?: DraftId;
     }
@@ -123,6 +123,7 @@ export type CommandPaletteUiAction =
       readonly linkedThreads?: CommandPaletteLinkedThreads;
     }
   | { readonly _tag: "OpenAddProject"; readonly draftId?: DraftId }
+  | { readonly _tag: "OpenAddProjectGithub"; readonly draftId?: DraftId }
   | { readonly _tag: "OpenNewThreadIn" }
   | { readonly _tag: "OpenWorkspaceFolder"; readonly target: WorkspaceFolderPickerTarget }
   | { readonly _tag: "OpenChangeTheme" }
@@ -185,6 +186,11 @@ export function reduceCommandPaletteUiState(
     case "OpenAddProject":
       return openWithIntent({
         kind: "add-project",
+        ...(action.draftId ? { draftId: action.draftId } : {}),
+      });
+    case "OpenAddProjectGithub":
+      return openWithIntent({
+        kind: "add-project-github",
         ...(action.draftId ? { draftId: action.draftId } : {}),
       });
     case "OpenWorkspaceFolder":
@@ -572,6 +578,14 @@ function rankPaletteItem(
   readonly pickedAt?: number;
   readonly pickedExactly?: boolean;
 } | null {
+  if (item.value === "github-repositories:error" || item.value === "github-repositories:none") {
+    return {
+      score: 0,
+      quality: 0,
+      strong: false,
+      ranges: [],
+    };
+  }
   const match = scorePaletteItem(item, normalizedQuery, now, options);
   // A row listed last in its group (a keybinding setting, the open thread)
   // does not decide where the group sits.
@@ -622,8 +636,14 @@ export function filterCommandPaletteGroups(
   if (input.allOptions && input.isInSubmenu) {
     const { allOptions, ...submenuInput } = input;
     const scoped = filterCommandPaletteGroups(submenuInput, resolve);
-    if (scoped.length > 0 || input.query.trim().length === 0) return scoped;
-    return filterCommandPaletteGroups(
+    const hasRealMatch = scoped.some((group) =>
+      group.items.some(
+        (item) =>
+          item.value !== "github-repositories:error" && item.value !== "github-repositories:none",
+      ),
+    );
+    if (hasRealMatch || input.query.trim().length === 0) return scoped;
+    const rootMatches = filterCommandPaletteGroups(
       {
         ...input,
         activeGroups: allOptions.rootGroups,
@@ -631,6 +651,7 @@ export function filterCommandPaletteGroups(
       },
       resolve,
     );
+    return rootMatches.length > 0 ? rootMatches : scoped;
   }
 
   const isActionsFilter = input.query.startsWith(">");

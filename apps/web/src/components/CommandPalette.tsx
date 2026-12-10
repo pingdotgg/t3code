@@ -74,6 +74,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  GlobeIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -312,6 +313,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
+const GITHUB_REPOSITORIES_GROUP = "github-repositories";
 const NEW_THREAD_IN_GROUP = "projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
@@ -325,6 +327,11 @@ function openIntentView(
       return {
         addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
         groups: [{ value: ADD_PROJECT_ENTRY_GROUP, label: "", items: [] }],
+      };
+    case "add-project-github":
+      return {
+        addonIcon: <GlobeIcon className={ADDON_ICON_CLASS} />,
+        groups: [{ value: GITHUB_REPOSITORIES_GROUP, label: "", items: [] }],
       };
     case "new-thread-in":
       return {
@@ -635,7 +642,9 @@ function OpenCommandPaletteDialog(props: {
   const newProjectSubmittingRef = useRef(false);
   // "Add project" from a draft's project picker picks the new project for that draft.
   const [addProjectDraftId] = useState(() =>
-    props.openIntent?.kind === "add-project" ? (props.openIntent.draftId ?? null) : null,
+    props.openIntent?.kind === "add-project" || props.openIntent?.kind === "add-project-github"
+      ? (props.openIntent.draftId ?? null)
+      : null,
   );
   const captureProjectOpen = () => {
     const draftId = addProjectDraftId;
@@ -848,6 +857,20 @@ function OpenCommandPaletteDialog(props: {
           environmentId: browseEnvironmentId,
           input: {},
         }),
+  );
+  // The clone flow lists the account's repositories for hosts that can, so picking one
+  // replaces typing `owner/name`. Other hosts keep the input-only step.
+  const repositoryListProvider =
+    addProjectCloneFlow?.step === "repository"
+      ? addProjectRemoteSourceProvider(addProjectCloneFlow.source)
+      : null;
+  const listedRepositories = useEnvironmentQuery(
+    addProjectCloneFlow?.step === "repository" && repositoryListProvider === "github"
+      ? sourceControlEnvironment.repositories({
+          environmentId: addProjectCloneFlow.environmentId,
+          input: { provider: repositoryListProvider, limit: 100 },
+        })
+      : null,
   );
   const browseEnvironmentPlatform = getEnvironmentBrowsePlatform(
     browseEnvironment?.serverConfig?.environment.platform.os,
@@ -2073,6 +2096,97 @@ function OpenCommandPaletteDialog(props: {
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
+  // The project picker's "GitHub repositories" entry lists the account's repositories to
+  // clone, so a project starts from a pick instead of a typed owner/name.
+  const githubRepositories = useEnvironmentQuery(
+    currentView?.groups[0]?.value === GITHUB_REPOSITORIES_GROUP && primaryEnvironmentId !== null
+      ? sourceControlEnvironment.repositories({
+          environmentId: primaryEnvironmentId,
+          input: { provider: SourceControlProviderKind.make("github"), limit: 100 },
+        })
+      : null,
+  );
+  const githubRepositoryItems: ReadonlyArray<
+    Extract<CommandPaletteGroup["items"][number], { kind: "action" }>
+  > = (githubRepositories.data?.repositories ?? [])
+    .filter((repository) => {
+      const search = deferredQuery.trim().toLowerCase();
+      return (
+        search.length === 0 ||
+        repository.nameWithOwner.toLowerCase().includes(search) ||
+        (repository.description?.toLowerCase().includes(search) ?? false)
+      );
+    })
+    .map((repository) => ({
+      kind: "action" as const,
+      value: `github-repository:${repository.nameWithOwner}`,
+      // The filter above also matches descriptions, so ranking has to see them too.
+      searchTerms: repository.description
+        ? [repository.nameWithOwner, repository.description]
+        : [repository.nameWithOwner],
+      title: repository.nameWithOwner,
+      description:
+        repository.visibility === "private" ? gt`Private repository` : gt`Public repository`,
+      icon: <GlobeIcon className={ITEM_ICON_CLASS} />,
+      keepOpen: true,
+      run: async () => {
+        if (primaryEnvironmentId === null) return;
+        // A typed lookup may still be in flight; drop it so it cannot replace this pick.
+        cloneLookupGeneration.current += 1;
+        setIsRemoteProjectLookingUp(false);
+        const remoteUrl = getDefaultCloneUrl(repository);
+        const destinationPath = getDefaultCloneDestination(
+          primaryEnvironmentId,
+          remoteUrl,
+          repository.nameWithOwner,
+        );
+        setAddProjectEnvironmentId(primaryEnvironmentId);
+        setAddProjectCloneFlow({
+          step: "confirm",
+          environmentId: primaryEnvironmentId,
+          source: SourceControlProviderKind.make("github"),
+          repositoryInput: repository.nameWithOwner,
+          repository,
+          remoteUrl,
+        });
+        setHighlightedItemValue(null);
+        setQuery(destinationPath);
+        setBrowseGeneration((generation) => generation + 1);
+      },
+    }));
+  const githubRepositoriesGroup: CommandPaletteGroup = {
+    value: GITHUB_REPOSITORIES_GROUP,
+    label: gt`Repositories`,
+    items:
+      githubRepositoryItems.length > 0
+        ? githubRepositoryItems
+        : githubRepositories.error !== null
+          ? [
+              {
+                kind: "action",
+                value: "github-repositories:error",
+                searchTerms: [],
+                title: gt`Couldn't load repositories`,
+                description: `${gt`Select to retry.`} ${githubRepositories.error}`,
+                icon: <GlobeIcon className={ITEM_ICON_CLASS} />,
+                keepOpen: true,
+                run: async () => githubRepositories.refresh(),
+              },
+            ]
+          : [
+              {
+                kind: "action",
+                value: "github-repositories:none",
+                searchTerms: [],
+                title: githubRepositories.isPending
+                  ? gt`Loading repositories…`
+                  : gt`No repositories found.`,
+                icon: <GlobeIcon className={ITEM_ICON_CLASS} />,
+                disabled: true,
+                run: async () => {},
+              },
+            ],
+  };
   const activeGroups =
     addProjectEnvironmentId !== null &&
     currentView !== null &&
@@ -2083,24 +2197,27 @@ function OpenCommandPaletteDialog(props: {
         )
       : currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP
         ? addProjectEntryGroups()
-        : currentView?.groups[0]?.value === "environments"
-          ? addProjectEnvironmentGroups
-          : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
-            ? [
-                {
-                  value: NEW_THREAD_IN_GROUP,
-                  label: gt`Projects`,
-                  // Every project archived and no "No project" home leaves only adding one.
-                  items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
-                },
-              ]
-            : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
-              ? portForwardItem.groups
-              : currentView?.groups[0]?.value === "themes"
-                ? changeThemeItem.groups
-                : currentView?.groups[0]?.value === "appearance"
-                  ? changeAppearanceItem.groups
-                  : (currentView?.groups ?? rootGroups);
+        : currentView?.groups[0]?.value === GITHUB_REPOSITORIES_GROUP
+          ? [githubRepositoriesGroup]
+          : currentView?.groups[0]?.value === "environments"
+            ? addProjectEnvironmentGroups
+            : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
+              ? [
+                  {
+                    value: NEW_THREAD_IN_GROUP,
+                    label: gt`Projects`,
+                    // Every project archived and no "No project" home leaves only adding one.
+                    items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
+                  },
+                ]
+              : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) &&
+                  portForwardItem
+                ? portForwardItem.groups
+                : currentView?.groups[0]?.value === "themes"
+                  ? changeThemeItem.groups
+                  : currentView?.groups[0]?.value === "appearance"
+                    ? changeAppearanceItem.groups
+                    : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
@@ -2906,6 +3023,54 @@ function OpenCommandPaletteDialog(props: {
           },
         ];
 
+  const listedRepositoryItems = (listedRepositories.data?.repositories ?? []).filter(
+    (repository) => {
+      const search = query.trim().toLowerCase();
+      return (
+        search.length === 0 ||
+        repository.nameWithOwner.toLowerCase().includes(search) ||
+        (repository.description?.toLowerCase().includes(search) ?? false)
+      );
+    },
+  );
+  const repositoryListGroup: CommandPaletteGroup | null =
+    addProjectCloneFlow?.step === "repository" && listedRepositoryItems.length > 0
+      ? {
+          value: "github-repositories",
+          label: gt`Repositories`,
+          items: listedRepositoryItems.map((repository) => ({
+            kind: "action" as const,
+            value: `repository:${repository.nameWithOwner}`,
+            searchTerms: [repository.nameWithOwner],
+            title: repository.nameWithOwner,
+            description:
+              repository.visibility === "private" ? gt`Private repository` : gt`Public repository`,
+            icon: <GlobeIcon className={ITEM_ICON_CLASS} />,
+            keepOpen: true,
+            run: async () => {
+              if (addProjectCloneFlow?.step !== "repository") return;
+              const environmentId = addProjectCloneFlow.environmentId;
+              const remoteUrl = getDefaultCloneUrl(repository);
+              const destinationPath = getDefaultCloneDestination(
+                environmentId,
+                remoteUrl,
+                repository.nameWithOwner,
+              );
+              setAddProjectCloneFlow({
+                step: "confirm",
+                environmentId,
+                source: addProjectCloneFlow.source,
+                repositoryInput: repository.nameWithOwner,
+                repository,
+                remoteUrl,
+              });
+              setHighlightedItemValue(null);
+              setQuery(destinationPath);
+              setBrowseGeneration((generation) => generation + 1);
+            },
+          })),
+        }
+      : null;
   let displayedGroups: CommandPaletteView["groups"] = filteredGroups;
   if (newProjectFlow !== null) {
     displayedGroups = [
@@ -2914,7 +3079,7 @@ function OpenCommandPaletteDialog(props: {
       ...(newProjectExistingGroup ? [newProjectExistingGroup] : []),
     ];
   } else if (addProjectCloneFlow?.step === "repository") {
-    displayedGroups = [];
+    displayedGroups = repositoryListGroup ? [repositoryListGroup] : [];
   } else if (addProjectCloneFlow?.step === "confirm") {
     displayedGroups = relativePathNeedsActiveProject ? [] : cloneDestinationBrowseGroups;
   } else if (isBrowsing || workspaceFolder !== null) {
@@ -3098,6 +3263,21 @@ function OpenCommandPaletteDialog(props: {
     }
 
     if (addProjectCloneFlow?.step === "repository" && event.key === "Enter") {
+      const highlightedItem = findHighlightedCommandPaletteItem(
+        displayedGroups,
+        highlightedItemValue ??
+          (autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined) ??
+          null,
+      );
+      // A listed repository under the cursor wins over looking up the typed text;
+      // a disabled status row keeps the typed lookup.
+      if (highlightedItem && !highlightedItem.disabled) {
+        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+        event.preventDefault();
+        event.stopPropagation();
+        executeItem(highlightedItem);
+        return;
+      }
       event.preventDefault();
       void submitAddProjectCloneFlow();
       return;
