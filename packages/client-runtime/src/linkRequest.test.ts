@@ -14,6 +14,7 @@ import {
   linkRequestFailureMessage,
   linkRequestTarget,
   linkRequestTargetName,
+  originOf,
 } from "./linkRequest.ts";
 
 const item = {
@@ -313,6 +314,17 @@ describe("linkRequestTarget", () => {
     expect(linkRequestTarget({}, [box], box.environmentId)).toMatchObject({ kind: "machine" });
     expect(linkRequestTarget({}, [box], ANOTHER_ADDRESS)).toEqual({ kind: "address" });
     expect(linkRequestTarget({}, [box], null)).toEqual({ kind: "none" });
+  });
+});
+
+describe("originOf", () => {
+  it("takes only http and https addresses, which are all the server links", () => {
+    expect(originOf("https://user@machine.ts.net:8443/path?q=1")).toBe(
+      "https://machine.ts.net:8443",
+    );
+    expect(originOf("http://100.64.0.1:3773")).toBe("http://100.64.0.1:3773");
+    expect(originOf("machine.tailnet.ts.net")).toBeUndefined();
+    expect(originOf("ftp://machine.ts.net")).toBeUndefined();
   });
 });
 
