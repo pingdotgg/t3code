@@ -82,6 +82,12 @@ it("pairs over a br-* host bridge only when no other LAN address exists", () => 
       interfaces: { "br-test": [ipv4("10.99.0.1")], eth0: [ipv4("192.168.1.42")] },
     }),
   ).toBe("http://192.168.1.42:3773");
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      platform: "linux",
+      interfaces: { "br-lan": [ipv4("192.168.10.20")], docker0: [ipv4("172.17.0.1")] },
+    }),
+  ).toBe("http://192.168.10.20:3773");
 });
 
 it("names the bound loopback address instead of localhost", () => {
