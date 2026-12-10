@@ -63,7 +63,11 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
-import { readEnvironment, readPrimaryEnvironmentId } from "../state/environments";
+import {
+  readEnvironment,
+  readPrimaryEnvironmentId,
+  usePrimaryEnvironment,
+} from "../state/environments";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
@@ -249,7 +253,10 @@ function RootRouteBranch() {
         >
           {appHosts}
           {primaryEnvironmentAuthenticated ? (
-            <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
+            <>
+              <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
+              <PrimarySessionRevalidator />
+            </>
           ) : null}
           {appShell}
         </FirstRunGate>
@@ -258,6 +265,18 @@ function RootRouteBranch() {
       <ThemeEditorHost />
     </>
   );
+}
+
+/** Reruns the auth gate when the primary connection starts failing, in case its session was revoked. */
+function PrimarySessionRevalidator() {
+  const router = useRouter();
+  const phase = usePrimaryEnvironment()?.connection.phase;
+  const failing = phase === "reconnecting" || phase === "error";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reruns the router's auth gate once each time the primary connection starts failing
+  useEffect(() => {
+    if (failing) void router.invalidate();
+  }, [failing, router]);
+  return null;
 }
 
 function RootRouteErrorView({ error }: ErrorComponentProps) {
