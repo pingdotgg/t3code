@@ -76,11 +76,16 @@ export function pullRequestCompletionKey(
   trigger: Pick<PullRequestComposerTrigger, "sigil" | "query"> | null,
 ): string | null {
   if (trigger === null) return null;
+  // Only an oversized query is composed: some hosts route on a short query's UTF-16 length.
+  const query =
+    trigger.query.length > MAX_COMPLETION_SEARCH_UNITS
+      ? trigger.query.normalize("NFC")
+      : trigger.query;
   let end = MAX_COMPLETION_SEARCH_UNITS;
-  const before = trigger.query.charCodeAt(end - 1);
-  const after = trigger.query.charCodeAt(end);
+  const before = query.charCodeAt(end - 1);
+  const after = query.charCodeAt(end);
   if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end -= 1;
-  return `${trigger.sigil}${trigger.query.slice(0, end)}`;
+  return `${trigger.sigil}${query.slice(0, end)}`;
 }
 
 /**
@@ -96,9 +101,16 @@ export function debouncedPullRequestCompletionSearch(
     : undefined;
 }
 
-/** Case-folds completion text; final sigma "ς" lowercases apart from "σ", so it is merged. */
+/**
+ * Case-folds completion text into NFC so decomposed accents match precomposed ones; final sigma
+ * "ς" lowercases apart from "σ", so it is merged, and the dot lowercasing "İ" adds is dropped.
+ */
 export function foldPullRequestCompletionSearch(text: string): string {
-  return text.toLowerCase().replace(/ς/g, "σ");
+  return text
+    .toLowerCase()
+    .replace(/(?<=i)\u0307/g, "")
+    .normalize("NFC")
+    .replace(/ς/g, "σ");
 }
 
 export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(

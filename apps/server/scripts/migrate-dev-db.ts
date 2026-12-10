@@ -4,6 +4,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeOS from "node:os";
+import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as Console from "effect/Console";
@@ -90,11 +91,14 @@ export class MigrateDevDbDestinationBusyError extends Schema.TaggedError<Migrate
   "MigrateDevDbDestinationBusyError",
   {
     databasePath: Schema.String,
-    reason: Schema.Literals(["write-locked", "wal-held"]),
+    reason: Schema.Literals(["write-locked", "wal-held", "seed-running"]),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
+    if (this.reason === "seed-running") {
+      return `Dev database at '${this.databasePath}' is busy: another seed is running. Try again after it finishes.`;
+    }
     const detail =
       this.reason === "write-locked"
         ? "the database is write-locked"
@@ -106,7 +110,7 @@ export class MigrateDevDbDestinationBusyError extends Schema.TaggedError<Migrate
 export class MigrateDevDbPhaseError extends Schema.TaggedError<MigrateDevDbPhaseError>()(
   "MigrateDevDbPhaseError",
   {
-    phase: Schema.Literals(["snapshot", "prune", "compact", "migrate"]),
+    phase: Schema.Literals(["lock", "snapshot", "prune", "compact", "migrate"]),
     databasePath: Schema.String,
     cause: Schema.Defect(),
   },
@@ -225,11 +229,16 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
 const FTS5_SHADOW_SUFFIXES = ["_data", "_idx", "_content", "_docsize", "_config"];
 
-// Settled threads stay: they are most of real history, and the UI shows them.
-const rootIsVisible = (sql: SqlClient.SqlClient) => sql`
-  root.deleted_at IS NULL
-  AND json_extract(root.payload_json, '$.deletedAt') IS NULL
-  AND json_extract(root.payload_json, '$.archivedAt') IS NULL`;
+// Settled threads stay: they are most of real history, and the UI shows them. A fork stays listed
+// when its source is archived, so a family is visible while any listed member is (matching
+// isListedThreadLineage: subagents, side chats and workflow steps are never listed).
+const memberIsVisible = (sql: SqlClient.SqlClient) => sql`
+  member.deleted_at IS NULL
+  AND json_extract(member.payload_json, '$.deletedAt') IS NULL
+  AND json_extract(member.payload_json, '$.archivedAt') IS NULL
+  AND json_extract(member.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+  AND json_extract(member.payload_json, '$.lineage.sideChat') IS NOT 1
+  AND json_extract(member.payload_json, '$.lineage.workflowStep') IS NOT 1`;
 
 // One read transaction keeps the copy, and its legacy-thread guard, consistent with concurrent
 // server writes. The server imports V1 threads at boot, and the copy keeps only threads with V2
@@ -303,7 +312,10 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
           SELECT family.thread_id FROM src.orchestration_v2_projection_threads family
           JOIN src.orchestration_v2_projection_threads root ON root.thread_id =
             COALESCE(json_extract(family.payload_json, '$.lineage.rootThreadId'), family.thread_id)
-          WHERE ${rootIsVisible(sql)}`;
+          WHERE root.thread_id IN (
+            SELECT COALESCE(json_extract(member.payload_json, '$.lineage.rootThreadId'), member.thread_id)
+            FROM src.orchestration_v2_projection_threads member
+            WHERE ${memberIsVisible(sql)})`;
       }
       for (const { name } of tables) {
         if (cleared.has(name) || virtualTables.includes(name)) continue;
@@ -475,7 +487,10 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
     SELECT f.root_id, root.project_id, MAX(f.updated_at) AS updated_at, COUNT(*) AS size
     FROM thread_families f
     JOIN orchestration_v2_projection_threads root ON root.thread_id = f.root_id
-    WHERE ${rootIsVisible(sql)}
+    WHERE f.root_id IN (
+      SELECT visible.root_id FROM thread_families visible
+      JOIN orchestration_v2_projection_threads member ON member.thread_id = visible.thread_id
+      WHERE ${memberIsVisible(sql)})
     GROUP BY f.root_id, root.project_id
     HAVING SUM(f.thread_id IN (SELECT thread_id FROM live_threads)) = 0`;
 
@@ -603,6 +618,8 @@ const forgetPeerLinksPreviewHistory = Effect.fn("forgetPeerLinksPreviewHistory")
   );
 });
 
+const SQLITE_BUSY = 5;
+
 export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   input: RunMigrateDevDbInput,
   options: RunMigrateDevDbOptions = {},
@@ -629,6 +646,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   const stateDir = path.join(baseDir, "userdata");
   const databasePath = path.join(stateDir, "statev2.sqlite");
   const snapshotPath = `${databasePath}.migrate-dev-db-tmp`;
+  const lockPath = path.join(stateDir, "migrate-dev-db-lock.sqlite");
 
   if (!(yield* fs.exists(sourcePath))) {
     return yield* new MigrateDevDbSourceMissingError({ sourcePath });
@@ -640,11 +658,11 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   if (canonicalBaseDir === canonicalSharedHome) {
     return yield* new MigrateDevDbSharedHomeError();
   }
-  // Both destination and snapshot are deleted below; reject sources resolving to either.
+  // The seed deletes or writes each of these paths; reject sources resolving to any of them.
   const canonicalSourcePath = yield* fs
     .realPath(sourcePath)
     .pipe(Effect.orElseSucceed(() => sourcePath));
-  for (const destination of [databasePath, snapshotPath]) {
+  for (const destination of [databasePath, snapshotPath, lockPath]) {
     const canonicalDestination = yield* fs
       .realPath(destination)
       .pipe(Effect.orElseSucceed(() => destination));
@@ -654,6 +672,21 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   }
 
   yield* fs.makeDirectory(stateDir, { recursive: true });
+  // Held until the seed exits so a second seed cannot delete this one's snapshot or destination.
+  const seedLock = yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => new NodeSqlite.DatabaseSync(lockPath, { timeout: 0 }),
+      catch: (cause) => new MigrateDevDbPhaseError({ phase: "lock", databasePath, cause }),
+    }),
+    (db) => Effect.sync(() => db.close()),
+  );
+  yield* Effect.try({
+    try: () => seedLock.exec("BEGIN IMMEDIATE"),
+    catch: (cause) =>
+      cause instanceof Error && "errcode" in cause && cause.errcode === SQLITE_BUSY
+        ? new MigrateDevDbDestinationBusyError({ databasePath, reason: "seed-running", cause })
+        : new MigrateDevDbPhaseError({ phase: "lock", databasePath, cause }),
+  });
 
   const wrapPhase =
     (phase: MigrateDevDbPhaseError["phase"], phaseDatabasePath: string) =>
@@ -735,7 +768,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
     eventCount: pruned.eventCount,
     executedMigrations: executedMigrations.map(([id, name]) => `${id}_${name}`),
   };
-});
+}, Effect.scoped);
 
 const formatSize = (bytes: number): string =>
   bytes >= 1024 * 1024

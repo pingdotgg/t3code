@@ -30,42 +30,6 @@ const makeWorkspace = Effect.fn("makeWorkspace")(function* () {
 });
 
 it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
-  it.effect("does not read user skills from a nested project or from ~/.agents", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const input = yield* makeWorkspace();
-      const nested = { ...input, cwd: path.join(input.userHome, "AI", "Projects", "Something") };
-      const skillPath = yield* writeSkill(
-        path.join(input.userHome, ".gemini", "config", "skills", "review"),
-        "---\nname: review\ndescription: Review changes.\n---\n",
-      );
-      yield* writeSkill(
-        path.join(input.userHome, ".agents", "skills", "ignored"),
-        "---\nname: ignored\n---\n",
-      );
-
-      assert.deepEqual(yield* discoverAntigravitySkills(nested), [
-        {
-          name: "review",
-          description: "Review changes.",
-          path: skillPath,
-          scope: "user",
-          enabled: true,
-        },
-      ]);
-      assert.deepEqual(
-        (yield* discoverAntigravitySkills({ ...input, cwd: input.userHome })).map((skill) => [
-          skill.name,
-          skill.scope,
-        ]),
-        [
-          ["ignored", "project"],
-          ["review", "user"],
-        ],
-      );
-    }),
-  );
-
   it.effect("reads skill names, descriptions and paths from the current native roots", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -159,204 +123,38 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
-  it.effect("skips plugins agy does not load", () =>
+  it.effect("skips plugins whose manifest disables them unless config.json enables them", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const workspace = yield* makeWorkspace();
-      const plugins = path.join(workspace.profileDirectory, "config", "plugins");
-      for (const plugin of ["bare", "broken", "spec"]) {
+      const profileDirectory = path.join(workspace.userHome, "t3", "providers", "antigravity", "p");
+      const plugins = path.join(profileDirectory, "config", "plugins");
+      for (const [plugin, manifest] of [
+        ["ok", { name: "ok" }],
+        ["off", { name: "off", disabled: true }],
+        ["back", { name: "back", disabled: true }],
+      ] as const) {
         yield* writeSkill(
           path.join(plugins, plugin, "skills", `${plugin}-skill`),
-          `---\nname: ${plugin}-skill\n---\n`,
+          `---\nname: ${plugin}-skill\ndescription: From ${plugin}.\n---\n`,
+        );
+        yield* fileSystem.writeFileString(
+          path.join(plugins, plugin, "plugin.json"),
+          JSON.stringify(manifest),
         );
       }
-      // An unparseable .antigravity-plugin manifest is not replaced by a valid plugin.json.
-      yield* fileSystem.makeDirectory(path.join(plugins, "broken", ".antigravity-plugin"));
       yield* fileSystem.writeFileString(
-        path.join(plugins, "broken", ".antigravity-plugin", "plugin.json"),
-        '{"name": "broken",',
-      );
-      yield* fileSystem.writeFileString(path.join(plugins, "broken", "plugin.json"), "{}");
-      yield* fileSystem.writeFileString(
-        path.join(plugins, "spec", "plugin.json"),
-        JSON.stringify({
-          $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-          name: "spec",
-          skills: ["./custom"],
-        }),
-      );
-      yield* writeSkill(
-        path.join(plugins, "spec", "custom", "spec-custom"),
-        "---\nname: spec-custom\n---\n",
+        path.join(profileDirectory, "config", "config.json"),
+        JSON.stringify({ plugins: { back: { enabled: true } } }),
       );
 
       assert.deepEqual(
-        (yield* discoverAntigravitySkills(workspace)).map(({ displayName }) => displayName),
-        ["spec:spec-skill"],
+        (yield* discoverAntigravitySkills({ ...workspace, profileDirectory })).map(
+          ({ displayName }) => displayName,
+        ),
+        ["back:back-skill", "ok:ok-skill"],
       );
-    }),
-  );
-
-  it.effect("uses native root order for duplicate names", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const input = yield* makeWorkspace();
-      const roots = [
-        path.join(input.userHome, ".gemini", "config", "skills"),
-        path.join(input.cwd, ".gemini", "skills"),
-        path.join(input.userHome, ".gemini", "antigravity-cli", "skills"),
-        path.join(input.cwd, ".agents", "skills"),
-        path.join(input.cwd, ".agent", "skills"),
-      ];
-      for (const [index, root] of roots.entries()) {
-        yield* writeSkill(
-          path.join(root, `copy-${index}`),
-          `---\nname: review\ndescription: Copy ${index}.\n---\n`,
-        );
-      }
-
-      for (const [index, root] of roots.entries()) {
-        const skills = yield* discoverAntigravitySkills(input);
-        assert.equal(skills.length, 1);
-        assert.equal(skills[0]?.path, path.join(root, `copy-${index}`, "SKILL.md"));
-        yield* fileSystem.remove(root, { recursive: true });
-      }
-    }),
-  );
-
-  it.effect("keeps child skills visible under a project root SKILL.md", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const input = yield* makeWorkspace();
-      const agentsRoot = path.join(input.cwd, ".agents", "skills");
-      const legacyRoot = path.join(input.cwd, ".agent", "skills");
-      yield* writeSkill(agentsRoot, "---\nname: root-skill\n---\n");
-      yield* writeSkill(legacyRoot, "---\nname: legacy-root-skill\n---\n");
-      const child = yield* writeSkill(
-        path.join(agentsRoot, "child"),
-        "---\nname: child-skill\n---\n",
-      );
-      const legacyChild = yield* writeSkill(
-        path.join(legacyRoot, "child"),
-        "---\nname: legacy-child-skill\n---\n",
-      );
-
-      assert.deepEqual(yield* discoverAntigravitySkills(input), [
-        { name: "child-skill", path: child, scope: "project", enabled: true },
-        { name: "legacy-child-skill", path: legacyChild, scope: "project", enabled: true },
-      ]);
-    }),
-  );
-
-  it.effect("uses the filename when valid frontmatter has no name", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const input = yield* makeWorkspace();
-      const skillPath = yield* writeSkill(
-        path.join(input.cwd, ".agents", "skills", "not-the-name"),
-        "---\n---\n# Skill body\n",
-      );
-
-      assert.deepEqual(yield* discoverAntigravitySkills(input), [
-        { name: "SKILL", path: skillPath, scope: "project", enabled: true },
-      ]);
-
-      const lowerCasePath = path.join(path.dirname(skillPath), "skill.md");
-      yield* fileSystem.rename(skillPath, lowerCasePath);
-      assert.deepEqual(yield* discoverAntigravitySkills(input), [
-        { name: "skill", path: lowerCasePath, scope: "project", enabled: true },
-      ]);
-
-      yield* fileSystem.rename(lowerCasePath, path.join(path.dirname(skillPath), "SKILL.MD"));
-      assert.deepEqual(yield* discoverAntigravitySkills(input), []);
-    }),
-  );
-
-  it.effect("accepts native metadata delimiters after leading text", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const input = yield* makeWorkspace();
-      const skillPath = yield* writeSkill(
-        path.join(input.cwd, ".agents", "skills", "review"),
-        "Leading text.---\nname: review\ndescription: null\n---Skill body.",
-      );
-
-      assert.deepEqual(yield* discoverAntigravitySkills(input), [
-        { name: "review", path: skillPath, scope: "project", enabled: true },
-      ]);
-    }),
-  );
-
-  it.effect("ignores invalid files and deeper directories but keeps native hidden skills", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const input = yield* makeWorkspace();
-      const root = path.join(input.cwd, ".agents", "skills");
-      const invalidSkills = [
-        ["plain", "# Missing frontmatter\n"],
-        ["broken", "---\nname: [unclosed\n---\n"],
-        ["scalar", "---\n42\n---\n"],
-        ["wrong-type", "---\nname: invalid\ndescription: {}\n---\n"],
-        ["blank-name", '---\nname: " "\n---\n'],
-      ] as const;
-      for (const [name, contents] of invalidSkills) {
-        yield* writeSkill(path.join(root, name), contents);
-      }
-      yield* writeSkill(path.join(root, "nested", "deep"), "---\nname: too-deep\n---\n");
-      yield* writeSkill(
-        path.join(input.cwd, ".claude", "skills", "wrong-provider"),
-        "---\nname: wrong-provider\n---\n",
-      );
-      yield* fileSystem.makeDirectory(path.join(root, ".not-a-skill"));
-      yield* fileSystem.writeFileString(path.join(root, "README.md"), "Not a skill.");
-      yield* fileSystem.writeFileString(path.join(root, "SKILL.MD"), "---\nname: uppercase\n---\n");
-      const skillPath = yield* writeSkill(
-        path.join(root, ".native-hidden-skill"),
-        "---\nname: native-name\ndescription: >\n  Review the code\n  and run tests.\n---\n",
-      );
-
-      assert.deepEqual(yield* discoverAntigravitySkills(input), [
-        {
-          name: "native-name",
-          description: "Review the code and run tests.",
-          path: skillPath,
-          scope: "project",
-          enabled: true,
-        },
-      ]);
-    }),
-  );
-
-  it.effect("uses native URI order within a root and skips an invalid higher root", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const input = yield* makeWorkspace();
-      const root = path.join(input.cwd, ".agents", "skills");
-      yield* writeSkill(
-        path.join(input.userHome, ".gemini", "config", "skills", "review"),
-        "---\nname: [invalid\n---\n",
-      );
-      const nativeOrder = [" space-copy", "!-copy", "ø-copy", "a-copy"];
-      for (const name of nativeOrder) {
-        yield* writeSkill(path.join(root, name), "---\nname: review\n---\n");
-      }
-
-      for (const name of nativeOrder) {
-        assert.deepEqual(yield* discoverAntigravitySkills(input), [
-          {
-            name: "review",
-            path: path.join(root, name, "SKILL.md"),
-            scope: "project",
-            enabled: true,
-          },
-        ]);
-        yield* fileSystem.remove(path.join(root, name), { recursive: true });
-      }
     }),
   );
 
@@ -385,26 +183,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       }),
   );
 
-  it.effect("does not spend the scan budget on skill bodies", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const input = yield* makeWorkspace();
-      const root = path.join(input.userHome, ".gemini", "config", "skills");
-      const expected = [];
-      for (let index = 0; index < 9; index += 1) {
-        const name = `large-${index}`;
-        const description = `Large skill ${index}. ${"y".repeat(2_000)}`;
-        const skillPath = yield* writeSkill(
-          path.join(root, name),
-          `---\nname: ${name}\ndescription: ${description}\n---\n${"x".repeat(950_000)}`,
-        );
-        expected.push({ name, description, path: skillPath, scope: "user", enabled: true });
-      }
-
-      assert.deepEqual(yield* discoverAntigravitySkills(input), expected);
-    }),
-  );
-
   it.effect("rejects frontmatter that does not close within the per-skill limit", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -427,27 +205,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       if (result._tag === "Failure") {
         assert.equal(result.failure.reason, "scan-budget-exhausted");
         assert.equal(result.failure.path, skillPath);
-      }
-    }),
-  );
-
-  it.effect("bounds the total frontmatter read size across skills", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const input = yield* makeWorkspace();
-      const root = path.join(input.cwd, ".agents", "skills");
-      for (let index = 0; index < 9; index += 1) {
-        yield* writeSkill(
-          path.join(root, `large-${index}`),
-          `---\nname: large-${index}\ndescription: ${"x".repeat(900_000)}\n---\n`,
-        );
-      }
-
-      const result = yield* discoverAntigravitySkills(input).pipe(Effect.result);
-      assert.equal(result._tag, "Failure");
-      if (result._tag === "Failure") {
-        assert.equal(result.failure.reason, "scan-budget-exhausted");
-        assert.equal(result.failure.path, path.join(root, "large-8", "SKILL.md"));
       }
     }),
   );

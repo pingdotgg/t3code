@@ -6,7 +6,7 @@ import type {
   PullRequestListEntry,
   PullRequestMergeability,
 } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { msg, plural, part, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -14,28 +14,28 @@ import { PullRequestGlyph } from "./pullRequestGlyphs";
 
 const STATES = {
   open: {
-    label: msg("Open", { $context: "pull request state" }),
+    label: msg({ context: "pull request state" })`Open`,
     icon: PullRequestGlyph.pullRequest,
     tint: "accent-adaptive-emerald-600-400",
     text: "text-adaptive-emerald-600-400",
     background: "bg-adaptive-emerald-500-a12-a16",
   },
   merged: {
-    label: msg("Merged", { $context: "pull request state" }),
+    label: msg({ context: "pull request state" })`Merged`,
     icon: PullRequestGlyph.merged,
     tint: "accent-adaptive-violet-600-400",
     text: "text-adaptive-violet-600-400",
     background: "bg-adaptive-violet-500-a12-a16",
   },
   closed: {
-    label: msg("Closed", { $context: "pull request state" }),
+    label: msg({ context: "pull request state" })`Closed`,
     icon: PullRequestGlyph.closed,
     tint: "accent-danger-foreground",
     text: "text-danger-foreground",
     background: "bg-danger",
   },
   draft: {
-    label: msg("Draft", { $context: "pull request state" }),
+    label: msg({ context: "pull request state" })`Draft`,
     icon: PullRequestGlyph.draft,
     tint: "accent-icon-muted",
     text: "text-foreground-muted",
@@ -43,7 +43,7 @@ const STATES = {
   },
 } satisfies Record<
   string,
-  { label: string; icon: AppSymbolName; tint: string; text: string; background: string }
+  { label: string | Msg; icon: AppSymbolName; tint: string; text: string; background: string }
 >;
 
 export function pullRequestStatus(
@@ -66,7 +66,7 @@ export function pullRequestConflict(
   if (pr.state !== "open" || pr.isDraft || pr.mergeability !== "conflicting") return null;
   return {
     label: pr.baseBranch
-      ? resolve(msg("Conflicts with {branch}", { branch: pr.baseBranch }))
+      ? resolve(msg`Conflicts with ${{ branch: pr.baseBranch }}`)
       : resolve(msg("Has conflicts")),
   };
 }
@@ -75,43 +75,43 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = 
   switch (check.status) {
     case "success":
       return {
-        label: resolve(msg("Passed", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Passed`),
         icon: "checkmark.circle",
         tint: "accent-adaptive-emerald-600-400",
       } as const;
     case "failure":
       return {
-        label: resolve(msg("Failed", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Failed`),
         icon: "exclamationmark.circle",
         tint: "accent-danger-foreground",
       } as const;
     case "action-required":
       return {
-        label: resolve(msg("Action required", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Action required`),
         icon: "exclamationmark.circle",
         tint: "accent-warning-foreground",
       } as const;
     case "pending":
       return {
-        label: resolve(msg("Pending", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Pending`),
         icon: "clock",
         tint: "accent-warning-foreground",
       } as const;
     case "cancelled":
       return {
-        label: resolve(msg("Cancelled", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Cancelled`),
         icon: "minus",
         tint: "accent-icon-muted",
       } as const;
     case "skipped":
       return {
-        label: resolve(msg("Skipped", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Skipped`),
         icon: "slash.circle",
         tint: "accent-icon-muted",
       } as const;
     case "neutral":
       return {
-        label: resolve(msg("Neutral", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Neutral`),
         icon: "minus",
         tint: "accent-icon-muted",
       } as const;
@@ -131,12 +131,16 @@ export function pullRequestChecksSummary(
   const pending = pr.checks.filter((check) => check.status === "pending").length;
   const passed = pr.checks.filter((check) => check.status === "success").length;
   const total = pr.checks.length;
-  const count = total ? resolve(msg("{passed} of {total}", { passed, total })) : undefined;
+  const count = total ? resolve(msg`${{ passed }} of ${{ total }}`) : undefined;
   if (failed) {
     const failing = resolve(
-      msg("{count, plural, one {{count} check failing} other {{count} checks failing}}", {
-        count: failed,
-      }),
+      msg`${plural(
+        { count: failed },
+        {
+          one: part`${{ count: failed }} check failing`,
+          other: part`${{ count: failed }} checks failing`,
+        },
+      )}`,
     );
     return {
       label: failing,
@@ -149,15 +153,23 @@ export function pullRequestChecksSummary(
   if (required)
     return {
       label: resolve(
-        msg("{count, plural, one {{count} needs attention} other {{count} need attention}}", {
-          count: required,
-        }),
+        msg`${plural(
+          { count: required },
+          {
+            one: part`${{ count: required }} needs attention`,
+            other: part`${{ count: required }} need attention`,
+          },
+        )}`,
       ),
       title: resolve(msg("Checks need attention")),
       count: resolve(
-        msg("{count, plural, one {{count} awaiting action} other {{count} awaiting action}}", {
-          count: required,
-        }),
+        msg`${plural(
+          { count: required },
+          {
+            one: part`${{ count: required }} awaiting action`,
+            other: part`${{ count: required }} awaiting action`,
+          },
+        )}`,
       ),
       icon: "exclamationmark.circle",
       tint: "accent-warning-foreground",
@@ -165,18 +177,30 @@ export function pullRequestChecksSummary(
   if (pending)
     return {
       label: resolve(
-        msg("{count, plural, one {{count} pending} other {{count} pending}}", { count: pending }),
+        msg`${plural(
+          { count: pending },
+          {
+            one: part`${{ count: pending }} pending`,
+            other: part`${{ count: pending }} pending`,
+          },
+        )}`,
       ),
       title: resolve(msg("Checks running")),
       count: resolve(
-        msg("{count, plural, one {{count} pending} other {{count} pending}}", { count: pending }),
+        msg`${plural(
+          { count: pending },
+          {
+            one: part`${{ count: pending }} pending`,
+            other: part`${{ count: pending }} pending`,
+          },
+        )}`,
       ),
       icon: "clock",
       tint: "accent-warning-foreground",
     } as const;
   if (passed)
     return {
-      label: resolve(msg("{passed} of {total} passed", { passed, total })),
+      label: resolve(msg`${{ passed }} of ${{ total }} passed`),
       title:
         passed === total ? resolve(msg("All checks passed")) : resolve(msg("Checks completed")),
       count,
@@ -186,9 +210,13 @@ export function pullRequestChecksSummary(
   return {
     label: total
       ? resolve(
-          msg("{count, plural, one {{count} completed} other {{count} completed}}", {
-            count: total,
-          }),
+          msg`${plural(
+            { count: total },
+            {
+              one: part`${{ count: total }} completed`,
+              other: part`${{ count: total }} completed`,
+            },
+          )}`,
         )
       : resolve(msg("No checks reported")),
     title: total ? resolve(msg("Checks completed")) : resolve(msg("No checks reported")),
@@ -244,9 +272,13 @@ export function pullRequestReviewSummary(
     return {
       title: resolve(msg("Changes requested")),
       count: resolve(
-        msg("{count, plural, one {{count} reviewer} other {{count} reviewers}}", {
-          count: requested.length,
-        }),
+        msg`${plural(
+          { count: requested.length },
+          {
+            one: part`${{ count: requested.length }} reviewer`,
+            other: part`${{ count: requested.length }} reviewers`,
+          },
+        )}`,
       ),
       icon: "xmark.circle.fill",
       tint: "accent-danger-foreground",
@@ -256,12 +288,16 @@ export function pullRequestReviewSummary(
     return {
       title:
         approved.length === 1 && approved[0]?.author
-          ? resolve(msg("Approved by {login}", { login: approved[0].author.login }))
+          ? resolve(msg`Approved by ${{ login: approved[0].author.login }}`)
           : resolve(msg("Reviews approved")),
       count: resolve(
-        msg("{count, plural, one {{count} approved} other {{count} approved}}", {
-          count: approved.length,
-        }),
+        msg`${plural(
+          { count: approved.length },
+          {
+            one: part`${{ count: approved.length }} approved`,
+            other: part`${{ count: approved.length }} approved`,
+          },
+        )}`,
       ),
       icon: "checkmark.circle",
       tint: "accent-adaptive-emerald-600-400",
@@ -272,9 +308,13 @@ export function pullRequestReviewSummary(
     return {
       title: resolve(msg("Reviews")),
       count: resolve(
-        msg("{count, plural, one {{count} commented} other {{count} commented}}", {
-          count: commented.length,
-        }),
+        msg`${plural(
+          { count: commented.length },
+          {
+            one: part`${{ count: commented.length }} commented`,
+            other: part`${{ count: commented.length }} commented`,
+          },
+        )}`,
       ),
       icon: "bubble.left",
       tint: "accent-icon-muted",
@@ -284,9 +324,13 @@ export function pullRequestReviewSummary(
     title: pr.reviewers.length ? resolve(msg("Awaiting review")) : resolve(msg("Request a review")),
     count: pr.reviewers.length
       ? resolve(
-          msg("{count, plural, one {{count} requested} other {{count} requested}}", {
-            count: pr.reviewers.length,
-          }),
+          msg`${plural(
+            { count: pr.reviewers.length },
+            {
+              one: part`${{ count: pr.reviewers.length }} requested`,
+              other: part`${{ count: pr.reviewers.length }} requested`,
+            },
+          )}`,
         )
       : resolve(msg("None assigned")),
     icon: "person.2",
@@ -302,12 +346,15 @@ export function pullRequestBranchSummary(
   if (pr.mergeability === "conflicting") return resolve(msg("Has conflicts"));
   if (pr.baseComparison === "behind")
     return pr.behindBy == null
-      ? resolve(msg("behind {branch}", { branch: pr.baseBranch }))
+      ? resolve(msg`behind ${{ branch: pr.baseBranch }}`)
       : resolve(
-          msg("{count, plural, one {{count} behind {branch}} other {{count} behind {branch}}}", {
-            count: pr.behindBy,
-            branch: pr.baseBranch,
-          }),
+          msg`${plural(
+            { count: pr.behindBy },
+            {
+              one: part`${{ count: pr.behindBy }} behind ${{ branch: pr.baseBranch }}`,
+              other: part`${{ count: pr.behindBy }} behind ${{ branch: pr.baseBranch }}`,
+            },
+          )}`,
         );
   if (pr.baseComparison === "up-to-date") return resolve(msg("Up to date"));
   return pr.mergeability === "mergeable"

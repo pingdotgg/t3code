@@ -1,4 +1,5 @@
 import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { trimMessageText } from "./model.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
@@ -15,9 +16,9 @@ function composerFileLinkBasename(path: string): string {
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
 
-// Numeric bracket entities avoid TeX `\[…\]` math delimiters; emphasis and tildes stay escaped.
+// Numeric bracket entities avoid TeX `\[…\]` math delimiters; inline formatting, HTML and autolink starts stay escaped.
 function escapeMarkdownLinkLabel(label: string): string {
-  return label.replace(/[\\[\]*_~&]/g, (char) =>
+  return label.replace(/[\\[\]*_~&`<]/g, (char) =>
     char === "[" ? "&#91;" : char === "]" ? "&#93;" : `\\${char}`,
   );
 }
@@ -93,9 +94,14 @@ export function isCurrencyAmountQuery(query: string): boolean {
   return /^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$/.test(query);
 }
 
+/** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
+export function isLineReferenceQuery(query: string): boolean {
+  return /[^:]:\d+(?:-\d+)?[^\w./\\]*$/u.test(query);
+}
+
 export function detectComposerPullRequestTrigger(token: string, cursor: number) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
-  const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$/u.exec(token);
+  const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   return {
@@ -141,7 +147,7 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  if (!token.startsWith("@")) {
+  if (!token.startsWith("@") || isLineReferenceQuery(token.slice(1))) {
     return null;
   }
 
@@ -180,6 +186,6 @@ export function isClearComposerCommand(text: string): boolean {
 
 /** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const match = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(text.trim());
-  return match ? { prompt: match[1]?.trim() ?? "" } : null;
+  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }

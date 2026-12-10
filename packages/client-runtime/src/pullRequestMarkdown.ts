@@ -57,6 +57,8 @@ const VIDEO_TAG_MAX_LINES = 8;
 // A tab after up to three spaces still reaches the fourth column.
 const INDENTED_CODE_PATTERN = /^(?: {4}| {0,3}\t)/u;
 const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
+const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
+const HTML_PRE_END_PATTERN = /<\/pre>/iu;
 const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
 const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
 // A destination unescapes backslashed ASCII punctuation and decodes character references
@@ -124,6 +126,67 @@ function codeSpanEnd(text: string, start: number): number {
     index = close;
   }
   return open;
+}
+
+/**
+ * How many lines a code span is followed back and ahead of a media line. Bounded like
+ * `VIDEO_TAG_MAX_LINES`, so a run of media lines never rescans the whole paragraph each.
+ */
+const CODE_SPAN_MAX_LINES = 16;
+// Only spaces and tabs make a Markdown blank line; a no-break space is paragraph text.
+const BLANK_LINE_PATTERN = /^[ \t]*\r?$/u;
+// An HTML tag, comment or autolink with a backtick before its `>`.
+const TAG_WITH_BACKTICK_PATTERN = /<[A-Za-z/!?][^<>`]*`[^<>]*>/u;
+
+/**
+ * Whether a backtick run on an earlier line of `lines[index]`'s paragraph closes after that line
+ * starts. `first` is the earliest line still pending as Markdown. Runs pair as Markdown pairs
+ * them, so a paragraph whose code spans all closed costs no parse and keeps its media.
+ */
+function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: number): boolean {
+  let start = index;
+  const earliest = Math.max(first, index - CODE_SPAN_MAX_LINES);
+  while (start > earliest && !BLANK_LINE_PATTERN.test(lines[start - 1]!)) start -= 1;
+  const before = lines.slice(start, index).join("\n");
+  if (!before.includes("`")) return false;
+  // Raw HTML, autolinks and link destinations or titles consume their backticks, which the
+  // pairing below cannot see, so a backtick inside one is left to the parse.
+  if (TAG_WITH_BACKTICK_PATTERN.test(before)) return true;
+  const destination = markdownLinkDestinationScanner(before);
+  for (let at = before.indexOf("]("); at >= 0; at = before.indexOf("](", at + 2)) {
+    const link = destination(at + 1);
+    if (link !== null && before.slice(at + 1, link.end).includes("`")) return true;
+  }
+  let end = index + 1;
+  const latest = Math.min(lines.length, end + CODE_SPAN_MAX_LINES);
+  while (end < latest && !BLANK_LINE_PATTERN.test(lines[end]!)) end += 1;
+  const text = `${before}\n${lines.slice(index, end).join("\n")}`;
+  // Each backtick run as its start and the index just past it.
+  const runs: Array<readonly [start: number, end: number]> = [];
+  for (let at = text.indexOf("`"); at >= 0;) {
+    let runEnd = at + 1;
+    while (text[runEnd] === "`") runEnd += 1;
+    runs.push([at, runEnd]);
+    at = text.indexOf("`", runEnd);
+  }
+  // The run that closes each one: the next of its length, or one shorter when a backslash
+  // escapes its first backtick.
+  const closers: Array<number | undefined> = [];
+  const nearest = new Map<number, number>();
+  for (let run = runs.length - 1; run >= 0; run -= 1) {
+    const [at, runEnd] = runs[run]!;
+    let slashes = 0;
+    while (text[at - 1 - slashes] === "\\") slashes += 1;
+    closers[run] = nearest.get(runEnd - at - (slashes % 2));
+    nearest.set(runEnd - at, run);
+  }
+  for (let run = 0; run < runs.length && runs[run]![0] < before.length;) {
+    const closer = closers[run];
+    if (closer === undefined) run += 1;
+    else if (runs[closer]![0] > before.length) return true;
+    else run = closer + 1;
+  }
+  return false;
 }
 
 function standaloneMarkdownLink(trimmed: string): { label: string; url: string } | null {
@@ -364,6 +427,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     readonly itemIndent: number;
   } | null = null;
   let openComment = false;
+  let openPre = false;
 
   // Blank lines around a run are dropped, but never leading spaces: four of them open an
   // indented code block, so trimming a run would silently turn code into prose.
@@ -389,6 +453,11 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
     if (markdown.length === 0) markdownStart = lineStart;
+    if (openPre) {
+      openPre = !HTML_PRE_END_PATTERN.test(line);
+      markdown.push(line);
+      continue;
+    }
     if (openComment) {
       if (line.includes("-->")) {
         openComment = false;
@@ -414,7 +483,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       if (canBeProse || canBeIndentedCode) {
         const kind = (flowLine ??= markdownFlowLineLookup(body))(index + 1);
         if (
-          (canBeProse && kind === "paragraph") ||
+          (canBeProse && (kind === "paragraph" || kind === "inline-code")) ||
           (canBeIndentedCode && kind === "indented-code")
         ) {
           markdown.push(line);
@@ -422,31 +491,27 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
         }
       }
     }
-    // ```` ```npm test``` ```` is a code span, not an opener that would flip every later fence.
-    // A span that runs past this line is left an opener, so its lines stay out of media.
-    const isInlineCode =
-      openFence === null &&
-      fenceMatch?.[1]![0] === "`" &&
-      (fenceMatch[2]!.match(/`+/gu) ?? []).some((run) => run.length === fenceMatch[1]!.length);
-    // A backtick fence's info string cannot hold a backtick; on a list marker that is item text.
-    const isListText =
-      openFence === null &&
-      fenceMatch?.[1]![0] === "`" &&
-      fenceMatch[2]!.includes("`") &&
-      LIST_ITEM_PATTERN.test(line);
-    if (fenceMatch !== null && !isInlineCode && !isListText) {
+    // A backtick fence's info string cannot hold a backtick, so ```` ```npm test``` ```` is text,
+    // not an opener that would flip every later fence. Media in a span it opens is kept below.
+    const isText =
+      openFence === null && fenceMatch?.[1]![0] === "`" && fenceMatch[2]!.includes("`");
+    if (fenceMatch !== null && !isText) {
       const fence = fenceMatch[1]!;
       // A fence closes only on the same marker, at least as long as the one that opened it,
       // and with nothing after it: `~~~` cannot end a ``` block, and ```` ```ts ```` is an
-      // info string opening a nested fence, not a close. Under a fence opened at the margin, an
-      // indented-code line is content too: a tab-indented ``` there is part of the example.
+      // info string opening a nested fence, not a close. Under a top-level fence, an indented-code
+      // line is content too: a tab-indented ``` there is part of the example.
       const closes =
         openFence !== null &&
         fence[0] === openFence.marker[0] &&
         fence.length >= openFence.marker.length &&
         fenceMatch[2]!.trim().length === 0 &&
         !LIST_ITEM_PATTERN.test(line) &&
-        !(openFence.flushLeft && INDENTED_CODE_PATTERN.test(line)) &&
+        !(
+          INDENTED_CODE_PATTERN.test(line) &&
+          (openFence.flushLeft ||
+            (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "indented-code")
+        ) &&
         // A closer may sit at most three columns past its list item's content.
         !(openFence.itemIndent > 0 && indentColumns(line) > openFence.itemIndent + 3);
       if (openFence === null) {
@@ -470,6 +535,11 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       markdown.push(line);
       continue;
     }
+    if (HTML_PRE_START_PATTERN.test(index === 0 ? line.replace(/^\uFEFF/u, "") : line)) {
+      openPre = !HTML_PRE_END_PATTERN.test(line);
+      markdown.push(line);
+      continue;
+    }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
       const table = mediaTableAt(lines, index, lineStart);
@@ -483,13 +553,24 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
 
     const bareAttachment = attachmentFromLine(line);
+    const isVideoTag = STANDALONE_VIDEO_TAG_PATTERN.test(line);
+    // Media inside a code span that opened on an earlier line is part of the example. The parse
+    // settles it; past its budget the line is lifted as before.
+    if (
+      (bareAttachment !== null || isVideoTag) &&
+      mayStartInCodeSpan(lines, index - markdown.length, index) &&
+      (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-code"
+    ) {
+      markdown.push(line);
+      continue;
+    }
     if (bareAttachment !== null) {
       flushMarkdown();
       segments.push({ id: `attachment:${segments.length}`, kind: "attachment", ...bareAttachment });
       continue;
     }
 
-    if (!STANDALONE_VIDEO_TAG_PATTERN.test(line)) {
+    if (!isVideoTag) {
       markdown.push(line);
       continue;
     }

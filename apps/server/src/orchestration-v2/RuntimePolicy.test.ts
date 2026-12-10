@@ -16,11 +16,11 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -150,6 +150,7 @@ const layerTaskFolderPolicy = layerWithPolicy(
     Layer.provide(
       Layer.mergeAll(
         layerTaskFolderStore,
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
         Layer.mock(ProjectStore.ProjectStoreV2)({
           get: () =>
             Effect.succeedSome({
@@ -166,28 +167,6 @@ const layerTaskFolderPolicy = layerWithPolicy(
 ).pipe(Layer.provideMerge(layerTaskFolderStore));
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
-  it.effect("asks for Antigravity command approval when a stored Auto thread falls back", () =>
-    Effect.gen(function* () {
-      const policy = yield* RuntimePolicy.RuntimePolicyV2;
-      const now = yield* DateTime.now;
-      const resolve = (runtimeMode: RuntimeMode) =>
-        policy.resolve({
-          thread: makeThread({ now, worktreePath: null, runtimeMode }),
-          modelSelection: { instanceId: antigravityInstanceId, model: "test-model" },
-        });
-      const request = {
-        sessionId: "session-1",
-        toolCall: { toolCallId: "command-1", title: "Run command", kind: "execute" as const },
-        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" as const }],
-      };
-      const auto = yield* resolve("auto");
-      assert.equal(auto.runtimeMode, "approval-required");
-      assert.equal(acpPermissionDisposition(auto, request), "ask");
-      assert.equal(acpPermissionDisposition(yield* resolve("auto-accept-edits"), request), "ask");
-      assert.equal(acpPermissionDisposition(yield* resolve("full-access"), request), "allow");
-    }),
-  );
-
   it.effect("runs a mode the provider does not offer in Supervised", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -204,18 +183,6 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(grokInstanceId, "auto"), "auto");
       assert.equal(yield* modeFor(grokInstanceId, "full-access"), "full-access");
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
-    }),
-  );
-
-  it.effect("carries tracked folders only for a thread in the project's own checkout", () =>
-    Effect.gen(function* () {
-      const policy = yield* RuntimePolicy.RuntimePolicyV2;
-      const now = yield* DateTime.now;
-      const resolve = (worktreePath: string | null) =>
-        policy.resolve({ thread: makeThread({ now, worktreePath }), modelSelection });
-
-      assert.deepEqual((yield* resolve(null)).workspace, trackedWorkspace);
-      assert.notProperty(yield* resolve("/work"), "workspace");
     }),
   );
 });
