@@ -2585,11 +2585,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // Codex keeps a loaded thread's config overrides across an in-place thread/resume, and
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const pinnedStdioMcpServers = new Map<string, ReadonlySet<string>>();
-        const pinStdioMcpServers = (nativeThreadId: string, names: ReadonlyArray<string>) => {
+        // Codex reads a loaded thread's MCP registrations only at load, so a thread loaded
+        // without `t3_submit_output` on its direct registration is reloaded when a turn owes one.
+        const directSubmitOutputThreads = new Set<string>();
+        const pinThreadConfig = (
+          nativeThreadId: string,
+          stdioMcpServers: ReadonlyArray<string>,
+          structuredOutput: boolean,
+        ) => {
           pinnedStdioMcpServers.set(
             nativeThreadId,
-            new Set([...(pinnedStdioMcpServers.get(nativeThreadId) ?? []), ...names]),
+            new Set([...(pinnedStdioMcpServers.get(nativeThreadId) ?? []), ...stdioMcpServers]),
           );
+          if (structuredOutput) directSubmitOutputThreads.add(nativeThreadId);
+          else directSubmitOutputThreads.delete(nativeThreadId);
+        };
+        const forgetThreadConfig = (nativeThreadId: string) => {
+          pinnedStdioMcpServers.delete(nativeThreadId);
+          directSubmitOutputThreads.delete(nativeThreadId);
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
         const sessionApprovals = new Map<
@@ -6138,7 +6151,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           Effect.gen(function* () {
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
-            pinnedStdioMcpServers.delete(payload.threadId);
+            forgetThreadConfig(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
             Effect.andThen(
@@ -8468,6 +8481,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const resumeNativeThread = Effect.fn("CodexAdapterV2.resumeNativeThread")(function* (
           threadId: string,
           stdioMcpServers: ReadonlyArray<string>,
+          structuredOutput: boolean,
           params: Record<string, unknown>,
         ) {
           const resume = client.raw.request("thread/resume", { threadId, ...params });
@@ -8490,7 +8504,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 return Effect.fail(cause);
               },
             }),
-            Effect.tap(() => Effect.sync(() => pinStdioMcpServers(threadId, stdioMcpServers))),
+            Effect.tap(() =>
+              Effect.sync(() => pinThreadConfig(threadId, stdioMcpServers, structuredOutput)),
+            ),
           );
         });
 
@@ -8508,7 +8524,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (threadClosings.get(nativeThreadId) === closing) {
                 threadClosings.delete(nativeThreadId);
               }
-              pinnedStdioMcpServers.delete(nativeThreadId);
+              forgetThreadConfig(nativeThreadId);
               yield* Deferred.succeed(closing, undefined);
             }
             return closing;
@@ -8541,22 +8557,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const stdioMcpServers =
               config === undefined ? undefined : codexStdioMcpServerNames(config.mcp_servers);
             const pinned = pinnedStdioMcpServers.get(threadId);
-            if (
+            const structuredOutput = yield* readStructuredOutput(mcpSession);
+            const removedStdioServer =
               stdioMcpServers !== undefined &&
               pinned !== undefined &&
-              [...pinned].some((name) => !stdioMcpServers.includes(name))
-            ) {
-              // Only a fresh load drops the removed server's override. Like withLoadedThread,
-              // resume with the thread's saved model and cwd.
+              [...pinned].some((name) => !stdioMcpServers.includes(name));
+            const missingSubmitOutput =
+              structuredOutput && pinned !== undefined && !directSubmitOutputThreads.has(threadId);
+            if (removedStdioServer || missingSubmitOutput) {
+              // Only a fresh load drops the removed server's override or changes the direct
+              // registration. Like withLoadedThread, resume with the thread's saved model and cwd.
+              const servers = stdioMcpServers ?? [...(pinned ?? [])];
               yield* unsubscribeNativeThread(threadId);
-              pinnedStdioMcpServers.delete(threadId);
-              yield* resumeNativeThread(threadId, stdioMcpServers, {
+              forgetThreadConfig(threadId);
+              yield* resumeNativeThread(threadId, servers, structuredOutput, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   threadId: turnInput.threadId,
                   mcpSession,
-                  structuredOutput: yield* readStructuredOutput(mcpSession),
-                  stdioMcpServers,
+                  structuredOutput,
+                  stdioMcpServers: servers,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
@@ -8824,7 +8844,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.flatMap(([mcpSession, stdioMcpServers]) =>
                   readStructuredOutput(mcpSession).pipe(
                     Effect.flatMap((structuredOutput) =>
-                      resumeNativeThread(threadId, stdioMcpServers, {
+                      resumeNativeThread(threadId, stdioMcpServers, structuredOutput, {
                         excludeTurns: true,
                         ...codexThreadRuntimeParams({
                           threadId: providerThread.appThreadId,
@@ -9012,23 +9032,28 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.flatMap(([mcpSession, stdioMcpServers, models]) =>
                 readStructuredOutput(mcpSession).pipe(
                   Effect.flatMap((structuredOutput) =>
-                    client.request("thread/start", {
-                      ...codexThreadRuntimeParams({
-                        threadId: threadInput.threadId,
-                        mcpSession,
-                        structuredOutput,
-                        stdioMcpServers,
-                        modelSelection: threadInput.modelSelection,
-                        runtimePolicy: threadInput.runtimePolicy,
-                        reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                      }),
-                      threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                        ? "subagent"
-                        : "user",
-                    }),
-                  ),
-                  Effect.tap((response) =>
-                    Effect.sync(() => pinStdioMcpServers(response.thread.id, stdioMcpServers)),
+                    client
+                      .request("thread/start", {
+                        ...codexThreadRuntimeParams({
+                          threadId: threadInput.threadId,
+                          mcpSession,
+                          structuredOutput,
+                          stdioMcpServers,
+                          modelSelection: threadInput.modelSelection,
+                          runtimePolicy: threadInput.runtimePolicy,
+                          reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
+                        }),
+                        threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                          ? "subagent"
+                          : "user",
+                      })
+                      .pipe(
+                        Effect.tap((response) =>
+                          Effect.sync(() =>
+                            pinThreadConfig(response.thread.id, stdioMcpServers, structuredOutput),
+                          ),
+                        ),
+                      ),
                   ),
                 ),
               ),
@@ -9065,7 +9090,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const stdioMcpServers = yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd);
               const mcpSession = yield* readMcpSession(appThreadId);
               const structuredOutput = yield* readStructuredOutput(mcpSession);
-              const resume = resumeNativeThread(nativeThreadId, stdioMcpServers, {
+              const resume = resumeNativeThread(nativeThreadId, stdioMcpServers, structuredOutput, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   threadId: appThreadId,
@@ -9373,7 +9398,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {
                 yield* client.request("thread/archive", { threadId: nativeThreadId });
-                pinnedStdioMcpServers.delete(nativeThreadId);
+                forgetThreadConfig(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
@@ -10248,12 +10273,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (!loaded) {
                 const stdioMcpServers = yield* readStdioMcpServers(undefined);
                 const mcpSession = yield* readMcpSession(threadInput.providerThread.appThreadId);
-                yield* resumeNativeThread(threadId, stdioMcpServers, {
+                const structuredOutput = yield* readStructuredOutput(mcpSession);
+                yield* resumeNativeThread(threadId, stdioMcpServers, structuredOutput, {
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession,
-                    structuredOutput: yield* readStructuredOutput(mcpSession),
+                    structuredOutput,
                     stdioMcpServers,
                   }),
                 });
@@ -10347,7 +10373,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
-              pinStdioMcpServers(response.thread.id, stdioMcpServers);
+              pinThreadConfig(response.thread.id, stdioMcpServers, structuredOutput);
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(

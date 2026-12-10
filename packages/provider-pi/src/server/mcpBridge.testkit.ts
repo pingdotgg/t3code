@@ -233,6 +233,7 @@ export async function loadMcpBridge(
     setBridgeSourcePath: (path: string) => {
       bridgeSourcePath = path;
     },
+    catalog,
     requests,
     servers,
     transports,

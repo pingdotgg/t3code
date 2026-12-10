@@ -531,11 +531,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // bridge as the credential owner: mcp.json overrides native registrations.
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
   const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
-  const eagerTools = new Set<string>();
+  let eagerSubmitOutput = false;
   const ALIAS_PREFIX = "mcp__t3_code__";
   let deferOptionalTools = supportsExposure;
   const isDeferred = (name: string) =>
-    deferOptionalTools && !directTools.has(name) && !eagerTools.has(name);
+    deferOptionalTools &&
+    !directTools.has(name) &&
+    !(eagerSubmitOutput && name === ${JSON.stringify(SUBMIT_OUTPUT_TOOL_NAME)});
   // An alias follows its public tool: gone when --exclude-tools removed it,
   // off while a direct one is off.
   const followsPublicTool = (
@@ -603,21 +605,36 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   };
 
+  // T3 marks t3_submit_output alwaysLoad only while the thread owes structured output.
+  const setEagerTools = () => {
+    const eager = catalog.some(
+      (tool) =>
+        tool.name === ${JSON.stringify(SUBMIT_OUTPUT_TOOL_NAME)} &&
+        tool._meta?.["anthropic/alwaysLoad"] === true,
+    );
+    const changed = eager !== eagerSubmitOutput;
+    eagerSubmitOutput = eager;
+    return changed;
+  };
+  // A turn can owe structured output in a session that started without one.
+  const refreshEagerTools = async () => {
+    if (!deferOptionalTools || started === undefined) return;
+    try {
+      await started;
+      catalog = await client.listTools(AbortSignal.timeout(10_000));
+      if (setEagerTools()) registerTools();
+    } catch {
+      // Keep the current exposure; tool_search still finds the tool.
+    }
+  };
+
   const ensureStarted = () => {
     if (started !== undefined) return started;
     const attempt = (async () => {
       const signal = AbortSignal.timeout(10_000);
       await client.connect(signal);
       catalog = await client.listTools(signal);
-      eagerTools.clear();
-      for (const tool of catalog) {
-        if (
-          tool.name === ${JSON.stringify(SUBMIT_OUTPUT_TOOL_NAME)} &&
-          tool._meta?.["anthropic/alwaysLoad"] === true
-        ) {
-          eagerTools.add(tool.name);
-        }
-      }
+      setEagerTools();
       registerTools();
     })();
     started = attempt;
@@ -699,7 +716,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Keep guidance in the system prompt so leading slash commands still expand.
-  pi.on("before_agent_start", (event, ctx) => {
+  pi.on("before_agent_start", async (event, ctx) => {
+    await refreshEagerTools();
     reconcileDiscovery(ctx);
     const instructions = ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
     const sections = event.systemPromptOptions?.sections;

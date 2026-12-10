@@ -2893,6 +2893,129 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect("reloads a loaded thread with t3_submit_output direct once a turn owes output", () =>
+    Effect.gen(function* () {
+      const scenario = "reload-mcp-structured-output";
+      const nativeThreadId = `native-${scenario}`;
+      const threadId = ThreadId.make(`thread-${scenario}`);
+      let owesOutput = false;
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-mcp"),
+        threadId,
+        providerSessionId: `provider-session-${scenario}`,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-codex-token",
+        browserToolsAvailable: true,
+        expectsStructuredOutput: Effect.sync(() => owesOutput),
+      });
+      const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId: "turn", prompt: "" });
+      const preambleResult = (method: string) =>
+        preamble.find(
+          (entry) =>
+            entry.type === "emit_inbound" &&
+            entry.label === method &&
+            Predicate.isObject(entry.frame) &&
+            "id" in entry.frame,
+        );
+      const results: Record<string, unknown> = {
+        "config/read": { config: {}, origins: {} },
+        "thread/unsubscribe": { status: "notLoaded" },
+        "thread/resume": { thread: { id: nativeThreadId, updatedAt: 1782622450, turns: [] } },
+      };
+      const requests: Array<{ readonly method: string; readonly params?: unknown }> = [];
+      const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const client = yield* CodexClient.make(
+        Stdio.make({
+          args: Effect.succeed([]),
+          stdin: Stream.fromQueue(input),
+          stdout: () =>
+            Sink.forEach((chunk: string | Uint8Array) => {
+              const frame = JSON.parse(
+                typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+              ) as { readonly id?: number; readonly method: string; readonly params?: unknown };
+              requests.push(frame);
+              if (frame.id === undefined) return Effect.void;
+              const canned = preambleResult(frame.method);
+              const result =
+                canned?.type === "emit_inbound" && Predicate.isObject(canned.frame)
+                  ? (canned.frame as { readonly result: unknown }).result
+                  : (results[frame.method] ?? {});
+              return Queue.offer(
+                input,
+                new TextEncoder().encode(JSON.stringify({ id: frame.id, result }) + "\n"),
+              );
+            }),
+          stderr: () => Sink.drain,
+        }),
+        {},
+      );
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: {},
+        clientFactory: { open: () => Effect.succeed(client) },
+        digest: yield* Digest.Digest,
+        fileSystem: yield* FileSystem.FileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+          Effect.orDie,
+        ),
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(`session-${scenario}`),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* runtime.events.pipe(Stream.runDrain, Effect.forkScoped);
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const directTools = (method: string) =>
+        requests
+          .filter((request) => request.method === method)
+          .map(
+            (request) =>
+              (
+                request.params as {
+                  readonly config: Record<string, { readonly enabled_tools?: unknown }>;
+                }
+              ).config["mcp_servers.t3-code-direct"]?.enabled_tools,
+          );
+      assert.deepEqual(directTools("thread/start"), [["t3_thread_wait", "delegate_task"]]);
+
+      owesOutput = true;
+      yield* runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId,
+          providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`attempt-${scenario}`),
+          text: "answer with the schema",
+        }),
+      );
+      assert.deepEqual(directTools("thread/resume"), [
+        ["t3_thread_wait", "delegate_task", "t3_submit_output"],
+      ]);
+      const methods = requests.map((request) => request.method);
+      assert.isBelow(methods.indexOf("thread/resume"), methods.indexOf("turn/start"));
+      yield* Queue.end(input);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("adds the user's MCP servers and skill switches as their own config keys", () =>
     Effect.gen(function* () {
       const scenario = "user-mcp-servers";

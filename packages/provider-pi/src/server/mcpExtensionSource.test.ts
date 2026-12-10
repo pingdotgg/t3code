@@ -282,8 +282,8 @@ describe("Pi MCP tool exposure", () => {
     assert.equal(bridge.requests.at(-1)?.method, "tools/call");
   });
 
-  it("declares t3_submit_output directly when tools/list marks it alwaysLoad and defers it otherwise", async () => {
-    const eagerBridge = await loadMcpBridge({
+  it("declares t3_submit_output directly while the session's turn owes structured output", async () => {
+    const bridge = await loadMcpBridge({
       modern: true,
       toolSearchAvailable: true,
       activatesOnRegistration: true,
@@ -292,35 +292,29 @@ describe("Pi MCP tool exposure", () => {
           name: "t3_submit_output",
           description: "Submit structured turn output.",
           annotations: { readOnlyHint: true },
-          _meta: { "anthropic/alwaysLoad": true },
         },
       ],
     });
-    await eagerBridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
-    assert.equal(
-      eagerBridge.tools.find((tool) => tool.name === "mcp__t3-code__t3_submit_output")?.exposure,
-      "direct",
-    );
-    assert.include(eagerBridge.declaredTools(), "mcp__t3-code__t3_submit_output");
+    const submitOutput = bridge.catalog.find((tool) => tool.name === "t3_submit_output")!;
+    const exposure = () =>
+      bridge.tools.find((tool) => tool.name === "mcp__t3-code__t3_submit_output")?.exposure;
+    const startTurn = () =>
+      bridge.handlers.get("before_agent_start")!(
+        { systemPrompt: "base", systemPromptOptions: {} },
+        discoveryContext,
+      );
+    await bridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
+    await startTurn();
+    assert.equal(exposure(), "deferred");
 
-    const regularBridge = await loadMcpBridge({
-      modern: true,
-      toolSearchAvailable: true,
-      activatesOnRegistration: true,
-      extraTools: [
-        {
-          name: "t3_submit_output",
-          description: "Submit structured turn output.",
-          annotations: { readOnlyHint: true },
-        },
-      ],
-    });
-    await regularBridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
-    assert.equal(
-      regularBridge.tools.find((tool) => tool.name === "mcp__t3-code__t3_submit_output")?.exposure,
-      "deferred",
-    );
-    assert.notInclude(regularBridge.declaredTools(), "mcp__t3-code__t3_submit_output");
+    Object.assign(submitOutput, { _meta: { "anthropic/alwaysLoad": true } });
+    await startTurn();
+    assert.equal(exposure(), "direct");
+    assert.include(bridge.declaredTools(), "mcp__t3-code__t3_submit_output");
+
+    Object.assign(submitOutput, { _meta: undefined });
+    await startTurn();
+    assert.equal(exposure(), "deferred");
   });
 
   it("restores gateway declarations after model switches and older tree loadouts without excluded tools", async () => {
