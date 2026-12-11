@@ -2675,6 +2675,51 @@ it.effect("refreshes pull requests after a provider stream exits with an error",
   }),
 );
 
+it.effect("settles a running provider retry in place when the provider stream fails", () =>
+  Effect.gen(function* () {
+    const key = "stream-error-running-retry";
+    const ids = backgroundScenarioIds(key);
+    const retryItemId = TurnItemId.make(`turn-item:${key}:retry`);
+    const { written } = yield* captureRootRunTermination({
+      key,
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: (ids) =>
+        Stream.make({
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            id: retryItemId,
+            threadId: ids.threadId,
+            runId: ids.runId,
+            providerThreadId: ids.providerThreadId,
+            providerTurnId: ids.rootProviderTurnId,
+            ordinal: 105,
+            type: "error",
+            status: "running",
+            retry: { attempt: 1, maxAttempts: 3, retryDelayMs: 1_000 },
+          },
+        } as ProviderAdapter.ProviderAdapterV2Event).pipe(
+          Stream.concat(
+            Stream.fail(
+              new ProviderAdapter.ProviderAdapterEventStreamError({
+                driver,
+                providerSessionId: ProviderSessionId.make(`session:${key}`),
+                cause: "provider process exited",
+              }),
+            ),
+          ),
+        ),
+    });
+    const errors = written.filter((item) => item.type === "error");
+    assert.lengthOf(errors, 1);
+    const settled = errors[0];
+    assert.equal(settled?.id, retryItemId);
+    assert.equal(settled?.status, "failed");
+    assert.equal(settled?.providerTurnId, ids.rootProviderTurnId);
+    assert.equal(settled?.ordinal, 105);
+  }),
+);
+
 it.effect("records a provider's input rejection at turn start in the terminal error", () =>
   Effect.gen(function* () {
     const rejection = "goal objective must be at most 4000 characters";
