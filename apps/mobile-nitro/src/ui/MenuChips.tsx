@@ -104,7 +104,8 @@ export function FilterMenuChip(props: {
 /** A filter chip, like apps/mobile's list chips: its selection and a chevron, opening a native menu. */
 function MenuChip(props: { readonly group: FilterGroup }) {
   const { group } = props;
-  const label = group.items.find((item) => item.on)?.title ?? group.items[0]?.title ?? "";
+  const label =
+    group.label ?? group.items.find((item) => item.on)?.title ?? group.items[0]?.title ?? "";
   return (
     <FilterMenuChip
       label={label}

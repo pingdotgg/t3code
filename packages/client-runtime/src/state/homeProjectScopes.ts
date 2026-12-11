@@ -93,40 +93,56 @@ export function homeProjectIconFallbacksByKey(scopes: ReadonlyArray<HomeProjectS
   );
 }
 
-/** The scope the thread list's project filter shows; an archived or unknown key shows all projects. */
-export function resolveHomeProjectFilterScope(
+/** The thread list's saved project filter, reading the single key older builds saved. */
+export function homeProjectFilterKeys(
+  filters:
+    | {
+        readonly projectKey: string | null;
+        readonly projectKeys?: ReadonlyArray<string> | undefined;
+      }
+    | undefined,
+): ReadonlyArray<string> {
+  if (filters === undefined) return [];
+  return filters.projectKeys ?? (filters.projectKey === null ? [] : [filters.projectKey]);
+}
+
+/** The saved form of a project filter; `projectKey` keeps older builds on a lone selection. */
+export function homeProjectFilterSavedKeys(keys: ReadonlyArray<string>) {
+  return { projectKey: keys.length === 1 ? keys[0]! : null, projectKeys: keys };
+}
+
+/** Adds the key to the filter, or removes it if it is already there. */
+export function toggleHomeProjectFilterKey(
+  keys: ReadonlyArray<string>,
+  key: string,
+): ReadonlyArray<string> {
+  return keys.includes(key) ? keys.filter((candidate) => candidate !== key) : [...keys, key];
+}
+
+/**
+ * The scopes the thread list's project filter shows, in pickable order. Archived or unknown keys
+ * drop out; none left shows all projects.
+ */
+export function resolveHomeProjectFilterScopes(
   scopes: ReadonlyArray<HomeProjectScope>,
   projects: ReadonlyArray<EnvironmentProject>,
   options: {
-    readonly selectedProjectKey: string | null;
+    readonly selectedProjectKeys: ReadonlyArray<string>;
     readonly projectGroupingMode: SidebarProjectGroupingMode;
   },
-): HomeProjectScope | null {
+): ReadonlyArray<HomeProjectScope> {
+  if (options.selectedProjectKeys.length === 0) return [];
   // A legacy per-environment scratch key resolves here; the stored value is only
   // rewritten when the user picks a filter.
-  const key = resolveScratchProjectScopeKey(options.selectedProjectKey, projects, {
-    sidebarProjectGroupingMode: options.projectGroupingMode,
-    sidebarProjectGroupingOverrides: {},
-  });
-  return pickableProjectGroups(scopes).find((scope) => scope.key === key) ?? null;
-}
-
-export function findHomeProjectScope(
-  scopes: ReadonlyArray<HomeProjectScope>,
-  key: string | null,
-): HomeProjectScope | null {
-  if (key === null) {
-    return null;
-  }
-  return (
-    scopes.find((scope) => scope.key === key) ??
-    scopes.find((scope) =>
-      scope.projectRefs.some(
-        (projectRef) => projectKey(projectRef.environmentId, projectRef.projectId) === key,
-      ),
-    ) ??
-    null
+  const keys = new Set(
+    options.selectedProjectKeys.map((key) =>
+      resolveScratchProjectScopeKey(key, projects, {
+        sidebarProjectGroupingMode: options.projectGroupingMode,
+        sidebarProjectGroupingOverrides: {},
+      }),
+    ),
   );
+  return pickableProjectGroups(scopes).filter((scope) => keys.has(scope.key));
 }
 
 export function sortHomeProjectScopes(input: {
@@ -197,9 +213,9 @@ export function sortHomeProjectScopes(input: {
 export function buildBoringProjectFolderScopes(input: {
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly filterScope: HomeProjectScope | null;
+  readonly filterScopes: ReadonlyArray<HomeProjectScope>;
 }): ReadonlyArray<HomeProjectScope> {
-  if (input.filterScope !== null) return [input.filterScope];
+  if (input.filterScopes.length > 0) return input.filterScopes;
   const sorted = sortHomeProjectScopes({
     scopes: input.projectScopes,
     threads: input.threads,

@@ -311,9 +311,11 @@ export function NavigationBar(props: {
   );
 }
 
-/** One exclusive section of a filter menu, typed by its values. */
+/** One section of a filter menu, typed by its values. */
 export type FilterGroup = {
   readonly items: ReadonlyArray<NavigationFilter>;
+  /** The chip's label when no single chosen item names the selection. */
+  readonly label?: string;
   readonly select: (id: string) => boolean;
 };
 
@@ -335,6 +337,45 @@ export function filterGroup<Value extends string>(
       const option = options.find((candidate) => id(candidate.value) === chosen);
       if (option === undefined) return false;
       onSelect(option.value);
+      return true;
+    },
+  };
+}
+
+/** A section where several values can be on at once; its first item clears them all. */
+export function multiFilterGroup<Value extends string>(
+  title: string,
+  allLabel: string,
+  options: ReadonlyArray<{ readonly value: Value; readonly label: string }>,
+  selected: ReadonlyArray<Value>,
+  onChange: (values: ReadonlyArray<Value>) => void,
+  countLabel: (count: number) => string,
+): FilterGroup {
+  const allId = `${title}:all`;
+  const id = (value: string) => `${title}:${JSON.stringify(value)}`;
+  return {
+    items: [
+      { id: allId, title: allLabel, group: title, on: selected.length === 0 },
+      ...options.map((option) => ({
+        id: id(option.value),
+        title: option.label,
+        group: title,
+        on: selected.includes(option.value),
+      })),
+    ],
+    ...(selected.length > 1 ? { label: countLabel(selected.length) } : {}),
+    select: (chosen) => {
+      if (chosen === allId) {
+        onChange([]);
+        return true;
+      }
+      const option = options.find((candidate) => id(candidate.value) === chosen);
+      if (option === undefined) return false;
+      onChange(
+        selected.includes(option.value)
+          ? selected.filter((value) => value !== option.value)
+          : [...selected, option.value],
+      );
       return true;
     },
   };

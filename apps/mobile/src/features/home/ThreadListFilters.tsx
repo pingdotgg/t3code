@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
@@ -14,9 +14,10 @@ export function ThreadListFilters(props: {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
-  readonly selectedProjectKey: string | null;
+  readonly selectedProjectKeys: ReadonlyArray<string>;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
-  readonly onProjectChange: (projectKey: string | null) => void;
+  readonly onClearProjects: () => void;
+  readonly onToggleProject: (projectKey: string) => void;
   readonly selectionActive?: boolean;
   readonly onToggleSelectionMode?: () => void;
   /** List padding the scroller bleeds through so pills start where row content does. */
@@ -27,9 +28,16 @@ export function ThreadListFilters(props: {
   const selectedEnvironment = props.environments.find(
     (environment) => environment.environmentId === props.selectedEnvironmentId,
   );
-  const selectedProject = props.projects.find(
-    (project) => project.key === props.selectedProjectKey,
+  const selectedProjects = props.projects.filter((project) =>
+    props.selectedProjectKeys.includes(project.key),
   );
+  const count = selectedProjects.length;
+  const projectLabel =
+    count === 0
+      ? gt`All projects`
+      : count === 1
+        ? selectedProjects[0]!.label
+        : gt`${plural({ count }, { one: part`${{ count }} project`, other: part`${{ count }} projects` })}`;
   return (
     <ScrollView
       horizontal
@@ -67,39 +75,41 @@ export function ThreadListFilters(props: {
         }}
       />
       <ListFilterMenu
-        label={selectedProject?.label ?? gt`All projects`}
+        label={projectLabel}
         accessibilityLabel={gt`Filter threads by project`}
-        active={selectedProject !== undefined}
+        active={selectedProjects.length > 0}
         actions={[
           {
             id: "all",
             title: gt`All projects`,
-            state: props.selectedProjectKey === null ? "on" : "off",
+            state: props.selectedProjectKeys.length === 0 ? "on" : "off",
           },
           ...props.projects.map((project) => ({
             id: JSON.stringify(project.key),
             title: project.label,
-            state: project.key === props.selectedProjectKey ? ("on" as const) : ("off" as const),
+            state: props.selectedProjectKeys.includes(project.key)
+              ? ("on" as const)
+              : ("off" as const),
           })),
         ]}
         onSelect={(id) => {
-          if (id === "all") props.onProjectChange(null);
+          if (id === "all") props.onClearProjects();
           else {
             const project = props.projects.find(
               (candidate) => JSON.stringify(candidate.key) === id,
             );
-            if (project) props.onProjectChange(project.key);
+            if (project) props.onToggleProject(project.key);
           }
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+      {props.selectedEnvironmentId !== null || props.selectedProjectKeys.length > 0 ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Reset thread filters`}
           className="h-8 w-8 items-center justify-center"
           onPress={() => {
             props.onEnvironmentChange(null);
-            props.onProjectChange(null);
+            props.onClearProjects();
           }}
         >
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />

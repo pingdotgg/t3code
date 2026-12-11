@@ -62,7 +62,11 @@ describe("decodePreferences", () => {
       followUpBehavior: "queue",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
-      threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
+      threadListFilters: {
+        environmentId: null,
+        projectKey: null,
+        projectKeys: ["repo:github.com/t3/code", "repo:github.com/t3/site"],
+      },
       threadSearchHistory: ["flaky deploy", "sidebar"],
       pullRequestListFilters: {
         environmentId: null,

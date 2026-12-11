@@ -37,7 +37,8 @@ import {
 } from "./home-route-visibility";
 import {
   buildHomeProjectScopes,
-  resolveHomeProjectFilterScope,
+  resolveHomeProjectFilterScopes,
+  toggleHomeProjectFilterKey,
   sortHomeProjectScopes,
 } from "./homeThreadList";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
@@ -140,7 +141,7 @@ export function HomeRouteScreen() {
   const {
     options: listOptions,
     setSelectedEnvironmentId,
-    setSelectedProjectKey,
+    setSelectedProjectKeys,
   } = useHomeListOptions(availableEnvironmentIds);
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const projectScopes = useMemo(
@@ -170,9 +171,20 @@ export function HomeRouteScreen() {
       })),
     [projectScopes, threads],
   );
-  const selectedProjectKey =
-    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
-  const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
+  const { selectedProjectKeys: savedProjectKeys, projectGroupingMode } = listOptions;
+  const selectedProjectKeys = useMemo(
+    () =>
+      resolveHomeProjectFilterScopes(projectScopes, projects, {
+        selectedProjectKeys: savedProjectKeys,
+        projectGroupingMode,
+      }).map((scope) => scope.key),
+    [projectScopes, projects, savedProjectKeys, projectGroupingMode],
+  );
+  // Toggles the shown selection, so keys hidden by the environment filter are dropped.
+  const clearSelectedProjects = () => setSelectedProjectKeys([]);
+  const toggleSelectedProject = (key: string) =>
+    setSelectedProjectKeys(toggleHomeProjectFilterKey(selectedProjectKeys, key));
+  const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKeys.join(",") || "all"}:${searchQuery.trim()}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
   const resetSelection = lastSelectionResetKey !== selectionResetKey;
   if (resetSelection) {
@@ -206,15 +218,16 @@ export function HomeRouteScreen() {
           accessibilityLabel: gt`Search threads`,
         }}
         filter={{
-          customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+          customized: selectedEnvironmentId !== null || selectedProjectKeys.length > 0,
           items: buildHomeListFilterMenuItems(
             {
               environments,
               projects: projectFilterOptions,
               selectedEnvironmentId,
-              selectedProjectKey,
+              selectedProjectKeys,
               onEnvironmentChange: setSelectedEnvironmentId,
-              onProjectChange: setSelectedProjectKey,
+              onClearProjects: clearSelectedProjects,
+              onToggleProject: toggleSelectedProject,
               ...(hasSelectableThreads && !effectiveSelection.active
                 ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                 : {}),
@@ -242,7 +255,8 @@ export function HomeRouteScreen() {
         onRenameThread={renameThread}
         onRegenerateThreadTitle={regenerateThreadTitle}
         onEnvironmentChange={setSelectedEnvironmentId}
-        onProjectChange={setSelectedProjectKey}
+        onClearProjects={clearSelectedProjects}
+        onToggleProject={toggleSelectedProject}
         onOpenSettings={() => selectTab("settings")}
         onOpenThread={selectThreadRoute}
         onSearchQueryChange={setSearchQuery}
@@ -269,7 +283,7 @@ export function HomeRouteScreen() {
         projectSortOrder={listOptions.projectSortOrder}
         searchQuery={searchQuery}
         selectedEnvironmentId={selectedEnvironmentId}
-        selectedProjectKey={selectedProjectKey}
+        selectedProjectKeys={selectedProjectKeys}
         selection={effectiveSelection}
         threads={threads}
         visible={visible}
