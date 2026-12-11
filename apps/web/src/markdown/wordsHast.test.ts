@@ -125,7 +125,11 @@ describe("wordsHast", () => {
       "<table><tr><th>Name<th>Role<tr><td><table><tr><td>x<td>y</table><td>Lead</table>",
       '<table dir="ltr"><tbody><tr><th>Name</th><th>Role</th></tr><tr><td><table><tbody><tr><td>x</td><td>y</td></tr></tbody></table></td><td>Lead</td></tr></tbody></table>',
     ],
-  ])("closes table cells and rows at the next one in %j", (markdown, html) => {
+    [
+      "<table><thead><tr><th>a<th>b<tbody><tr><td>1<td>2<tfoot><tr><td>3<td>4</table>",
+      '<table dir="ltr"><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody><tfoot><tr><td>3</td><td>4</td></tr></tfoot></table>',
+    ],
+  ])("closes table cells, rows and sections at the next one in %j", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
@@ -149,6 +153,32 @@ describe("wordsHast", () => {
     "reads an unquoted attribute value with = as an HTML parser does in %j",
     (unquoted, quoted) => {
       expect(wordsHtml(unquoted)).toBe(wordsHtml(quoted));
+    },
+  );
+
+  it.each([
+    [
+      '<p align="center">\n<img src="https://x.dev/logo.png" width="120" / >\n</p>',
+      '<p align="center">\n<img src="https://x.dev/logo.png" width="120">\n</p>',
+    ],
+    [
+      '<p align="center"><img src="https://x.dev/logo.png"width="120"></p>',
+      '<p align="center"><img src="https://x.dev/logo.png" width="120"></p>',
+    ],
+  ])("reads the attributes of %j as an HTML parser does", (markdown, spaced) => {
+    expect(wordsHtml(markdown)).toBe(wordsHtml(spaced));
+  });
+
+  it.each([
+    ["<h2>Install</h3>\n\nRun the script.", "<h2>Install</h2>\n\nRun the script."],
+    [
+      '<div><h1 align="center">Project</h2>\n<p>Fast notes.</p></div>',
+      '<div><h1 align="center">Project</h1>\n<p>Fast notes.</p></div>',
+    ],
+  ])(
+    "closes a heading at any heading end tag in %j, as an HTML parser does",
+    (markdown, closed) => {
+      expect(wordsHtml(markdown)).toBe(wordsHtml(closed));
     },
   );
 
