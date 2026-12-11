@@ -235,7 +235,7 @@ export function ComposerSpeechControls(
 }
 
 /** A first-use model download, reported where the mic sits until dictation can start. */
-export function ComposerSpeechDownload(props: {
+function ComposerSpeechDownload(props: {
   progress: NonNullable<DownloadProgress>;
   /** Inside the capsule shared with the send button, which already draws the outline. */
   joined?: boolean;
@@ -298,6 +298,22 @@ export function ComposerDictationLevel(props: { ownerKey: string; live: boolean 
 }
 
 /**
+ * Silence is not a failure: its note is quiet and clears itself. True while `state` is that note,
+ * which `onDismiss` ends after a moment.
+ */
+export function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void): boolean {
+  const heardNothing = state.phase === "error" && state.errorCode === "no-speech";
+  const dismiss = useEffectEvent(onDismiss);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer clears the "no speech" note
+  useEffect(() => {
+    if (!heardNothing) return;
+    const timer = window.setTimeout(dismiss, 2_500);
+    return () => window.clearTimeout(timer);
+  }, [heardNothing]);
+  return heardNothing;
+}
+
+/**
  * What dictation has to say while its control stays put: a failure and how to recover, a model
  * download with its cancel, or transcript cleanup with Skip. Null when there is nothing to say.
  */
@@ -313,15 +329,7 @@ export function ComposerSpeechNotice(props: {
   const gt = useGT();
   const m = useMessages();
   const { phase } = props.state;
-  // Silence is not a failure: it gets a quiet note that clears itself.
-  const heardNothing = phase === "error" && props.state.errorCode === "no-speech";
-  const dismiss = useEffectEvent(props.onCancel);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer clears the "no speech" note
-  useEffect(() => {
-    if (!heardNothing) return;
-    const timer = window.setTimeout(dismiss, 2_500);
-    return () => window.clearTimeout(timer);
-  }, [heardNothing]);
+  const heardNothing = useQuietNoSpeech(props.state, props.onCancel);
 
   const content =
     phase === "idle" && props.download ? (
