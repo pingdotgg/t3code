@@ -122,6 +122,8 @@ const markConnectDevicesSeen = (
 // The notices still queued behind it then find nothing unseen and end without an alert.
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
+    // Every host's watcher registers in the same commit; merge after all of them have.
+    await Promise.resolve();
     const seen = readSeenThrough();
     const notice = mergeUnseenConnectDevices(
       [...announcedHosts].flatMap(([environmentId, host]) =>
