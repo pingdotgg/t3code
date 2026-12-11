@@ -410,6 +410,24 @@ describe("command palette rows", () => {
     );
   });
 
+  it("check the auto-settle option the open thread uses, as apps/web (#52197)", () => {
+    const open = thread("Open");
+    const options = buildPaletteGroups(
+      input({
+        threads: [open],
+        activeThread: { environmentId: memoryEnvironmentId, threadId: open.id },
+        submenu: "thread:auto-settle",
+      }),
+    ).flatMap((group) => group.items);
+    assert.deepStrictEqual(
+      options.map((item) => [item.label, item.checked === true]),
+      [
+        ["Follow settings", true],
+        ["Never", false],
+      ],
+    );
+  });
+
   it("describe a thread row as apps/web's subtitle and status pill do", () => {
     const row = (id: string, worktreePath: string | null) =>
       sidebarThreadOf({

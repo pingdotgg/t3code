@@ -71,6 +71,7 @@ import {
   ArrowUp,
   Bug,
   ChartNoAxesColumn,
+  Check,
   ChevronRight,
   CircleDot,
   CornerLeftUp,
@@ -2125,6 +2126,11 @@ function PaletteRow(
           ? h.span.class("min-w-0 truncate text-xs text-muted-foreground/70").children(subtitle)
           : undefined,
       }),
+      item.checked === true &&
+        LucideIcon(h, Check, { size: 16 }).attr(
+          "class",
+          "ms-auto size-4 shrink-0 text-muted-foreground/70",
+        ),
       item.trailing !== undefined &&
         h.span.class("ms-auto shrink-0 text-xs text-muted-foreground/70").children(item.trailing),
       // apps/web's Setup Required button; the row itself opens the host's settings here.

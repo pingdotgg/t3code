@@ -302,6 +302,8 @@ export interface PaletteItem {
   readonly subtitle?: ThreadSubtitle | undefined;
   /** A thread row's status before its title, apps/web's ThreadRowLeadingStatus pill. */
   readonly status?: ThreadStatusPill | undefined;
+  /** The chosen option of a current-thread action group, marked with a check. */
+  readonly checked?: boolean | undefined;
   /** Muted text after the title, such as "Current" on the theme in use. */
   readonly trailing?: string | undefined;
   readonly shortcut?: string | undefined;
@@ -814,6 +816,7 @@ function menuItemToPalette(
     label: item.label,
     ...(item.icon ? { menuIcon: item.icon } : {}),
     ...(item.detail ? { description: item.detail } : {}),
+    ...(item.checked === true ? { checked: true } : {}),
     ...(command === undefined ? {} : input.keyed(command)),
     keywords: ["current thread"],
     disabled,
