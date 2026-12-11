@@ -183,7 +183,11 @@ export const FollowUpBehavior = Schema.Literals(["queue", "steer"]);
 export type FollowUpBehavior = typeof FollowUpBehavior.Type;
 
 /** apps/mobile's reviewDefaultSection: the diff a thread without its own pick opens on. */
-export const ReviewDefaultSection = Schema.Literals(["branch-range", "working-tree", "latest-turn"]);
+export const ReviewDefaultSection = Schema.Literals([
+  "branch-range",
+  "working-tree",
+  "latest-turn",
+]);
 
 /** apps/mobile's composerEnterBehavior: what Return does in the composer with a hardware keyboard. */
 export const ComposerEnterBehavior = Schema.Literals(["send", "newline"]);
