@@ -313,7 +313,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var transportError: String?
     private var shellError: String?
     private var catalogError: String?
-    private(set) var socketID: Int?
+    private(set) var socketID: Int? {
+        didSet {
+            if socketID != oldValue { NotificationCenter.default.post(name: ProjectThreadDefaults.didChange, object: self) }
+        }
+    }
     var connected: Bool { socketID != nil }
 
     init(environment: SavedEnvironment, preparingLaunch: Bool = false, reviewRouting: ReviewRouting? = nil) {
@@ -1104,7 +1108,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                     catalogError = nil
                     let pressureChanged = configuration?.pressure != update.pressure
                     let usageChanged = configuration?.usage != update.usage
+                    let defaultsChanged = configuration?.projectDefaults != update.projectDefaults ||
+                        configuration?.subscription != update.subscription
                     configuration = update
+                    if defaultsChanged { NotificationCenter.default.post(name: ProjectThreadDefaults.didChange, object: self) }
                     if catalogChanged { (inspector as? ThreadTools)?.localPreview?.refreshAccess() }
                     if usageChanged { sessions?.widgets?.changed() }
                     if pressureChanged || update.pressure != nil { updatePressure() }

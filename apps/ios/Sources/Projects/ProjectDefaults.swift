@@ -92,6 +92,8 @@ struct ProjectThreadDefaults: Equatable, Sendable {
         RPCError(String(localized: "Project settings changed. Reopen this page and try again."))
     }
 
+    static let didChange = Notification.Name("ProjectThreadDefaults.didChange")
+    let checksMachineDefaults: Bool
     let machine: [Field: JSON]
     let policy: JSON
     let checked: Set<Field>
@@ -101,6 +103,7 @@ struct ProjectThreadDefaults: Equatable, Sendable {
         guard config["environment"]["capabilities"]["projectSettingsOverrides"] == true,
               settings["projectSettingsFolded"] == true else { return nil }
         let capabilities = config["environment"]["capabilities"]
+        checksMachineDefaults = capabilities["machineDefaultsPrecondition"] == true
         if capabilities["projectSettingsPrecondition"] != true {
             checked = []
         } else if let keys = capabilities["projectSettingsPreconditionKeys"].array {

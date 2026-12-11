@@ -157,6 +157,14 @@ final class ServerSettingsViewController: SettingsList {
                     navigationController?.pushViewController(page, animated: true)
                 }, at: 3)
             }
+            if let sessions = workspace?.sessions, sessions.machines.count > 1 {
+                controls.append(Row(String(localized: "Compare machine defaults"), symbol: "slider.horizontal.3",
+                                    accessory: .disclosure) { [weak self, weak sessions] in
+                    guard let self, let sessions else { return }
+                    let page = MachineDefaultsPage(sessions: sessions, selected: environment.id)
+                    navigationController?.pushViewController(page, animated: true)
+                })
+            }
             let managed = config["managedPolicy"]["organization"].string.map { String(localized: "Some settings are managed by \($0).") }
             result.append(Section(nil, controls, footer: managed))
         }
