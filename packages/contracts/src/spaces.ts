@@ -788,5 +788,6 @@ export type SpaceReceiptLookupResult = typeof SpaceReceiptLookupResult.Type;
 export * from "./spacesCapability.ts";
 export * from "./spacesComments.ts";
 export * from "./spacesAgent.ts";
+export * from "./spacesRowAgent.ts";
 export * from "./spacesErrors.ts";
 export * from "./spacesPageChanges.ts";

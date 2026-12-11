@@ -5,6 +5,7 @@ import { SpaceBlock } from "./spacesBlockKinds.ts";
 import { SpaceBlockId, SpacePageId, mutationAck, mutationInput } from "./spacesCore.ts";
 
 export const SPACE_REVISION_DIFF_MAX_CHANGES = 200;
+export const SPACE_AGENT_REVIEW_MAX_BLOCKS = 100;
 
 export const SpacePageRevisionDiffInput = Schema.Struct({
   environmentId: EnvironmentId,
@@ -56,7 +57,24 @@ export const SpacePageRestoreRevisionInput = Schema.Struct({
   revision: NonNegativeInt,
   /** The current revision the user previewed; a mismatch is a SpaceCursorStaleError. */
   expectedRevision: NonNegativeInt,
-});
+  /** Undo only the changes made after `revision` up to this one; later changes stay. Absent: expectedRevision. */
+  throughRevision: Schema.optionalKey(NonNegativeInt),
+  /** Only these blocks; absent: every block the range changed. */
+  blockIds: Schema.optionalKey(
+    Schema.Array(SpaceBlockId).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(SPACE_AGENT_REVIEW_MAX_BLOCKS),
+    ),
+  ),
+}).check(
+  Schema.makeFilter(
+    (input) =>
+      (input.throughRevision === undefined ||
+        (input.throughRevision > input.revision &&
+          input.throughRevision <= input.expectedRevision)) &&
+      (input.blockIds === undefined || new Set(input.blockIds).size === input.blockIds.length),
+  ),
+);
 export type SpacePageRestoreRevisionInput = typeof SpacePageRestoreRevisionInput.Type;
 
 export const SpacePageRestoreRevisionResult = Schema.Struct({

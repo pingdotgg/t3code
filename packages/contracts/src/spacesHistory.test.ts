@@ -85,6 +85,26 @@ describe("history contracts", () => {
     ).toBe(false);
   });
 
+  it("limits agent review restores to a revision range and unique blocks", () => {
+    const input = (extra: object) => ({ ...restoreInput, ...extra });
+    const { revision, expectedRevision } = restoreInput;
+    expect(
+      decodes(SpacePageRestoreRevisionInput, input({ throughRevision: expectedRevision })),
+    ).toBe(true);
+    expect(decodes(SpacePageRestoreRevisionInput, input({ throughRevision: revision }))).toBe(
+      false,
+    );
+    expect(
+      decodes(SpacePageRestoreRevisionInput, input({ throughRevision: expectedRevision + 1 })),
+    ).toBe(false);
+    expect(decodes(SpacePageRestoreRevisionInput, input({ blockIds: ["b1", "b2"] }))).toBe(true);
+    expect(decodes(SpacePageRestoreRevisionInput, input({ blockIds: [] }))).toBe(false);
+    expect(decodes(SpacePageRestoreRevisionInput, input({ blockIds: ["b1", "b1"] }))).toBe(false);
+    const ids = (count: number) => Array.from({ length: count }, (_, index) => `b${index}`);
+    expect(decodes(SpacePageRestoreRevisionInput, input({ blockIds: ids(100) }))).toBe(true);
+    expect(decodes(SpacePageRestoreRevisionInput, input({ blockIds: ids(101) }))).toBe(false);
+  });
+
   it("requires expectedRevision to restore and carries the receipt", () => {
     expect(decodes(SpacePageRestoreRevisionInput, restoreInput)).toBe(true);
     const { expectedRevision: _omitted, ...without } = restoreInput;

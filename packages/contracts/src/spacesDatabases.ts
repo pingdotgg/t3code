@@ -65,6 +65,7 @@ export const SPACE_PROPERTY_TYPES = [
   "created_time",
   "last_edited_time",
   "unique_id",
+  "agent_button",
 ] as const;
 export const SpacePropertyType = Schema.Literals(SPACE_PROPERTY_TYPES);
 export type SpacePropertyType = typeof SpacePropertyType.Type;
@@ -203,6 +204,7 @@ const dateDisplayConfig = Schema.Struct({
   ),
   timeFormat: Schema.optionalKey(Schema.Literals(["12h", "24h", "hidden"])),
 });
+export const SPACE_AGENT_BUTTON_LIMITS = { maxPromptChars: 2000, maxLabelChars: 40 } as const;
 // A bare Struct({}) accepts any object even with onExcessProperty "error".
 const emptyConfig = Schema.Record(Schema.String, Schema.Never);
 
@@ -257,6 +259,15 @@ export const SpaceKnownPropertyConfig = {
   unique_id: Schema.Struct({
     prefix: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9]{0,16}$/))),
   }),
+  agent_button: Schema.Struct({
+    prompt: Schema.String.check(Schema.isMaxLength(SPACE_AGENT_BUTTON_LIMITS.maxPromptChars)),
+    label: Schema.optionalKey(
+      Schema.String.check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(SPACE_AGENT_BUTTON_LIMITS.maxLabelChars),
+      ),
+    ),
+  }),
 } as const satisfies Record<SpacePropertyType, Schema.Top>;
 
 const knownProperty = <const Type extends SpacePropertyType>(type: Type) =>
@@ -287,6 +298,7 @@ export const SpaceKnownDatabaseProperty = Schema.Union([
   knownProperty("created_time"),
   knownProperty("last_edited_time"),
   knownProperty("unique_id"),
+  knownProperty("agent_button"),
 ]);
 export type SpaceKnownDatabaseProperty = typeof SpaceKnownDatabaseProperty.Type;
 
@@ -390,6 +402,7 @@ export const SpaceKnownCellValue = {
   last_edited_time: IsoDateTime,
   formula: SpaceComputedValue,
   rollup: SpaceComputedValue,
+  agent_button: Schema.Null,
 } as const satisfies Record<SpacePropertyType, Schema.Top>;
 
 export const SPACE_SORTABLE_TYPES = [

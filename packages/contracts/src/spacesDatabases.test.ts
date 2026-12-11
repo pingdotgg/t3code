@@ -232,6 +232,7 @@ describe("Spaces databases strict known shapes", () => {
       rollup: { relationPropertyId: "p2xx", targetPropertyId: "p3xx", function: "percent_checked" },
       formula: { expression: 'prop("a")' },
       unique_id: { prefix: "TASK" },
+      agent_button: { prompt: "Summarize this row", label: "Summarize" },
     };
     expect(Object.keys(valid).toSorted()).toEqual([...SPACE_PROPERTY_TYPES].toSorted());
     expect(Object.keys(SpaceKnownPropertyConfig).toSorted()).toEqual(
@@ -253,9 +254,20 @@ describe("Spaces databases strict known shapes", () => {
       ["unique_id", { prefix: "no-dash" }],
       ["unique_id", { prefix: "A".repeat(17) }],
       ["title", { options: [] }],
+      ["agent_button", {}],
+      ["agent_button", { prompt: "", label: "" }],
+      ["agent_button", { prompt: "x".repeat(2001) }],
+      ["agent_button", { prompt: "", label: "x".repeat(41) }],
     ] as const) {
       expect(decodes(SpaceKnownDatabaseProperty, prop(type, config)), type).toBe(false);
     }
+  });
+
+  it("accepts an empty agent_button prompt", () => {
+    expect(decodes(SpaceKnownDatabaseProperty, prop("agent_button", { prompt: "" }))).toBe(true);
+    expect(
+      decodes(SpaceKnownDatabaseProperty, prop("agent_button", { prompt: "x".repeat(2000) })),
+    ).toBe(true);
   });
 
   it("requires the date property of calendar and timeline layouts", () => {

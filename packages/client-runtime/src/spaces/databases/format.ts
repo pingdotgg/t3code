@@ -1,7 +1,7 @@
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-// @effect-diagnostics globalDate:off -- Display formatting: a relative date reads the device clock when it is drawn.
+// oxlint-disable effecttsgo/global-date -- Display formatting: a relative date reads the device clock when it is drawn.
 import { knownComputedValue } from "./computed.ts";
 import type {
   SpaceAggregateResult,
@@ -333,6 +333,8 @@ export function cellPlainText(
     case "formula":
     case "rollup":
       return computedText(value, known, context);
+    case "agent_button":
+      return "";
   }
 }
 

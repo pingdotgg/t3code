@@ -58,6 +58,7 @@ export const readOnlyTypes = new Set<C.SpacePropertyType>([
   "unique_id",
   "formula",
   "rollup",
+  "agent_button",
 ]);
 export const textLike = new Set<C.SpacePropertyType>(["text", "url", "email", "phone"]);
 

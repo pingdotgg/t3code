@@ -325,6 +325,7 @@ export const SPACE_FILTER_OPERATORS = {
   relation: ["contains", "does_not_contain", ...emptiness],
   formula: [],
   rollup: [],
+  agent_button: [],
 } as const satisfies Record<SpacePropertyType, readonly string[]>;
 
 const valueAggregates = [
@@ -358,4 +359,5 @@ export const SPACE_AGGREGATES_BY_TYPE = {
   unique_id: ["count"],
   formula: [],
   rollup: [],
+  agent_button: [],
 } as const satisfies Record<SpacePropertyType, readonly SpaceAggregateFunction[]>;
