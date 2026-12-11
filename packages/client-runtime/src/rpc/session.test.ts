@@ -3,7 +3,7 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  serverSettingsDefaultsDigest,
   ServerConfig,
   type ServerConfig as ServerConfigType,
   ServerConfigStreamEvent,
@@ -1363,7 +1363,7 @@ describe("RpcSessionFactory", () => {
             keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
             modelCapabilityProfiles: true,
             sparseSettings: true,
-            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+            settingsDefaultsDigest: serverSettingsDefaultsDigest(),
             workspaceSnapshotsOnDemand: true,
           },
         });
@@ -1470,7 +1470,7 @@ describe("RpcSessionFactory", () => {
           keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
           modelCapabilityProfiles: true,
           sparseSettings: true,
-          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+          settingsDefaultsDigest: serverSettingsDefaultsDigest(),
           workspaceSnapshotsOnDemand: true,
         },
       );
@@ -1515,7 +1515,7 @@ describe("RpcSessionFactory", () => {
             keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
             modelCapabilityProfiles: true,
             sparseSettings: true,
-            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+            settingsDefaultsDigest: serverSettingsDefaultsDigest(),
             workspaceSnapshotsOnDemand: true,
           },
         );
@@ -1551,7 +1551,7 @@ describe("RpcSessionFactory", () => {
             keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
             modelCapabilityProfiles: true,
             sparseSettings: true,
-            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+            settingsDefaultsDigest: serverSettingsDefaultsDigest(),
             providerStatusDeltas: true,
             workspaceSnapshotsOnDemand: true,
           },
@@ -1618,7 +1618,7 @@ describe("RpcSessionFactory", () => {
             keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
             modelCapabilityProfiles: true,
             sparseSettings: true,
-            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+            settingsDefaultsDigest: serverSettingsDefaultsDigest(),
             workspaceSnapshotsOnDemand: true,
           },
         });

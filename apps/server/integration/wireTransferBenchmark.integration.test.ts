@@ -38,7 +38,7 @@ import {
   ProviderTurnId,
   PullRequestDiffResult,
   RunId,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  serverSettingsDefaultsDigest,
   SourceControlProviderKind,
   ThreadId,
   TurnItemId,
@@ -303,7 +303,7 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   keybindingsOverridesOnly: true,
   keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
   sparseSettings: true,
-  settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+  settingsDefaultsDigest: serverSettingsDefaultsDigest(),
   environmentThemes: true,
   usageLimitSources: true,
   hostPressure: true,
@@ -1813,7 +1813,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const updatedSettings = yield* wsConfig.client[WS_METHODS.serverUpdateSettings]({
         patch: { sidebarAutoSettleOnMerge: false },
         sparseResult: true,
-        settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        settingsDefaultsDigest: serverSettingsDefaultsDigest(),
       }).pipe(Effect.orDie);
       assert.isFalse(updatedSettings.sidebarAutoSettleOnMerge);
       const settingsEvent = yield* collectUntil(

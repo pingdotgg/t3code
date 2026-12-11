@@ -110,7 +110,7 @@ import {
   type RelayClientInstallProgressEvent,
   type CompactServerConfig,
   type ResolvedKeybindingsConfig,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  serverSettingsDefaultsDigest,
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
   type ServerDirectEndpoint,
@@ -3716,7 +3716,7 @@ export const layerWsRpc = (
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
             const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
             return sparseResult === true &&
-              settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
+              settingsDefaultsDigest === serverSettingsDefaultsDigest()
               ? { ...redacted, sparseWire: true as const }
               : redacted;
           }),
@@ -4431,7 +4431,7 @@ export const layerWsRpc = (
               const modelCapabilityProfiles = input.modelCapabilityProfiles === true;
               const sparseSettings =
                 input.sparseSettings === true &&
-                input.settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST;
+                input.settingsDefaultsDigest === serverSettingsDefaultsDigest();
               const usageLimitsCommand = input.usageLimitsCommand === true;
               const workspaceSnapshotsOnDemand = input.workspaceSnapshotsOnDemand === true;
               // Only providers that can scan a cwd answer the client's on-demand catalog fetch.
