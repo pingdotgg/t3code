@@ -14166,7 +14166,14 @@
     " % utilisé à ce stade"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
   ],
   "ed38905fcb789a13": [
     "Votre session sur ",
@@ -14184,5 +14191,10 @@
   "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "c582e63ceef6b938": "Script de contrôle (facultatif)",
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
-  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
+  "77d16d33aab9e180": "Le navigateur utilisé par ce fil est hors ligne.",
+  "e0522906e8f649c8": "Dissocier",
+  "b0cd94f0883e79c6": ["L'agent veut ouvrir ", ["origin"], " dans ", ["browser"], "."],
+  "9bf24d5402b462ce": "Autoriser",
+  "3fb87663d8f8e876": "Refuser"
 }
