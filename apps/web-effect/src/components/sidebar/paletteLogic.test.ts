@@ -6,6 +6,7 @@ import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
   addProjectRemoteSources,
   buildPaletteGroups,
+  inlineDescriptionOf,
   NO_CAPABILITIES,
   paletteBrowse,
   type PaletteCapabilities,
@@ -426,6 +427,22 @@ describe("command palette rows", () => {
         ["Never", false],
       ],
     );
+  });
+
+  it("set a short description beside the title, and a project's path below, as apps/web (#53133)", () => {
+    const items = buildPaletteGroups(input({ query: "app" })).flatMap((group) => group.items);
+    const projectRow = items.find((item) => item.description === "/work/app");
+    assert.isDefined(projectRow);
+    assert.isNull(projectRow === undefined ? null : inlineDescriptionOf(projectRow));
+    const row = {
+      id: "a",
+      label: "Copy",
+      description: "Thread ID",
+      keywords: [],
+      action: { _tag: "OpenSettings" as const },
+    };
+    assert.strictEqual(inlineDescriptionOf(row), "Thread ID");
+    assert.isNull(inlineDescriptionOf({ ...row, disabled: true }));
   });
 
   it("describe a thread row as apps/web's subtitle and status pill do", () => {

@@ -196,6 +196,7 @@ import {
   buildPaletteGroups,
   environmentLocationLabel,
   flattenPalette,
+  inlineDescriptionOf,
   inputModePlaceholder,
   type PaletteAction,
   type PaletteGroup,
@@ -1001,6 +1002,7 @@ function searchModeGroups(
           : `contents:${index}:${result.path}:${result.line}`,
       label: mode === "files" ? name : `${result.path}:${result.line}`,
       description: mode === "files" ? result.path : result.text.trim(),
+      descriptionBelow: true,
       keywords: [],
       action: { _tag: "OpenFile", cwd, path: result.path, line: result.line },
     };
@@ -2075,11 +2077,13 @@ function PaletteRow(
     item.status === undefined
       ? "truncate text-sm text-foreground"
       : "flex min-w-0 items-center gap-1.5 text-sm text-foreground";
+  const inlineDescription = inlineDescriptionOf(item);
   const hasDescription =
-    item.match !== undefined ||
-    item.hint !== undefined ||
-    item.subtitle !== undefined ||
-    (item.description !== undefined && item.description.length > 0);
+    inlineDescription === null &&
+    (item.match !== undefined ||
+      item.hint !== undefined ||
+      item.subtitle !== undefined ||
+      (item.description !== undefined && item.description.length > 0));
   const row = PlainButton(h, {
     onPress: CommandPaletteMessage.PressedItem({ paletteItemId: item.id }),
   });
@@ -2117,6 +2121,10 @@ function PaletteRow(
         icon,
         title: [
           h.span.class(titleClass).children(title),
+          inlineDescription !== null &&
+            h.span
+              .class("min-w-0 max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/70")
+              .children(inlineDescription),
           hasDescription && item.context !== undefined
             ? h.span
                 .class("max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/70")

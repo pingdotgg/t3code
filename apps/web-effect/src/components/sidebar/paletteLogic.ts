@@ -289,6 +289,8 @@ export interface PaletteItem {
   /** A part of `label` the row sets in semibold, such as the project in "New thread in X". */
   readonly strong?: string | undefined;
   readonly description?: string | undefined;
+  /** Keeps the description on its own line (a project's path) instead of beside the label. */
+  readonly descriptionBelow?: boolean | undefined;
   /** What search matches in place of `description`, when it differs from what the row shows. */
   readonly searchDescription?: string | undefined;
   /** apps/web's file picker: the typed characters found in `label` and `description`, set bold. */
@@ -671,6 +673,7 @@ function projectThreadItems(input: PaletteContext, idPrefix: string): ReadonlyAr
       id: `${idPrefix}:${projectKey(project.ref)}`,
       label: project.title,
       description: project.workspaceRoot,
+      descriptionBelow: true,
       // The path's tail, so a home folder's name does not match every project.
       searchDescription: projectSearchPathTerm(project.workspaceRoot),
       keywords: [`New thread in ${project.title}`, project.repoName ?? ""],
@@ -1920,6 +1923,20 @@ function searchGroups(
     ...groups,
     ...(others.length > 0 ? [{ id: "messages", label, items: others, order }] : []),
   ];
+}
+
+/** A short description sits beside the title; a disabled row's says why, so it keeps a line. */
+export function inlineDescriptionOf(item: PaletteItem): string | null {
+  return item.match === undefined &&
+    item.hint === undefined &&
+    item.subtitle === undefined &&
+    item.fuzzy === undefined &&
+    item.descriptionBelow !== true &&
+    item.disabled !== true &&
+    item.description !== undefined &&
+    item.description.length > 0
+    ? item.description
+    : null;
 }
 
 export function flattenPalette(groups: ReadonlyArray<PaletteGroup>): ReadonlyArray<PaletteItem> {
