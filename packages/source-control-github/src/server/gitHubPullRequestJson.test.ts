@@ -18,6 +18,7 @@ import {
   toReviewThreadCommentsPage,
   toReviewThreadPage,
   toViewerPermissions,
+  toRestViewerPermissions,
 } from "./gitHubPullRequestJson.ts";
 import { PullRequestWatchFingerprint } from "./pullRequestBatches.graphql.ts";
 import {
@@ -771,6 +772,30 @@ describe("viewer permission decoding", () => {
         },
       },
     });
+
+  it("fails closed for omitted REST permissions while preserving author and explicit access", () => {
+    for (const permissions of [undefined, {}, { push: false }, { push: true }, { triage: true }]) {
+      for (const viewer of ["visitor", "AUTHOR"]) {
+        const repo = { permissions };
+        expect(
+          toRestViewerPermissions(
+            {
+              user: { login: "author" },
+              base: { repo },
+              head: { sha: "abc123", repo },
+            },
+            viewer,
+          ),
+        ).toMatchObject({
+          canWrite: permissions?.push === true,
+          canDeleteBranch: permissions?.push === true,
+          canTriage: permissions?.push === true || permissions?.triage === true,
+          canUpdate: permissions?.push === true || viewer === "AUTHOR",
+          didAuthor: viewer === "AUTHOR",
+        });
+      }
+    }
+  });
 
   it("says no to a passer-by on a repository they can only read", () => {
     expect(

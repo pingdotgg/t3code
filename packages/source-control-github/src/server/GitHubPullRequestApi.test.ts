@@ -1,3 +1,4 @@
+import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, assert, expect, it, vi } from "@effect/vitest";
@@ -1921,6 +1922,69 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(variablesOf("ViewerPermissions")).toHaveLength(1);
         expect(variablesOf("PullRequestCore")).toHaveLength(1);
       }),
+  );
+
+  it.effect("does not retry REST for either a secondary refusal or its host cooldown", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValue(
+        Effect.succeed(
+          output(
+            '{"message":"You have exceeded a secondary rate limit."}',
+            false,
+            false,
+            { "retry-after": "60", ...graphqlQuota(0) },
+            403,
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      expect(yield* Effect.flip(cli.getViewerAccess(pullRequestInput))).toMatchObject({
+        _tag: "GitHubApiRateLimitError",
+      });
+      expect(yield* Effect.flip(cli.getViewerAccess(pullRequestInput))).toMatchObject({
+        _tag: "SourceControlRateLimitPausedError",
+      });
+      expect(mockedExecute.mock.calls.map(([call]) => call.kind)).toEqual(["graphql"]);
+    }).pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, "secondary-viewer")),
+  );
+
+  it.effect("reads the head through GraphQL only for core rate limits and pauses", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      for (const RateLimitError of [
+        GitHubRequestPolicy.GitHubApiRateLimitError,
+        SourceControlRateLimit.SourceControlRateLimitPausedError,
+      ]) {
+        for (const resource of ["core", undefined]) {
+          const context = {
+            host: "github.com",
+            provider: SourceControlProviderKind.make("github"),
+            operation: "getPullRequestHead",
+            resource,
+            retryAt: 60_000,
+          };
+          const error = new RateLimitError(context);
+          mockedExecute.mockImplementation((call) =>
+            call.kind === "rest"
+              ? Effect.fail(error)
+              : Effect.succeed(output(encodeJson(actionState()))),
+          );
+          if (resource === "core") {
+            expect(yield* cli.getPullRequestHead(pullRequestInput)).toBe("abc123");
+          } else {
+            expect(yield* Effect.flip(cli.getPullRequestHead(pullRequestInput))).toEqual(error);
+          }
+        }
+      }
+      expect(mockedExecute.mock.calls.map(([call]) => call.kind)).toEqual([
+        "rest",
+        "graphql",
+        "rest",
+        "rest",
+        "graphql",
+        "rest",
+      ]);
+    }),
   );
 
   const branchToDelete = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({

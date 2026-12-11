@@ -190,14 +190,14 @@ function retryAtFrom(
  * limit only when its quota, body or GraphQL errors name one (older hosts say "abuse detection
  * mechanism"): a proxy in front of GitHub Enterprise can refuse with `Retry-After` alone.
  */
-export function isRateLimited(input: {
+export function rateLimitKind(input: {
   readonly status: number;
   readonly headers: Readonly<Record<string, string | undefined>>;
   readonly graphqlErrors?: ReadonlyArray<{ readonly type?: unknown; readonly message?: unknown }>;
   readonly body?: string;
-}): boolean {
+}): "primary" | "secondary" | undefined {
   const { status, headers, graphqlErrors: errors } = input;
-  return (
+  const limited =
     status === 429 ||
     (errors !== undefined &&
       (headers["x-ratelimit-remaining"] === "0" ||
@@ -210,8 +210,13 @@ export function isRateLimited(input: {
     (status === 403 &&
       (headers["x-ratelimit-remaining"] === "0" ||
         namesLimit(input.body) ||
-        (errors ?? []).some((error) => namesLimit(error.message))))
+        (errors ?? []).some((error) => namesLimit(error.message))));
+  if (!limited) return undefined;
+  const secondary = [input.body, ...(errors ?? []).map((error) => error.message)].some(
+    (text) =>
+      typeof text === "string" && /secondary rate limit|abuse detection mechanism/i.test(text),
   );
+  return !secondary && headers["x-ratelimit-remaining"] === "0" ? "primary" : "secondary";
 }
 
 function namesLimit(text: unknown): boolean {
@@ -228,7 +233,8 @@ export type GitHubAnswer<A> = {
       /** GitHub left part of the answer out as not found or forbidden for this credential. */
       readonly withheld?: boolean;
     }
-  | { readonly _tag: "RateLimited" | "Unauthorized" | "NotFound" }
+  | { readonly _tag: "RateLimited"; readonly kind: "primary" | "secondary" }
+  | { readonly _tag: "Unauthorized" | "NotFound" }
   | { readonly _tag: "Failed"; readonly messages?: ReadonlyArray<string> | undefined }
 );
 
@@ -400,8 +406,7 @@ export const make = Effect.gen(function* () {
       "github.operation": input.operation,
     });
     const scope = yield* SourceControlRateLimit.CredentialScope;
-    // A refusal pauses only the quota it spent, so an exhausted GraphQL quota leaves REST usable.
-    // Any other limit is secondary, which GitHub applies across quotas: it pauses the host.
+    // Primary limits pause their quota; secondary limits pause the host.
     const hostKey = { provider: SourceControlProviderKind.make("github"), host };
     const key = { ...hostKey, resource: input.resource };
     const recordSuccess = (leases: { readonly host: number; readonly resource: number }) =>
@@ -426,10 +431,7 @@ export const make = Effect.gen(function* () {
           return answer.value;
         case "RateLimited": {
           const retryAt = retryAtFrom(answer.headers, yield* Clock.currentTimeMillis);
-          // GitHub sends `x-ratelimit-resource` on every answer, secondary limits included; only
-          // an exhausted quota (remaining 0) is confined to that quota.
-          const resource =
-            answer.headers["x-ratelimit-remaining"] === "0" ? input.resource : undefined;
+          const resource = answer.kind === "primary" ? input.resource : undefined;
           yield* limits.recordRateLimit(
             resource === undefined
               ? { ...hostKey, lease: leases.host, retryAt }
@@ -471,22 +473,20 @@ export const make = Effect.gen(function* () {
         .withPermit(
           Effect.gen(function* () {
             const pause = input.allowReserve ? { allowPaused: true } : undefined;
-            const leases = yield* quota
-              .admit(host, input.resource, { allowReserve: input.allowReserve })
-              .pipe(
-                Effect.andThen(
-                  Effect.all({
-                    host: limits.check(hostKey, pause),
-                    resource: limits.check(key, pause),
-                  }),
-                ),
-                Effect.tapError((paused) =>
-                  Effect.annotateCurrentSpan({
-                    "github.paused": true,
-                    "github.retry_at": paused.retryAt,
-                  }),
-                ),
-              );
+            const leases = yield* Effect.all({
+              host: limits.check(hostKey, pause),
+              resource: limits.check(key, pause),
+            }).pipe(
+              Effect.tap(() =>
+                quota.admit(host, input.resource, { allowReserve: input.allowReserve }),
+              ),
+              Effect.tapError((paused) =>
+                Effect.annotateCurrentSpan({
+                  "github.paused": true,
+                  "github.retry_at": paused.retryAt,
+                }),
+              ),
+            );
             // One deadline covers the headers and the body: a host that answers headers and then
             // stalls must not hold a shared slot for undici's own five-minute body timeout.
             const answer = yield* send(

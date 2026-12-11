@@ -702,7 +702,10 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly allowReserve?: boolean | undefined;
-    }) => Effect.Effect<GitHubViewerAccess & GitHubRepositoryAccess, GitHubPullRequestApiError>;
+    }) => Effect.Effect<
+      GitHubViewerAccess & Pick<GitHubRepositoryAccess, "autoMergeAllowed">,
+      GitHubPullRequestApiError
+    >;
 
     readonly getPullRequestHead: (input: {
       readonly cwd: string;
@@ -2011,14 +2014,11 @@ export const make = Effect.gen(function* () {
     batchKey: GitHubGraphQlClient.batchKey,
   }).pipe(RequestResolver.batchN(FILES_VIEWED_PER_REQUEST));
 
-  const readRestPullRequest = (input: {
-    readonly cwd: string;
-    readonly repository: string;
-    readonly host: string;
-    readonly number: number;
-    readonly operation: string;
-    readonly allowReserve?: boolean | undefined;
-  }) => {
+  const readRestPullRequest = (
+    input: Parameters<GitHubPullRequestApi["Service"]["getViewerAccess"]>[0] & {
+      readonly operation: string;
+    },
+  ) => {
     const { owner, name } = parseRepositorySelector(input.repository);
     return restRead({
       ...input,
@@ -2026,13 +2026,7 @@ export const make = Effect.gen(function* () {
       decode: decodeRestPullRequest,
     });
   };
-  const restViewerAccess = (input: {
-    readonly cwd: string;
-    readonly repository: string;
-    readonly host: string;
-    readonly number: number;
-    readonly allowReserve?: boolean | undefined;
-  }) =>
+  const restViewerAccess: GitHubPullRequestApi["Service"]["getViewerAccess"] = (input) =>
     Effect.all([
       readRestPullRequest({ ...input, operation: "getViewerAccess" }),
       getRoutingIdentity(input),
@@ -2643,15 +2637,38 @@ export const make = Effect.gen(function* () {
         Effect.flatMap(found({ ...input, operation })),
         // Reviews and comments are REST writes; a spent GraphQL quota must not gate them.
         Effect.catchTags({
-          GitHubApiRateLimitError: () => restViewerAccess(input),
-          SourceControlRateLimitPausedError: () => restViewerAccess(input),
+          GitHubApiRateLimitError: (error) =>
+            error.resource === "graphql" ? restViewerAccess(input) : Effect.fail(error),
+          SourceControlRateLimitPausedError: (error) =>
+            error.resource === "graphql" ? restViewerAccess(input) : Effect.fail(error),
         }),
       );
     }),
 
     getPullRequestHead: Effect.fn("GitHubPullRequestApi.getPullRequestHead")(function (input) {
-      return readRestPullRequest({ ...input, operation: "getPullRequestHead" }).pipe(
+      const target = { ...input, operation: "getPullRequestHead" };
+      const { owner, name } = parseRepositorySelector(input.repository);
+      const graphqlHead = client
+        .PullRequestActionState({
+          owner,
+          name,
+          number: input.number,
+          headRef: `refs/pull/${input.number}/head`,
+        })
+        .pipe(
+          toleratingMissingPullRef(decodePullRequestActionState),
+          graphql(target),
+          Effect.map((result) => result.repository?.pullRequest?.headRefOid ?? null),
+          Effect.flatMap(found(target)),
+        );
+      return readRestPullRequest(target).pipe(
         Effect.map((pullRequest) => pullRequest.head.sha),
+        Effect.catchTags({
+          GitHubApiRateLimitError: (error) =>
+            error.resource === "core" ? graphqlHead : Effect.fail(error),
+          SourceControlRateLimitPausedError: (error) =>
+            error.resource === "core" ? graphqlHead : Effect.fail(error),
+        }),
       );
     }),
 

@@ -131,7 +131,7 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                 Effect.map((answer) => {
                   const status = answer.status;
                   const responseHeaders = answer.headers ?? Headers.empty;
-                  const rateLimited = GitHubRequestPolicy.isRateLimited({
+                  const rateLimited = GitHubRequestPolicy.rateLimitKind({
                     status: status ?? 200,
                     headers: responseHeaders,
                     ...(answer.errors === undefined ? {} : { graphqlErrors: answer.errors }),
@@ -153,7 +153,12 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                       (error) => error["type"] === "NOT_FOUND" || error["type"] === "FORBIDDEN",
                     );
                   return rateLimited
-                    ? { _tag: "RateLimited" as const, status, headers: responseHeaders }
+                    ? {
+                        _tag: "RateLimited" as const,
+                        kind: rateLimited,
+                        status,
+                        headers: responseHeaders,
+                      }
                     : {
                         _tag: "Ok" as const,
                         // The origin is local; never trust one GitHub's answer carries.
@@ -216,18 +221,15 @@ const refused = Effect.fn("gitHubGraphQlClient.refused")(function* (
     reason.cause.response !== undefined
       ? yield* reason.cause.response.text.pipe(Effect.orElseSucceed(() => ""))
       : "";
-  const tag = GitHubRequestPolicy.isRateLimited({
+  const kind = GitHubRequestPolicy.rateLimitKind({
     status: status ?? 200,
     headers,
     body,
     ...(reason._tag === "ResponseError" ? { graphqlErrors: reason.errors } : {}),
-  })
-    ? "RateLimited"
-    : status === 401
-      ? "Unauthorized"
-      : status === 404
-        ? "NotFound"
-        : "Failed";
+  });
+  if (kind !== undefined)
+    return { _tag: "RateLimited", kind, status: status ?? 200, headers } as const;
+  const tag = status === 401 ? "Unauthorized" : status === 404 ? "NotFound" : "Failed";
   return { _tag: tag, status: status ?? 200, headers } as const;
 });
 

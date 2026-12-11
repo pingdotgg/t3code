@@ -488,16 +488,16 @@ describe("GitHubRest", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("maps REST 403 with an exhausted quota to a rate limit, and 304 to an answer", () => {
+  it.effect("keeps a secondary REST 403 host-wide at zero quota, and accepts 304", () => {
     let call = 0;
     const { layer } = harness(() =>
       ++call === 1
         ? new Response(null, { status: 304 })
         : json(
-            { message: "API rate limit exceeded" },
+            { message: "You have exceeded a secondary rate limit." },
             {
               status: 403,
-              headers: { "retry-after": "60" },
+              headers: { "retry-after": "60", "x-ratelimit-remaining": "0" },
             },
           ),
     );
@@ -515,6 +515,7 @@ describe("GitHubRest", () => {
         api.rest({ host: "github.com", operation: "checks", path: "repos/acme/web/pulls/7" }),
       );
       expect(error).toMatchObject({ _tag: "GitHubApiRateLimitError", retryAt: NOW + 60_000 });
+      expect(error).not.toHaveProperty("resource");
     }).pipe(Effect.provide(layer));
   });
 

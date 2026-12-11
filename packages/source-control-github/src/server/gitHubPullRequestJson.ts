@@ -1852,9 +1852,6 @@ const RestRepositorySchema = Schema.Struct({
       triage: Schema.optional(Schema.Boolean),
     }),
   ),
-  allow_merge_commit: Schema.optional(Schema.Boolean),
-  allow_squash_merge: Schema.optional(Schema.Boolean),
-  allow_rebase_merge: Schema.optional(Schema.Boolean),
   allow_auto_merge: Schema.optional(Schema.Boolean),
 });
 
@@ -1863,16 +1860,14 @@ const RestPullRequestSchema = Schema.Struct({
   head: Schema.Struct({ sha: Schema.String, repo: Schema.NullOr(RestRepositorySchema) }),
   base: Schema.Struct({ repo: RestRepositorySchema }),
 });
-export type GitHubRestPullRequest = typeof RestPullRequestSchema.Type;
+type GitHubRestPullRequest = typeof RestPullRequestSchema.Type;
 export const decodeRestPullRequest = decodeJsonResult(RestPullRequestSchema);
 
-/** REST names GraphQL's `viewerPermission` as flags; absent flags are unknown, as GraphQL null is. */
 function restViewerPermission(
   repository: typeof RestRepositorySchema.Type | null,
-): string | null | undefined {
-  if (repository === null) return undefined;
-  const permissions = repository.permissions;
-  if (permissions === undefined) return null;
+): string | undefined {
+  const permissions = repository?.permissions;
+  if (permissions === undefined) return undefined;
   if (permissions.admin === true) return "ADMIN";
   if (permissions.maintain === true) return "MAINTAIN";
   if (permissions.push === true) return "WRITE";
@@ -1880,22 +1875,15 @@ function restViewerPermission(
   return "READ";
 }
 
-/** What `ViewerPermissions` answers, read from REST while the GraphQL quota is spent. */
 export function toRestViewerPermissions(
   pullRequest: GitHubRestPullRequest,
   viewer: string,
-): GitHubViewerAccess & GitHubRepositoryAccess {
-  const base = pullRequest.base.repo;
-  const permission = restViewerPermission(base);
+): GitHubViewerAccess & Pick<GitHubRepositoryAccess, "autoMergeAllowed"> {
+  const permission = restViewerPermission(pullRequest.base.repo);
   const canWrite = toCanWrite(permission);
   const didAuthor = pullRequest.user?.login.toLowerCase() === viewer.toLowerCase();
   return {
-    mergeCapabilities: {
-      merge: base.allow_merge_commit !== false,
-      squash: base.allow_squash_merge !== false,
-      rebase: base.allow_rebase_merge !== false,
-    },
-    autoMergeAllowed: base.allow_auto_merge === true,
+    autoMergeAllowed: pullRequest.base.repo.allow_auto_merge === true,
     canWrite,
     canDeleteBranch: toCanWrite(restViewerPermission(pullRequest.head.repo)),
     canTriage: toCanTriage(permission),

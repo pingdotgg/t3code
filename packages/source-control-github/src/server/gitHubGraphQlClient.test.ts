@@ -175,33 +175,45 @@ describe("GitHubGraphQlAuth", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("pauses the host on a secondary limit that still names its quota", () => {
-    const { layer, requests } = harness(() =>
-      json(
-        { message: "You have exceeded a secondary rate limit." },
-        {
-          status: 403,
-          headers: {
-            "retry-after": "60",
-            "x-ratelimit-resource": "graphql",
-            "x-ratelimit-remaining": "4000",
+  it.effect.each([
+    { status: 403, remaining: "4000" },
+    { status: 403, remaining: "0" },
+    { status: 200, remaining: "0" },
+  ])(
+    "pauses the host on a secondary HTTP $status limit with remaining $remaining",
+    ({ status, remaining }) => {
+      const { layer, requests } = harness(() =>
+        json(
+          status === 200
+            ? {
+                data: null,
+                errors: [{ type: "RATE_LIMITED", message: "Secondary rate limit exceeded" }],
+              }
+            : { message: "You have exceeded a secondary rate limit." },
+          {
+            status,
+            headers: {
+              "retry-after": "60",
+              "x-ratelimit-resource": "graphql",
+              "x-ratelimit-remaining": remaining,
+            },
           },
-        },
-      ),
-    );
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      const first = yield* Effect.flip(readStats("github.com"));
-      expect(first).toMatchObject({ _tag: "GitHubApiRateLimitError", retryAt: NOW + 60_000 });
-      expect(first).not.toHaveProperty("resource");
-      const api = yield* GitHubRest.GitHubRest;
-      const rest = yield* Effect.flip(
-        api.rest({ host: "github.com", operation: "stack", path: "repos/acme/web/stacks" }),
+        ),
       );
-      expect(rest).toMatchObject({ _tag: "SourceControlRateLimitPausedError" });
-      expect(requests).toHaveLength(1);
-    }).pipe(Effect.provide(layer));
-  });
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const first = yield* Effect.flip(readStats("github.com"));
+        expect(first).toMatchObject({ _tag: "GitHubApiRateLimitError", retryAt: NOW + 60_000 });
+        expect(first).not.toHaveProperty("resource");
+        const api = yield* GitHubRest.GitHubRest;
+        const rest = yield* Effect.flip(
+          api.rest({ host: "github.com", operation: "stack", path: "repos/acme/web/stacks" }),
+        );
+        expect(rest).toMatchObject({ _tag: "SourceControlRateLimitPausedError" });
+        expect(requests).toHaveLength(1);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("traces the query hash and quota, never the variables, token or URL", () => {
     const spans: Array<Tracer.NativeSpan> = [];
