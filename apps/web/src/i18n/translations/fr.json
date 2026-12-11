@@ -1,4 +1,10 @@
 {
+  "551ab057879cb102": "Outils autorisés",
+  "5f1db3e8630da7a9": "Outils autorisés",
+  "f2a98e3f21905754": "Tous les outils",
+  "61e53ea6ef00cec3": "Outils sélectionnés uniquement",
+  "7cda5136d4ccc024": "Noms des outils, un par ligne",
+  "bfc91bbb2625b038": "Seuls les noms exacts sont autorisés. Les nouveaux outils sont bloqués. La passerelle MCP et une connexion via T3 Code sont nécessaires.",
   "58340a699c9ec941": "Discussion annexe",
   "80b5e637e4e2b99b": "Les commentaires doivent être rattachés à une ligne du diff.",
   "ee478f4526b4ca8f": "Fil",

@@ -91,3 +91,30 @@ describe("listAgentTools", () => {
     ).toEqual(["github", "tracker"]);
   });
 });
+
+it("project transports and thread switches cannot widen selected tools", () => {
+  const env = { ...settings.mcpServers.github.transport, allowedTools: ["read"] };
+  const resolve = (
+    transport:
+      | typeof settings.mcpServers.docs.transport
+      | (typeof settings.mcpServers.github.transport & { allowedTools?: string[] }),
+  ) =>
+    resolveAgentTools(
+      {
+        ...settings,
+        mcpServers: { service: { enabled: false, transport: env } },
+        projectSettingsOverrides: {
+          [projectId]: { mcpServers: { service: { enabled: false, transport } } },
+        },
+      },
+      projectId,
+      { mcpServers: { service: true } },
+    ).servers;
+  expect(resolve(settings.mcpServers.github.transport)[0]?.transport).toMatchObject({
+    allowedTools: ["read"],
+  });
+  expect(resolve({ ...env, allowedTools: ["write"] })[0]?.transport).toMatchObject({
+    allowedTools: [],
+  });
+  expect(resolve(settings.mcpServers.docs.transport)).toEqual([]);
+});

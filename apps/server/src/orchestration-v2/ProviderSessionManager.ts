@@ -718,7 +718,7 @@ export const layerWithOptions = (
           },
           tools: McpProviderSessionTools,
         ) {
-          if (Option.isNone(mcpGateway)) return tools;
+          if (Option.isNone(mcpGateway)) return McpGateway.directTools(tools);
           return yield* mcpGateway.value.route({
             enabled: yield* mcpGatewayEnabled,
             providerInstanceId,

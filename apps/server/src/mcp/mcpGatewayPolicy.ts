@@ -70,7 +70,11 @@ export const gatewayStillAllows = (
   // The whole effective configuration, secrets included: a rotated or removed header or client
   // secret ends the route just as a new address does, so a route never outlives its credentials.
   // Routes hold the expanded config sessions use; settings keep the `${NAME}` references.
-  return expandsTo(server.transport, upstream.transport);
+  const { allowedTools, ...configured } = server.transport;
+  const { allowedTools: routedTools, ...routed } = upstream.transport;
+  return (
+    JSON.stringify(allowedTools) === JSON.stringify(routedTools) && expandsTo(configured, routed)
+  );
 };
 
 /**

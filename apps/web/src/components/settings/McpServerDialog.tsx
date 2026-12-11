@@ -256,6 +256,45 @@ function McpServerForm({
               </Field>
             </>
           )}
+          {http ? (
+            <div className="grid gap-2">
+              <Label render={<span />}>
+                <T>Allowed tools</T>
+              </Label>
+              <ToggleGroup
+                aria-label={gt`Allowed tools`}
+                value={[draft.selectedTools ? "selected" : "all"]}
+                onValueChange={([value]) => {
+                  if (value) update({ selectedTools: value === "selected" });
+                }}
+              >
+                <ToggleGroupItem value="all">
+                  <T>All tools</T>
+                </ToggleGroupItem>
+                <ToggleGroupItem value="selected">
+                  <T>Selected tools only</T>
+                </ToggleGroupItem>
+              </ToggleGroup>
+              {draft.selectedTools ? (
+                <>
+                  <Field label={<T>Tool names, one per line</T>}>
+                    <Textarea
+                      rows={3}
+                      spellCheck={false}
+                      value={draft.toolNames}
+                      onChange={(event) => update({ toolNames: event.target.value })}
+                    />
+                  </Field>
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      Only exact names are allowed. New tools are blocked. Requires the MCP gateway
+                      and a T3 Code sign-in.
+                    </T>
+                  </p>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           <div className="grid gap-2">
             <div className="flex items-center justify-between gap-2">
               <Label render={<span />}>

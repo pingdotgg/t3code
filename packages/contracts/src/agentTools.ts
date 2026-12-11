@@ -95,6 +95,8 @@ export type McpServerOAuth = typeof McpServerOAuth.Type;
 
 export const McpHttpTransport = Schema.Struct({
   type: Schema.Literal("http"),
+  /** Absent allows every tool. An empty list allows none. Only the gateway may apply this. */
+  allowedTools: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   url: TrimmedNonEmptyString,
   headers: Schema.Array(McpServerVariable).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   oauth: Schema.optionalKey(McpServerOAuth),

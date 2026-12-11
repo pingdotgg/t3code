@@ -356,6 +356,31 @@ function ensureProviderInstanceMutationAllowed(
   return Effect.void;
 }
 
+/** Check under the settings write lock as a user can restrict a connector during an agent save. */
+const allowAgentServerWrite = (
+  settings: ServerSettings,
+  name: string,
+  path: string,
+  projectId?: ProjectId,
+) => {
+  const local =
+    projectId === undefined
+      ? undefined
+      : settings.projectSettingsOverrides[projectId]?.mcpServers?.[name];
+  const locked = [local, settings.mcpServers[name]].some(
+    (entry) => entry?.transport?.type === "http" && entry.transport.allowedTools !== undefined,
+  );
+  return locked
+    ? Effect.fail(
+        new ServerSettingsError({
+          settingsPath: path,
+          operation: "write-file",
+          cause: new Error("This connector's selected tools are user-managed."),
+        }),
+      )
+    : Effect.void;
+};
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -370,6 +395,7 @@ export class ServerSettingsService extends Context.Service<
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      agentServer?: McpServerName,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
@@ -437,9 +463,12 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    updateSettings: (patch) =>
+    updateSettings: (patch, agentServer) =>
       updateTestSettings((currentSettings) =>
-        Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        (agentServer === undefined
+          ? Effect.void
+          : allowAgentServerWrite(currentSettings, agentServer, "test settings")
+        ).pipe(Effect.as(applyServerSettingsPatch(currentSettings, patch))),
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateTestSettings((currentSettings) =>
@@ -451,7 +480,9 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
-        Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
+        allowAgentServerWrite(currentSettings, name, "test settings", projectId).pipe(
+          Effect.as(setProjectMcpServer(currentSettings, projectId, name, server)),
+        ),
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
@@ -566,6 +597,7 @@ function readMcpServerSnippet(entry: unknown): unknown {
       type: "http",
       url,
       headers: variables(entry.headers, true),
+      allowedTools: entry.allowedTools,
       oauth:
         Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
           ? { ...oauth, clientSecret: { value: oauth.clientSecret, sensitive: true } }
@@ -1745,9 +1777,14 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch) =>
+    updateSettings: (patch, agentServer) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+          Effect.andThen(
+            agentServer === undefined
+              ? Effect.void
+              : allowAgentServerWrite(current, agentServer, settingsPath),
+          ),
           Effect.as(applyServerSettingsPatch(current, patch)),
         ),
       ),
@@ -1762,7 +1799,9 @@ const make = Effect.gen(function* () {
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
-        Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
+        allowAgentServerWrite(current, name, settingsPath, projectId).pipe(
+          Effect.as(setProjectMcpServer(current, projectId, name, server)),
+        ),
       ),
     withSettingsSnapshot,
     get streamChanges() {
