@@ -5,25 +5,23 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 
 interface PullRequestLink {
   readonly url: string;
-  readonly title: string;
+  readonly title: string | null;
   readonly number: number;
   readonly provider?: string | undefined;
 }
 
-export function copyPullRequestTitleLink(pr: PullRequestLink) {
-  copyTextWithHaptic(changeRequestTitleLinkHtml(pr), {
-    target: `${sourceControlClients.get(pr.provider).changeRequest.singular} link`,
-    html: true,
-  });
+/** Copies a link named by the title; the bare URL until the title is known. */
+export function copyPullRequestLink(pr: PullRequestLink) {
+  const target = `${sourceControlClients.get(pr.provider).changeRequest.singular} link`;
+  if (pr.title === null) copyTextWithHaptic(pr.url, { target });
+  else
+    copyTextWithHaptic(changeRequestTitleLinkHtml({ ...pr, title: pr.title }), {
+      target,
+      html: true,
+    });
 }
 
-export function copyPullRequestUrl(pr: Pick<PullRequestLink, "url" | "provider">) {
-  copyTextWithHaptic(pr.url, {
-    target: `${sourceControlClients.get(pr.provider).changeRequest.singular} URL`,
-  });
-}
-
-export function sharePullRequestLink(pr: PullRequestLink) {
+export function sharePullRequestLink(pr: PullRequestLink & { readonly title: string }) {
   // Android ignores `url`; iOS turns a `message` URL into plain text instead of a link preview.
   Share.share(
     Platform.OS === "ios"
