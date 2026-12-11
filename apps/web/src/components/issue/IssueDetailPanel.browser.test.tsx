@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+
+import "~/index.css";
 const detail = vi.hoisted(() => ({
   tracker: "github",
   host: "github.com",
@@ -238,4 +240,38 @@ describe("IssueDetailPanel", () => {
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
   });
+});
+
+it("lays a right-to-left linked pull request title out right to left, so a long one keeps its opening words", async () => {
+  setComments([]);
+  const title =
+    "إصلاح عرض الفواتير في لوحة التحكم عند تغيير العملة وإعادة حساب الضرائب لكل الفواتير المفتوحة في الحساب";
+  (detail as { linkedPullRequests: unknown }).linkedPullRequests = [
+    {
+      repository: "owner/repo",
+      number: 8,
+      title,
+      url: "https://github.com/owner/repo/pull/8",
+      state: "open",
+      isDraft: false,
+      closesIssue: true,
+    },
+  ];
+  try {
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const label = page.getByText(title, { exact: true });
+    await expect.element(label).toBeVisible();
+    const element = label.element() as HTMLElement;
+    const range = document.createRange();
+    range.setStart(element.firstChild!, 0);
+    range.setEnd(element.firstChild!, "إصلاح".length);
+    const word = range.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    expect(word.left).toBeGreaterThanOrEqual(box.left - 0.5);
+    expect(word.right).toBeLessThanOrEqual(box.right + 0.5);
+  } finally {
+    (detail as { linkedPullRequests: unknown }).linkedPullRequests = [];
+  }
 });
