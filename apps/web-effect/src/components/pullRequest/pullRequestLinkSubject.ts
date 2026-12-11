@@ -9,6 +9,7 @@ import {
 } from "@t3tools/shared/pullRequestAnchor";
 
 import { renderWordsHtml } from "../../lib/wordsMarkdown.ts";
+import { BLOCK_TAGS } from "./commentPreview.ts";
 
 export type PullRequestReviewOutcome = "approved" | "changes-requested" | "dismissed";
 
@@ -49,21 +50,24 @@ function excerptWords(node: Node, githubEmoji: boolean, inCode: boolean, words: 
     words.push(githubEmoji && !inCode ? expandGithubEmojiAliases(node.data) : node.data);
     return;
   }
+  const block = node instanceof Element && BLOCK_TAGS.has(node.tagName);
   if (node instanceof Element) {
-    if (node.tagName === "BR" || node.tagName === "IMG") words.push(" ");
+    if (block || node.tagName === "IMG") words.push(" ");
     if (node.tagName === "PRE") return;
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (node.hasAttribute("data-footnotes") || node.hasAttribute("data-footnote-ref")) return;
   } else if (!(node instanceof DocumentFragment)) return;
   const code = inCode || (node instanceof Element && node.tagName === "CODE");
   for (const child of node.childNodes) excerptWords(child, githubEmoji, code, words);
+  if (block) words.push(" ");
 }
 
-/** apps/web's markdownExcerpt: a body's words, without markup, HTML or images. */
+/** apps/web's markdownExcerpt: a body's words, without markup, HTML tags or images. */
 export function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
   if (typeof document === "undefined") return body.trim() || null;
   const template = document.createElement("template");
-  template.innerHTML = renderWordsHtml(body, false, false, false, false, true);
+  // Raw HTML stays, so a `<br>`, `<img>` or block tag between words still parts them.
+  template.innerHTML = renderWordsHtml(body, false, false, false);
   const words: Array<string> = [];
   excerptWords(template.content, githubEmoji, false, words);
   const text = words.join("").replace(/\s+/gu, " ").trim();

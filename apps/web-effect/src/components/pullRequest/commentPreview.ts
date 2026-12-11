@@ -2,7 +2,8 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 
 import { renderWordsHtml } from "../../lib/wordsMarkdown.ts";
 
-const BLOCK_TAGS = new Set([
+/** Tags whose text a one-line preview keeps apart from its neighbours. */
+export const BLOCK_TAGS = new Set([
   "BLOCKQUOTE",
   "BR",
   "DD",
