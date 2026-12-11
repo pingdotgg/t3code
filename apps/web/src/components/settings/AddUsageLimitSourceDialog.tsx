@@ -1,7 +1,7 @@
 import type { EnvironmentId, SecretReference, UnifiedSettings } from "@t3tools/contracts";
 import { parseUrl } from "@t3tools/shared/url";
 import { T, useGT, Var } from "gt-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
@@ -43,6 +43,8 @@ export function AddUsageLimitSourceDialog({
   const secretSources = useSecretSources(environmentId);
   const [keyDraft, setKeyDraft] = useState<string | SecretReference>("");
   const [keyValid, setKeyValid] = useState(true);
+  // Not autoFocus: that runs before Base UI records the opener, so closing would send focus to <body>.
+  const urlInputRef = useRef<HTMLInputElement>(null);
   const managementKey = typeof keyDraft === "string" ? keyDraft.trim() : keyDraft;
   const trimmedUrl = url.trim();
   const http = kind === "http";
@@ -89,7 +91,7 @@ export function AddUsageLimitSourceDialog({
         onOpenChange(next);
       }}
     >
-      <DialogPopup className="max-w-md">
+      <DialogPopup className="max-w-md" initialFocus={urlInputRef}>
         <DialogHeader>
           <DialogTitle>
             {http ? <T>Add an HTTP quota source</T> : <T>Add a CLIProxyAPI hub</T>}
@@ -125,7 +127,7 @@ export function AddUsageLimitSourceDialog({
                 placeholder="https://hub.example.ts.net:8318"
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
-                autoFocus
+                ref={urlInputRef}
               />
             </div>
             <div className="grid gap-1.5">

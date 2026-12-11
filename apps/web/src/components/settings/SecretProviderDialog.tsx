@@ -1,6 +1,6 @@
 import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@t3tools/contracts";
 import * as Result from "effect/Result";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
@@ -43,6 +43,8 @@ export function SecretProviderDialog({
     existing ? draftFromSecretProvider(existing.config) : { name: "", account: "" },
   );
   const [submitted, setSubmitted] = useState(false);
+  // Not autoFocus: that runs before Base UI records the opener, so closing would send focus to <body>.
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const result = secretProviderFromDraft(
     draft,
     existingIds,
@@ -68,7 +70,7 @@ export function SecretProviderDialog({
         if (!next) onClose();
       }}
     >
-      <DialogPopup className="max-w-md">
+      <DialogPopup className="max-w-md" initialFocus={nameInputRef}>
         <DialogHeader>
           <DialogTitle>
             {existing ? gt`Edit ${{ label: existing.config.label }}` : gt`Add a 1Password provider`}
@@ -103,7 +105,7 @@ export function SecretProviderDialog({
                 aria-describedby={
                   nameError !== undefined ? "secret-provider-name-error" : undefined
                 }
-                autoFocus
+                ref={nameInputRef}
               />
               {nameError !== undefined ? (
                 <p

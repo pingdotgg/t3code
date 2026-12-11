@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { DownloadIcon, PlusIcon } from "lucide-react";
-import type { ChangeEvent, DragEvent, UIEvent } from "react";
+import type { ChangeEvent, DragEvent, Ref, UIEvent } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useEffect, useRef, useState } from "react";
 import { formatBytes } from "../../lib/formatBytes";
@@ -194,6 +194,8 @@ export function ThemeImportDialog({
       });
     };
   }, [controller]);
+  // Not autoFocus: that runs before Base UI records the opener, so closing would send focus to <body>.
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <Dialog
@@ -203,7 +205,7 @@ export function ThemeImportDialog({
         else close();
       }}
     >
-      <DialogPopup className="max-w-3xl overflow-hidden">
+      <DialogPopup className="max-w-3xl overflow-hidden" initialFocus={searchInputRef}>
         <DialogHeader>
           <DialogTitle>
             <T>Add a theme</T>
@@ -212,6 +214,7 @@ export function ThemeImportDialog({
         <ThemeImportBody
           key={session.id}
           session={session.controller}
+          searchInputRef={searchInputRef}
           onClose={close}
           onImported={onImported}
           onImportedMany={onImportedMany}
@@ -223,11 +226,13 @@ export function ThemeImportDialog({
 
 function ThemeImportBody({
   session,
+  searchInputRef,
   onClose,
   onImported,
   onImportedMany,
 }: ThemeImportCallbacks & {
   session: AbortController;
+  searchInputRef: Ref<HTMLInputElement>;
   onClose: () => void;
 }) {
   const gt = useGT();
@@ -462,6 +467,7 @@ function ThemeImportBody({
           onClose();
         }}
         signal={signal}
+        inputRef={searchInputRef}
       />
 
       <div className="flex items-center gap-3" aria-hidden>
