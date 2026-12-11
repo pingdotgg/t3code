@@ -175,6 +175,7 @@ export interface SetThreadInteractionModeInput extends ThreadCommandInput {
 
 export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
+  readonly expectedToolOverrides?: ThreadToolOverrides;
 }
 
 export interface SetThreadGroupInput extends ThreadCommandInput {
@@ -842,6 +843,9 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       toolOverrides: input.toolOverrides,
+      ...(input.expectedToolOverrides === undefined
+        ? {}
+        : { expectedToolOverrides: input.expectedToolOverrides }),
     });
   },
 );

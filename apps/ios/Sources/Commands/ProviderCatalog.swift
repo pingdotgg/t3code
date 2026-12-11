@@ -227,6 +227,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let hiddenThreadTags: Set<String>
     let snoozePresets: [JSON]?
     let supportsThreadAutoSettle: Bool
+    let supportsToolPreconditions: Bool
     let favorites: [JSON]
     private let workspaceMode: String?
     private let useRemoteBase: Bool
@@ -265,6 +266,7 @@ struct ProviderCatalog: Equatable, Sendable {
         hiddenThreadTags = SidebarTags.hiddenTags(settings: settings)
         snoozePresets = settings["snoozePresets"].array
         supportsThreadAutoSettle = capabilities["threadAutoSettleOptOut"].bool == true
+        supportsToolPreconditions = capabilities["threadToolOverridePreconditions"].bool == true
         supportsHandoff = capabilities["peerLinks"].bool == true &&
             settings["linkedEnvironmentsEnabled"].bool == true
         supportsGuardedLink = capabilities["peerLinkCreatePrecondition"].bool == true

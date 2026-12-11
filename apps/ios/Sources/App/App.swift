@@ -182,7 +182,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         form.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak form] _ in
             form?.dismiss(animated: true)
         })
-        window?.rootViewController?.frontController.present(UINavigationController(rootViewController: form), animated: true)
+        window?.rootViewController?.frontController.presentWorkspaceSheet(form)
     }
 
     private func configure(_ controller: WorkspaceController) {

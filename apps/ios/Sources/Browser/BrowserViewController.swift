@@ -614,7 +614,7 @@ private extension BrowserViewController {
             do { try onAttach(text, file) }
             catch { file.remove(); reportFailure(error) }
         }
-        present(UINavigationController(rootViewController: review), animated: true)
+        presentWorkspaceSheet(review)
     }
 
     func pageOptions(_ tab: BrowserTab) -> UIMenu {

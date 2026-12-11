@@ -4,6 +4,7 @@ final class ThreadSettingsViewController: SettingsList {
     private let rpc: RPCClient
     private let environment: SavedEnvironment
     private let supportsAutoSettle: Bool
+    private let supportsToolPreconditions: Bool
     private var preferences: ThreadPreferences
     private var knownTags: [String]
     private var pending: ThreadPreferences.Pending?
@@ -15,14 +16,14 @@ final class ThreadSettingsViewController: SettingsList {
         title: String(localized: "Reset all to defaults"), image: UIImage(systemName: "arrow.counterclockwise")
     ) { [weak self] _ in self?.confirmReset() })
 
-    private var editable: Bool {
-        environment.permissions.contains("orchestration:operate") && !preferences.moved && pending == nil
-    }
+    private var writable: Bool { environment.permissions.contains("orchestration:operate") && !preferences.moved }
+    private var editable: Bool { writable && pending == nil }
 
-    init(rpc: RPCClient, environment: SavedEnvironment, thread: ThreadSummary, supportsAutoSettle: Bool) {
+    init(rpc: RPCClient, environment: SavedEnvironment, thread: ThreadSummary, catalog: ProviderCatalog?) {
         self.rpc = rpc
         self.environment = environment
-        self.supportsAutoSettle = supportsAutoSettle
+        supportsAutoSettle = catalog?.supportsThreadAutoSettle == true
+        supportsToolPreconditions = catalog?.supportsToolPreconditions == true
         preferences = ThreadPreferences(thread)
         knownTags = preferences.tags
         super.init(style: .insetGrouped)
@@ -66,7 +67,7 @@ final class ThreadSettingsViewController: SettingsList {
             list.append(Section(nil, [row], footer: String(localized: "When on, this thread follows your auto-settle settings.")))
         }
         if environment.permissions.contains("orchestration:read") {
-            list.append(Section(nil, [Row(String(localized: "Tools"), symbol: "wrench.and.screwdriver", accessory: .disclosure) { [weak self] in
+            list.append(Section(nil, [Row(String(localized: "Skills & MCP"), symbol: "wrench.and.screwdriver", accessory: .disclosure) { [weak self] in
                 self?.showTools()
             }]))
         }
@@ -135,7 +136,7 @@ final class ThreadSettingsViewController: SettingsList {
 
     private func showTools() {
         let pane = SettingsPane(style: .insetGrouped)
-        pane.title = String(localized: "Tools")
+        pane.title = String(localized: "Skills & MCP")
         let search = UISearchController(searchResultsController: nil)
         search.obscuresBackgroundDuringPresentation = false
         search.searchResultsUpdater = pane
@@ -166,7 +167,8 @@ final class ThreadSettingsViewController: SettingsList {
 
     private func rebuildTools() {
         guard let tools else { return }
-        let canReset = toolList != nil && editable && !preferences.running && !preferences.reflects(.resetTools)
+        let canReset = toolList != nil && supportsToolPreconditions && writable && !preferences.running && !preferences.reflects(.resetTools)
+        resetTools.isEnabled = pending == nil
         tools.navigationItem.rightBarButtonItem = canReset ? resetTools : nil
         // Keep menu construction and wire decoding out of the search field’s keystroke path.
         let rows = toolSections()
@@ -196,7 +198,7 @@ final class ThreadSettingsViewController: SettingsList {
         }
         guard let toolList else { return [Section(nil, [Row(String(localized: "Loading tools…"))])] }
         let overrides = pending?.command.object?["toolOverrides"] ?? preferences.overrides
-        let canChange = editable && !preferences.running
+        let canChange = supportsToolPreconditions && editable && !preferences.running
         var list: [Section] = []
         for kind in ThreadTool.Kind.allCases {
             let matches = ThreadTool.list(toolList, overrides: overrides, kind: kind)
@@ -207,9 +209,11 @@ final class ThreadSettingsViewController: SettingsList {
         if list.isEmpty {
             return [Section(nil, [Row(String(localized: "No tools available."), color: .secondaryLabel)])]
         }
-        let note = preferences.running
-            ? String(localized: "Wait for this turn to finish before changing tools.")
-            : String(localized: "Changes apply to the next turn in this thread.")
+        let note: String
+        if !writable { note = String(localized: "This thread is read only.") }
+        else if !supportsToolPreconditions { note = String(localized: "Update the host to change tools.") }
+        else if preferences.running { note = String(localized: "Wait for this turn to finish before changing tools.") }
+        else { note = String(localized: "Changes apply to the next turn in this thread.") }
         list.insert(Section(nil, [], footer: note), at: 0)
         return list
     }
@@ -219,8 +223,13 @@ final class ThreadSettingsViewController: SettingsList {
                                       message: String(localized: "This thread will use the default MCP servers and skills."),
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Reset"), style: .destructive) { [weak self] _ in
-            self?.send(.resetTools)
+        alert.addAction(UIAlertAction(title: String(localized: "Reset"), style: .destructive) { [weak self, shown = preferences.overrides] _ in
+            guard let self else { return }
+            guard shown == preferences.overrides else {
+                tools?.failure(String(localized: "The tool settings changed. Review them and try again."))
+                return
+            }
+            send(.resetTools)
         })
         tools?.present(alert, animated: true)
     }
@@ -231,28 +240,31 @@ final class ThreadSettingsViewController: SettingsList {
         let off = String(localized: "Off")
         let inherited = tool.inherited.map { $0 ? String(localized: "Default (on)") : String(localized: "Default (off)") }
         let value = choice.map { $0 ? on : off } ?? inherited ?? String(localized: "Default")
-        var menu: UIMenu?
+        var items: [UIMenuElement] = []
+        if let description = tool.detail, !description.isEmpty {
+            items.append(UIAction(title: String(localized: "Details"), image: UIImage(systemName: "info.circle")) { [weak self] _ in
+                let alert = UIAlertController(title: tool.name, message: description, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+                self?.tools?.present(alert, animated: true)
+            })
+        }
         if canChange {
             func option(_ title: String, _ setting: Bool?) -> UIAction {
                 UIAction(title: title, state: choice == setting ? .on : .off) { [weak self] _ in
-                    self?.send(.tool(tool, setting))
+                    guard let self else { return }
+                    guard tool.choice(in: preferences.overrides) == choice else {
+                        tools?.failure(String(localized: "The tool settings changed. Review them and try again."))
+                        return
+                    }
+                    send(.tool(tool, setting))
                 }
             }
             var actions = [option(inherited ?? String(localized: "Reset"), nil)]
             if inherited != nil { actions += [option(on, true), option(off, false)] }
-            if let description = tool.detail, !description.isEmpty {
-                let details = UIAction(title: String(localized: "Details"), image: UIImage(systemName: "info.circle")) {
-                    [weak self] _ in
-                    let alert = UIAlertController(title: tool.name, message: description, preferredStyle: .alert)
-                    alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-                    self?.tools?.present(alert, animated: true)
-                }
-                menu = UIMenu(children: [details, UIMenu(options: [.displayInline, .singleSelection], children: actions)])
-            } else {
-                menu = UIMenu(options: .singleSelection, children: actions)
-            }
+            items.append(UIMenu(options: [.displayInline, .singleSelection], children: actions))
         }
         let detail = tool.inherited == nil ? String(localized: "No longer available") : tool.detail
+        let menu = items.isEmpty ? nil : UIMenu(children: items)
         var row = Row(tool.name, detail: detail, accessory: .menu(value, menu))
         row.detailLines = 3
         return row

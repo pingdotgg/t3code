@@ -123,7 +123,7 @@ final class WorkspaceRecoveryButton: UIButton {
             let picker = NewProjectViewController(rpc: workspace.rpc, projects: [], permissions: workspace.environment.permissions,
                                                   catalog: workspace.catalog,
                                                   replacingFolder: (move.directory, chat.machineName)) { confirm(.folder($0)) }
-            chat.present(UINavigationController(rootViewController: picker), animated: true)
+            chat.presentWorkspaceSheet(picker)
         }
         guard root != nil else { return [folder, retry] }
         let scratch = UIAction(title: String(localized: "Continue without project"), image: UIImage(systemName: "text.bubble")) { _ in

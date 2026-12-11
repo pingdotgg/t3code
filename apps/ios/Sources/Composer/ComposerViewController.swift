@@ -2588,7 +2588,7 @@ extension ComposerViewController {
         }, discard: { [weak self] in
             self?.takeSavedDraft(saved, key: key, discard: true)
         })
-        present(UINavigationController(rootViewController: review), animated: true)
+        presentWorkspaceSheet(review)
     }
 
     private func takeSavedDraft(_ item: ComposerDraft.SavedMessage, key: String, discard: Bool) {

@@ -148,6 +148,7 @@ struct ThreadPreferences: Equatable {
             }
             guard next != overrides else { return nil }
             command["type"] = "thread.tool-overrides.set"
+            command["expectedToolOverrides"] = overrides
             command["toolOverrides"] = next
         }
         return command

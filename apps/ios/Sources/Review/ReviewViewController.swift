@@ -339,7 +339,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
             }
             changed()
         }
-        presenter.present(UINavigationController(rootViewController: picker), animated: true)
+        presenter.presentWorkspaceSheet(picker)
     }
 
     private func choices(_ title: String, _ options: [(String, String)], selected: String,
@@ -604,6 +604,6 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
             self?.reload(refresh: .afterWrite)
             if let created { self?.open(created, source: source) }
         }
-        presenter.present(UINavigationController(rootViewController: editor), animated: true)
+        presenter.presentWorkspaceSheet(editor)
     }
 }

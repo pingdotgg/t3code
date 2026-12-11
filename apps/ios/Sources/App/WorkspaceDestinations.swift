@@ -37,6 +37,7 @@ extension WorkspaceController {
             case .newProject: return canOperate
             case .triage: return canOperate && catalog?.supportsTriage == true
             case .find, .messages, .copyLink: return hasThread
+            case .threadSettings: return liveChat && chat?.thread != nil && chat?.isChatVisible == true
             case .moveWorkspace:
                 guard let chat, chat.activeSubscription != nil, let row = chat.thread,
                       chat.detail?.queuedRuns.isEmpty == true, chat.detail?.pendingRequests.isEmpty == true else { return false }
@@ -92,7 +93,7 @@ extension WorkspaceController {
         let customize = UIAction(title: String(localized: "Customize toolbar"), image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
             let editor = WorkspaceToolbarController(style: .insetGrouped)
             editor.onChange = { [weak self] in self?.updateWorkspaceButtons() }
-            self?.present(UINavigationController(rootViewController: editor), animated: true)
+            self?.presentWorkspaceSheet(editor)
         }
         let review = workspaceTools ?? menuActions([.pulls, .issues, .triage, .workflows, .schedules, .usage])
         var groups: [UIMenuElement] = [
@@ -486,6 +487,12 @@ extension WorkspaceController {
         case .agents:
             if let chat, !chat.isChatVisible { revealConversation() }
             chat?.agents.present()
+        case .threadSettings:
+            guard let chat, let thread = chat.thread else { unavailable(); return }
+            let settings = ThreadSettingsViewController(rpc: rpc, environment: environment, thread: thread,
+                                                        catalog: catalogReady ? catalog : nil)
+            chat.settings = settings
+            chat.presentWorkspaceSheet(settings)
         case .copyLink: copyLink(chat)
         case .moveWorkspace:
             guard let chat, let thread = chat.thread, chat.isChatVisible else { unavailable(); return }
@@ -565,7 +572,7 @@ extension WorkspaceController {
         picker.onPick = { [weak self] project in
             if let project { self?.showReview(project: project, issues: issues) }
         }
-        present(UINavigationController(rootViewController: picker), animated: true)
+        presentWorkspaceSheet(picker)
     }
 
     func cancelOpening() {
@@ -694,7 +701,7 @@ extension WorkspaceController {
                     prefill(text, selection: selection)
                 }, onSwitch: { [weak self] machine in self?.onSwitch?(machine, .link(link)) })
             linkReview = review
-            frontController.present(UINavigationController(rootViewController: review), animated: true)
+            frontController.presentWorkspaceSheet(review)
         }
     }
 

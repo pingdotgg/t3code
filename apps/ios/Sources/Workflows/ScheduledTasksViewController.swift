@@ -502,7 +502,7 @@ private final class ScheduledTaskViewController: SettingsList {
             self?.draft.workspace = value
             self?.render()
         }
-        present(UINavigationController(rootViewController: picker), animated: true)
+        presentWorkspaceSheet(picker)
     }
 
     private func pickModel() {
@@ -515,7 +515,7 @@ private final class ScheduledTaskViewController: SettingsList {
                                             interactionMode: provider.supportsPlan ? old?.interactionMode ?? "default" : "default")
             render()
         }
-        present(UINavigationController(rootViewController: picker), animated: true)
+        presentWorkspaceSheet(picker)
     }
 
     private func scheduleSection(_ canEdit: Bool) -> Section {

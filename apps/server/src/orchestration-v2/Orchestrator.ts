@@ -4939,6 +4939,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    if (
+      command.type === "thread.tool-overrides.set" &&
+      command.expectedToolOverrides !== undefined &&
+      !threadToolOverridesEqual(command.expectedToolOverrides, thread.toolOverrides)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The tool settings changed. Review them and try again.",
+      });
+    }
     if (command.type === "thread.group.set") {
       const sameGroup = (group: ThreadGroup | null | undefined) =>
         group?.id === thread.group?.id && group?.name === thread.group?.name;

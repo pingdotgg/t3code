@@ -96,7 +96,7 @@ extension WorkspaceController {
         let picker = SidebarProjects(projects: choices, mode: .move(includeScratch: scratch, machine: moveMachineName),
                                      selectedID: nil)
         picker.onPick = pick
-        presenter.present(UINavigationController(rootViewController: picker), animated: true)
+        presenter.presentWorkspaceSheet(picker)
     }
 
     private var moveMachineName: String {

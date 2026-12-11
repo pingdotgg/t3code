@@ -1,5 +1,28 @@
 import UIKit
 
+extension UIViewController {
+    var enclosingWorkspace: WorkspaceController? {
+        var current: UIViewController? = self
+        while let page = current {
+            if let tools = page as? ThreadTools { return tools.source?.workspace }
+            if let workspace = page as? WorkspaceController { return workspace }
+            current = page.parent ?? page.presentingViewController
+        }
+        return nil
+    }
+
+    func presentWorkspaceSheet(_ root: UIViewController, completion: (() -> Void)? = nil) {
+        let navigation = UINavigationController(rootViewController: root)
+        if let workspace = enclosingWorkspace {
+            // The conversation moves to the leading side when a tool opens beside it.
+            let fromChat = self is ChatController || parent is ChatController
+            let fromTool = navigationController.map(workspace.ownsInspector) == true
+            workspace.placeSheet(navigation, leading: fromChat ? workspace.hasInspector : !fromTool)
+        }
+        present(navigation, animated: true, completion: completion)
+    }
+}
+
 final class WorkspaceController: UISplitViewController, UISplitViewControllerDelegate {
     #if canImport(UIKit, _version: 9127.0.85)
     // Keep the navigation bar with its column through a fold.
@@ -547,7 +570,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
         let machine = MachineInbox.name(environment, among: sessions?.machines.map(\.environment) ?? [])
         form.navigationItem.setTitle(String(localized: "Add project"), machine: machine)
-        present(UINavigationController(rootViewController: form), animated: true)
+        presentWorkspaceSheet(form)
     }
 
     private func openPendingProject() {

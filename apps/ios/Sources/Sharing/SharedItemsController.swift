@@ -273,7 +273,7 @@ final class SharedItemsController: SettingsList {
             case .machine, .action, .draft: break
             }
         }
-        present(UINavigationController(rootViewController: picker), animated: true)
+        presentWorkspaceSheet(picker)
     }
 
     private func addToThread(_ id: String, share: UUID) {

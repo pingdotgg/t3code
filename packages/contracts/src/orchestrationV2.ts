@@ -3843,6 +3843,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     toolOverrides: ThreadToolOverrides,
+    /** The switches behind this edit. An empty object expects no overrides. */
+    expectedToolOverrides: Schema.optionalKey(ThreadToolOverrides),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pin.reorder"),

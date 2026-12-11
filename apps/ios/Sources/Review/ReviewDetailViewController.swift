@@ -510,7 +510,7 @@ final class ReviewDetailViewController: UITableViewController {
                 _ = try await rpc.call(method, payload)
             }
             editor.onSaved = { [weak self] in self?.didWrite() }
-            present(UINavigationController(rootViewController: editor), animated: true)
+            presentWorkspaceSheet(editor)
         case .older(let thread): loadOlder(thread)
         case .checks:
             showsChecks.toggle()
@@ -528,15 +528,7 @@ private extension ReviewDetailViewController {
     }
 
     // A combined list can be beside a chat from a different machine.
-    var owner: WorkspaceController? {
-        var current: UIViewController? = self
-        while let page = current {
-            if let tools = page as? ThreadTools { return tools.source?.workspace }
-            if let workspace = page as? WorkspaceController { return workspace }
-            current = page.parent ?? page.presentingViewController
-        }
-        return nil
-    }
+    var owner: WorkspaceController? { enclosingWorkspace }
 
     var workspace: WorkspaceController? {
         guard let owner else { return nil }
@@ -713,7 +705,7 @@ private extension ReviewDetailViewController {
         if item.kind == .issue, projects.count > 1 {
             let picker = SidebarProjects(projects: projects, mode: .review, selectedID: item.reference["projectId"].string)
             picker.onPick = { project in if let project { start(project) } }
-            present(UINavigationController(rootViewController: picker), animated: true)
+            presentWorkspaceSheet(picker)
         } else if let project = projects.first(where: { $0.id == item.reference["projectId"].string }) {
             start(project)
         } else { reportFailure(WorkspaceError.unavailable) }
@@ -826,7 +818,7 @@ private extension ReviewDetailViewController {
                 guard let self else { return }
                 let picker = ReviewPicker(rpc: rpc, item: item, detail: detail, field: field)
                 picker.onChange = { [weak self] in self?.didWrite() }
-                present(UINavigationController(rootViewController: picker), animated: true)
+                presentWorkspaceSheet(picker)
             })
         }
         for mutation in access.mutations(item: item, stack: stack) {
@@ -875,7 +867,7 @@ private extension ReviewDetailViewController {
             _ = try await rpc.call(item.kind.rawValue + ".update", payload)
         }
         editor.onSaved = { [weak self] in self?.didWrite() }
-        present(UINavigationController(rootViewController: editor), animated: true)
+        presentWorkspaceSheet(editor)
     }
 
     func editComment(_ comment: JSON) {
@@ -891,7 +883,7 @@ private extension ReviewDetailViewController {
             _ = try await rpc.call("pullRequests.updateComment", payload)
         }
         editor.onSaved = { [weak self] in self?.didWrite() }
-        present(UINavigationController(rootViewController: editor), animated: true)
+        presentWorkspaceSheet(editor)
     }
 
     func showGuide() {
@@ -969,7 +961,7 @@ private extension ReviewDetailViewController {
             if moving { self?.returnToReview() } else { self?.render() }
             UIAccessibility.post(notification: .announcement, argument: String(localized: "Draft saved"))
         }
-        presenter.present(UINavigationController(rootViewController: editor), animated: true)
+        presenter.presentWorkspaceSheet(editor)
     }
 
     func showDraft(_ draft: ReviewLineDraft, at indexPath: IndexPath) {
@@ -1021,6 +1013,6 @@ private extension ReviewDetailViewController {
         }
         editor.onBodyChanged = { [drafts] body in drafts.summary = body }
         editor.onSaved = { [weak self] in self?.didWrite() }
-        present(UINavigationController(rootViewController: editor), animated: true)
+        presentWorkspaceSheet(editor)
     }
 }

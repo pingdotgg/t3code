@@ -7,7 +7,7 @@ extension UIImage {
 }
 
 enum WorkspaceAction: String, CaseIterable, Sendable {
-    case newThread, newProject, search, find, messages, files, changes, terminal, browser, devices, output, agents, copyLink, moveWorkspace
+    case newThread, newProject, search, find, messages, threadSettings, files, changes, terminal, browser, devices, output, agents, copyLink, moveWorkspace
     case pulls, issues, triage, workflows, schedules, usage, openLink, sharedItems, sidebar, machines, nextMachine, settings
 
     var label: (title: String, symbol: String) {
@@ -17,6 +17,7 @@ enum WorkspaceAction: String, CaseIterable, Sendable {
         case .search: (String(localized: "Search threads"), "magnifyingglass")
         case .find: (String(localized: "Find in thread"), "text.magnifyingglass")
         case .messages: (String(localized: "Your messages"), "list.bullet")
+        case .threadSettings: (String(localized: "Thread settings"), "slider.horizontal.3")
         case .files: (String(localized: "Files"), "t3-files")
         case .changes: (String(localized: "Changes"), "t3-git-compare-arrows")
         case .terminal: (String(localized: "Terminal"), "t3-terminal")
@@ -142,7 +143,8 @@ struct PaletteIndex: Sendable {
         for action in actions {
             let label = action.label
             add(Row(hostID: sources.first?.tags.environmentID ?? "", target: .action(action),
-                    title: label.title, detail: nil, symbol: label.symbol))
+                    title: label.title, detail: action == .threadSettings ? String(localized: "Skills & MCP") : nil,
+                    symbol: label.symbol))
         }
         for machine in machines {
             let name = sources.first { $0.tags.environmentID == machine.id }?.name ?? machine.name

@@ -83,7 +83,7 @@ final class WebhookSettingsViewController: SettingsList {
             onChange(schedule)
             render()
         }
-        present(UINavigationController(rootViewController: page), animated: true)
+        presentWorkspaceSheet(page)
     }
 
     private func setDedupe(_ key: String, _ value: JSON?) {

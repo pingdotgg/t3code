@@ -1271,7 +1271,7 @@ final class ChatController: UIViewController {
             guard let self, canOperate, !composer.queuedForDelivery else { return }
             selectedWorkspace = $0
         }
-        present(UINavigationController(rootViewController: picker), animated: true)
+        presentWorkspaceSheet(picker)
     }
 }
 

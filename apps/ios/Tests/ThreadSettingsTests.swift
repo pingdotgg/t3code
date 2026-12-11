@@ -42,6 +42,7 @@ final class ThreadSettingsTests: XCTestCase {
         let change = ThreadPreferences.Change.tool(skill, true)
         let command = try XCTUnwrap(original.command(change))
         XCTAssertEqual(command["type"], "thread.tool-overrides.set")
+        XCTAssertEqual(command["expectedToolOverrides"], original.overrides)
         XCTAssertEqual(command["toolOverrides"], ["skills": ["Review": true], "mcpServers": ["docs": true]])
         XCTAssertFalse(original.reflects(change))
 

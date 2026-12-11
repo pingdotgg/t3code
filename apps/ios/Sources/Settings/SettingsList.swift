@@ -191,7 +191,7 @@ class SettingsList: UITableViewController {
             let text = editor.text ?? ""
             page?.dismiss(animated: true) { apply(text) }
         })
-        present(UINavigationController(rootViewController: page), animated: true) { editor.becomeFirstResponder() }
+        presentWorkspaceSheet(page) { editor.becomeFirstResponder() }
     }
 
     func failure(_ message: String) {

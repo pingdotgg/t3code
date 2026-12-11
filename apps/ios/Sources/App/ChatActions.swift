@@ -77,7 +77,7 @@ extension ChatController {
             }
             items.insert(action, at: 0)
         }
-        let reading = workspace.menuActions([.find, .messages], from: self)
+        let reading = workspace.menuActions([.find, .messages, .threadSettings], from: self)
         if !reading.isEmpty { items.append(UIMenu(options: .displayInline, children: reading)) }
         let common = UIMenu(options: .displayInline, children: [workspace.paletteAction(from: self)])
         if workspace.draftProject(project.id) != nil {
@@ -95,13 +95,6 @@ extension ChatController {
                     self.workspace?.newThreadOnSameCheckout(as: current)
                 })
             }
-            threads.append(UIAction(title: String(localized: "Thread settings"), image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
-                guard let self, let current = self.thread else { return }
-                let settings = ThreadSettingsViewController(rpc: self.rpc, environment: self.environment, thread: current,
-                    supportsAutoSettle: self.workspace?.catalog?.supportsThreadAutoSettle == true)
-                self.settings = settings
-                self.present(UINavigationController(rootViewController: settings), animated: true)
-            })
             threads += workspace.menuActions([.copyLink, .moveWorkspace], from: self)
             if workspace.catalog?.supportsHandoff == true, prompts.canMove {
                 threads.append(UIAction(title: String(localized: "Continue on another machine"), image: UIImage(systemName: "arrow.right.arrow.left")) { [weak self] _ in
@@ -146,7 +139,7 @@ extension ChatController {
         guard let thread else { return }
         let sheet = ThreadSharingViewController(rpc: rpc, environment: environment, machine: machineName, thread: thread, data: data,
                                                 guestSharingEnabled: workspace?.catalog?.guestSharingEnabled == true)
-        present(UINavigationController(rootViewController: sheet), animated: true)
+        presentWorkspaceSheet(sheet)
     }
 
     func browser(_ url: URL? = nil) {

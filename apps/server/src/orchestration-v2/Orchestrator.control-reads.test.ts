@@ -501,6 +501,23 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     const unchanged = CommandId.make("tool-overrides:unchanged");
     yield* setOverrides(unchanged);
     assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+
+    // A second phone edited a different switch before it received the first change.
+    const stale = CommandId.make("tool-overrides:stale");
+    const result = yield* orchestrator
+      .dispatch({
+        type: "thread.tool-overrides.set",
+        commandId: stale,
+        threadId,
+        expectedToolOverrides: {},
+        toolOverrides: { skills: { review: false } },
+      })
+      .pipe(Effect.result);
+    assert.isTrue(Result.isFailure(result));
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.toolOverrides, {
+      mcpServers: { github: true },
+    });
+    assert.deepEqual(yield* outbox.listByCommandId(stale), []);
   }).pipe(Effect.provide(layerTest)),
 );
 

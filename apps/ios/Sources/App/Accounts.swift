@@ -243,7 +243,7 @@ final class AccountsViewController: UITableViewController {
                     self?.hasShares = count > 0
                     self?.tableView.reloadData()
                 }
-                present(UINavigationController(rootViewController: page), animated: true)
+                presentWorkspaceSheet(page)
                 return
             default: next = LocalSettingsViewController(workspace: workspace, saved: saved, widgets: widgets)
             }
