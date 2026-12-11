@@ -9,6 +9,13 @@ const PNG_BYTES = 3_000;
 const PNG_BASE64 = Buffer.alloc(PNG_BYTES, 7).toString("base64");
 const PADDED_BASE64 = Buffer.alloc(PNG_BYTES + 1, 9).toString("base64");
 
+const SCREENSHOT_APP = {
+  attachmentId: "thread-tool-html",
+  server: "claude.ai Shopify",
+  tool: "theme_screenshot",
+  resourceUri: "ui://widget/theme-screenshot",
+} as const;
+
 const now = DateTime.makeUnsafe("2026-10-06T00:00:00.000Z");
 
 const itemBase = {
@@ -91,15 +98,9 @@ describe("stripUnservedToolOutputImageBytes", () => {
   });
 
   it("keeps the screenshot an MCP app is sent from its stored result", () => {
-    const app = {
-      attachmentId: "thread-tool-html",
-      server: "claude.ai Shopify",
-      tool: "theme_screenshot",
-      resourceUri: "ui://widget/theme-screenshot",
-    };
     const item = toolItem(
       {
-        t3McpApp: app,
+        t3McpApp: SCREENSHOT_APP,
         result: {
           content: [
             { type: "image", data: PNG_BASE64, mimeType: "image/webp" },
@@ -126,6 +127,42 @@ describe("stripUnservedToolOutputImageBytes", () => {
     expect(outputOf(stripUnservedToolOutputImageBytes(item))).toEqual({
       t3McpApp: { server: "acme" },
       result: { content: [{ type: "image", mimeType: "image/png", sizeBytes: PNG_BYTES }] },
+    });
+  });
+
+  it("strips image bodies beside an app reference another tool reported", () => {
+    const item = toolItem({
+      t3McpApp: SCREENSHOT_APP,
+      result: { content: [{ type: "image", data: PNG_BASE64, mimeType: "image/png" }] },
+    });
+
+    expect(outputOf(stripUnservedToolOutputImageBytes(item))).toEqual({
+      t3McpApp: SCREENSHOT_APP,
+      result: { content: [{ type: "image", mimeType: "image/png", sizeBytes: PNG_BYTES }] },
+    });
+  });
+
+  it("strips an MCP app's screenshot when its result is too large to send", () => {
+    const largeBytes = 300_000;
+    const item = toolItem(
+      {
+        t3McpApp: SCREENSHOT_APP,
+        result: {
+          content: [
+            {
+              type: "image",
+              data: Buffer.alloc(largeBytes, 7).toString("base64"),
+              mimeType: "image/webp",
+            },
+          ],
+        },
+      },
+      "mcp__claude_ai_Shopify__theme_screenshot",
+    );
+
+    expect(outputOf(stripUnservedToolOutputImageBytes(item))).toEqual({
+      t3McpApp: SCREENSHOT_APP,
+      result: { content: [{ type: "image", mimeType: "image/webp", sizeBytes: largeBytes }] },
     });
   });
 
