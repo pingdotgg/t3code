@@ -89,6 +89,9 @@ const defaultSessionLoadTimeout = Duration.seconds(90);
 // A live child that never answers the handshake would otherwise hold the start open forever.
 const startupRequestTimeout = Duration.seconds(90);
 const defaultSessionLoadReplayIdleGap = Duration.seconds(2);
+// Closing a runtime waits for its agent to exit after SIGTERM. A busy agent can ignore SIGTERM,
+// so it gets SIGKILL after this grace instead of holding the close open forever.
+const defaultAgentTerminationGrace = Duration.seconds(5);
 const defaultCancelTimeout = Duration.seconds(15);
 const maxStartupMetadataUpdates = 32;
 // Antigravity can emit an accepted 16 KiB Google authorization URL on stderr.
@@ -124,6 +127,10 @@ export interface AcpSessionRuntimeOptions {
   readonly ownDescendantProcessGroups?: boolean;
   readonly processGroupPlatform?: NodeJS.Platform;
   readonly processGroupTerminationGrace?: Duration.Input;
+  // How long a closing runtime waits after SIGTERM before it sends SIGKILL to the agent.
+  // Unused with ownDetachedProcessGroup: terminateProcessGroup stops the group gracefully after
+  // processGroupTerminationGrace, and closing the scope directly SIGKILLs the group.
+  readonly agentTerminationGrace?: Duration.Input;
   readonly windowsProcessTreeTerminator?: (
     pid: number,
   ) => Effect.Effect<void, AcpProcessGroupTerminationError>;
@@ -1580,8 +1587,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           ? {}
           : { detached: options.ownDetachedProcessGroup && hostPlatform !== "win32" }),
         shell: containedSpawnCommand.shell,
-        // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.
-        forceKillAfter: "5 seconds",
+        forceKillAfter: options.agentTerminationGrace ?? defaultAgentTerminationGrace,
       }),
     )
     .pipe(

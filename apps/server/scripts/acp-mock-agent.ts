@@ -98,6 +98,12 @@ const holdSetConfigOptionUntilLoadReply =
   process.env.T3_ACP_HOLD_SET_CONFIG_OPTION_UNTIL_LOAD_REPLY === "1";
 const loadReplyDelayMs = Number(process.env.T3_ACP_LOAD_REPLY_DELAY_MS ?? "0");
 const loadNeverReplies = process.env.T3_ACP_LOAD_NEVER_REPLIES === "1";
+// An agent busy indexing a huge workspace may never answer `session/new` and ignore SIGTERM.
+const newSessionNeverReplies = process.env.T3_ACP_NEW_SESSION_NEVER_REPLIES === "1";
+const ignoreSigterm = process.env.T3_ACP_IGNORE_SIGTERM === "1";
+if (process.env.T3_ACP_PID_PATH !== undefined) {
+  NodeFS.writeFileSync(process.env.T3_ACP_PID_PATH, String(process.pid));
+}
 const rejectPromptUntilLoaded = process.env.T3_ACP_REJECT_PROMPT_UNTIL_LOADED === "1";
 const failPrompt = process.env.T3_ACP_FAIL_PROMPT === "1";
 // JSON for the `data` of an "Internal error" response to `session/new`, as
@@ -160,12 +166,24 @@ function writeJsonRpcNotification(method: string, params: unknown): void {
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
 }
 
-process.once("SIGTERM", () => {
-  process.exit(0);
-});
+// SIGINT and `_test/exit` still end the process when T3_ACP_IGNORE_SIGTERM disables the exit below.
+const exitProcess = process.exit.bind(process);
+
+if (ignoreSigterm) {
+  // Also outlive stdin EOF, as a busy agent does: the runtime's exit when the program ends (and
+  // the SIGTERM it would handle) does nothing, so only SIGKILL, SIGINT or `_test/exit` end it.
+  process.on("SIGTERM", () => {});
+  process.exit = (() => undefined) as typeof process.exit;
+  // @effect-diagnostics-next-line globalTimers:off - Only keeps the process alive; no Effect runs here.
+  setInterval(() => undefined, 60_000);
+} else {
+  process.once("SIGTERM", () => {
+    process.exit(0);
+  });
+}
 
 process.once("SIGINT", () => {
-  process.exit(0);
+  exitProcess(0);
 });
 
 function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
@@ -605,6 +623,9 @@ const program = Effect.gen(function* () {
   yield* agent.handleCreateSession(() =>
     Effect.gen(function* () {
       yield* requireAuthentication();
+      if (newSessionNeverReplies) {
+        return yield* Effect.never;
+      }
       if (newSessionErrorData !== undefined) {
         return yield* AcpError.AcpRequestError.internalError("Internal error", newSessionErrorData);
       }
@@ -2150,7 +2171,7 @@ const program = Effect.gen(function* () {
       ? Effect.sync(() => {
           const code =
             typeof params === "object" && params !== null ? Reflect.get(params, "code") : undefined;
-          process.exit(typeof code === "number" ? code : 19);
+          exitProcess(typeof code === "number" ? code : 19);
         })
       : Effect.void,
   );
