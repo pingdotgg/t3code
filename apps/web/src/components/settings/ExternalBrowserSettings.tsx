@@ -193,15 +193,28 @@ export function ExternalBrowserInstallMenuView({
             </p>
           ) : httpBaseUrl === null ? null : (
             <>
-              <p>
-                <T>
-                  Run this on the machine your browser runs on. It unpacks the extension and prints
-                  how to load it.
-                </T>
-              </p>
-              <CommandBlock
-                command={`curl -fsSL ${environmentEndpointUrl(httpBaseUrl, externalBrowserInstallScriptPath(chosen.target))} | sh`}
-              />
+              {/* Over plain HTTP anyone on the path could change a script piped into a shell. */}
+              {httpBaseUrl.startsWith("https:") ? (
+                <>
+                  <p>
+                    <T>
+                      Run this on the machine your browser runs on. It unpacks the extension and
+                      prints how to load it.
+                    </T>
+                  </p>
+                  <CommandBlock
+                    command={`curl -fsSL ${environmentEndpointUrl(httpBaseUrl, externalBrowserInstallScriptPath(chosen.target))} | sh`}
+                  />
+                </>
+              ) : (
+                <p>
+                  <T>
+                    The connection to this environment is not encrypted, so the download could be
+                    changed on the way. Download it on a network you trust, or reach the environment
+                    over HTTPS, for example with Tailscale Serve.
+                  </T>
+                </p>
+              )}
               <Button
                 size="xs"
                 variant="link"
@@ -215,7 +228,11 @@ export function ExternalBrowserInstallMenuView({
                   />
                 }
               >
-                <T>Or download the .zip</T>
+                {httpBaseUrl.startsWith("https:") ? (
+                  <T>Or download the .zip</T>
+                ) : (
+                  <T>Download the .zip</T>
+                )}
               </Button>
             </>
           )}
@@ -313,16 +330,14 @@ function ConnectedBrowserRow({
     <li className="flex items-center justify-between gap-3 py-2">
       <div className="min-w-0 space-y-0.5">
         <div className="flex items-center gap-1.5">
-          <ConnectionStatusDot dotClassName={host.paused ? "bg-warning" : "bg-success"} />
+          <ConnectionStatusDot dotClassName="bg-success" />
           <span className="truncate text-sm font-medium text-foreground">{host.label}</span>
         </div>
         <p className="text-xs text-muted-foreground">
           {[
             host.browserName,
             host.os,
-            host.paused
-              ? gt({ context: "state of a connected browser" })`Paused`
-              : gt({ context: "state of a connected browser" })`Connected`,
+            gt({ context: "state of a connected browser" })`Connected`,
             tabs,
           ].join(" · ")}
         </p>
