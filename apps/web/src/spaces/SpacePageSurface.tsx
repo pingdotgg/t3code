@@ -37,6 +37,7 @@ import { SpaceTitleSkeleton } from "./SpaceSkeletons";
 import { SpacePageMenu } from "./SpacePageMenu";
 import { SpacePageAgentChanges, SpacePageEditedBy } from "./SpacePageEditedBy";
 import { SpacePageSessions } from "./SpacePageSessions";
+import { SpaceAgentReviewButton } from "./review/SpaceAgentReviewButton";
 import { SpacePageBacklinks } from "./SpacePageBacklinks";
 import { useSpacePageActivity } from "./agent/agentActivity";
 import { usePageFullWidth } from "./pageWidth";
@@ -421,6 +422,7 @@ function SpacePageMetadata({
       >
         <SpacePageEditedBy environmentId={target.environmentId} page={page} />
         <SpacePageAgentChanges activity={activity} />
+        <SpaceAgentReviewButton environmentId={target.environmentId} pageId={page.id} />
         <SpacePageSessions environmentId={target.environmentId} pageId={page.id} />
         <SpaceCommentsButton environmentId={target.environmentId} pageId={page.id} />
         <SpacePageShareStatus environmentId={target.environmentId} pageId={page.id} />

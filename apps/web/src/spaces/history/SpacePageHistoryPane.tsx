@@ -6,19 +6,14 @@ import {
   spaceHistoryErrorMessage,
   spaceRevisionChangeCounts,
 } from "@t2code/client-runtime/spaces";
-import {
-  executeAtomQuery,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t2code/client-runtime/state/runtime";
 
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
-import { randomUUID } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 import { spacesEnvironment } from "~/state/spaces";
 import { saveOpenDocument } from "../pageActions";
 import type { SpacePageHistoryTarget } from "./historyState";
+import { spaceRestoreDeps } from "./restoreDeps";
 import { SpaceRevisionPreview } from "./SpaceRevisionPreview";
 
 function notNull<T>(value: T | null): value is T {
@@ -104,28 +99,7 @@ export function SpacePageHistoryPane({
       }
       const result = await restoreSpacePageRevision(
         { environmentId, pageId, revision, expectedRevision: diff.toRevision },
-        {
-          newId: randomUUID,
-          getPage: async (input) => {
-            const read = await executeAtomQuery(
-              registry,
-              spacesEnvironment.page({ environmentId, input }),
-              { refresh: true, reportFailure: false },
-            );
-            if (read._tag !== "Success") throw squashAtomCommandFailure(read);
-            return read.value;
-          },
-          restore: async (input) => {
-            const saved = await runAtomCommand(
-              registry,
-              spacesEnvironment.restorePageRevision,
-              { environmentId, input },
-              { reportFailure: false },
-            );
-            if (saved._tag !== "Success") throw squashAtomCommandFailure(saved);
-            return saved.value;
-          },
-        },
+        spaceRestoreDeps(registry, environmentId),
       );
       const skipped = result.skipped;
       toastManager.add({

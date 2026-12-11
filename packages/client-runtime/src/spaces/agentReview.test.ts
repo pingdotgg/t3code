@@ -156,6 +156,28 @@ describe("spaceAgentRun", () => {
     });
   });
 
+  it("finds nothing when the run only changed the title or icon", () => {
+    const titleOnly = listing(6, [
+      [6, agent("a")],
+      [5, user],
+    ]);
+    const [head, ...rest] = titleOnly.entries;
+    if (head === undefined) throw new Error("fixture");
+    expect(
+      spaceAgentRun({ ...titleOnly, entries: [{ ...head, blockCount: 0 }, ...rest] }),
+    ).toBeNull();
+    const mixed = listing(6, [
+      [6, agent("a")],
+      [5, agent("a")],
+      [4, user],
+    ]);
+    const [newest, ...older] = mixed.entries;
+    if (newest === undefined) throw new Error("fixture");
+    expect(
+      spaceAgentRun({ ...mixed, entries: [{ ...newest, blockCount: 0 }, ...older] }),
+    ).toMatchObject({ first: 5, last: 6 });
+  });
+
   it("groups agents without a thread and ignores their labels", () => {
     const run = spaceAgentRun(
       listing(4, [

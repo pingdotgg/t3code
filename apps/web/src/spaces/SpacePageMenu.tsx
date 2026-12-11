@@ -13,6 +13,7 @@ import {
   HistoryIcon,
   LayoutTemplateIcon,
   LinkIcon,
+  ListChecksIcon,
   PanelRightIcon,
   Redo2Icon,
   Share2Icon,
@@ -46,6 +47,7 @@ import {
   useSpacesFeatures,
 } from "./pageActions";
 import { openSpacePageHistory } from "./history/historyState";
+import { agentReviewSupported, openSpaceAgentReview } from "./review/reviewState";
 import { usePageFullWidth } from "./pageWidth";
 import type { SpaceSavedHistoryHandle } from "./savedHistory";
 import { openSpacePageShareDialog } from "./spacePageShareDialogState";
@@ -237,6 +239,16 @@ export function SpacePageMenu({
           >
             <HistoryIcon />
             <T>Version history…</T>
+          </MenuItem>
+        ) : null}
+        {agentReviewSupported(features) ? (
+          <MenuItem
+            onClick={() =>
+              afterSave(() => openSpaceAgentReview({ environmentId, pageId: page.id }))
+            }
+          >
+            <ListChecksIcon />
+            <T>Review agent changes…</T>
           </MenuItem>
         ) : null}
         {openBeside || openFull ? <MenuSeparator /> : null}

@@ -7,6 +7,7 @@ import { page as browserPage, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { spaceAskAgentAtom } from "./agent/askAgentState";
+import { spaceAgentReviewAtom } from "./review/reviewState";
 import { spacePageHistoryAtom } from "./history/historyState";
 
 const mocks = vi.hoisted(() => ({
@@ -313,6 +314,31 @@ describe("SpacePageMenu", () => {
     await browserPage.getByRole("menuitem", { name: "Version history…" }).click();
     await vi.waitFor(() =>
       expect(appAtomRegistry.get(spacePageHistoryAtom)).toEqual({
+        environmentId,
+        pageId: target.pageId,
+      }),
+    );
+  });
+
+  it("offers Review agent changes only with every flag review needs, and opens it for the page", async () => {
+    reset();
+    mocks.features = { pageDuplicate: true, pageHistory: true, agentReview: true };
+    await using screen = await render(menu());
+    await openMenu();
+    expect(labels()).not.toContain("Review agent changes…");
+    await userEvent.keyboard("{Escape}");
+
+    mocks.features = {
+      pageDuplicate: true,
+      pageHistory: true,
+      revisionActors: true,
+      agentReview: true,
+    };
+    await screen.rerender(menu());
+    await openMenu();
+    await browserPage.getByRole("menuitem", { name: "Review agent changes…" }).click();
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(spaceAgentReviewAtom)).toEqual({
         environmentId,
         pageId: target.pageId,
       }),

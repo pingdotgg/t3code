@@ -38,7 +38,8 @@ export interface SpaceAgentRun {
 
 /**
  * The newest run of agent saves that is still connected to the current revision. User saves after
- * it do not end it; a gap in retained revisions or another actor before it does.
+ * it do not end it; a gap in retained revisions or another actor before it does. A run that only
+ * changed the title or icon holds no block to review, so it is none.
  */
 export function spaceAgentRun(result: SpacePageRevisionsResult): SpaceAgentRun | null {
   const { entries } = result;
@@ -61,6 +62,7 @@ export function spaceAgentRun(result: SpacePageRevisionsResult): SpaceAgentRun |
     if (next?.kind !== "agent" || next.threadId !== actor.threadId) break;
     oldest += 1;
   }
+  if (!entries.slice(newest, oldest + 1).some((saved) => saved.blockCount > 0)) return null;
   const first = entries[oldest]?.revision ?? head.revision;
   return {
     key: `${actor.threadId ?? ""}:${first}:${head.revision}`,

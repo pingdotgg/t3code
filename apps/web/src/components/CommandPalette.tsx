@@ -25,7 +25,7 @@ import { EnvironmentId } from "@t2code/contracts";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter, useParams } from "@tanstack/react-router";
 import { SpacePageId } from "@t2code/contracts/spaces";
-import { AppWindowIcon, ArrowLeftIcon, BotIcon, BugIcon, CalendarClockIcon, ChartNoAxesColumnIcon, CheckIcon, ChevronRightIcon, CornerLeftUpIcon, FileSearchIcon, FolderGit2Icon, FolderIcon, FolderPlusIcon, HistoryIcon, MessageSquareDashedIcon, LinkIcon, MessageSquareIcon, PaletteIcon, RotateCcwIcon, SettingsIcon, MonitorIcon, PinIcon, PinOffIcon, PlugIcon, SquarePenIcon, TextSearchIcon, Share2Icon, UserPlusIcon, WorkflowIcon } from "lucide-react";
+import { AppWindowIcon, ArrowLeftIcon, BotIcon, BugIcon, CalendarClockIcon, ChartNoAxesColumnIcon, CheckIcon, ChevronRightIcon, CornerLeftUpIcon, FileSearchIcon, FolderGit2Icon, FolderIcon, FolderPlusIcon, HistoryIcon, ListChecksIcon, MessageSquareDashedIcon, LinkIcon, MessageSquareIcon, PaletteIcon, RotateCcwIcon, SettingsIcon, MonitorIcon, PinIcon, PinOffIcon, PlugIcon, SquarePenIcon, TextSearchIcon, Share2Icon, UserPlusIcon, WorkflowIcon } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { requestSendLaterFromComposer } from "./chat/sendLaterEvents";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
@@ -104,6 +104,7 @@ import { openSpaceCommentsPanel } from "../spaces/comments/spaceCommentsPanelSta
 import { openSpacePageShareDialog } from "../spaces/spacePageShareDialogState";
 import { openSpaceAskAgent } from "../spaces/agent/askAgentState";
 import { openSpacePageHistory } from "../spaces/history/historyState";
+import { agentReviewSupported, openSpaceAgentReview } from "../spaces/review/reviewState";
 import { useSpacesFeatures } from "../spaces/pageActions";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
@@ -413,8 +414,9 @@ function OpenCommandPaletteDialog(props: {
   });
   const openPageAsksAgents =
     useSpacesFeatures(openSpacePage?.environmentId ?? null).agentAsk === true;
-  const openPageHasHistory =
-    useSpacesFeatures(openSpacePage?.environmentId ?? null).pageHistory === true;
+  const openPageFeatures = useSpacesFeatures(openSpacePage?.environmentId ?? null);
+  const openPageHasHistory = openPageFeatures.pageHistory === true;
+  const openPageHasAgentReview = agentReviewSupported(openPageFeatures);
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
@@ -1989,6 +1991,22 @@ function OpenCommandPaletteDialog(props: {
       icon: <HistoryIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openSpacePageHistory(openSpacePage);
+      },
+    });
+  if (
+    spacesSupported &&
+    openSpacePage !== null &&
+    openPageHasAgentReview &&
+    pathname.startsWith("/spaces/")
+  )
+    actionItems.push({
+      kind: "action",
+      value: "action:review-space-agent-changes",
+      title: gt`Review agent changes`,
+      searchTerms: ["review", "agent", "changes", "reject", "keep", "accept", "spaces", "page"],
+      icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openSpaceAgentReview(openSpacePage);
       },
     });
   if (spacesSupported)
