@@ -7229,6 +7229,104 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  // Claude Code resends the messages a compaction keeps as root frames: new uuids, original ids.
+  it.effect("ignores earlier-turn messages Claude resends after an auto compaction", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-compaction-resend"),
+          text: "Next request",
+          attachments: [],
+        }),
+      );
+      const frames = [
+        claudeSdkFrame({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "auto", pre_tokens: 1_500, post_tokens: 400 },
+          uuid: "compaction-resend-boundary",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        claudeSdkFrame({
+          type: "assistant",
+          uuid: "compaction-resend-earlier-assistant",
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          message: {
+            id: "msg_earlier",
+            model: "claude-opus-5-5",
+            content: [
+              { type: "thinking", thinking: "Earlier thought", signature: "sig" },
+              { type: "text", text: "Earlier reply" },
+              { type: "tool_use", id: "toolu_earlier", name: "Bash", input: { command: "ls" } },
+            ],
+          },
+        }),
+        claudeSdkFrame({
+          type: "user",
+          uuid: "compaction-resend-earlier-result",
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "toolu_earlier", content: "a.txt" }],
+          },
+        }),
+        claudeSdkFrame({
+          type: "assistant",
+          uuid: "compaction-resend-fresh-assistant",
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          message: {
+            id: "msg_fresh",
+            model: "claude-opus-5-5",
+            content: [{ type: "text", text: "Fresh reply" }],
+          },
+        }),
+        makeResultFrame({ uuid: "compaction-resend-result", result: "Fresh reply" }),
+      ];
+      for (const frame of frames) yield* Queue.offer(harness.sdkMessages, frame);
+      yield* Queue.take(harness.terminalReceipts);
+      const items = [
+        ...new Map(
+          harness.events.flatMap((event) =>
+            event.type === "turn_item.updated"
+              ? [[event.turnItem.id, event.turnItem] as const]
+              : [],
+          ),
+        ).values(),
+      ];
+      assert.deepEqual(
+        items.map((item) => item.type),
+        ["compaction", "assistant_message"],
+      );
+      assert.deepEqual(
+        harness.events
+          .flatMap((event) =>
+            event.type === "message.updated" && event.message.role === "assistant"
+              ? [event.message.text]
+              : [],
+          )
+          .filter((text, index, all) => all.indexOf(text) === index),
+        ["Fresh reply"],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // Default display sends the first pre-tool thinking block empty; a blank update is never promoted.
   const update = "Found it: the memory file is the cause.";
   it.effect.each([
