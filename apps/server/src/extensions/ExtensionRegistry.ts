@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Node filesystem and package installation boundary for trusted host extensions.
+// oxlint-disable effecttsgo/node-builtin-import -- Node filesystem and package installation boundary for trusted host extensions.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";

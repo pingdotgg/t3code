@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The server owns Windows jobs and loads native dependencies from its packaged runtime.
 import * as NodeModule from "node:module";
 
 let binding: typeof import("ffi-rs") | undefined;

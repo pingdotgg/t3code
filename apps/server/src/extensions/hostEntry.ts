@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Extracts the standalone worker for execution by managed Node.
+// oxlint-disable effecttsgo/node-builtin-import -- Extracts the standalone worker for execution by managed Node.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

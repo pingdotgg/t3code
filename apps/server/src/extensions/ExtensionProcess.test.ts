@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-// @effect-diagnostics nodeBuiltinImport:off -- Real IPC and helper-process lifetimes are the behavior under test.
+// oxlint-disable effecttsgo/node-builtin-import -- Real IPC and helper-process lifetimes are the behavior under test.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
@@ -118,7 +118,7 @@ it.live("cancels nested service calls and closes helper processes on stop and cr
           await closed;
         }
       } finally {
-        await Promise.all(children.map((child) => child.stop()));
+        for (const child of children) await child.stop();
         for (const pid of helperPids) {
           try {
             process.kill(pid, "SIGKILL");

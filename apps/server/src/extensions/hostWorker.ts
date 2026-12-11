@@ -1,5 +1,4 @@
-// @effect-diagnostics globalTimers:off -- IPC requests own their deadlines until response, cancellation, or disconnect.
-// @effect-diagnostics nodeBuiltinImport:off -- This is the unsandboxed extension subprocess entrypoint.
+// oxlint-disable effecttsgo/global-timers -- IPC requests own their deadlines until response, cancellation, or disconnect.
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as NodeAsyncHooks from "node:async_hooks";
 import * as NodeURL from "node:url";

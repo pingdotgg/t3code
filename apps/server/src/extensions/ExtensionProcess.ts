@@ -1,5 +1,5 @@
-// @effect-diagnostics globalTimers:off -- Node IPC deadlines are owned by the child process lifecycle.
-// @effect-diagnostics nodeBuiltinImport:off -- Owns the extension subprocess and its Node IPC boundary.
+// oxlint-disable effecttsgo/global-timers -- Node IPC deadlines are owned by the child process lifecycle.
+// oxlint-disable effecttsgo/node-builtin-import -- Owns the extension subprocess and its Node IPC boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as Schema from "effect/Schema";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";

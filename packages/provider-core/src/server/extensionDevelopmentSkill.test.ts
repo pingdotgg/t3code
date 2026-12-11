@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Verifies the bundled skill matches the repository's discoverable SKILL.md.
+// oxlint-disable effecttsgo/node-builtin-import -- Verifies the bundled skill matches the repository's discoverable SKILL.md.
 import * as NodeFS from "node:fs";
 import { it, expect } from "vite-plus/test";
 import {

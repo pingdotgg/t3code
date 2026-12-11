@@ -23,6 +23,7 @@ export const run = Effect.fn("ExtensionEvents.run")(function* (
         cause,
       ),
     ),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- The scoped subscription reconnects until the extension service shuts down.
     Effect.retry(Schedule.exponential("1 second")),
   );
 });

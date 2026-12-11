@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises emitted host resources with an ordinary Node subprocess.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises emitted host resources with an ordinary Node subprocess.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
