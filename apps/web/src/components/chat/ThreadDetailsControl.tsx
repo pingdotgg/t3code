@@ -24,6 +24,9 @@ const parts = {
     THREAD_DETAILS_PANEL_ROW_CLASS,
     "h-auto min-h-8 items-start pt-1.5 pb-0 disabled:opacity-100 sm:h-auto [&>svg]:mt-px",
   ),
+  // A pull request's title line, set above its checks; the row around it owns the hover.
+  heading:
+    "h-5 w-full min-w-0 justify-start rounded-md border-transparent text-left text-[13px] font-medium text-foreground/80 hover:text-foreground",
   select: THREAD_DETAILS_PANEL_SELECT_ROW_CLASS,
   primary: THREAD_DETAILS_PANEL_SPLIT_PRIMARY_CLASS,
   secondary: THREAD_DETAILS_PANEL_SPLIT_SECONDARY_CLASS,
