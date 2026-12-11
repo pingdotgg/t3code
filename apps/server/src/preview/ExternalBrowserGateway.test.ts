@@ -5,7 +5,6 @@ import { expect, it } from "@effect/vitest";
 import {
   AuthBrowserHostServeScope,
   AuthPreviewOperateScope,
-  AuthSessionId,
   EXTERNAL_BROWSER_PROTOCOL_VERSION,
   EXTERNAL_BROWSER_WS_ROUTE,
   EnvironmentId,
@@ -13,10 +12,10 @@ import {
   ProviderInstanceId,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   ThreadId,
-  type AuthEnvironmentScope,
   ExternalBrowserWsServerMessage,
   type ExternalBrowserWsClientMessage,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -29,10 +28,13 @@ import * as Socket from "effect/socket/Socket";
 import { HttpRouter } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ExternalBrowserGateway from "./ExternalBrowserGateway.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -54,8 +56,9 @@ const agentScope = {
 
 const layerDependencies = Layer.mergeAll(
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-external-browser-" }),
-  Layer.mock(ServerEnvironment.ServerEnvironment)({
+  Layer.succeed(ServerEnvironment.ServerEnvironment, {
     getEnvironmentId: Effect.succeed(environmentId),
+    getDescriptor: Effect.die("the gateway reads only the environment id"),
   }),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
@@ -169,38 +172,17 @@ it.effect("a paired browser that says hello serves the agent's preview requests"
   }).pipe(Effect.provide(layerDependencies)),
 );
 
-const makeAuth = (session: {
-  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
-  readonly proofKeyThumbprint?: string;
-  readonly error?: EnvironmentAuth.ServerAuthCredentialError;
-}) =>
-  Layer.merge(
-    Layer.mock(EnvironmentAuth.EnvironmentAuth, {
-      authenticateWebSocketUpgrade: () =>
-        session.error
-          ? Effect.fail(session.error)
-          : Effect.succeed({
-              sessionId: AuthSessionId.make("extension-test"),
-              subject: "extension-test",
-              method: "bearer-access-token",
-              scopes: session.scopes,
-              ...(session.proofKeyThumbprint === undefined
-                ? {}
-                : { proofKeyThumbprint: session.proofKeyThumbprint }),
-            }),
-    }),
-    Layer.mock(SessionStore.SessionStore, {
-      cookieName: "test",
-      legacyCookieName: undefined,
-      awaitInvalidation: () => Effect.never,
-    }),
-  );
+const layerAuth = EnvironmentAuth.layer.pipe(
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerEnvironment.layerIdentity),
+);
 
 it.effect.each([
   {
     session: "a preview operator without browser-host:serve",
     scopes: [AuthPreviewOperateScope],
-    proofKeyThumbprint: "key-1",
     status: 403,
   },
   {
@@ -208,28 +190,32 @@ it.effect.each([
     scopes: [AuthBrowserHostServeScope],
     status: 401,
   },
-  {
-    session: "no credential",
-    scopes: [],
-    error: new EnvironmentAuth.ServerAuthMissingCredentialError({}),
-    status: 401,
-  },
+  { session: "no credential", scopes: undefined, status: 401 },
 ])("refuses a browser host socket from $session", (testCase) =>
   Effect.gen(function* () {
-    let served = 0;
-    const gateway = Layer.mock(ExternalBrowserGateway.ExternalBrowserGateway)({
-      serveSocket: () => {
-        served++;
-        return Effect.die("an unauthorized socket must not be served");
-      },
-    });
+    const { gateway } = yield* startGateway(yield* Effect.scope);
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const sessions = yield* SessionStore.SessionStore;
+    const clock = yield* Clock.Clock;
+    const headers: Record<string, string> = { upgrade: "websocket" };
+    if (testCase.scopes !== undefined) {
+      const { token } = yield* auth.issueSession({ scopes: testCase.scopes });
+      headers.authorization = `Bearer ${token}`;
+    }
     const handler = yield* Effect.acquireRelease(
       Effect.sync(() =>
         HttpRouter.toWebHandler(
           ExternalBrowserGateway.routeLayer.pipe(
-            Layer.provide(gateway),
+            Layer.provide(Layer.succeed(ExternalBrowserGateway.ExternalBrowserGateway, gateway)),
             Layer.provide(NodeHttpPlatform.layer.pipe(Layer.provideMerge(NodeServices.layer))),
-            Layer.provideMerge(makeAuth(testCase)),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth),
+                Layer.succeed(SessionStore.SessionStore, sessions),
+                // The sessions were issued on the test clock, so the route reads the same one.
+                Layer.succeed(Clock.Clock, clock),
+              ),
+            ),
           ),
           { disableLogger: true },
         ),
@@ -237,15 +223,11 @@ it.effect.each([
       ({ dispose }) => Effect.promise(dispose),
     );
     const response = yield* Effect.promise(() =>
-      handler.handler(
-        new Request(`http://t3.test${EXTERNAL_BROWSER_WS_ROUTE}`, {
-          headers: { upgrade: "websocket" },
-        }),
-      ),
+      handler.handler(new Request(`http://t3.test${EXTERNAL_BROWSER_WS_ROUTE}`, { headers })),
     );
     expect(response.status).toBe(testCase.status);
-    expect(served).toBe(0);
-  }),
+    expect((yield* gateway.snapshot).hosts).toEqual([]);
+  }).pipe(Effect.provide(layerAuth.pipe(Layer.provideMerge(layerDependencies)))),
 );
 
 it.effect("a browser cannot claim a built-in host's id or another session's browser", () =>

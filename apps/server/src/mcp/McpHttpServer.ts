@@ -485,6 +485,8 @@ const SNAPSHOT_TEXT_FLOOR_CHARS = 2_000;
 const MAX_SNAPSHOT_LOG_ENTRIES = 40;
 const MAX_SNAPSHOT_LOG_TEXT_CHARS = 500;
 const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
+const PICTURE_WITHHELD =
+  "No picture was captured: the agent's tab was not the visible tab in the user's browser, so the screenshot was withheld. The page text above is current.";
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
@@ -806,16 +808,13 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
               const { screenshot, fullScreenshot, ...page } = snapshot;
               const includeImage = payload?.includeImage === true;
               const needsPixels = payload?.save === true || includeImage;
-              if (needsPixels && (screenshot.mimeType !== "image/png" || !screenshot.data)) {
-                return yield* new OrchestratorMcpFailure({
-                  code: "invalid_request",
-                  message: "Preview snapshot did not contain requested PNG pixels.",
-                });
-              }
               const png =
-                needsPixels && screenshot.data
+                needsPixels && screenshot.mimeType === "image/png" && screenshot.data
                   ? new Uint8Array(Buffer.from(screenshot.data, "base64"))
                   : undefined;
+              // The user's own browser withholds a capture it cannot trust, as of a tab behind
+              // another; what it read of the page still answers.
+              const pictureWithheld = needsPixels && png === undefined;
               const screenshotPath =
                 payload?.save === true && png
                   ? yield* saveScreenshot(
@@ -849,10 +848,11 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
               const bounded = boundSnapshotMetadata(metadata);
               return new McpSchema.CallToolResult({
                 isError: false,
-                structuredContent:
-                  bounded.omitted.length === 0
-                    ? bounded.value
-                    : { ...bounded.value, omitted: bounded.omitted },
+                structuredContent: {
+                  ...bounded.value,
+                  ...(bounded.omitted.length === 0 ? {} : { omitted: bounded.omitted }),
+                  ...(pictureWithheld ? { pictureWithheld: PICTURE_WITHHELD } : {}),
+                },
                 content: [
                   {
                     type: "text",
@@ -869,6 +869,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                           text: `Snapshot text was bounded. Omitted: ${bounded.omitted.join("; ")}.`,
                         },
                       ]),
+                  ...(pictureWithheld ? [{ type: "text" as const, text: PICTURE_WITHHELD }] : []),
                   ...(includeImage && png
                     ? [{ type: "image" as const, data: png, mimeType: "image/png" as const }]
                     : []),
