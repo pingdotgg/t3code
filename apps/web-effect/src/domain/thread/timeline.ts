@@ -671,6 +671,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     fields: Schema.Array(Schema.Struct({ label: Schema.String, value: Schema.String })),
     traceSummary: Schema.String,
     conversationHint: Schema.NullOr(Schema.String),
+    /** apps/web's icon for a settled report: waiting in the thread that asked, sent, or not. */
+    outcome: Schema.Literals(["pending", "elsewhere", "sent", "not-sent"]),
     ...RequestState,
   },
   LinkRequest: {
@@ -3161,7 +3163,13 @@ export function projectThreadSnapshot(
       }
       case "feedback_request": {
         const display = feedbackRequestDisplay(item, visible.visibility, encode);
-        card("standalone", display.kind, () =>
+        const outcome =
+          display.kind === "answered"
+            ? display.outcome
+            : display.kind === "pending-elsewhere"
+              ? "elsewhere"
+              : "pending";
+        card("standalone", outcome, () =>
           ThreadRow.FeedbackRequest({
             id: item.id,
             threadId: item.threadId,
@@ -3173,6 +3181,7 @@ export function projectThreadSnapshot(
               item.conversationTrace === undefined
                 ? null
                 : feedbackConversationHint(item.conversationTrace, encode),
+            outcome,
             pending: display.kind === "pending",
             statusLabel: display.kind === "pending" ? "" : display.label,
           }),

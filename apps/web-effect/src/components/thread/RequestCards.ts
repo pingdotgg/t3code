@@ -25,12 +25,13 @@ import type { M as Messages } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 
 import * as ThreadApi from "../../services/ThreadApi.ts";
-import { Check, Link as LinkIcon, MessageSquare } from "lucide";
+import { Check, ChevronDown, Link as LinkIcon, Lock, MessageSquare, Minus } from "lucide";
 
 import {
   Alert,
   Button,
   Card,
+  Collapsible,
   Input,
   LucideIcon,
   type LucideIconNode,
@@ -60,6 +61,7 @@ const SecretCardMessage = UiSchema.TaggedEnum({
 
 const FeedbackCardMessage = UiSchema.TaggedEnum({
   ToggledConversation: { checked: Schema.Boolean },
+  ToggledReport: { open: Schema.Boolean },
   PressedAnswer: { answer: Schema.Literals(["send", "decline"]) },
   ...answerCases,
 });
@@ -215,6 +217,72 @@ function answered<M>(
     );
 }
 
+const FEEDBACK_ICONS = { pending: Lock, elsewhere: Lock, sent: Check, "not-sent": Minus };
+
+/** apps/web's settled feedback report: a work-log row that opens the report it drafted. */
+function answeredFeedback(
+  h: Html.H<typeof FeedbackCardMessage.Type>,
+  m: Messages,
+  row: Pick<
+    typeof ThreadRow.cases.FeedbackRequest.Type,
+    "id" | "outcome" | "statusLabel" | "fields" | "traceSummary"
+  >,
+  open: boolean,
+) {
+  return Collapsible.Root(h, {
+    key: `feedback:${row.id}`,
+    props: { open },
+    onEmit: Collapsible.events(h, {
+      onToggle: (next) => FeedbackCardMessage.ToggledReport({ open: next }),
+    }),
+    view: (report) =>
+      report
+        .root(
+          h.div.attr("data-timeline-row", "request").attr("data-v2-item-type", "feedback_request"),
+        )
+        .children(
+          report
+            .trigger(
+              h.button.class(
+                "group/timeline-row relative flex min-h-6 w-full min-w-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-sm leading-relaxed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+              ),
+            )
+            .children(
+              h.span
+                .class("flex size-6 shrink-0 items-center justify-center text-icon-muted")
+                .children(LucideIcon(h, FEEDBACK_ICONS[row.outcome], { size: 14 })),
+              h.span
+                .class("min-w-0 flex-1 truncate text-secondary-label")
+                .children(`${m(msg("Feedback for the T3 team"))} · ${m(row.statusLabel)}`),
+              h.span
+                .attr("aria-hidden", "true")
+                .class("flex shrink-0 text-icon-muted")
+                .children(LucideIcon(h, ChevronDown, { size: 14 })),
+            ),
+          report
+            .panel(h.div.class("flex min-w-0 flex-col gap-2 pt-2 pb-1 pl-5"))
+            ?.children(
+              h.dl
+                .class("grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm")
+                .children(
+                  row.fields.flatMap((field) => [
+                    h.dt
+                      .key(`${field.label}:t`)
+                      .class("text-muted-foreground")
+                      .children(m(field.label)),
+                    h.dd
+                      .key(`${field.label}:d`)
+                      .class("min-w-0 wrap-anywhere text-foreground")
+                      .children(m(field.value)),
+                  ]),
+                ),
+              row.traceSummary.length > 0 &&
+                h.p.class("text-xs text-muted-foreground").children(m(row.traceSummary)),
+            ) ?? null,
+        ),
+  });
+}
+
 /**
  * An agent's request for a secret. The value goes to the server's secret store, never the chat.
  * The values are `Redacted`, so the Router never writes this card's state into history.
@@ -350,14 +418,17 @@ export const FeedbackRequestCard = Html.component({
   model: Schema.Struct({
     includeConversation: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
+    /** A settled report's preview is open. */
+    open: Schema.Boolean,
   }),
   message: FeedbackCardMessage,
   reads: { i18n: I18n },
 })
   .make({
-    init: () => ({ includeConversation: false, error: null }),
+    init: () => ({ includeConversation: false, error: null, open: false }),
     update: {
       ToggledConversation: ($, { checked }) => $.evolve({ includeConversation: checked }),
+      ToggledReport: ($, { open }) => $.evolve({ open }),
       PressedAnswer: ($, { answer }) =>
         $.evolve({ error: null }).run(
           AnswerFeedback.make({
@@ -373,7 +444,7 @@ export const FeedbackRequestCard = Html.component({
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const row = h.props;
-      if (!row.pending) return answered(h, m, m(msg("Feedback for the T3 team")), row.statusLabel);
+      if (!row.pending) return answeredFeedback(h, m, row, model.open);
       const disabled = h.isRunning(AnswerFeedback) || !row.canAnswer;
       // apps/web PendingFeedbackRequest.
       return Card.Root(h)
