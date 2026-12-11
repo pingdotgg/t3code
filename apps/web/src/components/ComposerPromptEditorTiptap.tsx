@@ -104,6 +104,7 @@ import {
   serializedMarkdownOffset,
   serializeSelection,
   skillChipReplacements,
+  slashSkillMatches,
   splitOrLiftListItem,
   surroundSelectionWithMark,
   stepCaretAcrossStyledEdge,
@@ -1479,11 +1480,20 @@ function ComposerPromptEditorTiptapInner(
       token?.type === "mention" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
       (token?.type === "model" && isKnownModel(token.instanceId, token.model));
+    const slashSkills = literalText
+      ? []
+      : slashSkillMatches(text, (name) => skillLabelFor(name) !== null);
     const lastToken = tokens.at(-1);
-    if (isChip(lastToken) && lastToken?.end === text.length) {
+    if (
+      (isChip(lastToken) && lastToken?.end === text.length) ||
+      slashSkills.at(-1)?.end === text.length
+    ) {
       text += " ";
     }
-    if (!onNewLine && isChip(tokens[0]) && tokens[0]?.start === 0) {
+    if (
+      !onNewLine &&
+      ((isChip(tokens[0]) && tokens[0]?.start === 0) || slashSkills[0]?.start === 0)
+    ) {
       const map = serializeEditorDoc(view.state.doc);
       const offset = flatToMarkdown(map, pmToFlat(map, view.state.selection.from));
       if (offset > 0 && !/\s/.test(map.value[offset - 1]!)) text = ` ${text}`;
@@ -1504,7 +1514,14 @@ function ComposerPromptEditorTiptapInner(
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
-        { styling: richText, blocks: !nested, literalText, literalLength, isKnownModel },
+        {
+          styling: richText,
+          blocks: !nested,
+          literalText,
+          literalLength,
+          isKnownModel,
+          slashSkills: true,
+        },
         (content) => {
           editorInstance
             .chain()
@@ -2482,6 +2499,7 @@ function insertMarkdownParagraphs(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    slashSkills?: boolean;
   },
   insertContent: (content: JSONContent[] | JSONContent) => void,
 ): void {

@@ -347,6 +347,30 @@ it("keeps unknown dollar names editable when restoring and pasting a draft", asy
   expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
 });
 
+// Dictation apps paste a spoken "slash babysit" as plain text.
+it.each([
+  ["/babysit check CI.", "$babysit check CI.", 1],
+  ["Then run /babysit.", "Then run $babysit.", 1],
+  ["/babysit", "$babysit ", 1],
+  ["open src/babysit, /babysit/x and /notaskill", "open src/babysit, /babysit/x and /notaskill", 0],
+  ["`/babysit`", "`/babysit`", 0],
+  ["```\n/babysit\n```", "```\n/babysit\n```", 0],
+])("pastes %j as %j with %i skill chip", async (pasted, expected, chipCount) => {
+  await using screen = await mountEditor("", true, [babysit]);
+  const { editor } = screen;
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", pasted);
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+  let chips = 0;
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === "composer-skill") chips += 1;
+  });
+  expect(chips).toBe(chipCount);
+});
+
 // regression: #25180 Tiptap's paste rules styled the pasted text a second time
 it.each([
   "Read https://example.com/_handle_/status/1 and open src/__test__.tsx",

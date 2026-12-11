@@ -52,7 +52,7 @@ import {
   type RichTextMark,
 } from "~/composer-rich-text";
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
-import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
+import { composerMathRanges, SKILL_TRAILING_BOUNDARY } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
 
 export type SkillMeta = { label: string; description: string | null };
@@ -65,6 +65,21 @@ interface ChipResolver {
 }
 
 const NO_MODELS: IsKnownModel = () => false;
+
+const SLASH_SKILL_REGEX = new RegExp(
+  String.raw`(^|\s)\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
+  "gu",
+);
+
+/** `/name` of a known skill, as a dictation app pastes a spoken "slash name". */
+export function slashSkillMatches(text: string, isSkill: (name: string) => boolean) {
+  return [...text.matchAll(SLASH_SKILL_REGEX)]
+    .filter((match) => isSkill(match[2]!))
+    .map((match) => {
+      const start = match.index + match[1]!.length;
+      return { start, end: match.index + match[0].length, name: match[2]! };
+    });
+}
 
 const MARK_NESTING_ORDER: RichTextMark[] = ["strike", "bold", "italic", "code"];
 
@@ -933,6 +948,7 @@ export function buildTiptapContent(
     literalLength?: number;
     isKnownModel?: IsKnownModel;
     underscoreEmphasis?: boolean;
+    slashSkills?: boolean;
   },
 ): Record<string, unknown>[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
@@ -977,7 +993,20 @@ export function buildTiptapContent(
       }
       return splitPromptIntoComposerSegments(chunk.text)
         .map((segment) => {
-          if (segment.type === "text") return segment.text;
+          if (segment.type === "text") {
+            if (!options?.slashSkills) return segment.text;
+            let text = "";
+            let cursor = 0;
+            const isSkill = (name: string) => chips.skill(name) !== null;
+            for (const { start, end, name } of slashSkillMatches(segment.text, isSkill)) {
+              const source = segment.text.slice(start, end);
+              atoms.push(atomJsonForSegment({ type: "skill", name, source }, chips)!);
+              atomSources.push(source);
+              text += segment.text.slice(cursor, start) + sentinel;
+              cursor = end;
+            }
+            return text + segment.text.slice(cursor);
+          }
           const atom = atomJsonForSegment(segment, chips);
           if (!atom) return segment.source;
           atoms.push(atom);
