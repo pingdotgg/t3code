@@ -892,9 +892,11 @@ const make = Effect.gen(function* () {
         );
       }
     }
-    yield* settings.value.updateProjectMcpServer(projectId, name, null);
-    // Open relays to it end, as when one of the environment's servers goes.
-    if (own.type === "http" && Option.isSome(gateway)) yield* gateway.value.serverChanged(name);
+    // Once the removal commits, open relays to it must end, as when one of the environment's goes.
+    yield* Effect.gen(function* () {
+      yield* settings.value.updateProjectMcpServer(projectId, name, null);
+      if (own.type === "http" && Option.isSome(gateway)) yield* gateway.value.serverChanged(name);
+    }).pipe(Effect.uninterruptible);
   });
 
   return McpSignIn.of({
