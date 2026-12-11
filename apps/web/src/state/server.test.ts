@@ -1,4 +1,5 @@
 import {
+  AVAILABLE_CONNECTION_STATE,
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
@@ -11,20 +12,23 @@ import {
   compileResolvedKeybindingsConfig,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { environmentCatalog } from "../connection/catalog";
 import {
   shouldSubscribeEnvironmentThemes,
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
 } from "../connection/runtime";
 import { resolveShortcutCommand } from "../keybindings";
-import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
+import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import {
   createProviderLastCheckedAtAtom,
   createShortcutKeybindingsAtom,
   latestProviderCheckedAt,
   primaryRelayTracingAllowedAtom,
+  primaryServerKeybindingsAtom,
   providerManualRefreshStampAtom,
   serverEnvironment,
 } from "./server";
@@ -92,6 +96,54 @@ afterEach(() => {
 });
 
 describe("createShortcutKeybindingsAtom", () => {
+  it("uses this computer's saved service shortcuts when the built-in server is off", () => {
+    const connected = AsyncResult.success({
+      ...AVAILABLE_CONNECTION_STATE,
+      phase: "connected" as const,
+      desired: true,
+    });
+    const savedConnections = [A, B].map(
+      (environmentId) =>
+        [
+          environmentId,
+          {
+            target: new BearerConnectionTarget({
+              environmentId,
+              label: environmentId,
+              connectionId: environmentId,
+            }),
+            enabled: true,
+            profile: Option.none(),
+          },
+        ] as const,
+    );
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [
+          environmentCatalog.catalogAtom,
+          AsyncResult.success({
+            isReady: true,
+            entries: new Map(savedConnections),
+          }),
+        ],
+        [hostEnvironmentIdAtom, B],
+        [environmentCatalog.stateAtom(A), connected],
+        [environmentCatalog.stateAtom(B), connected],
+        [serverEnvironment.configValueAtom(A), config(STALE)],
+        [serverEnvironment.configValueAtom(B), config(SWAPPED)],
+      ],
+    });
+    registries.push(registry);
+
+    expect(
+      resolveShortcutCommand(
+        { key: "n", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false },
+        registry.get(primaryServerKeybindingsAtom),
+        { platform: "MacIntel" },
+      ),
+    ).toBe("chat.newLocal");
+  });
+
   it("updates shortcuts from the first connected, configured environment without a primary", () => {
     const harness = makeHarness({});
     const aConfig = config(STALE);
