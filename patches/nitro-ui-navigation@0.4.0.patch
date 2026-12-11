@@ -50,7 +50,7 @@ index 4f57d30cf4068244b6e737486e198e021a1b5325..5b74ecab78876aceefb0cac93c4a74fe
          UIErrorHandler.report(error)
        }
 diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6f2fc6be3 100644
+index c226d16550bdb66acfe23c318cd2719a58445beb..6f83164fe94cdea4379ea543b79e872784fc23d4 100644
 --- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
 @@ -47,6 +47,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
@@ -239,7 +239,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
    }
  
    private func setControllers(_ controllers: [UIViewController], in column: SplitColumn, animated: Bool) {
-@@ -384,6 +451,30 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -384,6 +451,37 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      column.navigation.setViewControllers(controllers, animated: animated)
    }
  
@@ -256,6 +256,13 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
 +          UIErrorHandler.report(error)
 +        }
 +      }
++      // A listener can close the inspector as the back action starts. UIKit holds a column change until a
++      // running transition ends, so the inspector closes alongside it instead.
++      if updatesInspectorSoon, !inspectorVisible, showsInspectorColumn,
++        let coordinator = column.navigation.transitionCoordinator
++      {
++        coordinator.animate(alongsideTransition: { [weak self] _ in self?.updateInspector() })
++      }
 +    }
 +    // A back swipe can still be cancelled until the finger lifts.
 +    if let coordinator = column.navigation.transitionCoordinator, coordinator.isInteractive {
@@ -270,7 +277,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
    private func didShow(in column: SplitColumn) {
      let count = column.navigation.viewControllers.count
      let removedCount = column.expectedCount - count
-@@ -413,15 +504,56 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -413,15 +511,56 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -329,7 +336,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
        }
        return
      }
-@@ -437,12 +569,116 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -437,12 +576,116 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func didHideInspector() {
@@ -449,7 +456,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
    // The user closed the inspector. React hears of it here and hides it as well.
    private func didCloseInspector() {
      showsInspectorColumn = false
-@@ -457,14 +693,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -457,14 +700,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -653,7 +660,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
    // A layout can be one of several in a row, and React must not change the split in the middle of one.
    private func reportDisplayModeSoon() {
      if reportsDisplayModeSoon { return }
-@@ -477,9 +902,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -477,9 +909,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func reportDisplayMode() {
