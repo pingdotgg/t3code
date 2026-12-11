@@ -523,6 +523,10 @@ const makeChangeSignal = () => {
 };
 type ChangeSignal = ReturnType<typeof makeChangeSignal>;
 
+const flushMicrotasks = function* () {
+  for (let turn = 0; turn < 30; turn++) yield* Effect.promise(() => Promise.resolve());
+};
+
 const makeTestPictureInPictureWindow = (loadURL: () => Promise<void> = async () => undefined) => {
   const listeners = new Map<string, () => void>();
   const webContentsListeners = new Map<string, () => void>();
@@ -2585,6 +2589,7 @@ describe("PreviewManager", () => {
       const events = new Map<string, Array<(...args: unknown[]) => void>>();
       const ipcListeners = new Map<string, (event: unknown, ...args: unknown[]) => void>();
       const capturePage = vi.fn(async () => ({
+        toBitmap: () => Buffer.alloc(0),
         toJPEG: () => Buffer.from("annotation"),
         toDataURL: () => "data:image/png;base64,YW5ub3RhdGlvbg==",
         getSize: () => ({ width: 10, height: 10 }),

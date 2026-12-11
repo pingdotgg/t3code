@@ -69,6 +69,7 @@ const makeHarness = Effect.fn("makeHarness")(function* () {
         stderr: Stream.empty,
         all: Stream.empty,
         exitCode: Deferred.await(exitCode),
+        exitStatus: Effect.map(Deferred.await(exitCode), (code) => ({ _tag: "Exited", code })),
         isRunning: Deferred.isDone(exitCode).pipe(Effect.map((done) => !done)),
         kill: () =>
           Deferred.succeed(killed, undefined).pipe(
