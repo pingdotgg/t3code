@@ -3628,7 +3628,6 @@
   "2623428ac6566efa": [["count"], " h"],
   "0494da6b334ce1dc": [["count"], " d"],
   "99176868269d7231": "Más",
-  "d45dc451f6f567a2": "Organizar",
   "768276567a03861e": "Resolver",
   "9d8419ae066f8832": "Reordenar",
   "a0e3354bdf2fe7d5": "Fijar",
@@ -23015,6 +23014,8 @@
     ["host"],
     " no aceptó el inicio de sesión de este dispositivo. Reintenta o cierra sesión en T3 Connect y vuelve a iniciar sesión."
   ],
+  "1edad5312c6b1b63": ["Reordenar el mensaje en cola ", ["position"]],
+  "32f0cde520fa2f89": "Abrir automatización",
   "57b997ea239b01eb": "El entorno no recibió credenciales para esta solicitud.",
   "4e35f20768655e8d": "La sesión del entorno ha caducado.",
   "3db2fe8775c0c11c": "La sesión del entorno fue revocada.",
@@ -23343,8 +23344,6 @@
   "1d0c0c1419decff5": "Fijar",
   "aefb74928bd5de6a": "Resolver",
   "4412f47232ce48f8": "Transferir",
-  "1edad5312c6b1b63": ["Reordenar el mensaje en cola ", ["position"]],
-  "32f0cde520fa2f89": "Abrir automatización",
   "079c938b15263152": [
     [
       "count",
@@ -23354,5 +23353,7 @@
         "other": [["shown"], " hilos con pull request"]
       }
     ]
-  ]
+  ],
+  "41c31c6ea26aba37": "Organizar",
+  "cdba86ce40c29852": "Transferir"
 }

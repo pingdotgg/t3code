@@ -3603,7 +3603,6 @@
   "2623428ac6566efa": [["count"], " h"],
   "0494da6b334ce1dc": [["count"], " d"],
   "99176868269d7231": "Mer",
-  "d45dc451f6f567a2": "Ordna",
   "768276567a03861e": "Markera som klar",
   "9d8419ae066f8832": "Ändra ordning",
   "a0e3354bdf2fe7d5": "Fäst",
@@ -22856,6 +22855,8 @@
     ["host"],
     " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från T3 Connect och logga in igen."
   ],
+  "1edad5312c6b1b63": ["Ändra ordning på köat meddelande ", ["position"]],
+  "32f0cde520fa2f89": "Öppna automatisering",
   "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
   "4e35f20768655e8d": "Miljösessionen har gått ut.",
   "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
@@ -23184,8 +23185,6 @@
   "1d0c0c1419decff5": "Fäst",
   "aefb74928bd5de6a": "Markera som klar",
   "4412f47232ce48f8": "Lämna över",
-  "1edad5312c6b1b63": ["Ändra ordning på köat meddelande ", ["position"]],
-  "32f0cde520fa2f89": "Öppna automatisering",
   "079c938b15263152": [
     [
       "count",
@@ -23195,5 +23194,7 @@
         "other": [["shown"], " trådar med pull request"]
       }
     ]
-  ]
+  ],
+  "41c31c6ea26aba37": "Organisera",
+  "cdba86ce40c29852": "Lämna över"
 }
