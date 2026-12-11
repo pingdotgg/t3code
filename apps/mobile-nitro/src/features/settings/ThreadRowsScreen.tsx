@@ -32,7 +32,11 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
-import { threadListEnvironmentsAtom, workspaceConnections } from "../../state/threadList.ts";
+import {
+  environmentServerConfigsAtom,
+  threadListEnvironmentsAtom,
+  workspaceConnections,
+} from "../../state/threadList.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -233,9 +237,15 @@ export function ThreadRowsScreen() {
     primaryEnvironment?.environmentLabel ?? m(msg({ context: "sample machine name" })`Workstation`);
   const remoteLabel = m(msg({ context: "sample machine name" })`Studio Mac`);
   const showsEnvironments = several ?? environments.length > 1;
+  const providerInstanceId = previewProviders[0]?.instanceId ?? FALLBACK_PROVIDER_INSTANCE_ID;
+  const provider = useAtomValue(environmentServerConfigsAtom)
+    .get(primaryEnvironment?.environmentId ?? SAMPLE_ENVIRONMENT_ID)
+    ?.providers.find((provider) => provider.instanceId === providerInstanceId);
+  const model = provider?.models.find((model) => model.isDefault) ?? provider?.models[0];
   const samples = previewThreads({
     environmentId: SAMPLE_ENVIRONMENT_ID,
-    providerInstanceId: previewProviders[0]?.instanceId ?? FALLBACK_PROVIDER_INSTANCE_ID,
+    providerInstanceId,
+    model: model?.slug,
     resolve: m,
     now: previewNow,
     random: seed === null ? null : seededPreviewRandom(seed),

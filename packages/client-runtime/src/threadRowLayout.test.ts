@@ -5,9 +5,11 @@ import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   moveSidebarRowToken,
   resolveSidebarRowLayout,
+  resolveSidebarRowLines,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   SIDEBAR_ROW_ITEMS,
+  sidebarRowItemForms,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowLayout,
@@ -34,6 +36,49 @@ describe("stored thread row layouts", () => {
     expect(layout.hidden.map((token) => token.id)).not.toContain("title");
     expect(layout.keepLines).toEqual([]);
     expect(resolveSidebarRowLayout(storedSidebarRowLayout(layout))).toEqual(layout);
+  });
+
+  it.each([
+    ["agents", "compact"],
+    ["agents:wide", "wide"],
+    ["agents:unknown", "compact"],
+  ])("parses %s as %s", (stored, form) => {
+    expect(resolveSidebarRowLayout({ bottom: [stored] }).bottom[0]).toMatchObject({
+      id: "agents",
+      form,
+    });
+  });
+
+  it("offers Provider forms in default-first order", () => {
+    expect(sidebarRowItemForms("agents")).toEqual(["compact", "wide"]);
+    for (const defaults of [undefined, MOBILE_DEFAULT_STORED_LAYOUT]) {
+      expect(resolveSidebarRowLayout({}, defaults).bottom).toContainEqual({
+        id: "agents",
+        key: "agents",
+        form: "compact",
+      });
+    }
+  });
+});
+
+describe("thread row folding", () => {
+  it.each([
+    { form: "compact", hasProvider: true, folds: true },
+    { form: "wide", hasProvider: true, folds: false },
+    { form: "wide", hasProvider: false, folds: true },
+  ])("$form Provider, present=$hasProvider, folds=$folds", ({ form, hasProvider, folds }) => {
+    const layout = resolveSidebarRowLayout({
+      middle: ["title"],
+      bottom: [`agents:${form}`, "spacer"],
+    });
+    const lines = resolveSidebarRowLines({
+      lines: layout,
+      titleLine: "middle",
+      keepLines: [],
+      hasContent: (token) => token.id === "title" || (token.id === "agents" && hasProvider),
+    });
+    expect(ids(lines.middle)).toEqual(form === "compact" ? ["title", "agents"] : ["title"]);
+    expect(lines.bottom).toEqual(folds ? null : layout.bottom);
   });
 });
 

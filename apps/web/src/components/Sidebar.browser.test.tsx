@@ -729,6 +729,61 @@ describe("sidebar thread card layout", () => {
   // Heights per thread state, in the order above, including the li's py-0.5.
   it.each([
     { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
+    {
+      name: "wide provider",
+      layout: {
+        bottom: [
+          "environment",
+          "spacer",
+          "terminals",
+          "subagents",
+          "pullRequest",
+          "issues",
+          "agents:wide",
+        ],
+      },
+      heights: [82, 82, 82, 82, 82],
+      showsModelName: true,
+    },
+    {
+      // A line holding only the provider's logo folds, and the logo joins the title's line.
+      name: "title on top, provider alone below",
+      layout: {
+        top: ["projectIcon", "title", "time"],
+        middle: [],
+        bottom: ["agents"],
+        hidden: [
+          "projectName",
+          "environment",
+          "branch",
+          "terminals",
+          "subagents",
+          "pullRequest",
+          "issues",
+        ],
+      },
+      heights: [40, 40, 40, 40, 40],
+    },
+    {
+      // With its model name, the provider keeps that line so the name has room.
+      name: "title on top, wide provider alone below",
+      layout: {
+        top: ["projectIcon", "title", "time"],
+        middle: [],
+        bottom: ["agents:wide"],
+        hidden: [
+          "projectName",
+          "environment",
+          "branch",
+          "terminals",
+          "subagents",
+          "pullRequest",
+          "issues",
+        ],
+      },
+      heights: [58, 58, 58, 58, 58],
+      showsModelName: true,
+    },
     // Heights are measured back at the 16px default, so the card must scale with its contents.
     {
       name: "default, 20px interface font",
@@ -1074,6 +1129,11 @@ describe("sidebar thread card layout", () => {
         ("reserved" in row ? row.reserved : heights)[index],
       );
       expect(overflowingParts(card), state).toEqual([]);
+      if ("showsModelName" in row && row.showsModelName) {
+        expect(card.textContent, state).toContain("GPT-5.4");
+      } else {
+        expect(card.textContent, state).not.toContain("GPT-5.4");
+      }
       const issueKey = card.querySelector<HTMLElement>(
         '[aria-label^="Issue ABCDE-1234"] span > span',
       );

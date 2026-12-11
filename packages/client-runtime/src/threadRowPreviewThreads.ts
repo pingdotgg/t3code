@@ -245,12 +245,15 @@ function previewProjects(
   ];
 }
 
+export const DEFAULT_PREVIEW_MODEL = "gpt-5.4";
+
 function previewThread(
   spec: PreviewSpec,
   index: number,
   context: {
     readonly environmentId: EnvironmentId;
     readonly providerInstanceId: ProviderInstanceId;
+    readonly model?: string | undefined;
     readonly projects: readonly [EnvironmentProject, EnvironmentProject];
     readonly resolve: M;
     readonly now: number;
@@ -274,7 +277,10 @@ function previewThread(
     projectId: project.id,
     title: title,
     providerInstanceId,
-    modelSelection: { instanceId: providerInstanceId, model: "preview" },
+    modelSelection: {
+      instanceId: providerInstanceId,
+      model: context.model ?? DEFAULT_PREVIEW_MODEL,
+    },
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: spec.branch,
@@ -365,6 +371,7 @@ function previewThread(
 export function previewThreads(input: {
   readonly environmentId: EnvironmentId;
   readonly providerInstanceId: ProviderInstanceId;
+  readonly model?: string | undefined;
   readonly resolve?: M;
   readonly now: number;
   readonly random: (() => number) | null;

@@ -33,14 +33,15 @@ export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEMS)[number]["id"];
 export type SidebarRowItemForm = "wide" | "compact" | "truncate" | "wrap";
 
 /**
- * Items with more than one look; the first form is the default. Environment and branch show as
- * icon and name ("wide") or icon only ("compact"); the title stays on one line ("truncate") or
- * wraps onto a second ("wrap").
+ * Items with more than one look, in default-first order. Environment, branch, and provider can
+ * show an icon alone ("compact") or with a name ("wide"). The title can stay on one line
+ * ("truncate") or wrap onto a second ("wrap").
  */
 const SIDEBAR_ROW_ITEM_FORMS: Partial<Record<SidebarRowItemId, ReadonlyArray<SidebarRowItemForm>>> =
   {
     environment: ["wide", "compact"],
     branch: ["wide", "compact"],
+    agents: ["compact", "wide"],
     title: ["truncate", "wrap"],
   };
 
@@ -292,10 +293,9 @@ export function withoutSidebarRowItem(
 export type SidebarRowVisibleLine = Exclude<SidebarRowLine, "hidden">;
 
 /**
- * What each line of a thread row holds, or null when it folds away. A line with nothing but
- * agents and spacers folds, and its agents join the title's line. A kept line holds its place
- * unless it has no items at all, which would only add an empty row to every card. A spacer counts:
- * a line holding only a spacer is a blank line someone asked for.
+ * What each line of a thread row holds, or null when it folds away. A line of only compact
+ * providers and spacers folds, and its providers join the title's line; a provider showing its
+ * model keeps its line. A kept line folds only when empty; a lone spacer is a blank line asked for.
  */
 export function resolveSidebarRowLines(input: {
   readonly lines: Readonly<Record<SidebarRowVisibleLine, ReadonlyArray<SidebarRowToken>>>;
@@ -312,13 +312,16 @@ export function resolveSidebarRowLines(input: {
       line !== input.titleLine &&
       !kept &&
       !tokens.some(
-        (token) => token.id !== "agents" && token.id !== "spacer" && input.hasContent(token),
+        (token) =>
+          token.id !== "spacer" &&
+          (token.id !== "agents" || token.form === "wide") &&
+          input.hasContent(token),
       )
     );
   };
   const folded = (["middle", "bottom"] as const).filter(folds);
   const foldedAgents = folded.flatMap((line) =>
-    input.lines[line].filter((token) => token.id === "agents"),
+    input.lines[line].filter((token) => token.id === "agents" && token.form !== "wide"),
   );
   const resolve = (line: SidebarRowVisibleLine) =>
     folded.includes(line as SidebarRowCollapsibleLine)

@@ -1606,21 +1606,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return prBadge;
       case "issues":
         return issueBadge;
-      case "agents":
+      case "agents": {
+        const showsModelName = token.form === "wide" || props.showsModelName;
         return (
           <span
             aria-hidden
             className={cn(
               "pointer-events-none inline-flex items-center gap-1",
-              props.showsModelName ? "min-w-0" : "shrink-0",
+              token.form === "wide"
+                ? sidebarRowItemFlexClassName(token, titleStretches)
+                : showsModelName
+                  ? "min-w-0"
+                  : "shrink-0",
             )}
           >
             {providerIcon}
-            {props.showsModelName ? (
+            {showsModelName ? (
               <span className="truncate text-secondary-label text-xs">{modelLabel}</span>
             ) : null}
           </span>
         );
+      }
       case "spacer":
         return <span className={sidebarRowItemFlexClassName(token, titleStretches)} />;
       case "time":
