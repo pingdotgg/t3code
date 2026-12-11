@@ -1,7 +1,6 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isWebhookDedupeTemplate } from "@t3tools/contracts";
-import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -16,9 +15,7 @@ import {
   type RuntimeMode,
   type ProviderInteractionMode,
   type ServerSettings,
-  type ThreadId,
 } from "@t3tools/contracts";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -36,7 +33,11 @@ import {
 } from "@t3tools/shared/projectSettings";
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
-import { formatDateTimeTimestamp, formatTimeOfDay } from "../../timestampFormat";
+import {
+  formatDateTimeTimestamp,
+  formatRelativeTime,
+  formatTimeOfDay,
+} from "../../timestampFormat";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -150,6 +151,7 @@ export interface DraftState {
   readonly modelSelection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly gateScript: string;
   readonly signatureEnabled: boolean;
   readonly signatureHeader: string;
   readonly signatureEncoding: "hex" | "base64";
@@ -354,6 +356,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     modelSelection: task.modelSelection,
     runtimeMode: task.runtimeMode,
     interactionMode: task.interactionMode,
+    gateScript: task.gateScript ?? "",
     ...(schedule.type === "webhook" && schedule.signature !== null
       ? {
           signatureEnabled: true,
@@ -378,18 +381,6 @@ export function taskToDraft(task: ScheduledTask): DraftState {
   };
 }
 
-export function moveDraftToThread(
-  draft: DraftState,
-  thread: { readonly id: ThreadId; readonly projectId: ProjectId },
-): DraftState {
-  return {
-    ...draft,
-    threadId: thread.id,
-    projectId: thread.projectId,
-    threadMode: draft.threadMode === "new_thread" ? "continue" : draft.threadMode,
-  };
-}
-
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */
 export function unbindDraftFromThread(draft: DraftState): DraftState {
   if (!draft.threadId) return draft;
@@ -402,31 +393,23 @@ export function unbindDraftFromThread(draft: DraftState): DraftState {
   };
 }
 
-export function changeDraftProject(draft: DraftState, projectId: string): DraftState {
+/** Back in the task's own project, its saved thread returns; a read-only picker can't offer it. */
+export function changeDraftProject(
+  draft: DraftState,
+  projectId: string,
+  saved: Pick<ScheduledTask, "projectId" | "threadId"> | null = null,
+): DraftState {
   if (projectId === draft.projectId) return draft;
+  if (saved?.threadId && projectId === saved.projectId && draft.threadMode !== "new_thread") {
+    return {
+      ...draft,
+      projectId,
+      threadId: saved.threadId,
+      baseRef: "",
+      existingWorktreePath: "",
+    };
+  }
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
-}
-
-/** Threads a task can move to. The current one is left out; the picker always shows it. */
-export function scheduledTaskDestinationThreads(
-  threads: ReadonlyArray<EnvironmentThreadShell>,
-  target: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: string;
-    readonly currentThreadId: ThreadId | null;
-    readonly query: string;
-  },
-): ReadonlyArray<EnvironmentThreadShell> {
-  const search = target.query.trim().toLocaleLowerCase();
-  return filterSearchableThreads(threads)
-    .filter(
-      (thread) =>
-        thread.environmentId === target.environmentId &&
-        thread.projectId === target.projectId &&
-        thread.id !== target.currentThreadId &&
-        thread.title.toLocaleLowerCase().includes(search),
-    )
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
 export function scheduledTaskDefaultModel(
@@ -483,4 +466,25 @@ export function defaultScheduledTaskProjectId<
       (scopedToProject ? scopedProjects[0] : undefined)
     )?.id ?? ""
   );
+}
+
+/** formatRelativeTime handles only the past; upcoming runs need future labels. */
+export function scheduledRelativeLabel(
+  value: string | null,
+  nowMs: number,
+  resolve: MessageResolver = m,
+): string {
+  if (!value) return resolve(msg("Not scheduled"));
+  const diffMs = new Date(value).getTime() - nowMs;
+  if (diffMs <= 0) {
+    const relative = formatRelativeTime(value, nowMs, resolve);
+    if (!relative) return resolve(msg("Not scheduled"));
+    return relative.label;
+  }
+  const minutes = Math.ceil(diffMs / 60_000);
+  if (minutes < 2) return resolve(msg("in under a minute"));
+  if (minutes < 60) return resolve(msg`in ${{ minutes }}m`);
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return resolve(msg`in ${{ hours }}h`);
+  return resolve(msg`in ${{ days: Math.round(hours / 24) }}d`);
 }

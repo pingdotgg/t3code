@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { FileFinder } from "@ff-labs/fff-node";
 import { it, afterEach, describe, expect } from "@effect/vitest";
@@ -355,6 +354,24 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("excludes the .git file of a linked worktree or submodule", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-gitfile-" });
+        const gitDirs = yield* makeTempDir({ prefix: "t3code-workspace-gitdirs-" });
+        yield* git(cwd, ["init", `--separate-git-dir=${gitDirs}/root`]);
+        yield* git(cwd, ["init", `--separate-git-dir=${gitDirs}/sub`, "vendor/sub"]);
+        yield* writeTextFile(cwd, ".gitmodules", "");
+        yield* writeTextFile(cwd, "vendor/sub/lib.ts", "export {};");
+
+        const result = yield* searchWorkspaceEntries({ cwd, query: "git", limit: 100 });
+        const paths = result.entries.map((entry) => entry.path);
+
+        expect(paths).toContain(".gitmodules");
+        expect(paths).not.toContain(".git");
+        expect(paths).not.toContain("vendor/sub/.git");
+      }),
+    );
+
     it.effect("indexes symlinked files and directories inside the workspace", () =>
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
@@ -377,6 +394,66 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           expect(searched.entries).toContainEqual(expect.objectContaining(entry));
           expect(listed.entries).toContainEqual(expect.objectContaining(entry));
         }
+      }),
+    );
+
+    it.effect("filters symlinked files by glob and exclusion words like fff", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-symlink-globs-" });
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, "src/index.ts", "export {};");
+        yield* fileSystem.symlink("src/index.ts", path.join(cwd, "index-link.ts"));
+        yield* fileSystem.symlink("index.ts", path.join(cwd, "src/nested-link.ts"));
+        const longLink = `${"a".repeat(200)}.md`;
+        yield* fileSystem.symlink("src/index.ts", path.join(cwd, longLink));
+        yield* writeTextFile(cwd, "keep.txt", "");
+        const search = (query: string) =>
+          searchWorkspaceEntries({ cwd, query, limit: 100, kind: "file" }).pipe(
+            Effect.map((result) => result.entries.map((entry) => entry.path).toSorted()),
+          );
+
+        expect(yield* search("*.ts")).toEqual([
+          "index-link.ts",
+          "src/index.ts",
+          "src/nested-link.ts",
+        ]);
+        expect(yield* search("**/nested-link.ts")).toEqual(["src/nested-link.ts"]);
+        expect(yield* search("*.ts !/src/")).toEqual(["index-link.ts"]);
+        expect(yield* search("*.{ts}")).toContain("index-link.ts");
+        expect(yield* search("*.ts !src/nested-link.ts")).toEqual([
+          "index-link.ts",
+          "src/index.ts",
+        ]);
+        expect(yield* search("*.ts !{i,q}{n,q}{d,q}{e,q}{x,q}{-,q}{l,q}*")).toEqual([
+          "src/index.ts",
+          "src/nested-link.ts",
+        ]);
+        expect(yield* search("!*.{ts}")).toEqual([longLink, "keep.txt"].toSorted());
+        expect(yield* search("!*.{ts,md}")).toEqual(["keep.txt"]);
+        // A backtracking regex would stall the server on this pattern against the long link.
+        expect(yield* search(`${"*a".repeat(12)}*b`)).toEqual([]);
+        expect(yield* search(`*${"{".repeat(20_000)}a${"}".repeat(20_000)}`)).toEqual([]);
+      }),
+    );
+
+    it.effect("keeps a short bang word as text for symlinked files like fff", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-symlink-bang-" });
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, "src/index.ts", "export {};");
+        yield* fileSystem.symlink("src/index.ts", path.join(cwd, "wow!!.ts"));
+
+        const result = yield* searchWorkspaceEntries({
+          cwd,
+          query: "!!",
+          limit: 100,
+          kind: "file",
+        });
+        expect(result.entries.map((entry) => entry.path)).toContain("wow!!.ts");
       }),
     );
   });

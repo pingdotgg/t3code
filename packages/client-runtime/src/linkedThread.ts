@@ -161,9 +161,12 @@ export function linkedThreadFailure(
     case "disabled":
       return {
         title: resolve(msg`Linked environments is off on ${{ via }}`),
-        detail: resolve(
-          msg`Turn it on in ${{ via }}'s Settings → Labs to read threads on the machines it links to.`,
-        ),
+        // Older versions turn links off in Labs; newer ones only by policy, which names itself.
+        detail:
+          serverMessage ||
+          resolve(
+            msg`Turn it on in ${{ via }}'s Settings → Labs to read threads on the machines it links to.`,
+          ),
         retryable,
       };
     case "unknown_link":
@@ -342,6 +345,7 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
               {
                 items: kept.thread.projection.visibleTurnItems,
                 subagents: kept.thread.projection.subagents,
+                messages: kept.thread.projection.messages,
               },
               loaded.nextCursor,
             );

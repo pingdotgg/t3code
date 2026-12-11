@@ -87,7 +87,8 @@ function themeRowStyles(theme: Theme) {
   let styles = themeRowStylesCache.get(theme);
   if (styles === undefined) {
     styles = {
-      screenBg: { background: theme.screen },
+      // Clear, so the row sits on its list's surface: the screen, or a split view's drawer.
+      screenBg: { background: theme.screenClear },
       selectedBg: { background: theme.splitSelection },
       separatorBg: { background: theme.separator },
       fallbackLabelBg: { background: theme.subtle, cornerRadius: 6 },
@@ -186,6 +187,7 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
         fontWeight="medium"
         color={theme.secondary}
         numberOfLines={1}
+        iosRenderer="core-text"
         layout={visible && styles ? LABEL_TEXT_GAP_LAYOUT : FLEX_SHRINK_ONE_LAYOUT}
       >
         {label ? label.name : ""}
@@ -241,6 +243,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
               fontSize={12}
               color={theme.secondary}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={FLEX_SHRINK_ONE_LAYOUT}
             >
               {props.scope}
@@ -346,8 +349,8 @@ export function ForgeListNotice(props: { readonly message: string }) {
         paddingBottom: 8,
       }}
     >
-      <Icon name="exclamationmark.triangle" size={14} color={theme.warning} />
-      <Text fontSize={13} color={theme.secondary} numberOfLines={3} layout={{ flex: 1 }}>
+      <Icon name="exclamationmark.triangle" size={14} color={theme.iconMuted} />
+      <Text fontSize={13} color={theme.muted} numberOfLines={3} layout={{ flex: 1 }}>
         {props.message}
       </Text>
     </View>

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -74,6 +74,34 @@ describe("ApnsClient", () => {
             sound: "default",
           },
         },
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps a waiting card current, and lets a working one go stale without its host", () =>
+    Effect.gen(function* () {
+      const apns = yield* ApnsClient.ApnsClient;
+      const staleDate = (
+        phases: ReadonlyArray<RelayAgentActivityAggregateState["activities"][number]["phase"]>,
+      ) =>
+        apns.makeLiveActivityRequest({
+          event: "update",
+          token: "token",
+          state: {
+            ...state,
+            activities: phases.map((phase) => ({ ...state.activities[0]!, phase })),
+          },
+          nowEpochSeconds: 0,
+          nowIso: DateTime.formatIso(now),
+        }).payload;
+
+      // Nothing re-publishes a waiting thread, so its first push has to cover the whole wait.
+      expect(staleDate(["waiting_for_input"])).toMatchObject({
+        aps: { "stale-date": 24 * 60 * 60 },
+      });
+      expect(staleDate(["running"])).toMatchObject({ aps: { "stale-date": 10 * 60 } });
+      expect(staleDate(["waiting_for_approval", "running"])).toMatchObject({
+        aps: { "stale-date": 10 * 60 },
       });
     }).pipe(Effect.provide(layerTest)),
   );
