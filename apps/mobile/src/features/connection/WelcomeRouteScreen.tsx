@@ -109,10 +109,12 @@ export function WelcomeRouteScreen() {
             accessibilityLabel={pair}
             accessibilityHint={gt`Pair with a QR code or address`}
             onPress={() => navigation.navigate("ConnectionsNew", { mode: "direct" })}
-            className="mt-3 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] border border-white/15 bg-white/[0.06] px-4 py-3 active:opacity-70"
+            className="mt-1.5 min-h-[54px] w-full items-center justify-center px-4 py-3 active:opacity-70"
           >
-            <SymbolView name="qrcode.viewfinder" size={19} tintColor="#e1e0e7" />
-            <Text className="shrink text-center font-t3-medium text-white" style={{ fontSize: 16 }}>
+            <Text
+              className="text-center underline"
+              style={{ fontSize: 15, color: "#aaa9b2", textDecorationColor: "#626168" }}
+            >
               {pair}
             </Text>
           </Pressable>

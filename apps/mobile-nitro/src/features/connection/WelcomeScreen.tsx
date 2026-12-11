@@ -112,26 +112,13 @@ export function WelcomeScreen(props: {
             </Text>
             <Icon name="arrow.right" size={17} color="#000000" />
           </Pressable>
-          <Pressable
-            onPress={props.onPair}
-            layout={{
-              marginTop: 12,
-              ...buttonLayout,
-              borderWidth: 1,
-            }}
-            style={{ background: "#101010", borderColor: "#343434", cornerRadius: 18 }}
-          >
-            <Icon name="qrcode.viewfinder" size={19} color="#e1e0e7" />
-            <Text
-              fontSize={16}
-              fontWeight="medium"
-              color="#ffffff"
-              numberOfLines={0}
-              textAlign="center"
-              layout={{ flexShrink: 1 }}
-            >
-              {m(msg("Connect locally instead"))}
-            </Text>
+          <Pressable onPress={props.onPair} layout={{ ...buttonLayout, marginTop: 6 }}>
+            <View layout={{ maxWidth: "100%" }}>
+              <Text fontSize={15} color="#aaa9b2" numberOfLines={0} textAlign="center">
+                {m(msg("Connect locally instead"))}
+              </Text>
+              <View layout={{ height: 1 }} style={{ background: "#626168" }} />
+            </View>
           </Pressable>
         </View>
       </ScrollViewContent>
