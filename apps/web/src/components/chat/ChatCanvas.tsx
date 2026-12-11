@@ -19,7 +19,7 @@ import { observeResize } from "../../lib/observeResize";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
-// Covers the opening glide's 80 ms delay and 200 ms transition before checking what still runs.
+// Covers the glide's 200 ms transition before checking what still runs.
 const LANE_GLIDE_MIN_MS = 300;
 
 // The canvas's own lane insets and offset, plus the HTML preview lane's width, while they transition.

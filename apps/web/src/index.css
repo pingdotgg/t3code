@@ -2857,11 +2857,6 @@ code {
   [data-chat-canvas][data-lane-glide] .html-preview-lane {
     transition: width 200ms ease-out;
   }
-  /* Opening mounts the card in the same frame; starting after it keeps the glide's first frames visible. */
-  [data-chat-canvas][data-lane-glide="open"],
-  [data-chat-canvas][data-lane-glide="open"] .html-preview-lane {
-    transition-delay: 80ms;
-  }
   @media (prefers-reduced-motion: reduce) {
     [data-chat-canvas][data-lane-glide],
     [data-chat-canvas][data-lane-glide] .html-preview-lane {
