@@ -431,6 +431,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     else if (groupAnchorKey !== undefined) ctx.onToggleWorkEntry(groupAnchorKey);
     if (next) expandedEntries.add(workEntry.id);
     else expandedEntries.delete(workEntry.id);
+    if (!next && workEntry.projectedItem?.item.type === "file_change") setLabelCutOff(false);
     setExpanded(next);
     syncLayout();
   };
@@ -446,18 +447,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
+  // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
+  const opensFileName = expanded && item?.type === "file_change";
   const labelRef = useRef<HTMLSpanElement>(null);
   const [labelCutOff, setLabelCutOff] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the collapsed label fits
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the label fits on one line
   useLayoutEffect(() => {
     const label = labelRef.current;
-    if (!label || !labelOnly || expanded || !previewText) return;
+    const measures = labelOnly ? !expanded : opensFileName && !labelCutOff;
+    if (!label || !measures || !previewText) return;
     const measure = () => setLabelCutOff(label.scrollWidth > label.clientWidth);
     measure();
     return observeResize(label, measure);
-  }, [labelOnly, expanded, previewText]);
-  // An opened edit row shows its whole file name: its panel no longer repeats the path.
-  const wrapLabel = expanded && (labelOnly || item?.type === "file_change");
+  }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
+  const wrapLabel = expanded && (labelOnly || (opensFileName && labelCutOff));
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
