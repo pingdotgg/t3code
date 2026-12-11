@@ -7,7 +7,11 @@ import {
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import {
+  isWindowsAbsolutePath,
+  normalizeFileMetadataPath,
+  resolveWorkspaceFilePath,
+} from "@t3tools/shared/path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -283,17 +287,30 @@ export function createFileMetadataAtoms<R, E>(
     }
   });
 
-  const invalidate = Effect.fnUntraced(function* (path: string) {
+  const invalidate = Effect.fnUntraced(function* (path: string, options?: { descendants: true }) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const session = yield* SubscriptionRef.get(supervisor.session);
-    if (session._tag === "Some") {
-      invalidationVersions.set(session.value, (invalidationVersions.get(session.value) ?? 0) + 1);
-      const key = normalizeFileMetadataPath(path);
-      for (const token of inFlight.get(session.value)?.get(key) ?? []) token.valid = false;
-      cache.get(session.value)?.delete(key);
-      for (const thread of retainedThreads.values())
-        thread.sessions.get(session.value)?.delete(normalizeFileMetadataPath(path));
+    const key = normalizeFileMetadataPath(path);
+    const affected = new Set([key]);
+    if (session._tag === "None") return affected;
+    const current = session.value;
+    invalidationVersions.set(current, (invalidationVersions.get(current) ?? 0) + 1);
+    const requests = inFlight.get(current);
+    const cached = cache.get(current);
+    const retained = [...retainedThreads.values()].map((thread) => thread.sessions.get(current));
+    if (options?.descendants) {
+      const prefix = key + (isWindowsAbsolutePath(key) ? "\\" : "/");
+      for (const entries of [cached, requests, ...retained]) {
+        if (!entries) continue;
+        for (const path of entries.keys()) if (path.startsWith(prefix)) affected.add(path);
+      }
     }
+    for (const path of affected) {
+      for (const token of requests?.get(path) ?? []) token.valid = false;
+      cached?.delete(path);
+      for (const entries of retained) entries?.delete(path);
+    }
+    return affected;
   });
 
   const rememberFile = Effect.fnUntraced(function* (

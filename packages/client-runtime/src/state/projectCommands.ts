@@ -101,16 +101,21 @@ export function createProjectEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: EnvironmentId; input: { cwd: string } }) =>
       JSON.stringify([environmentId, input.cwd]),
   } as const;
-  const refreshEntryMetadata = (
+  const refreshEntryMetadata = Effect.fnUntraced(function* (
     environmentId: EnvironmentId,
     cwd: string,
     relativePaths: readonly string[],
     registry: AtomRegistry.AtomRegistry,
-  ) =>
-    Effect.sync(() => {
-      for (const path of relativePaths)
-        fileMetadata.refreshPath(environmentId, resolveWorkspaceFilePath(path, cwd), registry);
-    });
+  ) {
+    const affected = new Set<string>();
+    for (const path of relativePaths) {
+      const keys = yield* fileMetadata.invalidate(resolveWorkspaceFilePath(path, cwd), {
+        descendants: true,
+      });
+      for (const key of keys) affected.add(key);
+    }
+    for (const key of affected) fileMetadata.refreshPath(environmentId, key, registry);
+  });
   const projectScheduler = createAtomCommandScheduler();
   const fileScheduler = createAtomCommandScheduler();
   const optimisticFileFamily = Atom.family((key: string) =>
@@ -272,7 +277,9 @@ export function createProjectEnvironmentAtoms<R, E>(
       execute: (input) =>
         requestGuarded(WS_METHODS.projectsWriteFile, input).pipe(
           Effect.tap((result) =>
-            Effect.forEach(writtenFilePaths(input, result), fileMetadata.invalidate),
+            Effect.forEach(writtenFilePaths(input, result), (path) =>
+              fileMetadata.invalidate(path),
+            ),
           ),
         ),
       onSuccess: ({ environmentId, input }, registry, result) =>
@@ -286,20 +293,28 @@ export function createProjectEnvironmentAtoms<R, E>(
       tag: WS_METHODS.projectsCreateEntry,
       scheduler: fileScheduler,
       concurrency: entryMutationConcurrency,
-      onSuccess: ({ environmentId, input }, registry) =>
-        refreshEntryMetadata(environmentId, input.cwd, [input.relativePath], registry),
+      execute: (input, registry, environmentId) =>
+        requestGuarded(WS_METHODS.projectsCreateEntry, input).pipe(
+          Effect.tap(() =>
+            refreshEntryMetadata(environmentId, input.cwd, [input.relativePath], registry),
+          ),
+        ),
     }),
     moveEntry: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:move-entry",
       tag: WS_METHODS.projectsMoveEntry,
       scheduler: fileScheduler,
       concurrency: entryMutationConcurrency,
-      onSuccess: ({ environmentId, input }, registry) =>
-        refreshEntryMetadata(
-          environmentId,
-          input.cwd,
-          [input.relativePath, input.destinationPath],
-          registry,
+      execute: (input, registry, environmentId) =>
+        requestGuarded(WS_METHODS.projectsMoveEntry, input).pipe(
+          Effect.tap(() =>
+            refreshEntryMetadata(
+              environmentId,
+              input.cwd,
+              [input.relativePath, input.destinationPath],
+              registry,
+            ),
+          ),
         ),
     }),
     deleteEntry: createEnvironmentRpcCommand(runtime, {
@@ -307,8 +322,12 @@ export function createProjectEnvironmentAtoms<R, E>(
       tag: WS_METHODS.projectsDeleteEntry,
       scheduler: fileScheduler,
       concurrency: entryMutationConcurrency,
-      onSuccess: ({ environmentId, input }, registry) =>
-        refreshEntryMetadata(environmentId, input.cwd, [input.relativePath], registry),
+      execute: (input, registry, environmentId) =>
+        requestGuarded(WS_METHODS.projectsDeleteEntry, input).pipe(
+          Effect.tap(() =>
+            refreshEntryMetadata(environmentId, input.cwd, [input.relativePath], registry),
+          ),
+        ),
     }),
   };
 }

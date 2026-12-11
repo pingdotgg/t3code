@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import { renameExclusive } from "./renameExclusive.ts";
 import * as ServerConfig from "../config.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -685,21 +686,70 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("entry mutations", () => {
-    it.effect("keeps both files when clients move them to the same destination", () =>
+    it.effect("the move itself cannot replace a destination created after validation", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir;
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        yield* writeTextFile(cwd, "source", "source");
+        yield* writeTextFile(cwd, "out", "other writer");
+        yield* Effect.promise(() =>
+          expect(renameExclusive(path.join(cwd, "source"), path.join(cwd, "out"))).rejects.toThrow(
+            "without replacing",
+          ),
+        );
+        expect(yield* fs.readFileString(path.join(cwd, "source"))).toBe("source");
+        expect(yield* fs.readFileString(path.join(cwd, "out"))).toBe("other writer");
+      }),
+    );
+
+    it.effect("protects the server state tree and repository roots from moves and deletes", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const config = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, ".bare/HEAD");
+        yield* writeTextFile(cwd, ".bare/objects/a");
+        yield* writeTextFile(cwd, ".bare/refs/a");
+        yield* writeTextFile(cwd, "nested/.git/config");
+        yield* writeTextFile(config.stateDir, "statev2.sqlite");
+        for (const source of [
+          { cwd, relativePath: ".bare" },
+          { cwd, relativePath: "nested" },
+          { cwd: path.dirname(config.stateDir), relativePath: path.basename(config.stateDir) },
+        ]) {
+          for (const action of [
+            service.moveEntry({ ...source, destinationPath: "moved" }),
+            service.deleteEntry({ ...source, kind: "directory" }),
+          ]) {
+            expect(yield* action.pipe(Effect.flip)).toBeInstanceOf(
+              WorkspaceFileSystem.WorkspaceFilePathEscapeError,
+            );
+          }
+        }
+      }),
+    );
+
+    it.effect("keeps both files when overlapping workspaces move to the same destination", () =>
       Effect.gen(function* () {
         const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, "one", "1");
-        yield* writeTextFile(cwd, "two", "2");
+        const sub = path.join(cwd, "sub");
+        yield* writeTextFile(sub, "one", "1");
+        yield* writeTextFile(sub, "two", "2");
         const results = yield* Effect.forEach(
-          ["one", "two"],
-          (relativePath) =>
-            service.moveEntry({ cwd, relativePath, destinationPath: "out" }).pipe(Effect.result),
+          [
+            { cwd, relativePath: "sub/one", destinationPath: "sub/out" },
+            { cwd: sub, relativePath: "two", destinationPath: "out" },
+          ],
+          (input) => service.moveEntry(input).pipe(Effect.result),
           { concurrency: "unbounded" },
         );
         expect(results.map((result) => result._tag).sort()).toEqual(["Failure", "Success"]);
-        expect(yield* fs.readDirectory(cwd)).toHaveLength(2);
+        expect(yield* fs.readDirectory(sub)).toHaveLength(2);
       }),
     );
 

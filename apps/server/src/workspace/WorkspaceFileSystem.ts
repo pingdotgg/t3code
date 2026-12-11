@@ -31,6 +31,7 @@ import * as Semaphore from "effect/Semaphore";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
+import { renameExclusive } from "./renameExclusive.ts";
 import { withFileMutationLease } from "./workspaceLease.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
@@ -300,9 +301,13 @@ export const make = Effect.gen(function* () {
 
   // Reject Git folders, including renamed bare repos whose config/hooks can execute; paths must be normalized.
   // Stop at linked worktrees' .git files since worktrees can sit inside bare repos.
-  const isInGitFolder = async (absolutePath: string) => {
+  const isInGitFolder = async (absolutePath: string, includeDirectory: boolean) => {
     if (absolutePath.split(path.sep).some(isGitMetadataName)) return true;
-    for (let folder = path.dirname(absolutePath); ; folder = path.dirname(folder)) {
+    for (
+      let folder = includeDirectory ? absolutePath : path.dirname(absolutePath);
+      ;
+      folder = path.dirname(folder)
+    ) {
       const [head, commondir, objects, refs, dotGit] = await Promise.all(
         ["HEAD", "commondir", "objects", "refs", ".git"].map((name) =>
           NodeFSP.lstat(path.join(folder, name)).catch((error: NodeJS.ErrnoException) => {
@@ -312,6 +317,7 @@ export const make = Effect.gen(function* () {
           }),
         ),
       );
+      if (folder === absolutePath && dotGit) return true;
       // Git recognizes HEAD with commondir or objects/refs as a repository.
       if (head && (commondir || (objects && refs))) return true;
       if (dotGit?.isFile() || path.dirname(folder) === folder) return false;
@@ -598,7 +604,7 @@ export const make = Effect.gen(function* () {
   // `keepLeafLink` resolves only the parent, so a rename or delete acts on a link itself.
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
     input: { readonly cwd: string; readonly relativePath: string },
-    options?: { readonly keepLeafLink?: boolean },
+    options?: { readonly keepLeafLink?: boolean; readonly mutatingSource?: boolean },
   ) {
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
@@ -650,9 +656,18 @@ export const make = Effect.gen(function* () {
     });
     // The path as named is checked too: a `.git/config` symlink resolves away the `.git`.
     const namedTargetPath = path.join(realWorkspaceRoot, ...segments);
+    // A move or recursive delete also affects resources inside the source folder.
+    // lstat leaves a final symlink alone, even when it points at a repository.
+    const includeDirectory =
+      isInsideRealRoot(realWorkspaceRoot, realTargetPath) &&
+      options?.mutatingSource === true &&
+      (yield* Effect.tryPromise({
+        try: async () => (await NodeFSP.lstat(realTargetPath)).isDirectory(),
+        catch: operationError(input, realTargetPath, "stat"),
+      }));
     const inGitFolder = Effect.fn("WorkspaceFileSystem.inGitFolder")((checkedPath: string) =>
       Effect.tryPromise({
-        try: () => isInGitFolder(checkedPath),
+        try: () => isInGitFolder(checkedPath, includeDirectory),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
@@ -666,7 +681,7 @@ export const make = Effect.gen(function* () {
     );
     if (
       !isInsideRealRoot(realWorkspaceRoot, realTargetPath) ||
-      (yield* isServerInternalPath(realTargetPath)) ||
+      (yield* isServerInternalPath(realTargetPath, includeDirectory)) ||
       (yield* inGitFolder(realTargetPath)) ||
       (yield* inGitFolder(namedTargetPath))
     ) {
@@ -680,66 +695,73 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath, realTargetPath };
   });
 
+  // Authorize before resolving aliases or reserving the workspace for a mutation.
+  const inKnownWorkspace = <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+    input: { readonly cwd: string },
+  ) =>
+    knownWorkspaces
+      .assertContains(input.cwd)
+      .pipe(
+        Effect.andThen(withFileMutationLease(fileSystem, path, path.resolve(input.cwd), effect)),
+      );
+
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
-  )(
-    function* (input) {
-      yield* knownWorkspaces.assertContains(input.cwd);
-      const target = yield* resolveWriteTarget(input);
-      const realTargetPath = target.realTargetPath;
-      const replacesFile = yield* fileSystem
-        .exists(realTargetPath)
-        .pipe(Effect.orElseSucceed(() => false));
-      // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
-      const keepsBom =
-        replacesFile &&
-        !input.contents.startsWith(UTF8_BOM) &&
-        (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
-      const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
+  )(function* (input) {
+    const target = yield* resolveWriteTarget(input);
+    const realTargetPath = target.realTargetPath;
+    const replacesFile = yield* fileSystem
+      .exists(realTargetPath)
+      .pipe(Effect.orElseSucceed(() => false));
+    // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
+    const keepsBom =
+      replacesFile &&
+      !input.contents.startsWith(UTF8_BOM) &&
+      (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
+    const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
-      yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new WorkspaceFileSystemOperationError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-              operationPath: path.dirname(realTargetPath),
-              operation: "make-directory",
-              cause,
-            }),
-        ),
-      );
-      yield* Effect.tryPromise({
-        // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
-        try: () =>
-          NodeFSP.writeFile(realTargetPath, contents, {
-            flag:
-              NodeFS.constants.O_WRONLY |
-              NodeFS.constants.O_CREAT |
-              NodeFS.constants.O_TRUNC |
-              (NodeFS.constants.O_NOFOLLOW ?? 0),
-          }),
-        catch: (cause) =>
+    yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
+      Effect.mapError(
+        (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
             relativePath: input.relativePath,
             resolvedPath: realTargetPath,
-            operationPath: realTargetPath,
-            operation: "write-file",
+            operationPath: path.dirname(realTargetPath),
+            operation: "make-directory",
             cause,
           }),
-      });
-      // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
-      // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
-      // workspace, and the save would wait for it.
-      if (!replacesFile) {
-        yield* workspaceEntries.refresh(input.cwd);
-      }
-      return { relativePath: target.relativePath };
-    },
-    (effect, input) => withFileMutationLease(path.resolve(input.cwd), effect),
-  );
+      ),
+    );
+    yield* Effect.tryPromise({
+      // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
+      try: () =>
+        NodeFSP.writeFile(realTargetPath, contents, {
+          flag:
+            NodeFS.constants.O_WRONLY |
+            NodeFS.constants.O_CREAT |
+            NodeFS.constants.O_TRUNC |
+            (NodeFS.constants.O_NOFOLLOW ?? 0),
+        }),
+      catch: (cause) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: realTargetPath,
+          operationPath: realTargetPath,
+          operation: "write-file",
+          cause,
+        }),
+    });
+    // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
+    // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
+    // workspace, and the save would wait for it.
+    if (!replacesFile) {
+      yield* workspaceEntries.refresh(input.cwd);
+    }
+    return { relativePath: target.relativePath };
+  }, inKnownWorkspace);
 
   const operationError =
     (
@@ -797,93 +819,80 @@ export const make = Effect.gen(function* () {
 
   const createEntry: WorkspaceFileSystem["Service"]["createEntry"] = Effect.fn(
     "WorkspaceFileSystem.createEntry",
-  )(
-    function* (input) {
-      yield* knownWorkspaces.assertContains(input.cwd);
-      const target = yield* resolveWriteTarget(input, { keepLeafLink: true });
-      yield* assertAbsent(input, target.realTargetPath);
-      yield* makeParentDirectory(input, target.realTargetPath);
-      yield* Effect.tryPromise({
-        // O_EXCL and a non-recursive mkdir refuse an entry created since the check.
-        try: () =>
-          input.kind === "directory"
-            ? NodeFSP.mkdir(target.realTargetPath)
-            : NodeFSP.writeFile(target.realTargetPath, "", {
-                flag:
-                  NodeFS.constants.O_WRONLY |
-                  NodeFS.constants.O_CREAT |
-                  NodeFS.constants.O_EXCL |
-                  (NodeFS.constants.O_NOFOLLOW ?? 0),
-              }),
-        catch: operationError(
-          input,
-          target.realTargetPath,
-          input.kind === "directory" ? "make-directory" : "write-file",
-        ),
-      });
-      yield* workspaceEntries.refresh(input.cwd);
-      return { relativePath: target.relativePath };
-    },
-    (effect, input) => withFileMutationLease(path.resolve(input.cwd), effect),
-  );
+  )(function* (input) {
+    const target = yield* resolveWriteTarget(input, { keepLeafLink: true });
+    yield* assertAbsent(input, target.realTargetPath);
+    yield* makeParentDirectory(input, target.realTargetPath);
+    yield* Effect.tryPromise({
+      // O_EXCL and a non-recursive mkdir refuse an entry created since the check.
+      try: () =>
+        input.kind === "directory"
+          ? NodeFSP.mkdir(target.realTargetPath)
+          : NodeFSP.writeFile(target.realTargetPath, "", {
+              flag:
+                NodeFS.constants.O_WRONLY |
+                NodeFS.constants.O_CREAT |
+                NodeFS.constants.O_EXCL |
+                (NodeFS.constants.O_NOFOLLOW ?? 0),
+            }),
+      catch: operationError(
+        input,
+        target.realTargetPath,
+        input.kind === "directory" ? "make-directory" : "write-file",
+      ),
+    });
+    yield* workspaceEntries.refresh(input.cwd);
+    return { relativePath: target.relativePath };
+  }, inKnownWorkspace);
 
   const moveEntry: WorkspaceFileSystem["Service"]["moveEntry"] = Effect.fn(
     "WorkspaceFileSystem.moveEntry",
-  )(
-    function* (input) {
-      yield* knownWorkspaces.assertContains(input.cwd);
-      const source = yield* resolveWriteTarget(input, { keepLeafLink: true });
-      const destinationInput = { cwd: input.cwd, relativePath: input.destinationPath };
-      const destination = yield* resolveWriteTarget(destinationInput, { keepLeafLink: true });
-      const sourceStat = yield* Effect.tryPromise({
-        try: () => NodeFSP.lstat(source.realTargetPath),
-        catch: operationError(input, source.realTargetPath, "stat"),
-      });
-      if (
-        sourceStat.isDirectory() &&
-        destination.realTargetPath.startsWith(source.realTargetPath + path.sep)
-      ) {
-        return yield* operationError(
-          input,
-          source.realTargetPath,
-          "rename",
-        )(new Error("Cannot move a folder into itself."));
-      }
-      yield* assertAbsent(destinationInput, destination.realTargetPath, {
-        path: source.realTargetPath,
-        stat: sourceStat,
-      });
-      yield* makeParentDirectory(destinationInput, destination.realTargetPath);
-      // Other clients of this server cannot change the destination while the lease is held.
-      yield* Effect.tryPromise({
-        try: () => NodeFSP.rename(source.realTargetPath, destination.realTargetPath),
-        catch: operationError(input, source.realTargetPath, "rename"),
-      });
-      yield* workspaceEntries.refresh(input.cwd);
-      return { relativePath: destination.relativePath };
-    },
-    (effect, input) => withFileMutationLease(path.resolve(input.cwd), effect),
-  );
+  )(function* (input) {
+    const source = yield* resolveWriteTarget(input, { keepLeafLink: true, mutatingSource: true });
+    const destinationInput = { cwd: input.cwd, relativePath: input.destinationPath };
+    const destination = yield* resolveWriteTarget(destinationInput, { keepLeafLink: true });
+    const sourceStat = yield* Effect.tryPromise({
+      try: () => NodeFSP.lstat(source.realTargetPath),
+      catch: operationError(input, source.realTargetPath, "stat"),
+    });
+    if (
+      sourceStat.isDirectory() &&
+      destination.realTargetPath.startsWith(source.realTargetPath + path.sep)
+    ) {
+      return yield* operationError(
+        input,
+        source.realTargetPath,
+        "rename",
+      )(new Error("Cannot move a folder into itself."));
+    }
+    yield* assertAbsent(destinationInput, destination.realTargetPath, {
+      path: source.realTargetPath,
+      stat: sourceStat,
+    });
+    yield* makeParentDirectory(destinationInput, destination.realTargetPath);
+    yield* Effect.tryPromise({
+      try: () => renameExclusive(source.realTargetPath, destination.realTargetPath),
+      catch: operationError(input, source.realTargetPath, "rename"),
+    });
+    yield* workspaceEntries.refresh(input.cwd);
+    return { relativePath: destination.relativePath };
+  }, inKnownWorkspace);
 
   const deleteEntry: WorkspaceFileSystem["Service"]["deleteEntry"] = Effect.fn(
     "WorkspaceFileSystem.deleteEntry",
-  )(
-    function* (input) {
-      yield* knownWorkspaces.assertContains(input.cwd);
-      const target = yield* resolveWriteTarget(input, { keepLeafLink: true });
-      yield* Effect.tryPromise({
-        // A stale file row must never authorize deleting a replacement folder and its contents.
-        try: () =>
-          input.kind === "directory"
-            ? NodeFSP.rm(target.realTargetPath, { recursive: true, force: true })
-            : NodeFSP.unlink(target.realTargetPath),
-        catch: operationError(input, target.realTargetPath, "remove"),
-      });
-      yield* workspaceEntries.refresh(input.cwd);
-      return { relativePath: target.relativePath };
-    },
-    (effect, input) => withFileMutationLease(path.resolve(input.cwd), effect),
-  );
+  )(function* (input) {
+    const target = yield* resolveWriteTarget(input, { keepLeafLink: true, mutatingSource: true });
+    yield* Effect.tryPromise({
+      // A stale file row must never authorize deleting a replacement folder and its contents.
+      try: () =>
+        input.kind === "directory"
+          ? NodeFSP.rm(target.realTargetPath, { recursive: true, force: true })
+          : NodeFSP.unlink(target.realTargetPath),
+      catch: operationError(input, target.realTargetPath, "remove"),
+    });
+    yield* workspaceEntries.refresh(input.cwd);
+    return { relativePath: target.relativePath };
+  }, inKnownWorkspace);
 
   return WorkspaceFileSystem.of({
     getMetadata,

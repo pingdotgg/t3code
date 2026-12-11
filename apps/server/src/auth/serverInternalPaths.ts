@@ -14,12 +14,17 @@ export const makeIsServerInternalPath = Effect.gen(function* () {
   // Native realpath returns the on-disk letter case.
   const realPath = (value: string) =>
     Effect.promise(() => NodeFSP.realpath(value).catch(() => path.resolve(value)));
-  return Effect.fn("ServerInternalPaths.isServerInternalPath")(function* (filePath: string) {
+  return Effect.fn("ServerInternalPaths.isServerInternalPath")(function* (
+    filePath: string,
+    includeDescendants = false,
+  ) {
     const [file, stateDir, secretsDir] = yield* Effect.all(
       [realPath(filePath), realPath(config.stateDir), realPath(config.secretsDir)],
       { concurrency: "unbounded" },
     );
     return (
+      (includeDescendants &&
+        (isWithinRoot(path, stateDir, file) || isWithinRoot(path, secretsDir, file))) ||
       isWithinRoot(path, file, secretsDir) ||
       (path.dirname(file) === stateDir && path.basename(file).includes(".sqlite")) ||
       // macOS does not resolve `/dev/fd/N` to the open file's path.

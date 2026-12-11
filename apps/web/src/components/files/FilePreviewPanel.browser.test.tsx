@@ -187,6 +187,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import FilePreviewPanel from "./FilePreviewPanel";
+import { reserveFileMutation } from "./fileSaveSessions";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -679,6 +680,22 @@ describe("rendered Markdown task saves", () => {
     await act(async () => checkbox.click());
     expect(state.optimistic).toBeNull();
     expect(state.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps markdown edits read-only until the file mutation finishes", async () => {
+    using _settings = setup();
+    const release = reserveFileMutation([
+      { environmentId, cwd: "/workspace", relativePath: "tasks.md" },
+    ]);
+    expect(release).not.toBeNull();
+    await using screen = await render(markdownPreview(false));
+    try {
+      await expect.element(screen.getByRole("checkbox")).toBeDisabled();
+      expect(state.writeFile).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => release?.());
+    }
+    await expect.element(screen.getByRole("checkbox")).toBeEnabled();
   });
 
   it("still toggles and saves tasks from a complete read", async () => {

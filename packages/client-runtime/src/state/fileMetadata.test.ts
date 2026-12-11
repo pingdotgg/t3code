@@ -124,6 +124,25 @@ const makeHarness = Effect.fnUntraced(function* () {
 });
 
 describe("file metadata", () => {
+  it.effect("invalidates cached misses and descendants without touching sibling prefixes", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      yield* h.seed("src/a", "directory");
+      yield* h.seed("src-old/a", "directory");
+      expect(yield* h.read("/workspace/src/missing")).toBeNull();
+      const affected = yield* h.atoms
+        .invalidate("/workspace/src", { descendants: true })
+        .pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, h.supervisor));
+      expect([...affected].sort()).toEqual([
+        "/workspace/src",
+        "/workspace/src/a",
+        "/workspace/src/missing",
+      ]);
+      expect(yield* h.read("/workspace/src/a")).toBeNull();
+      expect(yield* h.read("/workspace/src-old/a")).toEqual({ kind: "directory" });
+    }),
+  );
+
   it.effect("keeps batches and cached paths separate across environments", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();

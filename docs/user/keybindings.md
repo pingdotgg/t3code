@@ -42,7 +42,7 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 
 ## Files panel
 
-With a row in the Files panel focused, `F2` renames it and `Delete` (or `Cmd+Backspace` on macOS) deletes the selected files and folders after you confirm. Deleting is permanent: it does not move anything to the Trash. Not configurable.
+In a writable workspace, with a row in the Files panel focused, `F2` renames it and `Delete` (or `Cmd+Backspace` on macOS) deletes the selected files and folders after you confirm. Deletion is permanent and skips the Trash. These shortcuts are fixed and unavailable in host folders or read-only sessions.
 
 ## Hardware keyboards on iPad and Android
 

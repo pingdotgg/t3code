@@ -36,10 +36,34 @@ export function optimisticFileAtom(
 }
 
 // Dirty contents must survive a closed preview, including failed or unauthorized saves.
-const unsavedFileMounts = new Map<ReturnType<typeof optimisticFileAtom>, () => void>();
+const unsavedFileMounts = new Map<
+  ReturnType<typeof optimisticFileAtom>,
+  {
+    environmentId: EnvironmentId;
+    cwd: string;
+    relativePath: string;
+    unmount: () => void;
+  }
+>();
+
+export function hasUnsavedProjectFiles(
+  environmentId: EnvironmentId,
+  cwd: string,
+  path: string,
+): boolean {
+  for (const draft of unsavedFileMounts.values()) {
+    if (
+      draft.environmentId === environmentId &&
+      draft.cwd === cwd &&
+      (draft.relativePath === path || draft.relativePath.startsWith(path + "/"))
+    )
+      return true;
+  }
+  return false;
+}
 
 function releaseUnsavedFile(atom: ReturnType<typeof optimisticFileAtom>): void {
-  const unmount = unsavedFileMounts.get(atom);
+  const unmount = unsavedFileMounts.get(atom)?.unmount;
   unsavedFileMounts.delete(atom);
   unmount?.();
 }
@@ -91,7 +115,12 @@ export function setProjectFileQueryData(
 ): void {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   if (!unsavedFileMounts.has(atom)) {
-    unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
+    unsavedFileMounts.set(atom, {
+      environmentId,
+      cwd,
+      relativePath,
+      unmount: appAtomRegistry.mount(atom),
+    });
   }
   appAtomRegistry.set(atom, {
     saved: false,

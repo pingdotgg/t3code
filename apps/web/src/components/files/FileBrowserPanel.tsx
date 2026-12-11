@@ -78,7 +78,7 @@ import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileDownload } from "./useFileDownload";
 import { useProjectPathSearch } from "~/state/queries";
-import { hasPendingFileSave } from "./fileSaveSessions";
+import { reserveFileMutation } from "./fileSaveSessions";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -631,22 +631,19 @@ export default function FileBrowserPanel({
     }
     search.setValue(value);
   };
-  const refreshDirectories = () => {
+  const refreshDirectories = useStableCallback(() => {
     refresh();
     // Renders the rows again, so each one on screen revalidates the folders it comes from.
     model.setComposition(model.getComposition());
-  };
+    if (query.trim()) pathSearch.refresh();
+  });
   const handleRefresh = () => {
     refreshDirectories();
-    if (query.trim()) pathSearch.refresh();
     onRefreshSelectedFile?.();
   };
   useWorkspaceMutationRefresh({
     mutationId: workspaceMutationId,
-    refresh: () => {
-      refreshDirectories();
-      if (query.trim()) pathSearch.refresh();
-    },
+    refresh: refreshDirectories,
     resourceKey: `files:${environmentId}:${cwd}`,
   });
 
@@ -714,19 +711,45 @@ export default function FileBrowserPanel({
     return result._tag !== "Failure";
   };
 
-  // Closing a dirty editor flushes to its original path, recreating a moved or deleted file.
-  const hasPendingEdits = (relativePath: string) => {
-    if (!hasPendingFileSave({ environmentId, cwd, relativePath })) return false;
-    toastManager.add({ type: "error", title: gt`Saving…`, description: relativePath });
-    return true;
+  const reserveEntries = (...paths: string[]) => {
+    const release = reserveFileMutation(
+      paths.map((relativePath) => ({ environmentId, cwd, relativePath })),
+    );
+    if (!release) toastManager.add({ type: "error", title: gt`Saving…`, description: paths[0] });
+    return release;
   };
 
-  const startCreatingEntry = (kind: ProjectEntry["kind"], parentPath: string) => {
-    if (!canEditEntries) return;
-    closeSearch();
-    let placeholder = joinWorkspacePath(parentPath, NEW_ENTRY_PLACEHOLDER_NAME);
-    for (let i = 1; model.getItem(placeholder) || model.getItem(placeholder + "/"); i++) {
-      placeholder = joinWorkspacePath(parentPath, NEW_ENTRY_PLACEHOLDER_NAME + "-" + i);
+  const moveTreeEntry = async (from: string, to: string, failureTitle: string) => {
+    const release = reserveEntries(from, to);
+    if (!release) {
+      // Pierre applies its optimistic rename just after the callback returns.
+      queueMicrotask(() => rebuildTree(model, treePaths, expandedPathsRef.current));
+      refreshDirectories();
+      return false;
+    }
+    return moveEntry({
+      environmentId,
+      input: { cwd, relativePath: from, destinationPath: to },
+    })
+      .then((result) => {
+        const moved = settleEntryMutation(result, failureTitle, to);
+        if (moved) onEntryMoved?.(panelPath(from), panelPath(to));
+        return moved;
+      })
+      .finally(release);
+  };
+
+  const queuedCreate = useRef<{
+    kind: ProjectEntry["kind"];
+    parentPath: string;
+    controller: AbortController;
+  } | null>(null);
+  const showCreateInput = (kind: ProjectEntry["kind"], parentPath: string) => {
+    // Pierre trims user input and skips unchanged names. A trailing space keeps
+    // the temporary name distinct even if the user types ".t3-new-entry".
+    let placeholder = joinWorkspacePath(parentPath, NEW_ENTRY_PLACEHOLDER_NAME + " ");
+    for (let i = 1; model.getItem(placeholder); i++) {
+      placeholder = joinWorkspacePath(parentPath, NEW_ENTRY_PLACEHOLDER_NAME + "-" + i + " ");
     }
     const treePath = kind === "directory" ? `${placeholder}/` : placeholder;
 
@@ -737,6 +760,41 @@ export default function FileBrowserPanel({
       model.remove(treePath, { recursive: true });
     }
   };
+
+  const startCreatingEntry = (kind: ProjectEntry["kind"], parentPath: string) => {
+    if (!canEditEntries) return;
+    queuedCreate.current?.controller.abort();
+    queuedCreate.current = null;
+    if (!query.trim()) {
+      closeSearch();
+      showCreateInput(kind, parentPath);
+      return;
+    }
+    // A search result can be the only thing keeping the parent in the tree.
+    // Load its real listing before closing search, then wait for reconciliation.
+    const controller = new AbortController();
+    queuedCreate.current = { kind, parentPath, controller };
+    void loadFileAncestors(parentPath + "/", load, { signal: controller.signal }).then(() => {
+      if (!controller.signal.aborted) closeSearch();
+    });
+  };
+
+  const showQueuedInput = useEffectEvent(() => {
+    const pending = queuedCreate.current;
+    if (!pending || query !== "") return;
+    queuedCreate.current = null;
+    pending.controller.abort();
+    if (!canEditEntries) return;
+    if (pending.parentPath && entryKinds.get(pending.parentPath) !== "directory") {
+      toastManager.add({
+        type: "error",
+        title: pending.kind === "directory" ? gt`Couldn't create folder` : gt`Couldn't create file`,
+        description: pending.parentPath,
+      });
+      return;
+    }
+    showCreateInput(pending.kind, pending.parentPath);
+  });
 
   const discardPendingCreate = () => {
     const pending = pendingCreateRef.current;
@@ -757,21 +815,11 @@ export default function FileBrowserPanel({
     if (createdKind !== null) pendingCreateRef.current = null;
     void (async () => {
       if (createdKind === null) {
-        if (hasPendingEdits(sourcePath)) {
-          // Pierre applies its optimistic move just after this callback returns.
-          queueMicrotask(() => rebuildTree(model, treePaths, expandedPathsRef.current));
-          return;
-        }
-        const result = await moveEntry({
-          environmentId,
-          input: { cwd, relativePath: sourcePath, destinationPath },
-        });
-        const renamed = settleEntryMutation(
-          result,
-          gt`Couldn't rename "${{ name: baseNameOf(sourcePath) }}"`,
+        await moveTreeEntry(
+          sourcePath,
           destinationPath,
+          gt`Couldn't rename "${{ name: baseNameOf(sourcePath) }}"`,
         );
-        if (renamed) onEntryMoved?.(panelPath(sourcePath), panelPath(destinationPath));
         return;
       }
       const result = await createEntry({
@@ -804,22 +852,12 @@ export default function FileBrowserPanel({
     const moves = dropMoves(drop.draggedPaths, drop.target);
     void (async () => {
       for (const move of moves) {
-        if (hasPendingEdits(move.from)) {
-          rebuildTree(model, treePaths, expandedPathsRef.current);
-          refreshDirectories();
-          return;
-        }
-        const result = await moveEntry({
-          environmentId,
-          input: { cwd, relativePath: move.from, destinationPath: move.to },
-        });
-        const moved = settleEntryMutation(
-          result,
-          gt`Couldn't move "${{ name: baseNameOf(move.from) }}"`,
+        const moved = await moveTreeEntry(
+          move.from,
           move.to,
+          gt`Couldn't move "${{ name: baseNameOf(move.from) }}"`,
         );
         if (!moved) return;
-        onEntryMoved?.(panelPath(move.from), panelPath(move.to));
       }
     })();
   };
@@ -847,18 +885,23 @@ export default function FileBrowserPanel({
     if (confirmed._tag === "Failure" || !confirmed.value) return;
     for (const treePath of targets) {
       const relativePath = workspacePathOf(treePath);
-      if (hasPendingEdits(relativePath)) return;
-      const result = await deleteEntry({
+      const release = reserveEntries(relativePath);
+      if (!release) return;
+      const deleted = await deleteEntry({
         environmentId,
         input: { cwd, relativePath, kind: treePath.endsWith("/") ? "directory" : "file" },
-      });
-      const deleted = settleEntryMutation(
-        result,
-        gt`Couldn't delete "${{ name: baseNameOf(relativePath) }}"`,
-        relativePath,
-      );
+      })
+        .then((result) => {
+          const success = settleEntryMutation(
+            result,
+            gt`Couldn't delete "${{ name: baseNameOf(relativePath) }}"`,
+            relativePath,
+          );
+          if (success) onEntryDeleted?.(panelPath(relativePath));
+          return success;
+        })
+        .finally(release);
       if (!deleted) return;
-      onEntryDeleted?.(panelPath(relativePath));
     }
   };
 
@@ -893,16 +936,15 @@ export default function FileBrowserPanel({
       // Renames, moves and new entries reach the tree before the folder listings show them.
       const pendingUpdates = updates.filter((update) =>
         update.type === "add"
-          ? !model.getItem(update.path)
+          ? model.getItem(update.path)?.getPath() !== update.path
           : update.type === "remove"
-            ? Boolean(model.getItem(update.path))
+            ? model.getItem(update.path)?.getPath() === update.path
             : true,
       );
       if (pendingUpdates.length > 0) model.batch(pendingUpdates);
-    } else {
-      return;
     }
-    if (followedRevealRef.current !== null) {
+    showQueuedInput();
+    if (updates.length > 0 && followedRevealRef.current !== null) {
       model.scrollToPath(followedRevealRef.current, { focus: false, offset: "center" });
     }
   }, [ready, entryKinds, model, treePaths]);
@@ -1008,7 +1050,8 @@ export default function FileBrowserPanel({
           model.getFocusedPath() === pendingCreateRef.current.treePath;
         const isFolder = model.getFocusedPath()?.endsWith("/") ?? false;
         // Pierre selects the whole name right after it focuses the input.
-        requestAnimationFrame(() => {
+        queueMicrotask(() => {
+          if (!input.isConnected) return;
           if (creating) {
             input.value = "";
             input.dispatchEvent(new Event("input", { bubbles: true }));

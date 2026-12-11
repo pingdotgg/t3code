@@ -1,5 +1,11 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeProjectRef,
+} from "@t3tools/client-runtime/environment";
+import { readProject, readThreadShell } from "~/state/entities";
+import { type FileTabMode, rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
 import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -82,7 +88,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
+import { isHostPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -145,7 +151,11 @@ import {
   workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
+import {
+  changeFileSaveSession,
+  useFileMutationPending,
+  useFileSaveSession,
+} from "./fileSaveSessions";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   getOptimisticProjectFileQueryData,
@@ -1284,6 +1294,7 @@ function RenderedMarkdownSurface({
 
   return (
     <ChunkedMarkdown
+      key={readOnly ? "read-only" : "editable"}
       {...splitMarkdown(contents, undefined, { math, mathHtmlBlocks: true })}
       cwd={cwd}
       relativePath={relativePath}
@@ -1330,6 +1341,31 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
       <FilePreviewPanelContent {...props} />
     </PreviewPositionKey>
   );
+}
+
+// Closed panels can still hold file tabs. Resolve their current worktree rather
+// than assuming that all threads in the project share a checkout.
+function workspacePanels(origin: ScopedThreadRef, cwd: string) {
+  const host = rightPanelHostRef(origin);
+  const refs = [host];
+  const root = normalizeProjectPathForComparison(cwd);
+  for (const [key, panel] of Object.entries(useRightPanelStore.getState().byThreadKey)) {
+    if (
+      key === scopedThreadKey(host) ||
+      !panel.surfaces.some((s) => s.kind === "file" || s.kind === "files")
+    )
+      continue;
+    const ref = parseScopedThreadKey(key);
+    if (!ref || ref.environmentId !== origin.environmentId || rightPanelHostRef(ref) !== ref)
+      continue;
+    const owner = readThreadShell(ref) ?? useComposerDraftStore.getState().getDraftThreadByRef(ref);
+    if (!owner) continue;
+    const workspace =
+      owner.worktreePath ??
+      readProject(scopeProjectRef(ref.environmentId, owner.projectId))?.workspaceRoot;
+    if (workspace && normalizeProjectPathForComparison(workspace) === root) refs.push(ref);
+  }
+  return refs;
 }
 
 function FilePreviewPanelContent({
@@ -1401,6 +1437,8 @@ function FilePreviewPanelContent({
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const mutationPending = useFileMutationPending(environmentId, cwd, relativePath);
+  const editable = canWriteFiles && !mutationPending;
   const file = useProjectFileQuery(
     environmentId,
     cwd,
@@ -1505,7 +1543,7 @@ function FilePreviewPanelContent({
   const mayOpenEditor =
     previewPath !== null &&
     !isHostFile &&
-    canWriteFiles &&
+    editable &&
     file.error === null &&
     !file.data?.truncated &&
     !file.data?.readOnly &&
@@ -2029,7 +2067,7 @@ function FilePreviewPanelContent({
                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
                 readOnly={
-                  file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
+                  file.data.truncated || file.data.readOnly === true || isHostFile || !editable
                 }
                 onPendingChange={handlePendingChange}
               />
@@ -2041,10 +2079,7 @@ function FilePreviewPanelContent({
                 truncated={file.data.truncated}
                 delimiter={tableDelimiter}
               />
-            ) : file.data.truncated ||
-              file.data.readOnly === true ||
-              isHostFile ||
-              !canWriteFiles ? (
+            ) : file.data.truncated || file.data.readOnly === true || isHostFile || !editable ? (
               <WorkspaceSourcePreview
                 key={`${threadRef.threadId}:${relativePath}`}
                 cwd={cwd}
@@ -2096,12 +2131,14 @@ function FilePreviewPanelContent({
                 }
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
-                onEntryMoved={(fromPath, toPath) =>
-                  useRightPanelStore.getState().renameFileSurfaces(threadRef, fromPath, toPath)
-                }
-                onEntryDeleted={(path) =>
-                  useRightPanelStore.getState().closeFileSurfaces(threadRef, path)
-                }
+                onEntryMoved={(fromPath, toPath) => {
+                  for (const ref of workspacePanels(threadRef, cwd))
+                    useRightPanelStore.getState().renameFileSurfaces(ref, fromPath, toPath);
+                }}
+                onEntryDeleted={(path) => {
+                  for (const ref of workspacePanels(threadRef, cwd))
+                    useRightPanelStore.getState().closeFileSurfaces(ref, path);
+                }}
                 onOpenFilePreview={(path) => {
                   setRenderMarkdownPreferred(true);
                   onOpenFile(path);

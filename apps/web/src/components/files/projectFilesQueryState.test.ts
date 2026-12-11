@@ -21,6 +21,7 @@ import {
   clearProjectFileQueryData,
   confirmProjectFileQueryData,
   getOptimisticProjectFileQueryData,
+  hasUnsavedProjectFiles,
   resolveProjectFileQueryData,
   setProjectFileQueryData,
 } from "./projectFilesQueryState";
@@ -41,6 +42,19 @@ describe("project files queries", () => {
     drainRegistryTasks();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("protects a retained draft even without a mounted editor", () => {
+    vi.stubGlobal("window", {});
+    setProjectFileQueryData(environmentId, "/repo", "src/file.ts", "draft");
+    try {
+      expect(hasUnsavedProjectFiles(environmentId, "/repo", "src")).toBe(true);
+      expect(hasUnsavedProjectFiles(environmentId, "/repo", "src/file.ts")).toBe(true);
+      expect(hasUnsavedProjectFiles(environmentId, "/other", "src")).toBe(false);
+    } finally {
+      clearProjectFileQueryData(environmentId, "/repo", "src/file.ts");
+    }
+    expect(hasUnsavedProjectFiles(environmentId, "/repo", "src")).toBe(false);
   });
 
   it("keeps the latest optimistic draft when an older write finishes", () => {

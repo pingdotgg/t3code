@@ -31,14 +31,6 @@ const makeKeyedLease = () => {
     });
 };
 
-const fileMutationLease = makeKeyedLease();
-
-// Keep destination checks and filesystem changes together across clients, without blocking Git.
-export const withFileMutationLease = <A, E, R>(
-  cwd: string,
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => fileMutationLease(cwd, EXCLUSIVE, effect);
-
 const workspaceLease = makeKeyedLease();
 const checkoutLease = makeKeyedLease();
 const terminalLease = makeKeyedLease();
@@ -75,7 +67,7 @@ export const withTerminalLease = <A, E, R>(
 // restores call Git work that leases the project root.
 interface Reservation {
   readonly cwd: string;
-  readonly kind: "restore" | "turn-start";
+  readonly kind: "restore" | "turn-start" | "file-mutation";
 }
 
 const reservations = new Set<Reservation>();
@@ -92,7 +84,9 @@ const contains = (path: Path.Path, parent: string, child: string) => {
 };
 
 const conflicts = (path: Path.Path, a: Reservation, b: Reservation) =>
-  (a.kind === "restore" || b.kind === "restore") &&
+  (a.kind === "file-mutation" || b.kind === "file-mutation"
+    ? a.kind === b.kind
+    : a.kind === "restore" || b.kind === "restore") &&
   (contains(path, a.cwd, b.cwd) || contains(path, b.cwd, a.cwd));
 
 const reserve = (
@@ -164,3 +158,6 @@ export const withCheckpointRestoreReservation = withReservation("restore");
 
 /** Waits out overlapping restores; turn startups never wait on each other. */
 export const withTurnStartReservation = withReservation("turn-start");
+
+/** Serialize writes through nested workspaces and symlink aliases, independently of Git. */
+export const withFileMutationLease = withReservation("file-mutation");

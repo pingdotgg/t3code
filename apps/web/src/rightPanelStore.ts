@@ -1346,36 +1346,69 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             isPathAtOrUnder(path, from) ? `${to}${path.slice(from.length)}` : null;
           return automaticUpdate(state, scopedThreadKey(rightPanelHostRef(ref)), (current) => {
             let activeSurfaceId = current.activeSurfaceId;
-            let changed = false;
-            const surfaces = current.surfaces.map((surface) => {
-              if (surface.kind !== "file" || surface.attachment !== undefined) return surface;
-              const relativePath = movedPath(surface.relativePath);
-              if (relativePath === null) return surface;
-              changed = true;
-              const id = `file:${relativePath}` as const;
-              if (surface.id === current.activeSurfaceId) activeSurfaceId = id;
-              return { ...surface, id, relativePath };
-            });
-            return changed ? { ...current, surfaces, activeSurfaceId } : current;
+            const surfaces = new Map<RightPanelSurface["id"], RightPanelSurface>();
+            for (const surface of current.surfaces) {
+              let next = surface;
+              if (surface.kind === "files" || (surface.kind === "file" && !surface.attachment)) {
+                const folderTrail = surface.folderTrail && movedPath(surface.folderTrail);
+                const relativePath = surface.kind === "file" && movedPath(surface.relativePath);
+                if (surface.kind === "file" && relativePath) {
+                  next = {
+                    ...surface,
+                    id: `file:${relativePath}`,
+                    relativePath,
+                    ...(folderTrail ? { folderTrail } : {}),
+                  };
+                } else if (folderTrail) next = { ...surface, folderTrail };
+              }
+              // A stale tab can already have the destination ID. Keep the active tab if they collide.
+              const active = surface.id === current.activeSurfaceId;
+              if (active) activeSurfaceId = next.id;
+              const existing = surfaces.get(next.id);
+              if (existing) {
+                const keepExisting = !active && (activeSurfaceId === next.id || next === surface);
+                const selected = keepExisting ? existing : next;
+                if (isPreviewFileSurface(selected)) {
+                  const { tabMode: _preview, ...kept } = selected;
+                  next = kept;
+                } else next = selected;
+              }
+              surfaces.set(next.id, next);
+            }
+            return { ...current, surfaces: [...surfaces.values()], activeSurfaceId };
           });
         }),
-      closeFileSurfaces: (ref, path) => {
-        const hostRef = rightPanelHostRef(ref);
-        const threadKey = scopedThreadKey(hostRef);
-        const deleted = normalizeWorkspaceFilePath(path);
-        const isDeleted = (surface: RightPanelSurface) =>
-          surface.kind === "file" &&
-          surface.attachment === undefined &&
-          isPathAtOrUnder(surface.relativePath, deleted);
-        const current = get().byThreadKey[threadKey];
-        const active = current?.surfaces.find((surface) => surface.id === current.activeSurfaceId);
-        // The active tab holds the tree the delete came from, so it turns back into the explorer.
-        if (active && isDeleted(active)) get().navigateFolder(hostRef, active.id, "", "");
-        const surfaceIds = (get().byThreadKey[threadKey]?.surfaces ?? [])
-          .filter(isDeleted)
-          .map((surface) => surface.id);
-        if (surfaceIds.length > 0) get().closeSurfaces(hostRef, surfaceIds);
-      },
+      closeFileSurfaces: (ref, path) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(rightPanelHostRef(ref)), (current) => {
+            const deleted = normalizeWorkspaceFilePath(path);
+            let activeSurfaceId = current.activeSurfaceId;
+            const surfaces: RightPanelSurface[] = [];
+            for (const surface of current.surfaces) {
+              if (
+                surface.kind === "file" &&
+                !surface.attachment &&
+                isPathAtOrUnder(surface.relativePath, deleted)
+              ) {
+                if (surface.id === current.activeSurfaceId) {
+                  activeSurfaceId = "files";
+                  if (!current.surfaces.some((entry) => entry.kind === "files"))
+                    surfaces.push(singletonSurface("files"));
+                }
+                continue;
+              }
+              if (
+                "folderTrail" in surface &&
+                surface.folderTrail &&
+                isPathAtOrUnder(surface.folderTrail, deleted)
+              ) {
+                const { folderTrail: _deleted, ...remaining } = surface;
+                surfaces.push(remaining);
+              } else surfaces.push(surface);
+            }
+            return { ...current, surfaces, activeSurfaceId };
+          }),
+        ),
       navigateFolder: (ref, surfaceId, relativePath, folderTrail, keepSource = false) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
