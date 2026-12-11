@@ -158,4 +158,16 @@ describe("pullRequestCommentPreview", () => {
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);
   });
+
+  it("keeps a raw HTML image between words apart from them", () => {
+    expect(
+      pullRequestCommentPreview('Linux<img src="https://example.com/linux.svg">Windows', "github"),
+    ).toBe("Linux Windows");
+    expect(
+      pullRequestCommentPreview(
+        'Fixed.<img alt="Screenshot" src="https://example.com/a.png">Done',
+        "github",
+      ),
+    ).toBe("Fixed. Screenshot Done");
+  });
 });
