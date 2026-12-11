@@ -6,6 +6,7 @@ import {
   clampPreviewMiniPlayerPosition,
   PREVIEW_MINI_PLAYER_EDGE_GAP as gap,
   resizePreviewMiniPlayer,
+  resolvePreviewMiniPlayerFrame,
 } from "./previewMiniPlayerLayout.ts";
 
 const container = { width: 1_000, height: 700 };
@@ -103,6 +104,25 @@ describe("chat canvas layout", () => {
       preview: null,
     });
     expect(chat).toMatchObject({ left: 1_052 - 32 - 736, width: 736 });
+  });
+});
+
+describe("resolvePreviewMiniPlayerFrame", () => {
+  it("fits a default-size player between the find bar and the composer, as apps/web (#52861)", () => {
+    const frame = (position: { x: number; y: number } | null, findBarBottom = 100) =>
+      resolvePreviewMiniPlayerFrame({
+        width: null,
+        position,
+        source: { width: 390, height: 844 },
+        container,
+        obstacles: {
+          composer: { ...composer, height: 300 },
+          detailsCard: { left: 100, right: 988, bottom: findBarBottom },
+        },
+      });
+    expect(frame({ x: 600, y: 300 })).toEqual({ x: 600, y: 100 + gap, width: 128, height: 276 });
+    expect(frame(null)).toEqual({ x: 860, y: 100 + gap, width: 128, height: 276 });
+    expect(frame({ x: 600, y: 300 }, 300)).toMatchObject({ width: 148, height: 320 });
   });
 });
 
