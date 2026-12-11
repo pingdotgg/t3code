@@ -44,6 +44,11 @@ export interface McpProviderSessionTools {
    * secret. Adapters compare it to decide when a live process is stale.
    */
   readonly fingerprint: string;
+  /**
+   * Labs MCP gateway: servers left at their own address because they need a sign-in T3 doesn't
+   * hold yet. An agent that can't sign in to them itself is only refused by them.
+   */
+  readonly awaitingSignIn?: ReadonlyArray<string>;
 }
 
 export const EMPTY_MCP_PROVIDER_SESSION_TOOLS: McpProviderSessionTools = {
