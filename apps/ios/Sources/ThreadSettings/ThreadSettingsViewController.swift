@@ -168,8 +168,12 @@ final class ThreadSettingsViewController: SettingsList {
         tools.build = { query in
             guard !query.isEmpty, rows.count > 1 else { return rows }
             let matches = rows.dropFirst().compactMap { section -> Section? in
-                let filtered = section.rows.filter {
-                    $0.title.localizedCaseInsensitiveContains(query) || $0.detail?.localizedCaseInsensitiveContains(query) == true
+                let filtered = section.rows.compactMap { row -> Row? in
+                    guard row.title.localizedCaseInsensitiveContains(query)
+                        || row.detail?.localizedCaseInsensitiveContains(query) == true else { return nil }
+                    var match = row
+                    match.detailLines = 0
+                    return match
                 }
                 return filtered.isEmpty ? nil : Section(section.title, filtered)
             }
@@ -237,9 +241,21 @@ final class ThreadSettingsViewController: SettingsList {
             }
             var actions = [option(inherited ?? String(localized: "Reset"), nil)]
             if inherited != nil { actions += [option(on, true), option(off, false)] }
-            menu = UIMenu(options: .singleSelection, children: actions)
+            if let description = tool.detail, !description.isEmpty {
+                let details = UIAction(title: String(localized: "Details"), image: UIImage(systemName: "info.circle")) {
+                    [weak self] _ in
+                    let alert = UIAlertController(title: tool.name, message: description, preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+                    self?.tools?.present(alert, animated: true)
+                }
+                menu = UIMenu(children: [details, UIMenu(options: [.displayInline, .singleSelection], children: actions)])
+            } else {
+                menu = UIMenu(options: .singleSelection, children: actions)
+            }
         }
         let detail = tool.inherited == nil ? String(localized: "No longer available") : tool.detail
-        return Row(tool.name, detail: detail, accessory: .menu(value, menu))
+        var row = Row(tool.name, detail: detail, accessory: .menu(value, menu))
+        if canChange { row.detailLines = 3 }
+        return row
     }
 }

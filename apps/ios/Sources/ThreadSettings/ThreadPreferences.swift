@@ -18,7 +18,7 @@ struct ThreadTool: Equatable {
         var tools = (result[kind.rawValue].array ?? []).compactMap { row -> Self? in
             guard let name = row["name"].string, let enabled = row["settingsEnabled"].bool else { return nil }
             let detail = kind == .skills ? row["description"].string : row["summary"].string
-            return Self(kind: kind, name: name, inherited: enabled, detail: detail.map { String($0.prefix(160)) })
+            return Self(kind: kind, name: name, inherited: enabled, detail: detail)
         }
         // A removed server or skill may still have an override. Keep it reachable for reset.
         for name in (overrides[kind.rawValue].object ?? [:]).keys.sorted() {

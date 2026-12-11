@@ -38,6 +38,7 @@ class SettingsList: UITableViewController {
 
         let title: String
         let detail: String?
+        var detailLines = 0
         let symbol: String?
         var thumbnail: UIImage?
         let color: UIColor
@@ -91,7 +92,7 @@ class SettingsList: UITableViewController {
         content.textProperties.numberOfLines = 0
         content.secondaryText = row.detail
         content.secondaryTextProperties.color = .secondaryLabel
-        content.secondaryTextProperties.numberOfLines = 0
+        content.secondaryTextProperties.numberOfLines = row.detailLines
         content.image = row.thumbnail ?? row.symbol.flatMap(UIImage.init(systemName:))
         if row.thumbnail != nil {
             content.imageProperties.maximumSize = CGSize(width: 44, height: 44)
