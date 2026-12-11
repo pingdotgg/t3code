@@ -995,6 +995,30 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
               offerSetup: "textGeneration",
             }),
           }),
+          envRow({
+            id: "prompt-suggestions",
+            title: m(msg("Suggest next prompt")),
+            badge: layers("promptSuggestionsEnabled"),
+            description: m(
+              msg(
+                "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
+              ),
+            ),
+            reset:
+              settings.promptSuggestionsEnabled !== defaults.promptSuggestionsEnabled
+                ? Settings.ResetButton(h, {
+                    label: m(msg("Reset suggest next prompt to default")),
+                    onPress: change({
+                      promptSuggestionsEnabled: defaults.promptSuggestionsEnabled,
+                    }),
+                  })
+                : null,
+            control: Switch(h, {
+              checked: settings.promptSuggestionsEnabled,
+              label: m(msg("Suggest next prompt")),
+              onToggle: change({ promptSuggestionsEnabled: !settings.promptSuggestionsEnabled }),
+            }),
+          }),
           // apps/web keeps these behind an Advanced fold.
           Settings.AdvancedFold(h, {
             open: model.advancedOpen,

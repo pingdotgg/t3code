@@ -340,13 +340,6 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
-    id: "prompt-suggestions-beta",
-    title: msg("Suggest next prompt"),
-    to: "labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
-  },
-  {
     id: "mcp-gateway-beta",
     title: msg("MCP gateway"),
     to: "labs",
@@ -762,6 +755,17 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     to: "threads",
     scope: "project-defaults",
     searchTerms: [msg("generated thread titles source control content default provider")],
+  },
+  {
+    id: "prompt-suggestions",
+    title: msg("Suggest next prompt"),
+    to: "threads",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "tab complete autocomplete completion predict next prompt message claude codex ghost text",
+      ),
+    ],
   },
   {
     id: "thread-title-instructions",

@@ -45,7 +45,6 @@ function SectionLink(h: CoreFormH, section: string, label: string) {
 type BooleanServerKey =
   | "guestSharingEnabled"
   | "workflowsEnabled"
-  | "promptSuggestionsEnabled"
   | "mcpGatewayEnabled"
   | "simlockDeviceHostsEnabled"
   | "fastWorktreeCheckout";
@@ -216,24 +215,6 @@ function LabsSettingsView(
                 }),
             })
           : null,
-        Settings.Row(h, {
-          id: "prompt-suggestions-beta",
-          title: settingTitle("prompt-suggestions-beta", m),
-          badge: layers("promptSuggestionsEnabled"),
-          disabled: unavailable,
-          description: m(
-            msg(
-              "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
-            ),
-          ),
-          control: ServerSwitch(
-            h,
-            server,
-            "promptSuggestionsEnabled",
-            m(msg("Suggest next prompt")),
-            model.savingServer,
-          ),
-        }),
         Settings.Row(h, {
           id: "mcp-gateway-beta",
           title: settingTitle("mcp-gateway-beta", m),

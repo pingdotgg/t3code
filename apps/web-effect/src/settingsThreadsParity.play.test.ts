@@ -55,6 +55,18 @@ it.effect("threads: auto-settle days out of range revert instead of clamping", (
   }).pipe(Effect.provide(testLayer())),
 );
 
+it.effect("threads: Suggest next prompt is on by default, saves and resets, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), props);
+    const toggle = HtmlLocator.role("switch", { name: "Suggest next prompt" });
+    yield* play.expect(toggle).toHaveAttribute("aria-checked", "true");
+    yield* play.click(toggle);
+    assert.isFalse((yield* currentSettings).promptSuggestionsEnabled);
+    yield* play.click(HtmlLocator.label("Reset suggest next prompt to default"));
+    assert.isTrue((yield* currentSettings).promptSuggestionsEnabled);
+  }).pipe(Effect.provide(testLayer())),
+);
+
 it.effect("threads: Add option stays focusable but inert at the snooze option limit", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), props);

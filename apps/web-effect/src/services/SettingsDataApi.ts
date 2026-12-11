@@ -86,6 +86,7 @@ const DATA_SETTINGS_KEYS = [
   "continueThreadsAfterServerUpdate",
   "keepAwakeWhileAgentsWork",
   "backgroundActivity",
+  "promptSuggestionsEnabled",
   "projectSettingsOverrides",
 ] as const;
 
