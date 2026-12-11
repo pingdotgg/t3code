@@ -7283,6 +7283,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ),
             );
           };
+        // Claude can answer a task's Stop after the caller's deadline. The session keeps the call, so
+        // a late rejection still takes that Stop back. A closed query rejects its calls and ends it.
+        const outlivingItsCaller = <A, E>(stop: Effect.Effect<A, E>) =>
+          stop.pipe(
+            Effect.forkIn(sessionScope, { startImmediately: true }),
+            Effect.flatMap(Fiber.join),
+          );
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
         const settledTurnByNativeThread = new Map<string, ActiveClaudeTurnContext>();
         const subagentStopOutcomes = new Map<
@@ -17285,6 +17292,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             workflowStopRequestedAt.set(taskId, DateTime.toEpochMillis(yield* DateTime.now));
             yield* liveQuery.query.stopTask(taskId).pipe(
               closingToolRequests(task),
+              outlivingItsCaller,
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterProtocolError({
@@ -17392,6 +17400,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             const confirmedOutcome = yield* existing.query.stopTask(input.nativeTaskId).pipe(
               closingToolRequests(subagent),
+              outlivingItsCaller,
               Effect.andThen(Deferred.await(outcome)),
               Effect.timeout("2 seconds"),
               Effect.mapError(
