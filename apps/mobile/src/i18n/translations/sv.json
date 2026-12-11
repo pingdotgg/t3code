@@ -3571,6 +3571,10 @@
   "26b95e1b582381ed": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
   "08ace06c89b1257e": "Slutför inloggningen",
   "702686f194689cec": "Fråga inte igen",
+  "688280f8a1e75025": "Stäng av",
+  "6a8ce5846e51d3bd": ["Stäng av ", ["server"], " för agenter i T3 Code"],
+  "2f534072153fe558": "Avstängd",
+  "a10f79215faceff5": [["preview"], ", avstängd"],
   "9fe86c1eda93d28b": ["Bilden är inte tillgänglig. ", ["detail"]],
   "b0869ddd3f0cf8c2": "Den här anslutningen kan inte läsa värdens filer. Parkoppla igen med en ny länk för att visa den.",
   "bd07c6957afd1119": "Kunde inte läsa in underagentens arbete.",
@@ -10000,6 +10004,7 @@
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Ärende",
   "bbb46141e6b2842e": "ID eller länk",
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
   "28876a1af0f91aaf": [["name"], " (installation)"],
@@ -13947,5 +13952,15 @@
   ],
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
-  ]
+  ],
+  "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
+  "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
+  "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " är avstängd i den här appen."],
+  "99cddd640ca89e9f": "Slå på den för att länka utan parkopplingskod.",
+  "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
+  "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
+  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod."
 }

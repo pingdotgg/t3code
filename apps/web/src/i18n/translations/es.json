@@ -5712,6 +5712,7 @@
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Rama",
   "ade9e61c4ba82bd0": "Proyecto",
+  "c58b93a7d1fc5b54": "Issue",
   "bbb46141e6b2842e": "ID o enlace",
   "b6696b946a92478c": [["name"], " (configuración, al resolver)"],
   "28876a1af0f91aaf": [["name"], " (configuración)"],
@@ -10029,6 +10030,11 @@
   "247271111f0b1553": ["Iniciar sesión en ", ["server"]],
   "44217ed844aab32e": ["No volver a pedir iniciar sesión en ", ["server"]],
   "7833bb766b06f6d4": "No volver a preguntar",
+  "6a8ce5846e51d3bd": ["Desactivar ", ["server"], " para los agentes en T3 Code"],
+  "34866ffe6c166212": "Desactivar",
+  "f43fa890850a3e27": "Desactivado",
+  "2354a8fa6832f30f": ["Volver a activar ", ["server"], " para los agentes en T3 Code"],
+  "6e033e6754f40bdd": "Activar",
   "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
   "f52e87345a345e4a": [["server"], " necesita un inicio de sesión en T3 Code"],
   "40444c5493b45927": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
@@ -19793,6 +19799,13 @@
   "2cc1ee6977e4b43a": "Aprueba la app en GitHub para terminar de iniciar sesión.",
   "7979a498bb621ce5": "Un límite de solicitudes de la API de GitHub mucho mayor que con un token personal o gh login.",
   "f3884f4e29e50718": "Iniciar sesión con GitHub",
+  "edf393ff951b533a": "Te damos la bienvenida a T3 Code",
+  "f932a5c20cca3fa7": "Inicia sesión abajo para disfrutar de la mejor experiencia",
+  "4ce0ed431793c08c": "Iniciar sesión con Google",
+  "ac1c9d60f51adb0b": "Iniciar sesión con correo electrónico",
+  "02b46c0369b573ca": "Iniciar sesión con una llave de acceso",
+  "0bf62ec4a057e34d": "No se pudo iniciar sesión",
+  "32597d36fc24d5f2": "Inténtalo de nuevo u omítelo por ahora.",
   "c97e21dd6897fa79": [
     "Sesión iniciada como",
     {
@@ -21055,7 +21068,8 @@
   "88a0f175a2ee5030": "beta compartir invitado invitar enlace compañero ver t3 connect túnel",
   "250a9fc4b7e8bbda": "beta flujo de trabajo workflow ejecuciones duraderas automatización pasos programación webhook carpeta",
   "ad9c3407cab83d7a": "workflow flujo historial retención eliminar antiguas ejecuciones omitidas webhook history retention skipped runs",
-  "7e4e0b984dd8e00d": "beta tab autocompletar predecir siguiente mensaje claude codex texto fantasma",
+  "d2f2aa0fd4e21fc9": "tab complete autocompletar completado predecir siguiente prompt mensaje claude codex texto fantasma",
+  "c6fcc247fc1ddb08": "Restablecer la sugerencia del siguiente prompt al valor predeterminado",
   "68cb5aca87d53d1d": "beta mcp servidor pasarela gateway iniciar sesión oauth token claude codex conector proxy",
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack simulador emulador ios android grupo préstamo gateway",
@@ -23260,5 +23274,22 @@
   "2c3e0ec0fbb00819": "Copiar SHA del commit",
   "a045b52b2f442f74": "SHA del commit copiado",
   "04e228d8ab05eeb2": "No se pudo copiar el SHA del commit",
-  "10f133661b6c6ca9": "Copiar enlace: Panel derecho o hilo"
+  "10f133661b6c6ca9": "Copiar enlace: Panel derecho o hilo",
+  "0f383e3376d7de0b": ["Comprobando el acceso en ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " está desactivado en esta app."],
+  "99cddd640ca89e9f": "Actívalo para vincular sin un código de emparejamiento.",
+  "36f90da0385c22bf": ["Conectando con ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " aún no ha aprobado este dispositivo."],
+  "9a0dec0467a9d35e": ["No se pudo conectar con ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " no está en línea en T3 Code."],
+  "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento.",
+  "fa895ba7c209a3e5": [
+    "Tu sesión en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no puede crear códigos de emparejamiento."
+  ],
+  "906ff163a619191c": "Usar un código de emparejamiento en su lugar"
 }
