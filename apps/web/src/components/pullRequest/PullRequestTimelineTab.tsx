@@ -663,7 +663,7 @@ function CommitEvent({
   return (
     <button
       type="button"
-      className="group relative mb-5 block w-full cursor-pointer rounded-sm pl-12 text-left outline-none [contain-intrinsic-block-size:48px] [content-visibility:auto] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="group relative mb-2 block w-full cursor-pointer rounded-sm pl-12 text-left outline-none [contain-intrinsic-block-size:32px] [content-visibility:auto] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       aria-label={gt`View commit ${{ sha: event.id }}`}
       onClick={() => onOpen(event.id)}
     >
@@ -671,25 +671,23 @@ function CommitEvent({
         actors={event.commitAuthors}
         fallback={<GitCommitHorizontalIcon className="size-3.5" />}
       />
-      <div className="flex min-w-0 items-center gap-2.5 py-1.5">
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary">
-            {event.body ?? gt`Untitled commit`}
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs text-muted-foreground">
-            <code className="font-mono">{event.id.slice(0, 7)}</code>
-            <span>
-              <RelativeTime timestamp={event.at} />
-            </span>
-          </div>
-        </div>
+      <div className="flex min-h-8 min-w-0 items-center gap-2.5">
+        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary">
+          {event.body ?? gt`Untitled commit`}
+        </span>
+        <code className="shrink-0 font-mono text-3xs text-muted-foreground">
+          {event.id.slice(0, 7)}
+        </code>
         {event.additions !== null && event.deletions !== null ? (
           <PullRequestDiffStat
             additions={event.additions}
             deletions={event.deletions}
-            className="ml-auto shrink-0 font-mono text-3xs"
+            className="shrink-0 font-mono text-3xs"
           />
         ) : null}
+        <span className="shrink-0 text-3xs text-muted-foreground">
+          <RelativeTime timestamp={event.at} />
+        </span>
       </div>
     </button>
   );
@@ -741,16 +739,14 @@ function LifecycleEvent({
           };
 
   return (
-    <div className="relative mb-5 pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
+    <div className="relative mb-2 pl-12 [contain-intrinsic-block-size:32px] [content-visibility:auto]">
       <IconMarker icon={presentation.icon} />
-      <div className="py-1.5 text-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {event.actor ? <ActorName actor={event.actor} /> : null}
-          <span className="font-semibold text-foreground">{presentation.label}</span>
-        </div>
-        <div className="mt-0.5 text-2xs text-muted-foreground">
+      <div className="flex min-h-8 min-w-0 items-center gap-1.5 text-xs">
+        {event.actor ? <ActorName actor={event.actor} /> : null}
+        <span className="min-w-0 truncate font-semibold text-foreground">{presentation.label}</span>
+        <span className="ml-auto shrink-0 text-3xs text-muted-foreground">
           <RelativeTime timestamp={event.at} />
-        </div>
+        </span>
       </div>
     </div>
   );
