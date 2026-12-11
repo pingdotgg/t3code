@@ -687,26 +687,28 @@ export const makeDeviceHubOperations = (options: {
         Effect.withSpan("DeviceHubOperations.screenshot"),
       );
 
-  const androidStream: NonNullable<DeviceOperations["androidStream"]> = (serial) =>
-    hubJson(
+  const androidStream: NonNullable<DeviceOperations["androidStream"]> = Effect.fn(
+    "DeviceHubOperations.androidStream",
+  )(function* (serial) {
+    const api = yield* hubJson(
       HttpClientRequest.get(
         `${origin}${vendorPrefix("android")}/api?device=${encodeURIComponent(serial)}`,
       ),
       HubStreamApi,
       "stream mode",
       Duration.seconds(5),
-    ).pipe(
-      Effect.map((api) => ({
-        // scrcpy video captures the display itself, at its own size.
-        framebuffer: api.streamMode !== "scrcpy",
-        touchSpace:
-          api.streamMode === "grpc-screenshot" &&
-          api.inputSource === "scrcpy" &&
-          SCRCPY_DISPLAY_TOUCH_HUBS.has(DEVICE_HUB_VERSION)
-            ? ("display" as const)
-            : ("framebuffer" as const),
-      })),
     );
+    return {
+      // scrcpy video captures the display itself, at its own size.
+      framebuffer: api.streamMode !== "scrcpy",
+      touchSpace:
+        api.streamMode === "grpc-screenshot" &&
+        api.inputSource === "scrcpy" &&
+        SCRCPY_DISPLAY_TOUCH_HUBS.has(DEVICE_HUB_VERSION)
+          ? ("display" as const)
+          : ("framebuffer" as const),
+    };
+  });
 
   return { list, boot, attach, shutdown, screenshot, androidStream };
 };

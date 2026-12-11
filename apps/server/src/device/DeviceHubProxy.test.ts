@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
@@ -33,8 +34,9 @@ const fixture = (
   const requests: string[] = [];
   const screenshots: Array<Parameters<DeviceService.DeviceService["Service"]["screenshot"]>[0]> =
     [];
-  const viewports: Array<Parameters<DeviceService.DeviceService["Service"]["displayViewport"]>[0]> =
-    [];
+  const viewports: Array<
+    Parameters<DeviceService.DeviceService["Service"]["displayViewportUpdates"]>[0]
+  > = [];
   const headers: Array<Readonly<Record<string, string>>> = [];
   const unexpectedOperation = Effect.die("Unexpected device operation");
   const client = HttpClient.make((request, _url, signal) =>
@@ -91,7 +93,7 @@ const fixture = (
               helpers: { serveSimAxSettings: null, serveSimCli: null },
               ...(upstream ? { upstream } : {}),
             }),
-          displayViewport: (input) =>
+          displayViewportUpdates: (input) =>
             Effect.suspend(() => {
               viewports.push(input);
               if (input.deviceId === "missing") {
@@ -102,12 +104,14 @@ const fixture = (
                   }),
                 );
               }
-              return Effect.succeed({
-                width: 1080,
-                height: 2400,
-                content: { x: 72, y: 0, width: 936, height: 2400 },
-                touch: { x: 0, y: 0, width: 0.8, height: 0.9 },
-              });
+              return Effect.succeed(
+                Stream.make({
+                  width: 1080,
+                  height: 2400,
+                  content: { x: 72, y: 0, width: 936, height: 2400 },
+                  touch: { x: 0, y: 0, width: 0.8, height: 0.9 },
+                }),
+              );
             }),
           screenshot: (input) =>
             Effect.sync(() => {

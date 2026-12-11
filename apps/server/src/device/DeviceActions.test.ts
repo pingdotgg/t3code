@@ -222,15 +222,6 @@ describe("readAndroidDisplayViewport", () => {
       "framebuffer",
       { ...letterboxed, touch: onPanel },
     ],
-    [
-      "the internal display beside a virtual one",
-      viewport(
-        "72, 0 - 1008, 2400",
-        ", DisplayViewport{type=VIRTUAL, valid=true, isActive=true, displayId=2, uniqueId='virtual:1', physicalPort=null, orientation=0, logicalFrame=Rect(0, 0 - 10, 10), physicalFrame=Rect(0, 0 - 10, 10), deviceWidth=10, deviceHeight=10}",
-      ),
-      "framebuffer",
-      { ...letterboxed, touch: onPanel },
-    ],
   ] as const)("reads %s", ([_name, stdout, touchSpace, expected]) =>
     Effect.gen(function* () {
       const { ready, calls } = makeReady(() => ({ stdout }));

@@ -58,6 +58,7 @@ import {
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -251,11 +252,14 @@ export class DeviceService extends Context.Service<
       readonly hostId?: DeviceHostId | undefined;
       readonly deviceId: DeviceId;
     }) => Effect.Effect<DeviceScreenshot, DeviceError>;
-    /** Null when the device streams its display edge to edge, or no ADB can read it. */
-    readonly displayViewport: (input: {
+    /**
+     * The display viewport, then each change. Null when the device streams its display edge to
+     * edge, or no ADB can read it. Fails only for a device the host does not know.
+     */
+    readonly displayViewportUpdates: (input: {
       readonly hostId?: DeviceHostId | undefined;
       readonly deviceId: DeviceId;
-    }) => Effect.Effect<DeviceDisplayViewport | null, DeviceError>;
+    }) => Effect.Effect<Stream.Stream<DeviceDisplayViewport | null>, DeviceNotFoundError>;
     /**
      * The device an id names in the last listing. Ids are unique per host, not across hosts (an
      * Android AVD name can exist on two), so a hostId decides, and without one it must be on a
@@ -332,6 +336,29 @@ export interface AgentDeviceLaunchers {
   /** Ends the agent-device session behind a launcher, which releases its claim on the device. */
   readonly release?: (launcher: string) => Effect.Effect<void>;
 }
+
+const VIEWPORT_READ_INTERVAL = Duration.seconds(5);
+
+/**
+ * A `wm size` change leaves the stream's size alone, so the viewport is read on a schedule. A
+ * failed read is skipped: it says nothing about the display, and null would drop a valid crop.
+ */
+export const displayViewportChanges = <E, R>(
+  read: Effect.Effect<DeviceDisplayViewport | null, E, R>,
+  first: ReadonlyArray<DeviceDisplayViewport | null>,
+) =>
+  Stream.fromIterable(first).pipe(
+    Stream.concat(
+      Stream.fromEffectRepeat(
+        read.pipe(
+          Effect.map((viewport) => [viewport]),
+          Effect.orElseSucceed(() => []),
+          Effect.delay(VIEWPORT_READ_INTERVAL),
+        ),
+      ).pipe(Stream.flattenIterable),
+    ),
+    Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+  );
 
 export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* (
   hosts: ReadonlyMap<DeviceHostId, DeviceHost.DeviceHost["Service"]>,
@@ -1216,9 +1243,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
 
   const FRAMEBUFFER_STREAM = { framebuffer: true, touchSpace: "framebuffer" } as const;
 
-  const displayViewport: DeviceService["Service"]["displayViewport"] = Effect.fn(
-    "DeviceService.displayViewport",
-  )(function* (input) {
+  const readDisplayViewport = Effect.fn("DeviceService.readDisplayViewport")(function* (input: {
+    readonly hostId?: DeviceHostId | undefined;
+    readonly deviceId: DeviceId;
+  }) {
     // Read on a schedule, so a device missing from the listing fails instead of relisting.
     const host = yield* resolveHost(input.hostId);
     const { state } = yield* SynchronizedRef.get(stateRef);
@@ -1239,6 +1267,22 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       : FRAMEBUFFER_STREAM;
     if (!stream.framebuffer) return null;
     return yield* readAndroidDisplayViewport(ready.run, device.id, stream.touchSpace);
+  });
+
+  const displayViewportUpdates: DeviceService["Service"]["displayViewportUpdates"] = Effect.fn(
+    "DeviceService.displayViewportUpdates",
+  )(function* (input) {
+    const read = readDisplayViewport(input);
+    // Once the stream starts, an unknown device could only fail every read unseen.
+    const first = yield* read.pipe(
+      Effect.map((viewport) => [viewport]),
+      Effect.catchIf(
+        (error): error is Exclude<typeof error, DeviceNotFoundError> =>
+          error._tag !== "DeviceNotFoundError",
+        () => Effect.succeed([]),
+      ),
+    );
+    return displayViewportChanges(read, first);
   });
 
   const resolveDevice = Effect.fn("DeviceService.resolveDevice")(function* (
@@ -1548,7 +1592,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       detail,
       action,
       screenshot,
-      displayViewport,
+      displayViewportUpdates,
       locateDevice,
       locateSession,
       readiness,

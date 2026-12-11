@@ -593,30 +593,25 @@ const parseAndroidDisplayViewport = (
   return undefined;
 };
 
-export const readAndroidDisplayViewport = (
-  run: Runner,
-  serial: string,
-  touchSpace: AndroidTouchSpace,
-) =>
-  adb(
-    run,
-    serial,
-    ["shell", "dumpsys display 2>/dev/null | grep -m1 mViewports="],
-    "display viewport",
-  ).pipe(
-    Effect.flatMap((dump) => {
-      const viewport = parseAndroidDisplayViewport(dump, touchSpace);
-      return viewport === undefined
-        ? Effect.fail(
-            new DeviceOperationError({
-              operation: "display viewport",
-              reason: "invalid_payload",
-              cause: "no active internal display viewport",
-            }),
-          )
-        : Effect.succeed(viewport);
-    }),
-  );
+export const readAndroidDisplayViewport = Effect.fn("DeviceActions.readAndroidDisplayViewport")(
+  function* (run: Runner, serial: string, touchSpace: AndroidTouchSpace) {
+    const dump = yield* adb(
+      run,
+      serial,
+      ["shell", "dumpsys display 2>/dev/null | grep -m1 mViewports="],
+      "display viewport",
+    );
+    const viewport = parseAndroidDisplayViewport(dump, touchSpace);
+    if (viewport === undefined) {
+      return yield* new DeviceOperationError({
+        operation: "display viewport",
+        reason: "invalid_payload",
+        cause: "no active internal display viewport",
+      });
+    }
+    return viewport;
+  },
+);
 
 const isColorFilter = (value: unknown): value is DeviceSettings["colorFilter"] & string =>
   value === "none" ||
