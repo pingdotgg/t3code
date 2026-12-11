@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Config load checks the debt-ceiling files exist before any Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- Config load checks the debt-ceiling files exist before any Effect runtime exists.
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeFS from "node:fs";
