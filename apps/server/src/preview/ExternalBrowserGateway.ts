@@ -41,8 +41,8 @@ import { forkParked } from "../serverActivation.ts";
 
 // A snapshot result may carry a screenshot; nothing else a browser sends comes close.
 const MAX_INBOUND_FRAME_BYTES = 6 * 1024 * 1024;
-// Every state frame is passed on to each subscribed client, so it stays small: this is a few
-// hundred tabs with long URLs.
+// Every state frame is passed on to each subscribed client, so it stays small: this still
+// fits a few hundred agent tabs with ordinary URLs.
 const MAX_STATE_FRAME_BYTES = 64 * 1024;
 // A page that rewrites its title many times a second costs each client a few snapshots a second.
 const SNAPSHOT_INTERVAL = "250 millis";
