@@ -302,11 +302,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
               </KbdGroup>
               <KbdGroup>
                 <Kbd>Enter</Kbd>
-                <span>
-                  {props.triggerKind === "slash-command"
-                    ? gt({ context: "verb, runs the highlighted command" })`Run`
-                    : gt({ context: "verb, inserts the highlighted item" })`Insert`}
-                </span>
+                <span>{gt`Select`}</span>
               </KbdGroup>
             </>
           ) : null}
