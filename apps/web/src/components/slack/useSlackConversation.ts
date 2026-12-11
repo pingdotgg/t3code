@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   compareSlackTs,
+  maxSlackTs,
   slackConversationKey,
   type EnvironmentId,
   type SlackConversationRef,
@@ -22,7 +23,6 @@ import {
   newestSlackTs,
   shouldMarkSlackSeen,
   slackConversationRefreshes,
-  slackNewMessagesDivider,
   slackReadMarker,
 } from "./slackPresentation.logic";
 import { useSlackActivity } from "./useSlackActivity";
@@ -82,7 +82,9 @@ export function useSlackConversation(
     readonly cursor: string | undefined | null;
   }>({ messages: [], cursor: null });
   const [loadingMore, setLoadingMore] = useState(false);
-  // The divider keeps the read marker from the first load, so marking seen does not move it.
+  const [earlierFailed, setEarlierFailed] = useState(false);
+  const [newerFailed, setNewerFailed] = useState(false);
+  // The New divider keeps the read marker from the first load, so marking seen does not move it.
   const [openingMarker, setOpeningMarker] = useState<{ readonly ts: SlackTs | undefined } | null>(
     null,
   );
@@ -99,12 +101,21 @@ export function useSlackConversation(
   const messages = mergeSlackMessages(conversation?.messages ?? [], loaded.messages);
   const newestTs = newestSlackTs(messages);
   const nextCursor = loaded.cursor === null ? conversation?.nextCursor : loaded.cursor;
-  const divider =
-    openingMarker === null ? null : slackNewMessagesDivider(messages, openingMarker.ts);
+  const openingTs = openingMarker?.ts;
+  const firstUnreadTs =
+    openingMarker === null
+      ? undefined
+      : messages.find(
+          (message) => openingTs === undefined || compareSlackTs(message.ts, openingTs) > 0,
+        )?.ts;
   const refreshes =
     conversation !== null && slackConversationRefreshes(conversation.conversation, conversationRef);
   const key = slackConversationKey(conversationRef);
-  const liveTs = activity.state?.rows.find((row) => slackConversationKey(row.ref) === key)?.ts;
+  // The stream's per-conversation version and an Activity row both say Slack has newer messages.
+  const liveTs = maxSlackTs(
+    activity.state?.rows.find((row) => slackConversationKey(row.ref) === key)?.ts,
+    activity.state?.conversationVersions?.[key],
+  );
 
   const readingNewer = useRef(false);
   const handledLiveTs = useRef<SlackTs | null>(null);
@@ -140,7 +151,11 @@ export function useSlackConversation(
               ...(cursor === undefined ? {} : { cursor }),
             },
           });
-          if (result._tag !== "Success") return;
+          if (result._tag !== "Success") {
+            setNewerFailed(true);
+            return;
+          }
+          setNewerFailed(false);
           const incoming = result.value.messages;
           setLoaded((current) => ({
             ...current,
@@ -175,6 +190,7 @@ export function useSlackConversation(
       input: { ...conversationRef, limit: SLACK_CONVERSATION_PAGE_SIZE, cursor: nextCursor },
     });
     setLoadingMore(false);
+    setEarlierFailed(result._tag === "Failure");
     if (result._tag === "Failure") return;
     setLoaded((current) => ({
       messages: mergeSlackMessages(current.messages, result.value.messages),
@@ -255,10 +271,13 @@ export function useSlackConversation(
   return {
     conversation,
     messages,
-    divider,
+    firstUnreadTs,
     nextCursor,
     loadingMore,
     loadMore,
+    earlierFailed,
+    newerFailed,
+    retryNewer: () => void fetchNewer(),
     isPending: query.isPending,
     failure: conversation === null && query.error !== null ? slackFailure(query.failure) : null,
     slow: deadline.expired,

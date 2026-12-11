@@ -3,11 +3,22 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { SlackConversationInfo } from "./SlackDirectory.ts";
+import type {
+  SlackStoredConversation,
+  SlackStoredMessage,
+  SlackStoredPerson,
+} from "./SlackStore.ts";
 import {
+  conversationInfoFromStored,
   conversationKindFromId,
   messageFromHistory,
+  messageFromStored,
   rowFromHistoryMessage,
   rowFromSearchMessage,
+  rowFromStoredMessage,
+  storedMessageAuthor,
+  storedMessageFromHistory,
+  storedMessageFromSearch,
   threadTsFromPermalink,
   tsAfter,
   tsBefore,
@@ -541,5 +552,253 @@ describe("Slack row helpers", () => {
     const ts = SlackTs.make(input);
     expect(tsBefore(ts)).toBe(before);
     expect(tsAfter(ts)).toBe(after);
+  });
+});
+
+const photo = "https://avatars.slack-edge.com/ada_72.png";
+const person = (overrides: Partial<SlackStoredPerson> & Pick<SlackStoredPerson, "id">) => ({
+  name: null,
+  displayName: null,
+  realName: null,
+  avatarUrl: null,
+  isBot: false,
+  deleted: false,
+  updatedAt: 0,
+  ...overrides,
+});
+const people = new Map<string, SlackStoredPerson>([
+  ["UADA", person({ id: "UADA", name: "Ada Park", avatarUrl: photo })],
+  ["UBEN", person({ id: "UBEN", displayName: " ", realName: "Ben Ortiz" })],
+  ["UBOT", person({ id: "UBOT", name: "Deploy Bot", isBot: true })],
+]);
+const stored = (overrides: Partial<SlackStoredMessage> = {}): SlackStoredMessage => ({
+  channelId,
+  ts: "10.000001",
+  threadTs: null,
+  userId: "UADA",
+  authorName: null,
+  text: "Deploy complete",
+  subtype: null,
+  files: [],
+  reactions: [],
+  replyCount: 0,
+  replyUserIds: [],
+  latestReplyTs: null,
+  editedTs: null,
+  permalink: null,
+  fetchedAt: 5,
+  ...overrides,
+});
+const adaWithPhoto = { id: "UADA", name: "Ada Park", isBot: false, avatarUrl: photo };
+
+describe("Slack stored records", () => {
+  it("stores a history message with its bot marker, reactions, replies, edit and files", () => {
+    expect(
+      storedMessageFromHistory(
+        channelId,
+        {
+          ts: "10.000001",
+          thread_ts: "9.000000",
+          user: "UBOT",
+          bot_id: "BDEPLOY",
+          author_name: "Deploy Bot",
+          text: "<@UADA>",
+          text_resolved: "@Ada Park",
+          reply_count: 2,
+          reply_users: ["UADA", "UBEN"],
+          latest_reply: "10.000003",
+          reactions: [{ name: "tada", count: 2, users: ["UADA"] }, { name: "eyes", count: 1 }],
+          edited: { ts: "10.000002" },
+          files: [{ name: "log.txt", permalink: "https://example.slack.com/files/F1" }, {}],
+        },
+        7,
+      ),
+    ).toStrictEqual({
+      channelId,
+      ts: "10.000001",
+      threadTs: "9.000000",
+      userId: "UBOT",
+      authorName: "Deploy Bot",
+      text: "@Ada Park",
+      subtype: "bot_message",
+      files: [{ name: "log.txt", permalink: "https://example.slack.com/files/F1" }, { name: "" }],
+      reactions: [
+        { name: "tada", count: 2, userIds: ["UADA"] },
+        { name: "eyes", count: 1, userIds: [] },
+      ],
+      replyCount: 2,
+      replyUserIds: ["UADA", "UBEN"],
+      latestReplyTs: "10.000003",
+      editedTs: "10.000002",
+      permalink: null,
+      fetchedAt: 7,
+    });
+  });
+
+  it.each([
+    { label: "an invalid timestamp", message: { ts: "10.1" }, expected: undefined },
+    {
+      label: "an empty user and malformed thread timestamp",
+      message: { ts: "10.000001", user: "", thread_ts: "bad" },
+      expected: { userId: null, threadTs: null, subtype: null, replyCount: 0 },
+    },
+  ])("stores $label", ({ message, expected }) => {
+    const result = storedMessageFromHistory(channelId, message, 0);
+    if (expected === undefined) expect(result).toBeUndefined();
+    else expect(result).toMatchObject(expected);
+  });
+
+  it("stores a search hit with its thread, bot marker and permalink", () => {
+    expect(
+      storedMessageFromSearch(
+        {
+          ...message,
+          author_user_id: "UBOT",
+          author_name: "Deploy Bot",
+          is_author_bot: true,
+          permalink: "https://example.slack.com/archives/CDEPLOYS/p10000001",
+        },
+        SlackTs.make("9.000000"),
+        3,
+      ),
+    ).toStrictEqual(
+      stored({
+        threadTs: "9.000000",
+        userId: "UBOT",
+        authorName: "Deploy Bot",
+        subtype: "bot_message",
+        permalink: "https://example.slack.com/archives/CDEPLOYS/p10000001",
+        fetchedAt: 3,
+      }),
+    );
+  });
+
+  it.each([
+    { label: "a directory person with a photo", message: {}, expected: adaWithPhoto },
+    {
+      label: "an inline name over the directory's",
+      message: { authorName: " Ada (guest) " },
+      expected: { ...adaWithPhoto, name: "Ada (guest)" },
+    },
+    {
+      label: "a real name when the display name is blank",
+      message: { userId: "UBEN" },
+      expected: { id: "UBEN", name: "Ben Ortiz", isBot: false },
+    },
+    {
+      label: "a directory bot",
+      message: { userId: "UBOT" },
+      expected: { id: "UBOT", name: "Deploy Bot", isBot: true },
+    },
+    {
+      label: "a person missing from the directory",
+      message: { userId: "UGHOST" },
+      expected: { id: "UGHOST", name: null, isBot: false },
+    },
+    {
+      label: "a bot post with no user",
+      message: { userId: null, subtype: "bot_message" },
+      expected: { name: null, isBot: true },
+    },
+    { label: "no author", message: { userId: null }, expected: null },
+  ])("shows $label as the author", ({ message: overrides, expected }) => {
+    expect(storedMessageAuthor(stored(overrides), people)).toStrictEqual(expected);
+  });
+
+  it("returns reactions marked mine for the connected user and the first three reply people", () => {
+    const record = stored({
+      threadTs: "10.000001",
+      reactions: [
+        { name: "tada", count: 3, userIds: ["UBEN", "UME"] },
+        { name: "eyes", count: 0, userIds: [] },
+      ],
+      replyCount: 5,
+      replyUserIds: ["UBEN", "invalid", "UADA", "UGHOST", "UBOT"],
+      latestReplyTs: "10.000009",
+      files: [{ name: "log.txt" }],
+    });
+    expect(
+      messageFromStored({ message: record, people, me: SlackUserId.make("UME") }),
+    ).toStrictEqual({
+      ts: "10.000001",
+      threadTs: "10.000001",
+      author: adaWithPhoto,
+      text: "Deploy complete",
+      replyCount: 5,
+      latestReplyTs: "10.000009",
+      reactions: [
+        { name: "tada", count: 3, mine: true },
+        { name: "eyes", count: 0, mine: false },
+      ],
+      replyPeople: [{ id: "UBEN", name: "Ben Ortiz", isBot: false }, adaWithPhoto],
+      files: [{ name: "log.txt" }],
+    });
+    expect(
+      messageFromStored({ message: record, people, me: undefined }).reactions?.map(
+        (reaction) => reaction.mine,
+      ),
+    ).toStrictEqual([false, false]);
+  });
+
+  it("omits reactions, reply people and a zero reply count from a plain message", () => {
+    expect(messageFromStored({ message: stored(), people, me: undefined })).toStrictEqual({
+      ts: "10.000001",
+      author: adaWithPhoto,
+      text: "Deploy complete",
+      files: [],
+    });
+  });
+
+  it("keeps a channel row on the channel when its newest message starts a thread", () => {
+    const row = rowFromStoredMessage({
+      teamId,
+      info,
+      author: adaWithPhoto,
+      seenTs: undefined,
+      userNames: new Map([["UBEN", "Ben Ortiz"]]),
+      channelId,
+      threadTs: undefined,
+      message: stored({ threadTs: "10.000001", replyCount: 2, text: "Ask <@UBEN>" }),
+    });
+    expect(row).toStrictEqual({
+      key: "CDEPLOYS@10.000001",
+      ref: { channelId },
+      conversation: { ...info.summary, teamId },
+      author: adaWithPhoto,
+      ts: "10.000001",
+      preview: "Ask @Ben Ortiz",
+      unread: true,
+      unreadCount: null,
+      readable: true,
+      permalink: "https://app.slack.com/client/TTEAM/CDEPLOYS",
+    });
+  });
+
+  it("names a DM after its person when the stored name is missing", () => {
+    const dm: SlackStoredConversation = {
+      id: "DADA",
+      kind: "dm",
+      name: null,
+      topic: null,
+      teamId: "TTEAM",
+      dmUserId: "UADA",
+      lastReadTs: "9.000000",
+      unreadCount: 2,
+      latestTs: "bad",
+      readable: true,
+      updatedAt: 0,
+    };
+    expect(conversationInfoFromStored(SlackChannelId.make("DADA"), dm, people)).toStrictEqual({
+      summary: { id: "DADA", kind: "dm", name: "Ada Park", teamId: "TTEAM" },
+      slackLastReadTs: "9.000000",
+      latestTs: undefined,
+      unreadCountDisplay: 2,
+      readable: true,
+      degraded: false,
+    });
+    expect(
+      conversationInfoFromStored(channelId, { ...dm, kind: "channel", name: "deploys", topic: "Ship" }, people)
+        .summary.name,
+    ).toBe("deploys");
   });
 });

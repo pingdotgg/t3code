@@ -16,6 +16,7 @@ import {
   SlackTrigger,
   type SlackToolArgs,
 } from "./SlackGateway.ts";
+import { SlackWriter } from "./SlackWriter.ts";
 
 const decodeResponse = {
   slack_search: Schema.decodeUnknownSync(SlackToolResponses.slack_search),
@@ -62,7 +63,7 @@ const calls = {
 
 const withFixture = <A, E>(
   state: SlackFixture.SlackFixtureState,
-  effect: Effect.Effect<A, E, SlackGateway | SlackEventSource>,
+  effect: Effect.Effect<A, E, SlackGateway | SlackEventSource | SlackWriter>,
 ) => TestClock.setTime(now).pipe(Effect.andThen(Effect.provide(effect, SlackFixture.layer(state))));
 
 describe("SlackFixture", () => {
@@ -687,5 +688,164 @@ describe("SlackFixture", () => {
           expect(history.messages?.map(({ ts }) => ts)).toEqual(["1799996700.123000"]);
         }),
       ),
+  );
+  it.effect("accepts a post as the connected user and shows it first in later history", () =>
+    withFixture(
+      "connected",
+      Effect.gen(function* () {
+        const gateway = yield* SlackGateway;
+        const writer = yield* SlackWriter;
+        const post = writer.postMessage;
+        yield* TestClock.adjust("5 seconds");
+        const posted = yield* post({ channelId: adaDm, text: "Looking now." });
+        expect(posted).toEqual({
+          ts: "1800000005.123000",
+          permalink: "https://example.slack.com/archives/D0000000001/p1800000005123000",
+        });
+        const history = yield* gateway.call("slack_get_channel_history", { channel_id: adaDm });
+        expect(history.messages?.map(({ ts, user, text }) => [ts, user, text])).toEqual([
+          ["1800000005.123000", me, "Looking now."],
+          ["1799999280.123000", ada, "The pebble sketches are ready to look over."],
+          ["1799992800.123000", me, "Can you send over the first round of sketches?"],
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("gives two writes in the same millisecond distinct, ordered timestamps", () =>
+    withFixture(
+      "connected",
+      Effect.gen(function* () {
+        const writer = yield* SlackWriter;
+        const post = writer.postMessage;
+        const first = yield* post({ channelId: deploys, text: "One" });
+        const second = yield* post({ channelId: deploys, text: "Two" });
+        expect([first.ts, second.ts]).toEqual(["1800000000.123000", "1800000000.123001"]);
+      }),
+    ),
+  );
+
+  it.effect("accepts a reply, shows it in the thread and counts it on the parent", () =>
+    withFixture(
+      "connected",
+      Effect.gen(function* () {
+        const gateway = yield* SlackGateway;
+        const writer = yield* SlackWriter;
+        const thread = "1799994600.123000";
+        yield* TestClock.adjust("1 second");
+        const reply = yield* writer.replyToThread({
+          channelId: design,
+          threadTs: thread,
+          text: "Green it is.",
+        });
+        expect(reply).toEqual({
+          ts: "1800000001.123000",
+          permalink: `https://example.slack.com/archives/C0000000002/p1800000001123000?thread_ts=${thread}&cid=C0000000002`,
+        });
+        const replies = yield* gateway.call("slack_get_thread_replies", {
+          channel_id: design,
+          thread_ts: thread,
+        });
+        expect(replies.messages?.map(({ ts, user, text }) => [ts, user, text])).toEqual([
+          [thread, me, "Which border works better with these icons?"],
+          ["1799998500.123000", "U0000000004", "The green border gives the icons more room."],
+          ["1800000001.123000", me, "Green it is."],
+        ]);
+        expect(replies.messages?.[0]).toMatchObject({
+          reply_count: 2,
+          latest_reply: "1800000001.123000",
+          reply_users: [me, "U0000000004"],
+        });
+        expect(replies.messages?.[2]).toMatchObject({ thread_ts: thread });
+        const channel = yield* gateway.call("slack_get_channel_history", { channel_id: design });
+        expect(channel.messages?.map(({ ts }) => ts)).toEqual([thread]);
+      }),
+    ),
+  );
+
+  it.effect("accepts a post in the empty fixture and reads it back", () =>
+    withFixture(
+      "empty",
+      Effect.gen(function* () {
+        const gateway = yield* SlackGateway;
+        const writer = yield* SlackWriter;
+        const post = writer.postMessage;
+        yield* post({ channelId: benDm, text: "First message" });
+        const history = yield* gateway.call("slack_get_channel_history", { channel_id: benDm });
+        expect(history.messages?.map(({ text }) => text)).toEqual(["First message"]);
+      }),
+    ),
+  );
+
+  it.effect("fails only the first write in send-fails, as unavailable, and applies nothing", () =>
+    withFixture(
+      "send-fails",
+      Effect.gen(function* () {
+        const gateway = yield* SlackGateway;
+        const writer = yield* SlackWriter;
+        const post = writer.postMessage;
+        const readAda = gateway
+          .call("slack_get_channel_history", { channel_id: adaDm })
+          .pipe(Effect.map(({ messages }) => messages?.map(({ text }) => text)));
+        const before = yield* readAda;
+        expect(before).toEqual([
+          "The pebble sketches are ready to look over.",
+          "Can you send over the first round of sketches?",
+        ]);
+
+        const failed = yield* post({ channelId: adaDm, text: "Dropped" }).pipe(Effect.flip);
+        expect([failed._tag, failed._tag === "SlackError" ? failed.reason : undefined]).toEqual([
+          "SlackError",
+          "unavailable",
+        ]);
+        expect(yield* readAda).toEqual(before);
+
+        yield* post({ channelId: adaDm, text: "Sent on retry" });
+        expect(yield* readAda).toEqual(["Sent on retry", ...(before ?? [])]);
+      }),
+    ),
+  );
+
+  it.effect("refuses writes to an unknown thread, an unreadable DM, and unknown channels", () =>
+    withFixture(
+      "connected",
+      Effect.gen(function* () {
+        const writer = yield* SlackWriter;
+        const post = writer.postMessage;
+        const reasonOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
+          effect.pipe(
+            Effect.flip,
+            Effect.map((error) => ("reason" in error ? error.reason : error._tag)),
+          );
+        expect(
+          yield* Effect.all([
+            reasonOf(
+              writer.replyToThread({
+                channelId: design,
+                threadTs: "1799998500.123000",
+                text: "To a reply",
+              }),
+            ),
+            reasonOf(post({ channelId: botDm, text: "Hi bot" })),
+            reasonOf(post({ channelId: "C9999999999", text: "Nobody" })),
+          ]),
+        ).toEqual(["not-found", "not-found", "not-found"]);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    ["not-connected", "missing-tool"],
+    ["logged-out", "unauthenticated"],
+  ] as const)("fails writes in %s with %s", ([state, reason]) =>
+    withFixture(
+      state,
+      Effect.gen(function* () {
+        const writer = yield* SlackWriter;
+        const post = writer.postMessage;
+        const error = yield* post({ channelId: adaDm, text: "Hello" }).pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "SlackError", reason });
+      }),
+    ),
   );
 });

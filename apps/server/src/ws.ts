@@ -2131,6 +2131,7 @@ export const layerWsRpc = (
         [WS_METHODS.slackMarkUnseen]: (input) => slack.markUnseen(input),
         [WS_METHODS.slackDismiss]: (input) => slack.dismiss(input),
         [WS_METHODS.slackUndismiss]: (input) => slack.undismiss(input),
+        [WS_METHODS.slackSendMessage]: (input) => slack.sendMessage(input),
         [WS_METHODS.reviewAskSuggest]: (input) => reviewAsk.suggest(input),
         [WS_METHODS.reviewAskSearchPeople]: (input) => reviewAsk.searchPeople(input),
         [WS_METHODS.reviewAskSend]: (input) => reviewAsk.send(input),

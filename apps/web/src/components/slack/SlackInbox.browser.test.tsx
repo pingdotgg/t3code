@@ -256,43 +256,62 @@ it("groups unread rows under New and read rows under Earlier, newest first", asy
   expect(earlierRows.some((text) => text.includes("Unread"))).toBe(false);
 });
 
-it("shows author, where, time, preview and the reason line on each row", async () => {
+it("shows the conversation, time and a sender-prefixed preview on each row, with no label for the kind", async () => {
   const { registry } = setup();
   using _now = vi.spyOn(Date, "now").mockReturnValue(NOW_SECONDS * 1000);
   await using screen = await render(inboxUi(registry));
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
 
   const danaRow = listItem(screen.container, "Dana Okafor").textContent;
   expect(danaRow).toContain("#deploys");
   expect(danaRow).toContain("2m ago");
-  expect(danaRow).toContain("Mentioned you");
-  expect(danaRow).toContain("3 replies");
+  expect(danaRow).not.toContain("Mentioned you");
+  expect(danaRow).not.toContain("replies");
 
   const marcusRow = listItem(screen.container, "Marcus Lindqvist").textContent;
-  expect(marcusRow).toContain("Direct message");
-  expect(marcusRow).toContain("2 new messages");
   expect(marcusRow).toContain("Marcus Lindqvist wrote this");
+  expect(marcusRow).toContain("2 new messages");
 
   const samRow = listItem(screen.container, "Sam Whitaker").textContent;
   expect(samRow).toContain("Group message");
+  expect(samRow).toContain("Sam: Sam Whitaker wrote this");
   expect(samRow).not.toContain("Direct message");
+  expect(marcusRow).not.toContain("Direct message");
+});
+
+it("previews the viewer's own latest message with You: and shows the unread dot with a count above one", async () => {
+  const mine = row("Biruk", dm("D0000000007"), 5, {
+    author: { id: userId, name: "Biruk", isBot: false },
+    preview: "On it",
+    unread: false,
+  });
+  const { registry } = setup(activity([marcus, mine]));
+  await using screen = await render(inboxUi(registry));
+  await expect.element(screen.getByText("You: On it")).toBeVisible();
+
+  const marcusItem = listItem(screen.container, "Marcus Lindqvist");
+  const count = [...marcusItem.querySelectorAll("span[aria-hidden=true]")].find(
+    (element) => element.textContent === "2",
+  );
+  expect(count).toBeDefined();
+  const mineItem = listItem(screen.container, "On it");
+  expect(mineItem.textContent).not.toContain("Unread");
+  expect(marcusItem.querySelector(".rounded-full.bg-info")).not.toBeNull();
+  expect(mineItem.querySelector(".rounded-full.bg-info")).toBeNull();
 });
 
 it("hides Replied in your thread rows under Needs you and shows them under All", async () => {
   const { registry } = setup();
   await using screen = await render(inboxUi(registry));
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
   expect(screen.container.textContent).not.toContain("Elena Vasquez");
   expect(screen.container.textContent).toContain("Sam Whitaker");
 
   await userEvent.click(screen.getByRole("button", { name: "All" }));
-  await expect.element(screen.getByText("Elena Vasquez wrote this")).toBeVisible();
-  expect(listItem(screen.container, "Elena Vasquez").textContent).toContain(
-    "Replied in your thread",
-  );
+  await expect.element(screen.getByText("Elena: Elena Vasquez wrote this")).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "Needs you" }));
-  await expect.element(screen.getByText("Elena Vasquez wrote this")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Elena: Elena Vasquez wrote this")).not.toBeInTheDocument();
 });
 
 it("shows an unreadable row as Can't show this here, not a button, offering only Open in Slack", async () => {
@@ -317,7 +336,7 @@ it.each(["javascript:alert(1)", "data:text/html,<b>x</b>"])(
   async (unsafe) => {
     const { registry } = setup(activity([{ ...dana, permalink: unsafe }, marcus]));
     await using screen = await render(inboxUi(registry));
-    await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+    await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
     await userEvent.hover(listItem(screen.container, "Dana Okafor"));
     expect(listItem(screen.container, "Dana Okafor").querySelector("a")).toBeNull();
     expect(listItem(screen.container, "Marcus Lindqvist").querySelector("a")).not.toBeNull();
@@ -364,9 +383,9 @@ it("keeps a dismissed row until the server removes it, and shows it again when i
   expect(screen.container.textContent).toContain("Dana Okafor");
 
   await setActivity(activity(inbox.filter((item) => item.key !== dana.key)));
-  await expect.element(screen.getByText("Dana Okafor wrote this")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).not.toBeInTheDocument();
   await setActivity(activity(inbox));
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
 });
 
 it("hides Dismiss under a read-only grant", async () => {
@@ -436,7 +455,7 @@ it("shows skeleton rows until the snapshot arrives, then the list", async () => 
   expect(screen.container.querySelectorAll("[role=listitem]")).toHaveLength(0);
 
   await setActivity(activity(inbox));
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
   expect(screen.container.querySelectorAll("[data-slot=skeleton]")).toHaveLength(0);
 });
 
@@ -458,7 +477,7 @@ it("shows the reconnecting banner above the list when the user is known", async 
   const { registry } = setup(activity(inbox, { _tag: "reconnecting", userId, teamId }));
   await using screen = await render(inboxUi(registry));
   await expect.element(screen.getByText("Live updates paused. Reconnecting…")).toBeVisible();
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
 });
 
 it("shows Nothing needs you when no row passes Needs you, and Nothing here under All", async () => {
@@ -468,7 +487,7 @@ it("shows Nothing needs you when no row passes Needs you, and Nothing here under
   await expect.element(screen.getByText("Mentions and direct messages show up here")).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "All" }));
-  await expect.element(screen.getByText("Elena Vasquez wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Elena: Elena Vasquez wrote this")).toBeVisible();
   await setActivity(activity([]));
   await expect.element(screen.getByText("Nothing here")).toBeVisible();
   await expect
@@ -484,7 +503,7 @@ it("shows Slack isn't available when the subscription fails, and Try again settl
 
   state.activity = activity(inbox);
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
 });
 
 it("shows Slack isn't available when the thread has no environment", async () => {

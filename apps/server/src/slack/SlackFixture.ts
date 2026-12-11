@@ -26,6 +26,7 @@ import {
   SlackToolResponses,
   type SlackTrigger,
 } from "./SlackGateway.ts";
+import * as SlackWriter from "./SlackWriter.ts";
 
 export const SlackFixtureState = Schema.Literals([
   "connected",
@@ -33,6 +34,8 @@ export const SlackFixtureState = Schema.Literals([
   "not-connected",
   "logged-out",
   "reconnecting",
+  /** Connected, and the first write fails as `unavailable` before it is applied. */
+  "send-fails",
 ]);
 export type SlackFixtureState = typeof SlackFixtureState.Type;
 
@@ -244,8 +247,12 @@ function channelFields(channel: FixtureChannel) {
   };
 }
 
-function searchMessage({ channel, author, ts, text, threadTs }: FixtureMessage) {
+function permalink(channel: FixtureChannel, ts: SlackTs, threadTs: SlackTs | undefined) {
   const archive = `${workspaceUrl}/archives/${channel.id}/p${ts.replace(".", "")}`;
+  return threadTs === undefined ? archive : `${archive}?thread_ts=${threadTs}&cid=${channel.id}`;
+}
+
+function searchMessage({ channel, author, ts, text, threadTs }: FixtureMessage) {
   return {
     author_name: author.name,
     author_user_id: author.id,
@@ -254,8 +261,7 @@ function searchMessage({ channel, author, ts, text, threadTs }: FixtureMessage) 
     ...(channel.name === undefined ? {} : { channel_name: channel.name }),
     content: text,
     message_ts: ts,
-    permalink:
-      threadTs === undefined ? archive : `${archive}?thread_ts=${threadTs}&cid=${channel.id}`,
+    permalink: permalink(channel, ts, threadTs),
     team_id: teamId,
   };
 }
@@ -364,19 +370,29 @@ function history(
   };
 }
 
+const findChannel = (id: string): FixtureChannel | undefined =>
+  Object.values<FixtureChannel>(channels).find((channel) => channel.id === id);
+const channelNotFound = new SlackError({ reason: "not-found", message: "channel_not_found" });
+// The fixture's bot DM refuses reads, as Slack does for some app DMs; outside the empty fixture.
+const refusesAccess = (id: string, empty: boolean) =>
+  !empty && (id === channels.botDm.id || findChannel(id) === undefined);
+
+const tsMicros = (ts: SlackTs) => BigInt(ts.replace(".", ""));
+function tsFromMicros(micros: bigint): SlackTs {
+  const digits = micros.toString().padStart(7, "0");
+  return SlackTs.make(`${digits.slice(0, -6)}.${digits.slice(-6)}`);
+}
+
 function makeResponses(
   messages: ReadonlyArray<FixtureMessage>,
   empty: boolean,
 ): {
   [T in SlackReadTool]: (args: SlackToolArgs[T]) => SlackToolResponse<T> | SlackError;
 } {
-  const findChannel = (id: string): FixtureChannel | undefined =>
-    Object.values(channels).find((channel) => channel.id === id);
   const findPerson = (id: string): FixturePerson | undefined =>
     Object.values(people).find((person) => person.id === id);
   const channelHistory = (id: string) =>
     messages.filter(({ channel, threadTs }) => channel.id === id && threadTs === undefined);
-  const channelNotFound = new SlackError({ reason: "not-found", message: "channel_not_found" });
   const mention = `<@${people.me.id.toLowerCase()}>`;
 
   return {
@@ -404,21 +420,11 @@ function makeResponses(
       };
     },
     slack_get_channel_history: (args) => {
-      if (
-        !empty &&
-        (args.channel_id === channels.botDm.id || findChannel(args.channel_id) === undefined)
-      ) {
-        return channelNotFound;
-      }
+      if (refusesAccess(args.channel_id, empty)) return channelNotFound;
       return history(channelHistory(args.channel_id), args);
     },
     slack_get_thread_replies: (args) => {
-      if (
-        !empty &&
-        (args.channel_id === channels.botDm.id || findChannel(args.channel_id) === undefined)
-      ) {
-        return channelNotFound;
-      }
+      if (refusesAccess(args.channel_id, empty)) return channelNotFound;
       const thread = messages.filter(
         (message) =>
           message.channel.id === args.channel_id &&
@@ -533,7 +539,69 @@ function fixtureFrames(messages: ReadonlyArray<FixtureMessage>, empty: boolean) 
   return frames;
 }
 
-export const layer = (state: SlackFixtureState): Layer.Layer<SlackGateway | SlackEventSource> =>
+function makeWrites(
+  messages: Array<FixtureMessage>,
+  empty: boolean,
+): {
+  readonly [T in SlackWriter.SlackWriteTool]: (
+    args: SlackWriter.SlackWriteArgs<T>,
+    now: number,
+  ) => unknown;
+} {
+  const nextTs = (now: number) => {
+    const newest = messages.reduce((latest, { ts }) => {
+      const micros = tsMicros(ts);
+      return micros > latest ? micros : latest;
+    }, 0n);
+    const clock = BigInt(now) * 1_000n;
+    return tsFromMicros(clock > newest ? clock : newest + 1n);
+  };
+  const unsupported = (tool: string) =>
+    new SlackError({ reason: "failed", message: `The Slack fixture does not support ${tool}.` });
+
+  return {
+    slack_post_message: ({ channel_id, text }, now) => {
+      const channel = findChannel(channel_id);
+      if (channel === undefined || refusesAccess(channel_id, empty)) return channelNotFound;
+      const ts = nextTs(now);
+      messages.unshift({ channel, author: people.me, ts, text });
+      return { ok: true, ts, permalink: permalink(channel, ts, undefined) };
+    },
+    slack_reply_to_thread: ({ channel_id, thread_ts, text }, now) => {
+      const channel = findChannel(channel_id);
+      if (channel === undefined || refusesAccess(channel_id, empty)) return channelNotFound;
+      const parentIndex = messages.findIndex(
+        (message) =>
+          message.channel.id === channel_id &&
+          message.ts === thread_ts &&
+          (message.threadTs === undefined || message.threadTs === message.ts),
+      );
+      const parent = messages[parentIndex];
+      if (parent === undefined) {
+        return new SlackError({ reason: "not-found", message: "thread_not_found" });
+      }
+      const ts = nextTs(now);
+      messages[parentIndex] = {
+        ...parent,
+        replyCount: (parent.replyCount ?? 0) + 1,
+        latestReplyTs: ts,
+        replyUsers: [
+          people.me,
+          ...(parent.replyUsers ?? []).filter((person) => person !== people.me),
+        ],
+      };
+      messages.unshift({ channel, author: people.me, ts, threadTs: parent.ts, text });
+      return { ok: true, ts, permalink: permalink(channel, ts, parent.ts) };
+    },
+    slack_draft_message: () => unsupported("slack_draft_message"),
+    slack_open_dm: () => unsupported("slack_open_dm"),
+    slack_find_user: () => unsupported("slack_find_user"),
+  };
+}
+
+export const layer = (
+  state: SlackFixtureState,
+): Layer.Layer<SlackGateway | SlackEventSource | SlackWriter.SlackWriter> =>
   Layer.effectContext(
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -547,8 +615,10 @@ export const layer = (state: SlackFixtureState): Layer.Layer<SlackGateway | Slac
                 message: "The fixture gateway is logged out.",
               })
             : undefined;
-      const messages = empty || offline !== undefined ? [] : makeMessages(now);
+      const messages = empty || offline !== undefined ? [] : [...makeMessages(now)];
       const respond = makeResponses(messages, empty);
+      const write = makeWrites(messages, empty);
+      let failNextWrite = state === "send-fails";
       const call = Effect.fn("SlackFixture.call")(function* <T extends SlackReadTool>(
         tool: T,
         args: SlackToolArgs[T],
@@ -568,6 +638,23 @@ export const layer = (state: SlackFixtureState): Layer.Layer<SlackGateway | Slac
           ),
         );
       });
+      const writeCall: SlackWriter.SlackWriteCall = Effect.fn("SlackFixture.write")(function* <
+        T extends SlackWriter.SlackWriteTool,
+      >(tool: T, args: SlackWriter.SlackWriteArgs<T>): Effect.fn.Return<unknown, SlackError> {
+        if (offline !== undefined) return yield* offline;
+        if (failNextWrite) {
+          failNextWrite = false;
+          return yield* new SlackError({
+            reason: "unavailable",
+            message: "The fixture dropped this write before sending it.",
+          });
+        }
+        const response = write[tool](args, yield* Clock.currentTimeMillis);
+        if (isSlackError(response)) return yield* response;
+        return response;
+      });
+      const writer = yield* SlackWriter.make(writeCall);
+
       const unavailable = new SlackError({
         reason: "unavailable",
         message: "The fixture stream is unavailable.",
@@ -586,6 +673,9 @@ export const layer = (state: SlackFixtureState): Layer.Layer<SlackGateway | Slac
         );
       };
 
-      return Context.make(SlackGateway, { call }).pipe(Context.add(SlackEventSource, { connect }));
+      return Context.make(SlackGateway, { call }).pipe(
+        Context.add(SlackEventSource, { connect }),
+        Context.add(SlackWriter.SlackWriter, writer),
+      );
     }),
   );

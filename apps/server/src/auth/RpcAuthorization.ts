@@ -178,6 +178,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.slackMarkUnseen]: AuthOrchestrationOperateScope,
   [WS_METHODS.slackDismiss]: AuthOrchestrationOperateScope,
   [WS_METHODS.slackUndismiss]: AuthOrchestrationOperateScope,
+  [WS_METHODS.slackSendMessage]: AuthOrchestrationOperateScope,
   [WS_METHODS.reviewAskSuggest]: AuthOrchestrationReadScope,
   [WS_METHODS.reviewAskSearchPeople]: AuthOrchestrationReadScope,
   [WS_METHODS.reviewAskSubscribe]: AuthOrchestrationReadScope,

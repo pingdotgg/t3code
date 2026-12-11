@@ -4,6 +4,7 @@ import {
   type SlackActivityKeyInput,
   type SlackActivityReason,
   type SlackConnectionStatus,
+  type SlackConversationKind,
   type SlackConversationRef,
   type SlackError,
   type SlackErrorReason,
@@ -28,6 +29,7 @@ import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -52,6 +54,14 @@ import * as SlackLiveEvents from "./SlackLiveEvents.ts";
 import { SlackLocalState } from "./SlackLocalState.ts";
 import { SlackSearchBudget } from "./SlackSearchBudget.ts";
 import {
+  SlackStore,
+  type SlackStoreChange,
+  type SlackStoredConversation,
+  type SlackStoredListEntry,
+  type SlackStoredMessage,
+} from "./SlackStore.ts";
+import {
+  conversationKindFromId,
   historyMessageText,
   knownSlackCount,
   rowFromHistoryMessage,
@@ -174,15 +184,76 @@ const ALL_TABS: ReadonlyArray<SlackListTab> = ["dms", "threads", "channels"];
 const ALL_CHANNEL_TYPES = ["public_channel", "private_channel", "mpim", "im"] as const;
 const CHANNEL_TYPES_WITHOUT_MPIM = ["public_channel", "private_channel", "im"] as const;
 const READ_REASONS: ReadonlyArray<SlackActivityReason> = ["mention", "dm", "thread"];
-const TAB_FOR_REASON: Record<SlackActivityReason, SlackListTab> = {
-  mention: "channels",
-  dm: "dms",
-  thread: "threads",
+const CHANGE_WINDOW = "100 millis";
+// Slack's event `channel_type`, where "group" is a private channel.
+const KIND_FOR_CHANNEL_TYPE: Readonly<Record<string, SlackConversationKind>> = {
+  im: "dm",
+  mpim: "group-dm",
+  channel: "channel",
+  group: "private-channel",
 };
 
 const decodeUserId = Schema.decodeUnknownOption(SlackUserId);
 const decodeChannelId = Schema.decodeUnknownOption(SlackChannelId);
 const decodeTs = Schema.decodeUnknownOption(SlackTs);
+
+type TriggerRead =
+  | {
+      readonly _tag: "Found";
+      readonly message: HistoryMessage;
+      // Present for a reply when Slack returned the thread's parent with it.
+      readonly parent: HistoryMessage | undefined;
+    }
+  | { readonly _tag: "Refused" };
+
+const replyThreadTs = ({ state }: SlackTrigger): SlackTs | undefined =>
+  state.thread_ts !== undefined && state.thread_ts !== state.ts ? state.thread_ts : undefined;
+
+const isNewer = (ts: SlackTs, than: string | null | undefined) => {
+  const other = Option.getOrUndefined(decodeTs(than));
+  return other === undefined || compareSlackTs(ts, other) > 0;
+};
+
+function storedMessage(
+  channelId: SlackChannelId,
+  message: HistoryMessage,
+  fetchedAt: number,
+): SlackStoredMessage {
+  return {
+    channelId,
+    ts: message.ts,
+    threadTs: message.thread_ts ?? null,
+    userId: message.user ?? null,
+    authorName: message.author_name?.trim() || null,
+    text: historyMessageText(message),
+    subtype: null,
+    files:
+      message.files?.map(({ name, permalink }) => ({
+        name: name ?? "",
+        ...(permalink === undefined ? {} : { permalink }),
+      })) ?? [],
+    reactions:
+      message.reactions?.map(({ name, count, users }) => ({ name, count, userIds: users ?? [] })) ??
+      [],
+    replyCount: message.reply_count ?? 0,
+    replyUserIds: message.reply_users ?? [],
+    latestReplyTs: message.latest_reply ?? null,
+    editedTs: message.edited?.ts ?? null,
+    permalink: null,
+    fetchedAt,
+  };
+}
+
+// A thread change also changes its channel, whose page shows the thread's reply summary.
+function changedConversations(
+  change: Extract<SlackStoreChange, { _tag: "Messages" }>,
+): ReadonlyArray<SlackConversationRef> {
+  const channelId = Option.getOrUndefined(decodeChannelId(change.channelId));
+  if (channelId === undefined) return [];
+  if (change.threadTs === null) return [{ channelId }];
+  const threadTs = Option.getOrUndefined(decodeTs(change.threadTs));
+  return threadTs === undefined ? [{ channelId }] : [{ channelId, threadTs }, { channelId }];
+}
 
 interface Ticket {
   readonly seq: number;
@@ -289,6 +360,7 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
   const directory = yield* SlackDirectory;
   const budget = yield* SlackSearchBudget;
   const store = yield* SlackLocalState;
+  const localCopy = yield* SlackStore;
   const scope = yield* Effect.scope;
 
   const events = yield* PubSub.sliding<{
@@ -448,16 +520,11 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       ? knownSlackCount(info)
       : undefined;
 
-  const rowFromTrigger = Effect.fn("SlackActivity.readTriggerMessage")(function* (
+  const readTriggerMessage = Effect.fn("SlackActivity.readTriggerMessage")(function* (
     trigger: SlackTrigger,
-    reason: SlackActivityReason | undefined,
-  ) {
+  ): Effect.fn.Return<TriggerRead | undefined> {
     const { channel, ts } = trigger.state;
-    const threadTs =
-      trigger.state.thread_ts !== undefined && trigger.state.thread_ts !== ts
-        ? trigger.state.thread_ts
-        : undefined;
-    const teamId = (yield* SubscriptionRef.get(identity))?.teamId;
+    const threadTs = replyThreadTs(trigger);
     const response = yield* (
       threadTs === undefined
         ? gateway.call("slack_get_channel_history", {
@@ -484,13 +551,34 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
 
     if (Result.isFailure(response)) {
       const error = response.failure;
-      if (error.reason !== "not-found") {
-        yield* Effect.logWarning("Could not read a Slack message for Activity.", {
-          channel,
-          reason: error.reason,
-        });
-        return undefined;
-      }
+      if (error.reason === "not-found") return { _tag: "Refused" };
+      yield* Effect.logWarning("Could not read a Slack message a live event named.", {
+        channel,
+        reason: error.reason,
+      });
+      return undefined;
+    }
+
+    const messages: ReadonlyArray<HistoryMessage> = response.success.messages ?? [];
+    const message = messages.find((candidate) => candidate.ts === ts);
+    if (message === undefined) {
+      yield* Effect.logDebug("Slack did not return the message a trigger named.", { channel });
+      return undefined;
+    }
+    const parent =
+      threadTs === undefined ? undefined : messages.find((candidate) => candidate.ts === threadTs);
+    return { _tag: "Found", message, parent };
+  });
+
+  const rowFromTrigger = Effect.fnUntraced(function* (
+    trigger: SlackTrigger,
+    reason: SlackActivityReason | undefined,
+    read: TriggerRead,
+  ) {
+    const { channel, ts } = trigger.state;
+    const threadTs = replyThreadTs(trigger);
+    const teamId = (yield* SubscriptionRef.get(identity))?.teamId;
+    if (read._tag === "Refused") {
       const author = yield* authorOf({
         userId: trigger.state.author,
         name: undefined,
@@ -504,15 +592,13 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
         ...(reason === undefined ? {} : { reason }),
         author,
       });
-      return yield* withUnread(row, { latestTs: undefined, slackLastReadTs: undefined });
+      return {
+        entry: yield* withUnread(row, { latestTs: undefined, slackLastReadTs: undefined }),
+        info: undefined,
+      };
     }
 
-    const messages: ReadonlyArray<HistoryMessage> = response.success.messages ?? [];
-    const message = messages.find((candidate) => candidate.ts === ts);
-    if (message === undefined) {
-      yield* Effect.logDebug("Slack did not return the message a trigger named.", { channel });
-      return undefined;
-    }
+    const { message, parent } = read;
     const author = yield* authorOf({
       userId: message.user,
       name: message.author_name,
@@ -539,12 +625,163 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
           }
         : {
             latestTs: ts,
-            slackLastReadTs: Option.getOrUndefined(
-              decodeTs(messages.find((candidate) => candidate.ts === threadTs)?.last_read),
-            ),
+            slackLastReadTs: Option.getOrUndefined(decodeTs(parent?.last_read)),
           };
-    return yield* withUnread(row, markers);
+    return { entry: yield* withUnread(row, markers), info };
   });
+
+  const isStored = (channelId: SlackChannelId, ts: SlackTs, threadTs: SlackTs | undefined) =>
+    localCopy
+      .messages({ channelId, threadTs: threadTs ?? null, beforeTs: tsAfter(ts), limit: 1 })
+      .pipe(Effect.map((rows) => rows[0]?.ts === ts));
+
+  const conversationFromDirectory = Effect.fnUntraced(function* (
+    channelId: SlackChannelId,
+    known: SlackConversationInfo | undefined,
+    now: number,
+  ) {
+    const info = known ?? (yield* conversationInfo(channelId));
+    if (info === undefined || info.degraded || !info.readable) return undefined;
+    const conversation: SlackStoredConversation = {
+      id: channelId,
+      kind: info.summary.kind,
+      name: info.summary.name,
+      topic: info.topic ?? null,
+      teamId: info.summary.teamId ?? (yield* SubscriptionRef.get(identity))?.teamId ?? null,
+      dmUserId: null,
+      lastReadTs: info.slackLastReadTs ?? null,
+      unreadCount: info.unreadCountDisplay ?? null,
+      latestTs: info.latestTs ?? null,
+      readable: info.readable,
+      updatedAt: now,
+    };
+    return conversation;
+  });
+
+  // The user's own message reads the conversation, as posting does in Slack. `updatedAt` stays
+  // the time the details were fetched, so a list refresh still renews them.
+  const noteTopLevelMessage = Effect.fnUntraced(function* (
+    trigger: SlackTrigger,
+    message: HistoryMessage,
+    info: SlackConversationInfo | undefined,
+    fromMe: boolean,
+    now: number,
+  ) {
+    const { channel, ts } = trigger.state;
+    const stored = (yield* localCopy.conversations([channel])).get(channel);
+    const base = stored ?? (yield* conversationFromDirectory(channel, info, now));
+    const typed =
+      trigger.state.channel_type === undefined
+        ? undefined
+        : KIND_FOR_CHANNEL_TYPE[trigger.state.channel_type];
+    const kind = typed ?? base?.kind ?? conversationKindFromId(channel);
+    if (base === undefined || (stored !== undefined && !isNewer(ts, stored.latestTs))) return kind;
+    const newer = isNewer(ts, base.latestTs);
+    const unreadCount =
+      base.unreadCount === null || !newer
+        ? base.unreadCount
+        : fromMe
+          ? 0
+          : isNewer(ts, base.lastReadTs)
+            ? base.unreadCount + 1
+            : base.unreadCount;
+    yield* localCopy.upsertConversations([
+      {
+        ...base,
+        dmUserId: base.dmUserId ?? (kind === "dm" && !fromMe ? (message.user ?? null) : null),
+        latestTs: newer ? ts : base.latestTs,
+        lastReadTs: fromMe && isNewer(ts, base.lastReadTs) ? ts : base.lastReadTs,
+        unreadCount,
+      },
+    ]);
+    return kind;
+  });
+
+  const advanceListEntry = Effect.fnUntraced(function* (
+    entry: Omit<SlackStoredListEntry, "sortTs"> & { readonly sortTs: SlackTs },
+    options: { readonly onlyExisting: boolean },
+  ) {
+    const { entries } = yield* localCopy.listEntries(entry.tab);
+    const existing = entries.find(
+      (candidate) =>
+        candidate.channelId === entry.channelId && candidate.threadTs === entry.threadTs,
+    );
+    if (existing === undefined ? options.onlyExisting : !isNewer(entry.sortTs, existing.sortTs)) {
+      return;
+    }
+    yield* localCopy.upsertListEntries([{ ...entry, reason: existing?.reason ?? entry.reason }]);
+  });
+
+  const isThreadMember = Effect.fnUntraced(function* (
+    trigger: SlackTrigger,
+    threadTs: SlackTs,
+    read: Extract<TriggerRead, { _tag: "Found" }>,
+    me: SlackUserId | undefined,
+  ) {
+    if (trigger.state.reasons?.includes("thread")) return true;
+    if (me === undefined) return false;
+    if (read.message.user === me) return true;
+    if (read.parent !== undefined) {
+      return read.parent.user === me || (read.parent.reply_users ?? []).includes(me);
+    }
+    const stored = yield* localCopy.messages({
+      channelId: trigger.state.channel,
+      threadTs,
+      beforeTs: tsAfter(threadTs),
+      limit: 1,
+    });
+    const parent = stored.find((candidate) => candidate.ts === threadTs);
+    return parent !== undefined && (parent.userId === me || parent.replyUserIds.includes(me));
+  });
+
+  // A channel message joins `channels` only where the channel is already listed. `info` is the
+  // conversation as already read for this message's row, so the directory is not asked twice.
+  const writeToLocalCopy = Effect.fn("SlackActivity.writeToLocalCopy")(
+    function* (
+      trigger: SlackTrigger,
+      read: Extract<TriggerRead, { _tag: "Found" }>,
+      info: SlackConversationInfo | undefined,
+    ) {
+      const { channel, ts } = trigger.state;
+      const threadTs = replyThreadTs(trigger);
+      const now = yield* Clock.currentTimeMillis;
+      const me = (yield* SubscriptionRef.get(identity))?.userId;
+      yield* localCopy.upsertMessages([
+        ...(read.parent === undefined ? [] : [storedMessage(channel, read.parent, now)]),
+        storedMessage(channel, read.message, now),
+      ]);
+      if (threadTs !== undefined) {
+        const member = yield* isThreadMember(trigger, threadTs, read, me);
+        return yield* advanceListEntry(
+          { tab: "threads", channelId: channel, threadTs, sortTs: ts, reason: "thread" },
+          { onlyExisting: !member },
+        );
+      }
+      const kind = yield* noteTopLevelMessage(
+        trigger,
+        read.message,
+        info,
+        read.message.user === me,
+        now,
+      );
+      const direct = kind === "dm" || kind === "group-dm";
+      yield* advanceListEntry(
+        {
+          tab: direct ? "dms" : "channels",
+          channelId: channel,
+          threadTs: null,
+          sortTs: ts,
+          reason: direct ? "dm" : null,
+        },
+        { onlyExisting: !direct },
+      );
+    },
+    Effect.catch((error) =>
+      Effect.logWarning("Could not write a Slack message to the local copy.", {
+        operation: error.operation,
+      }),
+    ),
+  );
 
   const rowFromSearch = Effect.fnUntraced(function* (
     message: SearchMessage,
@@ -664,72 +901,58 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       return newest;
     };
 
+    const forget = (channelId: SlackChannelId, ts: SlackTs) =>
+      localCopy.removeMessage(channelId, ts).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not remove a Slack message from the local copy.", {
+            operation: error.operation,
+          }),
+        ),
+      );
+
+    // Without a plan the read only refreshes the local copy.
     const readAndApply = Effect.fnUntraced(function* (
       trigger: SlackTrigger,
-      plan: ReadPlan,
+      plan: ReadPlan | undefined,
       ticket: Ticket,
     ) {
       const { channel, ts } = trigger.state;
-      const read = yield* rowFromTrigger(trigger, plan.reason);
+      const read = yield* readTriggerMessage(trigger);
       if (read === undefined) return;
       const key = slackMessageKey(channel, ts);
-      const applied = yield* upsert(read, plan.mode, () => fence.claim(key, ticket));
-      if (!applied || plan.mode === "update") return;
-      const tabs = [
-        ...new Set(
-          READ_REASONS.filter((candidate) => plan.reasons.includes(candidate)).map(
-            (candidate) => TAB_FOR_REASON[candidate],
-          ),
-        ),
-      ];
-      yield* directory.invalidateConversation(channel);
-      yield* invalidateLists(tabs);
+      let claimed: boolean | undefined;
+      let info: SlackConversationInfo | undefined;
+      if (plan !== undefined) {
+        const row = yield* rowFromTrigger(trigger, plan.reason, read);
+        info = row.info;
+        const applied = yield* upsert(row.entry, plan.mode, () => {
+          claimed = fence.claim(key, ticket);
+          return claimed;
+        });
+        if (applied && plan.mode !== "update") yield* directory.invalidateConversation(channel);
+      }
+      // A deletion, a newer read or an account change since this read began supersedes it.
+      const current = claimed ?? fence.admits(key, ticket);
+      if (current && read._tag === "Found") yield* writeToLocalCopy(trigger, read, info);
     });
 
-    const dispatchTrigger = Effect.fnUntraced(function* (trigger: SlackTrigger) {
-      const { kind, channel, ts } = trigger.state;
-      const reasons = trigger.state.reasons ?? [];
-      const key = slackMessageKey(channel, ts);
-      if (kind === "message_deleted" || reasons.includes("unmentioned")) {
-        fence.remove(key);
-        return yield* remove(key);
-      }
-      const entry = (yield* Ref.get(rows)).get(key);
-      const pending = pendingRead(key);
-      let plan: ReadPlan;
-      if (kind === "message_changed") {
-        // A running catch-up may insert this message from a search taken before the edit.
-        const mayBeInCatchUp =
-          fence.catchingUp() && READ_REASONS.some((candidate) => reasons.includes(candidate));
-        if (
-          entry?.dismissed === true ||
-          (entry === undefined && pending === undefined && !mayBeInCatchUp)
-        ) {
-          return;
-        }
-        if (entry === undefined && (yield* store.isDismissed(key))) return;
-        const merged = [...(entry === undefined ? (pending?.reasons ?? []) : []), ...reasons];
-        const reason = READ_REASONS.find((candidate) => merged.includes(candidate));
-        plan =
-          entry === undefined
-            ? { reason, reasons: merged, mode: "upsert" }
-            : { reason: reason ?? entry.row.reason, reasons, mode: "update" };
-      } else {
-        const reason = READ_REASONS.find((candidate) => reasons.includes(candidate));
-        if (kind !== "message" || reason === undefined) return;
-        if (entry !== undefined || pending !== undefined || (yield* store.isDismissed(key))) {
-          return;
-        }
-        plan = { reason, reasons, mode: "upsert" };
-      }
+    const startRead = Effect.fnUntraced(function* (
+      trigger: SlackTrigger,
+      plan: ReadPlan | undefined,
+    ) {
+      const key = slackMessageKey(trigger.state.channel, trigger.state.ts);
       yield* permits.take(1);
       const ticket = fence.issue(key);
-      const token: ReadToken = { ticket, reasons: plan.reasons };
+      // Only Activity reads are pending reads: a later trigger may still need a row for this key.
+      const token: ReadToken | undefined =
+        plan === undefined ? undefined : { ticket, reasons: plan.reasons };
       const tokens = reading.get(key) ?? new Set();
-      tokens.add(token);
-      reading.set(key, tokens);
+      if (token !== undefined) {
+        tokens.add(token);
+        reading.set(key, tokens);
+      }
       const finish = Effect.suspend(() => {
-        tokens.delete(token);
+        if (token !== undefined) tokens.delete(token);
         if (tokens.size === 0 && reading.get(key) === tokens) reading.delete(key);
         fence.settle(key);
         return permits.release(1);
@@ -740,6 +963,55 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
           Effect.ensuring(finish),
         ),
       );
+    });
+
+    // A new message is fetched when the local copy lacks it; an edit only when it has it.
+    const refreshLocalCopy = Effect.fnUntraced(function* (trigger: SlackTrigger) {
+      const { kind, channel, ts } = trigger.state;
+      if (kind !== "message" && kind !== "message_changed") return;
+      const stored = yield* isStored(channel, ts, replyThreadTs(trigger)).pipe(
+        Effect.orElseSucceed(() => false),
+      );
+      if (stored === (kind === "message")) return;
+      yield* startRead(trigger, undefined);
+    });
+
+    const dispatchTrigger = Effect.fnUntraced(function* (trigger: SlackTrigger) {
+      const { kind, channel, ts } = trigger.state;
+      const reasons = trigger.state.reasons ?? [];
+      const key = slackMessageKey(channel, ts);
+      if (kind === "message_deleted" || reasons.includes("unmentioned")) {
+        fence.remove(key);
+        yield* remove(key);
+        return yield* kind === "message_deleted" ? forget(channel, ts) : refreshLocalCopy(trigger);
+      }
+      if (kind !== "message" && kind !== "message_changed") return;
+      const entry = (yield* Ref.get(rows)).get(key);
+      const pending = pendingRead(key);
+      if (kind === "message_changed") {
+        // A running catch-up may insert this message from a search taken before the edit.
+        const mayBeInCatchUp =
+          fence.catchingUp() && READ_REASONS.some((candidate) => reasons.includes(candidate));
+        if (
+          entry?.dismissed === true ||
+          (entry === undefined && pending === undefined && !mayBeInCatchUp) ||
+          (entry === undefined && (yield* store.isDismissed(key)))
+        ) {
+          return yield* refreshLocalCopy(trigger);
+        }
+        const merged = [...(entry === undefined ? (pending?.reasons ?? []) : []), ...reasons];
+        const reason = READ_REASONS.find((candidate) => merged.includes(candidate));
+        return yield* startRead(
+          trigger,
+          entry === undefined
+            ? { reason, reasons: merged, mode: "upsert" }
+            : { reason: reason ?? entry.row.reason, reasons, mode: "update" },
+        );
+      }
+      if (pending !== undefined || (yield* store.isDismissed(key))) return;
+      const reason = READ_REASONS.find((candidate) => reasons.includes(candidate));
+      if (entry !== undefined || reason === undefined) return yield* refreshLocalCopy(trigger);
+      yield* startRead(trigger, { reason, reasons, mode: "upsert" });
     });
 
     const apply = (signal: SlackLiveEvents.SlackLiveSignal): Effect.Effect<void> => {
@@ -944,6 +1216,46 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     const restored = yield* setDismissed(input.key, false);
     if (restored !== undefined) yield* publish({ _tag: "activity-upsert", row: restored.row });
   });
+
+  const relayChanges = Effect.fnUntraced(function* (changes: ReadonlyArray<SlackStoreChange>) {
+    const latest = new Map<string, { ref: SlackConversationRef; latestTs: SlackTs }>();
+    const tabs = new Set<SlackListTab>();
+    for (const change of changes) {
+      if (change._tag === "Lists") for (const tab of change.tabs) tabs.add(tab);
+      if (change._tag !== "Messages") continue;
+      const latestTs = Option.getOrUndefined(decodeTs(change.latestTs));
+      if (latestTs === undefined) continue;
+      for (const ref of changedConversations(change)) {
+        const key = slackConversationKey(ref);
+        const current = latest.get(key);
+        if (current === undefined || compareSlackTs(latestTs, current.latestTs) > 0) {
+          latest.set(key, { ref, latestTs });
+        }
+      }
+    }
+    for (const { ref, latestTs } of latest.values()) {
+      yield* publish({ _tag: "conversation-changed", ref, latestTs });
+    }
+    if (tabs.size > 0) {
+      yield* publish({ _tag: "lists-invalidated", tabs: ALL_TABS.filter((tab) => tabs.has(tab)) });
+    }
+  });
+
+  const storeChanges = yield* Queue.unbounded<SlackStoreChange>();
+  yield* localCopy.changes.pipe(
+    Stream.runForEach((change) => Queue.offer(storeChanges, change)),
+    Effect.forkIn(scope),
+  );
+  // The window opens at the first change, so a burst of writes reaches clients as one batch.
+  yield* Queue.take(storeChanges).pipe(
+    Effect.tap(() => Effect.sleep(CHANGE_WINDOW)),
+    Effect.flatMap((first) =>
+      Queue.clear(storeChanges).pipe(Effect.map((rest) => [first, ...rest])),
+    ),
+    Effect.flatMap(relayChanges),
+    Effect.forever,
+    Effect.forkIn(scope),
+  );
 
   yield* startLoop;
 

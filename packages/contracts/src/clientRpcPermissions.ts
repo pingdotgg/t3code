@@ -58,6 +58,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.slackMarkUnseen]: AuthOrchestrationOperateScope,
   [WS_METHODS.slackDismiss]: AuthOrchestrationOperateScope,
   [WS_METHODS.slackUndismiss]: AuthOrchestrationOperateScope,
+  [WS_METHODS.slackSendMessage]: AuthOrchestrationOperateScope,
   [WS_METHODS.reviewAskSend]: AuthOrchestrationOperateScope,
   [WS_METHODS.reviewAskDismiss]: AuthOrchestrationOperateScope,
   [WS_METHODS.reviewAskUndismiss]: AuthOrchestrationOperateScope,

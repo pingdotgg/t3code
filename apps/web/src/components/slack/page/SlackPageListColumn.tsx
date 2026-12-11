@@ -1,10 +1,12 @@
-import type {
-  EnvironmentId,
-  SlackConversationList,
-  SlackListTab,
-  SlackRow,
+import {
+  SlackError,
+  type EnvironmentId,
+  type SlackConversationList,
+  type SlackListTab,
+  type SlackRow,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
+import * as Schema from "effect/Schema";
 import { InboxIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -51,6 +53,16 @@ interface SlackPageListColumnProps {
   readonly searchResults: ReactNode;
 }
 
+const isSlackError = Schema.is(SlackError);
+
+/** A failure the page already explains elsewhere: Slack is signed out or its tool is missing. */
+function slackNotConnectedFailure(failure: unknown): boolean {
+  return (
+    isSlackError(failure) &&
+    (failure.reason === "unauthenticated" || failure.reason === "missing-tool")
+  );
+}
+
 const PAGE_TABS: ReadonlyArray<SlackPageTab> = ["activity", "dms", "threads", "channels"];
 
 function isPageTab(value: unknown): value is SlackPageTab {
@@ -76,9 +88,9 @@ export function SlackPageSection({
 
 function SkeletonRow({ children }: { readonly children: ReactNode }) {
   return (
-    <div className="flex h-15 gap-2.5 px-3 py-2.5">
-      <Skeleton shape="pill" className="mt-px size-6 shrink-0" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-1">
+    <div className="flex h-15 items-center gap-2.5 px-2.5">
+      <Skeleton shape="pill" className="size-6 shrink-0" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <Skeleton className="h-3 w-32" />
         {children}
       </div>
@@ -150,6 +162,14 @@ function SlackPageQueryRetry({
   );
 }
 
+function slackBusyTitle(gt: ReturnType<typeof useGT>, retryAfterSeconds: number | undefined) {
+  return retryAfterSeconds === undefined
+    ? gt("Slack is busy. Try again in a moment.")
+    : gt("Slack is busy. Try again in {count, plural, one {# second} other {# seconds}}.", {
+        count: retryAfterSeconds,
+      });
+}
+
 export function SlackPageQueryBody<A>({
   query,
   failedTitle,
@@ -164,7 +184,29 @@ export function SlackPageQueryBody<A>({
     waiting: query.data === null && query.isPending,
     refresh: query.refresh,
   });
-  if (query.data !== null) return <>{children(query.data)}</>;
+  const busy = slackRateLimit(query.failure);
+  if (query.data !== null) {
+    // The rows stay; a failed refresh only adds a way to try again.
+    const noticeTitle =
+      query.failure === null || slackNotConnectedFailure(query.failure)
+        ? null
+        : busy === null
+          ? failedTitle
+          : slackBusyTitle(gt, busy.retryAfterSeconds);
+    return (
+      <>
+        {noticeTitle === null ? null : (
+          <div role="status" className="flex items-center gap-2 px-3 py-2">
+            <p className="min-w-0 flex-1 text-xs text-muted-foreground">{noticeTitle}</p>
+            <Button size="xs" variant="outline" disabled={query.isPending} onClick={retry}>
+              {gt("Try again")}
+            </Button>
+          </div>
+        )}
+        {children(query.data)}
+      </>
+    );
+  }
   if (query.error === null && query.isPending) {
     return expired ? (
       <SlackPageQueryRetry title={gt("Slack is busy. Try again in a moment.")} onRetry={retry} />
@@ -172,18 +214,9 @@ export function SlackPageQueryBody<A>({
       <SlackPageRowsSkeleton />
     );
   }
-  const busy = slackRateLimit(query.failure);
   return (
     <SlackPageQueryRetry
-      title={
-        busy === null
-          ? failedTitle
-          : busy.retryAfterSeconds === undefined
-            ? gt("Slack is busy. Try again in a moment.")
-            : gt("Slack is busy. Try again in {count, plural, one {# second} other {# seconds}}.", {
-                count: busy.retryAfterSeconds,
-              })
-      }
+      title={busy === null ? failedTitle : slackBusyTitle(gt, busy.retryAfterSeconds)}
       disabled={query.isPending && !expired}
       onRetry={retry}
     />
@@ -299,6 +332,17 @@ export function SlackPageListColumn({
     if (nextKnownUnread !== knownUnread) setKnownUnread(nextKnownUnread);
   }
 
+  const [lastLists, setLastLists] = useState<
+    Readonly<Partial<Record<SlackListTab, SlackConversationList>>>
+  >({});
+  if (listTab !== null && listQuery.data !== null && lastLists[listTab] !== listQuery.data) {
+    setLastLists({ ...lastLists, [listTab]: listQuery.data });
+  }
+  const shownListQuery =
+    listTab === null || listQuery.data !== null
+      ? listQuery
+      : { ...listQuery, data: lastLists[listTab] ?? null };
+
   const counts: Readonly<Record<SlackPageTab, number>> = {
     activity: activityCount,
     dms: knownUnread.dms ?? 0,
@@ -359,7 +403,7 @@ export function SlackPageListColumn({
         key={tab}
         environmentId={environmentId}
         tab={tab}
-        query={listQuery}
+        query={shownListQuery}
         selectedConversationKey={selectedConversationKey}
         onOpenRow={onOpenRow}
       />

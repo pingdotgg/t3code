@@ -12,12 +12,13 @@ import {
   type SlackConversation,
   type SlackConversationRef,
   type SlackMessage,
+  type SlackPerson,
   type SlackRow,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, clickWithFakeTimers, fakeTimers, render } from "../../../test/render";
 
@@ -75,6 +76,7 @@ vi.mock(import("~/hooks/useSettings"), async (original) => ({
 }));
 
 import { SlackConversationReader } from "./SlackConversationReader";
+import { SlackMessageRun } from "./SlackMessageRun";
 
 const environmentId = EnvironmentId.make("environment");
 const channelId = SlackChannelId.make("C0000000001");
@@ -213,6 +215,16 @@ it.each([
 
 const headerRow = (heading: Element) => heading.parentElement!.parentElement!.parentElement!;
 
+/** The theme's muted text colour, read from a probe so no colour value is hard-coded. */
+function mutedColor() {
+  const probe = document.createElement("span");
+  probe.className = "text-muted-foreground";
+  document.body.append(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return color;
+}
+
 const channelTopic = "<b>Deploy status</b> " + "updates ".repeat(17) + "end";
 const topicSummary = { id: channelId, kind: "channel", name: "deploys", teamId } as const;
 
@@ -231,7 +243,7 @@ it("shows the full channel topic as one muted, truncated plain-text line below t
   expect(topicElement.childElementCount).toBe(0);
   const style = getComputedStyle(topicElement);
   expect(style.fontSize).toBe("12px");
-  expect(style.color).toBe(getComputedStyle(titleLine.querySelector("span")!).color);
+  expect(style.color).toBe(mutedColor());
   expect(style.whiteSpace).toBe("nowrap");
   expect(style.textOverflow).toBe("ellipsis");
   expect(style.overflowX).toBe("hidden");
@@ -276,15 +288,21 @@ it("shows a one-character private channel topic in page placement", async () => 
 });
 
 it.each([
-  ["a page thread", "page", threadRef, { ...topicSummary, topic: channelTopic }],
-  ["a panel channel", "panel", channelRef, { ...topicSummary, topic: channelTopic }],
-  ["a page channel with no topic", "page", channelRef, topicSummary],
-  ["a page channel with an empty topic", "page", channelRef, { ...topicSummary, topic: "" }],
-] as const)("leaves no topic line for %s", async (_name, placement, ref, summary) => {
+  ["a page thread", "page", threadRef, { ...topicSummary, topic: channelTopic }, "#deploys"],
+  ["a panel channel", "panel", channelRef, { ...topicSummary, topic: channelTopic }, "#deploys"],
+  ["a page channel with no topic", "page", channelRef, topicSummary, "#deploys"],
+  [
+    "a page channel with an empty topic",
+    "page",
+    channelRef,
+    { ...topicSummary, topic: "" },
+    "#deploys",
+  ],
+] as const)("leaves no topic line for %s", async (_name, placement, ref, summary, heading) => {
   const { registry } = setup(AsyncResult.success(conversation({ ref, conversation: summary })));
   await using screen = await render(reader(registry, { placement, conversation: ref }));
   await expect.element(screen.getByText("Message 4")).toBeVisible();
-  const header = headerRow(screen.getByRole("heading", { name: "#deploys" }).element());
+  const header = headerRow(screen.getByRole("heading", { name: heading }).element());
   expect(header.nextElementSibling?.querySelectorAll("article")).toHaveLength(4);
 });
 
@@ -381,35 +399,56 @@ it.each([
   },
 );
 
-it("marks the newest message seen once, and the divider stays where it opened", async () => {
+const newDivider = (screen: { container: HTMLElement }) =>
+  screen.container.querySelector("[role=separator][aria-label='New messages']");
+
+/** The text of the first message after the New divider. */
+const firstAfterNew = (screen: { container: HTMLElement }) =>
+  newDivider(screen)?.nextElementSibling?.querySelector(".chat-markdown")?.textContent;
+
+it("marks the newest message seen once, and the New divider stays where it opened", async () => {
   const { registry, setConversation } = setup();
   await using screen = await render(reader(registry));
-  await expect.element(screen.getByText("2 new messages")).toBeVisible();
+  await expect.element(screen.getByRole("separator", { name: "New messages" })).toBeVisible();
+  expect(newDivider(screen)?.textContent).toBe("New");
   expect(state.markSeen).toHaveBeenCalledTimes(1);
   expect(state.markSeen).toHaveBeenCalledWith({
     environmentId,
     input: { channelId, ts: ts(4) },
   });
-
-  const dividerBefore = (text: string) => {
-    const divider = screen.container.querySelector("[role=separator]");
-    return divider?.parentElement?.querySelector("article")?.textContent?.includes(text);
-  };
-  expect(dividerBefore("Message 3")).toBe(true);
+  expect(firstAfterNew(screen)).toBe("Message 3");
 
   await setConversation(AsyncResult.success(conversation({ seenTs: ts(4) })));
-  await expect.element(screen.getByText("2 new messages")).toBeVisible();
-  expect(dividerBefore("Message 3")).toBe(true);
+  await expect.element(screen.getByRole("separator", { name: "New messages" })).toBeVisible();
+  expect(firstAfterNew(screen)).toBe("Message 3");
   expect(state.markSeen).toHaveBeenCalledTimes(1);
 });
 
-it("draws the divider after the later of Slack's read marker and RuCode's seen marker", async () => {
+it("draws the New divider after the later of Slack's read marker and RuCode's seen marker", async () => {
   const { registry } = setup(
     AsyncResult.success(conversation({ slackLastReadTs: ts(1), seenTs: ts(3) })),
   );
   await using screen = await render(reader(registry));
-  await expect.element(screen.getByText("1 new message")).toBeVisible();
+  await expect.element(screen.getByRole("separator", { name: "New messages" })).toBeVisible();
+  expect(firstAfterNew(screen)).toBe("Message 4");
   expect(state.markSeen).toHaveBeenCalledWith({ environmentId, input: { channelId, ts: ts(4) } });
+});
+
+it("shows no New divider when the newest message is read", async () => {
+  const { registry } = setup(AsyncResult.success(conversation({ slackLastReadTs: ts(4) })));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(newDivider(screen)).toBeNull();
+});
+
+it.each([
+  ["a read marker older than every loaded message", { slackLastReadTs: ts(0) }],
+  ["no read marker at all", { slackLastReadTs: undefined }],
+] as const)("puts the New divider before the first message for %s", async (_name, markers) => {
+  const { registry } = setup(AsyncResult.success(conversation(markers)));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByRole("separator", { name: "New messages" })).toBeVisible();
+  expect(firstAfterNew(screen)).toBe("Message 1");
 });
 
 it("does not mark seen when the newest message is already seen", async () => {
@@ -959,4 +998,405 @@ it("resumes a newer read at its failed page when the window refocuses, leaving n
     input: { channelId, limit: 50, after: ts(4), cursor: "n1" },
   });
   expect(messageTexts(screen.container).slice(-3)).toEqual(["Message 4", "Message 5", "Message 6"]);
+});
+
+const ada: SlackPerson = { id: SlackUserId.make("U0000000001"), name: "Ada Park", isBot: false };
+const ben: SlackPerson = { id: SlackUserId.make("U0000000003"), name: "Ben Ito", isBot: false };
+const viewer: SlackPerson = { id: userId, name: "Me Myself", isBot: false };
+const tsAtMs = (ms: number) => SlackTs.make(`${Math.floor(ms / 1000)}.000100`);
+const FIXED_NOW = Date.parse("2026-12-11T15:00:00Z");
+const by = (person: SlackPerson, seconds: number, extra: Partial<SlackMessage> = {}) => ({
+  ...message(seconds),
+  author: person,
+  ...extra,
+});
+const runs = (container: HTMLElement) => [...container.querySelectorAll("[data-slack-run]")];
+
+it("shows one person's messages less than five minutes apart as one run under one photo, name and time", async () => {
+  const { registry } = setup(
+    AsyncResult.success(
+      conversation({
+        slackLastReadTs: ts(400),
+        messages: [message(1), message(60), message(299), by(ben, 300), message(310), message(611)],
+      }),
+    ),
+  );
+  await using screen = await render(reader(registry, { placement: "page" }));
+  await expect.element(screen.getByText("Message 611")).toBeVisible();
+
+  const shown = runs(screen.container);
+  expect(shown.map((run) => run.querySelectorAll("article").length)).toEqual([3, 1, 1, 1]);
+  expect(shown.map((run) => run.querySelectorAll("[data-person-avatar]").length)).toEqual([
+    1, 1, 1, 1,
+  ]);
+  const photo = shown[0]!.querySelector("[data-person-avatar]")!.getBoundingClientRect();
+  expect([photo.width, photo.height]).toEqual([32, 32]);
+  expect(screen.getByText("Ada Park", { exact: true }).elements()).toHaveLength(3);
+  expect(screen.getByText("Ben Ito", { exact: true }).elements()).toHaveLength(1);
+
+  const name = screen.getByText("Ada Park", { exact: true }).first().element();
+  expect(getComputedStyle(name).fontWeight).toBe("500");
+  const time = name.parentElement!.querySelector("time")!;
+  expect(getComputedStyle(time).fontSize).toBe("12px");
+  expect(getComputedStyle(time).color).toBe(mutedColor());
+  const continuation = shown[0]!.querySelectorAll("article")[1]!;
+  expect(continuation.querySelector("[data-person-avatar]")).toBeNull();
+  expect(continuation.textContent).not.toContain("Ada Park");
+});
+
+it("puts the page's messages in the chat's centred reading column and keeps the panel narrow", async () => {
+  const { registry } = setup();
+  await using screen = await render(reader(registry, { placement: "page" }));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(screen.container.querySelector(".chat-content-lane article")).not.toBeNull();
+
+  await screen.rerender(reader(registry, { placement: "panel" }));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(screen.container.querySelector(".chat-content-lane")).toBeNull();
+});
+
+it("shows a day divider for each local day, naming today", async () => {
+  using _clock = fakeTimers();
+  vi.setSystemTime(FIXED_NOW);
+  const now = FIXED_NOW;
+  const { registry } = setup(
+    AsyncResult.success(
+      conversation({
+        slackLastReadTs: tsAtMs(now),
+        messages: [
+          { ...message(1, "Older"), ts: tsAtMs(Date.parse("2023-11-13T12:00:00Z")) },
+          { ...message(2, "Old"), ts: tsAtMs(Date.parse("2023-11-14T12:00:00Z")) },
+          { ...message(3, "Now"), ts: tsAtMs(now) },
+        ],
+      }),
+    ),
+  );
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Now")).toBeVisible();
+  const labels = [...screen.container.querySelectorAll("[role=separator]")].map((divider) =>
+    divider.getAttribute("aria-label"),
+  );
+  expect(labels).toHaveLength(3);
+  expect(labels[0]).toContain("November 13");
+  expect(labels[0]).toContain("2023");
+  expect(labels[1]).toContain("November 14");
+  expect(labels[2]).toBe("Today");
+  await expect.element(screen.getByText("Today", { exact: true })).toBeVisible();
+});
+
+it("shows each reaction with its count, marks the user's own, and names an unknown one :name:", async () => {
+  const { registry } = setup(
+    AsyncResult.success(
+      conversation({
+        messages: [
+          message(1, "Shipped"),
+          {
+            ...message(2, "Reacted to"),
+            reactions: [
+              { name: "thumbsup", count: 3, mine: true },
+              { name: "raised_hands::skin-tone-3", count: 2, mine: false },
+              { name: "partyparrot", count: 1, mine: false },
+            ],
+          },
+        ],
+      }),
+    ),
+  );
+  await using screen = await render(reader(registry));
+  const mine = screen.getByRole("listitem", { name: "👍 3, You reacted", exact: true });
+  const theirs = screen.getByRole("listitem", { name: "🙌 2", exact: true });
+  const unknown = screen.getByRole("listitem", { name: ":partyparrot: 1", exact: true });
+  await expect.element(mine).toBeVisible();
+  await expect.element(theirs).toBeVisible();
+  await expect.element(unknown).toBeVisible();
+  expect(unknown.element().textContent).toBe(":partyparrot:1");
+  expect(getComputedStyle(mine.element()).borderColor).not.toBe(
+    getComputedStyle(theirs.element()).borderColor,
+  );
+  const reactionList = screen.getByRole("list", { name: "Reactions" }).element();
+  expect(reactionList.closest("article")?.textContent).toContain("Reacted to");
+  expect(screen.getByRole("list", { name: "Reactions" }).elements()).toHaveLength(1);
+});
+
+const replyPeople: ReadonlyArray<SlackPerson> = [
+  ben,
+  { id: SlackUserId.make("U0000000004"), name: "Cleo Diaz", isBot: false },
+  { id: SlackUserId.make("U0000000005"), name: "Dev Rao", isBot: false },
+  { id: SlackUserId.make("U0000000006"), name: "Eli Ford", isBot: false },
+];
+
+const threadParent = (replyCount: number, extra: Partial<SlackMessage> = {}) => ({
+  ...message(1, "Parent"),
+  replyCount,
+  latestReplyTs: tsAtMs(FIXED_NOW - 12 * 60_000),
+  replyPeople,
+  ...extra,
+});
+
+it("summarises a thread parent's replies with the time since the last reply", async () => {
+  using _clock = fakeTimers();
+  vi.setSystemTime(FIXED_NOW);
+  const { registry } = setup(AsyncResult.success(conversation({ messages: [threadParent(3)] })));
+  await using screen = await render(reader(registry));
+  await expect
+    .element(screen.getByRole("button", { name: "3 replies · Last reply 12m ago", exact: true }))
+    .toBeVisible();
+});
+
+it("shows a thread parent's reply photos and summary, and opens the thread in the panel", async () => {
+  const { registry } = setup(
+    AsyncResult.success(conversation({ messages: [threadParent(3), message(2)] })),
+  );
+  const onBack = vi.fn();
+  await using screen = await render(reader(registry, { onBack }));
+  const summary = screen.getByRole("button", { name: /^3 replies · Last reply / });
+  await expect.element(summary).toBeVisible();
+  expect(summary.element().querySelectorAll("[data-person-avatar]")).toHaveLength(3);
+
+  await summary.click();
+  await expect.element(screen.getByText("Thread", { exact: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: /repl(y|ies) ·/ }).elements()).toHaveLength(0);
+
+  await screen.getByRole("button", { name: "Back" }).click();
+  await expect.element(summary).toBeVisible();
+  await expect.element(screen.getByText("Thread", { exact: true })).not.toBeInTheDocument();
+  expect(onBack).not.toHaveBeenCalled();
+
+  await summary.click();
+  await act(() => screen.getByRole("button", { name: "Back" }).element().focus());
+  await userEvent.keyboard("{Escape}");
+  await expect.element(summary).toBeVisible();
+  expect(onBack).not.toHaveBeenCalled();
+});
+
+it("names a single reply in the summary and leaves out an unknown last reply time", async () => {
+  const { registry } = setup(
+    AsyncResult.success(
+      conversation({
+        messages: [threadParent(1, { latestReplyTs: undefined, replyPeople: [ben] })],
+      }),
+    ),
+  );
+  await using screen = await render(reader(registry));
+  const summary = screen.getByRole("button", { name: "1 reply", exact: true });
+  await expect.element(summary).toBeVisible();
+  expect(summary.element().querySelectorAll("[data-person-avatar]")).toHaveLength(1);
+});
+
+it("opens a thread from the page by moving to its address", async () => {
+  const { registry } = setup(AsyncResult.success(conversation({ messages: [threadParent(2)] })));
+  await using screen = await render(reader(registry, { placement: "page" }), {
+    router: `/slack?channel=${channelId}`,
+  });
+  await screen.getByRole("button", { name: /^2 replies/ }).click();
+  await vi.waitFor(() =>
+    expect(screen.router!.state.location.search).toMatchObject({
+      channel: channelId,
+      thread: ts(1),
+    }),
+  );
+});
+
+it("shows no thread summary or Reply in thread inside a thread", async () => {
+  const { registry } = setup(
+    AsyncResult.success(conversation({ ref: threadRef, messages: [threadParent(2), message(2)] })),
+  );
+  await using screen = await render(reader(registry, { conversation: threadRef }));
+  await expect.element(screen.getByText("Parent")).toBeVisible();
+  expect(screen.getByRole("button", { name: /^2 replies/ }).elements()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Reply in thread" }).elements()).toHaveLength(0);
+});
+
+it("offers Reply in thread, Copy link and Mention in composer when a message is hovered or focused", async () => {
+  const { registry } = setup(
+    AsyncResult.success(conversation({ messages: [message(1), message(2)] })),
+  );
+  using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await using screen = await render(reader(registry));
+  const first = screen.getByRole("article").first();
+  const reply = first.getByRole("button", { name: "Reply in thread" });
+  const copy = first.getByRole("button", { name: "Copy link" });
+  await expect.element(first.getByRole("button", { name: "Mention in composer" })).toBeVisible();
+  const bar = reply.element().parentElement!;
+  expect(bar.contains(copy.element())).toBe(true);
+  expect(getComputedStyle(bar).opacity).toBe("0");
+
+  await userEvent.hover(first);
+  expect(getComputedStyle(bar).opacity).toBe("1");
+  await userEvent.unhover(first);
+  expect(getComputedStyle(bar).opacity).toBe("0");
+  await act(() => copy.element().focus());
+  expect(getComputedStyle(bar).opacity).toBe("1");
+
+  await copy.click();
+  await vi.waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith(
+      "https://slack.com/archives/C0000000001/p1700000001000100",
+    ),
+  );
+
+  await reply.click();
+  await expect.element(screen.getByText("Thread", { exact: true })).toBeVisible();
+});
+
+it("shows a direct message's photo, name and a muted Direct message label, with icon actions", async () => {
+  const photo = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E";
+  const amara: SlackPerson = {
+    id: SlackUserId.make("U0000000007"),
+    name: "Amara Okafor",
+    isBot: false,
+    avatarUrl: photo,
+  };
+  const dmId = SlackChannelId.make("D0000000001");
+  const { registry } = setup(
+    AsyncResult.success(
+      conversation({
+        ref: { channelId: dmId },
+        conversation: { id: dmId, kind: "dm", name: "Amara Okafor", teamId },
+        messages: [by(viewer, 1), by(amara, 2)],
+        slackLastReadTs: ts(1),
+      }),
+    ),
+  );
+  await using screen = await render(
+    reader(registry, { placement: "page", conversation: { channelId: dmId } }),
+  );
+  const heading = screen.getByRole("heading", { name: "Amara Okafor" });
+  await expect.element(heading).toBeVisible();
+  expect(getComputedStyle(heading.element()).fontWeight).toBe("500");
+  const header = headerRow(heading.element());
+  const label = screen.getByText("Direct message", { exact: true }).element();
+  expect(header.contains(label)).toBe(true);
+  expect(getComputedStyle(label).color).toBe(mutedColor());
+  expect(header.querySelector("[data-person-avatar] img")?.getAttribute("src")).toBe(photo);
+
+  const actions = [
+    screen.getByRole("button", { name: "Mention in composer" }).first(),
+    screen.getByRole("link", { name: "Open in Slack" }),
+    screen.getByRole("button", { name: "More actions" }),
+  ];
+  for (const action of actions) {
+    expect(header.contains(action.element())).toBe(true);
+    expect(action.element().textContent).toBe("");
+  }
+  await actions[2]!.click();
+  await expect.element(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Mark as unread" }).click();
+  expect(state.markUnseen).toHaveBeenCalledWith({ environmentId, input: { channelId: dmId } });
+});
+
+it("labels a group message muted beside its title", async () => {
+  const groupId = SlackChannelId.make("G0000000001");
+  const { registry } = setup(
+    AsyncResult.success(
+      conversation({
+        ref: { channelId: groupId },
+        conversation: { id: groupId, kind: "group-dm", name: "Ada, Ben", teamId },
+        messages: [message(1), by(ben, 2)],
+      }),
+    ),
+  );
+  await using screen = await render(
+    reader(registry, { placement: "page", conversation: { channelId: groupId } }),
+  );
+  const heading = screen.getByRole("heading", { name: "Ada, Ben" });
+  await expect.element(heading).toBeVisible();
+  const label = screen.getByText("Group message", { exact: true }).element();
+  expect(headerRow(heading.element()).contains(label)).toBe(true);
+  expect(getComputedStyle(label).color).toBe(mutedColor());
+  expect(headerRow(heading.element()).querySelectorAll("[data-person-avatar]")).toHaveLength(2);
+});
+
+const withVersions = (versions: Record<string, SlackTs>): Result<SlackActivityState> =>
+  AsyncResult.success({
+    status: { _tag: "connected", userId, teamId },
+    rows: [],
+    listsVersion: { dms: 0, threads: 0, channels: 0 },
+    conversationVersions: versions,
+  });
+
+it("shows a new message when the stream reports a change to the open conversation", async () => {
+  const { registry, setActivity } = setup();
+  state.read = vi.fn(async () => AsyncResult.success(conversation({ messages: [message(5)] })));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+
+  await setActivity(withVersions({ [`${channelId}/${ts(1)}`]: ts(9) }));
+  await setActivity(withVersions({ [channelId]: ts(4) }));
+  expect(state.read).not.toHaveBeenCalled();
+
+  await setActivity(withVersions({ [channelId]: ts(5) }));
+  await expect.element(screen.getByText("Message 5")).toBeVisible();
+  expect(state.read).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: { channelId, limit: 50, after: ts(4) },
+  });
+});
+
+it("keeps the messages and offers Try again when earlier messages fail to load", async () => {
+  const { registry } = setup(
+    AsyncResult.success(conversation({ messages: [message(3), message(4)], nextCursor: "c1" })),
+  );
+  state.read = vi
+    .fn()
+    .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("offline"))))
+    .mockResolvedValueOnce(AsyncResult.success(conversation({ messages: [message(1)] })));
+  await using screen = await render(reader(registry));
+  await screen.getByRole("button", { name: "Show earlier messages" }).click();
+  await expect.element(screen.getByText("Couldn't load earlier messages")).toBeVisible();
+  expect(messageTexts(screen.container)).toEqual(["Message 3", "Message 4"]);
+
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await expect.element(screen.getByText("Message 1")).toBeVisible();
+  await expect.element(screen.getByText("Couldn't load earlier messages")).not.toBeInTheDocument();
+  expect(state.read).toHaveBeenCalledTimes(2);
+  expect(state.read).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { channelId, limit: 50, cursor: "c1" },
+  });
+});
+
+it("keeps the messages and offers Try again when newer messages fail to load", async () => {
+  const { registry, setActivity } = setup();
+  state.read = vi
+    .fn()
+    .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("offline"))))
+    .mockResolvedValueOnce(AsyncResult.success(conversation({ messages: [message(5)] })));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+
+  await setActivity(activity([row({ ts: ts(5) })]));
+  await expect.element(screen.getByText("Couldn't load newer messages")).toBeVisible();
+  expect(messageTexts(screen.container)).toHaveLength(4);
+
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await expect.element(screen.getByText("Message 5")).toBeVisible();
+  await expect.element(screen.getByText("Couldn't load newer messages")).not.toBeInTheDocument();
+  expect(state.read).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { channelId, limit: 50, after: ts(4) },
+  });
+});
+
+it("renders delivery under the viewer's own messages only", async () => {
+  const mine = by(viewer, 1, { text: "Mine" });
+  const theirs = by(ada, 2, { text: "Theirs" });
+  await using screen = await render(
+    <>
+      <SlackMessageRun
+        run={{ kind: "run", key: "mine", author: viewer, messages: [mine] }}
+        viewerId={userId}
+        placement="page"
+        renderDelivery={(entry) => <span>{`Sending ${entry.text}`}</span>}
+      />
+      <SlackMessageRun
+        run={{ kind: "run", key: "theirs", author: ada, messages: [theirs] }}
+        viewerId={userId}
+        placement="page"
+        renderDelivery={(entry) => <span>{`Sending ${entry.text}`}</span>}
+      />
+    </>,
+  );
+  await expect.element(screen.getByText("Sending Mine")).toBeVisible();
+  expect(screen.getByText("Sending Theirs").elements()).toHaveLength(0);
 });
