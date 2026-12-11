@@ -1,0 +1,132 @@
+diff --git a/Libraries/ReactNative/BridgelessUIManager.js b/Libraries/ReactNative/BridgelessUIManager.js
+index 0db6d341549661c2a6cb92deeff92a990f34b0cf..6f48a77bd06be3cad49cda901859d721b3873881 100644
+--- a/Libraries/ReactNative/BridgelessUIManager.js
++++ b/Libraries/ReactNative/BridgelessUIManager.js
+@@ -14,7 +14,6 @@ import type {RootTag} from '../Types/RootTagTypes';
+ import type {UIManagerJSInterface} from '../Types/UIManagerJSInterface';
+ 
+ import {unstable_hasComponent} from '../NativeComponent/NativeComponentRegistryUnstable';
+-import defineLazyObjectProperty from '../Utilities/defineLazyObjectProperty';
+ import Platform from '../Utilities/Platform';
+ import {getFabricUIManager} from './FabricUIManager';
+ import nullthrows from 'nullthrows';
+@@ -41,6 +40,9 @@ const getUIManagerConstantsCached = (function () {
+   };
+ })();
+ 
++const viewManagerConfigs: {[viewManagerName: string]: ?Object} =
++  Object.create(null);
++
+ const getConstantsForViewManager: ?(viewManagerName: string) => ?Object =
+   global.RN$LegacyInterop_UIManager_getConstantsForViewManager;
+ 
+@@ -267,15 +269,14 @@ const UIManagerJS: UIManagerJSInterface & {[string]: any} = {
+   ...UIManagerJSUnusedInNewArchAPIs,
+   getViewManagerConfig: (viewManagerName: string): unknown => {
+     if (getUIManagerConstants) {
+-      const constants = getUIManagerConstantsCached();
+-      if (
+-        !constants[viewManagerName] &&
+-        UIManagerJS.getConstantsForViewManager
+-      ) {
+-        constants[viewManagerName] =
+-          UIManagerJS.getConstantsForViewManager(viewManagerName);
++      // Android resolves one ViewManager here; getConstants() would reflect all eager ones.
++      if (viewManagerConfigs[viewManagerName] == null) {
++        viewManagerConfigs[viewManagerName] =
++          UIManagerJS.getConstantsForViewManager
++            ? UIManagerJS.getConstantsForViewManager(viewManagerName)
++            : getUIManagerConstantsCached()[viewManagerName];
+       }
+-      return constants[viewManagerName];
++      return viewManagerConfigs[viewManagerName];
+     } else {
+       raiseSoftError(
+         `getViewManagerConfig('${viewManagerName}')`,
+@@ -396,19 +397,4 @@ const UIManagerJS: UIManagerJSInterface & {[string]: any} = {
+   },
+ };
+ 
+-if (getUIManagerConstants) {
+-  Object.keys(getUIManagerConstantsCached()).forEach(viewConfigName => {
+-    UIManagerJS[viewConfigName] = getUIManagerConstantsCached()[viewConfigName];
+-  });
+-
+-  if (UIManagerJS.getConstants().ViewManagerNames) {
+-    UIManagerJS.getConstants().ViewManagerNames.forEach(viewManagerName => {
+-      defineLazyObjectProperty(UIManagerJS, viewManagerName, {
+-        get: () =>
+-          nullthrows(UIManagerJS.getConstantsForViewManager)(viewManagerName),
+-      });
+-    });
+-  }
+-}
+-
+ export default UIManagerJS;
+diff --git a/Libraries/ReactNative/UIManager.js b/Libraries/ReactNative/UIManager.js
+index a97c6a7b3ea7512c4a29c0dd63a2d4d4a2bc11e5..b5d45f9dc9707ee7e8084637e7055afee20f0a20 100644
+--- a/Libraries/ReactNative/UIManager.js
++++ b/Libraries/ReactNative/UIManager.js
+@@ -24,7 +24,7 @@ const UIManagerImpl: UIManagerJSInterface =
+     : require('./PaperUIManager').default;
+ 
+ // $FlowFixMe[cannot-spread-interface]
+-const UIManager: UIManagerJSInterface = {
++const UIManagerJS: UIManagerJSInterface = {
+   ...UIManagerImpl,
+   /**
+    * Determines the location on screen, width, and height of the given view and
+@@ -243,4 +243,37 @@ const UIManager: UIManagerJSInterface = {
+   },
+ };
+ 
++const UIManagerConstantKeys = new Set([
++  'UIView',
++  'StyleConstants',
++  'AccessibilityEventTypes',
++  'genericBubblingEventTypes',
++  'genericDirectEventTypes',
++  'ViewManagerNames',
++  'LazyViewManagersEnabled',
++]);
++
++// Bridgeless resolves deprecated UIManager[viewManagerName] reads on access instead of
++// reflecting every ViewManager when this module loads.
++const UIManager: UIManagerJSInterface =
++  global.RN$Bridgeless === true &&
++  global.RN$LegacyInterop_UIManager_getConstants != null
++    ? new Proxy(UIManagerJS, {
++        get(target, prop, receiver) {
++          if (
++            typeof prop !== 'string' ||
++            prop in target ||
++            prop === 'then' ||
++            /^[_$@]/.test(prop)
++          ) {
++            return Reflect.get(target, prop, receiver);
++          }
++          if (UIManagerConstantKeys.has(prop)) {
++            return target.getConstants()[prop];
++          }
++          return target.getViewManagerConfig(prop) ?? undefined;
++        },
++      })
++    : UIManagerJS;
++
+ export default UIManager;
+diff --git a/Libraries/ReactNative/getNativeComponentAttributes.js b/Libraries/ReactNative/getNativeComponentAttributes.js
+index 8bd3c74483e311238c299b49bfea582b74a7814d..6762c84753825396ccda79631a13278fc1202ca1 100644
+--- a/Libraries/ReactNative/getNativeComponentAttributes.js
++++ b/Libraries/ReactNative/getNativeComponentAttributes.js
+@@ -115,6 +115,11 @@ function attachDefaultEventTypes(viewConfig: any) {
+   // This is supported on UIManager platforms (ex: Android),
+   // as lazy view managers are not implemented for all platforms.
+   // See [UIManager] for details on constants and implementations.
++  // Bridgeless getConstants() reflects every eager ViewManager; these are the same event types.
++  if (global.RN$Bridgeless === true && UIManager.getDefaultEventTypes) {
++    merge(viewConfig, UIManager.getDefaultEventTypes());
++    return;
++  }
+   const constants = UIManager.getConstants();
+   if (constants.ViewManagerNames || constants.LazyViewManagersEnabled) {
+     // Lazy view managers enabled.
