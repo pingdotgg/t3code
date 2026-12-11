@@ -37,7 +37,47 @@ import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
-const CODE_COPY_FAILED = Symbol();
+function SignInCode({ code, disabled }: { readonly code: string; readonly disabled: boolean }) {
+  const gt = useGT();
+  const [copyFailed, setCopyFailed] = useState(false);
+  const latestAttempt = useRef(0);
+
+  function copy() {
+    const attempt = ++latestAttempt.current;
+    void writeTextToClipboard(code, {
+      target: "Sign-in code",
+      unavailableMessage: msg("Clipboard API is unavailable while copying Sign-in code."),
+      failureMessage: msg("Failed to copy Sign-in code to the clipboard."),
+    }).then(
+      () => {
+        if (attempt === latestAttempt.current) setCopyFailed(false);
+      },
+      () => {
+        if (attempt === latestAttempt.current) setCopyFailed(true);
+      },
+    );
+  }
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
+        <code className="min-w-0 select-all font-mono text-xl tracking-widest text-foreground [overflow-wrap:anywhere]">
+          {code}
+        </code>
+        <Button size="xs" variant="outline" disabled={disabled} onClick={copy}>
+          <CopyIcon aria-hidden />
+          {gt({ context: "provider sign-in code" })`Copy code`}
+        </Button>
+      </div>
+      {copyFailed ? (
+        <p
+          role="alert"
+          className="text-xs text-destructive"
+        >{gt`Could not copy the sign-in code.`}</p>
+      ) : null}
+    </>
+  );
+}
 
 interface SignInDialogSession {
   readonly previousFlowId: string | null;
@@ -68,8 +108,7 @@ export function ProviderAuthenticationSection({
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, commands);
   const [methodId, setMethodId] = useState("");
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
-  const [error, setError] = useState<string | typeof CODE_COPY_FAILED | { id: string; message: string } | null>(null);
-  const codeCopyAttempt = useRef(0);
+  const [error, setError] = useState<string | { id: string; message: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [session, setSession] = useState<SignInDialogSession | null>(null);
   const pendingRef = useRef(false);
@@ -158,10 +197,10 @@ export function ProviderAuthenticationSection({
   const actionError =
     typeof error === "string"
       ? error
-      : auth?.phase === "waiting" && error !== CODE_COPY_FAILED && error?.id === draftId
+      : auth?.phase === "waiting" && error?.id === draftId
         ? error.message
         : null;
-  const shownError = error === CODE_COPY_FAILED ? gt`Could not copy the sign-in code.` : actionError ?? query.error ?? (pending ? null : statusMessage);
+  const shownError = actionError ?? query.error ?? (pending ? null : statusMessage);
 
   function setLinkError(message: string) {
     setError({ id: draftId, message });
@@ -262,24 +301,7 @@ export function ProviderAuthenticationSection({
       await copied;
       if (interaction?.type === "browser" && interaction.requiresConsent)
         await send({ type: "browser", action: "accept" });
-    })().catch(() => setError(gt`Could not copy the sign-in link.`));
-  }
-
-  function copyUserCode(code: string) {
-    const attempt = ++codeCopyAttempt.current;
-    void writeTextToClipboard(code, {
-      target: "Sign-in code",
-      unavailableMessage: msg("Clipboard API is unavailable while copying Sign-in code."),
-      failureMessage: msg("Failed to copy Sign-in code to the clipboard."),
-    }).then(
-      () => {
-        if (attempt === codeCopyAttempt.current)
-          setError((current) => (current === CODE_COPY_FAILED ? null : current));
-      },
-      () => {
-        if (attempt === codeCopyAttempt.current) setError(CODE_COPY_FAILED);
-      },
-    );
+    })().catch(() => setLinkError(gt`Could not copy the sign-in link.`));
   }
 
   function updateDraft(name: string, value: string) {
@@ -348,7 +370,10 @@ export function ProviderAuthenticationSection({
               ? gt`Connecting…`
               : gt`Starting sign-in…`}
         </p>
-        {auth?.message && active ? (
+        {auth?.message &&
+        active &&
+        auth.message !== "Starting sign-in." &&
+        auth.message !== "Checking provider sign-in." ? (
           <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{auth.message}</p>
         ) : null}
       </div>
@@ -434,20 +459,7 @@ export function ProviderAuthenticationSection({
       <p role="status" className="text-sm text-muted-foreground">
         <T>Enter this code in your browser to finish signing in.</T>
       </p>
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
-        <code className="min-w-0 select-all font-mono text-xl tracking-widest text-foreground [overflow-wrap:anywhere]">
-          {interaction.userCode}
-        </code>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={disabled}
-          onClick={() => copyUserCode(interaction.userCode)}
-        >
-          <CopyIcon aria-hidden />
-          <T>Copy code</T>
-        </Button>
-      </div>
+      <SignInCode key={draftId} code={interaction.userCode} disabled={disabled} />
       {linkActions}
     </div>
   ) : active && url ? (
@@ -515,12 +527,14 @@ export function ProviderAuthenticationSection({
     </div>
   ) : (
     <div className="grid gap-3">
-      <div>
-        <p className="text-sm font-medium text-foreground">{gt`Account`}</p>
-        <p role="status" className="text-xs text-muted-foreground">
-          {accountDescription}
-        </p>
-      </div>
+      {active ? (
+        <div>
+          <p className="text-sm font-medium text-foreground">{gt`Account`}</p>
+          <p role="status" className="text-xs text-muted-foreground">
+            {accountDescription}
+          </p>
+        </div>
+      ) : null}
       {!active && hasMethodChoice ? (
         <label className="grid gap-1.5 text-sm text-foreground">
           <T>Sign-in method</T>
