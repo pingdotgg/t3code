@@ -7299,7 +7299,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         >();
         // Launches Claude ended with no turn running, by the notice that ended each. The outcome
         // can wait for the wake that shows it; the launch's requests cannot.
-        const endedLaunches = new WeakMap<ActiveClaudeSubagent["launch"], SDKMessage>();
+        const endedLaunches = new WeakMap<
+          ActiveClaudeSubagent["launch"],
+          Extract<SDKMessage, { readonly type: "system"; readonly subtype: "task_notification" }>
+        >();
         const mcpElicitationSessionGrants = yield* Ref.make(new Set<string>());
         // Background local_bash tasks can trigger wake turns on the query stream with no active provider turn.
         const lastTurnRouteByNativeThread = yield* Ref.make(
@@ -7457,30 +7460,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const workflowStopRequestedAt = new Map<string, number>();
         // Buffered idle outcomes must not settle a resumed child again.
         const appliedSubagentOutcomes = new WeakSet<SDKMessage>();
-        // A start Claude sends after it ended a launch is a new launch under the same policy, and
-        // a workflow member has to report its start again. The held notice is of the run before
-        // it, so the wake does not settle the new one with it. A start the wake replays is not new.
-        const relaunchEndedSubagent = Effect.fnUntraced(function* (taskId: string) {
-          const notice = yield* Ref.modify(sessionSubagentsByTaskId, (current) => {
-            const registered = current.get(taskId);
-            const ending =
-              registered?.task.status === "running"
-                ? endedLaunches.get(registered.launch)
-                : undefined;
-            if (registered === undefined || ending === undefined) {
-              return [undefined, current] as const;
-            }
-            return [
-              ending,
-              new Map(current).set(taskId, {
-                ...registered,
-                launch: { ...registered.launch },
-                startedWorkflowRuns: new Map(),
-              }),
-            ] as const;
-          });
-          if (notice !== undefined) appliedSubagentOutcomes.add(notice);
-        });
         // A forked skill's frames arrive only after its task_notification; hold that until they are in.
         const forkedSkillToolUseIdsByTaskId = new Map<string, string>();
         const heldForkedSkillNotifications = new Map<string, SDKMessage>();
@@ -10237,6 +10216,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               now,
             });
           }
+        });
+
+        // Ends the run of a launch that Claude ended with no turn running, with the notice held
+        // for the wake. A start Claude sends before that wake comes here first, so it starts the
+        // task again as it does any task that ended, and the wake does not end the new run.
+        // Untraced: it runs for task frames, inside the handling of the frame that calls it.
+        const applyHeldSubagentEnd = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          nativeThreadId: string,
+          taskId: string,
+        ) {
+          const registered = Ref.getUnsafe(sessionSubagentsByTaskId).get(taskId);
+          const notice =
+            registered?.task.status === "running"
+              ? endedLaunches.get(registered.launch)
+              : undefined;
+          if (registered === undefined || notice === undefined) return;
+          yield* discardBufferedSubagentStarts(nativeThreadId, taskId, notice);
+          yield* updateClaudeSubagentNode({
+            context,
+            taskId,
+            ...(notice.tool_use_id === undefined ? {} : { toolUseId: notice.tool_use_id }),
+            workflowFrame: notice,
+            nativeOutcome: notice,
+            result: claudeNotificationResult(notice.summary, registered.task.title),
+            status: claudeTaskOutcome(notice.status),
+            onlyIfRunningInRun: registered.task.runId,
+          });
         });
 
         // Claude Code writes a subagent's effort with its first reply. When the launch named none,
@@ -13091,21 +13098,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 subagentStopOutcomes.has(message.task_id) ||
                 (!hasBufferedStart && registered?.task.workflow === undefined);
               if (registered !== undefined && settled !== undefined && canApplyOutcome) {
-                yield* discardBufferedSubagentStarts(
-                  liveQuery.nativeThreadId,
-                  message.task_id,
-                  message,
-                );
-                yield* updateClaudeSubagentNode({
-                  context: settled,
-                  taskId: message.task_id,
-                  ...(message.tool_use_id === undefined ? {} : { toolUseId: message.tool_use_id }),
-                  workflowFrame: message,
-                  nativeOutcome: message,
-                  result: claudeNotificationResult(message.summary, registered.task.title),
-                  status: claudeTaskOutcome(message.status),
-                  onlyIfRunningInRun: registered.task.runId,
-                });
+                yield* applyHeldSubagentEnd(settled, liveQuery.nativeThreadId, message.task_id);
               }
             } else {
               yield* applyBackgroundTaskRosterMessage({
@@ -13113,14 +13106,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 message,
                 activeContext: null,
               });
+              // The start below then finds a task that ended, and starts it again under its policy.
+              const settled = settledTurnByNativeThread.get(liveQuery.nativeThreadId);
+              if (
+                message.type === "system" &&
+                message.subtype === "task_started" &&
+                settled !== undefined
+              ) {
+                yield* applyHeldSubagentEnd(settled, liveQuery.nativeThreadId, message.task_id);
+              }
               yield* bufferWakeMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
                 source: liveQuery.query,
                 message,
               });
-              if (message.type === "system" && message.subtype === "task_started") {
-                yield* relaunchEndedSubagent(message.task_id);
-              }
             }
             return;
           }
@@ -13898,12 +13897,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   new Set(current).add(message.task_id),
                 );
               }
+              // A start the wake replays is not new, so the end held after it still waits.
               if (
                 !(yield* Ref.get(wakeBuffers))
                   .get(liveQuery.nativeThreadId)
                   ?.messages.includes(message)
               ) {
-                yield* relaunchEndedSubagent(message.task_id);
+                yield* applyHeldSubagentEnd(context, liveQuery.nativeThreadId, message.task_id);
               }
               yield* recoverResumedClaudeSubagent({
                 context,
