@@ -6781,7 +6781,6 @@
   "f844c41fac2d339c": "Actual",
   "69154433587763c0": "No hay acciones que coincidan.",
   "90c3a382ecefa0ce": "No hay comandos, proyectos ni hilos que coincidan.",
-  "55d9530a0a1374e0": ["Ajustes · ", ["section"]],
   "0462710704f77d56": "Sistema",
   "4aba6b8ab9dc0484": "Claro",
   "cfa1cbe98de1978a": "Oscuro",
@@ -10080,6 +10079,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "be8f34b3eb795bd9": "No se pudo cargar el trabajo. Haz clic para reintentarlo.",
   "af6bc7ae73374c91": "Cargando el historial de trabajo",
+  "015a485547489ae6": "Aún no hay mensajes",
   "70267e0b78c1df51": "Envía un mensaje para empezar la conversación.",
   "8c2d81e40e6a8454": [
     {
@@ -10888,7 +10888,6 @@
   "77dfbefcf82a7a2e": "Solicitud de permiso",
   "d59f43c16eeb635a": "Aprobación de acceso de app",
   "bc19acf16bc1916c": "Solicitud de acceso de app",
-  "9c65d76ca030950f": "Esperando aprobación",
   "b7419ed1c775db7e": "El proceso del proveedor ya no existe. Interrumpe o reinicia la ejecución para responder.",
   "d7dd8bda8962c48f": "Texto pegado",
   "799ec087e40f686e": "Archivo",

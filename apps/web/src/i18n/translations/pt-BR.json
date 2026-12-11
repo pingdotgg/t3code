@@ -6788,7 +6788,6 @@
   "f844c41fac2d339c": "Atual",
   "69154433587763c0": "Nenhuma ação correspondente.",
   "90c3a382ecefa0ce": "Nenhum comando, projeto ou thread correspondente.",
-  "55d9530a0a1374e0": ["Configurações · ", ["section"]],
   "0462710704f77d56": "Sistema",
   "4aba6b8ab9dc0484": "Claro",
   "cfa1cbe98de1978a": "Escuro",
@@ -10121,6 +10120,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "be8f34b3eb795bd9": "Não foi possível carregar o trabalho. Clique para tentar novamente.",
   "af6bc7ae73374c91": "Carregando o histórico de trabalho",
+  "015a485547489ae6": "Nenhuma mensagem ainda",
   "70267e0b78c1df51": "Envie uma mensagem para iniciar a conversa.",
   "8c2d81e40e6a8454": [
     {
@@ -10932,7 +10932,6 @@
   "77dfbefcf82a7a2e": "Pedido de permissão",
   "d59f43c16eeb635a": "Aprovação de acesso do app",
   "bc19acf16bc1916c": "Pedido de acesso do app",
-  "9c65d76ca030950f": "Aguardando aprovação",
   "b7419ed1c775db7e": "O processo do provedor não existe mais. Interrompa ou reinicie a execução para responder.",
   "d7dd8bda8962c48f": "Texto colado",
   "799ec087e40f686e": "Arquivo",

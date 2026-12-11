@@ -7520,7 +7520,6 @@
   "f844c41fac2d339c": "Bieżący",
   "69154433587763c0": "Brak pasujących akcji.",
   "90c3a382ecefa0ce": "Brak pasujących poleceń, projektów ani wątków.",
-  "55d9530a0a1374e0": ["Ustawienia · ", ["section"]],
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Jasny",
   "cfa1cbe98de1978a": "Ciemny",
@@ -11065,6 +11064,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokenów"],
   "be8f34b3eb795bd9": "Nie udało się wczytać pracy. Kliknij, aby ponowić.",
   "af6bc7ae73374c91": "Wczytywanie historii pracy",
+  "015a485547489ae6": "Nie ma jeszcze wiadomości",
   "70267e0b78c1df51": "Wyślij wiadomość, aby rozpocząć rozmowę.",
   "8c2d81e40e6a8454": [
     {
@@ -11893,7 +11893,6 @@
   "77dfbefcf82a7a2e": "Prośba o uprawnienie",
   "d59f43c16eeb635a": "Zatwierdzenie dostępu aplikacji",
   "bc19acf16bc1916c": "Prośba o dostęp aplikacji",
-  "9c65d76ca030950f": "Oczekiwanie na zatwierdzenie",
   "b7419ed1c775db7e": "Proces dostawcy nie istnieje. Przerwij lub zrestartuj uruchomienie, aby odpowiedzieć.",
   "d7dd8bda8962c48f": "Wklejony tekst",
   "799ec087e40f686e": "Plik",
