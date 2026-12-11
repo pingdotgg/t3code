@@ -23268,5 +23268,9 @@
   "2c3e0ec0fbb00819": "Copiar SHA do commit",
   "a045b52b2f442f74": "SHA do commit copiado",
   "04e228d8ab05eeb2": "Falha ao copiar o SHA do commit",
-  "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa"
+  "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa",
+  "9b5082cbce888836": "Abrir pull requests automaticamente no navegador",
+  "65b1c1d35754fa23": "Quando um agente terminar, abra os pull requests vinculados da resposta final no site deles, no navegador do T3. Mantenha o painel atual em primeiro plano.",
+  "a564995625ea0694": "Restaurar o padrão de abertura automática de pull requests",
+  "5d8d64c1b9d03fed": "agente resposta final entrega GitHub site abas"
 }

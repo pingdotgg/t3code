@@ -1333,6 +1333,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "auto-open-pull-requests-in-browser",
+    title: msg("Automatically open pull requests in the browser"),
+    to: "/settings/diffs",
+    searchTerms: [msg("agent final reply handoff GitHub website tabs")],
+  },
+  {
     id: "browser-auto-show-floating-preview",
     title: msg("Auto-show floating preview"),
     to: "/settings/browser",

@@ -24894,5 +24894,9 @@
   "2c3e0ec0fbb00819": "Kopiuj SHA commita",
   "a045b52b2f442f74": "Skopiowano SHA commita",
   "04e228d8ab05eeb2": "Nie udało się skopiować SHA commita",
-  "10f133661b6c6ca9": "Kopiuj link: Prawy panel lub wątek"
+  "10f133661b6c6ca9": "Kopiuj link: Prawy panel lub wątek",
+  "9b5082cbce888836": "Automatycznie otwieraj pull requesty w przeglądarce",
+  "65b1c1d35754fa23": "Gdy agent zakończy pracę, otwórz powiązane pull requesty z jego końcowej odpowiedzi na ich stronie w przeglądarce T3. Bieżący panel pozostanie na pierwszym planie.",
+  "a564995625ea0694": "Przywróć domyślne automatyczne otwieranie pull requestów",
+  "5d8d64c1b9d03fed": "agent końcowa odpowiedź przekazanie GitHub witryna karty"
 }

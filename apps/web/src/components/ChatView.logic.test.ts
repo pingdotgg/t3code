@@ -52,6 +52,7 @@ import { environmentThreadDetails } from "../state/threads";
 import type { Thread } from "../types";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
+import { pullRequestHandoffUrls } from "../hooks/usePullRequestHandoff";
 import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
@@ -69,6 +70,84 @@ const environmentId = EnvironmentId.make("environment-local");
 const projectId = ProjectId.make("project-1");
 const threadId = ThreadId.make("thread-1");
 const now = "2026-03-29T00:00:00.000Z";
+
+describe("pull request handoffs", () => {
+  it("opens only linked PRs from the completed run's answer, without matching a longer PR number", () => {
+    const runId = RunId.make("handoff");
+    const url = "https://github.com/example/demo/pull/42";
+    const nextUrl = "https://github.com/example/demo/pull/43";
+    const message = {
+      id: MessageId.make("answer"),
+      threadId,
+      runId,
+      nodeId: null,
+      role: "assistant" as const,
+      text: `Review [first](${url}) and \`${nextUrl}\`.`,
+      attachments: [],
+      streaming: false,
+      createdBy: "agent" as const,
+      creationSource: "provider" as const,
+      createdAt: DateTime.makeUnsafe(now),
+      updatedAt: DateTime.makeUnsafe(now),
+    };
+    const projection = { ...makeThreadProjectionFixture(), messages: [message] };
+    const links = [{ url }, { url }, { url: nextUrl }, { url: url.slice(0, -1) }];
+    expect(pullRequestHandoffUrls(projection, runId, links)).toEqual([url, nextUrl]);
+    expect(pullRequestHandoffUrls(projection, RunId.make("next-run"), links)).toEqual([]);
+    expect(
+      pullRequestHandoffUrls(
+        { ...projection, messages: [{ ...message, streaming: true }] },
+        runId,
+        links,
+      ),
+    ).toEqual([]);
+    expect(
+      pullRequestHandoffUrls(
+        { ...projection, messages: [{ ...message, text: "Done." }] },
+        runId,
+        links,
+      ),
+    ).toEqual([]);
+    for (const phase of ["commentary", "partial_answer", "final_answer"] as const) {
+      const itemId = TurnItemId.make("answer-item");
+      const withPhase = {
+        ...projection,
+        visibleTurnItems: [
+          {
+            position: 0,
+            visibility: "local" as const,
+            sourceThreadId: threadId,
+            sourceItemId: itemId,
+            item: {
+              id: itemId,
+              threadId,
+              runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed" as const,
+              title: null,
+              startedAt: null,
+              completedAt: null,
+              updatedAt: DateTime.makeUnsafe(now),
+              type: "assistant_message" as const,
+              messageId: message.id,
+              text: message.text,
+              streaming: false,
+              phase,
+            },
+          },
+        ],
+      };
+      expect(pullRequestHandoffUrls(withPhase, runId, links)).toEqual(
+        phase === "final_answer" ? [url, nextUrl] : [],
+      );
+    }
+  });
+});
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
   return makeThreadFixture({

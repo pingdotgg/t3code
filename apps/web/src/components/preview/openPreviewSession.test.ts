@@ -17,6 +17,7 @@ import * as previewRuntime from "~/browser/previewRuntime";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import {
   hostRightPanel,
+  selectThreadRightPanelState,
   selectActiveRightPanelSurface,
   useRightPanelStore,
 } from "~/rightPanelStore";
@@ -155,6 +156,70 @@ describe("openPreviewSession", () => {
 });
 
 describe("openUrlInPreview from a link", () => {
+  it("opens handed-back PRs as browser tabs and keeps the first one selected", async () => {
+    const panels = useRightPanelStore.getState();
+    const revision = panels.getUserActionRevision(threadRef);
+    const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
+    await openUrlInPreview({
+      threadRef,
+      url: "https://github.com/example/demo/pull/42",
+      openPreview,
+      proactiveUserActionRevision: revision,
+    });
+    await openUrlInPreview({
+      threadRef,
+      url: "https://github.com/example/demo/pull/43",
+      openPreview: async () => AsyncResult.success({ ...snapshot, tabId: "second-pr" }),
+      proactiveUserActionRevision: revision,
+    });
+
+    expect(openPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          reveal: false,
+          url: "https://github.com/example/demo/pull/42",
+        }),
+      }),
+    );
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
+    ).toMatchObject({ kind: "preview", resourceId: snapshot.tabId });
+    expect(readThreadPreviewState(threadRef).activeTabId).toBe(snapshot.tabId);
+    expect(Object.keys(readThreadPreviewState(threadRef).sessions)).toContain("second-pr");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ resourceId: snapshot.tabId }),
+        expect.objectContaining({ resourceId: "second-pr" }),
+      ]),
+    );
+  });
+
+  it.each(["already open", "opened during the lookup", "closed during the lookup"])(
+    "keeps the user's panel choice when it was %s",
+    async (choice) => {
+      const panels = useRightPanelStore.getState();
+      if (choice === "already open") panels.open(threadRef, "diff");
+      const revision = panels.getUserActionRevision(threadRef);
+      await openUrlInPreview({
+        threadRef,
+        url: "https://github.com/example/demo/pull/42",
+        proactiveUserActionRevision: revision,
+        openPreview: async () => {
+          if (choice !== "already open") panels.open(threadRef, "diff");
+          if (choice === "closed during the lookup") panels.close(threadRef);
+          return AsyncResult.success(snapshot);
+        },
+      });
+      expect(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.kind ??
+          null,
+      ).toBe(choice === "closed during the lookup" ? null : "diff");
+      expect(readThreadPreviewState(threadRef).sessions[snapshot.tabId]).toEqual(snapshot);
+    },
+  );
+
   it.each(["link"] as const)(
     "opens a side chat's %s in the parent's browser panel after the pane unmounts",
     async (entryPoint) => {

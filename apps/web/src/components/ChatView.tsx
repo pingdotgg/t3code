@@ -400,6 +400,7 @@ import {
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
+import { usePullRequestHandoff } from "../hooks/usePullRequestHandoff";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
@@ -2419,9 +2420,28 @@ export default function ChatView(props: ChatViewProps) {
       )
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
+  usePullRequestHandoff({
+    threadRef: isServerThread && !embedded ? activeThreadRef : null,
+    enabled: settings.autoOpenPullRequestsInBrowser,
+    ready:
+      clientSettingsHydrated &&
+      !threadDetailLoading &&
+      latestRunSettled &&
+      (!activeEnvironmentServerBrowser || activePreviewState.listLoaded),
+    projection: serverProjection,
+    runningTurnId: activeRunningTurnId,
+    latestRun: activeLatestRun,
+    pullRequests:
+      visiblePullRequests.length > 0
+        ? visiblePullRequests
+        : linkedThreadPullRequest
+          ? [linkedThreadPullRequest]
+          : [],
+  });
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
+    openLinkedPullRequests: !settings.autoOpenPullRequestsInBrowser,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,

@@ -202,6 +202,7 @@ interface RightPanelStoreState {
       | Extract<RightPanelSurface, { kind: "pull-request" }>
       | (Extract<RightPanelSurface, { kind: "pull-requests" }> & { key?: string })
       | { kind: "subagents"; key: string }
+      | { kind: "preview"; tabId: string }
       | { kind: "diff"; turnId: RunId },
     expectedUserActionRevision: number,
     activateExisting?: boolean,
@@ -1025,6 +1026,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         let opened = false;
         set((state) => {
           const threadKey = scopedThreadKey(ref);
+          if (request.kind === "preview") {
+            opened =
+              (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
+                expectedUserActionRevision &&
+              selectActiveRightPanelSurface(state.byThreadKey, ref) === null;
+            return automaticUpdate(state, threadKey, (thread) => ({
+              ...upsertSurface(thread, browserSurface(request.tabId), opened),
+              isOpen: opened || thread.isOpen,
+            }));
+          }
           if (request.kind === "diff") {
             const current = selectThreadRightPanelState(state.byThreadKey, ref);
             if (current.proactiveDiffTurnId === request.turnId) return state;

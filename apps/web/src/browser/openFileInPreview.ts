@@ -63,6 +63,7 @@ export async function openUrlInPreview<E>(input: {
   readonly openPreview: OpenPreviewMutation<E>;
   readonly profileId?: PreviewOpenInput["profileId"];
   readonly background?: boolean;
+  readonly proactiveUserActionRevision?: number;
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
   // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
   const threadRef = rightPanelHostRef(input.threadRef);
@@ -86,6 +87,7 @@ export async function openUrlInPreview<E>(input: {
       url: input.url,
       viewport: defaults.viewport,
       profileId: input.profileId ?? defaults.profileId,
+      ...(input.proactiveUserActionRevision === undefined ? {} : { reveal: false }),
       ...(runtime === undefined
         ? {}
         : { runtime, zoomFactor: defaults.zoomFactor, colorScheme: defaults.appearance }),
@@ -93,7 +95,7 @@ export async function openUrlInPreview<E>(input: {
   });
   return mapAtomCommandResult(result, (snapshot) => {
     rememberPreviewUrl(threadRef, input.url);
-    if (input.background) {
+    if (input.background || input.proactiveUserActionRevision !== undefined) {
       updatePreviewServerSnapshot(threadRef, snapshot);
       // Restore focus unless the user picked a tab while opening this one.
       if (
@@ -102,6 +104,18 @@ export async function openUrlInPreview<E>(input: {
         selectedSurface() === surfaceBeforeOpen
       ) {
         setActivePreviewTab(threadRef, previousActiveTabId);
+      }
+      if (
+        input.proactiveUserActionRevision !== undefined &&
+        useRightPanelStore
+          .getState()
+          .openProactive(
+            threadRef,
+            { kind: "preview", tabId: snapshot.tabId },
+            input.proactiveUserActionRevision,
+          )
+      ) {
+        setActivePreviewTab(threadRef, snapshot.tabId);
       }
       return;
     }
