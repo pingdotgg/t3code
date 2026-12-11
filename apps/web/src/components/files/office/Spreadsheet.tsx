@@ -578,6 +578,13 @@ function SpreadsheetGrid(props: {
     };
     const pointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || resizingPending || resizing) return;
+      const rect = target.getBoundingClientRect();
+      // Native scrollbars sit outside the client box; their presses belong to the browser.
+      if (
+        event.clientX >= rect.left + root.clientWidth ||
+        event.clientY >= rect.top + root.clientHeight
+      )
+        return;
       const track = resizeHit(event);
       if (track) {
         event.preventDefault();
@@ -670,9 +677,10 @@ function SpreadsheetGrid(props: {
         return;
       }
       drag = false;
+      const start = pressed;
+      pressed = undefined;
       const found = hit(event);
-      if (!found || !pressed || found.cell.row !== pressed.row || found.cell.col !== pressed.col)
-        return;
+      if (!found || !start || found.cell.row !== start.row || found.cell.col !== start.col) return;
       const merge = layout.merges.find((item) => contains(item, found.cell));
       const cell = merge ? { row: merge.top, col: merge.left } : found.cell;
       const list = painted?.frame;

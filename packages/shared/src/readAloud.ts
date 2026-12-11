@@ -2,6 +2,7 @@ import type { Node, RootContent, Root } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
 import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   inlineCodeFilePathCandidate,
@@ -425,11 +426,12 @@ export function readAloudSpeech(
     } else if (node.type !== "html" && node.type !== "definition" && "children" in node)
       for (const child of node.children) block(child);
   };
-  block(
+  const tree =
     speakMath && mayContainMath(markdown)
       ? parseMarkdownWithMath(markdown)
-      : parser.parse(markdown),
-  );
+      : parser.parse(markdown);
+  remarkGithubAlerts()(tree);
+  block(tree);
   return { text, sources, blocks, formulas, named };
 }
 
