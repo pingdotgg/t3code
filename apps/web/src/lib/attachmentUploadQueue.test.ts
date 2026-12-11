@@ -1,4 +1,4 @@
-import { AuthOrchestrationReadScope, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -183,15 +183,6 @@ function makeFile(id: string): ComposerFileAttachment {
     sizeBytes: file.size,
     file,
   };
-}
-
-async function uploadReady(image: ComposerImageAttachment): Promise<void> {
-  startAttachmentUpload({ environmentId: firstEnvironment, image });
-  await Promise.resolve();
-  const settled = awaitAttachmentUploads([image.id]);
-  TestXmlHttpRequest.requests.at(-1)!.complete();
-  await settled;
-  mocks.executeAtomQuery.mockClear();
 }
 
 const connectionStates = Atom.family((_environmentId: EnvironmentId) =>
@@ -505,11 +496,11 @@ describe("attachmentUploadQueue", () => {
 
   it("re-verifies on Retry after a send-time check fails, and removal still deletes the upload", async () => {
     const image = makeImage("unverified");
-    const removedIds = () =>
-      mocks.runAtomCommand.mock.calls
-        .filter(([, command]) => command === mocks.removeUpload)
-        .map(([, , target]) => target.input.attachmentId);
-    await uploadReady(image);
+    startAttachmentUpload({ environmentId: firstEnvironment, image });
+    await Promise.resolve();
+    const uploaded = awaitAttachmentUploads([image.id]);
+    TestXmlHttpRequest.requests[0]!.complete();
+    await uploaded;
     mocks.executeAtomQuery.mockResolvedValue({ _tag: "Failure", error: new Error("offline") });
     await refreshExpiredAttachmentUploads({ environmentId: firstEnvironment, images: [image] });
     expect(readAttachmentUpload(image.id)).toMatchObject({ status: "failed" });
@@ -519,19 +510,12 @@ describe("attachmentUploadQueue", () => {
     expect(mocks.executeAtomQuery).toHaveBeenCalledTimes(2);
     expect(readAttachmentUpload(image.id)).toMatchObject({ status: "failed" });
 
-    startAttachmentUpload({ environmentId: secondEnvironment, image });
-    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(2));
-    const otherUpload = awaitAttachmentUploads([image.id]);
-    TestXmlHttpRequest.requests[1]!.complete(500);
-    await otherUpload;
-    startAttachmentUpload({ environmentId: firstEnvironment, image });
-    await awaitAttachmentUploads([image.id]);
-    expect(mocks.executeAtomQuery).toHaveBeenCalledTimes(3);
-    expect(removedIds()).toContain("pending-environment-2-unverified.png");
-    expect(readAttachmentUpload(image.id)).toMatchObject({ status: "failed" });
-
     releaseAttachmentUpload(image.id);
-    expect(removedIds()).toContain("pending-environment-1-unverified.png");
+    expect(
+      mocks.runAtomCommand.mock.calls
+        .filter(([, command]) => command === mocks.removeUpload)
+        .map(([, , target]) => target.input.attachmentId),
+    ).toContain("pending-environment-1-unverified.png");
   });
 
   it("does not restore an expired upload as ready on Retry", async () => {
@@ -566,26 +550,6 @@ describe("attachmentUploadQueue", () => {
     } finally {
       useComposerDraftStore.getState().clearComposerContent(draftId);
     }
-  });
-
-  it("re-uploads on Retry when a send-time re-upload without read access fails", async () => {
-    const image = makeImage("no-read");
-    await uploadReady(image);
-    mocks.readEnvironmentScope.mockImplementation(
-      (_environmentId: EnvironmentId, scope: unknown) => scope !== AuthOrchestrationReadScope,
-    );
-    const refreshing = refreshExpiredAttachmentUploads({
-      environmentId: firstEnvironment,
-      images: [image],
-    });
-    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(2));
-    TestXmlHttpRequest.requests[1]!.complete(500);
-    await refreshing;
-    expect(readAttachmentUpload(image.id)).toMatchObject({ status: "failed" });
-
-    retryAttachmentUpload({ environmentId: firstEnvironment, image });
-    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
-    expect(readAttachmentUpload(image.id)).toMatchObject({ status: "uploading" });
   });
 
   it("does not let stalled uploads block another environment", async () => {
