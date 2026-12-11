@@ -17720,7 +17720,7 @@
   "7e8a1d4610743a59": "Återställ standardarbetsyta till standard",
   "8a0d63098b57730b": "Standardarbetsyta",
   "8c7ad7f810c97e18": "Inte tillgänglig",
-  "8ee7d7ae0ae8d019": "Används för nya trådar när standardmodellens leverantör har slut på användning.",
+  "1409e528da8c0e0d": "Används för nya trådar, samt för aktiva trådar när automatiskt byte vid användningsgränser är aktiverat, när en leverantör har slut på kvot.",
   "63e5ae80405f2664": "Återställ reservmodell till standard",
   "c190142bc3ddfe92": "Reservmodell",
   "367731ba52fe87d8": "Ingen",
@@ -23195,5 +23195,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisera",
-  "cdba86ce40c29852": "Lämna över"
+  "cdba86ce40c29852": "Lämna över",
+  "352c17e125a9f3af": "användning kvot hastighetsbegränsning reservmodell fallback byt leverantör agent återställ automatiskt",
+  "27f57fa672662f22": "Fortsätt begränsade trådar automatiskt med reservmodellen och byt tillbaka när användningen återställts.",
+  "8b98e8c8fea48ba8": "Byt till reservmodell vid användningsgränser",
+  "776883b6ea790b41": "Välj en reservmodell ovan för att automatiskt byte ska börja gälla."
 }

@@ -17903,7 +17903,7 @@
   "7e8a1d4610743a59": "Standard-Arbeitsbereich auf Standard zurücksetzen",
   "8a0d63098b57730b": "Standard-Arbeitsbereich",
   "8c7ad7f810c97e18": "Nicht verfügbar",
-  "8ee7d7ae0ae8d019": "Wird für neue Threads verwendet, wenn das Nutzungskontingent des Anbieters des Standardmodells aufgebraucht ist.",
+  "1409e528da8c0e0d": "Wird für neue Threads verwendet, sowie für aktive Threads, wenn der automatische Wechsel bei Nutzungslimits aktiviert ist, sobald das Nutzungskontingent eines Anbieters aufgebraucht ist.",
   "63e5ae80405f2664": "Ausweichmodell auf Standard zurücksetzen",
   "c190142bc3ddfe92": "Ausweichmodell",
   "367731ba52fe87d8": "Keins",
@@ -23424,5 +23424,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "352c17e125a9f3af": "nutzung kontingent nutzungslimit rate limit ausweichmodell fallback wechseln anbieter agent automatisch wiederherstellen zurücksetzen",
+  "27f57fa672662f22": "Limitierte Threads automatisch mit dem Ausweichmodell fortsetzen und zurückwechseln, sobald das Kontingent zurückgesetzt wurde.",
+  "8b98e8c8fea48ba8": "Bei Nutzungslimits auf Ausweichmodell wechseln",
+  "776883b6ea790b41": "Wähle oben ein Ausweichmodell aus, damit der automatische Wechsel wirksam wird."
 }

@@ -19255,7 +19255,7 @@
   "7e8a1d4610743a59": "Resetuj domyślny workspace do wartości domyślnej",
   "8a0d63098b57730b": "Domyślny workspace",
   "8c7ad7f810c97e18": "Niedostępny",
-  "8ee7d7ae0ae8d019": "Używany dla nowych wątków, gdy dostawca domyślnego modelu wykorzystał limit.",
+  "1409e528da8c0e0d": "Używany dla nowych wątków, a przy włączonym automatycznym przełączaniu także dla aktywnych wątków, gdy dostawcy skończy się limit użycia.",
   "63e5ae80405f2664": "Resetuj model zapasowy do wartości domyślnej",
   "c190142bc3ddfe92": "Model zapasowy",
   "367731ba52fe87d8": "Brak",
@@ -24996,5 +24996,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "352c17e125a9f3af": "użycie limit kwota szybkość zapasowy przełącz dostawca agent auto przywróć reset",
+  "27f57fa672662f22": "Automatycznie kontynuuj ograniczone wątki na modelu zapasowym i przełącz z powrotem po zresetowaniu limitu użycia.",
+  "8b98e8c8fea48ba8": "Przełączaj na model zapasowy po osiągnięciu limitów użycia",
+  "776883b6ea790b41": "Wybierz powyżej model zapasowy, aby automatyczne przełączanie zaczęło działać."
 }
