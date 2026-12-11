@@ -364,6 +364,33 @@ it.each([
   await reading;
 });
 
+it("highlights a number the reply says, not a footnote mark showing the same number", async () => {
+  const markdown = "Cited[^1] in 1 place, see 2 more.\n\n[^1]: The spec.";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true);
+  expect(spoken).toBe("Cited in 1 place, see 2 more.\nThe spec.");
+  const painted = async (at: number, word: string) => {
+    await act(() => readAloudWords.emit({ start: at, end: at + word.length }));
+    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(
+      (range) =>
+        `${range.startContainer.parentElement?.closest("sup") ? "mark" : "prose"}: ${String(range)}`,
+    );
+  };
+  // The mark is not said, so the spoken "1" is the reply's own.
+  expect(await painted(spoken.indexOf(" 1 ") + 1, "1")).toEqual(["prose: 1"]);
+  readAloudController.stop();
+  await reading;
+});
+
 it("finds a paragraph whose last word is a rendered formula, not an earlier heading that starts alike", async () => {
   settingsOverrides.mathRenderingEnabled = true;
   const spokenMath: Record<string, string> = {
