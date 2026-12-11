@@ -1968,11 +1968,7 @@ const make = Effect.gen(function* () {
       requestedModel ??
       (instanceId === inheritedSelection.instanceId
         ? inheritedSelection.model
-        : // A retry resolves as it did before preferences applied, so a later change to
-          // stars, order or hidden models cannot refuse the replay of an accepted request.
-          input.skipProjectEnablementFilter === true
-          ? provider.models[0]?.slug
-          : yield* instanceDefaultModel(provider));
+        : yield* instanceDefaultModel(provider));
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
