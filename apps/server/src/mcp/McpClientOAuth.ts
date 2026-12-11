@@ -798,4 +798,4 @@ const make = Effect.gen(function* () {
   return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken, signOut });
 });
 
-export const layer = Layer.effect(McpClientOAuth, make).pipe(Layer.provide(FetchHttpClient.layer));
+export const layer = Layer.effect(McpClientOAuth, make);
