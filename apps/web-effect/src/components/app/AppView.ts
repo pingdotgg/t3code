@@ -478,6 +478,8 @@ export function AppView(
         });
       case "RequestedDeleteThread":
         return AppMessage.RequestedDeleteThread({ thread: ref });
+      case "RequestedSettleThread":
+        return AppMessage.RequestedSettleThread({ thread: ref });
       case "RequestedMoveThreadWorkspace":
         return AppMessage.RequestedThreadWorkspace({
           thread: ref,

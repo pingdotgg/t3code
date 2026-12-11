@@ -558,6 +558,8 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   /** The header menu's "New thread on <branch>": a new thread in this project on that branch. */
   RequestedNewThreadOnBranch: { branch: Schema.String },
   RequestedDeleteThread: {},
+  /** The header menu's Settle: App settles and, while it is open, moves to the next thread. */
+  RequestedSettleThread: {},
   RequestedOpenProjectSettings: {},
   /** A settings page, scrolled to `targetId` when given: Custom snooze's "Edit snooze options". */
   RequestedOpenSettingsSection: {
@@ -2446,9 +2448,10 @@ const ThreadViewBase = Html.component({
             );
           case "rename":
             return startRename(closed, snapshot?.detail.title ?? thread?.title ?? "");
+          case "settle":
+            return closed.emit(ThreadViewEvents.RequestedSettleThread());
           case "pin":
           case "unpin":
-          case "settle":
           case "unsettle":
           case "mark-unread":
             return closed.run(RunThreadAction.make({ threadId, action: value }));

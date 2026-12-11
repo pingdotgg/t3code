@@ -423,6 +423,19 @@ describe("ThreadView", () => {
     }),
   );
 
+  it.effect("settles through App so the next thread opens, as apps/web's title menu", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("childInputs", [])
+        .send(ThreadViewMessage.PickedThreadAction({ value: "settle" }))
+        .emitted(ThreadViewEvents.RequestedSettleThread());
+    }),
+  );
+
   it.effect("snoozes until the custom time it is given, or opens the snooze options", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
