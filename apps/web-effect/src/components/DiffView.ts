@@ -68,6 +68,7 @@ import { isElectron } from "../lib/desktop.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { FileBrowser } from "./files/FileBrowser.ts";
 import { CopyText } from "./panel/clipboard.ts";
+import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { fileBaseName } from "./files/fileActions.ts";
 import { FilePreview } from "./files/FilePreview.ts";
 import { type ThreadDiffContext, ThreadDiffContextQuery } from "./panel/diffQueries.ts";
@@ -1688,7 +1689,9 @@ export const DiffViewNoDeps = Html.component({
           return keepFile($, surface.id).evolve({ tabMenu: null });
         case "copy-path":
           return surface.kind === "file" && surface.attachment === undefined
-            ? step.run(CopyText.make({ text: surface.path }))
+            ? step.run(
+                CopyText.make({ text: formatFilePathForClipboard(surface.path, $.props.cwd) }),
+              )
             : step;
         case "rename":
           return surface.kind === "device"

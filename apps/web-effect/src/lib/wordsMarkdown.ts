@@ -132,6 +132,7 @@ const HostImageSchema = Schema.Struct({ path: Schema.String, hostOnly: Schema.Bo
 import "./chatMarkdown.css";
 import { nativeFileDragSupported } from "../components/desktop/drag/nativeFileDrag.ts";
 import { loopbackWebPort, OpenLoopbackLink, unreachableLoopbackMessage } from "./loopbackLinks.ts";
+import { writeClipboardText } from "./clipboardText.ts";
 
 export * from "./markdown/fileLinks.ts";
 
@@ -2190,7 +2191,7 @@ const CopyPath = Command.make(
   { args: { text: Schema.String } },
   ({ text }) =>
     Effect.tryPromise({
-      try: () => navigator.clipboard.writeText(text),
+      try: () => writeClipboardText(text),
       catch: () => "clipboard unavailable",
     }).pipe(Effect.ignore, Effect.as(Component.noop)),
 );

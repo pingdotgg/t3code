@@ -1,0 +1,37 @@
+/**
+ * apps/web's writeTextToClipboard: the async clipboard, or on plain http (a LAN or tailnet origin,
+ * which has none) a copy command on a hidden textarea.
+ */
+export const writeClipboardText = (text: string): Promise<void> => {
+  const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
+  if (typeof clipboard?.writeText === "function") return clipboard.writeText(text);
+  return copyWithCommand(text)
+    ? Promise.resolve()
+    : Promise.reject(new Error("Clipboard API unavailable."));
+};
+
+const copyWithCommand = (text: string): boolean => {
+  if (typeof document === "undefined" || typeof document.execCommand !== "function") return false;
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.setAttribute("aria-hidden", "true");
+  textarea.style.position = "fixed";
+  textarea.style.top = "0";
+  textarea.style.left = "0";
+  textarea.style.opacity = "0";
+  textarea.style.fontSize = "16px";
+  const previouslyFocused = document.activeElement;
+  document.body.appendChild(textarea);
+  try {
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+    if (previouslyFocused instanceof HTMLElement) previouslyFocused.focus({ preventScroll: true });
+  }
+};
