@@ -662,7 +662,7 @@ function surfaceTitle(
     case "files":
       return resolve(msg("Files"));
     case "snippets":
-      return resolve(msg("Snippets"));
+      return resolve(msg("Saved items"));
     case "file":
       return surface.relativePath.slice(
         Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) + 1,

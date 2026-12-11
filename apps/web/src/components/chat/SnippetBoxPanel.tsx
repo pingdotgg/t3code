@@ -1,9 +1,11 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation, ScopedThreadRef } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var, part as gtPart, plural } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import {
+  ThumbsUpIcon,
+  ThumbsDownIcon,
   BookmarkIcon,
   CheckIcon,
   CopyIcon,
@@ -34,6 +36,9 @@ import {
   useSnippetBoxStore,
   type SessionSnippet,
 } from "~/state/snippetBoxStore";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { Badge } from "../ui/badge";
+import { usePassageFeedbackStore, emptyFeedback } from "~/state/passageFeedbackStore";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -115,6 +120,10 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
   const gt = useGT();
   const snippets = useSnippetBoxStore((state) =>
     selectThreadSnippets(state.byThreadKey, threadRef),
+  );
+  const [tab, setTab] = useState("snippets");
+  const feedback = usePassageFeedbackStore(
+    (state) => state.byThread[scopedThreadKey(threadRef)] ?? emptyFeedback,
   );
   const addSnippet = useSnippetBoxStore((state) => state.addSnippet);
   const updateSnippet = useSnippetBoxStore((state) => state.updateSnippet);
@@ -204,20 +213,28 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {snippets.length > 0 ? (
-        <div className="flex h-8 items-center justify-between gap-1.5 px-3">
-          <span
-            aria-label={gt`${plural(
-              { count: snippets.length },
-              {
-                one: gtPart`${{ count: snippets.length }} saved snippet`,
-                other: gtPart`${{ count: snippets.length }} saved snippets`,
-              },
-            )}`}
-            className="rounded-full bg-secondary px-1.5 py-0.5 font-mono text-2xs text-muted-foreground"
-          >
-            {snippets.length}
-          </span>
+      <div className="flex items-center justify-between px-3 pt-2">
+        <ToggleGroup
+          aria-label={gt`Saved items`}
+          value={[tab]}
+          onValueChange={([next]) => {
+            if (next) setTab(next);
+          }}
+        >
+          <Toggle value="snippets">
+            {gt`Snippets`}
+            <Badge size="sm" variant="secondary">
+              {snippets.length}
+            </Badge>
+          </Toggle>
+          <Toggle value="feedback">
+            {gt`Feedback`}
+            <Badge size="sm" variant="secondary">
+              {feedback.length}
+            </Badge>
+          </Toggle>
+        </ToggleGroup>
+        {tab === "snippets" && snippets.length > 0 && (
           <Button
             type="button"
             variant="ghost-destructive"
@@ -226,306 +243,349 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
           >
             <T>Clear all</T>
           </Button>
-        </div>
-      ) : null}
-
-      {/* O3: compact single-line bar that auto-expands on Shift+Enter, zero resize handle */}
-      <div className="px-3 pt-2.5 pb-1.5">
-        <div className="flex items-start gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5 transition-colors focus-within:border-ring/60">
-          <PlusIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <textarea
-            ref={noteInputRef}
-            value={draft}
-            rows={1}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              syncInputHeight(event.currentTarget);
-            }}
-            onKeyDown={handleDraftKeyDown}
-            placeholder={gt`Add a note...`}
-            aria-label={gt`Add a note or snippet`}
-            className="min-h-[20px] flex-1 resize-none bg-transparent text-xs leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
-          {draft.trim().length > 0 ? (
-            <button
-              type="button"
-              onClick={submitDraft}
-              aria-label={gt`Add note`}
-              className="mt-0.5 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md bg-primary text-primary-foreground transition-opacity hover:opacity-90"
-            >
-              <CornerDownLeftIcon className="size-3" aria-hidden />
-            </button>
-          ) : null}
-        </div>
+        )}
       </div>
-
-      <ScrollArea className="min-h-0 flex-1">
-        {snippets.length === 0 ? (
-          <div className="p-6">
-            <Empty>
-              <EmptyMedia variant="icon">
-                <BookmarkIcon className="size-4" />
-              </EmptyMedia>
-              <EmptyTitle>
-                <T>Session box is empty</T>
-              </EmptyTitle>
-              <EmptyDescription>
-                <T>Highlight any text in chat and click Save, or type a note above.</T>
-              </EmptyDescription>
-            </Empty>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2 p-3 pt-1.5">
-            {snippets.map((snippet) => {
-              const isEditingThis =
-                editingCitationId === snippet.id || editingManualId === snippet.id;
-              const comment = snippet.citation?.comment?.trim();
-
-              if (editingManualId === snippet.id) {
-                return (
-                  <article
-                    key={snippet.id}
-                    className="flex flex-col gap-1.5 rounded-xl border border-ring/50 bg-card p-2.5"
+      {tab === "feedback" ? (
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="flex flex-col gap-2 p-3">
+            {feedback.length === 0 && (
+              <Empty>
+                <EmptyTitle>{gt`No feedback yet`}</EmptyTitle>
+                <EmptyDescription>{gt`Select a passage and choose a rating under More actions.`}</EmptyDescription>
+              </Empty>
+            )}
+            {feedback.map(({ id, citation, rating }) => (
+              <article key={id} className="rounded-xl bg-secondary/50 px-3 py-2">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  {rating === "helpful" ? (
+                    <ThumbsUpIcon className="size-3" />
+                  ) : (
+                    <ThumbsDownIcon className="size-3" />
+                  )}
+                  {rating === "helpful" ? gt`Helpful` : gt`Unhelpful`}
+                  <Button
+                    className="ms-auto"
+                    variant="ghost-destructive"
+                    size="icon-xs"
+                    aria-label={gt`Remove feedback`}
+                    onClick={() => usePassageFeedbackStore.getState().remove(citation, id)}
                   >
-                    <textarea
-                      value={manualEditDraft}
-                      onChange={(event) => setManualEditDraft(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.nativeEvent.isComposing) return;
-                        if (event.key === "Enter" && !event.shiftKey) {
-                          event.preventDefault();
-                          commitManualEdit(snippet.id);
-                        } else if (event.key === "Escape") {
-                          event.preventDefault();
-                          setEditingManualId(null);
-                        }
-                      }}
-                      rows={3}
-                      className="w-full resize-none bg-transparent text-xs leading-relaxed text-foreground focus:outline-none"
-                      autoFocus
-                    />
-                    <div className="flex justify-end gap-1">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => setEditingManualId(null)}
-                      >
-                        <T>Cancel</T>
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="secondary"
-                        disabled={manualEditDraft.trim().length === 0}
-                        onClick={() => commitManualEdit(snippet.id)}
-                      >
-                        <T>Save</T>
-                      </Button>
-                    </div>
-                  </article>
-                );
-              }
+                    <XIcon />
+                  </Button>
+                </div>
+                <CitationJumpBody citation={citation} hasTitle />
+              </article>
+            ))}
+          </div>
+        </ScrollArea>
+      ) : (
+        <>
+          {/* O3: compact single-line bar that auto-expands on Shift+Enter, zero resize handle */}
+          <div className="px-3 pt-2.5 pb-1.5">
+            <div className="flex items-start gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5 transition-colors focus-within:border-ring/60">
+              <PlusIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <textarea
+                ref={noteInputRef}
+                value={draft}
+                rows={1}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  syncInputHeight(event.currentTarget);
+                }}
+                onKeyDown={handleDraftKeyDown}
+                placeholder={gt`Add a note...`}
+                aria-label={gt`Add a note or snippet`}
+                className="min-h-[20px] flex-1 resize-none bg-transparent text-xs leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none"
+              />
+              {draft.trim().length > 0 ? (
+                <button
+                  type="button"
+                  onClick={submitDraft}
+                  aria-label={gt`Add note`}
+                  className="mt-0.5 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md bg-primary text-primary-foreground transition-opacity hover:opacity-90"
+                >
+                  <CornerDownLeftIcon className="size-3" aria-hidden />
+                </button>
+              ) : null}
+            </div>
+          </div>
 
-              return (
-                <PreviewCard key={snippet.id}>
-                  <article className="group relative rounded-xl bg-secondary/50 px-3 py-2 transition-colors hover:bg-secondary/80">
-                    {snippet.title && (
-                      <div
-                        className={
-                          editingTitle === snippet.id
-                            ? ""
-                            : "group-hover:pe-28 group-focus-within:pe-28"
-                        }
+          <ScrollArea className="min-h-0 flex-1">
+            {snippets.length === 0 ? (
+              <div className="p-6">
+                <Empty>
+                  <EmptyMedia variant="icon">
+                    <BookmarkIcon className="size-4" />
+                  </EmptyMedia>
+                  <EmptyTitle>
+                    <T>Session box is empty</T>
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    <T>Highlight any text in chat and click Save, or type a note above.</T>
+                  </EmptyDescription>
+                </Empty>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 p-3 pt-1.5">
+                {snippets.map((snippet) => {
+                  const isEditingThis =
+                    editingCitationId === snippet.id || editingManualId === snippet.id;
+                  const comment = snippet.citation?.comment?.trim();
+
+                  if (editingManualId === snippet.id) {
+                    return (
+                      <article
+                        key={snippet.id}
+                        className="flex flex-col gap-1.5 rounded-xl border border-ring/50 bg-card p-2.5"
                       >
-                        <SnippetTitleField
-                          title={snippet.title}
-                          pending={snippet.id in naming}
-                          doubleClick
-                          editing={editingTitle === snippet.id}
-                          onEditing={(editing) => setEditingTitle(editing ? snippet.id : null)}
-                          onCommit={(title) => updateSnippet(threadRef, snippet.id, { title })}
+                        <textarea
+                          value={manualEditDraft}
+                          onChange={(event) => setManualEditDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.nativeEvent.isComposing) return;
+                            if (event.key === "Enter" && !event.shiftKey) {
+                              event.preventDefault();
+                              commitManualEdit(snippet.id);
+                            } else if (event.key === "Escape") {
+                              event.preventDefault();
+                              setEditingManualId(null);
+                            }
+                          }}
+                          rows={3}
+                          className="w-full resize-none bg-transparent text-xs leading-relaxed text-foreground focus:outline-none"
+                          autoFocus
                         />
-                      </div>
-                    )}
-                    <PreviewCardTrigger
-                      delay={250}
-                      closeDelay={80}
-                      render={<div className="min-w-0 pr-1" />}
-                    >
-                      {snippet.citation ? (
-                        <CitationJumpBody citation={snippet.citation} hasTitle={!!snippet.title} />
-                      ) : (
-                        <div className="flex flex-col gap-0.5">
-                          {!snippet.title && (
-                            <span className="block text-2xs font-medium text-muted-foreground">
-                              <T>Note</T>
-                            </span>
-                          )}
-                          <span className="block truncate text-sm text-foreground">
-                            {flat(snippet.text)}
-                          </span>
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => setEditingManualId(null)}
+                          >
+                            <T>Cancel</T>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="secondary"
+                            disabled={manualEditDraft.trim().length === 0}
+                            onClick={() => commitManualEdit(snippet.id)}
+                          >
+                            <T>Save</T>
+                          </Button>
                         </div>
-                      )}
-                    </PreviewCardTrigger>
+                      </article>
+                    );
+                  }
 
-                    {/* In-card hover action controls (V3 style) */}
-                    <div
-                      className={cn(
-                        "absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-lg border border-border/80 bg-popover/95 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity",
-                        editingTitle === snippet.id
-                          ? "hidden"
-                          : isEditingThis
-                            ? "opacity-100"
-                            : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
-                      )}
-                    >
-                      {snippet.citation ? (
-                        <Popover
-                          open={editingCitationId === snippet.id}
-                          onOpenChange={(open) => setEditingCitationId(open ? snippet.id : null)}
+                  return (
+                    <PreviewCard key={snippet.id}>
+                      <article className="group relative rounded-xl bg-secondary/50 px-3 py-2 transition-colors hover:bg-secondary/80">
+                        {snippet.title && (
+                          <div
+                            className={
+                              editingTitle === snippet.id
+                                ? ""
+                                : "group-hover:pe-28 group-focus-within:pe-28"
+                            }
+                          >
+                            <SnippetTitleField
+                              title={snippet.title}
+                              pending={snippet.id in naming}
+                              doubleClick
+                              editing={editingTitle === snippet.id}
+                              onEditing={(editing) => setEditingTitle(editing ? snippet.id : null)}
+                              onCommit={(title) => updateSnippet(threadRef, snippet.id, { title })}
+                            />
+                          </div>
+                        )}
+                        <PreviewCardTrigger
+                          delay={250}
+                          closeDelay={80}
+                          render={<div className="min-w-0 pr-1" />}
                         >
-                          <SharedTooltipTrigger
-                            render={
-                              <PopoverTrigger
+                          {snippet.citation ? (
+                            <CitationJumpBody
+                              citation={snippet.citation}
+                              hasTitle={!!snippet.title}
+                            />
+                          ) : (
+                            <div className="flex flex-col gap-0.5">
+                              {!snippet.title && (
+                                <span className="block text-2xs font-medium text-muted-foreground">
+                                  <T>Note</T>
+                                </span>
+                              )}
+                              <span className="block truncate text-sm text-foreground">
+                                {flat(snippet.text)}
+                              </span>
+                            </div>
+                          )}
+                        </PreviewCardTrigger>
+
+                        {/* In-card hover action controls (V3 style) */}
+                        <div
+                          className={cn(
+                            "absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-lg border border-border/80 bg-popover/95 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity",
+                            editingTitle === snippet.id
+                              ? "hidden"
+                              : isEditingThis
+                                ? "opacity-100"
+                                : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+                          )}
+                        >
+                          {snippet.citation ? (
+                            <Popover
+                              open={editingCitationId === snippet.id}
+                              onOpenChange={(open) =>
+                                setEditingCitationId(open ? snippet.id : null)
+                              }
+                            >
+                              <SharedTooltipTrigger
                                 render={
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-xs"
-                                    aria-label={comment ? gt`Edit caption` : gt`Add caption`}
+                                  <PopoverTrigger
+                                    render={
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon-xs"
+                                        aria-label={comment ? gt`Edit caption` : gt`Add caption`}
+                                      />
+                                    }
                                   />
                                 }
+                                label={comment ? gt`Edit caption` : gt`Add caption`}
+                              >
+                                <PencilIcon className="size-3" aria-hidden />
+                              </SharedTooltipTrigger>
+                              {editingCitationId === snippet.id ? (
+                                <PopoverPopup
+                                  side="bottom"
+                                  align="end"
+                                  width="md"
+                                  padding="compact"
+                                  aria-label={gt`Edit snippet caption`}
+                                >
+                                  <AssistantCitationCommentEditor
+                                    citation={snippet.citation}
+                                    onSubmit={(nextComment) => {
+                                      updateSnippet(threadRef, snippet.id, {
+                                        comment: nextComment,
+                                      });
+                                      setEditingCitationId(null);
+                                      return true;
+                                    }}
+                                    onCancel={() => setEditingCitationId(null)}
+                                  />
+                                </PopoverPopup>
+                              ) : null}
+                            </Popover>
+                          ) : snippet.messageId ? null : (
+                            <SharedTooltipTrigger
+                              render={
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  aria-label={gt`Edit note`}
+                                  onClick={() => startManualEdit(snippet)}
+                                />
+                              }
+                              label={gt`Edit note`}
+                            >
+                              <PencilIcon className="size-3" aria-hidden />
+                            </SharedTooltipTrigger>
+                          )}
+
+                          <SharedTooltipTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={gt`Add to chat`}
+                                onClick={() => handleAddToChat(snippet)}
                               />
                             }
-                            label={comment ? gt`Edit caption` : gt`Add caption`}
+                            label={gt`Add to chat`}
                           >
-                            <PencilIcon className="size-3" aria-hidden />
+                            <CornerDownLeftIcon className="size-3" aria-hidden />
                           </SharedTooltipTrigger>
-                          {editingCitationId === snippet.id ? (
-                            <PopoverPopup
-                              side="bottom"
-                              align="end"
-                              width="md"
-                              padding="compact"
-                              aria-label={gt`Edit snippet caption`}
-                            >
-                              <AssistantCitationCommentEditor
-                                citation={snippet.citation}
-                                onSubmit={(nextComment) => {
-                                  updateSnippet(threadRef, snippet.id, { comment: nextComment });
-                                  setEditingCitationId(null);
-                                  return true;
-                                }}
-                                onCancel={() => setEditingCitationId(null)}
+
+                          <SharedTooltipTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={gt`Copy snippet`}
+                                onClick={() => void handleCopy(snippet)}
                               />
-                            </PopoverPopup>
-                          ) : null}
-                        </Popover>
-                      ) : snippet.messageId ? null : (
-                        <SharedTooltipTrigger
-                          render={
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label={gt`Edit note`}
-                              onClick={() => startManualEdit(snippet)}
-                            />
-                          }
-                          label={gt`Edit note`}
-                        >
-                          <PencilIcon className="size-3" aria-hidden />
-                        </SharedTooltipTrigger>
-                      )}
+                            }
+                            label={copiedId === snippet.id ? gt`Copied` : gt`Copy`}
+                          >
+                            {copiedId === snippet.id ? (
+                              <CheckIcon className="size-3 text-success" aria-hidden />
+                            ) : (
+                              <CopyIcon className="size-3" aria-hidden />
+                            )}
+                          </SharedTooltipTrigger>
 
-                      <SharedTooltipTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            aria-label={gt`Add to chat`}
-                            onClick={() => handleAddToChat(snippet)}
-                          />
-                        }
-                        label={gt`Add to chat`}
-                      >
-                        <CornerDownLeftIcon className="size-3" aria-hidden />
-                      </SharedTooltipTrigger>
+                          <SharedTooltipTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="ghost-destructive"
+                                size="icon-xs"
+                                aria-label={gt`Delete snippet`}
+                                onClick={() => removeSnippet(threadRef, snippet.id)}
+                              />
+                            }
+                            label={gt`Delete`}
+                          >
+                            <XIcon className="size-3" aria-hidden />
+                          </SharedTooltipTrigger>
+                        </div>
+                      </article>
 
-                      <SharedTooltipTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            aria-label={gt`Copy snippet`}
-                            onClick={() => void handleCopy(snippet)}
-                          />
-                        }
-                        label={copiedId === snippet.id ? gt`Copied` : gt`Copy`}
-                      >
-                        {copiedId === snippet.id ? (
-                          <CheckIcon className="size-3 text-success" aria-hidden />
-                        ) : (
-                          <CopyIcon className="size-3" aria-hidden />
-                        )}
-                      </SharedTooltipTrigger>
-
-                      <SharedTooltipTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="ghost-destructive"
-                            size="icon-xs"
-                            aria-label={gt`Delete snippet`}
-                            onClick={() => removeSnippet(threadRef, snippet.id)}
-                          />
-                        }
-                        label={gt`Delete`}
-                      >
-                        <XIcon className="size-3" aria-hidden />
-                      </SharedTooltipTrigger>
-                    </div>
-                  </article>
-
-                  {/* Devin-style full-text hover reveal */}
-                  <PreviewCardPopup side="top" align="start" className="w-80">
-                    <div className="p-3 text-xs leading-relaxed">
-                      <div className="mb-1 text-2xs font-medium text-muted-foreground">
-                        {snippet.title ?? (snippet.citation ? <T>Message</T> : <T>Note</T>)}
-                      </div>
-                      {comment ? (
-                        <>
-                          <div className="mb-1.5 whitespace-pre-wrap text-sm font-medium text-foreground">
-                            {comment}
+                      {/* Devin-style full-text hover reveal */}
+                      <PreviewCardPopup side="top" align="start" className="w-80">
+                        <div className="p-3 text-xs leading-relaxed">
+                          <div className="mb-1 text-2xs font-medium text-muted-foreground">
+                            {snippet.title ?? (snippet.citation ? <T>Message</T> : <T>Note</T>)}
                           </div>
-                          <div className="whitespace-pre-wrap text-xs text-muted-foreground">
-                            <T>
-                              &ldquo;<Var>{snippet.citation?.text ?? snippet.text}</Var>&rdquo;
-                            </T>
-                          </div>
-                        </>
-                      ) : (
-                        <div className="whitespace-pre-wrap text-xs text-foreground/90">
-                          {snippet.citation ? (
-                            <T>
-                              &ldquo;<Var>{snippet.citation.text}</Var>&rdquo;
-                            </T>
+                          {comment ? (
+                            <>
+                              <div className="mb-1.5 whitespace-pre-wrap text-sm font-medium text-foreground">
+                                {comment}
+                              </div>
+                              <div className="whitespace-pre-wrap text-xs text-muted-foreground">
+                                <T>
+                                  &ldquo;<Var>{snippet.citation?.text ?? snippet.text}</Var>&rdquo;
+                                </T>
+                              </div>
+                            </>
                           ) : (
-                            snippet.text
+                            <div className="whitespace-pre-wrap text-xs text-foreground/90">
+                              {snippet.citation ? (
+                                <T>
+                                  &ldquo;<Var>{snippet.citation.text}</Var>&rdquo;
+                                </T>
+                              ) : (
+                                snippet.text
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  </PreviewCardPopup>
-                </PreviewCard>
-              );
-            })}
-          </div>
-        )}
-      </ScrollArea>
+                      </PreviewCardPopup>
+                    </PreviewCard>
+                  );
+                })}
+              </div>
+            )}
+          </ScrollArea>
+        </>
+      )}
     </div>
   );
 });

@@ -7,6 +7,9 @@ import {
 import { withAssistantCitationComment } from "@t3tools/shared/assistantCitations";
 import { useGT } from "gt-react";
 import {
+  EllipsisIcon,
+  HeartIcon,
+  ThumbsDownIcon,
   BookmarkPlusIcon,
   MessagesSquareIcon,
   QuoteIcon,
@@ -30,7 +33,10 @@ import {
   resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
 import { useSnippetBoxStore } from "~/state/snippetBoxStore";
-import { usePortalContainer } from "../ui/portal-container";
+import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
+import { usePassageFeedbackStore, type Rating } from "~/state/passageFeedbackStore";
+import { Menu, MenuTrigger, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
+import { PortalContainerContext, usePortalContainer } from "../ui/portal-container";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { SnippetTitleField } from "./SnippetTitleField";
@@ -101,7 +107,10 @@ export function AssistantSelectionToolbar({
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
   const [customTitle, setCustomTitle] = useState("");
-  const [saveEditorOpen, setSaveEditorOpen] = useState(false);
+  const [editor, setEditor] = useState<Rating | "snippet" | null>(null);
+  const saveEditorOpen = editor !== null;
+  const [menuHost, setMenuHost] = useState<HTMLDivElement | null>(null);
+  const [menuSide, setMenuSide] = useState<"top" | "bottom">("top");
   const saveEditorOpenRef = useRef(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
@@ -139,7 +148,7 @@ export function AssistantSelectionToolbar({
     if (!viewport) return;
     const clear = () => {
       saveEditorOpenRef.current = false;
-      setSaveEditorOpen(false);
+      setEditor(null);
       setSelection(null);
     };
     const update = (release?: SelectionReleasePoint) => {
@@ -204,7 +213,7 @@ export function AssistantSelectionToolbar({
         return;
       }
       saveEditorOpenRef.current = false;
-      setSaveEditorOpen(false);
+      setEditor(null);
       setSelection({
         sourceAnchor: { source: captured.source, range: captured.range, viewport },
         citation: {
@@ -307,11 +316,24 @@ export function AssistantSelectionToolbar({
     };
   }, [backgroundThread, onCite, threadRef, view, viewport]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paint the source range while focus is in the feedback editor
+  useLayoutEffect(() => {
+    if (!selection || !editor || editor === "snippet") return;
+    return observeAssistantCitationCommentSource({
+      anchor: selection.sourceAnchor,
+      citation: selection.citation,
+      onUnavailable: () => {
+        saveEditorOpenRef.current = false;
+        setEditor(null);
+        setSelection(null);
+      },
+    });
+  }, [editor, selection]);
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const dismiss = () => {
     saveEditorOpenRef.current = false;
-    setSaveEditorOpen(false);
+    setEditor(null);
     actionsRef.current?.cancel();
     setSelection(null);
   };
@@ -321,14 +343,14 @@ export function AssistantSelectionToolbar({
       view.getSelection()?.removeAllRanges();
     dismiss();
   };
-  const openSaveEditor = () => {
+  const openSaveEditor = (kind: Rating | "snippet") => {
     saveEditorOpenRef.current = true;
     setCustomTitle("");
-    setSaveEditorOpen(true);
+    setEditor(kind);
   };
   const closeSaveEditor = () => {
     saveEditorOpenRef.current = false;
-    setSaveEditorOpen(false);
+    setEditor(null);
   };
   const cite = () => {
     if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor)) return false;
@@ -349,9 +371,10 @@ export function AssistantSelectionToolbar({
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
-  const heading = saveEditorOpen
-    ? nearbySnippetHeading(selection.sourceAnchor.source, selection.sourceAnchor.range)
-    : undefined;
+  const heading =
+    editor === "snippet"
+      ? nearbySnippetHeading(selection.sourceAnchor.source, selection.sourceAnchor.range)
+      : undefined;
   const saveSnippet = (comment: string) => {
     const citation = withAssistantCitationComment(selection.citation, comment);
     const added = useSnippetBoxStore.getState().addSnippet(threadRef, {
@@ -374,10 +397,21 @@ export function AssistantSelectionToolbar({
     <div
       ref={toolbarRef}
       className="fixed z-50 flex max-w-[calc(100vw-1rem)] items-center gap-1"
-      onPointerDown={saveEditorOpen ? undefined : (event) => event.preventDefault()}
+      onPointerDown={
+        saveEditorOpen
+          ? undefined
+          : (event) => {
+              if (
+                !(event.target as Element).closest(
+                  "[data-slot=menu-trigger], [data-slot=menu-popup]",
+                )
+              )
+                event.preventDefault();
+            }
+      }
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+        if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.preventDefault();
           dismiss();
         }
@@ -388,13 +422,27 @@ export function AssistantSelectionToolbar({
           <AssistantCitationCommentEditor
             citation={selection.citation}
             footerStart={
-              <SnippetTitleField
-                title={customTitle || heading || gt`Message`}
-                onCommit={setCustomTitle}
-              />
+              editor === "snippet" && (
+                <SnippetTitleField
+                  title={customTitle || heading || gt`Message`}
+                  onCommit={setCustomTitle}
+                />
+              )
             }
             inputRef={commentInputRef}
-            onSubmit={saveSnippet}
+            onSubmit={
+              editor === "snippet"
+                ? saveSnippet
+                : (comment) => {
+                    if (!editor) return false;
+                    usePassageFeedbackStore
+                      .getState()
+                      .save(withAssistantCitationComment(selection.citation, comment), editor);
+                    view.getSelection()?.removeAllRanges();
+                    dismiss();
+                    return true;
+                  }
+            }
             onCancel={closeSaveEditor}
           />
         </div>
@@ -418,29 +466,12 @@ export function AssistantSelectionToolbar({
               icon={BookmarkPlusIcon}
               label={gt`Save snippet`}
               tooltip={gt`Save snippet`}
-              onClick={openSaveEditor}
+              onClick={() => openSaveEditor("snippet")}
             />
-            {onAskInSideChat ? (
-              <SelectionIconAction
-                icon={MessagesSquareIcon}
-                disabled={tooLong}
-                label={tooLong ? gt`Selection is too long to cite` : gt`Ask in side chat`}
-                tooltip={tooLong ? gt`Shorten selection` : gt`Ask in side chat`}
-                onClick={askInSideChat}
-              />
-            ) : null}
-            {readable ? (
-              <SelectionIconAction
-                icon={Volume2Icon}
-                label={gt`Read from here`}
-                tooltip={gt`Read from here`}
-                onClick={read}
-              />
-            ) : null}
             {onCite ? (
               <>
                 <SelectionIconAction
-                  icon={ThumbsUpIcon}
+                  icon={HeartIcon}
                   disabled={tooLong}
                   label={gt`This part is good`}
                   tooltip={gt`This part is good`}
@@ -455,9 +486,59 @@ export function AssistantSelectionToolbar({
                 />
               </>
             ) : null}
+            <PortalContainerContext value={menuHost ?? undefined}>
+              <Menu
+                modal={false}
+                onOpenChange={(open) => {
+                  if (open && toolbarRef.current)
+                    setMenuSide(
+                      toolbarRef.current.getBoundingClientRect().bottom <=
+                        selection.placement.selection.top
+                        ? "top"
+                        : "bottom",
+                    );
+                }}
+              >
+                <MenuTrigger
+                  aria-label={gt`More actions`}
+                  className="flex h-full w-[25px] items-center justify-center"
+                >
+                  <EllipsisIcon className="size-3.5" />
+                </MenuTrigger>
+                <MenuPopup
+                  width="content"
+                  side={menuSide}
+                  align="end"
+                  collisionBoundary={viewport ?? undefined}
+                >
+                  {onAskInSideChat && (
+                    <MenuItem disabled={tooLong} onClick={askInSideChat}>
+                      <MessagesSquareIcon />
+                      {gt`Ask in side chat`}
+                    </MenuItem>
+                  )}
+                  {readable && (
+                    <MenuItem onClick={read}>
+                      <Volume2Icon />
+                      {gt`Read from here`}
+                    </MenuItem>
+                  )}
+                  {(onAskInSideChat || readable) && <MenuSeparator />}
+                  <MenuItem disabled={tooLong} onClick={() => openSaveEditor("helpful")}>
+                    <ThumbsUpIcon />
+                    {gt`Mark as helpful`}
+                  </MenuItem>
+                  <MenuItem disabled={tooLong} onClick={() => openSaveEditor("unhelpful")}>
+                    <ThumbsDownIcon />
+                    {gt`Mark as unhelpful`}
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+            </PortalContainerContext>
           </div>
         </TooltipProvider>
       )}
+      <div ref={setMenuHost} className="contents" />
     </div>,
     portalContainer ?? document.body,
   );

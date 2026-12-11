@@ -1,3 +1,6 @@
+import { SnippetBoxPanel } from "./SnippetBoxPanel";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { usePassageFeedbackStore } from "~/state/passageFeedbackStore";
 import "~/index.css";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -73,4 +76,47 @@ it.each([
   }
   expect(onCite).toHaveBeenCalledTimes(1);
   expect(viewport.textContent).toContain("A passage to annotate.");
+});
+
+it.each([
+  ["helpful", ""],
+  ["unhelpful", "Missing the actual command"],
+])("saves %s feedback separately from composer citations", async (rating, comment) => {
+  const viewport = document.createElement("div");
+  viewport.style.cssText = "min-height:400px;padding:64px";
+  const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make(rating) };
+  const onCite = vi.fn(() => true);
+  await using screen = await render(
+    <>
+      <p data-assistant-citation-source="message-3">
+        A <span>passage</span> for review.
+      </p>
+      <AssistantSelectionToolbar
+        viewport={viewport}
+        threadRef={threadRef}
+        onCite={onCite}
+        onAskInSideChat={() => true}
+      />
+    </>,
+    { container: viewport },
+  );
+  await screen.getByText("passage", { exact: true }).dblClick();
+  await page.getByRole("button", { name: "More actions" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Ask in side chat" })).toBeVisible();
+  await page.getByRole("menuitem", { name: `Mark as ${rating}`, exact: true }).click();
+  const field = page.getByRole("textbox", { name: "Comment on selected text" });
+  await expect.element(field).toHaveFocus();
+  if (comment) {
+    await field.fill(comment);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+  } else await userEvent.keyboard("{Enter}");
+  expect(
+    usePassageFeedbackStore.getState().byThread[scopedThreadKey(threadRef)]?.[0],
+  ).toMatchObject({ rating, citation: { text: "passage", ...(comment ? { comment } : {}) } });
+  expect(onCite).not.toHaveBeenCalled();
+  await screen.rerender(<SnippetBoxPanel threadRef={threadRef} />);
+  await screen.getByRole("button", { name: /Feedback\s*1/ }).click();
+  await expect.element(screen.getByRole("button", { name: /Jump to message/ })).toBeVisible();
+  await screen.getByRole("button", { name: "Remove feedback" }).click();
+  await expect.element(screen.getByText("No feedback yet")).toBeVisible();
 });
