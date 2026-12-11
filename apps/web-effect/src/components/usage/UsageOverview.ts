@@ -113,7 +113,11 @@ export const ShareBar = <M>(
               trigger(h.button)
                 .attr("type", "button")
                 .attr("tabindex", "-1")
-                .attr("style", `flex:${segment.value} 1 0;background-color:${segment.color}`)
+                // Grow by percent share: flex-grow values summing under 1 leave part of the track empty.
+                .attr(
+                  "style",
+                  `flex:${(segment.value / total) * 100} 1 0;background-color:${segment.color}`,
+                )
                 // Each sits alone in the tooltip's wrapper, so `first:` and `last:` can't see the row.
                 .class(
                   "h-full min-w-1 cursor-default rounded-xs",
