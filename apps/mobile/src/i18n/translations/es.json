@@ -76,6 +76,11 @@
   "d203713c8ff65b1e": "PR",
   "307416b42698c471": "Issues",
   "9549028c19657d3b": "Flujo de trabajo",
+  "875130258f1dc96e": [
+    "No se pudo subir '",
+    ["name"],
+    "'. Comprueba la conexión y vuelve a intentarlo."
+  ],
   "f080d6e3b4b5fd44": ["Quita adjuntos hasta que haya como máximo ", ["max"], "."],
   "35325225704f953e": "Reintenta o quita el adjunto fallido",
   "3b7e9f240a52a34f": "Este servidor no admite subir imágenes.",
@@ -13296,6 +13301,7 @@
   "e530f384a0d19632": "Cancelar dictado",
   "f03e8cc5b9869a42": "Terminar dictado",
   "27462e1470f4846e": "Preparando la entrada de voz",
+  "af3f008d527296eb": "Detener la entrada de voz",
   "90a904efa41ed1d8": "Abrir ajustes del micrófono",
   "7b24d6356be51736": "Iniciar dictado",
   "28e0e9951a3121ab": [["status"], ", dictando en ", ["destination"]],

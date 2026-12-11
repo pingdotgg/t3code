@@ -965,7 +965,7 @@ export function CloudVoiceScreen() {
               >
                 <Text
                   fontSize={13}
-                  color={sourceId === null ? theme.primaryForeground : theme.foreground}
+                  color={sourceId === null ? theme.primaryForeground : theme.muted}
                 >
                   {m(msg({ context: "enter the secret value directly" })`Value`)}
                 </Text>
@@ -985,7 +985,7 @@ export function CloudVoiceScreen() {
                 >
                   <Text
                     fontSize={13}
-                    color={sourceId === candidate.id ? theme.primaryForeground : theme.foreground}
+                    color={sourceId === candidate.id ? theme.primaryForeground : theme.muted}
                   >
                     {candidate.label}
                   </Text>
