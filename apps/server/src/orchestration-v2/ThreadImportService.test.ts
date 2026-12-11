@@ -165,3 +165,23 @@ it.effect("a continuation failure still confirms the imported thread", () =>
     }).pipe(Effect.provide(layerFor(dispatched, true)));
   }),
 );
+
+it.effect("a continuation failure is reported, not confirmed as a run-less import", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const failed = yield* Effect.exit(imports.importThread(request));
+      const quiet = yield* imports.importThread({
+        ...request,
+        source: { ...source, handoffId: "handoff-2" },
+        continuationPrompt: undefined,
+      });
+      // The source decides "departed" from this reply alone, so a prompt that never started
+      // must not look like an import that had no prompt.
+      if (failed._tag === "Success") {
+        assert.notDeepEqual(Object.keys(failed.value).sort(), Object.keys(quiet).sort());
+      }
+    }).pipe(Effect.provide(layerFor(dispatched, true)));
+  }),
+);
