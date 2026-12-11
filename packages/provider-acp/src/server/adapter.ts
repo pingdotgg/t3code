@@ -10893,7 +10893,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
           }
           const directStopQuarantine = yield* Ref.get(stoppedRunQuarantine);
-          if (flavor.subagentsIdleOnTurnCompletion === true) {
+          if (
+            flavor.subagentsIdleOnTurnCompletion === true &&
+            !(settledStatus === "failed" && options?.childTurnsContinue === true)
+          ) {
             for (const subagent of context.subagents.values()) {
               if (!acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) continue;
               yield* emitSubagent(context, {
@@ -11103,9 +11106,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             )
           ) {
             // Run any async baseline read after detaching activeTurn so wake chunks buffer instead of dropping.
+            const generationBeforeWatch = yield* Ref.get(continuationGeneration);
             const check =
               carriedDetachedCheck ?? (yield* flavor.watchPromptOutcome(context.nativeThreadId));
-            detachedOutcome = { sessionId: context.nativeThreadId, check };
+            if (
+              (yield* Ref.get(activeTurn)) === null &&
+              (yield* Ref.get(continuationGeneration)) === generationBeforeWatch &&
+              !(
+                detachedOutcome?.sessionId === context.nativeThreadId &&
+                (yield* Ref.get(continuationRequested))
+              )
+            ) {
+              detachedOutcome = { sessionId: context.nativeThreadId, check };
+            }
           }
           yield* reportRuntimeGone;
           if (settledStatus === "completed" && !directStopQuarantine) {
@@ -11172,6 +11185,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 Effect.gen(function* () {
                   if (!stillCurrent()) return;
                   yield* requireRuntimeRestart;
+                  yield* cancelPendingRuntimeRequests();
                   yield* terminalizeOpenForegroundTools(context, "failed");
                   yield* finalizeTurn(context, "failed", outcome.failure, {
                     childTurnsContinue: hasSurvivingBackgroundWork(context),
