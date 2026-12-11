@@ -1601,6 +1601,115 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       };
     });
 
+  // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
+  it.effect("records the model Codex resumed the thread on over an older settings update", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "model-switch-thread";
+      const nativeTurnId = "model-switch-turn";
+      const prompt = "Say hi.";
+      const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+      const turnStart = preamble.findIndex(
+        (entry) => entry.type === "expect_outbound" && entry.label === "turn/start",
+      );
+      const threadStarted = preamble[turnStart - 1];
+      const turnEntries = preamble
+        .slice(turnStart)
+        .map((entry) =>
+          entry.type !== "runtime_exit" && Predicate.isObject(entry.frame) && entry.frame.id === 3
+            ? { ...entry, frame: { ...entry.frame, id: 4 } }
+            : entry,
+        );
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "model-switch-label",
+          entries: [
+            ...preamble.slice(0, turnStart),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "thread/settings/updated",
+                params: {
+                  threadId: nativeThreadId,
+                  threadSettings: {
+                    model: "gpt-6-luna",
+                    effort: "medium",
+                    serviceTier: null,
+                    modelProvider: "openai",
+                    cwd: "/workspace",
+                    approvalPolicy: "never",
+                    approvalsReviewer: "user",
+                    collaborationMode: { mode: "default", settings: { model: "gpt-6-luna" } },
+                    sandboxPolicy: { type: "dangerFullAccess" },
+                  },
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              label: "thread/resume",
+              frame: {
+                id: 3,
+                method: "thread/resume",
+                params: {
+                  threadId: nativeThreadId,
+                  excludeTurns: true,
+                  cwd: "/workspace",
+                  model: "gpt-5.4",
+                  config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "thread/resume",
+              frame: {
+                id: 3,
+                result:
+                  threadStarted?.type === "emit_inbound" && Predicate.isObject(threadStarted.frame)
+                    ? threadStarted.frame.result
+                    : undefined,
+              },
+            },
+            ...turnEntries,
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      yield* harness.runtime.resumeThread({
+        providerThread: harness.providerThread,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("model-switch-attempt"),
+          text: prompt,
+        }),
+      );
+      yield* harness.firstTerminal;
+      const completed = harness.events.findLast(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert.equal(
+        completed?.type === "provider_turn.updated" ? completed.providerTurn.model : null,
+        CODEX_TEST_MODEL_SELECTION.model,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { serverName: "t3-code", asked: true, expected: { own: true } },
     // A server T3 Code did not register, or a request T3 Code did not make: named as ever.
