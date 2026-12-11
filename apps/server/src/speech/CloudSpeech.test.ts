@@ -281,3 +281,33 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     expect(wav.readInt16LE(46)).toBe(16384);
   }),
 );
+
+it.effect("applies dictionary aliases across straight and curly apostrophes", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () =>
+      Response.json({ text: "Read o’reilly near king's cross." }),
+    );
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        ),
+      ),
+    );
+    yield* service.setKey("openai", Redacted.make("speech-key"));
+    const text = yield* service
+      .transcribe("openai", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "en",
+        speechCustomWords: [
+          { term: "O'Reilly", aliases: [] },
+          { term: "King’s Cross", aliases: [] },
+        ],
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(text).toBe("Read O'Reilly near King’s Cross.");
+  }),
+);
