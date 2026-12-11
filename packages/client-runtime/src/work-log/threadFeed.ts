@@ -1381,30 +1381,40 @@ export function messageFoldRunId(
   presented: ReadonlyArray<{ readonly type: string; readonly runId?: RunId | null }>,
 ): RunId | null {
   let runlessKey: RunId | null = null;
-  const lastSteerIdByRunId = new Map<RunId, string>();
+  const lastSegmentByRunId = new Map<RunId, { kind: "steer" | "notification"; id: string }>();
   for (const entry of feed) {
     if (entry.type === "message" && entry.message.role === "user") {
       if (entry.id === entryId) return null;
       if (isSteerMessage(entry.message) && entry.message.runId != null) {
-        lastSteerIdByRunId.set(entry.message.runId, entry.id);
+        lastSegmentByRunId.set(entry.message.runId, { kind: "steer", id: entry.id });
       }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
     } else if (threadFeedEntryMatchesSource(entry, entryId)) {
       const runId = feedEntryFoldRunId(entry, runlessKey);
-      const steerId = runId === null ? undefined : lastSteerIdByRunId.get(runId);
-      if (runId === null || steerId === undefined) return runId;
-      // Tool visibility can drop all output before the steer, leaving no split.
-      const steerKey = steerFoldRunId(runId, steerId);
-      return presented.some((row) => row.type === "run-fold" && row.runId === steerKey)
-        ? steerKey
+      const segment = runId === null ? undefined : lastSegmentByRunId.get(runId);
+      if (runId === null || segment === undefined) return runId;
+      // Tool visibility can drop all output before the boundary, leaving no split.
+      const segmentKey = segmentFoldRunId(runId, segment.kind, segment.id);
+      return presented.some((row) => row.type === "run-fold" && row.runId === segmentKey)
+        ? segmentKey
         : runId;
+    }
+    if (feedEntryIsContinuationNotification(entry)) {
+      const runId = feedEntryFoldRunId(entry, runlessKey);
+      if (runId !== null) {
+        lastSegmentByRunId.set(runId, { kind: "notification", id: entry.id });
+      }
     }
   }
   return null;
 }
 
-function steerFoldRunId(runId: RunId, steerEntryId: string): RunId {
-  return RunId.make(`${runId}:steer:${steerEntryId}`);
+function segmentFoldRunId(
+  runId: RunId,
+  kind: "steer" | "notification",
+  anchorEntryId: string,
+): RunId {
+  return RunId.make(`${runId}:${kind}:${anchorEntryId}`);
 }
 
 function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): RunId | null {
@@ -1465,8 +1475,22 @@ interface FeedRunGroup {
   /** An imported V1 turn, keyed by its prompt instead of a run. */
   runless: boolean;
   startBoundary: string | null;
-  /** Each steer after the run has output starts a segment at this index into `entries`. */
-  steerSegments: Array<{ startIndex: number; steer: ThreadFeedEntry }>;
+  /** Each steer or mid-run notification after the run has output starts a segment at this index into `entries`. */
+  continuationSegments: Array<{
+    startIndex: number;
+    kind: "steer" | "notification";
+    anchor: ThreadFeedEntry;
+  }>;
+}
+
+function feedEntryIsContinuationNotification(entry: ThreadFeedEntry): boolean {
+  return (
+    entry.type === "activity-group" &&
+    entry.activities.some((activity) => {
+      const item = activity.projectedItem.item;
+      return item.type === "notification" && item.source.kind === "system";
+    })
+  );
 }
 
 /** Groups each run's output under the run it folds with. Also returns the last prompt's runless key. */
@@ -1497,11 +1521,16 @@ function groupFeedEntriesByRun(feed: ReadonlyArray<ThreadFeedEntry>): {
           ? groupsByRunId.get(entry.message.runId)
           : undefined;
       if (steerGroup && steerGroup.entries.length > 0) {
+        const previous = steerGroup.continuationSegments.at(-1);
         // Back-to-back steers split once, after the last of them.
-        if (steerGroup.steerSegments.at(-1)?.startIndex === steerGroup.entries.length) {
-          steerGroup.steerSegments.pop();
+        if (previous?.startIndex === steerGroup.entries.length && previous.kind === "steer") {
+          steerGroup.continuationSegments.pop();
         }
-        steerGroup.steerSegments.push({ startIndex: steerGroup.entries.length, steer: entry });
+        steerGroup.continuationSegments.push({
+          startIndex: steerGroup.entries.length,
+          kind: "steer",
+          anchor: entry,
+        });
       }
       pendingUserBoundary = entry.message.createdAt;
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
@@ -1516,6 +1545,22 @@ function groupFeedEntriesByRun(feed: ReadonlyArray<ThreadFeedEntry>): {
         ? responseKey
         : ownRunId;
     let group = groupsByRunId.get(runId);
+    if (
+      group !== undefined &&
+      group.entries.length > 0 &&
+      feedEntryIsContinuationNotification(entry)
+    ) {
+      // Back-to-back notifications split once, after the last of them.
+      const previous = group.continuationSegments.at(-1);
+      if (previous?.startIndex === group.entries.length && previous.kind === "notification") {
+        group.continuationSegments.pop();
+      }
+      group.continuationSegments.push({
+        startIndex: group.entries.length,
+        kind: "notification",
+        anchor: entry,
+      });
+    }
     if (!group) {
       // A prompt starts only its own run. After a gap in the history the run's prompt can
       // be unloaded, and the last prompt above the gap is not when this run began.
@@ -1523,7 +1568,7 @@ function groupFeedEntriesByRun(feed: ReadonlyArray<ThreadFeedEntry>): {
         entries: [],
         runless: runId === runlessKey,
         startBoundary: responseKey === runId ? pendingUserBoundary : null,
-        steerSegments: [],
+        continuationSegments: [],
       };
       pendingUserBoundary = null;
       groupsByRunId.set(runId, group);
@@ -1547,7 +1592,11 @@ function deriveFeedFoldRetainedAssistantIds(
   const retained = new Set<string>();
   for (const group of groupFeedEntriesByRun(feed).groupsByRunId.values()) {
     if (feedRunGroupIsStreaming(group)) continue;
-    const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
+    const steerIndexes = new Set(
+      group.continuationSegments.flatMap((segment) =>
+        segment.kind === "steer" ? [segment.startIndex] : [],
+      ),
+    );
     const replies: TurnFoldReplyEntry[] = [];
     for (let index = 0; index <= group.entries.length; index += 1) {
       if (steerIndexes.has(index)) replies.push({ kind: "steer" });
@@ -1578,6 +1627,19 @@ function deriveThreadFeedRunFolds(
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const { groupsByRunId, runlessKey } = groupFeedEntriesByRun(feed);
   const activeRunId = unsettledRunId(latestRun);
+  const stoppedAtByRunId = new Map<RunId, string>();
+  for (const entry of feed) {
+    if (entry.type !== "activity-group") continue;
+    for (const activity of entry.activities) {
+      const item = activity.projectedItem.item;
+      if (item.type !== "run_interrupt_result" || item.runId === null) continue;
+      stoppedAtByRunId.set(
+        item.runId,
+        maxIsoTimestamp(stoppedAtByRunId.get(item.runId) ?? null, entry.createdAt) ??
+          entry.createdAt,
+      );
+    }
+  }
   const foldsByAnchorId = new Map<string, ThreadFeedRunFold>();
   for (const [runId, group] of groupsByRunId) {
     const hasItem = (matches: (item: OrchestrationV2TurnItem) => boolean) =>
@@ -1587,6 +1649,7 @@ function deriveThreadFeedRunFolds(
           entry.activities.some((activity) => matches(activity.projectedItem.item)),
       );
     const stopped = hasItem((item) => item.type === "run_interrupt_result");
+    const stoppedAt = stoppedAtByRunId.get(runId) ?? null;
     if (
       runId === activeRunId ||
       (runlessWorkActive && runId === runlessKey) ||
@@ -1663,22 +1726,31 @@ function deriveThreadFeedRunFolds(
       : duration
         ? resolve(msg`Worked for ${{ duration }}`)
         : resolve(msg("Worked"));
-    // The top row keeps the whole turn's time. Work after a steer folds under
-    // its own row below that steer, keyed apart so each segment opens alone.
+    // The top row keeps the whole turn's time. Work after a steer or mid-run
+    // notification folds under its own row below that boundary, keyed apart so
+    // each segment opens alone.
     const segments = [
       {
         runId,
-        entries: group.entries.slice(0, group.steerSegments[0]?.startIndex),
+        entries: group.entries.slice(0, group.continuationSegments[0]?.startIndex),
         label,
       },
-      ...group.steerSegments.map(({ startIndex, steer }, index) => {
-        const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
+      ...group.continuationSegments.map(({ startIndex, kind, anchor }, index) => {
+        const entries = group.entries.slice(
+          startIndex,
+          group.continuationSegments[index + 1]?.startIndex,
+        );
         const segmentMs = computeElapsedMs(
-          steer.createdAt,
-          entries.map(feedEntryEnd).reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
+          anchor.createdAt,
+          entries
+            .map(feedEntryEnd)
+            .reduce<string | null>(
+              maxIsoTimestamp,
+              index === group.continuationSegments.length - 1 ? stoppedAt : null,
+            ) ?? anchor.createdAt,
         );
         return {
-          runId: steerFoldRunId(runId, steer.id),
+          runId: segmentFoldRunId(runId, kind, anchor.id),
           entries,
           label:
             segmentMs !== null

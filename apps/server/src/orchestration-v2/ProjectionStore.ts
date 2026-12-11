@@ -2816,6 +2816,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly attemptStatus?: string | null;
       readonly persistentOutput?: boolean;
       readonly deferredWork?: OrchestrationV2TurnItem["deferredWork"];
+      readonly notificationSourceKind?: string;
     };
     type TimelineIndexRow = {
       readonly sourceThreadId: ThreadId;
@@ -4191,6 +4192,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readonly tool_name: string | null;
               readonly has_question_answer: number;
               readonly is_workspace_preparation: number;
+              readonly notification_source_kind: string | null;
             }>`
               SELECT
                 base.turn_item_id, base.run_id, base.parent_item_id, base.type, base.status,
@@ -4199,7 +4201,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${boundAssistantFoldTextSql(sql`base.assistant_raw_text`)} AS assistant_text,
                 base.assistant_phase, base.assistant_delivery, base.assistant_streaming,
                 base.assistant_has_attachments, base.is_workflow_subagent,
-                base.tool_name, base.has_question_answer, base.is_workspace_preparation
+                base.tool_name, base.has_question_answer, base.is_workspace_preparation,
+                base.notification_source_kind
               FROM (
                 SELECT item.turn_item_id, item.run_id, item.parent_item_id, item.type, item.status,
                   item.ordinal, item.inline_work_output AS persistent_output,
@@ -4215,7 +4218,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
                   CASE WHEN item.type = 'dynamic_tool' THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
                   CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
-                  CASE WHEN item.type = 'command_execution' AND json_extract(item.payload_json, '$.input') = 'Preparing workspace' THEN 1 ELSE 0 END AS is_workspace_preparation
+                  CASE WHEN item.type = 'command_execution' AND json_extract(item.payload_json, '$.input') = 'Preparing workspace' THEN 1 ELSE 0 END AS is_workspace_preparation,
+                  CASE WHEN item.type = 'notification' THEN json_extract(item.payload_json, '$.source.kind') END AS notification_source_kind
                 FROM json_each(${encodeIdList(completedRunIds)}) AS wanted
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
                   ON item.run_id = wanted.value AND +item.thread_id = ${threadId}
@@ -4281,6 +4285,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ...(row.tool_name === null ? {} : { toolName: row.tool_name }),
                   ...(row.has_question_answer === 1 ? { hasQuestionAnswer: true } : {}),
                   ...(row.is_workspace_preparation === 1 ? { isWorkspacePreparation: true } : {}),
+                  ...(row.notification_source_kind === null
+                    ? {}
+                    : { notificationSourceKind: row.notification_source_kind }),
                 },
               };
             });
@@ -4354,7 +4361,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       OR (type = 'error' AND status = 'failed' AND parent_item_id IS NULL))
                 ), work_segments AS (
                   SELECT item_rowid, ordinal, turn_item_id, run_id, type, attempt_id,
-                    MAX(CASE WHEN type = 'user_message' THEN ordinal ELSE 0 END)
+                    -- Mirrors planDeferredWorkGroups: a steer or a system notification starts a segment.
+                    MAX(CASE WHEN type = 'user_message'
+                      OR (type = 'notification' AND json_extract(payload_json, '$.source.kind') = 'system')
+                      THEN ordinal ELSE 0 END)
                       OVER (PARTITION BY run_id ORDER BY ordinal) AS segment,
                     CASE WHEN status = 'completed' AND (run_status = 'completed' OR attempt_status = 'superseded')
                       AND type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
@@ -8565,13 +8575,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           persistent_output: number;
           attempt_id: string | null;
           attempt_status: string | null;
+          notification_source_kind: string | null;
         }>`SELECT item.turn_item_id, item.run_id, item.node_id, item.parent_item_id, item.type, item.status, item.ordinal,
           ${includeAttempts ? sql`item.inline_work_output` : sql`0`} AS persistent_output,
           ${includeAttempts ? sql`attempt.attempt_id` : sql`NULL`} AS attempt_id,
           ${includeAttempts ? sql`attempt.status` : sql`NULL`} AS attempt_status,
           CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
           CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
-          CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id
+          CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id,
+          CASE WHEN item.type = 'notification' THEN json_extract(item.payload_json, '$.source.kind') END AS notification_source_kind
         FROM orchestration_v2_projection_turn_items AS item
         ${
           includeAttempts
@@ -8602,6 +8614,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
           ...(row.created_by === null ? {} : { createdBy: row.created_by }),
           ...(row.message_id === null ? {} : { messageId: MessageId.make(row.message_id) }),
+          ...(row.notification_source_kind === null
+            ? {}
+            : { notificationSourceKind: row.notification_source_kind }),
         }));
         const local: Array<TimelineIndexRow> = items.map((item) => ({
           sourceThreadId: threadId,
@@ -8832,6 +8847,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         attempt_id: string | null;
         attempt_status: string | null;
         run_status: OrchestrationV2Run["status"] | null;
+        notification_source_kind: string | null;
       }>`SELECT item.turn_item_id, item.run_id, item.node_id, item.parent_item_id, item.type, item.status, item.ordinal,
           run.status AS run_status,
           ${includePersistentOutput ? sql`attempt.attempt_id` : sql`NULL`} AS attempt_id,
@@ -8839,7 +8855,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${includePersistentOutput ? sql`item.inline_work_output` : sql`0`} AS persistent_output,
           CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
           CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
-          CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id
+          CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id,
+          CASE WHEN item.type = 'notification' THEN json_extract(item.payload_json, '$.source.kind') END AS notification_source_kind
         FROM orchestration_v2_projection_turn_items AS item
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
         ${
@@ -8871,6 +8888,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
         ...(row.created_by === null ? {} : { createdBy: row.created_by }),
         ...(row.message_id === null ? {} : { messageId: MessageId.make(row.message_id) }),
+        ...(row.notification_source_kind === null
+          ? {}
+          : { notificationSourceKind: row.notification_source_kind }),
       }));
     });
     const localTimelineRow = (item: TimelineIndexItem): TimelineIndexRow => ({

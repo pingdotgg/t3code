@@ -1021,6 +1021,12 @@ export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
   );
 }
 
+function timelineEntryIsContinuationNotification(entry: TimelineEntry): boolean {
+  if (entry.kind !== "work" || entry.entry.itemType !== "notification") return false;
+  const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+  return item?.type === "notification" && item.source.kind === "system";
+}
+
 function timelineEntryEnd(entry: TimelineEntry): string {
   if (entry.kind === "message") return entry.message.updatedAt;
   // Work cut short by Stop or a restart ends when it stopped, not when it started.
@@ -1166,10 +1172,15 @@ interface TurnGroup {
   startBoundary: string | null;
   anchorEntryId: string;
   /**
-   * Each steer after the turn has produced output starts a new segment at
-   * this index into `entries`, so the steer sits between the work it split.
+   * Each steer or mid-run notification after the turn has produced output
+   * starts a new segment at this index into `entries`, so the boundary sits
+   * between the work it split.
    */
-  steerSegments: Array<{ startIndex: number; steer: TimelineEntry }>;
+  continuationSegments: Array<{
+    startIndex: number;
+    kind: "steer" | "notification";
+    anchor: TimelineEntry;
+  }>;
 }
 
 /**
@@ -1202,6 +1213,24 @@ function groupTimelineEntriesByTurn(
         ? { createdAt: entry.createdAt, anchorEntryId: nextEntry.id }
         : null;
       const boundaryRunId = responseBoundaryRunId(entry);
+      if (timelineEntryIsContinuationNotification(entry)) {
+        const boundaryGroup = boundaryRunId === null ? undefined : groupsByRunId.get(boundaryRunId);
+        if (boundaryGroup !== undefined && boundaryGroup.entries.length > 0) {
+          const previous = boundaryGroup.continuationSegments.at(-1);
+          // Back-to-back notifications split once, after the last of them.
+          if (
+            previous?.startIndex === boundaryGroup.entries.length &&
+            previous.kind === "notification"
+          ) {
+            boundaryGroup.continuationSegments.pop();
+          }
+          boundaryGroup.continuationSegments.push({
+            startIndex: boundaryGroup.entries.length,
+            kind: "notification",
+            anchor: entry,
+          });
+        }
+      }
       runlessKey = boundaryRunId == null ? RunId.make(`runless:${entry.id}`) : null;
       responseKey = boundaryRunId ?? runlessKey;
       continue;
@@ -1210,11 +1239,16 @@ function groupTimelineEntriesByTurn(
       const steerRunId = entry.message.runId ?? responseKey;
       const group = steerRunId === null ? undefined : groupsByRunId.get(steerRunId);
       if (group !== undefined && group.entries.length > 0) {
+        const previous = group.continuationSegments.at(-1);
         // Back-to-back steers split once, after the last of them.
-        if (group.steerSegments.at(-1)?.startIndex === group.entries.length) {
-          group.steerSegments.pop();
+        if (previous?.startIndex === group.entries.length && previous.kind === "steer") {
+          group.continuationSegments.pop();
         }
-        group.steerSegments.push({ startIndex: group.entries.length, steer: entry });
+        group.continuationSegments.push({
+          startIndex: group.entries.length,
+          kind: "steer",
+          anchor: entry,
+        });
       }
       continue;
     }
@@ -1234,7 +1268,7 @@ function groupTimelineEntriesByTurn(
         runless: runId === runlessKey,
         startBoundary: pendingBoundary?.createdAt ?? null,
         anchorEntryId: pendingBoundary?.anchorEntryId ?? entry.id,
-        steerSegments: [],
+        continuationSegments: [],
       };
       pendingBoundary = null;
       groupsByRunId.set(runId, group);
@@ -1265,7 +1299,11 @@ function deriveFoldRetainedAssistantEntryIds(
   const retained = new Set<string>();
   for (const group of groupsByRunId.values()) {
     if (turnGroupIsStreaming(group)) continue;
-    const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
+    const steerIndexes = new Set(
+      group.continuationSegments.flatMap((segment) =>
+        segment.kind === "steer" ? [segment.startIndex] : [],
+      ),
+    );
     const replies: TurnFoldReplyEntry[] = [];
     for (let index = 0; index <= group.entries.length; index += 1) {
       if (steerIndexes.has(index)) replies.push({ kind: "steer" });
@@ -1445,38 +1483,43 @@ function deriveTurnFolds(input: {
         ? resolve(msg`Worked for ${{ duration }}`)
         : resolve(msg("Worked"));
 
-    // The top row keeps the whole turn's time, steers included. Work after a
-    // steer folds under its own row below that steer, keyed apart from the run
-    // so each segment opens on its own.
+    // The top row keeps the whole turn's time, boundaries included. Work after
+    // a steer or mid-run notification folds under its own row below that
+    // boundary, keyed apart from the run so each segment opens on its own.
     const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
       new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
-    const firstSegment = group.entries.slice(0, group.steerSegments[0]?.startIndex);
-    foldsByAnchorEntryId.set(group.anchorEntryId, {
-      runId,
-      anchorEntryId: group.anchorEntryId,
-      createdAt: group.startBoundary ?? firstEntry.createdAt,
-      hiddenEntryIds: segmentHiddenIds(firstSegment),
-      entryIds: new Set(firstSegment.map((entry) => entry.id)),
-      label,
-    });
-    for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
-      const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
+    const firstSegment = group.entries.slice(0, group.continuationSegments[0]?.startIndex);
+    if (hidesNonCompactionWork(firstSegment)) {
+      foldsByAnchorEntryId.set(group.anchorEntryId, {
+        runId,
+        anchorEntryId: group.anchorEntryId,
+        createdAt: group.startBoundary ?? firstEntry.createdAt,
+        hiddenEntryIds: segmentHiddenIds(firstSegment),
+        entryIds: new Set(firstSegment.map((entry) => entry.id)),
+        label,
+      });
+    }
+    for (const [index, { startIndex, kind, anchor }] of group.continuationSegments.entries()) {
+      const entries = group.entries.slice(
+        startIndex,
+        group.continuationSegments[index + 1]?.startIndex,
+      );
       const anchorEntry = entries[0];
       if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
       const segmentMs = computeElapsedMs(
-        steer.createdAt,
+        anchor.createdAt,
         entries
           .filter((entry) => !lateSubagentIds.has(entry.id))
           .map(timelineEntryEnd)
           .reduce<string | null>(
             maxIsoTimestamp,
-            index === group.steerSegments.length - 1 ? stoppedAt : null,
-          ) ?? steer.createdAt,
+            index === group.continuationSegments.length - 1 ? stoppedAt : null,
+          ) ?? anchor.createdAt,
       );
       foldsByAnchorEntryId.set(anchorEntry.id, {
-        runId: RunId.make(`${runId}:steer:${steer.id}`),
+        runId: RunId.make(`${runId}:${kind}:${anchor.id}`),
         anchorEntryId: anchorEntry.id,
-        createdAt: steer.createdAt,
+        createdAt: anchor.createdAt,
         hiddenEntryIds: segmentHiddenIds(entries),
         entryIds: new Set(entries.map((entry) => entry.id)),
         label:

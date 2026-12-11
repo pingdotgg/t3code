@@ -5090,6 +5090,30 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.item.deferredWork?.itemCount === 151,
         ),
       );
+      // A system notification (a Stop hook continuing the run) starts a segment like a steer, so
+      // work after it is not deferred into the group above it. Other notifications do not split.
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET run_id = ${sharedRunId},
+        payload_json = json_set(payload_json, '$.runId', ${sharedRunId})
+        WHERE thread_id = ${threadId} AND ordinal = 849`;
+      const deferredCountsWithNotification = Effect.fn(function* (kind: string) {
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET type = 'notification',
+          payload_json = json_set(payload_json, '$.type', 'notification',
+            '$.source', json_object('kind', ${kind}), '$.outcome', 'updated', '$.summary', 'Continue')
+          WHERE thread_id = ${threadId} AND ordinal = 851`;
+        const window = yield* projectionStore.getThreadSnapshotWindow(threadId, {
+          rowLimit: sqlPageLimit,
+          userTurnLimit: 10,
+          deferWork: true,
+        });
+        return window.projection.visibleTurnItems.flatMap((row) =>
+          row.item.deferredWork ? [row.item.deferredWork.itemCount] : [],
+        );
+      });
+      assert.deepEqual(yield* deferredCountsWithNotification("command"), [151]);
+      assert.deepEqual(yield* deferredCountsWithNotification("system"), []);
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET type = 'command_execution',
+        payload_json = json_set(payload_json, '$.type', 'command_execution')
+        WHERE thread_id = ${threadId} AND ordinal = 851`;
       yield* sql`UPDATE orchestration_v2_projection_turn_items
         SET run_id = 'run:bounded-sql-history:1',
           payload_json = json_set(payload_json, '$.runId', 'run:bounded-sql-history:1')
