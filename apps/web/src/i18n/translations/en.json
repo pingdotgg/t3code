@@ -23043,6 +23043,16 @@
   "1d0c0c1419decff5": "Pin",
   "aefb74928bd5de6a": "Settle",
   "4412f47232ce48f8": "Hand off",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread with a pull request"],
+        "other": [["shown"], " threads with a pull request"]
+      }
+    ]
+  ],
   "6cf5b9dbed4c9ccb": "No new chats to import",
   "4e7908fd2b66ba13": "Chat history",
   "37a2e1be2dcc287f": "Import chat history",

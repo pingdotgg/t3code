@@ -23184,6 +23184,16 @@
   "1d0c0c1419decff5": "Fäst",
   "aefb74928bd5de6a": "Markera som klar",
   "4412f47232ce48f8": "Lämna över",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd med pull request"],
+        "other": [["shown"], " trådar med pull request"]
+      }
+    ]
+  ],
   "6cf5b9dbed4c9ccb": "Inga nya chattar att importera",
   "4e7908fd2b66ba13": "Chatthistorik",
   "37a2e1be2dcc287f": "Importera chatthistorik",

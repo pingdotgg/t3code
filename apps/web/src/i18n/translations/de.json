@@ -23413,6 +23413,16 @@
   "1d0c0c1419decff5": "Anheften",
   "aefb74928bd5de6a": "Erledigen",
   "4412f47232ce48f8": "Übergeben",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " Thread mit Pull Request"],
+        "other": [["shown"], " Threads mit Pull Request"]
+      }
+    ]
+  ],
   "6cf5b9dbed4c9ccb": "Keine neuen Chats zu importieren",
   "4e7908fd2b66ba13": "Chatverlauf",
   "37a2e1be2dcc287f": "Chatverlauf importieren",
