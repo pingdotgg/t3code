@@ -27,12 +27,24 @@ export interface WorkspaceFocusTarget {
   restore?: boolean;
 }
 
+// A layer painted over the app from outside its tree (a browser page) names its in-tree placeholder.
+function placeholderOf(element: Element): Element | null {
+  const selector = element.closest<HTMLElement>("[data-workspace-placeholder]")?.dataset
+    .workspacePlaceholder;
+  return selector ? element.ownerDocument.querySelector(selector) : null;
+}
+
 function workspaceArea(element: Element): HTMLElement | null {
   const area = element.closest<HTMLElement>(AREA_SELECTOR);
   if (area) return area;
+  const placeholder = placeholderOf(element);
+  if (placeholder) return workspaceArea(placeholder);
   const root = element.getRootNode();
   return root instanceof ShadowRoot ? workspaceArea(root.host) : null;
 }
+
+const holds = (container: Element, element: Element | null) =>
+  element !== null && (container.contains(element) || container.contains(placeholderOf(element)));
 
 function isWorkspaceElementVisible(element: HTMLElement): boolean {
   if (
@@ -234,7 +246,7 @@ export function createWorkspaceFocusController(doc: Document) {
     // A lazy surface's Suspense fallback is empty. Wait for its content instead
     // of claiming focus on the tab strip before the useful controls mount.
     if (surface && !surface.hasChildNodes()) return false;
-    if (!selector && surface?.contains(doc.activeElement)) return true;
+    if (!selector && surface && holds(surface, doc.activeElement)) return true;
     if (selector) {
       const target = area.querySelector<HTMLElement>(selector);
       if (!target || !isWorkspaceElementVisible(target)) return false;
@@ -305,6 +317,19 @@ export function createWorkspaceFocusController(doc: Document) {
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];
     const lostTop = lost.getBoundingClientRect().top;
+    const namesake = (element: HTMLElement) =>
+      element !== lost &&
+      element.tagName === lost.tagName &&
+      Boolean(
+        (lost.id && element.id === lost.id) ||
+        (label && element.getAttribute("aria-label") === label),
+      );
+    // A control already on screen under the same name (another tab's Close) is not a remount.
+    const siblings = new Set(
+      label || lost.id
+        ? Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(namesake)
+        : [],
+    );
     requestAnimationFrame(() => {
       if (
         doc.activeElement !== doc.body ||
@@ -316,12 +341,14 @@ export function createWorkspaceFocusController(doc: Document) {
         return;
       const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
         (element) =>
-          element.tagName === lost.tagName &&
-          ((lost.id && element.id === lost.id) ||
-            (label && element.getAttribute("aria-label") === label)) &&
+          namesake(element) &&
+          !siblings.has(element) &&
           isWorkspaceElementVisible(element) &&
           !element.matches(":disabled"),
       );
+      // Restoring the removed control by name would land on that same sibling.
+      if (siblings.size > 0 && !lost.isConnected)
+        for (const [key, element] of lastFocused) if (element === lost) lastFocused.delete(key);
       const distance = (element: HTMLElement) =>
         Math.abs(element.getBoundingClientRect().top - lostTop);
       const neighbour =

@@ -154,6 +154,43 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(bringBack);
   });
 
+  it("treats a layer painted over a panel's placeholder as part of that panel", async () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const panel = fixture.area("panel", 3);
+    const content = document.createElement("div");
+    content.setAttribute("data-right-panel-surface-content", "");
+    content.append(Object.assign(document.createElement("div"), { id: "page-slot" }));
+    panel.element.append(content);
+    // Mirrors the browser's <webview>, which sits in a fixed layer outside every area.
+    const layer = fixture.append(
+      '<div data-workspace-placeholder="#page-slot"><button>Page</button></div>',
+    );
+    const page = layer.querySelector("button")!;
+    page.focus();
+    expect(fixture.controller.focus("panel")).toBe(true);
+    expect(document.activeElement).toBe(page);
+    layer.hidden = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(panel.button));
+    expect(document.activeElement).not.toBe(composer.button);
+  });
+
+  it("does not mistake another control with the removed one's name for its remount", async () => {
+    using fixture = setup();
+    const panel = fixture.area("panel", 3);
+    const [closing, remaining] = ["first", "second"].map((id) => {
+      const close = document.createElement("button");
+      close.id = `${id}-close`;
+      close.setAttribute("aria-label", "Close Page A");
+      panel.element.append(close);
+      return close;
+    });
+    closing!.focus();
+    closing!.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(panel.button));
+    expect(document.activeElement).not.toBe(remaining);
+  });
+
   it("waits for a requested area to mount", async () => {
     using fixture = setup();
     fixture.area("composer", 2);
