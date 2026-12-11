@@ -90,10 +90,6 @@ export function createWhatsNew(client: Client) {
 
   function finishQueue() {
     registry.set(pendingAtom, null);
-    // Settings may have shown a newer release while the automatic dialog was blocked.
-    for (const version of shown) {
-      if (!newest || compareSemverVersions(version, newest) > 0) newest = version;
-    }
     client.record(newest);
   }
 
@@ -101,7 +97,11 @@ export function createWhatsNew(client: Client) {
   function queue(request: WhatsNewRequest) {
     const entries = request.entries.filter((entry) => !shown.has(entry.version));
     if (entries.length === 0) return finishQueue();
-    registry.set(pendingAtom, { ...request, entries });
+    registry.set(pendingAtom, {
+      ...request,
+      entries: entries.slice(0, MAX_ENTRIES),
+      truncated: request.truncated || entries.length > MAX_ENTRIES,
+    });
   }
 
   function recordManualView() {
@@ -139,11 +139,7 @@ export function createWhatsNew(client: Client) {
           : eligible.filter((entry) => compareSemverVersions(entry.version, current) === 0);
     // Leave the update unacknowledged if its notes have not been published yet.
     if (entries.length === 0) return recordManualView();
-    queue({
-      entries: entries.slice(0, MAX_ENTRIES),
-      truncated: entries.length > MAX_ENTRIES,
-      releasesUrl: manifest.releasesUrl,
-    });
+    queue({ entries, truncated: false, releasesUrl: manifest.releasesUrl });
   }
 
   async function openLatest() {
@@ -155,11 +151,34 @@ export function createWhatsNew(client: Client) {
       () => {
         shown.add(entry.version);
         const pending = registry.get(pendingAtom);
-        // Until startup finishes, an empty queue can still mean older notes are loading.
-        if (pending) queue(pending);
-        else if (checked) recordManualView();
+        if (!pending) {
+          if (checked) recordManualView();
+          return;
+        }
+        // Settings can fetch several newer releases while a turn blocks the dialog.
+        const previous = newest;
+        const added = manifest.entries.filter(
+          (item) =>
+            item.highlights.length > 0 &&
+            previous &&
+            compareSemverVersions(item.version, previous) > 0,
+        );
+        if (!previous || compareSemverVersions(entry.version, previous) > 0) newest = entry.version;
+        queue({ ...pending, entries: [...added, ...pending.entries] });
       },
     );
+    return true;
+  }
+
+  function discardSeen(lastSeen: string | null) {
+    const pending = registry.get(pendingAtom);
+    if (!pending || !lastSeen || !parseSemver(lastSeen)) return false;
+    const entries = pending.entries.filter(
+      (item) => compareSemverVersions(item.version, lastSeen) > 0,
+    );
+    if (entries.length === pending.entries.length) return false;
+    if (newest && compareSemverVersions(lastSeen, newest) >= 0) registry.set(pendingAtom, null);
+    else queue({ ...pending, entries });
     return true;
   }
 
@@ -175,6 +194,7 @@ export function createWhatsNew(client: Client) {
 
   return {
     check,
+    discardSeen,
     pendingAtom,
     presentPending,
     openLatest: () =>

@@ -3,7 +3,6 @@ import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
 import { lazy, Suspense, useEffect } from "react";
 
-import { APP_VERSION } from "~/branding";
 import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "~/hooks/useLocalStorage";
 import { useQuietThreadShell } from "~/state/entities";
@@ -75,9 +74,11 @@ export function WhatsNewCoordinator() {
     if (pending === null) return;
     const tryOpen = () => {
       const enabled = allowed && readAfterUpdates();
-      if (!enabled && request?.entries === pending.entries) closeWhatsNewDialog();
+      const changed = enabled && whatsNew.discardSeen(readWhatsNewLastSeen());
+      if ((!enabled || changed) && request?.entries === pending.entries) closeWhatsNewDialog();
+      if (changed) return;
       whatsNew.presentPending(
-        enabled && readWhatsNewLastSeen() !== APP_VERSION,
+        enabled,
         busy ||
           request !== null ||
           document.visibilityState !== "visible" ||
