@@ -23450,6 +23450,16 @@
   "1d0c0c1419decff5": "Épingler",
   "aefb74928bd5de6a": "Clore",
   "4412f47232ce48f8": "Transférer",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " fil avec une pull request"],
+        "other": [["shown"], " fils avec une pull request"]
+      }
+    ]
+  ],
   "5b45de002b06cd09": ["Options de l’app ", ["server"]],
   "9c971772872999fb": [
     "Toujours afficher les apps ",

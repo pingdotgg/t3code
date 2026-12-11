@@ -23184,6 +23184,16 @@
   "1d0c0c1419decff5": "Fäst",
   "aefb74928bd5de6a": "Markera som klar",
   "4412f47232ce48f8": "Lämna över",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd med pull request"],
+        "other": [["shown"], " trådar med pull request"]
+      }
+    ]
+  ],
   "5b45de002b06cd09": ["Alternativ för ", ["server"], "-appen"],
   "9c971772872999fb": [
     "Visa alltid appar från ",

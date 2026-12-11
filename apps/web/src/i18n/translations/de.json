@@ -23413,6 +23413,16 @@
   "1d0c0c1419decff5": "Anheften",
   "aefb74928bd5de6a": "Erledigen",
   "4412f47232ce48f8": "Übergeben",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " Thread mit Pull Request"],
+        "other": [["shown"], " Threads mit Pull Request"]
+      }
+    ]
+  ],
   "5b45de002b06cd09": ["Optionen für die ", ["server"], "-App"],
   "9c971772872999fb": [
     "Apps von ",
