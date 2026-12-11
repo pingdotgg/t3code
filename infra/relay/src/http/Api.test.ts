@@ -45,6 +45,8 @@ import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvide
 import * as HostRequests from "../environments/HostRequests.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
+import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
+import { relayEnvironmentLinks } from "../persistence/schema.ts";
 
 vi.mock("@clerk/backend", () => ({
   createClerkClient: vi.fn(),
@@ -823,44 +825,111 @@ describe("relay environment unlink", () => {
     },
   );
 
-  it.effect("keeps a link made again after the one the client confirmed removing", () => {
-    const calls: Array<string> = [];
-    const record = (name: string) => () => Effect.sync(() => void calls.push(name));
-    const unlink = (revokes: boolean) =>
-      unlinkEnvironmentRecord({
-        userId: "user-1",
-        environmentId: "environment-1",
-        managedEndpointNamespace: "dev",
-        linkedAt: "2026-07-01T00:00:00.000Z",
-      }).pipe(
-        Effect.provide(
-          layerRelayUnlinkTest({
-            // `revokes` stands for a relink between the check and the revocation.
-            getForUser: () =>
-              Effect.succeed(
-                revokes
-                  ? { ...linkedEnvironmentRecord, linkedAt: "2026-07-01T00:00:00.000Z" }
-                  : linkedEnvironmentRecord,
+  it.effect("a retry after a failed teardown finishes it and never touches a newer link", () =>
+    Effect.gen(function* () {
+      const { db, layer } = yield* makePgliteRelayDb;
+      const target = (generation: number) =>
+        ({
+          userId: "user-1",
+          environmentId: "env-1",
+          hostname: "dev-0123456789abcdef.example.test",
+          tunnelId: `tunnel-${generation}`,
+          tunnelName: "t3coderelay-managedendpoint-dev-0123456789abcdef",
+          dnsRecordId: "dns-1",
+          readyAt: "2026-07-28T00:00:00.000Z",
+          tunnelReleasedAt: null,
+          origin: null,
+          updatedAt: "2026-07-28T00:00:00.000Z",
+          generation,
+        }) satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;
+      const setLink = (createdAt: string, revokedAt: string | null) =>
+        Effect.promise(() =>
+          db
+            .insert(relayEnvironmentLinks)
+            .values({
+              userId: "user-1",
+              environmentId: "env-1",
+              environmentPublicKey: "key-1",
+              endpointHttpBaseUrl: "https://env-1.example.test",
+              endpointWsBaseUrl: "wss://env-1.example.test",
+              endpointProviderKind: "cloudflare_tunnel",
+              revokedAt,
+              createdAt,
+              updatedAt: createdAt,
+            })
+            .onConflictDoUpdate({
+              target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
+              set: { createdAt, revokedAt },
+            }),
+        );
+      const unlink = (options: {
+        readonly teardownFails?: boolean;
+        readonly relinkDuringPrepare?: boolean;
+      }) => {
+        const calls: Array<string> = [];
+        const record = (name: string) => Effect.sync(() => void calls.push(name));
+        return unlinkEnvironmentRecord({
+          userId: "user-1",
+          environmentId: "env-1",
+          managedEndpointNamespace: "dev",
+          linkedAt: "2026-07-01T00:00:00.000Z",
+        }).pipe(
+          Effect.result,
+          Effect.map((result) => ({ ok: result._tag === "Success" && result.success, calls })),
+          Effect.provide(
+            Layer.mergeAll(
+              EnvironmentLinks.layer.pipe(Layer.provide(layer)),
+              Layer.mock(HookInbox.HookInbox, { clear: () => record("inbox") }),
+              Layer.succeed(
+                RelayDb.RelayTransactions,
+                RelayDb.RelayTransactions.of({ withTransaction: (effect) => effect }),
               ),
-            revokeForUser: (input) =>
-              Effect.sync(() => {
-                calls.push(`revoke ${input.linkedAt}`);
-                return false;
+              Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {
+                revokeForEnvironmentPublicKey: () => record("credential").pipe(Effect.as(true)),
               }),
-            revokeCredential: () => record("credential")().pipe(Effect.as(true)),
-            prepareDeprovision: () => record("prepare")().pipe(Effect.as(null)),
-            deprovision: () => record("deprovision")().pipe(Effect.as(true)),
-            clearInbox: record("inbox"),
-          }),
-        ),
-      );
-    return Effect.gen(function* () {
-      expect(yield* unlink(false)).toBe(false);
-      expect(calls).toEqual([]);
-      expect(yield* unlink(true)).toBe(false);
-      expect(calls).toEqual(["prepare", "revoke 2026-07-01T00:00:00.000Z"]);
-    });
-  });
+              Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {
+                prepareDeprovision: () =>
+                  options.relinkDuringPrepare
+                    ? record("prepare").pipe(
+                        Effect.andThen(setLink("2026-07-02T00:00:00.000Z", null)),
+                        Effect.as(target(2)),
+                      )
+                    : record("prepare").pipe(Effect.as(target(1))),
+                deprovision: (input) =>
+                  record(`deprovision tunnel-${input.target?.generation}`).pipe(
+                    Effect.andThen(
+                      options.teardownFails
+                        ? Effect.fail(
+                            new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
+                              userId: input.userId,
+                              environmentId: input.environmentId,
+                              stage: "delete-tunnel",
+                              cause: new Error("unavailable"),
+                            }),
+                          )
+                        : Effect.succeed(true),
+                    ),
+                  ),
+              }),
+            ),
+          ),
+        );
+      };
+
+      yield* setLink("2026-07-01T00:00:00.000Z", null);
+      expect(yield* unlink({ teardownFails: true })).toEqual({
+        ok: false,
+        calls: ["prepare", "credential", "inbox", "deprovision tunnel-1"],
+      });
+      // A newer link that becomes active while the retry loads its target is left alone.
+      expect(yield* unlink({ relinkDuringPrepare: true })).toEqual({
+        ok: false,
+        calls: ["prepare"],
+      });
+      yield* setLink("2026-07-01T00:00:00.000Z", "2026-07-01T01:00:00.000Z");
+      expect(yield* unlink({})).toEqual({ ok: true, calls: ["prepare", "deprovision tunnel-1"] });
+    }),
+  );
 
   it.effect("commits database revocation before deprovisioning the managed endpoint", () => {
     const calls: Array<string> = [];

@@ -512,26 +512,35 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     readonly environmentId: string;
     readonly managedEndpointNamespace?: string | undefined;
     readonly forceDisconnect?: boolean;
-    /** The link the client saw. Any other active link, or none, changes nothing. */
+    /**
+     * The link the client saw. Any other link, or none, changes nothing. When that link is already
+     * revoked, this is a retry: it finishes the teardown without revoking again.
+     */
     readonly linkedAt?: string | undefined;
   }) {
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-    if (input.linkedAt !== undefined) {
-      const current = yield* links.getForUser({
-        userId: input.userId,
-        environmentId: input.environmentId,
-      });
-      if (current?.linkedAt !== input.linkedAt) return false;
-    }
     const deprovisionTarget = yield* managedEndpointProvider.prepareDeprovision({
       userId: input.userId,
       environmentId: input.environmentId,
     });
+    // Read after the target, so a link made again while it loaded is seen here and left alone.
     const link = yield* links.getForUser({
       userId: input.userId,
       environmentId: input.environmentId,
+      includeRevoked: input.linkedAt !== undefined,
     });
+    if (input.linkedAt !== undefined && link?.linkedAt !== input.linkedAt) return false;
+    const forceDisconnect = input.forceDisconnect === true;
+    if (link?.revoked === true) {
+      // A retry: the revocation and the inbox clear already ran, so only the teardown is left.
+      return yield* managedEndpointProvider.deprovision({
+        userId: input.userId,
+        environmentId: input.environmentId,
+        target: deprovisionTarget,
+        forceDisconnect,
+      });
+    }
     const unlinked =
       link === null
         ? false
@@ -541,7 +550,7 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
             environmentPublicKey: link.environmentPublicKey,
             linkedAt: input.linkedAt,
           });
-    // A link made again between the check above and the revocation stays, with its tunnel.
+    // A link made again between the lookup and the revocation stays, with its tunnel.
     if (input.linkedAt !== undefined && !unlinked) return false;
     // Cleared before teardown, which can fail: a later link under another key shares this inbox.
     const endpointKey =
@@ -563,7 +572,6 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
       );
     }
     // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
-    const forceDisconnect = input.forceDisconnect === true;
     const deprovisioned = yield* managedEndpointProvider.deprovision({
       userId: input.userId,
       environmentId: input.environmentId,
