@@ -2,7 +2,6 @@ import { ServerSelfUpdateError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
 import * as Clock from "effect/Clock";
-import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,26 +26,7 @@ import { holdHooksForRestart } from "../relay/HeldHooksWaker.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UpdateReadiness from "./UpdateReadiness.ts";
-
-/**
- * Shrinks every automatic-update timer so the flow can be watched on a real machine:
- * idle 30 s, scheduled lookahead 1 min, deadline 5 min, checks every 15 s.
- */
-const AUTOMATIC_UPDATE_FAST_TIMERS_ENV = "T3CODE_AUTOMATIC_UPDATE_FAST_TIMERS";
-
-const TIMERS = {
-  firstPassDelay: Duration.minutes(2),
-  passInterval: Duration.minutes(1),
-  releaseCheckInterval: Duration.hours(1),
-  /** After this long waiting, idle time and terminals stop holding the update back. */
-  deferralDeadline: Duration.hours(72),
-};
-const FAST_TIMERS: typeof TIMERS = {
-  firstPassDelay: Duration.seconds(10),
-  passInterval: Duration.seconds(15),
-  releaseCheckInterval: Duration.minutes(1),
-  deferralDeadline: Duration.minutes(5),
-};
+import { automaticUpdateTimers } from "./updateTimers.ts";
 
 /** How long T3 Connect holds webhooks for a planned restart; the launcher's trial is shorter. */
 const RESTART_HOOK_HOLD_SECONDS = 10 * 60;
@@ -89,12 +69,7 @@ export const layer = Layer.effectDiscard(
     const environment = yield* HostProcess.Environment;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    // A malformed value means the normal timers, never a server that cannot start.
-    const fastTimers = yield* Config.Boolean(AUTOMATIC_UPDATE_FAST_TIMERS_ENV).pipe(
-      Config.withDefault(false),
-      Effect.orElseSucceed(() => false),
-    );
-    const timers = fastTimers ? FAST_TIMERS : TIMERS;
+    const timers = yield* automaticUpdateTimers;
     const relayContext = yield* Effect.context<
       ServerEnvironment.ServerEnvironment | ServerSecretStore.ServerSecretStore
     >();

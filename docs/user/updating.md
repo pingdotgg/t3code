@@ -7,10 +7,10 @@ T3 Code clients and servers can run on different machines and must share a compa
 **Settings → Maintenance → Automatic updates** is on by default for background services (`t3 service install`) and the desktop app. T3 Code downloads a new release in the background, then installs it once nothing would be interrupted:
 
 - no thread is working or waiting for an answer, and no workflow or terminal command is running;
-- no scheduled task is due in the next 15 minutes;
+- no scheduled task is about to start;
 - nobody has used T3 Code (on any device) or, with the desktop app, the computer for 10 minutes.
 
-If an update has waited 72 hours, it stops waiting for idle time and terminals, but still never interrupts a working thread, a recording, or a question you looked at in the last 10 minutes. Threads interrupted anyway continue after the restart (see below), scheduled runs that came due during the restart run once it is back, and T3 Connect holds webhooks until then. A release that fails to start is rolled back and not tried again automatically.
+If an update has waited 72 hours, it stops waiting for idle time, terminals, and scheduled tasks, but still never interrupts a working thread, a recording, or a question you looked at in the last 10 minutes. Threads interrupted anyway continue after the restart (see below), scheduled runs that came due during the restart run once it is back, and T3 Connect holds webhooks until then. A release that fails to start is rolled back and not tried again automatically.
 
 `npx` and foreground `t3` runs cannot replace themselves; update them as shown below. A managed policy with `updates.mode: "off"` turns automatic updates off, and its `feedUrl` decides which release is installed.
 

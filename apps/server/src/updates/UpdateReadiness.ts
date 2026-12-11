@@ -14,11 +14,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerBrowser from "../preview/ServerBrowser.ts";
 import { nextDueAt } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
-
-/** How long every client and the desktop host must go untouched before an update. */
-const UPDATE_IDLE_PERIOD = Duration.minutes(10);
-/** An update waits for a scheduled run due this soon, so the run is not cut off or missed. */
-const SCHEDULED_RUN_LOOKAHEAD = Duration.minutes(15);
+import { automaticUpdateTimers } from "./updateTimers.ts";
 
 /**
  * `harness` replaces provider CLIs in place; `restart` restarts this server, which also ends
@@ -51,8 +47,8 @@ export interface UpdateReadinessResult {
 
 export interface UpdateCheckOptions {
   /**
-   * The update has waited past its deadline. Idle time, terminals, devices, and background work
-   * stop counting; running turns, recordings, and a question the user may be answering still do.
+   * The update has waited past its deadline. Idle time, terminals, devices, background work, and
+   * scheduled tasks stop counting; running turns, recordings, and a question the user may be answering still do.
    */
   readonly overdue?: boolean;
 }
@@ -81,6 +77,13 @@ const make = Effect.gen(function* () {
   const browser = yield* ServerBrowser.ServerBrowser;
   const devices = yield* DeviceService.DeviceService;
   const sql = yield* SqlClient.SqlClient;
+  const { idlePeriod, scheduledRunLookahead } = yield* automaticUpdateTimers;
+  const idleMinutes = Duration.toMinutes(idlePeriod);
+  const recentUseDetail = `T3 Code was used in the last ${
+    Number.isInteger(idleMinutes)
+      ? plural(idleMinutes, "minute", "minutes")
+      : plural(Math.round(Duration.toSeconds(idlePeriod)), "second", "seconds")
+  }.`;
 
   const unknown = (what: string) => (cause: unknown) =>
     Effect.logWarning(`Update readiness could not read ${what}`, { cause }).pipe(
@@ -156,7 +159,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(next)) return [];
     const now = yield* DateTime.now;
     const untilDue = DateTime.toEpochMillis(next.value) - DateTime.toEpochMillis(now);
-    return untilDue <= Duration.toMillis(SCHEDULED_RUN_LOOKAHEAD)
+    return untilDue <= Duration.toMillis(scheduledRunLookahead)
       ? [{ kind: "scheduled-task" as const, detail: "A scheduled task is due soon." }]
       : [];
   }).pipe(Effect.catchCause(unknown("scheduled tasks")));
@@ -194,14 +197,16 @@ const make = Effect.gen(function* () {
     function* (kind, options) {
       const overdue = options?.overdue === true;
       const idleFor = yield* sinceLastUse;
-      const recentlyUsed = Duration.isLessThan(idleFor, UPDATE_IDLE_PERIOD);
+      const recentlyUsed = Duration.isLessThan(idleFor, idlePeriod);
       const blockers: Array<UpdateBlocker> = [];
       if (recentlyUsed && !overdue) {
-        blockers.push({ kind: "recent-use", detail: "T3 Code was used in the last 10 minutes." });
+        blockers.push({ kind: "recent-use", detail: recentUseDetail });
       }
       blockers.push(...(yield* runBlockers(overdue, recentlyUsed)));
       blockers.push(...(yield* workflowBlockers));
-      blockers.push(...(yield* scheduledBlockers));
+      // A task that runs more often than the lookahead is always due soon; slots that pass
+      // during the restart run after boot, so past the deadline it stops holding the update.
+      if (!overdue) blockers.push(...(yield* scheduledBlockers));
       if (kind === "restart") blockers.push(...(yield* restartOnlyBlockers(overdue)));
       return { ready: blockers.length === 0, blockers };
     },

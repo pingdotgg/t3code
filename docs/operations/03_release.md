@@ -68,4 +68,4 @@ Set secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_
 
 ## Testing automatic updates
 
-Set `T3CODE_AUTOMATIC_UPDATE_FAST_TIMERS=1` for a background service (`launchctl setenv` on macOS or `systemctl --user set-environment` on Linux, then `t3 service restart`) to shrink the automatic-update timers (10 min idle → 30 s, 15 min schedule lookahead → 1 min, 72 h deadline → 5 min, hourly release check → 1 min). Point the service at a local feed with a managed policy `updates.feedUrl` and serve two builds from `scripts/build-cli-archive.ts` with `scripts/mock-update-server.ts`.
+Set `T3CODE_AUTOMATIC_UPDATE_FAST_TIMERS=1` for a background service (`launchctl setenv` on macOS or `systemctl --user set-environment` on Linux, then `t3 service restart`) to shrink the automatic-update timers (10 min idle → 30 s, 2 min schedule lookahead → 1 min, 72 h deadline → 5 min, hourly release check → 1 min). Point the service at a local feed with a managed policy `updates.feedUrl` and serve two builds from `scripts/build-cli-archive.ts` with `scripts/mock-update-server.ts`.
