@@ -187,6 +187,23 @@ describe("serializeRenderedMarkdownFragment", () => {
     }
   });
 
+  it("keeps literal dollars around bold text when copied and read back with math on", () => {
+    const source = String.raw`Variable \$**HOME**\$ is shown.`;
+    const container = new FakeElement("DIV").append(
+      new FakeElement("P").append(
+        new FakeText("Variable $"),
+        new FakeElement("STRONG").append(new FakeText("HOME")),
+        new FakeText("$ is shown."),
+      ),
+    );
+    const markdown = serializeRenderedMarkdownFragment(asNode(container));
+    const options = { math: true };
+
+    expect(readBack(markdown, options).children.map(inline)).toEqual(
+      readBack(source, options).children.map(inline),
+    );
+  });
+
   it.each([
     ["H1", [new FakeText("one\ntwo")], "# one two", "one two"],
     ["H2", [new FakeText("a"), new FakeElement("BR"), new FakeText("b")], "## a b", "a b"],

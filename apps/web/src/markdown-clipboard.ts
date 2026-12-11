@@ -628,6 +628,20 @@ function soleCodeBlock(container: Node): Element | null {
   return scan.other ? null : scan.pre;
 }
 
+// A dollar pair can become math only after the intervening inline markup is serialized.
+function escapeCopiedMathDollars(prose: string): string {
+  if (prose.indexOf("$") === prose.lastIndexOf("$")) return prose;
+  let escaped = "";
+  let from = 0;
+  for (const { start, end } of markdownMathRanges(prose)) {
+    if (prose[start] !== "$") continue;
+    const formula = prose.slice(start, end);
+    escaped += prose.slice(from, start) + formula.replace(/(?<!\\)((?:\\\\)*)\$/g, "$1\\$$");
+    from = end;
+  }
+  return escaped + prose.slice(from);
+}
+
 function tidyMarkdown(markdown: string): string {
   // Odd parts are code, kept verbatim, so a selection that starts or ends inside
   // code keeps that code's leading and trailing whitespace.
@@ -639,7 +653,7 @@ function tidyMarkdown(markdown: string): string {
       let prose = part.replace(/[ \t]+(?=\n)/g, "").replace(/\n{3,}/g, "\n\n");
       if (index === 0) prose = prose.trimStart();
       if (index === last) prose = prose.trimEnd();
-      return prose;
+      return escapeCopiedMathDollars(prose);
     })
     .join("");
 }
@@ -652,7 +666,9 @@ export function serializeRenderedMarkdownFragment(container: Node): string {
 
 export function serializeTableElementToMarkdown(table: Element): string {
   // Raw HTML can put a pre in a cell; with no tidy pass here, drop its markers.
-  return serializeTable(table).replaceAll(CODE_BOUNDARY, "").trim();
+  return outsideCode(serializeTable(table), escapeCopiedMathDollars)
+    .replaceAll(CODE_BOUNDARY, "")
+    .trim();
 }
 
 // The wrapper wordsHast puts on every formula it renders. The sanitizer drops
