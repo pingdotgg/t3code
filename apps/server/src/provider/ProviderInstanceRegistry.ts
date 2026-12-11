@@ -669,8 +669,14 @@ export const makeProviderInstanceRegistry = Effect.fn(
           ? isEntryEnabled(driversById, entry)
           : Effect.succeed(false),
       );
-      if (targets.length === 0) return [];
-      if (checked === undefined) {
+      // Reconciling also retries instances that failed to build, with or without secrets.
+      const failed = yield* Ref.get(unavailable);
+      const retriesFailed = Object.entries(configMap).some(
+        ([rawInstanceId, entry]) =>
+          failed.has(ProviderInstanceId.make(rawInstanceId)) && select(rawInstanceId, entry),
+      );
+      if (targets.length === 0 && !retriesFailed) return [];
+      if (checked === undefined && targets.length > 0) {
         const resolver = yield* SecretResolver.SecretResolver;
         const references = targets.flatMap(([, entry]) => secretReferencesOf(driversById, entry));
         yield* resolver.invalidate(references);

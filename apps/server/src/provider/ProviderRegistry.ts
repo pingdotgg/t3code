@@ -73,7 +73,10 @@ export class ProviderRegistry extends Context.Service<
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
-    /** Re-reads secret-backed environments first, so a fixed secret applies without a restart. */
+    /**
+     * Re-reads secret-backed environments and retries instances that failed to start, so a fixed
+     * secret or setup applies without a restart.
+     */
     readonly reloadSecretsAndRefresh: (
       instanceId?: ProviderInstanceId,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
