@@ -395,6 +395,8 @@ export function useThreadList(input: {
       workingCount: layout.workingCount,
       workingShelfExpanded: input.workingShelfExpanded,
       workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      waitingCount: layout.waitingCount,
+      waitingShelfHeaderIndex: layout.waitingShelfHeaderIndex,
       snoozedCount: layout.snoozedCount,
       snoozedShelfExpanded: input.snoozedShelfExpanded,
       snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,

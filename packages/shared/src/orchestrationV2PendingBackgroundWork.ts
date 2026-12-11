@@ -132,6 +132,16 @@ const PULL_REQUEST_WATCH_TASK_ID = "pull-request-watch:";
 export const isPullRequestWatchTask = (task: Pick<PendingBackgroundWorkTask, "taskId">) =>
   task.taskId.startsWith(PULL_REQUEST_WATCH_TASK_ID);
 
+/** Everything holding the thread open is a pull request watch, which wakes only on news. */
+export function onlyPullRequestWatchHolds(
+  tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited" | "taskId">>,
+): boolean {
+  const holding = tasks.filter(
+    (task) => task.awaited === true || backgroundWorkKindHoldsCompletion(task.kind),
+  );
+  return holding.length > 0 && holding.every(isPullRequestWatchTask);
+}
+
 /**
  * A monitor wakes the agent once per line, so a progress wake run's completion waits for the
  * monitor to end. A pull request watch wakes only on news and holds while its checks run.

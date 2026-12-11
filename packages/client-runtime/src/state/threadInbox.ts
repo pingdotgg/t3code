@@ -1,4 +1,6 @@
 // oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
+import { onlyPullRequestWatchHolds } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import {
   activeOrderKeyAt,
@@ -35,6 +37,22 @@ export function isThreadWorking(thread: WorkingThreadInput): boolean {
     run.status !== "waiting" &&
     thread.runtime?.activeRunId !== run.runId;
   return !(thread.interactionMode === "plan" && thread.hasActionableProposedPlan && runSettled);
+}
+
+type WaitingThreadInput = Pick<
+  EnvironmentThreadShell,
+  "blockedOnThreadWait" | "pendingBackgroundTasks" | "runtime"
+>;
+
+/**
+ * A working thread that only waits on outside progress: a pull request watch after its turn
+ * ended, or a running turn blocked on a child thread. It is a subset of working threads.
+ */
+export function isThreadWaiting(thread: WaitingThreadInput): boolean {
+  if (thread.runtime?.status === "running") return thread.blockedOnThreadWait === true;
+  return (
+    thread.runtime?.status === "idle" && onlyPullRequestWatchHolds(thread.pendingBackgroundTasks)
+  );
 }
 
 /**

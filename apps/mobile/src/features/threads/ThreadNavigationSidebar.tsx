@@ -91,6 +91,7 @@ import {
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
   ThreadListSnoozedShelfHeader,
+  ThreadListWaitingShelfHeader,
   ThreadListWorkingShelfHeader,
 } from "./thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
@@ -714,6 +715,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       case "list-working-shelf":
         return (
           <ThreadListWorkingShelfHeader
+            count={item.count}
+            disabled={item.disabled}
+            expanded={item.expanded}
+            onToggle={toggleWorkingShelf}
+            pane="sidebar"
+          />
+        );
+      case "list-waiting-shelf":
+        return (
+          <ThreadListWaitingShelfHeader
             count={item.count}
             disabled={item.disabled}
             expanded={item.expanded}
