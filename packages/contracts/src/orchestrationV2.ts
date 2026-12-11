@@ -85,6 +85,7 @@ import {
   ProviderRequestKind,
   ProviderUserInputAnswers,
   UserInputAttachments,
+  UserInputNotes,
   UserInputAttachmentAnswerPayload,
   RuntimeMode,
 } from "./providerPolicy.ts";
@@ -1713,6 +1714,7 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
   /** The fewest options a non-empty multi-select answer may check. */
   minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
+  supportsNote: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
 });
@@ -4154,6 +4156,7 @@ export const OrchestrationV2Command = Schema.Union([
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
+    notesByQuestionId: Schema.optional(UserInputNotes),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),
