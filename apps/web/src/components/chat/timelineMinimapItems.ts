@@ -95,6 +95,16 @@ const INLINE_PARENTS = new Set([
   "samp",
   "tt",
   "var",
+  // Inline raw HTML the chat unwraps to its text.
+  "u",
+  "mark",
+  "small",
+  "big",
+  "abbr",
+  "cite",
+  "dfn",
+  "font",
+  "time",
 ]);
 
 function markdownNodeText(node: Nodes): string {
