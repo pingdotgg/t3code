@@ -350,7 +350,7 @@ const configString = (config: unknown, key: string) => {
 /** The driver schema's fields as apps/web's ProviderSettingsForm derives them, for `config`. */
 export function runtimeFields(
   definition: ProviderClientDefinition | undefined,
-  config: unknown = undefined,
+  config?: unknown,
   resolve: M = mFallback,
 ): ReadonlyArray<AgentsRuntimeField> {
   if (!definition) return [];

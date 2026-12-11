@@ -339,10 +339,10 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         ref,
         threadOpens: options.threadOpens,
         // Atom subscriptions run outside an Effect runtime, so this form keeps the host clock.
-        // @effect-diagnostics-next-line globalDate:off
+        // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
         now: () => Date.now(),
         schedule: (delayMs, run) => {
-          // @effect-diagnostics-next-line globalTimers:off
+          // oxlint-disable-next-line effecttsgo/global-timers -- Atom subscriptions run outside an Effect runtime
           const timer = setTimeout(run, delayMs);
           return () => clearTimeout(timer);
         },

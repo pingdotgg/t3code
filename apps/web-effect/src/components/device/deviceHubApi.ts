@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetchInEffect:off - Hub helper endpoints take the hub ticket in the URL, like the stream client.
+// oxlint-disable effecttsgo/global-fetch-in-effect -- Hub helper endpoints take the hub ticket in the URL, like the stream client.
 // Ported from apps/web/src/components/device/deviceHubApi.ts and deviceFold.ts, wrapped in Effect.
 import {
   type DeviceHubAccess,

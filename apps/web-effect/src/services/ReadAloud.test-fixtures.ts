@@ -48,9 +48,11 @@ export const makeMemory = (options: MemoryReadAloudOptions = {}) =>
       highlight,
       ...controllerStreams(controller, highlight),
       warm: Effect.fn("ReadAloud.warm")(function* () {}),
+      // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful ReadAloud method keeps the service's traced Effect.fn shape
       catalog: Effect.fn("ReadAloud.catalog")(function* (_environmentId, provider) {
         return catalog(provider);
       }),
+      // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful ReadAloud method keeps the service's traced Effect.fn shape
       changeModel: Effect.fn("ReadAloud.changeModel")(function* (_environmentId, action, modelId) {
         options.modelChanges?.push(`${action}:${modelId}`);
         return catalog("local");
@@ -63,6 +65,7 @@ export const makeMemory = (options: MemoryReadAloudOptions = {}) =>
           return yield* new ReadAloudRequestError({ environmentId, cause: new Error("Offline") });
         },
       ),
+      // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful ReadAloud method keeps the service's traced Effect.fn shape
       openRouterSignInStatus: Effect.fn("ReadAloud.openRouterSignInStatus")(function* () {
         return "pending" as const;
       }),

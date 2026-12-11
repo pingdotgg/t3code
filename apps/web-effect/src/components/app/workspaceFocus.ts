@@ -141,6 +141,7 @@ export class WorkspaceFocus extends Context.Service<
     Effect.gen(function* () {
       if (typeof document === "undefined")
         return WorkspaceFocus.of({
+          // oxlint-disable-next-line eslint/require-yield -- an Effect.fn with nothing to yield keeps WorkspaceFocus.move traced like the live one
           move: Effect.fn("WorkspaceFocus.move")(function* () {
             return false;
           }),
@@ -177,6 +178,7 @@ export class WorkspaceFocus extends Context.Service<
         ),
       ).pipe(Stream.changesWith(sameFocusContext));
       return WorkspaceFocus.of({
+        // oxlint-disable-next-line eslint/require-yield -- an Effect.fn with nothing to yield keeps WorkspaceFocus.move traced like the live one
         move: Effect.fn("WorkspaceFocus.move")(function* (direction: 1 | -1) {
           return moveFocus(doc, history, direction);
         }),

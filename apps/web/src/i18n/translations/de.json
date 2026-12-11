@@ -3669,7 +3669,6 @@
   "2623428ac6566efa": [["count"], " Std."],
   "0494da6b334ce1dc": [["count"], " T."],
   "99176868269d7231": "Mehr",
-  "d45dc451f6f567a2": "Anordnen",
   "768276567a03861e": "Erledigen",
   "9d8419ae066f8832": "Neu anordnen",
   "a0e3354bdf2fe7d5": "Anheften",
@@ -23412,5 +23411,17 @@
   "5d17cc8341b19ee1": "Thread-Link",
   "1d0c0c1419decff5": "Anheften",
   "aefb74928bd5de6a": "Erledigen",
-  "4412f47232ce48f8": "Übergeben"
+  "4412f47232ce48f8": "Übergeben",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " Thread mit Pull Request"],
+        "other": [["shown"], " Threads mit Pull Request"]
+      }
+    ]
+  ],
+  "41c31c6ea26aba37": "Organisieren",
+  "cdba86ce40c29852": "Übergeben"
 }

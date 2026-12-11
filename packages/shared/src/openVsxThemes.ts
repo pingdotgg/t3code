@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off globalTimers:off -- Plain-promise browser clients call this; it is not an Effect service.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-timers -- Plain-promise browser clients call this; it is not an Effect service.
 import { sha256 } from "@noble/hashes/sha2";
 import JSZip from "jszip";
 import { parse, type ParseError } from "jsonc-parser";

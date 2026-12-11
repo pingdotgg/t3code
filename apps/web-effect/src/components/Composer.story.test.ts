@@ -94,7 +94,7 @@ const notice: ProviderStatusNotice = {
 };
 
 it.effect("dismissing a provider notice writes the session's dismissals, not module state", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])
@@ -123,7 +123,7 @@ it.effect("dismissing a provider notice writes the session's dismissals, not mod
 );
 
 it.effect("a provider Welcome can set up opens Welcome for it on its computer (#49783)", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])
@@ -148,7 +148,7 @@ it.effect("a provider Welcome can set up opens Welcome for it on its computer (#
 );
 
 it.effect("a parent's ask edits the draft once and is acknowledged by its seq", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])
@@ -164,7 +164,7 @@ it.effect("a parent's ask edits the draft once and is acknowledged by its seq", 
 );
 
 it.effect("Edit from here puts a message's terminal excerpt back under its chip, as apps/web", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])
@@ -195,7 +195,7 @@ it.effect("Edit from here puts a message's terminal excerpt back under its chip,
 );
 
 it.effect("a stash naming an unlinked machine's thread stays put, as apps/web", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const elsewhere = EnvironmentId.make("env-elsewhere");
     const entry = {
       id: "stash-1",
@@ -239,7 +239,7 @@ it.effect("a stash naming an unlinked machine's thread stays put, as apps/web", 
 );
 
 it.effect("a template's Use template adds its prompt once at the draft's end, as apps/web", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])
@@ -268,7 +268,7 @@ it.effect("a template's Use template adds its prompt once at the draft's end, as
 );
 
 it.effect("a pull request panel's ask joins the draft after what is typed, as apps/web", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])
@@ -298,7 +298,7 @@ it.effect("a pull request panel's ask joins the draft after what is typed, as ap
 );
 
 it.effect("a rewound file's chip shows its upload, not an unavailable context", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])
@@ -346,7 +346,7 @@ it.effect("a rewound file's chip shows its upload, not an unavailable context", 
 it.effect(
   "moving a draft to another machine clears its stale uploads, and moving back restores them",
   () =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       const other = EnvironmentId.make("environment-other");
       const s = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
@@ -438,7 +438,7 @@ it.effect(
 );
 
 it.effect("a reloaded draft's image goes up again on the new machine from its kept bytes", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const other = EnvironmentId.make("environment-other");
     const image = {
       type: "image" as const,
@@ -484,7 +484,7 @@ it.effect("a reloaded draft's image goes up again on the new machine from its ke
 it.effect(
   "an image pasted over selected text takes its place as a chip, as apps/web (#51660)",
   () =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       const s = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
         .shared(CodexFeedbackSubmissions, [])
@@ -508,7 +508,7 @@ it.effect(
 );
 
 it.effect("an image keeps its uploaded bytes when its own read is late, or it is a capture", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])
@@ -566,7 +566,7 @@ it.effect("an image keeps its uploaded bytes when its own read is late, or it is
 );
 
 it.effect("a draft saved while a file was uploading reloads with that file to attach again", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])
@@ -612,7 +612,7 @@ it.effect("a draft saved while a file was uploading reloads with that file to at
 it.effect(
   "a draft saved while an image was uploading reloads with that image uploading again",
   () =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       const s = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
         .shared(CodexFeedbackSubmissions, [])
@@ -909,7 +909,7 @@ it("a recalled message ending in a file chip gets the space that keeps it a chip
 });
 
 it.effect("a desktop capture keeps its window details once its upload lands", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])

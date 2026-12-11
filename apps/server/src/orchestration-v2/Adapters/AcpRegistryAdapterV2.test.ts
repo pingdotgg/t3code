@@ -1319,10 +1319,7 @@ describe("AcpRegistryAdapterV2", () => {
         undefined,
         false,
       );
-      assert.isUndefined(
-        fallback.runtime.hasPendingBackgroundWork,
-        "an adapter without a continuation dispatcher must use ordinary prompt completion",
-      );
+      assert.isFalse(yield* fallback.runtime.hasPendingBackgroundWork!);
       yield* fallback.runtime.startTurn(fallback.turnInput(1));
       const completed = yield* fallback.until((event) => event.type === "turn.terminal");
       assert.isTrue(
@@ -2453,7 +2450,7 @@ describe("AcpRegistryAdapterV2", () => {
       const terminal = events.at(-1);
       if (terminal?.type !== "turn.terminal") throw new Error("Missing root terminal");
       const cards = events.flatMap((event) => (event.type === "subagent.updated" ? [event] : []));
-      assert.deepEqual([...new Set(cards.map((event) => event.subagent.id))].length, 1);
+      assert.deepEqual(new Set(cards.map((event) => event.subagent.id)).size, 1);
       assert.equal(cards.at(-1)?.subagent.status, "completed");
       assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerTest)),

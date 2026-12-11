@@ -1012,6 +1012,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         CommittedFontFamily: ($, { key }) => {
           if (!$.model.fonts.edited.includes(key)) return $;
           const fonts = FontFamilyValidation.blur($.model.fonts, key);
+          // oxlint-disable-next-line typescript/no-unsafe-enum-assignment -- key is a FontFamilyKey, the literal union the validation's fields are keyed by
           const field = validateFonts(fonts, $.queries).fields[key];
           if (field._tag === "Validating") {
             return $.evolve({
@@ -1027,6 +1028,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         },
         CheckedFontFamily: ($, { key }) => {
           if (!$.model.pendingFonts.includes(key)) return $;
+          // oxlint-disable-next-line typescript/no-unsafe-enum-assignment -- key is a FontFamilyKey, the literal union the validation's fields are keyed by
           const field = validateFonts($.model.fonts, $.queries).fields[key];
           if (field._tag === "Validating") return $;
           const pendingFonts = $.model.pendingFonts.filter((name) => name !== key);

@@ -661,7 +661,7 @@ export const BrowserProfiles = Html.component({
         model.importing === null
           ? null
           : BrowserImportWizard(h, {
-              key: `${model.importing.source.id}`,
+              key: model.importing.source.id,
               props: {
                 source: model.importing.source,
                 environmentId: model.importing.environment.environmentId,

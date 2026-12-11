@@ -341,7 +341,7 @@ export function projectAgentsEnvironment(config: ServerConfigValue): AgentsEnvir
     environmentId: config.environment.environmentId,
     environmentLabel: config.environment.label,
     serverVersion: config.environment.serverVersion,
-    platform: `${config.environment.platform.os}`,
+    platform: config.environment.platform.os,
     cwd: config.cwd,
     providers: config.providers.map(projectLiveProvider),
     providerInstances: settings.providerInstances,

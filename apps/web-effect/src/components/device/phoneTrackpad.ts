@@ -1,5 +1,4 @@
 // Copied from apps/web/src/components/device/phoneTrackpad.ts (framework-free; apps/web is not importable here).
-// @effect-diagnostics globalTimers:off - Canvas-local wheel gesture expiry.
 import {
   phoneWheelNavigation,
   type createPhoneInteraction,

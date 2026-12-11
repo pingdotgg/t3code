@@ -598,7 +598,7 @@ export const ComposerBlockExtensions = [
 ];
 
 function randomNodeKey(): string {
-  // @effect-diagnostics-next-line globalRandom:off - ProseMirror node keys are built outside Effect.
+  // oxlint-disable-next-line effecttsgo/global-random -- ProseMirror node keys are built outside Effect.
   return `tiptap-${Math.random().toString(36).slice(2)}`;
 }
 
@@ -676,7 +676,7 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       handleDOMEvents: {
         // ProseMirror tags the DOM flush after compositionend as composition, so nothing else would normalize.
         compositionend(view) {
-          // @effect-diagnostics-next-line globalTimers:off - a ProseMirror DOM handler, outside Effect.
+          // oxlint-disable-next-line effecttsgo/global-timers -- a ProseMirror DOM handler, outside Effect.
           setTimeout(() => {
             if (!view.isDestroyed && !view.composing && pending.size > 0) {
               view.dispatch(view.state.tr);
