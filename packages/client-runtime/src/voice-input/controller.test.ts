@@ -271,6 +271,20 @@ describe("VoiceInputController", () => {
     expect(denied.recorder.record).not.toHaveBeenCalled();
   });
 
+  it("says no microphone was found when capture has no input device", async () => {
+    const harness = createHarness();
+    harness.recorder.prepareToRecordAsync.mockRejectedValueOnce(
+      new DOMException("Requested device not found", "NotFoundError"),
+    );
+    await harness.controller.start();
+    const state = harness.controller.currentState;
+    expect(state.phase).toBe("error");
+    expect(state.errorCode).not.toBe("start-failed");
+    expect(state.error).toMatch(/no microphone/i);
+    expect(state.errorAction).toBe("settings");
+    expect(harness.recorder.record).not.toHaveBeenCalled();
+  });
+
   it("records without a duration limit and commits one final transcript", async () => {
     const harness = createHarness();
     await harness.controller.start();
