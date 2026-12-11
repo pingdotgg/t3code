@@ -206,6 +206,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   /** apps/web's workspace mutation id for the thread's checkout moved, or was first seen. */
   ChangedWorkspaceRevision: { cwd: Schema.String, revision: Schema.NullOr(Schema.String) },
   RequestedFloatPreview: { tabId: Schema.String },
+  /** An agent or another client revealed one of this thread's browser tabs. */
+  RevealedPreviewTab: { tabId: Schema.String, force: Schema.Boolean, known: Schema.Boolean },
   ClosedFloatingPreview: {},
   /** The device this thread floats over its chat, as apps/web's floating devices hold it. */
   ChangedFloatingDevice: { target: Schema.NullOr(DeviceTabTarget) },

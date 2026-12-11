@@ -2,6 +2,7 @@ import {
   type ChatAttachment,
   CheckpointId,
   CheckpointScopeId,
+  DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
   GuestMessageId,
   isProviderDriverKind,
   type OrchestrationV2Subagent,
@@ -134,7 +135,9 @@ import {
   CloseFloatingDevice,
   ExpandFloatingDevice,
   floatingDevicesAtom,
+  savedPanelTabIds,
 } from "./device/agentOpenedDevices.ts";
+import { agentRevealedPreviews, revealAction } from "./preview/agentRevealedPreviews.ts";
 import { DeviceTabTarget } from "./device/deviceTarget.ts";
 import type { DiffFileEntry } from "./DiffView.ts";
 import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
@@ -3266,6 +3269,24 @@ const ThreadViewBase = Html.component({
         $.evolve({ floatingPreviewTabId: tabId })
           .run(...closingFloatingDevice($.props, $.model))
           .emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+      RevealedPreviewTab: ($, { tabId, force, known }) => {
+        const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
+        const action = revealAction({
+          autoShow:
+            settings?.browserAutoShowFloatingPreview ?? DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
+          force,
+          inPanel: known && savedPanelTabIds($.props.threadId).includes(`browser:${tabId}`),
+          panelOpen: $.props.diffPanelOpen,
+        });
+        if (action === "show-panel") {
+          return $.props.diffPanelOpen ? $ : $.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+        }
+        return action === "float"
+          ? $.evolve({ floatingPreviewTabId: tabId }).run(
+              ...closingFloatingDevice($.props, $.model),
+            )
+          : $;
+      },
       ChangedFloatingDevice: ($, { target }) =>
         target === null
           ? $.evolve({ floatingDevice: null })
@@ -3301,6 +3322,12 @@ const ThreadViewBase = Html.component({
       const keybindings = keybindingsOf(queries.config);
       const onScreen = props.onScreen !== false;
       return [
+        onScreen &&
+          Subscription.make(`revealed-previews:${props.threadId}`, props.threadId, (threadId) =>
+            agentRevealedPreviews(threadId).pipe(
+              Stream.map((revealed) => ThreadViewMessage.RevealedPreviewTab(revealed)),
+            ),
+          ),
         onScreen &&
           Subscription.make("floating-device", threadKeyOf(props), (key) =>
             Stream.unwrap(
