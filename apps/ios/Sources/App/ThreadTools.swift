@@ -1,5 +1,19 @@
 import UIKit
 
+extension ChatController {
+    // A move can reach the conversation before the new project reaches the inbox.
+    var checkoutProject: String? {
+        guard thread == nil || thread?.projectId == project.id, !project.title.isEmpty else { return nil }
+        return project.title
+    }
+
+    var checkoutLabel: String {
+        let name = checkoutProject ?? CheckoutPath.folderName(cwd)
+        let branch = thread?.branch ?? composer.selectedWorkspace?["branch"].string
+        return visibleApprovalText([machineName, name, branch].compactMap { $0 }.joined(separator: " · "))
+    }
+}
+
 // Keep the stacks for one conversation. Only the selected stack is attached,
 // so terminal, browser and Git subscriptions follow normal appearance events.
 final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
@@ -305,7 +319,6 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     static func menu(for chat: ChatController, from page: UIViewController? = nil) -> UIMenu {
         let directory = chat.cwd
-        let checkout = directory.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? directory
         let current = chat.threadTools?.activeTool ?? chat.workspace?.hiddenTool
         let available = chat.workspace?.availableActions(for: chat) ?? []
         var actions: [UIAction] = []
@@ -324,7 +337,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
                 else if chat.threadTools?.activeTool != tool { workspace.runTool(tool, from: chat) }
             })
         }
-        return UIMenu(title: "\(chat.machineName) · \(checkout)", options: .displayInline, children: actions)
+        return UIMenu(title: chat.checkoutLabel, options: .displayInline, children: actions)
     }
 
     func machineName(for environment: SavedEnvironment) -> String {
@@ -335,13 +348,31 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         workspace?.placeSheet(page, leading: false)
     }
 
+    func checkoutName(rpc: RPCClient, directory: String) -> String {
+        guard let source, source.rpc === rpc, source.cwd.utf8.elementsEqual(directory.utf8),
+              let name = source.checkoutProject else { return CheckoutPath.folderName(directory) }
+        return name
+    }
+
     func updateMachineSubtitle(_ page: UIViewController) {
-        if #available(iOS 26, *), let workspace {
-            let machine = machineName(for: workspace.environment)
-            let detail = (page as? SourceFileViewController)?.fileSubtitle
-                ?? (page as? TerminalViewController)?.projectTitle
-                ?? (page as? TimelineToolController)?.statusText
-            page.navigationItem.setMachineSubtitle(machine, in: detail.map { "\(machine) · \($0)" } ?? machine)
+        guard let workspace else { return }
+        let machine = machineName(for: workspace.environment)
+        let detail: String?
+        switch page {
+        case let file as SourceFileViewController: detail = file.fileSubtitle
+        case let terminal as TerminalViewController: detail = terminal.projectTitle
+        case let tool as TimelineToolController: detail = tool.statusText
+        case let git as GitViewController: detail = git.repositoryName
+        default:
+            let files = (page as? FilesViewController)?.files ?? (page as? FileCopyViewController)?.files
+                ?? (page as? GitReviewViewController)?.workspace ?? (page as? GitDiffViewController)?.workspace
+            detail = files.map { checkoutName(rpc: $0.rpc, directory: $0.cwd) }
+        }
+        let location = detail.map { "\(machine) · \($0)" } ?? machine
+        if #available(iOS 26, *) {
+            page.navigationItem.setMachineSubtitle(machine, in: location)
+        } else if page is TerminalViewController || (detail != nil && !(page is SourceFileViewController) && !(page is TimelineToolController)) {
+            page.navigationItem.prompt = location
         }
     }
 

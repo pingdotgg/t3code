@@ -666,6 +666,10 @@ struct CheckoutPath {
 
     static func root(_ cwd: String) -> String? { CheckoutPath(cwd)?.name }
 
+    static func folderName(_ path: String) -> String {
+        path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
+    }
+
     static func clipboardPaths(_ path: String, in cwd: String) -> (full: String, relative: String?)? {
         let file = WorkspaceFiles.isAbsolute(path) ? CheckoutPath(path) : CheckoutPath(cwd, path: path)
         guard let file, !file.parts.isEmpty else { return nil }

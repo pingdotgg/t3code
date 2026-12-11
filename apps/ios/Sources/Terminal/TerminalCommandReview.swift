@@ -52,7 +52,7 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
             label.numberOfLines = 0
         }
         updateDisclosure()
-        destination(machine: chat.machineName, folder: chat.cwd)
+        destination(machine: chat.machineName, project: chat.checkoutProject, folder: chat.cwd)
         addArrangedSubview(target)
         addArrangedSubview(directory)
 
@@ -100,9 +100,8 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
         target.configuration?.image = UIImage(systemName: directory.isHidden ? "chevron.down" : "chevron.up")
     }
 
-    private func destination(machine: String, folder: String, label: String? = nil) {
-        let checkout = folder.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? folder
-        let title = [machine, checkout, label].compactMap { $0 }.joined(separator: " · ")
+    private func destination(machine: String, project: String? = nil, folder: String, label: String? = nil) {
+        let title = [machine, project ?? CheckoutPath.folderName(folder), label].compactMap { $0 }.joined(separator: " · ")
         target.configuration?.title = visibleApprovalText(title)
         directory.text = visibleApprovalText(String(localized: "Started in \(folder)"))
         target.accessibilityValue = directory.text
@@ -117,8 +116,8 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
         update()
     }
 
-    func show(machine: String, folder: String, label: String, chat: ChatController, writer: TerminalWriter, problem: String?) {
-        destination(machine: machine, folder: folder, label: label)
+    func show(machine: String, project: String?, folder: String, label: String, chat: ChatController, writer: TerminalWriter, problem: String?) {
+        destination(machine: machine, project: project, folder: folder, label: label)
         ready = problem == nil
         if hint.isHidden { hint.isHidden = false }
         if let problem {

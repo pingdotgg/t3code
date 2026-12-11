@@ -137,12 +137,11 @@ struct TerminalScriptRun {
         let multiline = script.command.utf8.contains(10)
         if !confirmed, draft != nil || multiline {
             let label = visibleApprovalText(script.label)
-            let destination = visibleApprovalText("\(chat.machineName)\n\(directory)")
-            var details: [String] = []
+            var details = [chat.checkoutLabel]
             if draft != nil { details.append(String(localized: "Edits on this device won’t be included.")) }
             if multiline {
                 details.append(String(localized: "Each line can run a command or send input to a running program."))
-                details.append(destination)
+                details.append(visibleApprovalText(directory))
                 details.append(script.command.replacingOccurrences(of: "\r\n", with: "\n"))
             }
             let title = draft == nil ? String(localized: "Run \(label)") : String(localized: "Scripts use saved files") + "\n" + label
@@ -212,7 +211,9 @@ extension ChatController {
             guard terminal != nil else { return nil }
             items.append(UIAction(title: String(localized: "No project scripts"), attributes: .disabled) { _ in })
         }
-        return UIMenu(title: String(localized: "Run script"), image: UIImage(systemName: "play"),
+        let location = [project.title, thread?.branch].compactMap { $0 }.joined(separator: " · ")
+        let heading = terminal == nil ? String(localized: "Run script") : String(localized: "Run script") + " · " + visibleApprovalText(location)
+        return UIMenu(title: heading, image: UIImage(systemName: "play"),
                       options: terminal == nil ? [] : .displayInline, children: items)
     }
 }

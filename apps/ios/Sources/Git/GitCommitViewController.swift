@@ -21,6 +21,7 @@ struct GitCommitDraft {
 }
 
 final class GitCommitViewController: UITableViewController {
+    private let destination: String
     private let branch: String?
     private let paths: [String]
     private let action: GitCommitAction
@@ -32,9 +33,10 @@ final class GitCommitViewController: UITableViewController {
     private let createBranch = UISwitch()
 
     init(
-        branch: String?, paths: [String], action: GitCommitAction, isDefault: Bool, canCreateBranch: Bool,
+        destination: String, branch: String?, paths: [String], action: GitCommitAction, isDefault: Bool, canCreateBranch: Bool,
         draft: GitCommitDraft?, submit: @escaping (GitCommitDraft) -> Void
     ) {
+        self.destination = destination
         self.branch = branch
         self.paths = paths
         self.action = action
@@ -55,6 +57,8 @@ final class GitCommitViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = branch ?? "HEAD"
+        if #available(iOS 26, *) { navigationItem.subtitle = destination }
+        else { navigationItem.prompt = destination }
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .cancel,
             primaryAction: UIAction { [weak self] _ in
@@ -161,8 +165,8 @@ final class GitCommitViewController: UITableViewController {
         let draft = GitCommitDraft(
             message: message.text.trimmingCharacters(in: .whitespacesAndNewlines),
             paths: all ? [] : selected, newBranch: createBranch.isOn)
-        let name = branch ?? "HEAD"
-        let destination =
+        let name = visibleApprovalText(branch ?? "HEAD")
+        let target =
             draft.newBranch
             ? String(localized: "Create a branch from \(name).")
             : isDefault ? String(localized: "This changes the default branch \(name).") : String(localized: "Use \(name).")
@@ -171,7 +175,7 @@ final class GitCommitViewController: UITableViewController {
             ? String(localized: "Include all current changes in this repository.")
             : String(localized: "Include changes in the selected files (\(selected.count)).")
         let alert = UIAlertController(
-            title: action.title, message: [destination, scope].joined(separator: "\n"), preferredStyle: .alert)
+            title: action.title, message: [destination, target, scope].joined(separator: "\n"), preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(
             UIAlertAction(title: String(localized: "Continue"), style: .default) { [weak self] _ in

@@ -14,7 +14,7 @@ final class FileCopyViewController: UITableViewController {
 
     private let name = ProjectField()
     private let folder: String
-    private let files: WorkspaceFiles
+    let files: WorkspaceFiles
     private let directory: String
     private let contents: Contents
     private let create: (String, String?) async -> Result<SourceFileViewController, Failure>

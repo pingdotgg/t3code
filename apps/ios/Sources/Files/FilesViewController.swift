@@ -107,7 +107,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         refresh()
     }
 
-    private let files: WorkspaceFiles
+    let files: WorkspaceFiles
     private let directory: String
     private let search = UISearchBar()
     private let searchHeader = UIView()

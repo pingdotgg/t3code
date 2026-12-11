@@ -203,6 +203,17 @@ final class GitViewController: UITableViewController {
     }
 
     private var branch: String? { local["refName"].string }
+    var repositoryName: String {
+        guard let tools = navigationController as? ThreadTools, let project, project.id == tools.source?.project.id
+        else { return CheckoutPath.folderName(cwd) }
+        return tools.checkoutName(rpc: rpc, directory: cwd)
+    }
+
+    private var destination: String {
+        let machine = (navigationController as? ThreadTools)?.machineName(for: environment) ?? environment.name
+        return visibleApprovalText("\(machine) · \(repositoryName)")
+    }
+
     private var canWrite: Bool { permissions.contains("source-control:write") }
     private var canSwitch: Bool {
         canWrite && !isRunning && (threadID == nil || permissions.contains("orchestration:operate"))
@@ -559,11 +570,11 @@ extension GitViewController {
 
     private func showActions() {
         guard canWrite, activity == nil else { return }
-        let sheet = UIAlertController(title: branch ?? "HEAD", message: nil, preferredStyle: .actionSheet)
+        let sheet = UIAlertController(title: branch ?? "HEAD", message: destination, preferredStyle: .actionSheet)
         func add(_ title: String, _ run: @escaping () -> Void) {
             sheet.addAction(
-                UIAlertAction(title: title, style: .default) { [weak self, cwd] _ in
-                    if self?.cwd == cwd { run() }
+                UIAlertAction(title: title, style: .default) { [weak self, cwd, branch] _ in
+                    if let self, self.cwd == cwd, self.branch == branch { run() }
                 })
         }
         if !(local["workingTree"]["files"].array ?? []).isEmpty {
@@ -617,7 +628,7 @@ extension GitViewController {
     }
 
     private func confirm(_ title: String, _ message: String, action: @escaping () -> Void) {
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        let alert = UIAlertController(title: title, message: destination + "\n" + message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(
             UIAlertAction(title: String(localized: "Continue"), style: .default) { [weak self, cwd] _ in
@@ -629,7 +640,7 @@ extension GitViewController {
     private func chooseBranch() {
         guard canSwitch, activity == nil else { return }
         let picker = GitBranchViewController(
-            rpc: rpc, cwd: cwd, projectRoot: threadID == nil ? nil : project?.workspaceRoot,
+            rpc: rpc, cwd: cwd, destination: destination, projectRoot: threadID == nil ? nil : project?.workspaceRoot,
             currentBranch: branch, isRepo: local["isRepo"].bool == true
         ) { [weak self, cwd, threadID] choice in
             guard let self, canSwitch, self.cwd == cwd, self.threadID == threadID else { return }
@@ -692,7 +703,7 @@ extension GitViewController {
         let paths = (local["workingTree"]["files"].array ?? []).compactMap { $0["path"].string }
         let draft = failedCommit?.branch == branch ? failedCommit?.draft : nil
         let picker = GitCommitViewController(
-            branch: branch, paths: paths, action: action,
+            destination: destination, branch: branch, paths: paths, action: action,
             isDefault: local["isDefaultRef"].bool == true, canCreateBranch: canSwitch,
             draft: draft
         ) { [weak self, branch, cwd] draft in

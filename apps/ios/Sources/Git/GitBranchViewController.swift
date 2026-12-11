@@ -3,6 +3,7 @@ import UIKit
 final class GitBranchViewController: UITableViewController, UISearchResultsUpdating {
     private let rpc: RPCClient
     private let cwd: String
+    private let destination: String
     private let projectRoot: String?
     private let currentBranch: String?
     private let isRepo: Bool
@@ -14,7 +15,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     private var task: Task<Void, Never>?
 
     init(
-        rpc: RPCClient, cwd: String, projectRoot: String?, currentBranch: String?, isRepo: Bool,
+        rpc: RPCClient, cwd: String, destination: String, projectRoot: String?, currentBranch: String?, isRepo: Bool,
         select: @escaping (GitBranchChoice) -> Void
     ) {
         self.isRepo = isRepo
@@ -22,6 +23,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
         self.currentBranch = currentBranch
         self.rpc = rpc
         self.cwd = cwd
+        self.destination = destination
         self.select = select
         super.init(style: .plain)
     }
@@ -32,6 +34,8 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "Branches")
+        if #available(iOS 26, *) { navigationItem.subtitle = destination }
+        else { navigationItem.prompt = destination }
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .cancel,
             primaryAction: UIAction { [weak self] _ in
@@ -183,7 +187,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     private func confirmMove(_ choice: GitBranchChoice, path: String) {
         let alert = UIAlertController(
             title: String(localized: "Move this thread?"),
-            message: String(localized: "Future messages will use \(path). Uncommitted files stay in their current folder."),
+            message: destination + "\n" + String(localized: "Future messages will use \(path). Uncommitted files stay in their current folder."),
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(
@@ -194,7 +198,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     private func newWorktree() {
         let alert = UIAlertController(
             title: String(localized: "New worktree"),
-            message: String(localized: "Move this thread to the new worktree. Uncommitted files stay here."),
+            message: destination + "\n" + String(localized: "Move this thread to the new worktree. Uncommitted files stay here."),
             preferredStyle: .alert)
         alert.addTextField { [currentBranch] field in
             field.placeholder = String(localized: "Base branch")
@@ -237,7 +241,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     private func confirm(_ branch: String?) {
         let title =
             branch.map { String(localized: "Switch to \($0)?") } ?? String(localized: "Create and switch to a new branch?")
-        let alert = UIAlertController(title: title, message: cwd, preferredStyle: .alert)
+        let alert = UIAlertController(title: title, message: destination + "\n" + cwd, preferredStyle: .alert)
         if branch == nil {
             alert.addTextField { [query] field in
                 field.text = query

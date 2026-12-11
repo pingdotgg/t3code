@@ -109,6 +109,14 @@ struct TerminalTab: Equatable {
         guard parts.count >= 2, parts[0] == "term" || parts[0] == "terminal" else { return nil }
         return Int(parts[1])
     }
+
+    func startingFolder(in checkout: String) -> String {
+        // UIKit cuts a menu subtitle at the end. Keep the part that identifies the tab.
+        if let relative = CheckoutPath.clipboardPaths(cwd, in: checkout)?.relative {
+            return "./" + relative
+        }
+        return cwd.count > 36 ? "…/" + CheckoutPath.folderName(cwd) : cwd
+    }
 }
 
 struct DiagnosticColumn {

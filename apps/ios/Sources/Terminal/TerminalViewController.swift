@@ -669,14 +669,30 @@ final class TerminalViewController: UIViewController {
         (navigationController as? ThreadTools)?.updateMachineSubtitle(self)
         var choices = sessions.tabs.map { tab in
             let result = delivery?.id == tab.id ? delivery?.state : nil
-            return UIAction(
-                title: tab.label, subtitle: result?.title ?? (tab.running ? tab.cwd : String(localized: "Exited")),
+            let folder = visibleApprovalText(tab.startingFolder(in: cwd))
+            let action = UIAction(
+                title: tab.label, subtitle: result?.title ?? (tab.running ? String(localized: "Started in \(folder)") : String(localized: "Exited")),
                 image: result == nil || result == .sending ? nil : UIImage(systemName: "exclamationmark.triangle"),
                 state: tab.id == selection ? .on : .off
             ) { [weak self] _ in
                 guard let self, selection != tab.id, sessions.tabs.contains(tab) else { return }
                 attach(tab.id)
             }
+            if result == nil && tab.running { action.accessibilityValue = visibleApprovalText(tab.cwd) }
+            return action
+        }
+        if let tab = attached?.tab, tab.id == selection {
+            choices.append(UIAction(title: String(localized: "Folder path"), image: UIImage(systemName: "folder")) {
+                [weak self] _ in
+                guard let self, attached?.tab == tab else { return }
+                let path = visibleApprovalText(tab.cwd)
+                let alert = UIAlertController(title: tabLabel, message: String(localized: "Started in \(path)"), preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: String(localized: "Copy full path"), style: .default) { _ in
+                    UIPasteboard.general.string = tab.cwd
+                })
+                alert.addAction(UIAlertAction(title: String(localized: "Close"), style: .cancel))
+                present(alert, animated: true)
+            })
         }
         if canOperate {
             choices.append(
@@ -828,9 +844,7 @@ final class TerminalViewController: UIViewController {
     // The tab can predate a move to another checkout. Its shell can also change
     // directory, so identify the owning project without promising the current path.
     var projectTitle: String? {
-        guard let chat = terminalChat, chat.thread?.projectId == chat.project.id,
-              !chat.project.title.isEmpty else { return nil }
-        return chat.project.title
+        terminalChat?.checkoutProject
     }
 
     private func attachAction(for text: String) -> UIAction? {
@@ -867,8 +881,7 @@ final class TerminalViewController: UIViewController {
 
     private func fileActions(in text: String) -> [UIMenuElement] {
         guard let chat = fileChat, let subscription = attached?.subscription, CheckoutPath.root(cwd) != nil else { return [] }
-        let checkout = cwd.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? cwd
-        let destination = visibleApprovalText("\(chat.machineName) · \(checkout)")
+        let destination = chat.checkoutLabel
         let files = WorkspaceFiles(rpc: rpc, environment: chat.environment, cwd: cwd)
         let current = { [weak self, weak chat] () -> ChatController? in
             guard let self, let chat, fileChat === chat, attached?.subscription == subscription else { return nil }
@@ -948,7 +961,7 @@ final class TerminalViewController: UIViewController {
         } else {
             problem = nil
         }
-        command.show(machine: machine, folder: attached.cwd, label: tabLabel, chat: chat, writer: writer, problem: problem)
+        command.show(machine: machine, project: projectTitle, folder: attached.cwd, label: tabLabel, chat: chat, writer: writer, problem: problem)
         return problem == nil ? (chat, writer) : nil
     }
 

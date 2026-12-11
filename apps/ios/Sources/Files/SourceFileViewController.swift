@@ -747,10 +747,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private var displayPath: String { editKey.path(in: files.environment.id, cwd: files.cwd) ?? path }
 
-    var destination: String { "\(machine)\n\(files.cwd)\n\(displayPath)" }
+    var destination: String { "\(machine) · \(fileLocation)\n\(files.cwd)\n\(displayPath)" }
 
     private var checkoutName: String {
-        files.cwd.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? files.cwd
+        CheckoutPath.folderName(files.cwd)
     }
 
     private var fileStatus: String? {
@@ -764,11 +764,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if WorkspaceFiles.isAbsolute(path) {
             return path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).dropLast().last.map(String.init) ?? checkoutName
         }
-        // An editor can move between tool stacks. Only name a project that still owns this checkout.
-        guard let chat = (navigationController as? ThreadTools)?.source, chat.environment.id == files.environment.id,
-              chat.cwd.utf8.elementsEqual(files.cwd.utf8), chat.thread == nil || chat.thread?.projectId == chat.project.id,
-              !chat.project.title.isEmpty else { return checkoutName }
-        return chat.project.title
+        return (navigationController as? ThreadTools)?.checkoutName(rpc: files.rpc, directory: files.cwd) ?? checkoutName
     }
 
     var fileSubtitle: String {
@@ -812,7 +808,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return "\(machine) · \(folder)"
     }
 
-    private var fileIdentity: String { "\(machine) · \(checkoutName)/\(displayPath)" }
+    private var fileIdentity: String { "\(machine) · \(fileLocation) · \(checkoutName)/\(displayPath)" }
 
     private var savePolicy: FileEdits.SavePolicy {
         FileEdits.savePolicy(environment: files.environment.id, cwd: files.cwd, path: path)

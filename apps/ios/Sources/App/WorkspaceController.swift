@@ -1259,6 +1259,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sidebar.setOnline(shellReady)
         refreshThreadHistory()
         updatePressure()
+        chat?.threadTools?.refreshLocation()
         (chat?.threadTools?.topViewController as? SourceFileViewController)?.refreshAgentActivity()
         updateWorkspaceButtons()
         for page in openChats { page.threadTools?.updateButtons() }
