@@ -2037,3 +2037,139 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 });
+
+it.layer(layer)("fallback branch conflict and shallow recovery", (it) => {
+  it.effect(
+    "creates a fallback branch instead of refusing when target branch is checked out or diverged",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const handoff = yield* HandoffGit.HandoffGit;
+          const { root, laptop, box, outDir } = yield* repos;
+
+          // Make a local unpushed commit on laptop `main`, which `box` already has checked out.
+          yield* fileSystem.writeFileString(
+            path.join(laptop, "app.ts"),
+            "export const version = 10;\n",
+          );
+          yield* sh(laptop, ["commit", "--quiet", "-am", "local commit on main"]);
+          yield* fileSystem.writeFileString(path.join(laptop, "dirty.txt"), "uncommitted\n");
+
+          const packed = yield* handoff.pack({ cwd: laptop, handoffId: "aa11bb223344", outDir });
+          assert.equal(packed.branch, "main");
+
+          const worktreePath = path.join(root, "box-main-fallback");
+          const applied = yield* handoff.apply({
+            repoRoot: box,
+            worktreePath,
+            handoffId: "aa11bb223344",
+            bundlePath: packed.bundlePath,
+            branch: packed.branch,
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+            branchConflict: "fallback",
+          });
+          assert.equal(applied.branch, "main-handoff-aa11bb");
+          assert.equal(
+            yield* sh(worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"]),
+            "main-handoff-aa11bb",
+          );
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(worktreePath, "app.ts")),
+            "export const version = 10;\n",
+          );
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(worktreePath, "dirty.txt")),
+            "uncommitted\n",
+          );
+          assert.deepEqual(yield* status(worktreePath), ["?? dirty.txt"]);
+
+          // Moving back / round-tripping strips the trailing `-handoff-<6hex>` before adding the new one
+          // when that branch name is diverged or checked out on the destination.
+          yield* sh(laptop, ["checkout", "--quiet", "-b", "main-handoff-aa11bb"]);
+          yield* fileSystem.writeFileString(path.join(laptop, "diverged.txt"), "diverged\n");
+          yield* sh(laptop, ["add", "diverged.txt"]);
+          yield* sh(laptop, ["commit", "--quiet", "-m", "diverged commit"]);
+          yield* sh(laptop, ["checkout", "--quiet", "main"]);
+          const secondPacked = yield* handoff.pack({
+            cwd: worktreePath,
+            handoffId: "cc55dd667788",
+            outDir,
+          });
+          const roundTripPath = path.join(root, "laptop-roundtrip");
+          const roundTripped = yield* handoff.apply({
+            repoRoot: laptop,
+            worktreePath: roundTripPath,
+            handoffId: "cc55dd667788",
+            bundlePath: secondPacked.bundlePath,
+            branch: secondPacked.branch,
+            tip: secondPacked.tip,
+            snapshot: secondPacked.snapshot,
+            branchConflict: "fallback",
+          });
+          assert.equal(roundTripped.branch, "main-handoff-cc55dd");
+
+          // `undo` removes the fallback worktree and deletes its fallback branch, leaving existing branches alone.
+          yield* roundTripped.undo;
+          assert.isFalse(yield* fileSystem.exists(roundTripPath));
+          assert.equal(yield* sh(laptop, ["branch", "--list", "main-handoff-cc55dd"]), "");
+          assert.notEqual(yield* sh(laptop, ["branch", "--list", "main-handoff-aa11bb"]), "");
+        }),
+      ),
+  );
+
+  it.effect("recovers from a single-branch shallow target clone by unshallowing base commits", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { root, origin, laptop, outDir } = yield* repos;
+
+        // Advance origin on a side branch after cloning so laptop has a pushed commit not in shallow box.
+        const shallowBox = path.join(root, "box-shallow");
+        yield* sh(root, [
+          "clone",
+          "--quiet",
+          "--depth=1",
+          "--single-branch",
+          `file://${origin}`,
+          shallowBox,
+        ]);
+
+        yield* sh(laptop, ["checkout", "--quiet", "-b", "feat/shallow"]);
+        yield* fileSystem.writeFileString(
+          path.join(laptop, "extra.ts"),
+          "export const extra = 1;\n",
+        );
+        yield* sh(laptop, ["add", "extra.ts"]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "pushed commit"]);
+        yield* sh(laptop, ["push", "--quiet", "-u", "origin", "feat/shallow"]);
+        yield* fileSystem.writeFileString(
+          path.join(laptop, "extra.ts"),
+          "export const extra = 2;\n",
+        );
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "shallow1", outDir });
+        const worktreePath = path.join(root, "box-shallow-wt");
+        const applied = yield* handoff.apply({
+          repoRoot: shallowBox,
+          worktreePath,
+          handoffId: "shallow1",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+          branchConflict: "fallback",
+        });
+        assert.equal(applied.branch, "feat/shallow");
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktreePath, "extra.ts")),
+          "export const extra = 2;\n",
+        );
+      }),
+    ),
+  );
+});

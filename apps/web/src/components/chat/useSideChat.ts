@@ -19,6 +19,7 @@ import {
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
@@ -58,6 +59,9 @@ export function useSideChat(input: {
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
+    reportFailure: false,
+  });
+  const setThreadModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
     reportFailure: false,
   });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
@@ -164,8 +168,24 @@ export function useSideChat(input: {
         return false;
       }
     } else {
+      if (
+        modelSelection !== undefined &&
+        !modelSelectionsEqual(modelSelection, sideChat.modelSelection)
+      ) {
+        const model = await setThreadModelSelection({
+          environmentId: threadRef.environmentId,
+          input: { threadId: targetThreadId, modelSelection },
+        });
+        if (model._tag === "Failure") {
+          reportFailure(model, m(msg("Could not set the side chat's model.")));
+          discard();
+          return false;
+        }
+      }
       const drafts = useComposerDraftStore.getState();
-      if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
+      if (modelSelection !== undefined) {
+        drafts.setModelSelection(targetRef, modelSelection, { replaceOptions: true });
+      }
       if (draft !== undefined) drafts.setPrompt(targetRef, draft);
     }
     useRightPanelStore.getState().openThread(threadRef, targetThreadId);

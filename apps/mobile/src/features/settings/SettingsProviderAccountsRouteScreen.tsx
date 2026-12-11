@@ -294,7 +294,16 @@ function ProviderAccount({
       ]
     : [];
   function startSignIn(methodId?: string) {
-    void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
+    void run(() =>
+      start({
+        environmentId,
+        input: {
+          instanceId,
+          callbackMode: "client",
+          ...(methodId ? { methodId } : {}),
+        },
+      }),
+    );
   }
   function signOut() {
     Dialog.alert(

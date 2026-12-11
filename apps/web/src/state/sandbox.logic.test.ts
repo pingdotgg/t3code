@@ -277,6 +277,104 @@ describe("sandbox.logic", () => {
         persistedSandboxIds: new Set([liveRelayEnv, deletedRelayEnv]),
       }),
     ).toEqual([deletedSshSandboxEnv, pairedDeletedEnv, deletedRelayEnv]);
+
+    // Paired sbx-<name>, persisted fallback labels ("modal"), double-prefixed sandboxes
+    // (sbx-infra-a1b2), and actively connected/connecting sandboxes must not be marked deleted,
+    // while genuinely removed sbx-<name> entries still clean up.
+    const hyphenPairedLiveEnv = EnvironmentId.make("env-hyphen-live");
+    const hyphenPairedDeadEnv = EnvironmentId.make("env-hyphen-dead");
+    const fallbackLabelLiveEnv = EnvironmentId.make("env-fallback-label-live");
+    const doublePrefixLiveEnv = EnvironmentId.make("env-double-prefix-live");
+    const barePrefixedLiveEnv = EnvironmentId.make("env-bare-prefixed-live");
+    const activeConnEnv = EnvironmentId.make("env-active-conn");
+    const realWorldCatalog = new Map<EnvironmentId, ConnectionCatalogEntry>([
+      [
+        hyphenPairedLiveEnv,
+        {
+          target: new BearerConnectionTarget({
+            environmentId: hyphenPairedLiveEnv,
+            label: "sbx-paired-live",
+            connectionId: "conn-hyphen-live",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+      [
+        hyphenPairedDeadEnv,
+        {
+          target: new BearerConnectionTarget({
+            environmentId: hyphenPairedDeadEnv,
+            label: "sbx-paired-dead",
+            connectionId: "conn-hyphen-dead",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+      [
+        fallbackLabelLiveEnv,
+        {
+          target: new BearerConnectionTarget({
+            environmentId: fallbackLabelLiveEnv,
+            label: "modal",
+            connectionId: "conn-fallback-label",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+      [
+        doublePrefixLiveEnv,
+        {
+          target: new BearerConnectionTarget({
+            environmentId: doublePrefixLiveEnv,
+            label: "sbx-sbx-infra-a1b2",
+            connectionId: "conn-double-prefix",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+      [
+        barePrefixedLiveEnv,
+        {
+          target: new BearerConnectionTarget({
+            environmentId: barePrefixedLiveEnv,
+            label: "sbx-infra-a1b2",
+            connectionId: "conn-bare-prefixed",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+      [
+        activeConnEnv,
+        {
+          target: new BearerConnectionTarget({
+            environmentId: activeConnEnv,
+            label: "sbx-connecting-box",
+            connectionId: "conn-active",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+    ]);
+    expect(
+      findDeletedSandboxEnvironmentIds({
+        catalogEntries: realWorldCatalog,
+        liveSandboxes: [
+          { name: "paired-live", sshHost: null },
+          { name: "modal-backed-box", sshHost: null },
+          { name: "sbx-infra-a1b2", sshHost: null },
+        ],
+        hostEnvironmentId: macEnv,
+        persistedSandboxIds: new Set([fallbackLabelLiveEnv, activeConnEnv]),
+        persistedSandboxNames: new Map([[fallbackLabelLiveEnv, "modal-backed-box"]]),
+        activeEnvironmentIds: new Set([activeConnEnv]),
+      }),
+    ).toEqual([hyphenPairedDeadEnv]);
   });
 
   it("selects disconnected connectable sandboxes while excluding connected, disabled, and unconnectable ones", () => {
@@ -511,6 +609,8 @@ describe("sandbox.logic", () => {
 describe("formatSandboxDisplayLabel", () => {
   it("formats sandbox labels by stripping leading sbx prefix and ignoring blanks", () => {
     expect(formatSandboxDisplayLabel("sbx demo")).toBe("demo");
+    expect(formatSandboxDisplayLabel("sbx-demo")).toBe("demo");
+    expect(formatSandboxDisplayLabel("sbx-sbx-infra-a1b2")).toBe("sbx-infra-a1b2");
     expect(formatSandboxDisplayLabel("SBX my-box")).toBe("my-box");
     expect(formatSandboxDisplayLabel("demo")).toBe("demo");
     expect(formatSandboxDisplayLabel("   ")).toBeNull();
@@ -570,6 +670,7 @@ describe("formatSandboxDisplayLabel", () => {
     const byName = new Map([
       ["sleeping-box", "asleep" as const],
       ["waking-box", "waking" as const],
+      ["sbx-infra-a1b2", "asleep" as const],
     ]);
     expect(
       resolveDraftSandboxIndicator({
@@ -579,6 +680,14 @@ describe("formatSandboxDisplayLabel", () => {
         sleepStateBySandboxName: byName,
       }),
     ).toEqual({ isSandbox: true, label: "sleeping-box", sleepState: "asleep" });
+    expect(
+      resolveDraftSandboxIndicator({
+        sandboxTarget: { mode: "existing", sandboxName: "sbx-infra-a1b2" },
+        isSandboxEnvironment: false,
+        environmentLabel: "MacBook",
+        sleepStateBySandboxName: byName,
+      }),
+    ).toEqual({ isSandbox: true, label: "sbx-infra-a1b2", sleepState: "asleep" });
     expect(
       resolveDraftSandboxIndicator({
         sandboxTarget: { mode: "local" },

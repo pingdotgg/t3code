@@ -47,7 +47,7 @@ export interface ControlPlaneSandboxOptions {
 const failure = (message: string) => new SandboxOperationError({ message });
 
 /** The last few lines of what a command said, without blank ones. */
-function lastMeaningfulLines(output: string, maxLines = 6): string {
+export function lastMeaningfulLines(output: string, maxLines = 6): string {
   const lines = output
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -55,7 +55,7 @@ function lastMeaningfulLines(output: string, maxLines = 6): string {
   return lines.slice(-maxLines).join("\n");
 }
 
-function optionalSandboxProfile(profile: string | undefined): string | undefined {
+export function optionalSandboxProfile(profile: string | undefined): string | undefined {
   const trimmed = profile?.trim() ?? "";
   if (!trimmed) return undefined;
   if (trimmed.startsWith("-") || /\s/.test(trimmed)) {
@@ -65,7 +65,9 @@ function optionalSandboxProfile(profile: string | undefined): string | undefined
 }
 
 /** The provider asked for a new sandbox, if any, as `sbx up --provider` takes it. */
-function requestedSandboxProvider(input: Pick<SandboxEnsureInput, "provider">): string | undefined {
+export function requestedSandboxProvider(
+  input: Pick<SandboxEnsureInput, "provider">,
+): string | undefined {
   const provider = input.provider?.trim() ?? "";
   if (!provider) return undefined;
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(provider)) throw failure(`"${provider}" is not a provider.`);
@@ -139,6 +141,18 @@ export async function status(
   };
 }
 
+async function readDefaultProfile(
+  controlPlane: SandboxControlPlane,
+  get: ControlPlaneFetch,
+): Promise<string | null> {
+  const profileRes = await callControlPlane(
+    controlPlane,
+    { argv: ["profile", "ls", "--json"] },
+    get,
+  );
+  return parseProfileListOutput(profileRes.stdout).defaultProfile;
+}
+
 export interface EnsureOptions extends ControlPlaneSandboxOptions {
   /** Each step, as it happens; the last is `ready`, with how to reach the sandbox. */
   readonly onEvent: (event: SandboxEnsureEvent) => void;
@@ -159,11 +173,11 @@ export async function ensure(
 ): Promise<SandboxEnsureEvent & { readonly connection: SandboxConnectionInfo }> {
   const get = fetchOf(options);
   const emit = options.onEvent;
-  emit({ stage: "checking", message: "Checking sbxctl configuration…" });
-  const initialStatus = await status(controlPlane, { fetch: get });
-  let sandboxName: string;
-  let profile: string | undefined;
+  let profile = optionalSandboxProfile(input.profile);
   let knownRepo: string | null = input.repo?.trim() || null;
+  const provider = input.mode === "new" ? requestedSandboxProvider(input) : undefined;
+
+  let sandboxName: string;
   if (input.mode === "new") {
     const requested = input.name?.trim() ?? "";
     if (requested.length > 0) {
@@ -178,14 +192,21 @@ export async function ensure(
       const hex = options.uuid().replace(/-/g, "").slice(0, 4);
       sandboxName = generateSandboxName(knownRepo ?? undefined, hex);
     }
-    profile = input.profile?.trim() || initialStatus.defaultProfile || undefined;
   } else {
     const validated = validateSandboxName(input.name?.trim() ?? "");
     if (!validated) throw failure("Select an existing sandbox to connect.");
     sandboxName = validated;
+  }
+
+  emit({ stage: "checking", message: "Checking sbxctl configuration…" });
+  if (input.mode === "new") {
+    if (profile === undefined) {
+      profile = (await readDefaultProfile(controlPlane, get)) ?? undefined;
+    }
+  } else if (profile === undefined) {
+    const initialStatus = await status(controlPlane, { fetch: get });
     const existing = initialStatus.sandboxes.find((entry) => entry.name === sandboxName);
-    profile =
-      existing?.profile ?? (input.profile?.trim() || initialStatus.defaultProfile || undefined);
+    profile = existing?.profile ?? (initialStatus.defaultProfile || undefined);
     knownRepo = knownRepo ?? existing?.repo ?? null;
   }
 
@@ -202,7 +223,6 @@ export async function ensure(
     if (knownRepo) argv.push("--repo", knownRepo);
     const branch = input.branch?.trim();
     if (branch) argv.push("--branch", branch);
-    const provider = requestedSandboxProvider(input);
     if (provider) argv.push("--provider", provider);
     argv.push("--tag", `${SANDBOX_CREATED_BY_TAG_KEY}=${SANDBOX_CREATED_BY_TAG_VALUE}`);
   }
@@ -231,6 +251,18 @@ export async function ensure(
     throw failure(
       `"${sandboxName}" is up, but it is not linked to your S3 Connect account: the profile needs [s3], and the control plane an S3 account for you.`,
     );
+  }
+  if (made.workdir === null && knownRepo === null && input.mode === "existing") {
+    const lsRes = await callControlPlane(
+      controlPlane,
+      { profile, argv: ["ls", "--json"] },
+      get,
+    ).catch(() => null);
+    if (lsRes && lsRes.exit === 0) {
+      knownRepo =
+        parseSandboxListOutput(lsRes.stdout, []).find((entry) => entry.name === sandboxName)
+          ?.repo ?? null;
+    }
   }
   const repoDir = inferRepoDirname(knownRepo);
   const connection: SandboxConnectionInfo = {

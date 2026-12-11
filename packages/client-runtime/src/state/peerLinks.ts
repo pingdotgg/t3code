@@ -221,7 +221,34 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
       tag: WS_METHODS.threadHandoffCancel,
       concurrency: sameThread,
     }),
+    exportThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:thread-handoff:export",
+      tag: WS_METHODS.threadHandoffExport,
+      concurrency: sameThread,
+    }),
+    importThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:thread-handoff:import",
+      tag: WS_METHODS.threadHandoffImport,
+    }),
+    completeExport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:thread-handoff:complete",
+      tag: WS_METHODS.threadHandoffComplete,
+      concurrency: sameThread,
+    }),
   };
+}
+
+export function offersClientThreadHandoff(
+  config:
+    | {
+        readonly environment: {
+          readonly capabilities?: { readonly clientThreadHandoff?: boolean };
+        };
+      }
+    | null
+    | undefined,
+): boolean {
+  return config?.environment.capabilities?.clientThreadHandoff === true;
 }
 
 type ThreadHandoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;

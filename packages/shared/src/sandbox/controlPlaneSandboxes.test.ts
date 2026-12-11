@@ -1,7 +1,13 @@
 import type { SandboxEnsureEvent } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import type { ControlPlaneFetch } from "./controlPlane.ts";
+import {
+  type ControlPlaneFetch,
+  extractPairingUrl,
+  extractWorkdirFromUpOutput,
+  parseSandboxListOutput,
+  parseUntrustedRepoConfig,
+} from "./controlPlane.ts";
 import * as ControlPlaneSandboxes from "./controlPlaneSandboxes.ts";
 
 const CONTROL_PLANE = { url: "https://sbx.example.com", token: "id-token" };
@@ -148,6 +154,9 @@ describe("control plane sandboxes", () => {
       "sbx: cloning acme/api",
     ]);
     expect(events.slice(-2).map((event) => event.stage)).toEqual(["connecting", "ready"]);
+    expect(
+      plane.asked.filter((one) => one.path === "/v1/call").map((one) => one.body.argv),
+    ).toEqual([["profile", "ls", "--json"]]);
     const up = plane.asked.find((one) => one.path === "/v1/run");
     expect(up?.body).toEqual({
       profile: "team",
@@ -164,6 +173,72 @@ describe("control plane sandboxes", () => {
         "--json",
       ],
     });
+  });
+
+  it("skips preflight status queries when profile is explicit", async () => {
+    const plane = controlPlane((asked) =>
+      asked.path === "/v1/run"
+        ? streamed([
+            {
+              out: JSON.stringify({
+                sandbox: {
+                  workdir: "/work/api",
+                  s3EnvironmentId: asked.body.argv[1] === "fresh-box" ? "env-new" : "env-old",
+                },
+              }),
+            },
+            { exit: 0 },
+          ])
+        : listing(asked),
+    );
+
+    const created = await ControlPlaneSandboxes.ensure(
+      CONTROL_PLANE,
+      { mode: "new", name: "fresh-box", profile: "team" },
+      { fetch: plane.fetch, onEvent: () => {}, uuid: () => "unused" },
+    );
+    expect(created.connection).toEqual({
+      kind: "relay",
+      environmentId: "env-new",
+      sandboxWorkdir: "/work/api",
+    });
+
+    const woken = await ControlPlaneSandboxes.ensure(
+      CONTROL_PLANE,
+      { mode: "existing", name: "api-fix", profile: "team" },
+      { fetch: plane.fetch, onEvent: () => {}, uuid: () => "unused" },
+    );
+    expect(woken.connection).toEqual({
+      kind: "relay",
+      environmentId: "env-old",
+      sandboxWorkdir: "/work/api",
+    });
+    expect(plane.asked.map((one) => [one.path, one.body.profile, one.body.argv[0]])).toEqual([
+      ["/v1/run", "team", "up"],
+      ["/v1/run", "team", "up"],
+    ]);
+  });
+
+  it("falls back to single-profile ls only when waking with explicit profile omits workdir", async () => {
+    const plane = controlPlane((asked) =>
+      asked.path === "/v1/run"
+        ? streamed([{ out: '{"sandbox":{"s3EnvironmentId":"env-2"}}' }, { exit: 0 }])
+        : listing(asked),
+    );
+    const woken = await ControlPlaneSandboxes.ensure(
+      CONTROL_PLANE,
+      { mode: "existing", name: "api-fix", profile: "team" },
+      { fetch: plane.fetch, onEvent: () => {}, uuid: () => "unused" },
+    );
+    expect(woken.connection).toEqual({
+      kind: "relay",
+      environmentId: "env-2",
+      sandboxWorkdir: "/work/api",
+    });
+    expect(plane.asked.map((one) => [one.path, one.body.profile, one.body.argv])).toEqual([
+      ["/v1/run", "team", ["up", "api-fix", "--no-open", "--json"]],
+      ["/v1/call", "team", ["ls", "--json"]],
+    ]);
   });
 
   it("wakes an existing sandbox with its own profile", async () => {
@@ -537,5 +612,99 @@ describe("control plane sandboxes", () => {
     expect(result.stored).toBe(true);
     expect(result.admin).toBe(false);
     expect(result.settings[0]?.scope).toBe("team");
+  });
+
+  it("extracts pairing URLs, workdirs, and untrusted repo config notices from sbx CLI output", () => {
+    expect(
+      extractPairingUrl("Pairing URL: https://api-fix.example.ts.net/pair#token=abc123\n"),
+    ).toEqual({
+      pairingUrl: "https://api-fix.example.ts.net/pair#token=abc123",
+      httpBaseUrl: "https://api-fix.example.ts.net/",
+    });
+    expect(
+      extractPairingUrl(
+        "App link: t3code://pair?pairingUrl=http%3A%2F%2F127.0.0.1%3A4567%2Fpair%23token%3Dxyz",
+      ),
+    ).toEqual({
+      pairingUrl: "http://127.0.0.1:4567/pair#token=xyz",
+      httpBaseUrl: "http://127.0.0.1:4567/",
+    });
+    expect(extractPairingUrl("no pairing link here")).toBeNull();
+
+    expect(extractWorkdirFromUpOutput("Synced repo (main → /work/t3code)\n")).toBe("/work/t3code");
+    expect(extractWorkdirFromUpOutput("plain output")).toBeNull();
+
+    expect(
+      parseUntrustedRepoConfig(
+        "sbx: this repo has a sandbox config, .sbxctl/config.toml, that changed since you trusted it.",
+      ),
+    ).toEqual({ file: ".sbxctl/config.toml", changed: true });
+    expect(
+      parseUntrustedRepoConfig(
+        "sbx: this repo has a sandbox config, .sbxctl/config.toml, that this machine has not been told to trust.",
+      ),
+    ).toEqual({ file: ".sbxctl/config.toml", changed: false });
+    expect(parseUntrustedRepoConfig("all good")).toBeNull();
+  });
+
+  it("merges, deduplicates, and validates http(s) published URLs from gateway and urls fields", () => {
+    const sandboxes = parseSandboxListOutput(
+      JSON.stringify({
+        sandboxes: [
+          {
+            name: "web-box",
+            profile: "team",
+            status: "awake",
+            gateway: [
+              { name: "web", url: "https://web-box.dev.example.com" },
+              { name: "api", url: "https://api-web-box.dev.example.com/v1" },
+            ],
+            urls: [
+              { name: "web-dup", url: "https://web-box.dev.example.com/" },
+              { name: "local", url: "http://127.0.0.1:3773/" },
+              { name: "note", url: null },
+              { name: "missing-url" },
+              { name: "xss", url: "javascript:alert(1)" },
+              { name: "file", url: "file:///etc/passwd" },
+              { name: "ftp", url: "ftp://example.com" },
+              { name: "bad", url: "not a url" },
+            ],
+          },
+          {
+            name: "asleep-box",
+            profile: "team",
+            status: "asleep",
+            gateway: [{ name: "web", url: "https://asleep-box.dev.example.com" }],
+          },
+          {
+            name: "invalid-only",
+            profile: "team",
+            status: "awake",
+            gateway: [{ name: "bad", url: "javascript:void(0)" }],
+            urls: [],
+          },
+          {
+            name: "no-urls",
+            profile: "team",
+            status: "awake",
+          },
+        ],
+      }),
+      [],
+    );
+
+    expect(sandboxes[0]?.urls).toEqual([
+      { name: "web", url: "https://web-box.dev.example.com" },
+      { name: "api", url: "https://api-web-box.dev.example.com/v1" },
+      { name: "local", url: "http://127.0.0.1:3773" },
+    ]);
+    expect(sandboxes[1]?.status).toBe("asleep");
+    expect(sandboxes[1]?.urls).toEqual([
+      { name: "web", url: "https://asleep-box.dev.example.com" },
+    ]);
+    expect(sandboxes[2]?.urls).toBeUndefined();
+    expect("urls" in (sandboxes[2] ?? {})).toBe(false);
+    expect(sandboxes[3]?.urls).toBeUndefined();
+    expect("urls" in (sandboxes[3] ?? {})).toBe(false);
   });
 });

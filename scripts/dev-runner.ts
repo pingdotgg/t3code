@@ -79,14 +79,7 @@ export const DEFAULT_T3_HOME = Effect.map(Effect.service(Path.Path), (path) =>
 );
 
 const MODE_ARGS = {
-  dev: [
-    "run",
-    "--filter=@t3tools/contracts",
-    "--filter=@t3tools/web",
-    "--filter=t3",
-    "--parallel",
-    "dev",
-  ],
+  dev: ["run", "--filter=@t3tools/web", "--filter=t3", "--parallel", "dev"],
   "dev:server": ["run", "--filter=t3", "dev"],
   "dev:web": ["run", "--filter=@t3tools/web", "dev"],
   "dev:desktop": ["run", "--filter=@t3tools/desktop", "--filter=@t3tools/web", "dev"],
@@ -738,8 +731,13 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
     }
   }
 
+  const bundledDevEnv = input.env.T3CODE_BUNDLED_DEV?.trim().toLowerCase();
+  const bundledDev = bundledDevEnv === "1" || bundledDevEnv === "true";
+  const builtDev = input.env.T3CODE_BUILT_DEV === "1";
   if (
     input.mode !== "dev:server" &&
+    !bundledDev &&
+    !builtDev &&
     !(yield* exists(path.join(repoRoot, "apps/web/node_modules/.vite/deps/_metadata.json")))
   ) {
     yield* runRepoScript("apps/web/scripts/warm-dep-cache.ts", [], input.env);

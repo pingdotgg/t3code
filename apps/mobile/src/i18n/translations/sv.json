@@ -2987,6 +2987,9 @@
   "1a4a8e845b1c3a17": "Välj ett projekt med en utcheckning i en ansluten miljö.",
   "fcfd9931dae568c4": "Anslut en miljö för att ändra dess inställningar.",
   "7baeba88b961ec4c": "Inställning för hela miljön. Välj Alla projekt för att ändra den.",
+  "254a0df29d26ca17": "Blandat",
+  "61ad7fa297ff3a99": "Överordnad tråd",
+  "effee9f78fa526f7": "Sidochattmodell",
   "5f4e3704eb9ccb53": [
     "Den här anslutningen kan visa inställningarna för ",
     ["environment"],
@@ -2999,6 +3002,8 @@
   ],
   "3a062e698b951ddc": "Projektet är inte tillgängligt",
   "7f82a2bdd249e4f9": "Använd standardvärden",
+  "f6f00e5300ebc331": ["Standardmodell för ", ["command"], "."],
+  "206e19cffe82596f": "Använd den överordnade trådens modell",
   "8a0d63098b57730b": "Standardarbetsyta",
   "87116d3aa4641da2": "Standardbehörigheter",
   "6e01051c277edcf0": "Strömning av svar",
@@ -3134,6 +3139,7 @@
   "5d74dca3617f2818": "på enheten",
   "c2e01983b55f8e79": "leverantörskonton",
   "7575ab5ac39016f6": "autentisering",
+  "d5770a4391a2fd5a": "sidochattmodell",
   "c51b91f33e09ec5c": "standardarbetsyta",
   "732ee0e54c1a3a7a": "standardbehörigheter",
   "be92b27f88d00bca": "strömning av svar",
@@ -10878,6 +10884,8 @@
   "0e3ca59c02131255": "Kunde inte starta eller ansluta till sandlådan.",
   "259e16a6497d937d": "Sandlådan blev inte klar med en anslutning.",
   "2892a5efade0c31d": ["Kunde inte ansluta till sandlådan via ", ["connect"], "."],
+  "0196c2d433f429e6": "Kunde inte parkoppla med sandlådan.",
+  "c688aa5199d013a6": "Den här sandlådan kan bara nås via SSH, vilket kräver skrivbordsappen.",
   "7b2ead993a617194": [
     "Tidsgränsen nåddes i väntan på att ",
     ["sandbox"],
@@ -12282,6 +12290,7 @@
   "425f9f82dc893730": "Väck och öppna",
   "7745768b62abc859": "Försätt i viloläge",
   "36e7143abc5b6039": "Stoppar sandlådan och behåller dess filer. När du väcker den kommer den tillbaka.",
+  "44059d6218146185": "Öppna URL",
   "5ebeda0c50a8bf91": "Kopiera SSH-kommando",
   "bd0120dfa7e34f57": "Chattar",
   "780bcf1e035295fc": "Ta bort sandlåda",
@@ -12302,11 +12311,17 @@
   "4d00506a478cd809": ["Öppnar ", ["sandbox"]],
   "3d9cb039ee06b8fa": "Ansluter sandlådor",
   "cf0b5031d2a9d150": "Bygger avbild",
-  "abdb5035aaad52e6": "Inget kontrollplan angivet",
-  "f50af8292bcf77a5": "Sandlådor hanteras av ett sbxctl-kontrollplan. Ange ett för att se och skapa sandlådor.",
+  "12c70e223844650d": "Sandlådor inte tillgängliga",
+  "c29b7d7a555dcc92": "Anslut en dator med sbxctl installerat eller ange ett kontrollplan för att se och skapa sandlådor.",
   "425dce3c09a657fa": "Ange kontrollplan",
   "f23b399f584c9f2c": "Sök sandlådor",
   "c28f6f46000ec2b3": "Rensa sandlådesökningen",
+  "d391461d07ee0338": "Dina vakna",
+  "cc72186521e66f7e": "Dina sovande",
+  "ad724c9dffb3d12a": "Andras vakna",
+  "6cc0832099e8a29d": "Andras sovande",
+  "00f15881481a736f": "Vaken",
+  "841b636f251131b3": "Sovande",
   "3be138755f6c4fa3": "Kunde inte synkronisera sessioner",
   "1b8575f68cffd90d": "Delade sessioner",
   "ec84a10f17acbc3f": ["Delade sessioner är inte aktiverade för ", ["host"], "."],
@@ -12319,6 +12334,7 @@
     ["reloaded"],
     "."
   ],
+  "d1877606a8e3945d": [["owner"], " (du)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -12352,20 +12368,27 @@
     ["product"],
     "."
   ],
-  "c05a8c51ef3e5d5b": "Sandlådor hanteras av ett sbxctl-kontrollplan. Ange ett nedan.",
+  "8c83be0bee1feb7c": ["Installera sbxctl på ", ["host"], " eller ange ett kontrollplan nedan."],
+  "823905fc2947168e": "Dina sandlådor",
+  "b0105d82868e39b1": "Sammanfattning av sandlådor",
+  "f6d4c0412ecfa239": [["label"], ": ", ["count"]],
   "cc61c0e08d01bcfe": "Alla",
-  "00f15881481a736f": "Vaken",
   "aa1e798abc8cc7a3": "I viloläge",
   "0a56d4f8d0c138ec": ["Från kontrollplanet på ", ["url"], ", hämtat direkt från den här enheten."],
   "0e43a6852405d1c6": ["Från sbxctl på ", ["host"], "."],
   "dd638e9b16d7b036": "Inga sandlådor än. Skapa en med plusknappen.",
   "4abe0d7d7b26c7cb": "Inga sandlådor matchar.",
+  "0fb9626a6e5b9e55": "Inga matchande vakna S3 Code-sandlådor.",
+  "f0bc21284defc61a": "Inga vakna S3 Code-sandlådor. Fäll ut sovande sandlådor nedan för att väcka en.",
   "dc5365059eab8cc0": "Inga matchande S3 Code-sandlådor.",
   "73444e9c399b24df": "Inga S3 Code-sandlådor ännu. Fäll ut alla sandlådor nedan för att visa befintliga.",
+  "08da5d8377be28ca": "Sovande sandlådor",
   "a1eba088d4f3ef15": "Alla sandlådor",
   "83d621e31d8dfac2": "Andra sandlådor",
   "a1d2775efd66601b": ["Kontrollplan (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Värd (", ["profile"], ")"],
   "d29f134184d3b261": "Kontrollplanets standard",
+  "59bb1df5fea8512b": "Värdens standard",
   "31f6640060479991": ["Nuvarande ", ["profile"]],
   "7af0441a9655e8f1": "Ett kontrollplan skapar och kör sandlådor åt ditt team, så ingen av dina datorer behöver sbxctl eller autentiseringsuppgifter för molnet.",
   "8353ba60651988db": ["Åtgärder för ", ["sandbox"]],
@@ -12380,6 +12403,33 @@
     ]
   ],
   "dd931219f0070815": "Läser in sandlådor…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vakna ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " sovande"
+  ],
+  "a30a80d4e77657e4": "Alla sandlådor",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vakna ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " totalt"
+  ],
   "0afbfa6d032d1318": "Sandlådans namn får vara högst 63 tecken.",
   "615087e769d9d056": "Använd små bokstäver, siffror och bindestreck (börja och sluta med en bokstav eller siffra).",
   "fccab7a4e9f470f9": ["Kunde inte försätta ", ["sandbox"], " i viloläge"],
@@ -12754,6 +12804,10 @@
   "a8d3f1c412a28aa6": "Röstinmatning använder den första anslutna mikrofonen i listan. En trådbunden mikrofon eller Bluetooth-mikrofon läggs till med namn första gången du dikterar med den ansluten; fram till dess hamnar den under Annan. Svep åt vänster på en namngiven mikrofon för att glömma den.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " av ", ["count"]],
   "a71ffae963a09dca": "Välj en inställning",
+  "2dd5f96004e752b0": "Inställningen är låst",
+  "455a5c8753fb3d98": "Den här anslutningen saknar behörighet att ändra inställningar.",
+  "59e9d368216dbf97": "Välj ett projekt med en utcheckning i en ansluten miljö.",
+  "22c957b2e2915779": "Använd filtret ovan för att välja en ansluten miljö.",
   "d7b41088e0164ff1": "Dra hit ett objekt för att dölja det.",
   "e350a6fa48c9b2f8": "Dra hit ett objekt.",
   "98394a42ecdf8dd7": ["Flytta ", ["item"], " tidigare"],
@@ -13239,10 +13293,16 @@
   ],
   "3c7d6219554ab7dc": "För många bilagor.",
   "7a107d22578ec4fd": ["Referens för ", ["label"], " i ", ["source"]],
-  "6de8e51516a62beb": ["Stoppar arbetsflödet ", ["label"]],
-  "008cfd4cecc13fd4": ["Stoppa arbetsflödet ", ["label"]],
-  "c601a451642efad7": ["Stoppar agenten ", ["label"]],
-  "30fce0881e60f363": ["Stoppa agenten ", ["label"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körs"],
+        "other": [["count"], " körs"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Leverantörshanterad agent. Dess arbete visas i transkriptet.",
   "80c7d5ba3fa1bc47": "Öppnar agentens tråd",
   "1d6d80b2f96bbc4e": ["Öppnar en skrivskyddad vy av den här agentens tråd på ", ["label"]],
@@ -13669,6 +13729,10 @@
       }
     ]
   ],
+  "6de8e51516a62beb": ["Stoppar arbetsflödet ", ["label"]],
+  "008cfd4cecc13fd4": ["Stoppa arbetsflödet ", ["label"]],
+  "c601a451642efad7": ["Stoppar agenten ", ["label"]],
+  "30fce0881e60f363": ["Stoppa agenten ", ["label"]],
   "5661986afecc9e5e": "Omstyrning · väntar på att läsas",
   "270bc6ec122a3a2f": "Styr om väntar på att agenten läser den när det pågående kommandot är klart",
   "f79d0bbc0cdc88f6": "Styr om",
@@ -14200,15 +14264,5 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " körs"],
-        "other": [["count"], " körs"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

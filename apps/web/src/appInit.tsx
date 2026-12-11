@@ -69,7 +69,12 @@ import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
-import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
+import { registerThreadMoveRouter } from "./state/threadMove";
+import {
+  buildThreadRouteParams,
+  resolveActiveThreadRouteRef,
+  resolveThreadRouteTarget,
+} from "./threadRoutes";
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
 function startClientAppearance(): void {
@@ -311,6 +316,17 @@ export function startAppServices(): AppRouter {
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   });
   startMainAppLocationTracking(router);
+  registerThreadMoveRouter({
+    openThread: (threadRef) =>
+      void router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(threadRef),
+      }),
+    readCurrentThreadRef: () => {
+      const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+      return target?.kind === "server" ? target.threadRef : null;
+    },
+  });
   startWorkspaceFocus(router);
   startBackgroundThreadAnnouncements(appAtomRegistry, router);
   startThreadVisitedMigration(appAtomRegistry);

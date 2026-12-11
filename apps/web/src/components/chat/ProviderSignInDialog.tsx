@@ -11,6 +11,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { CodexSetupSection } from "../settings/CodexSetupSection";
+import { readCodexSetupMode } from "../settings/CodexSetupSection.logic";
 import { ProviderAuthenticationSection } from "../settings/ProviderAuthenticationSection";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -88,7 +89,12 @@ function MountedProviderSignInDialog(props: {
   const { request, onCancel, onOpenSettings } = props;
   const gt = useGT();
   const providers = useAtomValue(serverEnvironment.providersValueAtom(request.environmentId));
+  const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(request.environmentId));
   const provider = providers?.find((candidate) => candidate.instanceId === request.instanceId);
+  const codexSetupMode =
+    provider?.driver === "codex"
+      ? readCodexSetupMode(serverSettings?.providerInstances[request.instanceId]?.config)
+      : null;
   const authQuery = useEnvironmentQuery(
     serverEnvironment.providerAuthState({
       environmentId: request.environmentId,
@@ -139,7 +145,7 @@ function MountedProviderSignInDialog(props: {
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {provider?.driver === "codex" ? (
+          {provider?.driver === "codex" && codexSetupMode === "managed" ? (
             <CodexSetupSection
               environmentId={request.environmentId}
               instanceId={request.instanceId}

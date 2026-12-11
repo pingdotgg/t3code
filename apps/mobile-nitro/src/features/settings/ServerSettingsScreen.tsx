@@ -1,4 +1,5 @@
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
@@ -17,6 +18,7 @@ import {
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
 import { msg, part, plural, type Msg } from "gt-i18n";
+import * as Equal from "effect/Equal";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -33,7 +35,8 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { openModelPickerForDraft } from "../modelPicker/ModelPicker.tsx";
+import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
@@ -60,6 +63,7 @@ export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = 
 
 const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServerSettingKey[]> = {
   threads: [
+    "sideChatModelSelection",
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
     "responseStreamingMode",
@@ -553,6 +557,9 @@ export function ServerSettingsScreen() {
 
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const reference = displayTargets[0] ?? null;
+  const sideChatConfig = useAtomValue(
+    serverEnvironment.configValueAtom(reference?.environment.environmentId ?? null),
+  );
   const canWrite =
     targets.length > 0 &&
     targets.every((target) =>
@@ -656,7 +663,7 @@ export function ServerSettingsScreen() {
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(displayTargets, key);
   const isMixed = (key: keyof ServerSettings) =>
-    displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
+    displayTargets.some((entry) => !Equal.equals(entry.settings[key], reference.settings[key]));
   const managed = (...keys: ReadonlyArray<keyof ServerSettings>) =>
     managedSettingReason(displayTargets, keys, m);
   const disabledFor = (key: keyof ServerSettings) =>
@@ -753,6 +760,26 @@ export function ServerSettingsScreen() {
 
   const firstTarget = selectedTargets[0] ?? null;
   const afterDays = autoSettleRef?.settings.sidebarAutoSettleAfterDays ?? null;
+  const sideChatMixed = isMixed("sideChatModelSelection");
+  const sideChatSelection = reference.settings.sideChatModelSelection;
+  const sideChatProvider = sideChatSelection
+    ? (sideChatConfig?.providers ?? []).find(
+        (candidate) => candidate.instanceId === sideChatSelection.instanceId,
+      )
+    : undefined;
+  const sideChatModelLabel = sideChatMixed
+    ? m(msg({ context: "values differ across targets" })`Mixed`)
+    : sideChatSelection === null
+      ? m(msg({ context: "side chat inherits parent thread model" })`Parent thread`)
+      : (sideChatProvider?.models.find(
+          (candidate) =>
+            candidate.slug === sideChatSelection.model ||
+            candidate.aliases?.includes(sideChatSelection.model),
+        )?.name ?? sideChatSelection.model);
+  const sideChatSectionTitle =
+    !pending && sideChatMixed
+      ? `${m(msg("Side chat model"))} · ${m(msg("Mixed"))}`
+      : m(msg("Side chat model"));
 
   return (
     <View layout={{ flex: 1 }}>
@@ -803,6 +830,36 @@ export function ServerSettingsScreen() {
 
         {page === "threads" ? (
           <>
+            <GroupedSection
+              title={sideChatSectionTitle}
+              footer={
+                managed("sideChatModelSelection") ??
+                m(msg`Default model for ${{ command: "/side" }}.`)
+              }
+            >
+              <GroupedRow
+                title={m(msg("Model"))}
+                detail={sideChatModelLabel}
+                chevron
+                disabled={disabledFor("sideChatModelSelection")}
+                onPress={() =>
+                  openModelPickerForDraft({
+                    environmentId: reference.environment.environmentId,
+                    projectId: reference.projectId,
+                    selection: sideChatMixed ? null : reference.settings.sideChatModelSelection,
+                    onSelectModel: (next) => write({ sideChatModelSelection: next }),
+                  })
+                }
+              />
+              {sideChatMixed || sideChatSelection !== null ? (
+                <ActionRow
+                  icon="arrow.uturn.backward"
+                  title={m(msg("Use parent thread's model"))}
+                  disabled={disabledFor("sideChatModelSelection")}
+                  onPress={() => write({ sideChatModelSelection: null })}
+                />
+              ) : null}
+            </GroupedSection>
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}

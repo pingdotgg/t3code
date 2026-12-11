@@ -46,7 +46,9 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
   const host = direct ? preferred.host : (draftMachine ?? preferred.host);
   const hostId = host?.environmentId ?? null;
   const sourceProject = draftMachine ? flow.selectedProject : null;
-  const status = useSandboxStatus(hostId);
+  const localProjectCwd =
+    !direct && sourceProject?.workspaceRoot ? sourceProject.workspaceRoot : undefined;
+  const status = useSandboxStatus(hostId, localProjectCwd ? { projectCwd: localProjectCwd } : {});
   const hostConfig = useEnvironmentServerConfig(
     draftMachine?.environmentId ?? (direct ? null : hostId),
   );
@@ -72,7 +74,11 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
   ]);
   const profile = resolveEffectiveProfile(profiles, effectiveDefaultProfile);
   const isProjectDefault = profile !== null && projectDefaultProfile === profile;
-  const ranked = rankSandboxesForProject({ sandboxes, projectRepoUrl: repo });
+  const ranked = rankSandboxesForProject({
+    sandboxes,
+    projectRepoUrl: repo,
+    preferredOwner: status.data.currentOwner,
+  });
   const disabled = !actions.canOperate || actions.busy || flow.switchingToEnvironmentId !== null;
 
   const pick = async (rpcInput: SandboxEnsureInput, live: PreparedSandboxWorkspace | null) => {
@@ -116,7 +122,12 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
           disabled={disabled || profile === null}
           onPress={() =>
             void pick(
-              { mode: "new", ...(profile ? { profile } : {}), ...(repo ? { repo } : {}) },
+              {
+                mode: "new",
+                ...(profile ? { profile } : {}),
+                ...(repo ? { repo } : {}),
+                ...(localProjectCwd ? { projectCwd: localProjectCwd } : {}),
+              },
               null,
             )
           }
@@ -137,7 +148,12 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
               disabled={disabled}
               onPress={() =>
                 void pick(
-                  { mode: "existing", name: sandbox.name, profile: sandbox.profile },
+                  {
+                    mode: "existing",
+                    name: sandbox.name,
+                    profile: sandbox.profile,
+                    ...(localProjectCwd ? { projectCwd: localProjectCwd } : {}),
+                  },
                   findLiveSandboxWorkspace(sandbox),
                 )
               }

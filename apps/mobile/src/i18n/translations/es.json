@@ -3021,6 +3021,9 @@
   "1a4a8e845b1c3a17": "Selecciona un proyecto con un checkout en un entorno conectado.",
   "fcfd9931dae568c4": "Conecta un entorno para cambiar sus ajustes.",
   "7baeba88b961ec4c": "Ajuste de todo el entorno. Selecciona Todos los proyectos para cambiarlo.",
+  "254a0df29d26ca17": "Mixto",
+  "61ad7fa297ff3a99": "Hilo principal",
+  "effee9f78fa526f7": "Modelo del chat lateral",
   "5f4e3704eb9ccb53": [
     "Esta conexión puede ver los ajustes de ",
     ["environment"],
@@ -3033,6 +3036,8 @@
   ],
   "3a062e698b951ddc": "Proyecto no disponible",
   "7f82a2bdd249e4f9": "Usar valores predeterminados",
+  "f6f00e5300ebc331": ["Modelo predeterminado para ", ["command"], "."],
+  "206e19cffe82596f": "Usar el modelo del hilo principal",
   "8a0d63098b57730b": "Espacio de trabajo predeterminado",
   "87116d3aa4641da2": "Permisos predeterminados",
   "6e01051c277edcf0": "Streaming de respuestas",
@@ -3168,6 +3173,7 @@
   "5d74dca3617f2818": "en el dispositivo",
   "c2e01983b55f8e79": "cuentas de proveedores",
   "7575ab5ac39016f6": "autenticación",
+  "d5770a4391a2fd5a": "modelo del chat lateral",
   "c51b91f33e09ec5c": "espacio de trabajo predeterminado",
   "732ee0e54c1a3a7a": "permisos predeterminados",
   "be92b27f88d00bca": "streaming de respuestas",
@@ -10973,6 +10979,8 @@
   "0e3ca59c02131255": "No se pudo iniciar el sandbox ni conectarse a él.",
   "259e16a6497d937d": "El sandbox no llegó a estar listo con una conexión.",
   "2892a5efade0c31d": ["No se pudo conectar con el sandbox a través de ", ["connect"], "."],
+  "0196c2d433f429e6": "No se pudo emparejar con el sandbox.",
+  "c688aa5199d013a6": "Solo se puede acceder a este sandbox por SSH, para lo que se necesita la app de escritorio.",
   "7b2ead993a617194": [
     "Se agotó el tiempo esperando a que ",
     ["sandbox"],
@@ -12402,6 +12410,7 @@
   "425f9f82dc893730": "Reactivar y abrir",
   "7745768b62abc859": "Poner en reposo",
   "36e7143abc5b6039": "Detiene el sandbox y conserva sus archivos. Reactivarlo lo trae de vuelta.",
+  "44059d6218146185": "Abrir URL",
   "5ebeda0c50a8bf91": "Copiar comando SSH",
   "bd0120dfa7e34f57": "Chats",
   "780bcf1e035295fc": "Quitar sandbox",
@@ -12426,11 +12435,17 @@
   "4d00506a478cd809": ["Abriendo ", ["sandbox"]],
   "3d9cb039ee06b8fa": "Conectando sandboxes",
   "cf0b5031d2a9d150": "Compilando imagen",
-  "abdb5035aaad52e6": "No hay plano de control configurado",
-  "f50af8292bcf77a5": "Las sandboxes las gestiona un plano de control de sbxctl. Configura uno para ver y crear sandboxes.",
+  "12c70e223844650d": "Sandboxes no disponibles",
+  "c29b7d7a555dcc92": "Conecta una computadora con sbxctl instalado o define un plano de control para ver y crear sandboxes.",
   "425dce3c09a657fa": "Configurar plano de control",
   "f23b399f584c9f2c": "Buscar sandboxes",
   "c28f6f46000ec2b3": "Borrar búsqueda de sandboxes",
+  "d391461d07ee0338": "Tuyos activos",
+  "cc72186521e66f7e": "Tuyos dormidos",
+  "ad724c9dffb3d12a": "Otros activos",
+  "6cc0832099e8a29d": "Otros dormidos",
+  "00f15881481a736f": "Activo",
+  "841b636f251131b3": "Dormidos",
   "3be138755f6c4fa3": "No se pudieron sincronizar las sesiones",
   "1b8575f68cffd90d": "Sesiones compartidas",
   "ec84a10f17acbc3f": ["Las sesiones compartidas no están activadas en ", ["host"], "."],
@@ -12443,6 +12458,7 @@
     ["reloaded"],
     "."
   ],
+  "d1877606a8e3945d": [["owner"], " (tú)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -12481,9 +12497,11 @@
     ["product"],
     "."
   ],
-  "c05a8c51ef3e5d5b": "Las sandboxes las gestiona un plano de control de sbxctl. Configura uno abajo.",
+  "8c83be0bee1feb7c": ["Instala sbxctl en ", ["host"], " o define un plano de control abajo."],
+  "823905fc2947168e": "Tus sandboxes",
+  "b0105d82868e39b1": "Resumen de sandboxes",
+  "f6d4c0412ecfa239": [["label"], ": ", ["count"]],
   "cc61c0e08d01bcfe": "Todos",
-  "00f15881481a736f": "Activo",
   "aa1e798abc8cc7a3": "En reposo",
   "0a56d4f8d0c138ec": [
     "Desde el plano de control en ",
@@ -12493,12 +12511,17 @@
   "0e43a6852405d1c6": ["Desde sbxctl en ", ["host"], "."],
   "dd638e9b16d7b036": "Aún no hay sandboxes. Crea uno con el botón de más.",
   "4abe0d7d7b26c7cb": "Ningún sandbox coincide.",
+  "0fb9626a6e5b9e55": "No hay sandboxes activos de S3 Code que coincidan.",
+  "f0bc21284defc61a": "No hay sandboxes activos de S3 Code. Expande los sandboxes dormidos abajo para reactivar uno.",
   "dc5365059eab8cc0": "No hay sandboxes de S3 Code que coincidan.",
   "73444e9c399b24df": "Aún no hay sandboxes de S3 Code. Expande todos los sandboxes abajo para ver los existentes.",
+  "08da5d8377be28ca": "Sandboxes dormidos",
   "a1eba088d4f3ef15": "Todos los sandboxes",
   "83d621e31d8dfac2": "Otros sandboxes",
   "a1d2775efd66601b": ["Plano de control (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Host (", ["profile"], ")"],
   "d29f134184d3b261": "Predeterminado del plano de control",
+  "59bb1df5fea8512b": "Predeterminado del host",
   "31f6640060479991": ["Actualmente ", ["profile"]],
   "7af0441a9655e8f1": "Un plano de control crea y ejecuta sandboxes para tu equipo, así que ninguna de tus máquinas necesita sbxctl ni credenciales de la nube.",
   "8353ba60651988db": ["Acciones de ", ["sandbox"]],
@@ -12513,6 +12536,33 @@
     ]
   ],
   "dd931219f0070815": "Cargando sandboxes…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " activos ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " dormidos"
+  ],
+  "a30a80d4e77657e4": "Todos los sandboxes",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " activos ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " en total"
+  ],
   "0afbfa6d032d1318": "El nombre del sandbox debe tener 63 caracteres como máximo.",
   "615087e769d9d056": "Usa letras minúsculas, números y guiones (empieza y termina con una letra o un número).",
   "fccab7a4e9f470f9": ["No se pudo poner ", ["sandbox"], " en reposo"],
@@ -12887,6 +12937,10 @@
   "a8d3f1c412a28aa6": "La entrada de voz usa el primer micrófono conectado de esta lista. Un micrófono con cable o Bluetooth se añade por su nombre la primera vez que dictas con él conectado; hasta entonces aparece en Otros. Desliza hacia la izquierda sobre un micrófono con nombre para olvidarlo.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " de ", ["count"]],
   "a71ffae963a09dca": "Selecciona un ajuste",
+  "2dd5f96004e752b0": "Ajuste bloqueado",
+  "455a5c8753fb3d98": "Esta conexión no tiene permiso para cambiar los ajustes.",
+  "59e9d368216dbf97": "Selecciona un proyecto con un checkout en un entorno conectado.",
+  "22c957b2e2915779": "Usa el filtro de arriba para seleccionar un entorno conectado.",
   "d7b41088e0164ff1": "Arrastra un elemento aquí para ocultarlo.",
   "e350a6fa48c9b2f8": "Arrastra un elemento aquí.",
   "98394a42ecdf8dd7": ["Mover ", ["item"], " antes"],
@@ -13375,10 +13429,16 @@
   ],
   "3c7d6219554ab7dc": "Demasiados adjuntos.",
   "7a107d22578ec4fd": ["Referencia de ", ["label"], " en ", ["source"]],
-  "6de8e51516a62beb": ["Deteniendo el flujo de trabajo ", ["label"]],
-  "008cfd4cecc13fd4": ["Detener el flujo de trabajo ", ["label"]],
-  "c601a451642efad7": ["Deteniendo el agente ", ["label"]],
-  "30fce0881e60f363": ["Detener el agente ", ["label"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en ejecución"],
+        "other": [["count"], " en ejecución"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Agente gestionado por el proveedor. Su trabajo aparece en la transcripción.",
   "80c7d5ba3fa1bc47": "Abre el hilo de este agente",
   "1d6d80b2f96bbc4e": ["Abre una vista de solo lectura del hilo de este agente en ", ["label"]],
@@ -13810,6 +13870,10 @@
       }
     ]
   ],
+  "6de8e51516a62beb": ["Deteniendo el flujo de trabajo ", ["label"]],
+  "008cfd4cecc13fd4": ["Detener el flujo de trabajo ", ["label"]],
+  "c601a451642efad7": ["Deteniendo el agente ", ["label"]],
+  "30fce0881e60f363": ["Detener el agente ", ["label"]],
   "5661986afecc9e5e": "Redirección · esperando a que se lea",
   "270bc6ec122a3a2f": "Redirección esperando a que el agente la lea cuando termine el comando en ejecución",
   "f79d0bbc0cdc88f6": "Redirigido",
@@ -14375,15 +14439,5 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en ejecución"],
-        "other": [["count"], " en ejecución"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
 }

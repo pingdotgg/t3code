@@ -135,7 +135,7 @@ interface SharedThreadRecord {
   readonly activityItems: ReadonlyArray<OrchestratorMcpThreadTimelineItem>;
 }
 
-interface SharedSessionsStatus {
+export interface SharedSessionsStatus {
   readonly enabled: boolean;
   readonly backend?: "modal-volume" | "sbx-sessions";
   readonly environments: ReadonlyArray<{
@@ -149,6 +149,7 @@ export class SharedSessionStore extends Context.Service<
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly getStatus: () => Effect.Effect<SharedSessionsStatus>;
+    readonly getCachedStatus: () => Effect.Effect<Option.Option<SharedSessionsStatus>>;
     readonly exportLocalNow: () => Effect.Effect<void>;
     readonly syncNow: (
       input?: SandboxSyncSessionsInput,
@@ -463,6 +464,7 @@ const make = Effect.gen(function* () {
 
   const exportSemaphore = yield* Semaphore.make(1);
   const syncSemaphore = yield* Semaphore.make(1);
+  const modeSemaphore = yield* Semaphore.make(1);
   const findSbxBinary = resolveSbxBinary.pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
@@ -542,7 +544,7 @@ const make = Effect.gen(function* () {
   };
 
   const probeSbxSessionsInfo = (binary: string, cwd?: string): Effect.Effect<boolean> =>
-    runBuffered(binary, ["sessions", "info", "--json"], cwd, Duration.seconds(15)).pipe(
+    runBuffered(binary, ["sessions", "info", "--json"], cwd, Duration.seconds(5)).pipe(
       Effect.map((res) => {
         if (res.exitCode !== 0) return false;
         const parsed = parseJsonRecord(res.stdout.trim());
@@ -556,7 +558,7 @@ const make = Effect.gen(function* () {
     );
 
   const probeSbxSessionsCli = (binary: string, cwd?: string): Effect.Effect<boolean> =>
-    runBuffered(binary, ["sessions", "ls", "--json"], cwd, Duration.seconds(15)).pipe(
+    runBuffered(binary, ["sessions", "ls", "--json"], cwd, Duration.seconds(5)).pipe(
       Effect.map((res) => {
         if (res.exitCode !== 0) return false;
         const parsed = parseJsonObjectFromStdout(res.stdout);
@@ -579,6 +581,32 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const probeMode = Effect.fn("SharedSessionStore.probeMode")(function* (
+    projectCwd: string | undefined,
+  ): Effect.fn.Return<SharedMode> {
+    const knowledgeDir = yield* resolveKnowledgeSessionsDir();
+    if (knowledgeDir !== null) {
+      return { kind: "knowledge-dir", dir: knowledgeDir } satisfies SharedMode;
+    }
+    const binary = yield* findSbxBinary;
+    const cwd = yield* resolveExistingCwd(projectCwd);
+    if (binary !== null) {
+      const hasKnowledgeCli = yield* probeSbxSessionsCli(binary, cwd);
+      if (hasKnowledgeCli) {
+        return { kind: "knowledge-cli", binary } satisfies SharedMode;
+      }
+      const enabled = yield* probeSbxSessionsInfo(binary, cwd);
+      if (enabled) {
+        return {
+          kind: "mirror",
+          dir: path.join(config.baseDir, "shared-sessions"),
+          binary,
+        } satisfies SharedMode;
+      }
+    }
+    return { kind: "disabled" } satisfies SharedMode;
+  });
+
   const resolveMode = Effect.fn("SharedSessionStore.resolveMode")(function* (options?: {
     readonly forceRefresh?: boolean;
     readonly projectCwd?: string;
@@ -588,42 +616,33 @@ const make = Effect.gen(function* () {
       return { kind: "direct", dir: explicitDir } satisfies SharedMode;
     }
 
-    const nowMs = yield* Clock.currentTimeMillis;
-    if (!options?.forceRefresh && !options?.projectCwd) {
+    if (options?.projectCwd) {
+      return yield* probeMode(options.projectCwd);
+    }
+
+    if (!options?.forceRefresh) {
+      const nowMs = yield* Clock.currentTimeMillis;
       const cached = yield* Ref.get(cachedModeRef);
       if (cached !== null && nowMs - cached.checkedAtMs < MODE_CACHE_TTL_MS) {
         return cached.mode;
       }
     }
 
-    const knowledgeDir = yield* resolveKnowledgeSessionsDir();
-    let mode: SharedMode = { kind: "disabled" };
-    if (knowledgeDir !== null) {
-      mode = { kind: "knowledge-dir", dir: knowledgeDir };
-    } else {
-      const binary = yield* findSbxBinary;
-      const cwd = yield* resolveExistingCwd(options?.projectCwd);
-      if (binary !== null) {
-        const hasKnowledgeCli = yield* probeSbxSessionsCli(binary, cwd);
-        if (hasKnowledgeCli) {
-          mode = { kind: "knowledge-cli", binary };
-        } else {
-          const enabled = yield* probeSbxSessionsInfo(binary, cwd);
-          if (enabled) {
-            mode = {
-              kind: "mirror",
-              dir: path.join(config.baseDir, "shared-sessions"),
-              binary,
-            };
+    return yield* modeSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        if (!options?.forceRefresh) {
+          const nowMs = yield* Clock.currentTimeMillis;
+          const cached = yield* Ref.get(cachedModeRef);
+          if (cached !== null && nowMs - cached.checkedAtMs < MODE_CACHE_TTL_MS) {
+            return cached.mode;
           }
         }
-      }
-    }
-
-    if (!options?.projectCwd) {
-      yield* Ref.set(cachedModeRef, { mode, checkedAtMs: nowMs });
-    }
-    return mode;
+        const mode = yield* probeMode(undefined);
+        const checkedAtMs = yield* Clock.currentTimeMillis;
+        yield* Ref.set(cachedModeRef, { mode, checkedAtMs });
+        return mode;
+      }),
+    );
   });
 
   const readKnowledgeIndex = Effect.fn("SharedSessionStore.readKnowledgeIndex")(function* (
@@ -1177,8 +1196,9 @@ const make = Effect.gen(function* () {
     return { found: false, session: null, transcript: null, truncated: false };
   });
 
-  const getStatus = Effect.fn("SharedSessionStore.getStatus")(function* () {
-    const mode = yield* resolveMode();
+  const statusForMode = Effect.fn("SharedSessionStore.statusForMode")(function* (
+    mode: SharedMode,
+  ): Effect.fn.Return<SharedSessionsStatus> {
     if (mode.kind === "disabled") {
       return { enabled: false, environments: [] } satisfies SharedSessionsStatus;
     }
@@ -1216,6 +1236,24 @@ const make = Effect.gen(function* () {
         label: TrimmedNonEmptyString.make(normalizeLabel(manifest.label) ?? manifest.environmentId),
       })),
     } satisfies SharedSessionsStatus;
+  });
+
+  const getCachedStatus = Effect.fn("SharedSessionStore.getCachedStatus")(function* () {
+    const explicitDir = config.sharedSessionsDir?.trim();
+    if (explicitDir) {
+      return Option.some(yield* statusForMode({ kind: "direct", dir: explicitDir }));
+    }
+    const nowMs = yield* Clock.currentTimeMillis;
+    const cached = yield* Ref.get(cachedModeRef);
+    if (cached === null || nowMs - cached.checkedAtMs >= MODE_CACHE_TTL_MS) {
+      return Option.none<SharedSessionsStatus>();
+    }
+    return Option.some(yield* statusForMode(cached.mode));
+  });
+
+  const getStatus = Effect.fn("SharedSessionStore.getStatus")(function* () {
+    const mode = yield* resolveMode();
+    return yield* statusForMode(mode);
   });
 
   const listThreads = Effect.fn("SharedSessionStore.listThreads")(function* (
@@ -1440,85 +1478,92 @@ const make = Effect.gen(function* () {
     never,
     Scope.Scope
   > {
-    const mode = yield* resolveMode();
-    if (mode.kind !== "direct" && mode.kind !== "mirror") return;
+    yield* forkParked(
+      Effect.gen(function* () {
+        const mode = yield* resolveMode();
+        if (mode.kind !== "direct" && mode.kind !== "mirror") return;
 
-    yield* fs.makeDirectory(mode.dir, { recursive: true }).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("SharedSessionStore failed to create directory", {
-          dir: mode.dir,
-          cause,
-        }),
-      ),
-    );
-
-    const debounce = yield* FiberMap.make<"export" | "sync">();
-
-    yield* forkParked(exportLocalIntoDir(mode.dir).pipe(Effect.asVoid));
-    if (mode.kind === "mirror") {
-      yield* forkParked(
-        syncNow().pipe(
-          Effect.asVoid,
+        yield* fs.makeDirectory(mode.dir, { recursive: true }).pipe(
           Effect.catch((cause) =>
-            Effect.logWarning("SharedSessionStore initial remote sync failed", { cause }),
+            Effect.logWarning("SharedSessionStore failed to create directory", {
+              dir: mode.dir,
+              cause,
+            }),
           ),
-        ),
-      );
-      yield* forkParked(
-        Effect.sleep(PERIODIC_SYNC_INTERVAL).pipe(
-          Effect.andThen(
+        );
+
+        const debounce = yield* FiberMap.make<"export" | "sync">();
+
+        yield* Effect.forkScoped(exportLocalIntoDir(mode.dir).pipe(Effect.asVoid));
+        if (mode.kind === "mirror") {
+          yield* Effect.forkScoped(
             syncNow().pipe(
               Effect.asVoid,
               Effect.catch((cause) =>
-                Effect.logWarning("SharedSessionStore periodic remote sync failed", { cause }),
+                Effect.logWarning("SharedSessionStore initial remote sync failed", { cause }),
               ),
             ),
-          ),
-          Effect.forever,
-        ),
-      );
-    }
+          );
+          yield* Effect.forkScoped(
+            Effect.sleep(PERIODIC_SYNC_INTERVAL).pipe(
+              Effect.andThen(
+                syncNow().pipe(
+                  Effect.asVoid,
+                  Effect.catch((cause) =>
+                    Effect.logWarning("SharedSessionStore periodic remote sync failed", { cause }),
+                  ),
+                ),
+              ),
+              Effect.forever,
+            ),
+          );
+        }
 
-    yield* forkParked(
-      Stream.runForEach(threadManagement.streamDomainEvents, (event) => {
-        if (!isRelevantDomainEvent(event)) return Effect.void;
-        return FiberMap.run(
-          debounce,
-          "export",
-          Effect.sleep(EXPORT_DEBOUNCE_DELAY).pipe(
-            Effect.andThen(exportLocalIntoDir(mode.dir).pipe(Effect.asVoid)),
-          ),
-        ).pipe(
-          Effect.andThen(
-            mode.kind === "mirror"
-              ? FiberMap.run(
-                  debounce,
-                  "sync",
-                  Effect.sleep(SYNC_DEBOUNCE_DELAY).pipe(
-                    Effect.andThen(
-                      syncNow().pipe(
-                        Effect.asVoid,
-                        Effect.catch((cause) =>
-                          Effect.logWarning("SharedSessionStore debounced sync failed", { cause }),
+        yield* Effect.forkScoped(
+          Stream.runForEach(threadManagement.streamDomainEvents, (event) => {
+            if (!isRelevantDomainEvent(event)) return Effect.void;
+            return FiberMap.run(
+              debounce,
+              "export",
+              Effect.sleep(EXPORT_DEBOUNCE_DELAY).pipe(
+                Effect.andThen(exportLocalIntoDir(mode.dir).pipe(Effect.asVoid)),
+              ),
+            ).pipe(
+              Effect.andThen(
+                mode.kind === "mirror"
+                  ? FiberMap.run(
+                      debounce,
+                      "sync",
+                      Effect.sleep(SYNC_DEBOUNCE_DELAY).pipe(
+                        Effect.andThen(
+                          syncNow().pipe(
+                            Effect.asVoid,
+                            Effect.catch((cause) =>
+                              Effect.logWarning("SharedSessionStore debounced sync failed", {
+                                cause,
+                              }),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                )
-              : Effect.void,
+                    )
+                  : Effect.void,
+              ),
+            );
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("SharedSessionStore event listener stopped", { cause }),
+            ),
           ),
         );
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("SharedSessionStore event listener stopped", { cause }),
-        ),
-      ),
+      }),
     );
   });
 
   return SharedSessionStore.of({
     start,
     getStatus,
+    getCachedStatus,
     exportLocalNow,
     syncNow,
     searchSessions,

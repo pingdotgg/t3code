@@ -84,9 +84,9 @@ export type DraftModelPickerTarget = {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly selection: ModelSelection | null;
-  readonly runtimeMode: RuntimeMode;
+  readonly runtimeMode?: RuntimeMode;
   readonly onSelectModel: (selection: ModelSelection) => void;
-  readonly onUpdateRuntimeMode: (runtimeMode: RuntimeMode) => void;
+  readonly onUpdateRuntimeMode?: (runtimeMode: RuntimeMode) => void;
 };
 type PickerTarget = ThreadRef | DraftModelPickerTarget;
 type Rail = "favorites" | string;
@@ -239,7 +239,7 @@ let sheetActions: RefObject<PickerActions> | undefined;
 type OptionsState = {
   readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly selection: ModelSelection | null;
-  readonly runtimeMode: RuntimeMode;
+  readonly runtimeMode: RuntimeMode | null;
   readonly runtimeModes: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }>;
   readonly currentModelLabel: string | null;
   readonly showModelSubtitle: boolean;
@@ -510,9 +510,6 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
   const { state } = props;
 
   const hairline = themeColorWithAlpha(theme.foreground, theme.appearance === "dark" ? 0.1 : 0.08);
-  const runtimeLabel = RUNTIME_MODE_CHOICES.find(
-    (choice) => choice.mode === state.runtimeMode,
-  )?.label;
   const runtimeTitle = m(msg({ context: "agent permission mode setting" })`Runtime`);
 
   const rows: Array<{ readonly key: string; readonly node: ReactNode }> = [];
@@ -552,24 +549,30 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
       });
     }
   }
-  rows.push({
-    key: "runtime",
-    node: (
-      <OptionMenuRow
-        label={runtimeTitle}
-        value={runtimeLabel === undefined ? state.runtimeMode : m(runtimeLabel)}
-        items={state.runtimeModes.map((choice) => ({
-          id: choice.mode,
-          title: m(choice.label),
-          on: choice.mode === state.runtimeMode,
-        }))}
-        onSelect={(id) => {
-          const choice = state.runtimeModes.find((candidate) => candidate.mode === id);
-          if (choice) actions?.current.setRuntimeMode(choice.mode);
-        }}
-      />
-    ),
-  });
+  if (state.runtimeMode !== null) {
+    const runtimeLabel = RUNTIME_MODE_CHOICES.find(
+      (choice) => choice.mode === state.runtimeMode,
+    )?.label;
+    rows.push({
+      key: "runtime",
+      node: (
+        <OptionMenuRow
+          label={runtimeTitle}
+          value={runtimeLabel === undefined ? state.runtimeMode : m(runtimeLabel)}
+          items={state.runtimeModes.map((choice) => ({
+            id: choice.mode,
+            title: m(choice.label),
+            on: choice.mode === state.runtimeMode,
+          }))}
+          onSelect={(id) => {
+            const choice = state.runtimeModes.find((candidate) => candidate.mode === id);
+            if (choice) actions?.current.setRuntimeMode(choice.mode);
+          }}
+        />
+      ),
+    });
+  }
+  if (rows.length === 0) return null;
 
   return (
     <View
@@ -675,7 +678,10 @@ function ModelPickerContent() {
   // The sheet shows the picked model and its options until they are applied or discarded.
   const selection = pending && staged ? staged.selection : appliedSelection;
   const current = pending ?? applied;
-  const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
+  const showRuntime =
+    draftTarget === null ||
+    (draftTarget.runtimeMode !== undefined && draftTarget.onUpdateRuntimeMode !== undefined);
+  const runtimeMode = showRuntime ? (draftTarget?.runtimeMode ?? threadPicks.runtimeMode) : null;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const providers = config?.providers ?? [];
@@ -724,7 +730,20 @@ function ModelPickerContent() {
       }))
     : filtered;
 
-  const descriptors = optionDescriptors(current, selection);
+  const rawDescriptors = optionDescriptors(current, selection);
+  const descriptors = showRuntime
+    ? rawDescriptors
+    : rawDescriptors.map((descriptor) => {
+        if (descriptor.type !== "select" || !descriptor.promptInjectedValues?.length) {
+          return descriptor;
+        }
+        const injected = new Set(descriptor.promptInjectedValues);
+        const { promptInjectedValues: _ignored, ...rest } = descriptor;
+        return {
+          ...rest,
+          options: descriptor.options.filter((option) => !injected.has(option.id)),
+        };
+      });
   // Runtime applies at once, to the applied model, so a pick narrows the choices rather than
   // offering a mode the applied model lacks.
   const supportsRuntimeMode = (option: ModelOption | null, mode: RuntimeMode) =>
@@ -814,7 +833,7 @@ function ModelPickerContent() {
         if (target === null) return;
         if (isDraftTarget(target)) {
           appAtomRegistry.set(targetAtom, { ...target, runtimeMode: mode });
-          target.onUpdateRuntimeMode(mode);
+          target.onUpdateRuntimeMode?.(mode);
           return;
         }
         setComposerRuntimeMode(target, mode);
@@ -865,14 +884,17 @@ function ModelPickerContent() {
   const optionsSignature = [
     current?.key ?? "",
     currentInVisibleRail ? "1" : "0",
-    runtimeMode,
+    runtimeMode ?? "",
     runtimeModes.map((choice) => choice.mode).join(","),
     descriptors
       .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
       .join("|"),
   ].join("\0");
+  const hasOptions = descriptors.length > 0 || runtimeMode !== null;
   const pinsOptions =
-    !searching && sheetSize.height - insets.top - insets.bottom >= PINNED_OPTIONS_MIN_HEIGHT;
+    hasOptions &&
+    !searching &&
+    sheetSize.height - insets.top - insets.bottom >= PINNED_OPTIONS_MIN_HEIGHT;
 
   const optionsState: OptionsState = {
     descriptors,
@@ -974,7 +996,7 @@ function ModelPickerContent() {
     }
   }
 
-  if (!searching && !pinsOptions) {
+  if (hasOptions && !searching && !pinsOptions) {
     mainItems.push({ type: "options", key: "options", data: { signature: optionsSignature } });
   }
 

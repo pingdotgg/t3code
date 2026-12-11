@@ -2991,6 +2991,9 @@
   "1a4a8e845b1c3a17": "Wähle ein Projekt mit einem Checkout in einer verbundenen Umgebung.",
   "fcfd9931dae568c4": "Verbinde eine Umgebung, um ihre Einstellungen zu ändern.",
   "7baeba88b961ec4c": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "254a0df29d26ca17": "Gemischt",
+  "61ad7fa297ff3a99": "Übergeordneter Thread",
+  "effee9f78fa526f7": "Nebenchat-Modell",
   "5f4e3704eb9ccb53": [
     "Diese Verbindung kann die Einstellungen von ",
     ["environment"],
@@ -3003,6 +3006,8 @@
   ],
   "3a062e698b951ddc": "Projekt nicht verfügbar",
   "7f82a2bdd249e4f9": "Standards verwenden",
+  "f6f00e5300ebc331": ["Standardmodell für ", ["command"], "."],
+  "206e19cffe82596f": "Modell des übergeordneten Threads verwenden",
   "8a0d63098b57730b": "Standard-Arbeitsbereich",
   "87116d3aa4641da2": "Standardberechtigungen",
   "6e01051c277edcf0": "Antwort-Streaming",
@@ -3138,6 +3143,7 @@
   "5d74dca3617f2818": "auf dem gerät",
   "c2e01983b55f8e79": "anbieterkonten",
   "7575ab5ac39016f6": "authentifizierung",
+  "d5770a4391a2fd5a": "nebenchat modell",
   "c51b91f33e09ec5c": "standard-arbeitsbereich",
   "732ee0e54c1a3a7a": "standardberechtigungen",
   "be92b27f88d00bca": "antwort-streaming",
@@ -11002,6 +11008,8 @@
     ["connect"],
     " konnte nicht hergestellt werden."
   ],
+  "0196c2d433f429e6": "Die Kopplung mit der Sandbox konnte nicht hergestellt werden.",
+  "c688aa5199d013a6": "Diese Sandbox ist nur über SSH erreichbar, und dafür wird die Desktop-App benötigt.",
   "7b2ead993a617194": [
     "Zeitüberschreitung beim Warten auf den Abschluss der Synchronisierung von ",
     ["sandbox"],
@@ -12431,6 +12439,7 @@
   "425f9f82dc893730": "Aufwecken & öffnen",
   "7745768b62abc859": "In den Ruhezustand versetzen",
   "36e7143abc5b6039": "Stoppt die Sandbox und behält ihre Dateien. Aufwecken bringt sie zurück.",
+  "44059d6218146185": "URL öffnen",
   "5ebeda0c50a8bf91": "SSH-Befehl kopieren",
   "bd0120dfa7e34f57": "Chats",
   "780bcf1e035295fc": "Sandbox entfernen",
@@ -12455,11 +12464,17 @@
   "4d00506a478cd809": [["sandbox"], " wird geöffnet"],
   "3d9cb039ee06b8fa": "Sandboxes werden verbunden",
   "cf0b5031d2a9d150": "Image wird gebaut",
-  "abdb5035aaad52e6": "Keine Steuerungsebene festgelegt",
-  "f50af8292bcf77a5": "Sandboxes werden von einer sbxctl-Steuerungsebene verwaltet. Lege eine fest, um Sandboxes zu sehen und zu erstellen.",
+  "12c70e223844650d": "Sandboxes nicht verfügbar",
+  "c29b7d7a555dcc92": "Verbinde einen Computer mit installiertem sbxctl oder lege eine Steuerungsebene fest, um Sandboxes zu sehen und zu erstellen.",
   "425dce3c09a657fa": "Steuerungsebene festlegen",
   "f23b399f584c9f2c": "Sandboxes durchsuchen",
   "c28f6f46000ec2b3": "Sandbox-Suche leeren",
+  "d391461d07ee0338": "Deine wachen",
+  "cc72186521e66f7e": "Deine schlafenden",
+  "ad724c9dffb3d12a": "Andere wache",
+  "6cc0832099e8a29d": "Andere schlafende",
+  "00f15881481a736f": "Wach",
+  "841b636f251131b3": "Schlafend",
   "3be138755f6c4fa3": "Sitzungen konnten nicht synchronisiert werden",
   "1b8575f68cffd90d": "Geteilte Sitzungen",
   "ec84a10f17acbc3f": ["Geteilte Sitzungen sind für ", ["host"], " nicht aktiviert."],
@@ -12471,6 +12486,7 @@
     ["reloaded"],
     " neu geladen."
   ],
+  "d1877606a8e3945d": [["owner"], " (du)"],
   "994985765c9d39a5": [
     [
       "count",
@@ -12509,9 +12525,15 @@
     ["product"],
     " läuft."
   ],
-  "c05a8c51ef3e5d5b": "Sandboxes werden von einer sbxctl-Steuerungsebene verwaltet. Lege unten eine fest.",
+  "8c83be0bee1feb7c": [
+    "Installiere sbxctl auf ",
+    ["host"],
+    " oder lege unten eine Steuerungsebene fest."
+  ],
+  "823905fc2947168e": "Deine Sandboxes",
+  "b0105d82868e39b1": "Sandbox-Übersicht",
+  "f6d4c0412ecfa239": [["label"], ": ", ["count"]],
   "cc61c0e08d01bcfe": "Alle",
-  "00f15881481a736f": "Wach",
   "aa1e798abc8cc7a3": "Im Ruhezustand",
   "0a56d4f8d0c138ec": [
     "Von der Steuerungsebene unter ",
@@ -12521,12 +12543,17 @@
   "0e43a6852405d1c6": ["Von sbxctl auf ", ["host"], "."],
   "dd638e9b16d7b036": "Noch keine Sandboxes. Erstelle eine mit der Plus-Schaltfläche.",
   "4abe0d7d7b26c7cb": "Keine passenden Sandboxes.",
+  "0fb9626a6e5b9e55": "Keine passenden wachen S3 Code-Sandboxes.",
+  "f0bc21284defc61a": "Keine wachen S3 Code-Sandboxes. Klappe unten schlafende Sandboxes aus, um eine aufzuwecken.",
   "dc5365059eab8cc0": "Keine passenden S3 Code-Sandboxes.",
   "73444e9c399b24df": "Noch keine S3 Code-Sandboxes. Klappe unten alle Sandboxes aus, um vorhandene anzuzeigen.",
+  "08da5d8377be28ca": "Schlafende Sandboxes",
   "a1eba088d4f3ef15": "Alle Sandboxes",
   "83d621e31d8dfac2": "Weitere Sandboxes",
   "a1d2775efd66601b": ["Steuerungsebene (", ["profile"], ")"],
+  "8c377185b1966ed7": ["Host (", ["profile"], ")"],
   "d29f134184d3b261": "Standard der Steuerungsebene",
+  "59bb1df5fea8512b": "Host-Standard",
   "31f6640060479991": ["Derzeit ", ["profile"]],
   "7af0441a9655e8f1": "Eine Steuerungsebene erstellt und betreibt Sandboxes für dein Team, sodass keiner deiner Rechner sbxctl oder Cloud-Anmeldedaten braucht.",
   "8353ba60651988db": ["Aktionen für ", ["sandbox"]],
@@ -12541,6 +12568,33 @@
     ]
   ],
   "dd931219f0070815": "Sandboxes werden geladen…",
+  "5a068008b8a98f6e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wach ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " schlafend"
+  ],
+  "a30a80d4e77657e4": "Alle Sandboxes",
+  "84a91f4bd2a80b18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wach ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " gesamt"
+  ],
   "0afbfa6d032d1318": "Der Sandbox-Name darf höchstens 63 Zeichen lang sein.",
   "615087e769d9d056": "Verwende Kleinbuchstaben, Ziffern und Bindestriche (beginne und ende mit einem Buchstaben oder einer Ziffer).",
   "fccab7a4e9f470f9": [["sandbox"], " konnte nicht in den Ruhezustand versetzt werden"],
@@ -12912,6 +12966,10 @@
   "a8d3f1c412a28aa6": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste. Ein kabelgebundenes oder Bluetooth-Mikrofon wird beim ersten Diktieren mit ihm namentlich hinzugefügt; bis dahin fällt es unter „Sonstige“. Wische auf einem benannten Mikrofon nach links, um es zu vergessen.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " von ", ["count"]],
   "a71ffae963a09dca": "Einstellung auswählen",
+  "2dd5f96004e752b0": "Einstellung gesperrt",
+  "455a5c8753fb3d98": "Dieser Verbindung fehlt die Berechtigung, Einstellungen zu ändern.",
+  "59e9d368216dbf97": "Wähle ein Projekt mit einem Checkout in einer verbundenen Umgebung.",
+  "22c957b2e2915779": "Verwende den Filter oben, um eine verbundene Umgebung auszuwählen.",
   "d7b41088e0164ff1": "Ziehe ein Element hierher, um es auszublenden.",
   "e350a6fa48c9b2f8": "Ziehe ein Element hierher.",
   "98394a42ecdf8dd7": [["item"], " nach vorne verschieben"],
@@ -13401,10 +13459,16 @@
   ],
   "3c7d6219554ab7dc": "Zu viele Anhänge.",
   "7a107d22578ec4fd": ["Referenz für ", ["label"], " in ", ["source"]],
-  "6de8e51516a62beb": ["Workflow ", ["label"], " wird gestoppt"],
-  "008cfd4cecc13fd4": ["Workflow ", ["label"], " stoppen"],
-  "c601a451642efad7": ["Agent ", ["label"], " wird gestoppt"],
-  "30fce0881e60f363": ["Agent ", ["label"], " stoppen"],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " läuft"],
+        "other": [["count"], " laufen"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Vom Anbieter verwalteter Agent. Seine Arbeit erscheint im Transkript.",
   "80c7d5ba3fa1bc47": "Öffnet den Thread dieses Agenten",
   "1d6d80b2f96bbc4e": [
@@ -13858,6 +13922,10 @@
       }
     ]
   ],
+  "6de8e51516a62beb": ["Workflow ", ["label"], " wird gestoppt"],
+  "008cfd4cecc13fd4": ["Workflow ", ["label"], " stoppen"],
+  "c601a451642efad7": ["Agent ", ["label"], " wird gestoppt"],
+  "30fce0881e60f363": ["Agent ", ["label"], " stoppen"],
   "5661986afecc9e5e": "Umlenkung · wartet darauf, gelesen zu werden",
   "270bc6ec122a3a2f": "Umlenkung wartet darauf, dass der Agent sie nach Ende des laufenden Befehls liest",
   "f79d0bbc0cdc88f6": "Umlenkung",
@@ -14417,15 +14485,5 @@
   "1ab119761e56e578": "Legt helle und dunkle Darstellung fest",
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " läuft"],
-        "other": [["count"], " laufen"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
 }

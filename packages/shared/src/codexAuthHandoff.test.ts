@@ -5,6 +5,8 @@ import {
   codexAuthDeliveryUrl,
   codexAuthHandoffUrl,
   codexCallbackUrl,
+  codexCliAuthorizationRequest,
+  parseCodexCliAuthorizationRequest,
   readCodexAuthDelivery,
   readCodexAuthHandoff,
 } from "./codexAuthHandoff.ts";
@@ -92,5 +94,50 @@ describe("pasted Codex callback", () => {
     ).toThrow();
     expect(() => codexCallbackUrl(copied.replace("54213", "54214"), redirectUri, state)).toThrow();
     expect(() => codexCallbackUrl(`${copied}&state=another`, redirectUri, state)).toThrow();
+  });
+});
+
+describe("Codex CLI authorization requests", () => {
+  const cliAuthUrl = (redirectUri = "http://127.0.0.1:1455/auth/callback") => {
+    const url = new URL("https://auth.openai.com/oauth/authorize");
+    url.search = new URLSearchParams({
+      response_type: "code",
+      client_id: "app_EMoamEEZ73f0CkXaXp7hrann",
+      redirect_uri: redirectUri,
+      code_challenge: "b".repeat(43),
+      code_challenge_method: "S256",
+      state: "c".repeat(43),
+    }).toString();
+    return url.toString();
+  };
+
+  it("accepts loopback 127.0.0.1 and localhost /auth/callback on unprivileged ports", () => {
+    const loopbackIp = cliAuthUrl("http://127.0.0.1:1455/auth/callback");
+    expect(parseCodexCliAuthorizationRequest(loopbackIp)).toEqual({
+      authorizationUrl: loopbackIp,
+      redirectUri: "http://127.0.0.1:1455/auth/callback",
+      state: "c".repeat(43),
+    });
+    const localhostUrl = cliAuthUrl("http://localhost:1455/auth/callback");
+    expect(codexCliAuthorizationRequest(localhostUrl)).toEqual({
+      authorizationUrl: localhostUrl,
+      redirectUri: "http://localhost:1455/auth/callback",
+      state: "c".repeat(43),
+    });
+  });
+
+  it("rejects non-OpenAI origins, privileged ports, non-loopback callbacks, and duplicate params", () => {
+    expect(
+      parseCodexCliAuthorizationRequest(
+        cliAuthUrl().replace("auth.openai.com", "attacker.example"),
+      ),
+    ).toBeNull();
+    expect(
+      parseCodexCliAuthorizationRequest(cliAuthUrl("http://127.0.0.1:80/auth/callback")),
+    ).toBeNull();
+    expect(
+      parseCodexCliAuthorizationRequest(cliAuthUrl("https://attacker.example/auth/callback")),
+    ).toBeNull();
+    expect(parseCodexCliAuthorizationRequest(`${cliAuthUrl()}&state=extra`)).toBeNull();
   });
 });

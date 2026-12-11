@@ -165,6 +165,20 @@ function nextManagedTunnelRecoveryCooldown(input: {
 // registration so the relay and Cloudflare see a ramp instead of a spike.
 export const MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER = Duration.seconds(30);
 
+export function shouldJitterManagedTunnelRegistration(input: {
+  readonly startedConfirmed: boolean;
+  readonly desiredCliLinkMode: "managed" | "publish_only" | null;
+  readonly hasRuntimeConfig: boolean;
+  readonly hasConfirmedOrigin: boolean;
+}): boolean {
+  return (
+    !input.startedConfirmed &&
+    input.desiredCliLinkMode !== "publish_only" &&
+    input.hasRuntimeConfig &&
+    !input.hasConfirmedOrigin
+  );
+}
+
 /**
  * Runs one recovery per request, one at a time: waits out the current
  * cooldown, then calls the relay, retrying it while it stays unavailable.

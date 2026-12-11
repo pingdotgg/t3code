@@ -1,6 +1,10 @@
 import {
   type DisabledSkills,
   type DisabledSkillsProjectOverride,
+  isManagedDriverAllowed,
+  isProviderAvailable,
+  isProviderDriverKind,
+  type ManagedPolicySummary,
   type McpServerConfig,
   type McpServerProjectOverrides,
   type McpServers,
@@ -14,12 +18,17 @@ import {
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   type ResolvedServerSettings,
+  type ServerProvider,
   type ServerSettings,
   type T3ProjectFile,
   type ThreadEnvMode,
   type WorktreeCleanupRules,
 } from "@t3tools/contracts";
-import { readCustomModelEntries } from "./model.ts";
+import {
+  readCustomModelEntries,
+  resolveSelectableModel,
+  type SelectableModelOption,
+} from "./model.ts";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
 
@@ -159,7 +168,9 @@ function resolveProjectOverrides(
       continue;
     }
     if (
-      (key === "textGenerationModelSelection" || key === "defaultModelSelection") &&
+      (key === "textGenerationModelSelection" ||
+        key === "defaultModelSelection" ||
+        key === "sideChatModelSelection") &&
       value !== undefined &&
       value !== null &&
       !(
@@ -173,7 +184,7 @@ function resolveProjectOverrides(
     // Clients resolve a hidden model to the catalog's first visible one, so a
     // hidden project default would silently pick a model nobody chose.
     // Custom models stay visible even when listed as hidden, as in the clients.
-    if (key === "defaultModelSelection" && value !== null) {
+    if ((key === "defaultModelSelection" || key === "sideChatModelSelection") && value !== null) {
       const { instanceId, model } = value as ModelSelection;
       const config = settings.providerInstances[instanceId]?.config as
         | { customModels?: unknown }
@@ -198,6 +209,61 @@ function resolveProjectOverrides(
     if (fallback !== null) effective.textGenerationModelSelection = fallback;
   }
   return { settings: effective as ServerSettings, sources, overrides };
+}
+
+/**
+ * Effective model selection for a new side chat: uses the project's or environment's configured
+ * `sideChatModelSelection` when its provider and model are usable, else falls back to the parent.
+ */
+export function resolveSideChatModelSelection(input: {
+  readonly settings: ServerSettings;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly projectId: ProjectId | null;
+  readonly parentModelSelection: ModelSelection | null | undefined;
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
+}): ModelSelection | null {
+  const fallback = input.parentModelSelection ?? null;
+  const selection = resolveProjectSettings(input.settings, input.projectId).settings
+    .sideChatModelSelection;
+  if (selection == null) return fallback;
+  const provider = input.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
+  );
+  if (
+    !provider ||
+    !provider.enabled ||
+    !resolveProjectProviderInstanceEnabled(input.settings, input.projectId, provider.instanceId) ||
+    !provider.installed ||
+    provider.auth.status === "unauthenticated" ||
+    !isProviderAvailable(provider) ||
+    (input.managedPolicy !== undefined &&
+      isProviderDriverKind(provider.driver) &&
+      !isManagedDriverAllowed(input.managedPolicy, provider.driver))
+  ) {
+    return fallback;
+  }
+  const hiddenModels = input.settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels;
+  const visibleCatalog = provider.models.filter(
+    (model) => model.isCustom || !hiddenModels?.includes(model.slug),
+  );
+  const instanceConfig = input.settings.providerInstances[provider.instanceId]?.config as
+    | { customModels?: unknown }
+    | undefined;
+  const customModels = readCustomModelEntries(instanceConfig?.customModels).filter(
+    (entry) => !visibleCatalog.some((model) => model.slug === entry.slug),
+  );
+  const catalogWithCustom: ReadonlyArray<SelectableModelOption> = [
+    ...visibleCatalog,
+    ...customModels,
+  ];
+  const resolvedSlug = resolveSelectableModel(provider.driver, selection.model, catalogWithCustom);
+  if (resolvedSlug !== null) {
+    return resolvedSlug === selection.model ? selection : { ...selection, model: resolvedSlug };
+  }
+  if (provider.models.length === 0 && !hiddenModels?.includes(selection.model)) {
+    return selection;
+  }
+  return fallback;
 }
 
 /**

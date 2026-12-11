@@ -1031,8 +1031,12 @@ function serializeManifest(manifest: ThirdPartyLicenseManifest): string {
 }
 
 export function thirdPartyLicensesPlugin(options: ThirdPartyLicensesPluginOptions): Plugin {
+  let isServe = false;
   return {
     name: "t3code:third-party-licenses",
+    configResolved(config) {
+      isServe = config.command === "serve";
+    },
     configureServer(server) {
       let manifestPromise: Promise<ThirdPartyLicenseManifest> | null = null;
       server.middlewares.use((request, response, next) => {
@@ -1062,6 +1066,8 @@ export function thirdPartyLicensesPlugin(options: ThirdPartyLicensesPluginOption
       });
     },
     async generateBundle(_outputOptions, bundle) {
+      // Dev (including bundledDev) serves the manifest lazily through configureServer.
+      if (isServe) return;
       const manifest = await generateThirdPartyLicenseManifest({
         packageManifests: options.packageManifests,
         bundledModuleIds: moduleIdsFromBundle(bundle),

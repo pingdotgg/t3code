@@ -129,4 +129,40 @@ describe("desktop Codex callback helper", () => {
       ).toBe(callback(authorizationUrl));
     }
   });
+  it("receives and cancels Codex CLI /oauth/authorize callbacks without client_id", async () => {
+    const port = await freePort();
+    const state = "d".repeat(43);
+    const cliAuthUrl = new URL("https://auth.openai.com/oauth/authorize");
+    cliAuthUrl.search = new URLSearchParams({
+      response_type: "code",
+      client_id: "app_EMoamEEZ73f0CkXaXp7hrann",
+      redirect_uri: `http://localhost:${port}/auth/callback`,
+      code_challenge: "b".repeat(43),
+      code_challenge_method: "S256",
+      state,
+    }).toString();
+    const cliCallbackUrl = `http://localhost:${port}/auth/callback?state=${state}&code=cli-code`;
+    const authorizationUrl = cliAuthUrl.toString();
+
+    const opening = Promise.withResolvers<boolean>();
+    await expect(
+      receiveCodexAuthCallback(authorizationUrl, async () => {
+        cancelCodexAuthCallback(authorizationUrl);
+        return opening.promise;
+      }),
+    ).rejects.toThrow("cancelled");
+    opening.resolve(true);
+
+    const received = await receiveCodexAuthCallback(authorizationUrl, async () => {
+      const response = await fetch(
+        `http://127.0.0.1:${port}/auth/callback?state=${state}&code=cli-code`,
+        {
+          headers: { host: `localhost:${port}` },
+        },
+      );
+      expect(response.status).toBe(200);
+      return true;
+    });
+    expect(received).toBe(cliCallbackUrl);
+  });
 });

@@ -377,6 +377,9 @@ function settingsSections(input: {
           disabled: noServer,
           terms: [
             msg({ context: "settings search keyword" })`new threads`,
+            msg({ context: "settings search keyword" })`side chat model`,
+            "/side",
+            "/btw",
             msg({ context: "settings search keyword" })`default workspace`,
             msg({ context: "settings search keyword" })`default permissions`,
             msg({ context: "settings search keyword" })`response streaming`,

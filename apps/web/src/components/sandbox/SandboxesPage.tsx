@@ -1,11 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { ConnectionCatalogEntry } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, SandboxEntry, SandboxStatusResult } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  SandboxControlPlaneSignInState,
+  SandboxEntry,
+  SandboxStatusResult,
+} from "@t3tools/contracts";
+import {
+  formatSandboxUrlDisplayHost,
+  normalizeSandboxPublishedUrls,
+} from "@t3tools/shared/sandbox/controlPlane";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -21,6 +31,7 @@ import {
   ChevronUpIcon,
   CopyIcon,
   GitBranchIcon,
+  GlobeIcon,
   LoaderCircleIcon,
   MessageSquareIcon,
   MoonIcon,
@@ -60,11 +71,16 @@ import {
 } from "~/state/sandbox";
 import {
   collectConnectedChatsForSandbox,
+  isSandboxOwnedByUser,
+  partitionSandboxesByStatus,
   partitionT3Sandboxes,
   selectDisconnectedConnectableSandboxes,
+  summarizeSandboxUsage,
   type SandboxConnectedChat,
   type SandboxConnectedChatDraftLike,
+  type SandboxOwnerIdentity,
 } from "~/state/sandbox.logic";
+import { SandboxUsageSummary } from "./SandboxUsageSummary";
 import { serverEnvironment } from "~/state/server";
 import { environmentShell } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -115,7 +131,7 @@ const NO_SANDBOX_STATUS_ATOM = Atom.make<AsyncResult.AsyncResult<SandboxStatusRe
   AsyncResult.initial(true),
 ).pipe(Atom.withLabel("sandboxes-page:no-host"));
 const NO_CONTROL_PLANE_SIGN_IN_ATOM = Atom.make<
-  AsyncResult.AsyncResult<{ readonly signedIn: boolean } | null, unknown>
+  AsyncResult.AsyncResult<SandboxControlPlaneSignInState | null, unknown>
 >(AsyncResult.success(null));
 
 function appendLogLine(existing: ReadonlyArray<string>, line: string | undefined) {
@@ -129,6 +145,7 @@ function appendLogLine(existing: ReadonlyArray<string>, line: string | undefined
 function SandboxCard({
   sandbox,
   isConnectedLive,
+  isOwnedByCurrentUser,
   isRecentlyCreated,
   isMutating,
   isBusyOpening,
@@ -144,6 +161,7 @@ function SandboxCard({
 }: {
   readonly sandbox: SandboxEntry;
   readonly isConnectedLive: boolean;
+  readonly isOwnedByCurrentUser: boolean;
   readonly isRecentlyCreated: boolean;
   readonly isMutating: boolean;
   readonly isBusyOpening: boolean;
@@ -159,6 +177,7 @@ function SandboxCard({
 }) {
   const gt = useGT();
   const sshCommand = sandbox.sshHost ? `ssh ${sandbox.sshHost}` : null;
+  const urls = normalizeSandboxPublishedUrls(sandbox.urls);
   const visibleChats = isExpandedChats
     ? connectedChats
     : connectedChats.slice(0, DEFAULT_VISIBLE_CONNECTED_CHATS);
@@ -214,6 +233,11 @@ function SandboxCard({
             {sandbox.since ? ` · ${sandbox.since}` : ""}
             {sandbox.owner ? ` · ${sandbox.owner}` : ""}
           </span>
+          {isOwnedByCurrentUser && sandbox.owner ? (
+            <Badge size="sm" variant="secondary">
+              <T>You</T>
+            </Badge>
+          ) : null}
           {connectedChats.length > 0 ? (
             <Badge size="sm" variant="secondary">
               <MessageSquareIcon className="size-3" aria-hidden="true" />
@@ -338,7 +362,7 @@ function SandboxCard({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5">
-        <div className="flex items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           {sshCommand ? (
             <Button
               size="xs"
@@ -353,6 +377,24 @@ function SandboxCard({
               <span className="font-mono text-2xs">{sshCommand}</span>
             </Button>
           ) : null}
+          {urls.map((entry) => {
+            const host = formatSandboxUrlDisplayHost(entry.url);
+            const label = urls.length > 1 ? `${entry.name} · ${host}` : host;
+            return (
+              <Button
+                key={entry.url}
+                size="xs"
+                variant="ghost-muted"
+                title={entry.url}
+                aria-label={gt`Open ${{ url: label }}`}
+                render={<a href={entry.url} target="_blank" rel="noopener noreferrer" />}
+              >
+                <GlobeIcon className="size-3" aria-hidden="true" />
+                <span className="max-w-48 truncate font-mono text-2xs">{label}</span>
+                <ArrowUpRightIcon className="size-3" aria-hidden="true" />
+              </Button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-1">
@@ -398,6 +440,83 @@ function SandboxCard({
           </Button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function SandboxCardGrid({
+  sandboxes,
+  mode,
+  className,
+  catalogEntries,
+  lastCreatedSandboxName,
+  mutatingSandbox,
+  isBusyOpening,
+  copiedKey,
+  connectedChatsBySandboxName,
+  expandedChatSandboxes,
+  currentOwnerIdentity,
+  onToggleExpandedChats,
+  onOpenConnectedChat,
+  onCopySshCommand,
+  onSleep,
+  onRemove,
+  onOpenExisting,
+}: {
+  readonly sandboxes: ReadonlyArray<SandboxEntry>;
+  readonly mode: "page" | "panel";
+  readonly className?: string;
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly lastCreatedSandboxName: string | null;
+  readonly mutatingSandbox: string | null;
+  readonly isBusyOpening: boolean;
+  readonly copiedKey: string | null;
+  readonly connectedChatsBySandboxName: ReadonlyMap<string, ReadonlyArray<SandboxConnectedChat>>;
+  readonly expandedChatSandboxes: ReadonlySet<string>;
+  readonly currentOwnerIdentity: SandboxOwnerIdentity;
+  readonly onToggleExpandedChats: (sandboxName: string) => void;
+  readonly onOpenConnectedChat: (chat: SandboxConnectedChat) => void;
+  readonly onCopySshCommand: (command: string, sandboxName: string) => void;
+  readonly onSleep: (sandbox: SandboxEntry) => void;
+  readonly onRemove: (sandbox: SandboxEntry) => void;
+  readonly onOpenExisting: (sandbox: SandboxEntry) => void;
+}) {
+  return (
+    <div
+      className={cn(
+        mode === "panel" ? "flex flex-col gap-3" : "grid gap-3 md:grid-cols-2 xl:grid-cols-3",
+        className,
+      )}
+    >
+      {sandboxes.map((sandbox) => {
+        const connectedEnvId = matchSandboxConnectedEnvironment(sandbox, catalogEntries);
+        const isConnectedLive =
+          connectedEnvId !== null &&
+          sandbox.status === "awake" &&
+          appAtomRegistry.get(environmentShell.statusAtom(connectedEnvId)) === "live";
+        return (
+          <SandboxCard
+            key={sandbox.name}
+            sandbox={sandbox}
+            isConnectedLive={isConnectedLive}
+            isOwnedByCurrentUser={isSandboxOwnedByUser(sandbox, currentOwnerIdentity)}
+            isRecentlyCreated={
+              lastCreatedSandboxName !== null && sandbox.name === lastCreatedSandboxName
+            }
+            isMutating={mutatingSandbox === sandbox.name}
+            isBusyOpening={isBusyOpening}
+            copiedKey={copiedKey}
+            connectedChats={connectedChatsBySandboxName.get(sandbox.name) ?? []}
+            isExpandedChats={expandedChatSandboxes.has(sandbox.name)}
+            onToggleExpandedChats={onToggleExpandedChats}
+            onOpenConnectedChat={onOpenConnectedChat}
+            onCopySshCommand={onCopySshCommand}
+            onSleep={onSleep}
+            onRemove={onRemove}
+            onOpenExisting={onOpenExisting}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -676,9 +795,14 @@ export function SandboxesPage({
         })
       : NO_CONTROL_PLANE_SIGN_IN_ATOM,
   );
-  const controlPlaneSignedOut =
-    AsyncResult.isSuccess(controlPlaneSignIn) && controlPlaneSignIn.value?.signedIn === false;
+  const controlPlaneSignInData = selectEnvironmentQueryData(controlPlaneSignIn);
+  const controlPlaneSignedOut = controlPlaneSignInData?.signedIn === false;
   const statusData: SandboxStatusResult | null = selectEnvironmentQueryData(statusResult);
+  const currentOwnerIdentity: SandboxOwnerIdentity = {
+    owner: statusData?.currentOwner,
+    person: controlPlaneSignInData?.person,
+    email: controlPlaneSignInData?.email,
+  };
   const statusError = AsyncResult.isFailure(statusResult)
     ? thrownErrorMessage(Cause.squash(statusResult.cause), messages)
     : (statusData?.error ?? null);
@@ -692,6 +816,10 @@ export function SandboxesPage({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [profileFilter, setProfileFilter] = useState<string>("__all__");
   const [searchQuery, setSearchQuery] = useState("");
+  const [sleepingSandboxesOpen, setSleepingSandboxesOpen] = useState(false);
+  const [sleepingSandboxesToggledQuery, setSleepingSandboxesToggledQuery] = useState<string | null>(
+    null,
+  );
   const [otherSandboxesOpen, setOtherSandboxesOpen] = useState(false);
   const [otherSandboxesToggledQuery, setOtherSandboxesToggledQuery] = useState<string | null>(null);
   const [createPanelOpen, setCreatePanelOpen] = useState(false);
@@ -791,6 +919,11 @@ export function SandboxesPage({
   const rankedSandboxes = rankSandboxesForProject({
     sandboxes,
     preferredSandboxName: lastCreatedSandboxName,
+    preferredOwner: currentOwnerIdentity,
+  });
+  const usageSummary = summarizeSandboxUsage({
+    sandboxes,
+    currentOwner: currentOwnerIdentity,
   });
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -815,18 +948,37 @@ export function SandboxesPage({
       filteredSandboxes,
       (sandbox) => (connectedChatsBySandboxName.get(sandbox.name)?.length ?? 0) > 0,
     );
+  const { awakeSandboxes: awakeT3Sandboxes, sleepingSandboxes: sleepingT3Sandboxes } =
+    partitionSandboxesByStatus(filteredT3Sandboxes);
+  const primaryT3Sandboxes = statusFilter === "asleep" ? sleepingT3Sandboxes : awakeT3Sandboxes;
+  const collapsibleSleepingT3Sandboxes = statusFilter === "all" ? sleepingT3Sandboxes : [];
   const hasActiveFilters =
     statusFilter !== "all" || profileFilter !== "__all__" || normalizedQuery.length > 0;
+  const autoExpandSleeping =
+    normalizedQuery.length > 0 &&
+    primaryT3Sandboxes.length === 0 &&
+    collapsibleSleepingT3Sandboxes.length > 0;
+  const effectiveSleepingSandboxesOpen =
+    autoExpandSleeping && sleepingSandboxesToggledQuery !== normalizedQuery
+      ? true
+      : sleepingSandboxesOpen;
   const autoExpandOther =
     normalizedQuery.length > 0 &&
-    filteredT3Sandboxes.length === 0 &&
+    primaryT3Sandboxes.length === 0 &&
+    collapsibleSleepingT3Sandboxes.length === 0 &&
     filteredOtherSandboxes.length > 0;
   const effectiveOtherSandboxesOpen =
     autoExpandOther && otherSandboxesToggledQuery !== normalizedQuery ? true : otherSandboxesOpen;
 
   const awakeCount = sandboxes.filter((sandbox) => sandbox.status === "awake").length;
+  const sleepingYoursCount = collapsibleSleepingT3Sandboxes.filter((sandbox) =>
+    isSandboxOwnedByUser(sandbox, currentOwnerIdentity),
+  ).length;
   const otherAwakeCount = filteredOtherSandboxes.filter(
     (sandbox) => sandbox.status === "awake",
+  ).length;
+  const otherYoursCount = filteredOtherSandboxes.filter((sandbox) =>
+    isSandboxOwnedByUser(sandbox, currentOwnerIdentity),
   ).length;
   const disconnectedSandboxes = selectDisconnectedConnectableSandboxes({
     sandboxes: filteredT3Sandboxes,
@@ -1030,7 +1182,6 @@ export function SandboxesPage({
     );
   };
 
-  // The default profile is this device's own choice; a control plane keeps none for a person.
   const handleSetDefaultProfile = async (profileName: string) => {
     if (settingDefaultProfile !== null) return;
     setSettingDefaultProfile(profileName);
@@ -1039,7 +1190,7 @@ export function SandboxesPage({
   };
 
   const handleResetDefaultProfile = async () => {
-    if (settingDefaultProfile !== null || !controlPlaneUrl) return;
+    if (settingDefaultProfile !== null) return;
     setSettingDefaultProfile("");
     await updateClientSettings({ sandboxDefaultProfile: "" });
     setSettingDefaultProfile(null);
@@ -1067,6 +1218,15 @@ export function SandboxesPage({
 
   const statusBadges = statusData?.available ? (
     <div className="flex items-center gap-1.5">
+      {usageSummary.hasKnownOwner &&
+      usageSummary.hasOwnedSandboxes &&
+      usageSummary.hasOtherOwners ? (
+        <Badge size="sm" variant="secondary">
+          <T>
+            <Var>{usageSummary.yours.total}</Var> yours
+          </T>
+        </Badge>
+      ) : null}
       <Badge size="sm" variant={awakeCount > 0 ? "success" : "secondary"}>
         <T>
           <Var>{awakeCount}</Var> awake
@@ -1357,11 +1517,11 @@ export function SandboxesPage({
               <TerminalIcon />
             </EmptyMedia>
             <EmptyTitle>
-              <T>No control plane set</T>
+              <T>Sandboxes unavailable</T>
             </EmptyTitle>
             <EmptyDescription>
               {statusData.error ??
-                gt`Set an sbxctl control plane in Settings → Connections to manage sandboxes.`}
+                gt`Install sbxctl (sbx) on the host machine or set a control plane in Settings → Connections to manage sandboxes.`}
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
@@ -1403,6 +1563,12 @@ export function SandboxesPage({
         </Empty>
       ) : (
         <>
+          {statusData?.error ? (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground">
+              {statusData.error}
+            </div>
+          ) : null}
+          {sandboxes.length > 0 ? <SandboxUsageSummary summary={usageSummary} mode={mode} /> : null}
           <div className="flex flex-wrap items-center gap-2">
             <ToggleGroup
               variant="segmented"
@@ -1497,58 +1663,55 @@ export function SandboxesPage({
             </Empty>
           ) : (
             <div className="flex flex-col gap-3">
-              {filteredT3Sandboxes.length > 0 ? (
-                <div
-                  className={
-                    mode === "panel"
-                      ? "flex flex-col gap-3"
-                      : "grid gap-3 md:grid-cols-2 xl:grid-cols-3"
-                  }
-                >
-                  {filteredT3Sandboxes.map((sandbox) => {
-                    const connectedEnvId = matchSandboxConnectedEnvironment(
-                      sandbox,
-                      catalogEntries,
-                    );
-                    const isConnectedLive =
-                      connectedEnvId !== null &&
-                      sandbox.status === "awake" &&
-                      appAtomRegistry.get(environmentShell.statusAtom(connectedEnvId)) === "live";
-                    return (
-                      <SandboxCard
-                        key={sandbox.name}
-                        sandbox={sandbox}
-                        isConnectedLive={isConnectedLive}
-                        isRecentlyCreated={
-                          lastCreatedSandboxName !== null && sandbox.name === lastCreatedSandboxName
-                        }
-                        isMutating={mutatingSandbox === sandbox.name}
-                        isBusyOpening={isBusyOpening}
-                        copiedKey={copiedKey}
-                        connectedChats={connectedChatsBySandboxName.get(sandbox.name) ?? []}
-                        isExpandedChats={expandedChatSandboxes.has(sandbox.name)}
-                        onToggleExpandedChats={toggleExpandedChats}
-                        onOpenConnectedChat={openConnectedChat}
-                        onCopySshCommand={(command, name) => copyToClipboard(command, name)}
-                        onSleep={(entry) => void handleSleep(entry)}
-                        onRemove={(entry) => void handleRemove(entry)}
-                        onOpenExisting={(entry) => void handleOpenExisting(entry)}
-                      />
-                    );
-                  })}
-                </div>
+              {primaryT3Sandboxes.length > 0 ? (
+                <SandboxCardGrid
+                  sandboxes={primaryT3Sandboxes}
+                  mode={mode}
+                  catalogEntries={catalogEntries}
+                  lastCreatedSandboxName={lastCreatedSandboxName}
+                  mutatingSandbox={mutatingSandbox}
+                  isBusyOpening={isBusyOpening}
+                  copiedKey={copiedKey}
+                  connectedChatsBySandboxName={connectedChatsBySandboxName}
+                  expandedChatSandboxes={expandedChatSandboxes}
+                  currentOwnerIdentity={currentOwnerIdentity}
+                  onToggleExpandedChats={toggleExpandedChats}
+                  onOpenConnectedChat={openConnectedChat}
+                  onCopySshCommand={(command, name) => copyToClipboard(command, name)}
+                  onSleep={(entry) => void handleSleep(entry)}
+                  onRemove={(entry) => void handleRemove(entry)}
+                  onOpenExisting={(entry) => void handleOpenExisting(entry)}
+                />
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border/80 bg-card/30 px-4 py-4">
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="font-medium text-foreground text-sm">
-                      {hasActiveFilters ? (
+                      {collapsibleSleepingT3Sandboxes.length > 0 ? (
+                        hasActiveFilters ? (
+                          <T>No matching awake S3 Code sandboxes</T>
+                        ) : (
+                          <T>No awake S3 Code sandboxes</T>
+                        )
+                      ) : hasActiveFilters ? (
                         <T>No matching S3 Code sandboxes</T>
                       ) : (
                         <T>No S3 Code sandboxes yet</T>
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {hasActiveFilters ? (
+                      {collapsibleSleepingT3Sandboxes.length > 0 ? (
+                        hasActiveFilters ? (
+                          <T>
+                            Adjust your status, profile, or search filters, or expand sleeping
+                            sandboxes below.
+                          </T>
+                        ) : (
+                          <T>
+                            All S3 Code sandboxes are asleep right now. Expand sleeping sandboxes
+                            below to wake one, or create a new sandbox.
+                          </T>
+                        )
+                      ) : hasActiveFilters ? (
                         <T>
                           Adjust your status, profile, or search filters, or expand all sandboxes
                           below.
@@ -1570,6 +1733,68 @@ export function SandboxesPage({
                 </div>
               )}
 
+              {collapsibleSleepingT3Sandboxes.length > 0 ? (
+                <Collapsible
+                  open={effectiveSleepingSandboxesOpen}
+                  onOpenChange={(nextOpen) => {
+                    setSleepingSandboxesOpen(nextOpen);
+                    setSleepingSandboxesToggledQuery(normalizedQuery);
+                  }}
+                >
+                  <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/40 px-3 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ChevronRightIcon
+                        aria-hidden="true"
+                        className={cn(
+                          "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                          effectiveSleepingSandboxesOpen && "rotate-90",
+                        )}
+                      />
+                      <MoonIcon
+                        className="size-3.5 shrink-0 text-warning-foreground"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">
+                        <T>Sleeping sandboxes</T>
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {sleepingYoursCount > 0 && usageSummary.hasOtherOwners ? (
+                        <Badge size="sm" variant="warning">
+                          <T>
+                            <Var>{sleepingYoursCount}</Var> yours
+                          </T>
+                        </Badge>
+                      ) : null}
+                      <Badge size="sm" variant="outline">
+                        {collapsibleSleepingT3Sandboxes.length}
+                      </Badge>
+                    </span>
+                  </CollapsibleTrigger>
+                  <CollapsiblePanel>
+                    <SandboxCardGrid
+                      sandboxes={collapsibleSleepingT3Sandboxes}
+                      mode={mode}
+                      className="pt-3"
+                      catalogEntries={catalogEntries}
+                      lastCreatedSandboxName={lastCreatedSandboxName}
+                      mutatingSandbox={mutatingSandbox}
+                      isBusyOpening={isBusyOpening}
+                      copiedKey={copiedKey}
+                      connectedChatsBySandboxName={connectedChatsBySandboxName}
+                      expandedChatSandboxes={expandedChatSandboxes}
+                      currentOwnerIdentity={currentOwnerIdentity}
+                      onToggleExpandedChats={toggleExpandedChats}
+                      onOpenConnectedChat={openConnectedChat}
+                      onCopySshCommand={(command, name) => copyToClipboard(command, name)}
+                      onSleep={(entry) => void handleSleep(entry)}
+                      onRemove={(entry) => void handleRemove(entry)}
+                      onOpenExisting={(entry) => void handleOpenExisting(entry)}
+                    />
+                  </CollapsiblePanel>
+                </Collapsible>
+              ) : null}
+
               {filteredOtherSandboxes.length > 0 ? (
                 <Collapsible
                   open={effectiveOtherSandboxesOpen}
@@ -1588,7 +1813,8 @@ export function SandboxesPage({
                         )}
                       />
                       <span className="truncate">
-                        {filteredT3Sandboxes.length === 0 ? (
+                        {primaryT3Sandboxes.length === 0 &&
+                        collapsibleSleepingT3Sandboxes.length === 0 ? (
                           <T>All sandboxes</T>
                         ) : (
                           <T>Other sandboxes</T>
@@ -1596,6 +1822,13 @@ export function SandboxesPage({
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
+                      {otherYoursCount > 0 && usageSummary.hasOtherOwners ? (
+                        <Badge size="sm" variant="secondary">
+                          <T>
+                            <Var>{otherYoursCount}</Var> yours
+                          </T>
+                        </Badge>
+                      ) : null}
                       {otherAwakeCount > 0 ? (
                         <Badge size="sm" variant="success">
                           <T>
@@ -1609,47 +1842,25 @@ export function SandboxesPage({
                     </span>
                   </CollapsibleTrigger>
                   <CollapsiblePanel>
-                    <div
-                      className={
-                        mode === "panel"
-                          ? "flex flex-col gap-3 pt-3"
-                          : "grid gap-3 pt-3 md:grid-cols-2 xl:grid-cols-3"
-                      }
-                    >
-                      {filteredOtherSandboxes.map((sandbox) => {
-                        const connectedEnvId = matchSandboxConnectedEnvironment(
-                          sandbox,
-                          catalogEntries,
-                        );
-                        const isConnectedLive =
-                          connectedEnvId !== null &&
-                          sandbox.status === "awake" &&
-                          appAtomRegistry.get(environmentShell.statusAtom(connectedEnvId)) ===
-                            "live";
-                        return (
-                          <SandboxCard
-                            key={sandbox.name}
-                            sandbox={sandbox}
-                            isConnectedLive={isConnectedLive}
-                            isRecentlyCreated={
-                              lastCreatedSandboxName !== null &&
-                              sandbox.name === lastCreatedSandboxName
-                            }
-                            isMutating={mutatingSandbox === sandbox.name}
-                            isBusyOpening={isBusyOpening}
-                            copiedKey={copiedKey}
-                            connectedChats={connectedChatsBySandboxName.get(sandbox.name) ?? []}
-                            isExpandedChats={expandedChatSandboxes.has(sandbox.name)}
-                            onToggleExpandedChats={toggleExpandedChats}
-                            onOpenConnectedChat={openConnectedChat}
-                            onCopySshCommand={(command, name) => copyToClipboard(command, name)}
-                            onSleep={(entry) => void handleSleep(entry)}
-                            onRemove={(entry) => void handleRemove(entry)}
-                            onOpenExisting={(entry) => void handleOpenExisting(entry)}
-                          />
-                        );
-                      })}
-                    </div>
+                    <SandboxCardGrid
+                      sandboxes={filteredOtherSandboxes}
+                      mode={mode}
+                      className="pt-3"
+                      catalogEntries={catalogEntries}
+                      lastCreatedSandboxName={lastCreatedSandboxName}
+                      mutatingSandbox={mutatingSandbox}
+                      isBusyOpening={isBusyOpening}
+                      copiedKey={copiedKey}
+                      connectedChatsBySandboxName={connectedChatsBySandboxName}
+                      expandedChatSandboxes={expandedChatSandboxes}
+                      currentOwnerIdentity={currentOwnerIdentity}
+                      onToggleExpandedChats={toggleExpandedChats}
+                      onOpenConnectedChat={openConnectedChat}
+                      onCopySshCommand={(command, name) => copyToClipboard(command, name)}
+                      onSleep={(entry) => void handleSleep(entry)}
+                      onRemove={(entry) => void handleRemove(entry)}
+                      onOpenExisting={(entry) => void handleOpenExisting(entry)}
+                    />
                   </CollapsiblePanel>
                 </Collapsible>
               ) : null}
@@ -1690,7 +1901,7 @@ export function SandboxesPage({
                           >
                             <T>Set as default</T>
                           </Button>
-                        ) : controlPlaneUrl && defaultProfileOverride === profile.name ? (
+                        ) : defaultProfileOverride === profile.name ? (
                           <Button
                             size="xs"
                             variant="ghost-muted"

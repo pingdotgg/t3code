@@ -511,6 +511,42 @@ describe("mobile task permissions", () => {
     expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBeNull();
     expect(startSideChat).not.toHaveBeenCalled();
     expect(Alert.alert).toHaveBeenCalledOnce();
+
+    // A configured usable side chat model overrides an unavailable parent selection.
+    vi.clearAllMocks();
+    state.draft = { ...state.draft, text: "/side what is this?" };
+    const sideChatModel: ModelSelection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-haiku",
+    };
+    state.serverConfig = {
+      ...state.serverConfig,
+      settings: { ...DEFAULT_SERVER_SETTINGS, sideChatModelSelection: sideChatModel },
+      providers: [
+        {
+          instanceId: "codex",
+          driver: "codex",
+          enabled: false,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [],
+        },
+        {
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [{ slug: "claude-haiku", name: "Haiku", isCustom: false, capabilities: {} }],
+        },
+      ],
+    } as unknown as ServerConfig;
+    expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBeNull();
+    expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
+      { environmentId: "secondary", threadId: "thread" },
+      expect.objectContaining({ text: "what is this?" }),
+      { runtimeMode: "approval-required", modelSelection: sideChatModel },
+    );
   });
 
   it("rechecks a retained send callback before clearing or queueing the draft", async () => {

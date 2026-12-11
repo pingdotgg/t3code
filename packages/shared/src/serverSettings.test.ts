@@ -733,4 +733,17 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
         .speechPostProcessingModelSelection,
     ).toBeNull();
   });
+
+  it("sets and clears sideChatModelSelection", () => {
+    const selection = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-haiku", [
+      { id: "effort", value: "low" },
+    ]);
+    const pinned = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      sideChatModelSelection: selection,
+    });
+    expect(pinned.sideChatModelSelection).toEqual(selection);
+    expect(
+      applyServerSettingsPatch(pinned, { sideChatModelSelection: null }).sideChatModelSelection,
+    ).toBeNull();
+  });
 });

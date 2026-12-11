@@ -5,23 +5,94 @@ import {
   selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, SandboxStatusInput } from "@t3tools/contracts";
+import type { EnvironmentId, SandboxPublishedUrl, SandboxStatusInput } from "@t3tools/contracts";
+import {
+  formatSandboxUrlDisplayHost,
+  normalizeSandboxPublishedUrls,
+} from "@t3tools/shared/sandbox/controlPlane";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { BoxIcon, MoonIcon, SunIcon } from "lucide-react";
+import { BoxIcon, CheckIcon, CopyIcon, GlobeIcon, MoonIcon, SunIcon } from "lucide-react";
 import { useState } from "react";
 
+import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { sandboxEnvironment } from "../../state/sandbox";
 import type { SandboxSleepState } from "../../state/sandbox.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./threadDetailsPanelStyles";
+import {
+  THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_LABEL_CLASS,
+  THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
+  THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
+} from "./threadDetailsPanelStyles";
 
 const EMPTY_SANDBOX_STATUS_INPUT: SandboxStatusInput = {};
+
+function SandboxUrlRow(props: { readonly entry: SandboxPublishedUrl; readonly showName: boolean }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: namedClipboardTarget("sandbox URL"),
+    onError: (error) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not copy URL`,
+          description: thrownErrorMessage(error, messages) ?? undefined,
+        }),
+      );
+    },
+  });
+  const host = formatSandboxUrlDisplayHost(props.entry.url);
+  const label = props.showName ? `${props.entry.name} · ${host}` : host;
+
+  return (
+    <div className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}>
+      <SharedTooltipTrigger
+        label={props.entry.url}
+        render={
+          <ThreadDetailsControl
+            part="primary"
+            variant="ghost"
+            size="sm"
+            aria-label={gt`Open ${{ url: label }}`}
+            render={<a href={props.entry.url} target="_blank" rel="noopener noreferrer" />}
+          />
+        }
+      >
+        <GlobeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+        <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+          {label}
+        </span>
+      </SharedTooltipTrigger>
+      <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
+      <SharedTooltipTrigger
+        label={isCopied ? gt`Copied` : gt`Copy URL`}
+        render={
+          <ThreadDetailsControl
+            part="secondary"
+            variant="ghost"
+            size="sm"
+            aria-label={isCopied ? gt`Copied ${{ url: label }}` : gt`Copy ${{ url: label }}`}
+            onClick={() => copyToClipboard(props.entry.url, undefined)}
+          />
+        }
+      >
+        {isCopied ? (
+          <CheckIcon aria-hidden className="size-3.5 text-success-foreground" />
+        ) : (
+          <CopyIcon aria-hidden className="size-3.5 text-muted-foreground" />
+        )}
+      </SharedTooltipTrigger>
+    </div>
+  );
+}
 
 /** The thread's sandbox and its sleep state, with the action that flips it. */
 export function ThreadDetailsSandbox(props: {
@@ -42,11 +113,13 @@ export function ThreadDetailsSandbox(props: {
       input: EMPTY_SANDBOX_STATUS_INPUT,
     }),
   );
-  const profile = selectEnvironmentQueryData(status)?.sandboxes.find(
-    (sandbox) => sandbox.name === props.sandboxName,
-  )?.profile;
+  const sandbox = selectEnvironmentQueryData(status)?.sandboxes.find(
+    (candidate) => candidate.name === props.sandboxName,
+  );
+  const profile = sandbox?.profile;
 
   const state = sleeping ? "sleeping" : props.busy ? "waking" : (props.sleepState ?? "awake");
+  const urls = state === "deleted" ? [] : normalizeSandboxPublishedUrls(sandbox?.urls);
 
   const handleSleep = async () => {
     setSleeping(true);
@@ -157,6 +230,13 @@ export function ThreadDetailsSandbox(props: {
         </span>
         {action}
       </div>
+      {urls.length > 0 ? (
+        <div className="mt-1 flex flex-col">
+          {urls.map((entry) => (
+            <SandboxUrlRow key={entry.url} entry={entry} showName={urls.length > 1} />
+          ))}
+        </div>
+      ) : null}
     </ThreadDetailsSection>
   );
 }

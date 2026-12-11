@@ -197,11 +197,14 @@ function ProviderAccount(props: {
   };
   const start = (methodId?: string) =>
     void run(() =>
-      runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.startProviderAuth,
-        methodId === undefined ? target : { environmentId, input: { instanceId, methodId } },
-      ),
+      runAtomCommand(appAtomRegistry, serverEnvironment.startProviderAuth, {
+        environmentId,
+        input: {
+          instanceId,
+          callbackMode: "client",
+          ...(methodId === undefined ? {} : { methodId }),
+        },
+      }),
     );
 
   const status =

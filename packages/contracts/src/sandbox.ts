@@ -32,6 +32,13 @@ export const SandboxProfileInfo = Schema.Struct({
 });
 export type SandboxProfileInfo = typeof SandboxProfileInfo.Type;
 
+/** A published HTTP(S) URL served by a sandbox (e.g. a gateway route). */
+export const SandboxPublishedUrl = Schema.Struct({
+  name: Schema.String,
+  url: Schema.String,
+});
+export type SandboxPublishedUrl = typeof SandboxPublishedUrl.Type;
+
 export const SandboxEntry = Schema.Struct({
   name: Schema.String,
   profile: Schema.String,
@@ -48,6 +55,7 @@ export const SandboxEntry = Schema.Struct({
   provider: Schema.optional(Schema.NullOr(Schema.String)),
   s3EnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
   tags: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  urls: Schema.optional(Schema.Array(SandboxPublishedUrl)),
 });
 export type SandboxEntry = typeof SandboxEntry.Type;
 
@@ -65,6 +73,7 @@ export const SandboxControlPlane = Schema.Struct({
 export type SandboxControlPlane = typeof SandboxControlPlane.Type;
 
 export const SandboxStatusInput = Schema.Struct({
+  projectCwd: Schema.optional(Schema.String),
   refresh: Schema.optional(Schema.Boolean),
   controlPlane: Schema.optional(SandboxControlPlane),
 });
@@ -77,6 +86,8 @@ export const SandboxStatusResult = Schema.Struct({
   profiles: Schema.Array(SandboxProfileInfo),
   sandboxes: Schema.Array(SandboxEntry),
   error: Schema.NullOr(Schema.String),
+  /** The signed-in control-plane person or local host username, when known. */
+  currentOwner: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type SandboxStatusResult = typeof SandboxStatusResult.Type;
 
@@ -91,16 +102,41 @@ export const SandboxEnsureInput = Schema.Struct({
   provider: Schema.optional(Schema.String),
   repo: Schema.optional(Schema.String),
   branch: Schema.optional(Schema.String),
+  projectCwd: Schema.optional(Schema.String),
+  preferServerSshBridge: Schema.optional(Schema.Boolean),
   controlPlane: Schema.optional(SandboxControlPlane),
 });
 export type SandboxEnsureInput = typeof SandboxEnsureInput.Type;
 
-/** A sandbox a control plane made, linked to the S3 Connect account: reached through the relay. */
-export const SandboxConnectionInfo = Schema.Struct({
+export const SandboxPairingConnectionInfo = Schema.Struct({
+  kind: Schema.Literal("pairing"),
+  pairingUrl: Schema.String,
+  httpBaseUrl: Schema.String,
+  sandboxWorkdir: Schema.String,
+  sshHost: Schema.NullOr(Schema.String),
+});
+export type SandboxPairingConnectionInfo = typeof SandboxPairingConnectionInfo.Type;
+
+export const SandboxSshConnectionInfo = Schema.Struct({
+  kind: Schema.Literal("ssh"),
+  sshHost: Schema.String,
+  sandboxWorkdir: Schema.String,
+});
+export type SandboxSshConnectionInfo = typeof SandboxSshConnectionInfo.Type;
+
+/** A sandbox linked to the S3 Connect account: reached through the relay. */
+export const SandboxRelayConnectionInfo = Schema.Struct({
   kind: Schema.Literal("relay"),
   environmentId: Schema.String,
   sandboxWorkdir: Schema.String,
 });
+export type SandboxRelayConnectionInfo = typeof SandboxRelayConnectionInfo.Type;
+
+export const SandboxConnectionInfo = Schema.Union([
+  SandboxPairingConnectionInfo,
+  SandboxSshConnectionInfo,
+  SandboxRelayConnectionInfo,
+]);
 export type SandboxConnectionInfo = typeof SandboxConnectionInfo.Type;
 
 export const SandboxEnsureStage = Schema.Literals([
@@ -128,6 +164,7 @@ export type SandboxEnsureEvent = typeof SandboxEnsureEvent.Type;
 export const SandboxSleepInput = Schema.Struct({
   name: Schema.String,
   profile: Schema.optional(Schema.String),
+  projectCwd: Schema.optional(Schema.String),
   controlPlane: Schema.optional(SandboxControlPlane),
 });
 export type SandboxSleepInput = typeof SandboxSleepInput.Type;
@@ -135,6 +172,7 @@ export type SandboxSleepInput = typeof SandboxSleepInput.Type;
 export const SandboxRemoveInput = Schema.Struct({
   name: Schema.String,
   profile: Schema.optional(Schema.String),
+  projectCwd: Schema.optional(Schema.String),
   force: Schema.optional(Schema.Boolean),
   controlPlane: Schema.optional(SandboxControlPlane),
 });

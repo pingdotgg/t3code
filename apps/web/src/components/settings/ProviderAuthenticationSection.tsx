@@ -13,6 +13,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
+import { parseCodexCliAuthorizationRequest } from "@t3tools/shared/codexAuthHandoff";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { CopyIcon } from "lucide-react";
@@ -66,6 +67,7 @@ export function ProviderAuthenticationSection({
   const pendingRef = useRef(false);
   const autoStartAttemptedRef = useRef(false);
   const autoOpenedUrlRef = useRef<string | null>(null);
+  const receivingCallbackRef = useRef<string | null>(null);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
   const auth = query.data;
@@ -118,6 +120,31 @@ export function ProviderAuthenticationSection({
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : auth?.authorizationUrl;
+  const flowId = auth?.flowId ?? null;
+  const canCaptureDesktopCodexCallback =
+    typeof window !== "undefined" &&
+    window.desktopBridge?.receiveProviderAuthCallback !== undefined &&
+    interaction?.type === "browser" &&
+    interaction.acceptsCallback === true &&
+    flowId !== null &&
+    url !== null &&
+    url !== undefined &&
+    parseCodexCliAuthorizationRequest(url) !== null &&
+    readProviderAuthCallbackMode(environmentId) === "client";
+  const capturedCallbackUrl = canCaptureDesktopCodexCallback ? (url ?? null) : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the desktop loopback callback listener when the active sign-in URL changes or unmounts
+  useEffect(() => {
+    if (capturedCallbackUrl === null) return;
+    return () => {
+      if (receivingCallbackRef.current === capturedCallbackUrl) {
+        receivingCallbackRef.current = null;
+      }
+      void window.desktopBridge
+        ?.cancelProviderAuthCallback(capturedCallbackUrl)
+        .catch(() => undefined);
+    };
+  }, [capturedCallbackUrl]);
 
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
@@ -161,6 +188,39 @@ export function ProviderAuthenticationSection({
       return;
     }
     const requiresConsent = interaction?.type === "browser" && interaction.requiresConsent;
+    if (canCaptureDesktopCodexCallback && flowId !== null && !requiresConsent) {
+      const receive = window.desktopBridge?.receiveProviderAuthCallback;
+      if (receive) {
+        if (receivingCallbackRef.current === url) {
+          try {
+            await ensureLocalApi().shell.openExternal(url);
+            setError(null);
+          } catch {
+            setError(
+              gt`Could not open the sign-in page. Copy the link and open it in your browser.`,
+            );
+          }
+          return;
+        }
+        receivingCallbackRef.current = url;
+        let callbackUrl: string;
+        try {
+          callbackUrl = await receive(url);
+        } catch {
+          if (receivingCallbackRef.current === url) {
+            receivingCallbackRef.current = null;
+            setError(
+              gt`Could not finish sign-in automatically. Open the link and paste the redirect URL here.`,
+            );
+          }
+          return;
+        }
+        if (receivingCallbackRef.current !== url) return;
+        receivingCallbackRef.current = null;
+        await run(() => complete({ environmentId, input: { instanceId, flowId, callbackUrl } }));
+        return;
+      }
+    }
     // Reserve tabs before awaiting consent; browsers block later opens.
     const pending = requiresConsent && !window.desktopBridge ? window.open("", "_blank") : null;
     if (pending) pending.opener = null;
@@ -202,6 +262,7 @@ export function ProviderAuthenticationSection({
         environmentId,
         input: {
           instanceId,
+          callbackMode: readProviderAuthCallbackMode(environmentId),
           ...(methodId && auth?.methods?.some((method) => method.id === methodId)
             ? { methodId }
             : {}),
@@ -218,7 +279,13 @@ export function ProviderAuthenticationSection({
 
   const requiresBrowserConsent = interaction?.type === "browser" && interaction.requiresConsent;
   const openUrlKey =
-    autoOpenBrowser && !readOnly && active && url && isWebUrl(url) && !requiresBrowserConsent
+    autoOpenBrowser &&
+    !readOnly &&
+    active &&
+    url &&
+    isWebUrl(url) &&
+    interaction?.type !== "deviceCode" &&
+    !requiresBrowserConsent
       ? `${auth?.flowId ?? ""}:${url}`
       : null;
   const openUrlAutomatically = useEffectEvent((key: string) => {

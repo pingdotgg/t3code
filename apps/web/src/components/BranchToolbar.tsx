@@ -47,6 +47,7 @@ import {
   isPinnedSectionBoundary,
   useSetEnvironmentPinned,
 } from "../hooks/useEnvironmentPin";
+import { useClientSettings } from "../hooks/useSettings";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -82,6 +83,7 @@ import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
 import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
 import { useWorktreeBaseBranch } from "../worktreeRepositoryChoiceStore";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
+import { ThreadMoveDeviceMenu, type ActiveThreadMoveMenuProps } from "./chat/ThreadMoveDeviceMenu";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
@@ -156,12 +158,14 @@ interface BranchToolbarProps {
   onSandboxTargetChange?: ((target: DraftSandboxTarget) => void) | undefined;
   sandboxHostEnvironmentId?: EnvironmentId | undefined;
   sandboxHostProjectId?: ProjectId | undefined;
+  sandboxProjectCwd?: string | null | undefined;
   onLaunchSandboxNow?: ((targetOverride?: DraftSandboxTarget) => void) | undefined;
   sandboxLaunchBusy?: boolean | undefined;
   sandboxLaunchState?: SandboxLaunchTriggerState | null | undefined;
   repoUrl?: string | undefined;
   currentBranch?: string | null | undefined;
   sandboxDisabled?: boolean | undefined;
+  activeThreadMoveMenu?: ActiveThreadMoveMenuProps | undefined;
 }
 
 function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string) {
@@ -224,6 +228,7 @@ interface RunContextSelectorProps {
   onUsePreviousWorktree: () => void;
   addTargets: readonly AddProjectTarget[];
   onAddToMachine: (environmentId: EnvironmentId) => void;
+  activeThreadMoveMenu?: ActiveThreadMoveMenuProps | undefined;
 }
 
 const RunContextSelector = memo(function RunContextSelector({
@@ -250,6 +255,7 @@ const RunContextSelector = memo(function RunContextSelector({
   onUsePreviousWorktree,
   addTargets,
   onAddToMachine,
+  activeThreadMoveMenu,
 }: RunContextSelectorProps) {
   const gt = useGT();
   const m = useMessages();
@@ -458,6 +464,17 @@ const RunContextSelector = memo(function RunContextSelector({
     : undefined;
 
   if (isLocked) {
+    if (activeThreadMoveMenu?.targets.showDeviceMenu) {
+      return (
+        <ThreadMoveDeviceMenu
+          displayMode={displayMode}
+          ariaLabel={panelAriaLabel}
+          onContextMenu={handleContextMenu}
+          moveMenu={activeThreadMoveMenu}
+          triggerContent={triggerContent}
+        />
+      );
+    }
     return (
       <span
         className={cn(
@@ -852,12 +869,14 @@ export const BranchToolbar = memo(function BranchToolbar({
   onSandboxTargetChange,
   sandboxHostEnvironmentId,
   sandboxHostProjectId,
+  sandboxProjectCwd,
   onLaunchSandboxNow,
   sandboxLaunchBusy = false,
   sandboxLaunchState = null,
   repoUrl,
   currentBranch = null,
   sandboxDisabled = false,
+  activeThreadMoveMenu,
 }: BranchToolbarProps) {
   const m = useMessages();
   const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
@@ -930,12 +949,25 @@ export const BranchToolbar = memo(function BranchToolbar({
   });
   const [attachStrip, labelsOverflow] = useLabelsOverflow();
   const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
+  const hasControlPlane = useClientSettings(
+    (settings) => settings.sandboxControlPlaneUrl.trim().length > 0,
+  );
   const effectiveSandboxHostEnvironmentId = sandboxHostEnvironmentId ?? environmentId;
+  const effectiveSandboxProjectCwd =
+    sandboxProjectCwd !== undefined
+      ? sandboxProjectCwd
+      : environmentId === effectiveSandboxHostEnvironmentId
+        ? (activeProject?.workspaceRoot ?? null)
+        : null;
+  const sandboxStatusInput: SandboxStatusInput =
+    !hasControlPlane && effectiveSandboxProjectCwd
+      ? { projectCwd: effectiveSandboxProjectCwd }
+      : EMPTY_SANDBOX_STATUS_INPUT;
   const sandboxStatusData = useEnvironmentQueryData(
     sandboxActive && sandboxTarget?.mode === "existing"
       ? sandboxEnvironment.status({
           environmentId: effectiveSandboxHostEnvironmentId,
-          input: EMPTY_SANDBOX_STATUS_INPUT,
+          input: sandboxStatusInput,
         })
       : null,
   );
@@ -986,6 +1018,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 isSandboxEnvironment={isSandboxEnvironment}
                 sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
                 {...(sandboxHostProjectId ? { sandboxHostProjectId } : {})}
+                projectCwd={effectiveSandboxProjectCwd}
                 projectId={activeProject.id}
                 availableEnvironments={availableEnvironments ?? []}
                 autoEnvironmentLabel={autoEnvironmentLabel}
@@ -1054,6 +1087,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               onUsePreviousWorktree={onUsePreviousWorktree}
               addTargets={addTargets}
               onAddToMachine={onAddToMachine}
+              activeThreadMoveMenu={activeThreadMoveMenu}
             />
           )
         ) : null}
@@ -1093,6 +1127,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             isSandboxEnvironment={isSandboxEnvironment}
             sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
             {...(sandboxHostProjectId ? { sandboxHostProjectId } : {})}
+            projectCwd={effectiveSandboxProjectCwd}
             projectId={activeProject.id}
             availableEnvironments={availableEnvironments ?? []}
             autoEnvironmentLabel={autoEnvironmentLabel}
@@ -1155,6 +1190,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 onUsePreviousWorktree={onUsePreviousWorktree}
                 addTargets={addTargets}
                 onAddToMachine={onAddToMachine}
+                activeThreadMoveMenu={activeThreadMoveMenu}
               />
             </div>
           ) : null}
@@ -1168,19 +1204,30 @@ export const BranchToolbar = memo(function BranchToolbar({
             >
               {showEnvironmentIndicator && availableEnvironments && (
                 <>
-                  <BranchToolbarEnvironmentSelector
-                    autoEnvironmentLabel={autoEnvironmentLabel}
-                    onAutoEnvironment={onAutoEnvironment}
-                    envLocked={envLocked}
-                    environmentId={environmentId}
-                    availableEnvironments={availableEnvironments}
-                    isSandbox={isSandboxEnvironment}
-                    sandboxSleepState={sandboxSleepState}
-                    {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
-                    {...(addTargets.length > 0
-                      ? { onAddToMachine: () => onAddToMachine(null) }
-                      : {})}
-                  />
+                  {envLocked && activeThreadMoveMenu?.targets.showDeviceMenu ? (
+                    <ThreadMoveDeviceMenu
+                      displayMode="toolbar"
+                      moveMenu={activeThreadMoveMenu}
+                      fallbackLabel={autoEnvironmentLabel ?? activeEnvironmentOption?.label}
+                      fallbackMachine={activeEnvironmentOption?.machine}
+                      isSandbox={isSandboxEnvironment}
+                      sandboxSleepState={sandboxSleepState}
+                    />
+                  ) : (
+                    <BranchToolbarEnvironmentSelector
+                      autoEnvironmentLabel={autoEnvironmentLabel}
+                      onAutoEnvironment={onAutoEnvironment}
+                      envLocked={envLocked}
+                      environmentId={environmentId}
+                      availableEnvironments={availableEnvironments}
+                      isSandbox={isSandboxEnvironment}
+                      sandboxSleepState={sandboxSleepState}
+                      {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
+                      {...(addTargets.length > 0
+                        ? { onAddToMachine: () => onAddToMachine(null) }
+                        : {})}
+                    />
+                  )}
                   {showGitControls ? (
                     <Separator
                       orientation="vertical"

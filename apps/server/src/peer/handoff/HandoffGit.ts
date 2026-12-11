@@ -193,6 +193,8 @@ export class HandoffGit extends Context.Service<
       readonly submodules?: WorktreeSubmodules | null | undefined;
       /** True when the move arrived over a non-full-access peer link. */
       readonly fenced?: boolean | undefined;
+      /** What to do when the target branch is already checked out or diverged here. */
+      readonly branchConflict?: "refuse" | "fallback" | undefined;
       /** Commits the bundle also holds, each to become a new branch here. */
       readonly extras?:
         | ReadonlyArray<{ readonly branch: string; readonly commit: string }>
@@ -1954,12 +1956,42 @@ const make = Effect.gen(function* () {
         ].filter((name) => remotes.includes(name));
         let verified = false;
         for (const name of candidates) {
+          let timedOut = false;
           yield* git(
             repoRoot,
             [...NO_HOOKS_ARGS, "fetch", "--quiet", "--no-recurse-submodules", name],
             { allowNonZeroExit: true, env: noHooksEnv },
           ).pipe(
             // A remote that stops answering should not keep the others from being tried.
+            Effect.catchIf(
+              (error) => isTimeoutError(error.cause),
+              () =>
+                Effect.sync(() => {
+                  timedOut = true;
+                }),
+            ),
+          );
+          verified = yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]);
+          if (verified) break;
+          if (timedOut) continue;
+          // Single-branch or shallow clones omit other branches or parent history; widen once.
+          const isShallow =
+            (yield* git(repoRoot, ["rev-parse", "--is-shallow-repository"], {
+              allowNonZeroExit: true,
+            })).stdout.trim() === "true";
+          yield* git(
+            repoRoot,
+            [
+              ...NO_HOOKS_ARGS,
+              "fetch",
+              "--quiet",
+              "--no-recurse-submodules",
+              ...(isShallow ? ["--unshallow"] : []),
+              name,
+              `+refs/heads/*:refs/remotes/${name}/*`,
+            ],
+            { allowNonZeroExit: true, env: noHooksEnv },
+          ).pipe(
             Effect.catchIf(
               (error) => isTimeoutError(error.cause),
               () => Effect.void,
@@ -2151,6 +2183,47 @@ const make = Effect.gen(function* () {
       const branch = yield* repoLocks.withLock(
         resolvedCommonDir,
         Effect.gen(function* () {
+          const allocateFallbackBranch = Effect.fn("HandoffGit.allocateFallbackBranch")(function* (
+            branchName: string,
+            commit: string,
+          ) {
+            const stripped = branchName.replace(/-handoff-[0-9a-f]{6}(?:-\d+)?$/, "");
+            const tag = input.handoffId
+              .toLowerCase()
+              .replace(/[^0-9a-f]/g, "")
+              .slice(0, 6)
+              .padEnd(6, "0");
+            const stem = `${stripped || branchName}-handoff-${tag}`;
+            let candidate = stem;
+            let suffix = 2;
+            while (
+              (yield* git(
+                repoRoot,
+                ["rev-parse", "--verify", "--quiet", `refs/heads/${candidate}`],
+                { allowNonZeroExit: true },
+              )).exitCode === 0
+            ) {
+              candidate = `${stem}-${suffix}`;
+              suffix += 1;
+            }
+            const fallbackRef = `refs/heads/${candidate}`;
+            yield* Effect.uninterruptible(
+              git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", fallbackRef, commit, ""], {
+                env: noHooksEnv,
+              }).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    undo.push(
+                      git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", fallbackRef, commit], {
+                        env: noHooksEnv,
+                      }).pipe(Effect.ignore),
+                    );
+                  }),
+                ),
+              ),
+            );
+            return candidate;
+          });
           // A returning subagent branch follows the same fast-forward and rollback rules
           // as the thread's own branch. A matching branch already checked out stays there.
           let targetBranch = input.branch;
@@ -2177,16 +2250,25 @@ const make = Effect.gen(function* () {
             });
             const previous = existing.exitCode === 0 ? existing.stdout.trim() : null;
             if (previous === commit) {
-              if (name === targetBranch && !(yield* branchAvailable)) targetBranch = null;
+              if (name === targetBranch && !(yield* branchAvailable)) {
+                targetBranch =
+                  input.branchConflict === "fallback"
+                    ? yield* allocateFallbackBranch(name, commit)
+                    : null;
+              }
               continue;
             }
             const canAdvance =
               previous === null ||
               (yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]));
-            if (!(yield* branchAvailable)) {
-              return yield* new HandoffBranchCheckedOutError({ branch: name });
-            }
-            if (!canAdvance) {
+            if (!(yield* branchAvailable) || !canAdvance) {
+              if (input.branchConflict === "fallback" && name === targetBranch) {
+                targetBranch = yield* allocateFallbackBranch(name, commit);
+                continue;
+              }
+              if (!(yield* branchAvailable)) {
+                return yield* new HandoffBranchCheckedOutError({ branch: name });
+              }
               return yield* new HandoffBranchDivergedError({ branch: name });
             }
             // Register undo only for a successful compare-and-swap. A later change wins.

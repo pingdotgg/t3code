@@ -27,6 +27,8 @@ export type ThreadActionMenuId =
   | "mark-unread"
   | "share-guest"
   | "move-workspace"
+  | "move-to-new-sandbox"
+  | "move-to-local"
   | "continue-elsewhere"
   | "copy"
   | "copy-path"
@@ -140,6 +142,9 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
   readonly canContinueElsewhere?: boolean;
+  readonly canMoveToNewSandbox?: boolean;
+  readonly canMoveToLocal?: boolean;
+  readonly moveToLocalLabel?: string | undefined;
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
@@ -342,6 +347,26 @@ export function buildThreadActionMenuItems(
             id: "move-workspace" as const,
             label: resolve(msg("Move to project…")),
             icon: "folder",
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.canMoveToNewSandbox
+      ? [
+          {
+            id: "move-to-new-sandbox" as const,
+            label: resolve(msg("Move to new sandbox")),
+            icon: "box",
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.canMoveToLocal
+      ? [
+          {
+            id: "move-to-local" as const,
+            label: state.moveToLocalLabel ?? resolve(msg("Move to Local")),
+            icon: "monitor-up",
             disabled: state.isRunning,
           },
         ]

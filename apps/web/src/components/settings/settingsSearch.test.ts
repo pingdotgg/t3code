@@ -80,6 +80,13 @@ describe("searchSettings", () => {
         scope: "environment-defaults",
       });
     }
+    for (const query of ["/side", "side chat model"]) {
+      expect(searchSettings(query)[0]).toMatchObject({
+        id: "side-chat-model",
+        to: "/settings/threads",
+        scope: "project-defaults",
+      });
+    }
   });
 
   it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {

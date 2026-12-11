@@ -182,6 +182,8 @@ import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
+import type { ActiveThreadMoveMenuProps } from "./ThreadMoveDeviceMenu";
+import { IDLE_THREAD_MOVE_STATE } from "../../state/threadMove.logic";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -271,6 +273,9 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
+  isSandboxEnvironment = false,
+  sandboxSleepState = null,
+  activeThreadMoveMenu,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -282,6 +287,9 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
+  isSandboxEnvironment?: boolean;
+  sandboxSleepState?: "awake" | "asleep" | "waking" | "deleted" | null;
+  activeThreadMoveMenu?: ActiveThreadMoveMenuProps;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -328,7 +336,10 @@ function Panel({
         forceNewWorktree={forceNewWorktree}
         envLocked={draftEnvMode === undefined}
         availableEnvironments={onMachines ? machines : []}
+        isSandboxEnvironment={isSandboxEnvironment}
+        sandboxSleepState={sandboxSleepState}
         {...(onMachines ? { onEnvironmentChange: noop } : {})}
+        {...(activeThreadMoveMenu ? { activeThreadMoveMenu } : {})}
         onEnvModeChange={noop}
         envMode={draftEnvMode ?? "local"}
         startFromOrigin={false}
@@ -440,4 +451,108 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("opens a popup from the active device row to move a local thread to a new sandbox", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+  });
+  const onMoveToNewSandbox = vi.fn();
+  type Profile = NonNullable<
+    ActiveThreadMoveMenuProps["targets"]["newSandbox"]
+  >["profiles"][number];
+  const makeProfile = (name: string, isDefault: boolean): Profile => ({
+    name,
+    provider: "docker",
+    sandboxCount: 0,
+    plugins: [],
+    isDefault,
+    source: null,
+    shared: false,
+    hasT3Plugin: true,
+    hasSshPlugin: true,
+    hasTailscalePlugin: false,
+  });
+
+  const moveMenu: ActiveThreadMoveMenuProps = {
+    moveState: IDLE_THREAD_MOVE_STATE,
+    targets: {
+      showDeviceMenu: true,
+      sourceBlockedReason: null,
+      newSandbox: {
+        hostEnvironmentId: threadRef.environmentId,
+        profiles: [makeProfile("default", true), makeProfile("gpu", false)],
+        defaultProfile: "default",
+        disabledReason: null,
+      },
+      environments: [],
+      canContinueElsewhere: false,
+    },
+    onMoveToNewSandbox,
+    onMoveToEnvironment: vi.fn(),
+    onContinueElsewhere: vi.fn(),
+    onCancelMove: vi.fn(),
+  };
+
+  await using _screen = await render(
+    <Panel fixture={fixture} onMachines activeThreadMoveMenu={moveMenu} />,
+  );
+
+  const deviceButton = page.getByRole("button", { name: /^Run context:/ });
+  await expect.element(deviceButton).toHaveTextContent("This Mac");
+  await deviceButton.click();
+  await page.getByRole("menuitem", { name: /Move to new sandbox/ }).click();
+
+  expect(onMoveToNewSandbox).toHaveBeenCalledWith(threadRef.environmentId, "default");
+});
+
+it("opens a popup from the active device row to move a sandbox thread back to Local", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+  });
+  const onMoveToEnvironment = vi.fn();
+  const localEnvironmentId = EnvironmentId.make("other");
+  const target = {
+    environmentId: localEnvironmentId,
+    label: "MacBook Pro",
+    machineKind: "laptop" as const,
+    projectId: ProjectId.make("project"),
+    isLocal: true,
+    needsAddProject: false,
+    disabledReason: null,
+  };
+  const moveMenu: ActiveThreadMoveMenuProps = {
+    moveState: IDLE_THREAD_MOVE_STATE,
+    targets: {
+      showDeviceMenu: true,
+      sourceBlockedReason: null,
+      newSandbox: null,
+      environments: [target],
+      canContinueElsewhere: false,
+    },
+    onMoveToNewSandbox: vi.fn(),
+    onMoveToEnvironment,
+    onContinueElsewhere: vi.fn(),
+    onCancelMove: vi.fn(),
+  };
+
+  await using _screen = await render(
+    <Panel
+      fixture={fixture}
+      onMachines
+      isSandboxEnvironment
+      sandboxSleepState="awake"
+      activeThreadMoveMenu={moveMenu}
+    />,
+  );
+
+  await expect
+    .element(page.getByTestId("right-panel-sandbox-status"))
+    .toHaveAttribute("data-sandbox-status", "awake");
+  await page.getByRole("button", { name: /^Run context:/ }).click();
+  await page.getByRole("menuitem", { name: /Move to Local/ }).click();
+
+  expect(onMoveToEnvironment).toHaveBeenCalledWith(target);
 });

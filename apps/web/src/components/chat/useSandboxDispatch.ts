@@ -5,7 +5,11 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  runAtomCommand,
+  selectEnvironmentQueryData,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -27,6 +31,7 @@ import {
   type DraftThreadEnvMode,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import { getClientSettings } from "../../hooks/useSettings";
 import { m } from "../../i18n/messages";
 import {
   awaitAttachmentUploads,
@@ -48,6 +53,7 @@ import {
   type PreparedSandboxWorkspace,
   readSandboxDefaultProfileOverride,
   SandboxCancelledError,
+  sandboxEnvironment,
   streamSandboxEnsure,
   tryReuseConnectedSandboxWorkspace,
   waitForSandboxProvidersSettled,
@@ -371,8 +377,31 @@ async function ensureAndPrepareSandbox(input: {
           resolveSandboxTargetExplicitBranch(sandboxTarget, currentBranch),
         )
       : null;
+  const hasControlPlane = getClientSettings().sandboxControlPlaneUrl.trim().length > 0;
+  const localProjectCwd =
+    !hasControlPlane && sourceProject && sourceProject.environmentId === environmentId
+      ? sourceProject.workspaceRoot
+      : undefined;
+  const cachedExistingProfile =
+    sandboxTarget.mode === "existing" && !sandboxTarget.profile && sandboxTarget.sandboxName
+      ? ((localProjectCwd
+          ? selectEnvironmentQueryData(
+              appAtomRegistry.get(
+                sandboxEnvironment.status({
+                  environmentId,
+                  input: { projectCwd: localProjectCwd },
+                }),
+              ),
+            )?.sandboxes.find((candidate) => candidate.name === sandboxTarget.sandboxName)?.profile
+          : undefined) ??
+        selectEnvironmentQueryData(
+          appAtomRegistry.get(sandboxEnvironment.status({ environmentId, input: {} })),
+        )?.sandboxes.find((candidate) => candidate.name === sandboxTarget.sandboxName)?.profile ??
+        null)
+      : null;
   const resolvedProfile =
     sandboxTarget.profile ||
+    cachedExistingProfile ||
     (sandboxTarget.mode === "new"
       ? resolvedProjectSettings?.sandboxProfile?.trim() || readSandboxDefaultProfileOverride()
       : null);
@@ -382,6 +411,7 @@ async function ensureAndPrepareSandbox(input: {
       mode: sandboxTarget.mode,
       ...(sandboxTarget.sandboxName ? { name: sandboxTarget.sandboxName } : {}),
       ...(resolvedProfile ? { profile: resolvedProfile } : {}),
+      ...(localProjectCwd ? { projectCwd: localProjectCwd } : {}),
       ...(sandboxTarget.mode === "new" && (sandboxTarget.repoUrl ?? repoUrl)
         ? { repo: sandboxTarget.repoUrl ?? repoUrl }
         : {}),
@@ -401,6 +431,35 @@ async function ensureAndPrepareSandbox(input: {
       }));
     },
   });
+
+  if (
+    sandboxTarget.mode === "new" &&
+    sandboxTarget.profile &&
+    sourceProject?.environmentId === environmentId &&
+    hostServerConfig?.environment.capabilities.projectSettingsOverrides === true &&
+    resolvedProjectSettings?.sandboxProfile?.trim() !== sandboxTarget.profile &&
+    appAtomRegistry.get(serverEnvironment.updateSettings.permissionAtom(environmentId))
+  ) {
+    // The project's default profile follows the one most recently used to create a sandbox for it.
+    void runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.updateSettings,
+      {
+        environmentId,
+        input: {
+          patch: {
+            projectSettingsOverrides: {
+              [sourceProject.id]: {
+                ...hostServerConfig.settings.projectSettingsOverrides[sourceProject.id],
+                sandboxProfile: sandboxTarget.profile,
+              },
+            },
+          },
+        },
+      },
+      { label: serverEnvironment.updateSettings.label, reportFailure: false },
+    );
+  }
 
   const sandboxName = ensureEvent.sandboxName ?? sandboxTarget.sandboxName ?? m(msg("sandbox"));
   const connection = ensureEvent.connection!;
@@ -1242,11 +1301,16 @@ async function dispatchWakePromptToExistingThread(input: {
     input;
 
   let providers = readEnvironmentProviders(sandboxEnvironmentId) ?? [];
-  if (providers.length === 0) {
-    providers = await waitForSandboxProvidersSettled(sandboxEnvironmentId, controller.signal, {
-      preferredSelection: payload.selectedModelSelection,
-      preferredDriver: payload.selectedProviderDriverKind,
-    });
+  const preferredProviderQuery = {
+    preferredSelection: payload.selectedModelSelection,
+    preferredDriver: payload.selectedProviderDriverKind,
+  };
+  if (!areSandboxProvidersSettled(providers, preferredProviderQuery)) {
+    providers = await waitForSandboxProvidersSettled(
+      sandboxEnvironmentId,
+      controller.signal,
+      preferredProviderQuery,
+    );
   }
   if (controller.signal.aborted) {
     throw new SandboxCancelledError({});
@@ -1478,6 +1542,7 @@ async function executeWakeExistingSandbox(input: {
       hostEnvironmentId: input.hostEnvironmentId,
       sandboxName: input.sandboxName,
       sandboxEnvironmentId: input.sandboxEnvironmentId,
+      waitForProviders: false,
       signal: controller.signal,
       onEvent: (event) => {
         updateSandboxDispatchState(ownerKey, (previous) => ({

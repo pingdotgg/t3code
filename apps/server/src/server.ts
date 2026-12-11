@@ -112,6 +112,7 @@ import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
+import * as ClientThreadHandoff from "./peer/handoff/ClientThreadHandoff.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
@@ -207,6 +208,7 @@ import {
   ScheduledTaskWebhookOrigin,
 } from "./scheduledTasks/ScheduledTaskService.ts";
 import {
+  CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   decodeRuntimeConfig,
   RELAY_URL_SECRET,
@@ -229,6 +231,7 @@ import {
   managedTunnelStartupAction,
   retryDesiredLinkReconcile,
   retryManagedTunnelRegistration,
+  shouldJitterManagedTunnelRegistration,
   watchManagedTunnelOrigin,
 } from "./cloud/managedTunnelStartup.ts";
 import * as CloudCliTokenManager from "./cloud/CliTokenManager.ts";
@@ -1010,7 +1013,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     Layer.merge(
       ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
-      HandoffImport.layer,
+      ClientThreadHandoff.layer.pipe(Layer.provideMerge(HandoffImport.layer)),
     ).pipe(Layer.provideMerge(HandoffGit.layer)),
   ),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
@@ -1313,13 +1316,31 @@ const layerMakeServer = Layer.unwrap(
                   ),
               ).pipe(Effect.forkScoped);
             }
-            // Jitter registrations so update waves do not hit the relay simultaneously.
+            // Jitter registrations only when upgrading a legacy linked host before origin confirmation,
+            // so update waves ramp without delaying fresh sandboxes or woken hosts on new ports.
             if (!startedConfirmed && desiredCliLinkMode !== "publish_only") {
-              const jitter = yield* Random.nextIntBetween(
-                0,
-                Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),
-              );
-              yield* Effect.sleep(Duration.millis(jitter));
+              const secrets = yield* ServerSecretStore.ServerSecretStore;
+              const [runtimeConfig, confirmedOrigin] = yield* Effect.all(
+                [
+                  secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+                  secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+                ],
+                { concurrency: "unbounded" },
+              ).pipe(Effect.orElseSucceed(() => [Option.none(), Option.none()] as const));
+              if (
+                shouldJitterManagedTunnelRegistration({
+                  startedConfirmed,
+                  desiredCliLinkMode,
+                  hasRuntimeConfig: Option.isSome(runtimeConfig),
+                  hasConfirmedOrigin: Option.isSome(confirmedOrigin),
+                })
+              ) {
+                const jitter = yield* Random.nextIntBetween(
+                  0,
+                  Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),
+                );
+                yield* Effect.sleep(Duration.millis(jitter));
+              }
             }
             const registration =
               desiredCliLinkMode === "publish_only"

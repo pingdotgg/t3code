@@ -11,6 +11,7 @@ import {
   type SandboxProfileInfo,
   type SandboxProfileSetting,
   type SandboxProfileSettingChange,
+  type SandboxPublishedUrl,
   type SandboxTeamMember,
   type SandboxTeamProgram,
   type SandboxTeamResult,
@@ -21,6 +22,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { decodeJsonResult } from "../schemaJson.ts";
+import { parseUrl } from "../url.ts";
 
 /** What one command printed, and how it ended. */
 export interface ControlPlaneResult {
@@ -501,6 +503,11 @@ export function parseProfileListOutput(stdout: string): {
   };
 }
 
+const JsonSandboxUrlSchema = Schema.Struct({
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  url: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
 const JsonSandboxEntrySchema = Schema.Struct({
   name: Schema.String,
   profile: Schema.String,
@@ -516,6 +523,8 @@ const JsonSandboxEntrySchema = Schema.Struct({
   provider: Schema.optional(Schema.NullOr(Schema.String)),
   s3EnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
   tags: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  gateway: Schema.optional(Schema.NullOr(Schema.Array(JsonSandboxUrlSchema))),
+  urls: Schema.optional(Schema.NullOr(Schema.Array(JsonSandboxUrlSchema))),
 });
 
 const decodeSandboxListJson = decodeJsonResult(
@@ -538,6 +547,49 @@ function formatSinceTimestamp(value: string | number | null | undefined): string
 
 const present = (value: string | null | undefined) => (value && value !== "-" ? value : null);
 
+/** Keeps only valid `http:` / `https:` sandbox URLs, merged and deduplicated by normalized URL. */
+export function normalizeSandboxPublishedUrls(
+  ...lists: ReadonlyArray<
+    | ReadonlyArray<{
+        readonly name?: string | null | undefined;
+        readonly url?: string | null | undefined;
+      }>
+    | null
+    | undefined
+  >
+): ReadonlyArray<SandboxPublishedUrl> {
+  const seen = new Set<string>();
+  const urls: SandboxPublishedUrl[] = [];
+  for (const list of lists) {
+    if (!list) continue;
+    for (const item of list) {
+      if (!item.url) continue;
+      const parsed = parseUrl(item.url.trim());
+      if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) continue;
+      if (seen.has(parsed.href)) continue;
+      seen.add(parsed.href);
+      const url =
+        parsed.pathname === "/" &&
+        !parsed.search &&
+        !parsed.hash &&
+        !parsed.username &&
+        !parsed.password
+          ? parsed.origin
+          : parsed.href;
+      urls.push({
+        name: item.name?.trim() || parsed.hostname,
+        url,
+      });
+    }
+  }
+  return urls;
+}
+
+/** Strips the scheme and trailing slash from a published sandbox URL for compact UI labels. */
+export function formatSandboxUrlDisplayHost(url: string): string {
+  return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+}
+
 /** `sbx ls --json`: the sandboxes, with what their profiles say about them. */
 export function parseSandboxListOutput(
   stdout: string,
@@ -551,6 +603,7 @@ export function parseSandboxListOutput(
     const profileInfo = profiles.find((profile) => profile.name === entry.profile);
     const hasSshPlugin = profileInfo?.hasSshPlugin ?? false;
     const hasS3Plugin = Boolean(profileInfo?.hasS3Plugin || entry.s3EnvironmentId);
+    const urls = normalizeSandboxPublishedUrls(entry.gateway, entry.urls);
     return {
       name: entry.name,
       profile: entry.profile,
@@ -570,6 +623,7 @@ export function parseSandboxListOutput(
       ...(entry.provider ? { provider: entry.provider } : {}),
       ...(entry.s3EnvironmentId ? { s3EnvironmentId: entry.s3EnvironmentId } : {}),
       ...(entry.tags && Object.keys(entry.tags).length > 0 ? { tags: { ...entry.tags } } : {}),
+      ...(urls.length > 0 ? { urls } : {}),
     };
   });
 }
@@ -603,6 +657,70 @@ export function classifyEnsureLogLine(
   }
   if (mode === "new" && lower.includes("starting")) {
     return { stage: "creating", message: "Starting new sandbox…" };
+  }
+  return null;
+}
+
+/** Extracts a pairing link and its HTTP origin from `sbx up --pair` or `sbx pair` output. */
+export function extractPairingUrl(
+  output: string,
+): { readonly pairingUrl: string; readonly httpBaseUrl: string } | null {
+  const lineMatch = /^Pairing URL:\s*(\S+)/m.exec(output);
+  let pairingUrl = lineMatch?.[1]?.trim() ?? null;
+  if (!pairingUrl) {
+    const appLinkMatch = /t3code:\/\/pair\?[^\s"'<>]*\bpairingUrl=([^\s"'<>&]+)/.exec(output);
+    if (appLinkMatch?.[1]) {
+      try {
+        pairingUrl = decodeURIComponent(appLinkMatch[1]);
+      } catch {
+        pairingUrl = appLinkMatch[1];
+      }
+    }
+  }
+  if (!pairingUrl) {
+    const urlMatch = /(https?:\/\/[^\s"'<>]+\/pair(?:#|\?)[^\s"'<>]+)/.exec(output);
+    if (urlMatch?.[1]) {
+      pairingUrl = urlMatch[1];
+    }
+  }
+  if (!pairingUrl) return null;
+
+  const parsed = parseUrl(pairingUrl);
+  if (!parsed) return null;
+  return {
+    pairingUrl,
+    httpBaseUrl: `${parsed.origin}/`,
+  };
+}
+
+/** Extracts the sandbox working directory printed in `sbx up` output (e.g. `(branch → /work/repo)`). */
+export function extractWorkdirFromUpOutput(output: string): string | null {
+  const match = /\((?:[^→\n]+)\s*→\s*(\/[^\s)]+)\)/.exec(output);
+  return match?.[1]?.trim() || null;
+}
+
+/** Recognizes untrusted or changed `.sbxctl` repo config errors emitted by local `sbx`. */
+export function parseUntrustedRepoConfig(
+  output: string,
+): { readonly file: string; readonly changed: boolean } | null {
+  const changedMatch =
+    /this repo has a sandbox config,\s*([^,\n]+),\s*that changed since you trusted it/i.exec(
+      output,
+    );
+  if (changedMatch?.[1]) {
+    return { file: changedMatch[1].trim(), changed: true };
+  }
+  const untrustedMatch =
+    /this repo has a sandbox config,\s*([^,\n]+),\s*that this machine has not been told to trust/i.exec(
+      output,
+    );
+  if (untrustedMatch?.[1]) {
+    return { file: untrustedMatch[1].trim(), changed: false };
+  }
+  const noteMatch =
+    /this repo's sandbox config\s*\(([^)]+)\)\s*is not trusted on this machine/i.exec(output);
+  if (noteMatch?.[1]) {
+    return { file: noteMatch[1].trim(), changed: false };
   }
   return null;
 }
