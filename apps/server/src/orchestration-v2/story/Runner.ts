@@ -2,7 +2,6 @@ import {
   CommandId,
   MessageId,
   type ModelSelection,
-  type ResponseStreamingMode,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   ProjectId,
@@ -48,14 +47,12 @@ const STEP_TIMEOUT = "5 seconds";
  */
 const QUIET_TURNS = 16;
 
-export interface StoryOptions {
+export interface StoryOptions extends Pick<
+  ProviderReplayHarness.ProviderReplayLayerOptions,
+  "threadGroupsEnabled" | "continueThreadsAfterServerUpdate" | "responseStreamingMode"
+> {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
-  readonly threadGroupsEnabled?: boolean;
-  /** Defaults to true, so delegated wakes and restart continuations run like production. */
-  readonly runContinuationWorker?: boolean;
-  readonly continueThreadsAfterServerUpdate?: boolean;
-  readonly responseStreamingMode?: ResponseStreamingMode;
 }
 
 export interface StoryRunner<Key extends string> {
@@ -74,17 +71,22 @@ const rejectionText = (error: Orchestrator.OrchestratorV2Error) =>
     : error.message;
 
 const run = Effect.fn("Story.run")(function* (
-  options: StoryOptions & {
+  {
+    name,
+    defaultModel,
+    providers,
+    ...harnessOptions
+  }: StoryOptions & {
     readonly providers: ReadonlyArray<readonly [string, StubAdapter.StoryProviderConfig]>;
   },
   input: ReadonlyArray<Steps>,
 ) {
-  const storyName = options.name ?? "story";
+  const storyName = name ?? "story";
   const steps: ReadonlyArray<Step> = input.flat();
   const quiescence = Quiescence.makeController();
   const calls = Calls.make(quiescence.tracker);
   const turns = new Map<ThreadId, StubAdapter.StubTurn>();
-  const adapters = options.providers.map(([key, config]) =>
+  const adapters = providers.map(([key, config]) =>
     StubAdapter.make({ key, config, calls, turns }),
   );
 
@@ -95,19 +97,16 @@ const run = Effect.fn("Story.run")(function* (
       ProviderReplayHarness.layerWithRegistry(
         { name: storyName },
         ProviderAdapterRegistry.layerFromAdapters(adapters),
+        // Stories drive the effect worker one claim at a time instead of running its daemon.
         {
+          ...harnessOptions,
           databaseLayer: layerDatabase,
           runEffectWorker: false,
-          runContinuationWorker: options.runContinuationWorker ?? true,
-          ...(options.continueThreadsAfterServerUpdate === undefined
-            ? {}
-            : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
-          ...(options.threadGroupsEnabled === undefined
-            ? {}
-            : { threadGroupsEnabled: options.threadGroupsEnabled }),
-          ...(options.responseStreamingMode === undefined
-            ? {}
-            : { responseStreamingMode: options.responseStreamingMode }),
+          settings: {
+            providerInstances: Object.fromEntries(
+              adapters.map(({ instanceId, driver }) => [instanceId, { driver, enabled: true }]),
+            ),
+          },
         },
       ),
     ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
@@ -151,8 +150,8 @@ const run = Effect.fn("Story.run")(function* (
   let messageSeq = 0;
   const commandContext: CommandContext = {
     orchestrator,
-    defaultModel: options.defaultModel ?? {
-      instanceId: ProviderInstanceId.make(options.providers[0]?.[0] ?? "codex"),
+    defaultModel: defaultModel ?? {
+      instanceId: ProviderInstanceId.make(providers[0]?.[0] ?? "codex"),
       model: "test-model",
     },
     defaultProjectId: ProjectId.make(`project:${storyName}`),
