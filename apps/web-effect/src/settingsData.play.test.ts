@@ -288,7 +288,7 @@ it.effect("projects rename, pin and add an action", () =>
 
     yield* play.change(HtmlLocator.label("Project name"), "Codething");
     yield* play.click(HtmlLocator.role("switch", { name: "Pin project" }));
-    yield* play.click(HtmlLocator.role("button", { name: "Add action" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Add" }));
     yield* play.type(HtmlLocator.label("Name"), "Dev server");
     yield* play.type(HtmlLocator.label("Command"), "bun run dev");
     yield* play.click(Locator.text("Save action"));
@@ -363,7 +363,11 @@ it.effect("all projects edits the environment's default actions", () =>
     const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), props);
 
     yield* play.expect(Locator.text("No actions configured.")).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: "Add action" }));
+    yield* play.expect(Locator.text("Default actions")).toExist();
+    yield* play
+      .expect(Locator.text("Inherited by every project on this environment unless overridden."))
+      .toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Add" }));
     yield* play.type(HtmlLocator.label("Name"), "Lint");
     yield* play.type(HtmlLocator.label("Command"), "bun lint");
     yield* play.click(Locator.text("Save action"));
@@ -595,7 +599,7 @@ it.effect("project icon, t3.json import, action shortcut and worktree layout app
 
     yield* play.click(HtmlLocator.role("button", { name: /Import scripts/ }));
     yield* play.click(HtmlLocator.role("menuitem", { name: /^Install/ }));
-    yield* play.click(HtmlLocator.role("button", { name: "Add action" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Add" }));
     yield* play.type(HtmlLocator.label("Name"), "Dev");
     yield* play.type(HtmlLocator.label("Command"), "bun run dev");
     yield* play.keydown(HtmlLocator.label("Keybinding"), "d", { meta: true, shift: true });

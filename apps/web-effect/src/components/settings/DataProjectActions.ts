@@ -658,12 +658,34 @@ export const DataProjectActions = Html.component({
                 );
             });
 
+      const environmentScope = h.props.allProjects === true;
       return Settings.Section(h, {
-        title: m(msg("Actions")),
+        title: environmentScope ? m(msg("Default actions")) : m(msg("Actions")),
         id: "project-actions",
+        description: environmentScope
+          ? m(msg("Inherited by every project on this environment unless overridden."))
+          : undefined,
+        headerAction: importMenu,
         children: [
+          ...(mixed
+            ? [
+                Settings.Row(h, {
+                  title: m(msg("Different actions across checkouts")),
+                  description: m(
+                    msg(
+                      "Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.",
+                    ),
+                  ),
+                }),
+              ]
+            : list),
           Settings.Row(h, {
-            title: m(msg("Actions")),
+            title: h.span
+              .class("inline-flex items-center gap-2")
+              .children(
+                LucideIcon(h, Plus, { size: 14 }).attr("class", "size-3.5 text-muted-foreground"),
+                m(msg("Add action")),
+              ),
             badge: InheritanceBadge(
               h,
               m,
@@ -687,34 +709,19 @@ export const DataProjectActions = Html.component({
                     onPress: DataProjectActionsMessage.PressedResetScripts(),
                   })
                 : null,
-            description: m(
-              msg(
-                "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
-              ),
-            ),
-            control: h.div.class("flex flex-wrap items-center gap-1.5").children(
-              importMenu,
-              Button(h, {
-                variant: "outline",
-                size: "xs",
-                disabled:
-                  disabled || (h.props.allProjects !== true && h.props.members.length === 0),
-                onPress: DataProjectActionsMessage.PressedAddScript(),
-              }).children(LucideIcon(h, Plus, { size: 14 }), m(msg("Add action"))),
+            description: environmentScope
+              ? m(msg("Runs in each project's checkout or worktree, with an optional shortcut."))
+              : m(msg("Runs in this checkout or its worktree, with an optional shortcut.")),
+            control: Button(h, {
+              variant: "outline",
+              size: "sm",
+              disabled: disabled || (!environmentScope && h.props.members.length === 0),
+              onPress: DataProjectActionsMessage.PressedAddScript(),
+            }).children(
+              LucideIcon(h, Plus, { size: 14 }),
+              m(msg({ context: "verb, adds a project action" })`Add`),
             ),
           }),
-          ...(mixed
-            ? [
-                Settings.Row(h, {
-                  title: m(msg("Different actions across checkouts")),
-                  description: m(
-                    msg(
-                      "Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.",
-                    ),
-                  ),
-                }),
-              ]
-            : list),
           model.fileScripts?.status === "invalid"
             ? Settings.Row(h, {
                 title: m(msg("t3.json is invalid")),
