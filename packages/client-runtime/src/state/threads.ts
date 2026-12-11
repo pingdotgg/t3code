@@ -4,6 +4,7 @@ import {
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId as EnvironmentIdType,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
@@ -48,7 +49,7 @@ import {
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
-  applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ProjectionEvents,
   applyOrchestrationV2ThreadTextDelta,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
@@ -585,7 +586,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
-  type EventItem = Extract<OrchestrationV2ThreadStreamItem, { kind: "event" }>;
   type SequencedItem = Extract<
     OrchestrationV2ThreadStreamItem,
     { kind: "event" | "text-delta" | "unknown-event" }
@@ -622,11 +622,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Apply against the latest projection/history in one update so a concurrent
     // loadEarlier merge (or history-meta patch) cannot be clobbered by a stale
     // get-then-set rebuild.
-    type EventApplyStep =
-      | { readonly _tag: "noop" }
-      | { readonly _tag: "delete" }
-      | { readonly _tag: "applied" };
-
     type BatchApplyResult =
       | { readonly _tag: "noop"; readonly sequence: number }
       | { readonly _tag: "delete"; readonly sequence: number }
@@ -652,48 +647,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
         : undefined;
 
-    const applyEvent = (
-      current: EnvironmentThreadState,
-      item: EventItem,
-    ): readonly [EventApplyStep, EnvironmentThreadState] => {
-      if (current.status === "deleted") {
-        return [{ _tag: "noop" }, current];
-      }
-      if (Option.isNone(current.data)) {
-        return [
-          item.event.type === "thread.deleted" ? { _tag: "delete" } : { _tag: "noop" },
-          current,
-        ];
-      }
-      if (item.event.type === "thread.deleted") {
-        return [{ _tag: "delete" }, current];
-      }
-
-      // Expanded can remain true after the last page. Only unloaded history needs partial updates.
-      const partial = partialFor(current);
-      const next = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
-      if (next === null || next === current.data.value) {
-        return [{ _tag: "noop" }, current];
-      }
-
-      let history = current.history;
-      if (partial !== undefined && item.event.type === "turn-item.updated") {
-        const ordinal = item.event.payload.ordinal;
-        const watermark = history.latestLocalTurnOrdinal;
-        if (watermark === null || ordinal > watermark) {
-          history = { ...history, latestLocalTurnOrdinal: ordinal };
-        }
-      }
-
-      const updated: EnvironmentThreadState = {
-        ...current,
-        data: Option.some(next),
-        error: Option.none(),
-        history,
-      };
-      return [{ _tag: "applied" }, updated];
-    };
-
     const applyTextDelta = (
       current: EnvironmentThreadState,
       item: OrchestrationV2ThreadTextDelta,
@@ -716,12 +669,52 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         let applied = false;
         let deleted = false;
         let mismatch: OrchestrationV2ThreadTextDelta | null = null;
+        let pendingEvents: OrchestrationV2DomainEvent[] = [];
+
+        const flushPendingEvents = () => {
+          if (pendingEvents.length === 0) return;
+          const batch = pendingEvents;
+          pendingEvents = [];
+          if (current.status === "deleted" || Option.isNone(current.data)) return;
+          // Expanded can remain true after the last page. Only unloaded history needs partial updates.
+          const partial = partialFor(current);
+          const previous = current.data.value;
+          let maxAppliedOrdinal = current.history.latestLocalTurnOrdinal;
+          const next = applyOrchestrationV2ProjectionEvents(
+            previous,
+            batch,
+            partial === undefined
+              ? undefined
+              : {
+                  ...partial,
+                  onAppliedTurnItemOrdinal: (ordinal) => {
+                    if (maxAppliedOrdinal === null || ordinal > maxAppliedOrdinal) {
+                      maxAppliedOrdinal = ordinal;
+                    }
+                  },
+                },
+          );
+          if (next === null || next === previous) return;
+          const history =
+            partial !== undefined && maxAppliedOrdinal !== current.history.latestLocalTurnOrdinal
+              ? { ...current.history, latestLocalTurnOrdinal: maxAppliedOrdinal }
+              : current.history;
+          current = {
+            ...current,
+            data: Option.some(next),
+            error: Option.none(),
+            history,
+          };
+          applied = true;
+        };
+
         for (const item of fresh) {
           if (item.kind === "unknown-event") {
             committedSequence = item.sequence;
             continue;
           }
           if (item.kind === "text-delta") {
+            flushPendingEvents();
             if (current.status === "deleted") {
               committedSequence = item.sequence;
               continue;
@@ -736,16 +729,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             applied = true;
             continue;
           }
-          const [step, next] = applyEvent(current, item);
-          current = next;
+          if (item.event.type === "thread.deleted") {
+            if (current.status !== "deleted") {
+              committedSequence = item.sequence;
+              deleted = true;
+              break;
+            }
+            committedSequence = item.sequence;
+            continue;
+          }
+          pendingEvents.push(item.event);
           committedSequence = item.sequence;
-          if (step._tag === "delete") {
-            deleted = true;
-            break;
-          }
-          if (step._tag === "applied") {
-            applied = true;
-          }
+        }
+        if (!deleted && mismatch === null) {
+          flushPendingEvents();
         }
         if (mismatch !== null) {
           // Keep failed catch-up or live delta batches out of "live" until snapshot repair completes.
