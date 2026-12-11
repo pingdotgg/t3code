@@ -1034,7 +1034,8 @@ export function HomeScreen(props: HomeScreenProps) {
                 onLoad={() => {
                   settleLaunchSplashHomeRows();
                   shelfAnchor.sync();
-                  activateVisibleRows(homeListItems);
+                  // The frame that hides the splash draws the rows without waking their swipeables.
+                  requestAnimationFrame(() => activateVisibleRows(homeListItems));
                 }}
                 onTouchStart={(event) => trackListTouches(event, true)}
                 onTouchEnd={(event) => trackListTouches(event, false)}

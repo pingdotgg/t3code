@@ -36,7 +36,10 @@ import {
   type MaterialYouPalettes,
 } from "../../../lib/materialYouPalette";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme";
-import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
+import {
+  getMobileThemeRuntimeVariables,
+  getMobileThemeStylesheetOverrides,
+} from "../../../lib/mobileThemeVariables";
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
   createMobileThemePairPatch,
@@ -189,21 +192,54 @@ function currentRuntimeState() {
   return appliedRuntimeState ?? appAtomRegistry.get(themeRuntimeStateAtom);
 }
 
+const themeIdsAtom = Atom.make((get) =>
+  resolveMobileThemeIds(storedPreferencesOf(get(mobilePreferencesAtom)) ?? {}),
+).pipe(
+  Atom.withEquality(
+    (left: MobileThemeIds, right: MobileThemeIds) =>
+      left.light === right.light && left.dark === right.dark,
+  ),
+);
+
+// Each Uniwind theme takes this platform's values once, before a screen draws with it, so the app
+// tree reads them from the stylesheet instead of from scoped variables.
+const themesWithPlatformValues = new Set<string>();
+
+function applyThemePlatformValues(themeIds: MobileThemeIds) {
+  for (const appearance of ["light", "dark"] as const) {
+    const themeName = getMobileUniwindThemeName(themeIds[appearance], appearance);
+    if (themesWithPlatformValues.has(themeName)) continue;
+    themesWithPlatformValues.add(themeName);
+    const overrides = getMobileThemeStylesheetOverrides(
+      themeIds[appearance],
+      appearance,
+      Platform.OS,
+    );
+    if (Object.keys(overrides).length > 0) Uniwind.updateCSSVariables(themeName, overrides);
+  }
+}
+
 /**
  * App-lifetime: applies theme preferences to the native runtime and holds the
  * system palette listeners. Holding them here instead of `keepAlive` lets the
  * fast-refresh disposer release the replaced module's AppState listeners.
  */
 export function installAppearanceRuntime(): () => void {
+  const unsubscribeThemes = appAtomRegistry.subscribe(themeIdsAtom, applyThemePlatformValues, {
+    immediate: true,
+  });
   const unsubscribeRuntime = appAtomRegistry.subscribe(themeRuntimeStateAtom, applyThemeRuntime, {
     immediate: true,
   });
   const releasePalettes = appAtomRegistry.mount(systemColorPalettesAtom);
   return () => {
+    unsubscribeThemes();
     unsubscribeRuntime();
     releasePalettes();
   };
 }
+
+const NO_SCOPED_VARIABLES = {};
 
 export function AppearancePreferencesProvider(props: { readonly children: ReactNode }) {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
@@ -390,7 +426,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   return (
     <AppearancePreferencesContext.Provider value={value}>
       <ScopedTheme theme={activeThemeName}>
-        <ScopedVariables variables={themeVariables}>{props.children}</ScopedVariables>
+        {/* Kept when unused: removing the wrapper would remount the app as Material You toggles. */}
+        <ScopedVariables variables={systemColorsActive ? themeVariables : NO_SCOPED_VARIABLES}>
+          {props.children}
+        </ScopedVariables>
       </ScopedTheme>
     </AppearancePreferencesContext.Provider>
   );
