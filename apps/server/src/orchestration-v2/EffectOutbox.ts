@@ -235,6 +235,9 @@ export interface EffectOutboxV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly listUnsettledSteerEffectIds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
@@ -245,6 +248,7 @@ export interface EffectOutboxV2Shape {
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly cancelUnsettled: (input: {
     readonly threadId: ThreadId;
+    readonly threadIds?: ReadonlyArray<ThreadId>;
     readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
     readonly reason: string;
   }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
@@ -396,6 +400,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
               AND active.effect_type = 'checkpoint.capture'
             )
+            -- A provider can hold a steer for minutes (Cursor while subagents run); Stop must
+            -- not wait for it. A steer the interrupt overtakes is requeued as unread.
+            AND NOT (
+              candidate.effect_type = 'provider-turn.interrupt'
+              AND active.effect_type = 'provider-turn.steer'
+            )
         )
         AND ${
           maxRunningTitleGenerations === undefined
@@ -499,6 +509,25 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
+      listUnsettledSteerEffectIds: Effect.fn("EffectOutbox.listUnsettledSteerEffectIds")(
+        (threadId) =>
+          sql<{ readonly effect_id: string }>`
+            SELECT effect_id
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-turn.steer'
+            ORDER BY created_at ASC, effect_id ASC
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.map(({ effect_id }) => effect_id)),
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "list-unsettled-steers", cause }),
+            ),
+          ),
+      ),
       awaitAvailable: Queue.take(available),
       notifyAvailable,
       listByCommandId: (commandId) =>
@@ -536,8 +565,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
         ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(
-        function* ({ threadId, effectTypes, reason }) {
-          if (effectTypes.length === 0) return [];
+        function* ({ threadId, threadIds, effectTypes, reason }) {
+          const targetThreadIds = Array.from(new Set(threadIds ?? [threadId]));
+          if (effectTypes.length === 0 || targetThreadIds.length === 0) return [];
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
@@ -547,7 +577,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               completed_at = ${now},
               updated_at = ${now},
               last_error = ${reason}
-            WHERE thread_id = ${threadId}
+            WHERE thread_id IN ${sql.in(targetThreadIds)}
               AND status IN ('pending', 'running')
               AND effect_type IN ${sql.in(effectTypes)}
             RETURNING effect_id

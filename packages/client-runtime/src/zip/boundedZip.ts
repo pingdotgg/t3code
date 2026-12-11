@@ -1,7 +1,12 @@
 // @effect-diagnostics globalTimers:off globalDate:off - Plain promise code driving JSZip, outside an Effect runtime.
-import JSZip from "jszip";
+import type JSZipType from "jszip";
+// Use JSZip's browser bundle so neutral-platform bundlers (Nitro/Rolldown) skip Node readable-stream.
+// @ts-expect-error -- jszip does not ship declaration files for its dist subpath
+import JSZipBrowser from "jszip/dist/jszip.min.js";
 import { checkZipDirectory } from "./zipDirectory.ts";
 import { ZipError } from "./zipError.ts";
+
+const JSZip = JSZipBrowser as typeof JSZipType;
 
 const CP437_HIGH_BYTES =
   "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +
@@ -35,6 +40,7 @@ export async function boundedZip(
   bytes: ArrayBuffer,
   entryLimit = ARCHIVE_MAX_BYTES,
   limits: {
+    maxFileBytes?: number;
     totalLimit?: number;
     xmlLimit?: number;
     ratioFloor?: number;
@@ -44,7 +50,8 @@ export async function boundedZip(
     signal?: AbortSignal | undefined;
   } = {},
 ) {
-  if (bytes.byteLength > ARCHIVE_MAX_BYTES) throw new ZipError({ code: "file-too-large" });
+  if (bytes.byteLength > (limits.maxFileBytes ?? ARCHIVE_MAX_BYTES))
+    throw new ZipError({ code: "file-too-large" });
   const maxEntries = limits.maxEntries ?? ARCHIVE_MAX_ENTRIES;
   const { encrypted } = checkZipDirectory(bytes, maxEntries);
   if (encrypted) {
@@ -83,8 +90,8 @@ export async function boundedZip(
     let yielding = false;
     await new Promise<void>((resolve, reject) => {
       const stream = (
-        entry as JSZip.JSZipObject & {
-          internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array<ArrayBuffer>>;
+        entry as JSZipType.JSZipObject & {
+          internalStream(type: "uint8array"): JSZipType.JSZipStreamHelper<Uint8Array<ArrayBuffer>>;
         }
       ).internalStream("uint8array");
       let stopped = false;
@@ -95,6 +102,7 @@ export async function boundedZip(
       };
       stream
         .on("data", (chunk) => {
+          if (stopped) return;
           // JSZip defers resume(), so a pause from an abort listener could be undone; check per chunk.
           if (signal?.aborted) return stop(signal.reason);
           total += chunk.length;

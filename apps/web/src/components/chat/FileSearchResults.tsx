@@ -5,6 +5,13 @@ import { useGT, plural, part as gtPart } from "gt-react";
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { cn } from "../../lib/utils";
+import {
+  FileToolResultPath,
+  fileToolResultFrameClassName,
+  fileToolResultGridClassName,
+  fileToolResultLineNumberClassName,
+  fileToolResultTextClassName,
+} from "./FileToolResult";
 
 const MAX_HIGHLIGHTS_PER_LINE = 20;
 const MAX_HIGHLIGHTED_LINE_CHARS = 1_000;
@@ -21,34 +28,50 @@ function backtracksSafely(pattern: string) {
   );
 }
 
+// ripgrep reads patterns by code point, as JavaScript's `u` flag does: `.` and classes keep an
+// emoji whole and `\p{…}` works. Patterns only valid without it, like `\-`, still highlight.
+function compilePattern(pattern: string, flags: string) {
+  try {
+    return new RegExp(pattern, `${flags}u`);
+  } catch {
+    return new RegExp(pattern, flags);
+  }
+}
+
 // Provider patterns are ripgrep regexes; JavaScript reads most of them the same way. Every
 // matched line is known to match, so when the case-sensitive form misses one the search
 // was case-insensitive. A pattern JavaScript can't parse just goes unhighlighted.
-function patternMatchers(pattern: string | undefined): ReadonlyArray<RegExp> {
-  if (!pattern?.trim() || !backtracksSafely(pattern)) return [];
+function patternMatcher(
+  pattern: string | undefined,
+  lines: ReadonlyArray<string>,
+): RegExp | undefined {
+  if (!pattern?.trim() || !backtracksSafely(pattern)) return undefined;
   try {
-    return [new RegExp(pattern, "g"), new RegExp(pattern, "gi")];
+    const caseSensitive = compilePattern(pattern, "g");
+    const ignoreCase = compilePattern(pattern, "gi");
+    const ignoredCase = lines.some(
+      (text) =>
+        matchRanges(text, caseSensitive).length === 0 && matchRanges(text, ignoreCase).length > 0,
+    );
+    return ignoredCase ? ignoreCase : caseSensitive;
   } catch {
-    return [];
+    return undefined;
   }
 }
 
-function matchRanges(text: string, matchers: ReadonlyArray<RegExp>): ReadonlyArray<SearchRange> {
-  if (text.length > MAX_HIGHLIGHTED_LINE_CHARS) return [];
-  for (const matcher of matchers) {
-    const ranges: SearchRange[] = [];
-    for (const match of text.matchAll(matcher)) {
-      if (match[0].length === 0) continue;
-      ranges.push({ start: match.index, end: match.index + match[0].length });
-      if (ranges.length === MAX_HIGHLIGHTS_PER_LINE) break;
-    }
-    if (ranges.length > 0) return ranges;
+function matchRanges(text: string, matcher: RegExp | undefined): ReadonlyArray<SearchRange> {
+  if (!matcher || text.length > MAX_HIGHLIGHTED_LINE_CHARS) return [];
+  const ranges: SearchRange[] = [];
+  for (const match of text.matchAll(matcher)) {
+    if (match[0].length === 0) continue;
+    ranges.push({ start: match.index, end: match.index + match[0].length });
+    if (ranges.length === MAX_HIGHLIGHTS_PER_LINE) break;
   }
-  return [];
+  return ranges;
 }
 
-function MatchedLine(props: { readonly text: string; readonly matchers: ReadonlyArray<RegExp> }) {
-  const ranges = matchRanges(props.text, props.matchers);
+function MatchedLine(props: { readonly text: string; readonly matcher: RegExp | undefined }) {
+  const ranges = matchRanges(props.text, props.matcher);
   if (ranges.length === 0) return props.text;
   return splitSearchText(props.text, ranges).map((part) =>
     part.highlighted ? (
@@ -61,20 +84,7 @@ function MatchedLine(props: { readonly text: string; readonly matchers: Readonly
   );
 }
 
-function FilePath(props: { readonly path: string; readonly className?: string }) {
-  const slash = props.path.lastIndexOf("/");
-  return (
-    <span className={props.className}>
-      {slash >= 0 ? (
-        <span className="text-muted-foreground/70">{props.path.slice(0, slash + 1)}</span>
-      ) : null}
-      <span className="text-foreground/90">{props.path.slice(slash + 1)}</span>
-    </span>
-  );
-}
-
-const resultsClassName =
-  "max-h-96 overflow-y-auto font-mono text-(length:--font-size-code,var(--text-2xs)) leading-relaxed select-text";
+const resultsClassName = cn("max-h-96 overflow-y-auto", fileToolResultTextClassName);
 
 export function FileSearchResults(props: {
   readonly pattern: string | undefined;
@@ -88,20 +98,22 @@ export function FileSearchResults(props: {
       <ul className={cn("list-none", resultsClassName)}>
         {groups.map(({ fileName }) => (
           <li key={fileName} className="wrap-anywhere">
-            <FilePath path={formatWorkspaceRelativePath(fileName, props.workspaceRoot)} />
+            <FileToolResultPath path={formatWorkspaceRelativePath(fileName, props.workspaceRoot)} />
           </li>
         ))}
       </ul>
     );
   }
 
-  const matchers = patternMatchers(props.pattern);
+  const matcher = patternMatcher(
+    props.pattern,
+    props.results.flatMap((result) =>
+      result.line === undefined ? [] : [result.preview?.trim() ?? ""],
+    ),
+  );
   return (
     <div
-      className={cn(
-        "divide-y divide-border/60 rounded-md border border-border/70 bg-muted/45",
-        resultsClassName,
-      )}
+      className={cn("divide-y divide-border/60", fileToolResultFrameClassName, resultsClassName)}
     >
       {groups.map((group) => {
         const lines = group.results.filter((result) => result.line !== undefined);
@@ -117,7 +129,7 @@ export function FileSearchResults(props: {
         return (
           <section key={group.fileName} className="min-w-0 px-2.5 py-1.5">
             <div className="flex min-w-0 items-baseline gap-2">
-              <FilePath
+              <FileToolResultPath
                 path={formatWorkspaceRelativePath(group.fileName, props.workspaceRoot)}
                 className="min-w-0 truncate"
               />
@@ -137,14 +149,16 @@ export function FileSearchResults(props: {
               ) : null}
             </div>
             {lines.length > 0 ? (
-              <div className="mt-0.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3">
+              <div className={cn("mt-0.5", fileToolResultGridClassName)}>
                 {lines.map((result) => (
                   <div key={`${result.line}:${result.column ?? ""}`} className="contents">
-                    <span className="text-right text-muted-foreground/45 tabular-nums select-none">
+                    <span
+                      className={cn(fileToolResultLineNumberClassName, "text-muted-foreground/45")}
+                    >
                       {result.line}
                     </span>
                     <span className="line-clamp-3 break-words whitespace-pre-wrap text-muted-foreground">
-                      <MatchedLine text={result.preview?.trim() ?? ""} matchers={matchers} />
+                      <MatchedLine text={result.preview?.trim() ?? ""} matcher={matcher} />
                     </span>
                   </div>
                 ))}

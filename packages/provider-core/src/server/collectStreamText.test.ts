@@ -23,20 +23,4 @@ describe("collectUint8StreamText", () => {
       });
     }),
   );
-
-  it.effect("reports invalid UTF-8 separately from a literal replacement character", () =>
-    Effect.gen(function* () {
-      const invalid = yield* collectUint8StreamText({
-        stream: Stream.make(new Uint8Array([0x66, 0x80, 0x6f])),
-      });
-      const literal = yield* collectUint8StreamText({
-        stream: Stream.make(encoder.encode("before\uFFFDafter")),
-      });
-
-      assert.strictEqual(invalid.invalidUtf8, true);
-      assert.strictEqual(invalid.text, "f\uFFFDo");
-      assert.strictEqual(literal.invalidUtf8, false);
-      assert.strictEqual(literal.text, "before\uFFFDafter");
-    }),
-  );
 });

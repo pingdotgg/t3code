@@ -5,7 +5,6 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import { useGT, useMessages } from "gt-react";
 
-import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 
 const SLOTS = 8;
@@ -66,14 +65,16 @@ export function WorkflowRunTrack({
  * What a run is doing, in a few words, and since when: the step it is on while it works, else its
  * state. The time is when that began, so a row says each age once.
  */
-export function useWorkflowRunPhase(node: WorkflowRunNode): {
+export function useWorkflowRunPhase(
+  node: WorkflowRunNode,
+  nowMs: number,
+): {
   readonly text: string;
   readonly tone: WorkflowRunTone;
   readonly since: string;
 } {
   const gt = useGT();
   const m = useMessages();
-  const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const { run } = node;
   const state = workflowRunState(node, m);
   const ended = run.endedAt !== null;

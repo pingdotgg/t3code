@@ -159,8 +159,9 @@ export function resolveAddressBarInput(
   const address = protocolRelative ? trimmed.slice(2) : trimmed;
   if (/\s/.test(address)) {
     // Text with spaces is a search unless it starts with localhost or an IP address, a port and a
-    // path. A bare IP is not enough ("10.0.0.0/8 vs 172.16.0.0/12"), nor a port ("16:9/4:3 ratio").
-    const [, host] = /^([^/?#:@]+|\[[^/?#@]+\]):\d+\//.exec(address) ?? [];
+    // path, query or fragment. A bare IP is not enough ("10.0.0.0/8 vs 172.16.0.0/12"), nor a
+    // port ("16:9/4:3 ratio").
+    const [, host] = /^([^/?#:@]+|\[[^/?#@]+\]):\d+[/?#]/.exec(address) ?? [];
     if (host !== undefined && ADDRESS_HOST_PATTERN.test(host)) {
       try {
         return normalizePreviewUrl(trimmed);
@@ -173,14 +174,16 @@ export function resolveAddressBarInput(
       protocol !== undefined &&
       (KNOWN_NON_WEB_SCHEMES.has(protocol) || !BARE_HOST_PORT_PATTERN.test(trimmed))
     ) {
-      if (protocol !== "http:" && protocol !== "https:") {
+      if (protocol === "http:" || protocol === "https:") return normalizePreviewUrl(trimmed);
+      if (KNOWN_NON_WEB_SCHEMES.has(protocol)) {
         throw new PreviewUrlNormalizationError({
           inputLength: rawInput.length,
           reason: "unsupported-protocol",
           protocol,
         });
       }
-      return normalizePreviewUrl(trimmed);
+      // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
+      return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
