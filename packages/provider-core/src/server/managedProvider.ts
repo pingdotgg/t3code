@@ -655,7 +655,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       host.shouldRunBackgroundWork({ type: "provider-status" }),
       host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
     ]);
-    return genericDemand || instanceDemand;
+    // A provider that has never completed a check (auth still "unknown") must
+    // not wait for client demand: on a headless host no client activity lease
+    // ever arrives, so the initial snapshot would stay unchecked forever and
+    // session-based providers could never bootstrap their model list.
+    return genericDemand || instanceDemand || state.snapshot.auth.status === "unknown";
   });
 
   const getRefreshInterval =
