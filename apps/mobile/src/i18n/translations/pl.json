@@ -15291,5 +15291,30 @@
   "4e734f939d33b29d": "Przegląd krzyżowy zatrzymany",
   "d4f40f6c265db567": "Przegląd krzyżowy zatrzymany: nie nadszedł żaden przegląd",
   "7589e17b18daef3e": "Przegląd krzyżowy nie powiódł się",
-  "2c58159dcfacddca": "Przegląd krzyżowy zakończony"
+  "2c58159dcfacddca": "Przegląd krzyżowy zakończony",
+  "e460976cf671ec32": "Nie udało się rozpocząć pełnego audytu",
+  "c5bdbe9faba06a2c": "Pełny audyt",
+  "efc6762dc5e3a919": ["Pełny audyt, runda ", ["round"]],
+  "9d314947b01cd479": ["Pełny audyt, runda ", ["round"], " z ", ["rounds"]],
+  "ca8e546d66d20ada": [["reviewers"], " audytuje projekt"],
+  "5b05b99760fa7818": "Pełny audyt zakończony: nic się nie zmieniło od ostatniej rundy",
+  "68fe359c9c6fd5e4": "Pełny audyt zakończony: audytorzy nie znaleźli nic nowego",
+  "b90dc81f0f544eeb": ["Pełny audyt zakończony: ", ["agent"], " nic nie zmienił"],
+  "34fe208b8a29fe98": [
+    "Pełny audyt zakończony po ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " rundzie"],
+        "few": [["rounds"], " rundach"],
+        "many": [["rounds"], " rundach"],
+        "other": [["rounds"], " rundach"]
+      }
+    ]
+  ],
+  "b049c0ebc0dc0bcb": "Pełny audyt zatrzymany",
+  "bd35bf68e923c403": "Pełny audyt zatrzymany: nie nadszedł żaden audyt",
+  "1fffdf5e7b24b7d9": "Pełny audyt nie powiódł się",
+  "df1f54fca9a20b32": "Pełny audyt zakończony"
 }

@@ -23481,17 +23481,13 @@
   ],
   "9db30902441e85e6": "Im Review",
   "b18e3e588eda37c4": "Genehmigt",
-  "6037e636ce8cbb91": "Cross-Review",
   "00513a3b28638818": "Ansehen",
   "b24d1c564aecea08": "Auswählen",
   "913291e4422c96ee": "Reviewer hinzufügen",
   "17a752d2e2905ac3": "Automatisch auswählen",
-  "58922b2b1f09e8c4": "In einem eigenen Thread, damit es die Änderung ohne seine früheren Überlegungen liest.",
   "00f1e845fab7d725": "Runden",
   "fdd893ec0a7a9d62": "Vor jedem Schritt nachfragen",
   "7ae39c4a221e6594": "Wähle, welche Befunde den Agenten erreichen und ob erneut geprüft wird.",
-  "c0a0599701d14dd9": "K2 Code merkt sich diese Auswahl für das nächste Mal und für /cross-review.",
-  "4adabe40163afd92": "Review starten",
   "f6108edf33ab9122": "Fertigstellen",
   "88a4b504f76971e1": "Erneut prüfen",
   "f05d252ca25cb47d": "Deine Notiz:",
@@ -23504,7 +23500,6 @@
     ": den Agenten erneut nach seinen Entscheidungen gefragt"
   ],
   "7e5a7b6c56c42d1f": ["Runde ", ["round"], ": Befunde, die der Agent abwägen soll"],
-  "d4b140d541a6fb76": "Cross-Review öffnen",
   "b447a79a18ee0532": "Andere Agenten die Änderungen dieses Threads prüfen lassen",
   "9d0b4fc88b00d724": "Nicht speichern",
   "adc0c7690577b5e1": "Aus Git heraushalten",
@@ -23536,5 +23531,51 @@
   "5ebd63ad07546ef6": "Mit dem Standardmodell jedes Anbieters prüfen",
   "2886a9694868c80a": "Das Modell und der Aufwand, mit denen jeder Anbieter prüft. Der eigene Anbieter eines Threads setzt aus, außer die nächste Einstellung ist aktiv.",
   "de30793fcde6fe18": "Kein Anbieter ist bereit für ein Review. Aktiviere einen unter Anbieter.",
-  "3de7f8914c985917": "cross review cross-review zweitmeinung reviewer agenten anbieter modell aufwand denkaufwand codex claude antigravity"
+  "3de7f8914c985917": "cross review cross-review zweitmeinung reviewer agenten anbieter modell aufwand denkaufwand codex claude antigravity",
+  "efc6762dc5e3a919": ["Vollständiges Audit, Runde ", ["round"]],
+  "9d314947b01cd479": ["Vollständiges Audit, Runde ", ["round"], " von ", ["rounds"]],
+  "ca8e546d66d20ada": [["reviewers"], " auditieren das Projekt"],
+  "5b05b99760fa7818": "Vollständiges Audit abgeschlossen: seit der letzten Runde hat sich nichts geändert",
+  "68fe359c9c6fd5e4": "Vollständiges Audit abgeschlossen: die Auditoren haben nichts Neues gefunden",
+  "b90dc81f0f544eeb": ["Vollständiges Audit abgeschlossen: ", ["agent"], " hat nichts geändert"],
+  "34fe208b8a29fe98": [
+    "Vollständiges Audit nach ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " Runde"],
+        "other": [["rounds"], " Runden"]
+      }
+    ],
+    " abgeschlossen"
+  ],
+  "b049c0ebc0dc0bcb": "Vollständiges Audit gestoppt",
+  "bd35bf68e923c403": "Vollständiges Audit gestoppt: Es kam kein Audit zurück",
+  "1fffdf5e7b24b7d9": "Vollständiges Audit fehlgeschlagen",
+  "df1f54fca9a20b32": "Vollständiges Audit abgeschlossen",
+  "a92d1f606b6d2c6b": "Vollständiges Audit…",
+  "e460976cf671ec32": "Das vollständige Audit konnte nicht gestartet werden",
+  "5bf81866c77ca118": "Auch mit dem Modell dieses Threads auditieren",
+  "e8736a4d1c68802b": ["Auch mit ", ["model"], " auditieren"],
+  "c5bdbe9faba06a2c": "Vollständiges Audit",
+  "6a2e346282c20e51": "Jeder Agent auditiert das gesamte Projekt von Grund auf. Der Agent des Threads wägt dann alle Befunde ab, auch seine eigenen, und behebt die, denen er zustimmt.",
+  "72a24e5fb561c3f2": [
+    "Jeder Agent auditiert das gesamte Projekt von Grund auf. ",
+    ["agent"],
+    " wägt dann alle Befunde ab, auch seine eigenen, und behebt die, denen er zustimmt."
+  ],
+  "59b9c71fe7191f8a": "Optional. Zum Beispiel: Sicherheit des Anmeldeablaufs und wie die Sync-Engine mit Konflikten umgeht.",
+  "ce72cd6644393e36": "In einem eigenen Thread, damit er das Projekt mit frischem Blick liest.",
+  "307e03d58121e690": "In einem eigenen Thread, damit es die Änderung ohne seine früheren Überlegungen liest.",
+  "cc94c362113b214a": "K2 Code merkt sich diese Auswahl für das nächste Mal und für /audit.",
+  "1dbcd4c955a2903d": "K2 Code merkt sich diese Auswahl für das nächste Mal und für /cross-review.",
+  "8be559becbb03904": "Audit starten",
+  "4aa549a5d5d1abf0": "Review starten",
+  "43c3384a20089409": "Schwerpunkt",
+  "b7e514c53e512056": "Vollständiges Audit öffnen",
+  "0a21439645d60679": "Cross-Review öffnen",
+  "b3c0a736de3344f5": "Jeden Agenten das gesamte Projekt auditieren lassen; Schwerpunkt optional festlegen",
+  "322dc3c2dd5bf411": "Vollständiges Audit nicht gestartet",
+  "51a6709b7308dc5a": ["Der Schwerpunkt darf höchstens ", ["limit"], " Zeichen lang sein."]
 }

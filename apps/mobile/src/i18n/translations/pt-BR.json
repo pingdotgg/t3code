@@ -14184,5 +14184,28 @@
   "4e734f939d33b29d": "Revisão cruzada interrompida",
   "d4f40f6c265db567": "Revisão cruzada interrompida: nenhuma revisão voltou",
   "7589e17b18daef3e": "A revisão cruzada falhou",
-  "2c58159dcfacddca": "Revisão cruzada concluída"
+  "2c58159dcfacddca": "Revisão cruzada concluída",
+  "e460976cf671ec32": "Não foi possível iniciar a auditoria completa",
+  "c5bdbe9faba06a2c": "Auditoria completa",
+  "efc6762dc5e3a919": ["Auditoria completa, rodada ", ["round"]],
+  "9d314947b01cd479": ["Auditoria completa, rodada ", ["round"], " de ", ["rounds"]],
+  "ca8e546d66d20ada": [["reviewers"], " auditando o projeto"],
+  "5b05b99760fa7818": "Auditoria completa concluída: nada mudou desde a última rodada",
+  "68fe359c9c6fd5e4": "Auditoria completa concluída: os auditores não encontraram nada novo",
+  "b90dc81f0f544eeb": ["Auditoria completa concluída: ", ["agent"], " não alterou nada"],
+  "34fe208b8a29fe98": [
+    "Auditoria completa concluída após ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " rodada"],
+        "other": [["rounds"], " rodadas"]
+      }
+    ]
+  ],
+  "b049c0ebc0dc0bcb": "Auditoria completa interrompida",
+  "bd35bf68e923c403": "Auditoria completa interrompida: nenhuma auditoria voltou",
+  "1fffdf5e7b24b7d9": "A auditoria completa falhou",
+  "df1f54fca9a20b32": "Auditoria completa concluída"
 }

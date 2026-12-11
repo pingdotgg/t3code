@@ -45,6 +45,11 @@ export const layer = McpToolAccess.toLayer(CrossReviewToolkit, {
               : { includeImplementer: input.includeImplementer }),
             ...(input.maxRounds === undefined ? {} : { maxRounds: input.maxRounds }),
             ...(input.askEachStep === undefined ? {} : { askEachStep: input.askEachStep }),
+            ...(input.implementerSelection === undefined
+              ? {}
+              : { implementerSelection: input.implementerSelection }),
+            ...(input.scope === undefined ? {} : { scope: input.scope }),
+            ...(input.focus === undefined ? {} : { focus: input.focus }),
           })
           .pipe(Effect.mapError(refused));
         return { loops: [loop] };

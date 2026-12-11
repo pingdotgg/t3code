@@ -14046,5 +14046,28 @@
   "4e734f939d33b29d": "Korsgranskning stoppad",
   "d4f40f6c265db567": "Korsgranskning stoppad: ingen granskning kom tillbaka",
   "7589e17b18daef3e": "Korsgranskningen misslyckades",
-  "2c58159dcfacddca": "Korsgranskning klar"
+  "2c58159dcfacddca": "Korsgranskning klar",
+  "e460976cf671ec32": "Det gick inte att starta den fullständiga granskningen",
+  "c5bdbe9faba06a2c": "Fullständig granskning",
+  "efc6762dc5e3a919": ["Fullständig granskning, omgång ", ["round"]],
+  "9d314947b01cd479": ["Fullständig granskning, omgång ", ["round"], " av ", ["rounds"]],
+  "ca8e546d66d20ada": [["reviewers"], " granskar projektet"],
+  "5b05b99760fa7818": "Fullständig granskning klar: inget har ändrats sedan förra omgången",
+  "68fe359c9c6fd5e4": "Fullständig granskning klar: granskarna hittade inget nytt",
+  "b90dc81f0f544eeb": ["Fullständig granskning klar: ", ["agent"], " ändrade ingenting"],
+  "34fe208b8a29fe98": [
+    "Fullständig granskning klar efter ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " omgång"],
+        "other": [["rounds"], " omgångar"]
+      }
+    ]
+  ],
+  "b049c0ebc0dc0bcb": "Fullständig granskning stoppad",
+  "bd35bf68e923c403": "Fullständig granskning stoppad: ingen granskning kom tillbaka",
+  "1fffdf5e7b24b7d9": "Den fullständiga granskningen misslyckades",
+  "df1f54fca9a20b32": "Fullständig granskning klar"
 }

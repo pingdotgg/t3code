@@ -5,6 +5,7 @@ import { m } from "~/i18n/messages";
 import {
   isClearComposerCommand,
   isCrossReviewComposerCommand,
+  parseFullAuditCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
@@ -37,6 +38,7 @@ import {
   type ScopedThreadRef,
   type ThreadContextRecord,
   type ThreadId,
+  CROSS_REVIEW_FOCUS_MAX_LENGTH,
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
@@ -279,6 +281,7 @@ interface ComposerSendInput {
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
   readonly onCrossReview: (() => void) | undefined;
+  readonly onFullAudit: ((focus: string | undefined) => void) | undefined;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
@@ -379,6 +382,7 @@ export function useComposerSend(input: ComposerSendInput) {
     keepFullHistory,
     freshSessionAvailable,
     onCrossReview,
+    onFullAudit,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -983,6 +987,28 @@ export function useComposerSend(input: ComposerSendInput) {
       replyTo === null;
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
       armFreshSession(routeThreadKey);
+      clearComposerDraftContent(composerDraftTarget);
+      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      }
+      return;
+    }
+    const fullAudit = composerHoldsOnlyText ? parseFullAuditCommand(trimmed) : null;
+    if (onFullAudit && fullAudit !== null) {
+      if ((fullAudit.focus?.length ?? 0) > CROSS_REVIEW_FOCUS_MAX_LENGTH) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Full audit not started")),
+            description: m(
+              msg`Keep the focus under ${{ limit: CROSS_REVIEW_FOCUS_MAX_LENGTH }} characters.`,
+            ),
+          }),
+        );
+        return;
+      }
+      onFullAudit(fullAudit.focus);
       clearComposerDraftContent(composerDraftTarget);
       if (currentRouteThreadKeyRef.current === routeThreadKey) {
         promptRef.current = "";

@@ -14239,5 +14239,29 @@
   "4e734f939d33b29d": "Cross-Review gestoppt",
   "d4f40f6c265db567": "Cross-Review gestoppt: Es kam kein Review zurück",
   "7589e17b18daef3e": "Cross-Review fehlgeschlagen",
-  "2c58159dcfacddca": "Cross-Review abgeschlossen"
+  "2c58159dcfacddca": "Cross-Review abgeschlossen",
+  "e460976cf671ec32": "Das vollständige Audit konnte nicht gestartet werden",
+  "c5bdbe9faba06a2c": "Vollständiges Audit",
+  "efc6762dc5e3a919": ["Vollständiges Audit, Runde ", ["round"]],
+  "9d314947b01cd479": ["Vollständiges Audit, Runde ", ["round"], " von ", ["rounds"]],
+  "ca8e546d66d20ada": [["reviewers"], " auditieren das Projekt"],
+  "5b05b99760fa7818": "Vollständiges Audit abgeschlossen: seit der letzten Runde hat sich nichts geändert",
+  "68fe359c9c6fd5e4": "Vollständiges Audit abgeschlossen: die Auditoren haben nichts Neues gefunden",
+  "b90dc81f0f544eeb": ["Vollständiges Audit abgeschlossen: ", ["agent"], " hat nichts geändert"],
+  "34fe208b8a29fe98": [
+    "Vollständiges Audit nach ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " Runde"],
+        "other": [["rounds"], " Runden"]
+      }
+    ],
+    " abgeschlossen"
+  ],
+  "b049c0ebc0dc0bcb": "Vollständiges Audit gestoppt",
+  "bd35bf68e923c403": "Vollständiges Audit gestoppt: Es kam kein Audit zurück",
+  "1fffdf5e7b24b7d9": "Vollständiges Audit fehlgeschlagen",
+  "df1f54fca9a20b32": "Vollständiges Audit abgeschlossen"
 }

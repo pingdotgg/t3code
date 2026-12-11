@@ -490,6 +490,8 @@ export interface ChatComposerProps {
   onFreshSession?: (() => void) | undefined;
   /** Starts a cross-review with the saved settings; set where this thread can run one. */
   onCrossReview?: (() => void) | undefined;
+  /** Starts a full audit with the saved settings and an optional focus note. */
+  onFullAudit?: ((focus: string | undefined) => void) | undefined;
   environmentUnavailable: {
     readonly label: string;
     readonly connection: EnvironmentConnectionPresentation;
@@ -1423,6 +1425,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
     crossReviewAvailable: props.onCrossReview !== undefined,
+    fullAuditAvailable: props.onFullAudit !== undefined,
     compactSlashCommandAvailable,
     selectedProvider,
     selectedProviderSkills,
@@ -2403,6 +2406,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
+      if (item.command === "audit") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "/audit ", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+        });
+        if (applied) setComposerHighlightedItemId(null);
+        return;
+      }
       if (item.command === "side" || item.command === "btw") {
         if (props.sideChatDisabledReason) return;
         const applied = applyPromptReplacement(
@@ -3132,6 +3142,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     codexFeedback: codexFeedbackOffered,
     freshSession: props.onFreshSession !== undefined,
     crossReview: props.onCrossReview !== undefined,
+    fullAudit: props.onFullAudit !== undefined,
   });
   // `/feedback` runs with a pending reply too, which then stays in the bar.
   const feedbackRunsLocally =

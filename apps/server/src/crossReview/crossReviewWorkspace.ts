@@ -166,9 +166,10 @@ export const make = Effect.gen(function* () {
     readonly current: CheckpointRef;
     readonly previous: CheckpointRef | null;
     readonly folder: string | null;
+    readonly base?: { readonly ref: CheckpointRef; readonly label: string };
   }) {
     const { cwd } = input.checkout;
-    const from = startOf(input.checkout);
+    const from = input.base?.ref ?? startOf(input.checkout);
     const files = parseTurnDiffFilesFromNumstat(
       yield* diff({ cwd, from, to: input.current, folder: input.folder, format: "numstat" }),
     );
@@ -191,7 +192,8 @@ export const make = Effect.gen(function* () {
     const exclude = input.folder === null ? "" : ` -- . ':(exclude)${input.folder}'`;
     return {
       baseLabel:
-        input.checkout.baseline === null ? "the last commit (HEAD)" : "the start of this thread",
+        input.base?.label ??
+        (input.checkout.baseline === null ? "the last commit (HEAD)" : "the start of this thread"),
       diffCommand: `git diff ${from} ${input.current}${exclude}`,
       files: files.slice(0, MAX_LISTED_FILES).map(({ path: filePath, additions, deletions }) => ({
         path: filePath,

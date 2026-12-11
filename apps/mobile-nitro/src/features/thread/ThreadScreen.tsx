@@ -46,6 +46,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   AuthOrchestrationOperateScope,
+  type CrossReviewScope,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type RunId,
@@ -642,17 +643,23 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.crossReview === true,
   );
+  const canFullAudit = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.fullAudit === true,
+  );
   const activeCrossReview = useActiveCrossReviewLoop(threadRef, canCrossReview);
-  const startCrossReview = async () => {
+  const startCrossReview = async (scope: CrossReviewScope) => {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.startCrossReview,
-      { environmentId, input: { threadId } },
+      { environmentId, input: { threadId, scope } },
       { reportFailure: false },
     );
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     void showAlert(
-      m(msg("Could not start the cross-review")),
+      scope === "project"
+        ? m(msg("Could not start the full audit"))
+        : m(msg("Could not start the cross-review")),
       errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")),
     );
   };
@@ -740,8 +747,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             title: m(msg("Cross-review")),
             icon: "magnifyingglass",
             disabled: !canOperate,
-            onPress: () => void startCrossReview(),
+            onPress: () => void startCrossReview("changes"),
           },
+          ...(canFullAudit
+            ? [
+                {
+                  id: "thread-full-audit",
+                  title: m(msg("Full audit")),
+                  icon: "checkmark.shield",
+                  disabled: !canOperate,
+                  onPress: () => void startCrossReview("project"),
+                },
+              ]
+            : []),
         ]
       : []),
     ...(canShareWithGuest

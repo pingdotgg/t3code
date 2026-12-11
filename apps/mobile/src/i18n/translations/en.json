@@ -13977,5 +13977,28 @@
   "4e734f939d33b29d": "Cross-review stopped",
   "d4f40f6c265db567": "Cross-review stopped: no review came back",
   "7589e17b18daef3e": "Cross-review failed",
-  "2c58159dcfacddca": "Cross-review done"
+  "2c58159dcfacddca": "Cross-review done",
+  "e460976cf671ec32": "Could not start the full audit",
+  "c5bdbe9faba06a2c": "Full audit",
+  "efc6762dc5e3a919": ["Full audit, round ", ["round"]],
+  "9d314947b01cd479": ["Full audit, round ", ["round"], " of ", ["rounds"]],
+  "ca8e546d66d20ada": [["reviewers"], " auditing the project"],
+  "5b05b99760fa7818": "Full audit done: nothing changed since the last round",
+  "68fe359c9c6fd5e4": "Full audit done: auditors found nothing new",
+  "b90dc81f0f544eeb": ["Full audit done: ", ["agent"], " changed nothing"],
+  "34fe208b8a29fe98": [
+    "Full audit done after ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " round"],
+        "other": [["rounds"], " rounds"]
+      }
+    ]
+  ],
+  "b049c0ebc0dc0bcb": "Full audit stopped",
+  "bd35bf68e923c403": "Full audit stopped: no audit came back",
+  "1fffdf5e7b24b7d9": "Full audit failed",
+  "df1f54fca9a20b32": "Full audit done"
 }

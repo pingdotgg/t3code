@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   detectComposerTrigger,
+  parseFullAuditCommand,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
@@ -132,6 +133,17 @@ describe("serializeComposerFileLink", () => {
       expect(parsedLinkLabel(serializeComposerFileLink(path))).toBe(basename);
     },
   );
+});
+
+describe("parseFullAuditCommand", () => {
+  it("reads an optional focus after /audit and leaves other words alone", () => {
+    expect(parseFullAuditCommand(" /audit  ")).toEqual({ focus: undefined });
+    expect(parseFullAuditCommand("/AUDIT the sync engine\nand auth")).toEqual({
+      focus: "the sync engine\nand auth",
+    });
+    expect(parseFullAuditCommand("/auditor")).toBeNull();
+    expect(parseFullAuditCommand("please /audit")).toBeNull();
+  });
 });
 
 describe("parseSideChatCommand", () => {

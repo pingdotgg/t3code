@@ -77,6 +77,7 @@ export function useComposerMenuItems({
   sideChatDisabledReason,
   freshSessionAvailable,
   crossReviewAvailable,
+  fullAuditAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
   selectedProviderSkills,
@@ -98,6 +99,7 @@ export function useComposerMenuItems({
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
   readonly crossReviewAvailable: boolean;
+  readonly fullAuditAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
@@ -312,6 +314,17 @@ export function useComposerMenuItems({
                 command: "cross-review",
                 label: "/cross-review",
                 description: gt`Have other agents review this thread's changes`,
+              },
+            ] as const)
+          : []),
+        ...(fullAuditAvailable
+          ? ([
+              {
+                id: "slash:audit",
+                type: "slash-command",
+                command: "audit",
+                label: "/audit",
+                description: gt`Have every agent audit the whole project; add what to focus on`,
               },
             ] as const)
           : []),

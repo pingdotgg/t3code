@@ -1,10 +1,11 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { crossReviewersFor } from "./crossReview.ts";
+import { CrossReviewLoopConfig, crossReviewersFor } from "./crossReview.ts";
 import { ServerProvider } from "./server.ts";
 
 const decodeProvider = Schema.decodeSync(ServerProvider);
+const decodeLoopConfig = Schema.decodeUnknownSync(CrossReviewLoopConfig);
 
 const provider = (instanceId: string, driver: string, ready = true) =>
   decodeProvider({
@@ -55,5 +56,19 @@ describe("crossReviewersFor", () => {
   it("leaves out the thread's own kind even when it has saved choices", () => {
     const codexThread = { instanceId: providers[1]!.instanceId, model: "codex-default" };
     expect(crossReviewersFor(providers, codexThread, [workLow, claude])).toEqual([claude]);
+  });
+});
+
+describe("CrossReviewLoopConfig", () => {
+  it("reads a loop saved before full audits as a review of changes", () => {
+    const config = decodeLoopConfig({
+      reviewers: [{ instanceId: "codex", model: "gpt-5" }],
+      maxRounds: 2,
+      askEachStep: true,
+      files: "off",
+      folder: "docs/reviews",
+    });
+    expect(config.scope).toBe("changes");
+    expect(config.focus).toBeUndefined();
   });
 });

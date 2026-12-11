@@ -125,6 +125,37 @@ export const firstReviewPrompt = (input: {
     CLOSING,
   ].join("\n");
 
+const auditRules = (folder: string | null, maxFindings: number) =>
+  [
+    "- Explore the whole project: its layout, entry points, the main flows, how the parts talk to each other, its tests and its build. `git ls-files` lists every tracked file.",
+    "- Read-only commands are fine: searches, git log, and type checks or tests that write nothing in this checkout.",
+    "- Do not edit, create, delete, stage or commit any file, and do not run formatters or code generators. Another agent works in this checkout.",
+    ...(folder === null ? [] : [`- Ignore ${folder}/. It holds review files.`]),
+    "- Report what is actually wrong or risky: bugs, missed cases, broken contracts between parts, security problems, data loss, performance traps, missing tests for risky logic, and clear maintainability problems. Check each claim against the code before you report it.",
+    "- Leave out praise, summaries of the project and matters of taste.",
+    `- One finding per problem, at the file and line where it is. Report at most ${maxFindings}, the most severe first.`,
+  ].join("\n");
+
+/** The first round of a full audit: the whole project as it is, not a change. */
+export const firstAuditPrompt = (input: {
+  readonly implementerLabel: string;
+  readonly reviewerCount: number;
+  readonly focus: string | undefined;
+  readonly reviewFolder: string | null;
+  readonly maxFindings: number;
+}) =>
+  [
+    `You are auditing this repository from scratch${input.reviewerCount > 1 ? `, as one of ${input.reviewerCount} independent auditors` : ""}. Go through all of it in detail and find the real problems. You do not fix them; ${input.implementerLabel} weighs every finding afterwards and fixes the ones it agrees with.`,
+    ...(input.focus === undefined
+      ? []
+      : ["", "## Where to look most closely", `The user asked: ${input.focus}`]),
+    "",
+    "## How to audit",
+    auditRules(input.reviewFolder, input.maxFindings),
+    "",
+    CLOSING,
+  ].join("\n");
+
 export interface DecidedFinding {
   readonly finding: CrossReviewFinding;
   /** Absent when the implementer gave none, or the user held the finding back. */
@@ -199,17 +230,22 @@ const findingsSection = (findings: ReadonlyArray<AttributedFinding>) => {
 
 export const applyPrompt = (input: {
   readonly round: number;
+  readonly audit: boolean;
   readonly reviewerLabels: ReadonlyArray<string>;
   readonly findings: ReadonlyArray<AttributedFinding>;
   readonly note: string | undefined;
 }) =>
   [
-    `Cross-review, round ${input.round}: ${input.reviewerLabels.join(", ")} reviewed the changes in this thread and reported ${input.findings.length} ${input.findings.length === 1 ? "finding" : "findings"}.`,
+    input.audit && input.round === 1
+      ? `Full audit, round 1: ${input.reviewerLabels.join(", ")} audited the whole project and reported ${input.findings.length} ${input.findings.length === 1 ? "finding" : "findings"}.`
+      : `${input.audit ? "Full audit" : "Cross-review"}, round ${input.round}: ${input.reviewerLabels.join(", ")} reviewed the changes in this thread and reported ${input.findings.length} ${input.findings.length === 1 ? "finding" : "findings"}.`,
     "",
     "Reviewers can be wrong. Check each finding against the code before you act on it:",
     "- Fix the ones that are real problems.",
     "- Reject the ones that are wrong or not worth changing, and say why. The reviewer reads your reason.",
-    "- Defer the ones that are real but outside this change, and say why.",
+    input.audit
+      ? "- Defer the ones that are real but too large or risky to fix here, and say why."
+      : "- Defer the ones that are real but outside this change, and say why.",
     "Several reviewers may report the same problem. Fix it once and accept each of them.",
     ...(input.note === undefined || input.note.trim() === ""
       ? []
@@ -230,6 +266,7 @@ export const missingResponsePrompt =
 
 /** The review file: the reviewer's own write-up, or its findings when it wrote none. */
 export const reviewFileMarkdown = (input: {
+  readonly audit: boolean;
   readonly threadTitle: string;
   readonly round: number;
   readonly review: Pick<CrossReviewReview, "label" | "modelSelection" | "verdict" | "summary">;
@@ -238,7 +275,7 @@ export const reviewFileMarkdown = (input: {
   readonly reviewedAt: string;
 }) =>
   [
-    `# Cross-review: ${input.threadTitle}`,
+    `# ${input.audit ? "Full audit" : "Cross-review"}: ${input.threadTitle}`,
     "",
     `- Round: ${input.round}`,
     `- Reviewer: ${input.review.label} (${input.review.modelSelection.model})`,

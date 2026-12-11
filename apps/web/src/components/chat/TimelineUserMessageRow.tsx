@@ -17,6 +17,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { openCrossReviewDialog } from "../../state/crossReview";
+import { useCrossReviewLoops } from "./CrossReviewBanner";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -49,6 +50,7 @@ import {
   PencilIcon,
   LinkIcon,
   ScanSearchIcon,
+  ShieldCheckIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -357,7 +359,11 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
   const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
   const crossReview = parseCrossReviewMessageId(row.message.id);
   const taskTitle = useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId);
-  const label = crossReview === null ? gt`Automation` : gt`Cross-review`;
+  const loops = useCrossReviewLoops(crossReview === null ? null : ctx.threadRef);
+  const audit =
+    crossReview !== null &&
+    loops?.find((loop) => loop.id === crossReview.loopId)?.config.scope === "project";
+  const label = crossReview === null ? gt`Automation` : audit ? gt`Full audit` : gt`Cross-review`;
   const summary =
     crossReview !== null
       ? crossReview.correction
@@ -389,7 +395,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
       >
         <MessageAuthorHeading>{label}</MessageAuthorHeading>
         <FoldedMessageHeader
-          icon={crossReview === null ? CalendarClockIcon : ScanSearchIcon}
+          icon={crossReview === null ? CalendarClockIcon : audit ? ShieldCheckIcon : ScanSearchIcon}
           label={label}
           fitLabel
           summary={summary}
@@ -424,7 +430,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
                   })
                 }
               >
-                <T>Open cross-review</T>
+                {audit ? gt`Open full audit` : gt`Open cross-review`}
               </InlineButton>
             ) : null}
             {scheduledTaskId ? (

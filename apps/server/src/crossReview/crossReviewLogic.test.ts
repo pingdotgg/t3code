@@ -55,6 +55,7 @@ describe("afterApply", () => {
       askEachStep: false,
       files: "off",
       folder: "docs/reviews",
+      scope: "changes",
     },
   });
 

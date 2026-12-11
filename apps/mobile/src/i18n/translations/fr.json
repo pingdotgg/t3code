@@ -14249,5 +14249,28 @@
   "4e734f939d33b29d": "Revue croisée arrêtée",
   "d4f40f6c265db567": "Revue croisée arrêtée : aucune revue n’est revenue",
   "7589e17b18daef3e": "Échec de la revue croisée",
-  "2c58159dcfacddca": "Revue croisée terminée"
+  "2c58159dcfacddca": "Revue croisée terminée",
+  "e460976cf671ec32": "Impossible de démarrer l’audit complet",
+  "c5bdbe9faba06a2c": "Audit complet",
+  "efc6762dc5e3a919": ["Audit complet, tour ", ["round"]],
+  "9d314947b01cd479": ["Audit complet, tour ", ["round"], " sur ", ["rounds"]],
+  "ca8e546d66d20ada": [["reviewers"], " auditent le projet"],
+  "5b05b99760fa7818": "Audit complet terminé : rien n’a changé depuis le dernier tour",
+  "68fe359c9c6fd5e4": "Audit complet terminé : les auditeurs n’ont rien trouvé de nouveau",
+  "b90dc81f0f544eeb": ["Audit complet terminé : ", ["agent"], " n’a rien modifié"],
+  "34fe208b8a29fe98": [
+    "Audit complet terminé après ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " tour"],
+        "other": [["rounds"], " tours"]
+      }
+    ]
+  ],
+  "b049c0ebc0dc0bcb": "Audit complet arrêté",
+  "bd35bf68e923c403": "Audit complet arrêté : aucun audit n’est revenu",
+  "1fffdf5e7b24b7d9": "Échec de l’audit complet",
+  "df1f54fca9a20b32": "Audit complet terminé"
 }

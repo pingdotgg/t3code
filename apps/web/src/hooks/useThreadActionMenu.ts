@@ -40,7 +40,12 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
-import { crossReviewable, openCrossReviewDialog, readCanCrossReview } from "../state/crossReview";
+import {
+  crossReviewable,
+  openCrossReviewDialog,
+  readCanCrossReview,
+  readCanFullAudit,
+} from "../state/crossReview";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
@@ -173,6 +178,7 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canCrossReview: crossReviewable(thread) && readCanCrossReview(threadRef.environmentId),
+      canFullAudit: crossReviewable(thread) && readCanFullAudit(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
     });
     const run = async (action: ThreadActionMenuId) => {
@@ -313,6 +319,9 @@ export function useThreadActionMenu(input: {
           return;
         case "cross-review":
           openCrossReviewDialog({ view: "start", threadRef });
+          return;
+        case "full-audit":
+          openCrossReviewDialog({ view: "start", threadRef, scope: "project" });
           return;
         case "share-guest":
           openGuestShareDialog(threadRef);

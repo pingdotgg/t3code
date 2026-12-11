@@ -246,7 +246,12 @@ import {
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
 import { useCrossReviewBannerItem } from "./chat/CrossReviewBanner";
-import { canCrossReviewAtom, crossReviewable, startCrossReview } from "../state/crossReview";
+import {
+  canCrossReviewAtom,
+  canFullAuditAtom,
+  crossReviewable,
+  startCrossReview,
+} from "../state/crossReview";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
@@ -2911,6 +2916,7 @@ export default function ChatView(props: ChatViewProps) {
   const freshSessionAvailable =
     activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
   const canCrossReviewHere = useAtomValue(canCrossReviewAtom(environmentId));
+  const canFullAuditHere = useAtomValue(canFullAuditAtom(environmentId));
   const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
   const freshSessionPending = freshSessionAvailable && freshSessionArmed;
   const pendingHandoffSelection =
@@ -2997,6 +3003,14 @@ export default function ChatView(props: ChatViewProps) {
     !queuedRunEdit.isEditing;
   const startCrossReviewStable = useStableCallback(() => {
     if (activeThreadRef !== null) void startCrossReview(activeThreadRef);
+  });
+  const fullAuditCommandAvailable = crossReviewCommandAvailable && canFullAuditHere;
+  const startFullAuditStable = useStableCallback((focus: string | undefined) => {
+    if (activeThreadRef === null) return;
+    void startCrossReview(activeThreadRef, {
+      scope: "project",
+      ...(focus === undefined ? {} : { focus }),
+    });
   });
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
@@ -3500,6 +3514,7 @@ export default function ChatView(props: ChatViewProps) {
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
     onCrossReview: crossReviewCommandAvailable ? startCrossReviewStable : undefined,
+    onFullAudit: fullAuditCommandAvailable ? startFullAuditStable : undefined,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -4364,6 +4379,9 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 onCrossReview={
                                   crossReviewCommandAvailable ? startCrossReviewStable : undefined
+                                }
+                                onFullAudit={
+                                  fullAuditCommandAvailable ? startFullAuditStable : undefined
                                 }
                                 onUsageLimitsCommand={
                                   usageLimitsOffered &&

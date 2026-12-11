@@ -14203,5 +14203,28 @@
   "4e734f939d33b29d": "Revisión cruzada detenida",
   "d4f40f6c265db567": "Revisión cruzada detenida: no llegó ninguna revisión",
   "7589e17b18daef3e": "La revisión cruzada falló",
-  "2c58159dcfacddca": "Revisión cruzada terminada"
+  "2c58159dcfacddca": "Revisión cruzada terminada",
+  "e460976cf671ec32": "No se pudo iniciar la auditoría completa",
+  "c5bdbe9faba06a2c": "Auditoría completa",
+  "efc6762dc5e3a919": ["Auditoría completa, ronda ", ["round"]],
+  "9d314947b01cd479": ["Auditoría completa, ronda ", ["round"], " de ", ["rounds"]],
+  "ca8e546d66d20ada": [["reviewers"], " auditando el proyecto"],
+  "5b05b99760fa7818": "Auditoría completa terminada: nada ha cambiado desde la última ronda",
+  "68fe359c9c6fd5e4": "Auditoría completa terminada: los auditores no encontraron nada nuevo",
+  "b90dc81f0f544eeb": ["Auditoría completa terminada: ", ["agent"], " no cambió nada"],
+  "34fe208b8a29fe98": [
+    "Auditoría completa terminada tras ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " ronda"],
+        "other": [["rounds"], " rondas"]
+      }
+    ]
+  ],
+  "b049c0ebc0dc0bcb": "Auditoría completa detenida",
+  "bd35bf68e923c403": "Auditoría completa detenida: no llegó ninguna auditoría",
+  "1fffdf5e7b24b7d9": "La auditoría completa falló",
+  "df1f54fca9a20b32": "Auditoría completa terminada"
 }

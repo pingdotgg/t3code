@@ -180,7 +180,12 @@ import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
-import { crossReviewable, openCrossReviewDialog, readCanCrossReview } from "../state/crossReview";
+import {
+  crossReviewable,
+  openCrossReviewDialog,
+  readCanCrossReview,
+  readCanFullAudit,
+} from "../state/crossReview";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -3123,6 +3128,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 readCanMoveThreads(threadRef.environmentId),
               canCrossReview:
                 crossReviewable(thread) && readCanCrossReview(threadRef.environmentId),
+              canFullAudit: crossReviewable(thread) && readCanFullAudit(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
               canPopout: threadPopoutWindowsEnabled && threadPopoutsSupported,
@@ -3280,6 +3286,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "cross-review":
             openCrossReviewDialog({ view: "start", threadRef });
+            return;
+          case "full-audit":
+            openCrossReviewDialog({ view: "start", threadRef, scope: "project" });
             return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;

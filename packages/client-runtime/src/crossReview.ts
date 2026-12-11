@@ -94,9 +94,12 @@ const location = (finding: CrossReviewFinding) =>
     ? ""
     : ` · \`${finding.line === undefined ? finding.file : `${finding.file}:${finding.line}`}\``;
 
+const isAudit = (loop: CrossReviewLoop) => loop.config.scope === "project";
+
 /** The whole loop as Markdown, to paste into an issue, a pull request or another agent. */
 export function crossReviewLoopMarkdown(loop: CrossReviewLoop, threadTitle?: string): string {
-  const lines = [`# Cross-review${threadTitle ? `: ${threadTitle}` : ""}`, ""];
+  const kind = isAudit(loop) ? "Full audit" : "Cross-review";
+  const lines = [`# ${kind}${threadTitle ? `: ${threadTitle}` : ""}`, ""];
   lines.push(
     `Implementer: ${loop.implementer.label} (${loop.implementer.modelSelection.model})`,
     `Reviewers: ${loop.rounds[0]?.reviews.map((review) => review.label).join(", ") ?? ""}`,
@@ -193,10 +196,17 @@ const tallyLine = (tally: CrossReviewTally, locale: string, resolve: M) => {
       );
 };
 
-const roundTitle = (loop: CrossReviewLoop, round: number, resolve: M) =>
-  loop.config.maxRounds === "untilClean"
+const roundTitle = (loop: CrossReviewLoop, round: number, resolve: M) => {
+  const rounds = loop.config.maxRounds;
+  if (isAudit(loop)) {
+    return rounds === "untilClean"
+      ? resolve(msg`Full audit, round ${{ round }}`)
+      : resolve(msg`Full audit, round ${{ round }} of ${{ rounds }}`);
+  }
+  return rounds === "untilClean"
     ? resolve(msg`Cross-review, round ${{ round }}`)
-    : resolve(msg`Cross-review, round ${{ round }} of ${{ rounds: loop.config.maxRounds }}`);
+    : resolve(msg`Cross-review, round ${{ round }} of ${{ rounds }}`);
+};
 
 export function crossReviewStatus(
   loop: CrossReviewLoop,
@@ -222,7 +232,9 @@ export function crossReviewStatus(
         detail:
           pending.length === 0
             ? resolve(msg("Collecting the reviews"))
-            : resolve(msg`${{ reviewers: names(pending) }} reviewing`),
+            : isAudit(loop) && round?.number === 1
+              ? resolve(msg`${{ reviewers: names(pending) }} auditing the project`)
+              : resolve(msg`${{ reviewers: names(pending) }} reviewing`),
       };
     }
     case "awaiting_send": {
@@ -256,9 +268,11 @@ export function crossReviewStatus(
 function finishedStatus(loop: CrossReviewLoop, locale: string, resolve: M): CrossReviewStatus {
   const tally = tallyLine(crossReviewLoopTally(loop), locale, resolve);
   const rounds = loop.rounds.length;
+  const audit = isAudit(loop);
   const reviewed = loop.rounds.some((round) =>
     round.reviews.some((review) => review.verdict !== undefined),
   );
+  const agent = loop.implementer.label;
   switch (loop.endReason) {
     case "nothing_to_review":
       return {
@@ -266,57 +280,70 @@ function finishedStatus(loop: CrossReviewLoop, locale: string, resolve: M): Cros
         title:
           rounds === 0
             ? resolve(msg("Cross-review done: no changes to review"))
-            : resolve(msg("Cross-review done: nothing changed since the last round")),
+            : audit
+              ? resolve(msg("Full audit done: nothing changed since the last round"))
+              : resolve(msg("Cross-review done: nothing changed since the last round")),
         detail: rounds === 0 ? null : tally,
       };
     case "approved":
       return {
         tone: "done",
-        title: resolve(msg("Cross-review done: reviewers found nothing new")),
+        title: audit
+          ? resolve(msg("Full audit done: auditors found nothing new"))
+          : resolve(msg("Cross-review done: reviewers found nothing new")),
         detail: rounds === 1 ? null : tally,
       };
     case "nothing_accepted":
       return {
         tone: "done",
-        title: resolve(
-          msg`Cross-review done: ${{ agent: loop.implementer.label }} changed nothing`,
-        ),
+        title: audit
+          ? resolve(msg`Full audit done: ${{ agent }} changed nothing`)
+          : resolve(msg`Cross-review done: ${{ agent }} changed nothing`),
         detail: tally,
       };
     case "max_rounds":
       return {
         tone: "done",
-        title: resolve(
-          msg`Cross-review done after ${plural(
-            { rounds },
-            { one: gtPart`${{ rounds }} round`, other: gtPart`${{ rounds }} rounds` },
-          )}`,
-        ),
+        title: audit
+          ? resolve(
+              msg`Full audit done after ${plural(
+                { rounds },
+                { one: gtPart`${{ rounds }} round`, other: gtPart`${{ rounds }} rounds` },
+              )}`,
+            )
+          : resolve(
+              msg`Cross-review done after ${plural(
+                { rounds },
+                { one: gtPart`${{ rounds }} round`, other: gtPart`${{ rounds }} rounds` },
+              )}`,
+            ),
         detail: tally,
       };
     case "stopped":
       return {
         tone: "done",
-        title: resolve(msg("Cross-review stopped")),
+        title: audit ? resolve(msg("Full audit stopped")) : resolve(msg("Cross-review stopped")),
         detail: reviewed ? tally : null,
       };
     case "reviewers_failed":
       return {
         tone: "problem",
-        title: resolve(msg("Cross-review stopped: no review came back")),
+        title: audit
+          ? resolve(msg("Full audit stopped: no audit came back"))
+          : resolve(msg("Cross-review stopped: no review came back")),
         detail: loop.endDetail ?? null,
       };
     case "failed":
       return {
         tone: "problem",
-        title: resolve(msg("Cross-review failed")),
+        title: audit ? resolve(msg("Full audit failed")) : resolve(msg("Cross-review failed")),
         detail: loop.endDetail ?? null,
       };
     case "finished_by_user":
     case undefined:
       return {
         tone: "done",
-        title: resolve(msg("Cross-review done")),
+        title: audit ? resolve(msg("Full audit done")) : resolve(msg("Cross-review done")),
         detail: reviewed ? tally : null,
       };
   }

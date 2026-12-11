@@ -184,6 +184,14 @@ export function isCrossReviewComposerCommand(text: string): boolean {
   return /^\/cross-?review\s*$/i.test(text.trim());
 }
 
+/** `/audit [focus]` as the whole message starts a full audit instead of sending. */
+export function parseFullAuditCommand(text: string): { focus: string | undefined } | null {
+  const match = /^\/audit(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  if (!match) return null;
+  const focus = trimMessageText(match[1] ?? "");
+  return { focus: focus === "" ? undefined : focus };
+}
+
 /** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
   const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());

@@ -23,6 +23,7 @@ import {
   type CrossReviewMaxRounds,
   type CrossReviewReview,
   type CrossReviewRound,
+  type CrossReviewScope,
   type CrossReviewSeverity,
   type ModelSelection,
   type ScopedThreadRef,
@@ -79,7 +80,11 @@ export function CrossReviewDialogHost() {
   if (dialog === null) return null;
   const key = `${dialog.threadRef.environmentId}:${dialog.threadRef.threadId}`;
   return dialog.view === "start" ? (
-    <CrossReviewStartOrCurrent key={key} threadRef={dialog.threadRef} />
+    <CrossReviewStartOrCurrent
+      key={`${key}:${dialog.scope ?? "changes"}`}
+      threadRef={dialog.threadRef}
+      scope={dialog.scope ?? "changes"}
+    />
   ) : (
     <CrossReviewDetailsDialog
       key={`${key}:${dialog.loopId}`}
@@ -123,7 +128,13 @@ function modelName(providers: ReadonlyArray<ServerProvider>, selection: ModelSel
 }
 
 /** A thread runs one cross-review at a time, so starting while one runs shows that one instead. */
-function CrossReviewStartOrCurrent({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+function CrossReviewStartOrCurrent({
+  threadRef,
+  scope,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly scope: CrossReviewScope;
+}) {
   const latest = latestCrossReviewLoop(useCrossReviewLoops(threadRef));
   const [shown, setShown] = useState<CrossReviewLoopId | null>(null);
   // Stays on that loop once it ends, rather than turning into a fresh start form under the cursor.
@@ -133,17 +144,20 @@ function CrossReviewStartOrCurrent({ threadRef }: { readonly threadRef: ScopedTh
   return shown !== null ? (
     <CrossReviewDetailsDialog threadRef={threadRef} loopId={shown} />
   ) : (
-    <CrossReviewStartDialog threadRef={threadRef} previous={latest} />
+    <CrossReviewStartDialog threadRef={threadRef} previous={latest} scope={scope} />
   );
 }
 
 function CrossReviewStartDialog({
   threadRef,
   previous,
+  scope,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly previous: CrossReviewLoop | null;
+  readonly scope: CrossReviewScope;
 }) {
+  const audit = scope === "project";
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
@@ -156,7 +170,10 @@ function CrossReviewStartDialog({
   const implementer = shell?.modelSelection ?? null;
   // Null: the server picks one model from each other provider that can hand back a review.
   const [picked, setPicked] = useState<ReadonlyArray<ModelSelection> | null>(null);
-  const [includeImplementer, setIncludeImplementer] = useState(saved.includeImplementer);
+  // In an audit the thread's own model audits too, so its findings sit beside everyone else's.
+  const [includeImplementer, setIncludeImplementer] = useState(audit || saved.includeImplementer);
+  const [focus, setFocus] = useState("");
+  const [ownPicked, setOwnPicked] = useState<ModelSelection | null>(null);
   const [maxRounds, setMaxRounds] = useState<CrossReviewMaxRounds>(saved.maxRounds);
   const [askEachStep, setAskEachStep] = useState(saved.askEachStep);
   const [starting, setStarting] = useState(false);
@@ -201,6 +218,19 @@ function CrossReviewStartDialog({
     implementer,
     saved.reviewers,
   );
+  const ownReviewer = ownPicked ?? implementer;
+  // The thread's own review stays on its provider; only the model and effort change.
+  const ownEntries = instanceEntries.filter(
+    (entry) => entry.instanceId === implementer?.instanceId,
+  );
+  const implementerName = ownReviewer === null ? null : modelName(providers, ownReviewer);
+  const includeImplementerLabel = audit
+    ? implementerName === null
+      ? gt`Also audit with this thread's model`
+      : gt`Also audit with ${{ model: implementerName }}`
+    : implementerName === null
+      ? gt`Also review with this thread's model`
+      : gt`Also review with ${{ model: implementerName }}`;
   const rememberedReviewers = (picked ?? []).reduce(
     (all, reviewer) => withCrossReviewer(all, providers, reviewer),
     saved.reviewers,
@@ -212,7 +242,7 @@ function CrossReviewStartDialog({
       ...(JSON.stringify(rememberedReviewers) === JSON.stringify(saved.reviewers)
         ? {}
         : { reviewers: rememberedReviewers }),
-      ...(includeImplementer === saved.includeImplementer ? {} : { includeImplementer }),
+      ...(audit || includeImplementer === saved.includeImplementer ? {} : { includeImplementer }),
       ...(maxRounds === saved.maxRounds ? {} : { maxRounds }),
       ...(askEachStep === saved.askEachStep ? {} : { askEachStep }),
     };
@@ -222,11 +252,15 @@ function CrossReviewStartDialog({
   const start = () => {
     if (!canStart) return;
     setStarting(true);
+    const focusNote = focus.trim();
     void startCrossReview(threadRef, {
       ...(picked === null ? {} : { reviewers: picked }),
       includeImplementer,
+      ...(includeImplementer && ownPicked !== null ? { implementerSelection: ownPicked } : {}),
       maxRounds,
       askEachStep,
+      ...(audit ? { scope } : {}),
+      ...(audit && focusNote !== "" ? { focus: focusNote } : {}),
     }).then((started) => {
       setStarting(false);
       if (!started) return;
@@ -239,13 +273,15 @@ function CrossReviewStartDialog({
     <Dialog open onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>
-            <T>Cross-review</T>
-          </DialogTitle>
+          <DialogTitle>{audit ? gt`Full audit` : gt`Cross-review`}</DialogTitle>
           <DialogDescription>
-            {implementer === null
-              ? gt`Other agents review what this thread changed. The thread's agent then weighs their findings and fixes the ones it agrees with.`
-              : gt`Other agents review what this thread changed. ${{ agent: modelName(providers, implementer) }} then weighs their findings and fixes the ones it agrees with.`}
+            {audit
+              ? implementer === null
+                ? gt`Every agent audits the whole project from scratch. The thread's agent then weighs all the findings, its own included, and fixes the ones it agrees with.`
+                : gt`Every agent audits the whole project from scratch. ${{ agent: modelName(providers, implementer) }} then weighs all the findings, its own included, and fixes the ones it agrees with.`
+              : implementer === null
+                ? gt`Other agents review what this thread changed. The thread's agent then weighs their findings and fixes the ones it agrees with.`
+                : gt`Other agents review what this thread changed. ${{ agent: modelName(providers, implementer) }} then weighs their findings and fixes the ones it agrees with.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -266,6 +302,21 @@ function CrossReviewStartDialog({
                 </Button>
               </div>
             )}
+            {audit ? (
+              <label className="block space-y-1.5 text-sm">
+                <span className="font-medium">
+                  <T>Focus</T>
+                </span>
+                <Textarea
+                  size="sm"
+                  maxLength={2_000}
+                  value={focus}
+                  disabled={starting}
+                  placeholder={gt`Optional. For example: security of the sign-in flow, and how the sync engine handles conflicts.`}
+                  onChange={(event) => setFocus(event.target.value)}
+                />
+              </label>
+            ) : null}
             <section className="space-y-2" aria-labelledby="cross-review-reviewers">
               <h3 id="cross-review-reviewers" className="font-medium text-sm">
                 <T>Reviewers</T>
@@ -362,30 +413,35 @@ function CrossReviewStartDialog({
               </div>
             </section>
 
-            <label className="flex cursor-pointer items-start justify-between gap-4 text-sm">
-              <span className="min-w-0 space-y-0.5">
-                <span className="block font-medium">
-                  {implementer === null
-                    ? gt`Also review with this thread's model`
-                    : gt`Also review with ${{ model: modelName(providers, implementer) }}`}
+            <div className="space-y-2">
+              <label className="flex cursor-pointer items-start justify-between gap-4 text-sm">
+                <span className="min-w-0 space-y-0.5">
+                  <span className="block font-medium">{includeImplementerLabel}</span>
+                  <span className="block text-muted-foreground text-xs">
+                    {audit
+                      ? gt`In a thread of its own, so it reads the project with fresh eyes.`
+                      : gt`In a thread of its own, so it reads the change without its earlier reasoning.`}
+                  </span>
                 </span>
-                <span className="block text-muted-foreground text-xs">
-                  <T>
-                    In a thread of its own, so it reads the change without its earlier reasoning.
-                  </T>
-                </span>
-              </span>
-              <Switch
-                aria-label={
-                  implementer === null
-                    ? gt`Also review with this thread's model`
-                    : gt`Also review with ${{ model: modelName(providers, implementer) }}`
-                }
-                checked={includeImplementer}
-                disabled={starting}
-                onCheckedChange={setIncludeImplementer}
-              />
-            </label>
+                <Switch
+                  aria-label={includeImplementerLabel}
+                  checked={includeImplementer}
+                  disabled={starting}
+                  onCheckedChange={setIncludeImplementer}
+                />
+              </label>
+              {includeImplementer && ownReviewer !== null && ownEntries.length > 0 ? (
+                <CrossReviewerPicker
+                  environmentId={threadRef.environmentId}
+                  selection={ownReviewer}
+                  instanceEntries={ownEntries}
+                  providers={providers}
+                  settings={settings}
+                  disabled={starting}
+                  onChange={setOwnPicked}
+                />
+              ) : null}
+            </div>
 
             <div className="flex items-center justify-between gap-4 text-sm">
               <span className="font-medium" id="cross-review-rounds">
@@ -429,7 +485,9 @@ function CrossReviewStartDialog({
             </label>
             {canSaveDefaults ? (
               <p className="text-muted-foreground text-xs">
-                <T>K2 Code remembers these choices for next time and for /cross-review.</T>
+                {audit
+                  ? gt`K2 Code remembers these choices for next time and for /audit.`
+                  : gt`K2 Code remembers these choices for next time and for /cross-review.`}
               </p>
             ) : null}
           </div>
@@ -440,7 +498,7 @@ function CrossReviewStartDialog({
           </Button>
           <Button disabled={!canStart} onClick={start}>
             {starting ? <Spinner /> : null}
-            <T>Start review</T>
+            {audit ? gt`Start audit` : gt`Start review`}
           </Button>
         </DialogFooter>
       </DialogPopup>

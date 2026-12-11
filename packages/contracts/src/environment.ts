@@ -258,6 +258,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   providerAccounts: Schema.optionalKey(Schema.Boolean),
   /** Runs cross-review loops, in which other agents review a thread's work. Older servers don't. */
   crossReview: Schema.optionalKey(Schema.Boolean),
+  /** Runs full audits, cross-review loops over the whole project. Older servers review changes only. */
+  fullAudit: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 });

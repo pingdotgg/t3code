@@ -1,6 +1,7 @@
 import {
   isClearComposerCommand,
   isCrossReviewComposerCommand,
+  parseFullAuditCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
@@ -70,6 +71,7 @@ export function composerRunsDraftLocally(input: {
   readonly codexFeedback: boolean;
   readonly freshSession: boolean;
   readonly crossReview?: boolean;
+  readonly fullAudit?: boolean;
 }): boolean {
   if (input.sideChat && parseSideChatCommand(input.text) !== null) return true;
   if (!input.holdsOnlyText) return false;
@@ -78,6 +80,7 @@ export function composerRunsDraftLocally(input: {
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
     (input.freshSession && isClearComposerCommand(commandText)) ||
-    (input.crossReview === true && isCrossReviewComposerCommand(commandText))
+    (input.crossReview === true && isCrossReviewComposerCommand(commandText)) ||
+    (input.fullAudit === true && parseFullAuditCommand(commandText) !== null)
   );
 }

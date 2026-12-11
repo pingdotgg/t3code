@@ -54,7 +54,7 @@ const findingCount = (loop: Pick<CrossReviewLoop, "rounds">, reviewerKey: string
     .filter((review) => review.reviewerKey === reviewerKey)
     .reduce((total, review) => total + review.findings.length, 0);
 
-const MAX_FINDINGS_PER_REVIEW = 40;
+export const MAX_FINDINGS_PER_REVIEW = 40;
 
 /** Ids keep counting across rounds, so a finding is never confused with an earlier one. */
 export const assignFindingIds = (

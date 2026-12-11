@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
+  type CrossReviewScope,
   EnvironmentId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -106,24 +107,36 @@ export function ThreadHeader(props: {
     });
   }
   if (crossReviewThreadRef !== null && crossReviewAvailable && activeCrossReview === null) {
+    const start = async (scope: CrossReviewScope) => {
+      const result = await startCrossReview({
+        environmentId,
+        input: { threadId: crossReviewThreadRef.threadId, scope },
+      });
+      if (AsyncResult.isFailure(result) && !Cause.hasInterruptsOnly(result.cause)) {
+        Dialog.alert(
+          scope === "project"
+            ? gt`Could not start the full audit`
+            : gt`Could not start the cross-review`,
+          errorDisplayMessage(Cause.squash(result.cause), m) ?? gt`Try again.`,
+        );
+      }
+    };
     actions.push({
       accessibilityLabel: gt`Cross-review`,
       icon: "magnifyingglass",
       overflowOnly: true,
       disabled: !canOperate,
-      onPress: async () => {
-        const result = await startCrossReview({
-          environmentId,
-          input: { threadId: crossReviewThreadRef.threadId },
-        });
-        if (AsyncResult.isFailure(result) && !Cause.hasInterruptsOnly(result.cause)) {
-          Dialog.alert(
-            gt`Could not start the cross-review`,
-            errorDisplayMessage(Cause.squash(result.cause), m) ?? gt`Try again.`,
-          );
-        }
-      },
+      onPress: () => start("changes"),
     });
+    if (serverConfig?.environment.capabilities.fullAudit === true) {
+      actions.push({
+        accessibilityLabel: gt`Full audit`,
+        icon: "checkmark.shield",
+        overflowOnly: true,
+        disabled: !canOperate,
+        onPress: () => start("project"),
+      });
+    }
   }
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 

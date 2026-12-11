@@ -139,6 +139,15 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "line", attrs: { x1: "19", x2: "19", y1: "8", y2: "14" } },
     { tag: "line", attrs: { x1: "22", x2: "16", y1: "11", y2: "11" } },
   ],
+  "shield-check": [
+    {
+      tag: "path",
+      attrs: {
+        d: "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z",
+      },
+    },
+    { tag: "path", attrs: { d: "m9 12 2 2 4-4" } },
+  ],
   "scan-search": [
     { tag: "path", attrs: { d: "M3 7V5a2 2 0 0 1 2-2h2" } },
     { tag: "path", attrs: { d: "M17 3h2a2 2 0 0 1 2 2v2" } },

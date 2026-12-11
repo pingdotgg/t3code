@@ -26,6 +26,7 @@ export type ThreadActionMenuId =
   | "regenerate-title"
   | "mark-unread"
   | "cross-review"
+  | "full-audit"
   | "share-guest"
   | "move-workspace"
   | "continue-elsewhere"
@@ -139,6 +140,8 @@ export interface ThreadActionMenuState {
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** The thread's machine runs cross-reviews and this client may start one. */
   readonly canCrossReview?: boolean;
+  /** The thread's machine also runs full audits, cross-reviews of the whole project. */
+  readonly canFullAudit?: boolean;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
@@ -332,6 +335,9 @@ export function buildThreadActionMenuItems(
       : []),
     ...(state.canCrossReview
       ? [{ id: "cross-review" as const, label: resolve(msg("Cross-review…")), icon: "scan-search" }]
+      : []),
+    ...(state.canFullAudit
+      ? [{ id: "full-audit" as const, label: resolve(msg("Full audit…")), icon: "shield-check" }]
       : []),
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]

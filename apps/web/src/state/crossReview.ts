@@ -7,6 +7,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isListedThreadLineage,
   type CrossReviewLoopId,
+  type CrossReviewScope,
   type CrossReviewStartInput,
   type EnvironmentId,
   type OrchestrationV2AppThreadLineage,
@@ -32,8 +33,22 @@ export const canCrossReviewAtom = Atom.family((environmentId: EnvironmentId) =>
   ).pipe(Atom.withLabel(`cross-review:available:${environmentId}`)),
 );
 
+/** Whether `environmentId` also runs full audits; older servers would review changes instead. */
+export const canFullAuditAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(canCrossReviewAtom(environmentId)) &&
+      get(environmentPresentations.serverConfigsAtom).get(environmentId)?.environment.capabilities
+        .fullAudit === true,
+  ).pipe(Atom.withLabel(`cross-review:full-audit:${environmentId}`)),
+);
+
 export type CrossReviewDialog =
-  | { readonly view: "start"; readonly threadRef: ScopedThreadRef }
+  | {
+      readonly view: "start";
+      readonly threadRef: ScopedThreadRef;
+      readonly scope?: CrossReviewScope;
+    }
   | {
       readonly view: "details";
       readonly threadRef: ScopedThreadRef;
@@ -72,6 +87,10 @@ export function readCanCrossReview(environmentId: EnvironmentId): boolean {
   return appAtomRegistry.get(canCrossReviewAtom(environmentId));
 }
 
+export function readCanFullAudit(environmentId: EnvironmentId): boolean {
+  return appAtomRegistry.get(canFullAuditAtom(environmentId));
+}
+
 /** Starts a cross-review of the thread; what the input leaves out comes from settings. */
 export async function startCrossReview(
   threadRef: ScopedThreadRef,
@@ -89,7 +108,10 @@ export async function startCrossReview(
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: m(msg("Could not start the cross-review")),
+        title:
+          input.scope === "project"
+            ? m(msg("Could not start the full audit"))
+            : m(msg("Could not start the cross-review")),
         ...(error instanceof Error ? { description: error.message } : {}),
       }),
     );

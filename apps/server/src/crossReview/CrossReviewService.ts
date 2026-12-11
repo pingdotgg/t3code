@@ -61,12 +61,14 @@ import {
   assignFindingIds,
   clip,
   findingPrefixes,
+  MAX_FINDINGS_PER_REVIEW,
   normalizeDecisions,
   reviewerKeys,
   sentFindings,
 } from "./crossReviewLogic.ts";
 import {
   applyPrompt,
+  firstAuditPrompt,
   firstReviewPrompt,
   followUpReviewPrompt,
   missingReportPrompt,
@@ -474,16 +476,19 @@ const make = Effect.gen(function* () {
       name: `round-${number}`,
       folder,
     });
-    const changed = yield* workspace.changedPaths({
-      cwd: checkout.cwd,
-      from:
-        number === 1
-          ? workspace.startOf(checkout)
-          : workspace.loopRef(loop.id, `round-${number - 1}`),
-      to: current,
-      folder,
-    });
-    if (changed.length === 0) return yield* finish(loop.id, "nothing_to_review");
+    // A full audit's first round reads the project as it is, so it needs no change to start.
+    if (number > 1 || loop.config.scope === "changes") {
+      const changed = yield* workspace.changedPaths({
+        cwd: checkout.cwd,
+        from:
+          number === 1
+            ? workspace.startOf(checkout)
+            : workspace.loopRef(loop.id, `round-${number - 1}`),
+        to: current,
+        folder,
+      });
+      if (changed.length === 0) return yield* finish(loop.id, "nothing_to_review");
+    }
     const previous = currentRound(loop);
     const labels =
       previous === undefined
@@ -523,23 +528,35 @@ const make = Effect.gen(function* () {
     readonly round: CrossReviewRound;
     readonly index: number;
     readonly implementer: OrchestrationV2ThreadShell;
-    readonly scope: ReviewScope;
+    /** Null in a full audit's first round, which reads the whole project rather than a change. */
+    readonly scope: ReviewScope | null;
     readonly taskContext: Effect.Effect<string, CrossReviewError>;
   }) {
-    const { loop, round, index, implementer } = input;
+    const { loop, round, index, implementer, scope } = input;
     const review = round.reviews[index]!;
     const threadId = reviewerThreadId(loop.id, index);
     const messageId = reviewMessageId(loop.id, round.number, index);
     const folder = reviewFolder(loop);
-    const firstPrompt = Effect.map(input.taskContext, (context) =>
-      firstReviewPrompt({
-        implementerLabel: loop.implementer.label,
-        reviewerCount: loop.config.reviewers.length,
-        taskContext: context,
-        scope: input.scope,
-        reviewFolder: folder,
-      }),
-    );
+    const firstPrompt =
+      scope === null
+        ? Effect.succeed(
+            firstAuditPrompt({
+              implementerLabel: loop.implementer.label,
+              reviewerCount: loop.config.reviewers.length,
+              focus: loop.config.focus,
+              reviewFolder: folder,
+              maxFindings: MAX_FINDINGS_PER_REVIEW,
+            }),
+          )
+        : Effect.map(input.taskContext, (context) =>
+            firstReviewPrompt({
+              implementerLabel: loop.implementer.label,
+              reviewerCount: loop.config.reviewers.length,
+              taskContext: context,
+              scope,
+              reviewFolder: folder,
+            }),
+          );
     const shell = yield* threads
       .getThreadShell(threadId)
       .pipe(Effect.mapError(failed("Could not read the reviewer's thread")));
@@ -552,7 +569,7 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(messageId),
           threadId,
           projectId: loop.projectId,
-          title: `Cross-review${ordinal > 1 ? ` ${ordinal}` : ""}: ${review.label}`,
+          title: `${loop.config.scope === "project" ? "Full audit" : "Cross-review"}${ordinal > 1 ? ` ${ordinal}` : ""}: ${review.label}`,
           titleRenamed: true,
           modelSelection: review.modelSelection,
           runtimeMode: implementer.runtimeMode,
@@ -588,7 +605,7 @@ const make = Effect.gen(function* () {
     const last = loop.rounds.find((candidate) => candidate.number === round.number - 1);
     const lastReview = last?.reviews[index];
     const text =
-      last === undefined || lastReview?.status !== "completed"
+      last === undefined || lastReview?.status !== "completed" || scope === null
         ? yield* firstPrompt
         : followUpReviewPrompt({
             round: round.number,
@@ -611,7 +628,7 @@ const make = Effect.gen(function* () {
                   decision.decision === "accepted" &&
                   !lastReview.findings.some((finding) => finding.id === decision.findingId),
               ) === true,
-            scope: input.scope,
+            scope,
             reviewFolder: folder,
           });
     const runId = yield* send({
@@ -630,7 +647,7 @@ const make = Effect.gen(function* () {
     readonly index: number;
     readonly implementer: OrchestrationV2ThreadShell;
     readonly checkout: CrossReviewWorkspace.ThreadCheckout;
-    readonly scope: ReviewScope;
+    readonly scope: ReviewScope | null;
     readonly taskContext: Effect.Effect<string, CrossReviewError>;
   }) {
     const { loop, round, index } = input;
@@ -704,6 +721,7 @@ const make = Effect.gen(function* () {
                     review,
                   }),
                   contents: reviewFileMarkdown({
+                    audit: current.config.scope === "project",
                     threadTitle: input.implementer.title,
                     round: round.number,
                     review: { ...review, verdict: report.verdict, summary: report.summary },
@@ -737,12 +755,29 @@ const make = Effect.gen(function* () {
       return yield* update(loop.id, (current) => ({ ...current, phase: "waiting_for_thread" }));
     const implementer = yield* liveShell(loop.threadId);
     const checkout = yield* checkoutOf(loop, implementer);
-    const scope = yield* workspace.scope({
-      checkout,
-      current: workspace.loopRef(loop.id, `round-${round.number}`),
-      previous: round.number > 1 ? workspace.loopRef(loop.id, `round-${round.number - 1}`) : null,
-      folder: reviewFolder(loop),
-    });
+    const audit = loop.config.scope === "project";
+    const scope =
+      audit && round.number === 1
+        ? null
+        : yield* workspace.scope({
+            checkout,
+            current: workspace.loopRef(loop.id, `round-${round.number}`),
+            // An audit's round 2 starts from round 1's snapshot, so only later rounds have a "since".
+            previous:
+              round.number > (audit ? 2 : 1)
+                ? workspace.loopRef(loop.id, `round-${round.number - 1}`)
+                : null,
+            folder: reviewFolder(loop),
+            // Later rounds of an audit review its fixes: what changed since the project it read.
+            ...(audit
+              ? {
+                  base: {
+                    ref: workspace.loopRef(loop.id, "round-1"),
+                    label: "the project as the audit found it",
+                  },
+                }
+              : {}),
+          });
     const context = yield* Effect.cached(taskContext(loop.threadId));
     yield* Effect.forEach(
       round.reviews,
@@ -817,6 +852,7 @@ const make = Effect.gen(function* () {
           messageId: apply.messageId,
           text: applyPrompt({
             round: round.number,
+            audit: loop.config.scope === "project",
             reviewerLabels: round.reviews
               .filter((review) => review.status === "completed")
               .map((review) => review.label),
@@ -975,10 +1011,17 @@ const make = Effect.gen(function* () {
       const implementer = shell.modelSelection;
       const chosen =
         input.reviewers ?? (yield* defaultReviewers(available, implementer, current.reviewers));
-      const reviewers = [
-        ...chosen,
-        ...((input.includeImplementer ?? current.includeImplementer) ? [implementer] : []),
-      ]
+      const scope = input.scope ?? "changes";
+      // A full audit's own agent audits too, so it weighs its findings next to everyone else's.
+      const includeImplementer =
+        input.includeImplementer ?? (scope === "project" || current.includeImplementer);
+      const own = input.implementerSelection ?? implementer;
+      if (own.instanceId !== implementer.instanceId) {
+        return yield* new CrossReviewError({
+          problem: "The thread's own review runs on the thread's provider.",
+        });
+      }
+      const reviewers = [...chosen, ...(includeImplementer ? [own] : [])]
         .filter(
           (selection, index, all) =>
             all.findIndex((other) => sameSelection(other, selection)) === index,
@@ -1032,6 +1075,8 @@ const make = Effect.gen(function* () {
               askEachStep: input.askEachStep ?? current.askEachStep,
               files: current.files,
               folder: current.folder,
+              scope,
+              ...(scope === "project" && input.focus !== undefined ? { focus: input.focus } : {}),
             },
             phase: "waiting_for_thread",
             rounds: [],

@@ -10,7 +10,7 @@ Have other agents review what a thread changed. Each reviewer reads the change a
 The start dialog sets up one cross-review:
 
 - **Reviewers**: Each other provider that is signed in and can return a review joins, with the model and effort set for it in **Settings → Chat → Cross-review**, or its default model. Choose **Choose** to change who reviews this time, or a reviewer's model or effort.
-- **Also review with the thread's model**: The thread's own model reviews too, in a thread of its own, so it reads the change without its earlier reasoning. Turn this on with no other reviewers for a self-review.
+- **Also review with the thread's model**: The thread's own model reviews too, in a thread of its own, so it reads the change without its earlier reasoning. Below it, pick another model or effort from the same provider for this review. Turn this on with no other reviewers for a self-review.
 - **Rounds**: 1 to 5, or **Until reviewers find nothing new** (at most 10 rounds).
 - **Ask before each step**: Pause when reviews come in and after each round.
 
@@ -30,6 +30,16 @@ With **Ask before each step** on:
 **Stop** ends a running cross-review and stops its reviewers. Your own messages can still be sent while one runs; it waits for the agent to finish before the next step.
 
 **Copy as Markdown** in the details copies the whole cross-review, ready to paste into a pull request or an issue.
+
+## Full audit
+
+A full audit reads the whole project from scratch instead of what a thread changed. Each reviewer, and the thread's own model unless you turn it off, audits the project on its own. The thread's agent then weighs all the findings, its own included, fixes the ones it agrees with and says why it rejected or deferred the rest. Later rounds review those fixes, as in a cross-review.
+
+- **Menu**: Choose **Full audit…** in the thread's menu. **Focus** tells every auditor what to look at most closely, such as the sign-in flow or how data is saved.
+- **Composer**: Type `/audit`, or `/audit` followed by a focus, and press Enter. It starts right away with your saved choices.
+- **Mobile**: Choose **Full audit** in the thread menu. It starts with your saved choices and no focus.
+
+A full audit needs no changes to start: any thread that has sent its first message can run one, and its agent makes the fixes there. Each auditor reports at most 40 findings, the most severe first, so a focus helps in a large project. Reading a whole project takes longer and uses more of each provider's usage than a cross-review.
 
 ## Review files
 

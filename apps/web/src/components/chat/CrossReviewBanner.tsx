@@ -12,7 +12,7 @@ import {
 import type { CrossReviewLoop, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { ScanSearchIcon } from "lucide-react";
+import { ScanSearchIcon, ShieldCheckIcon } from "lucide-react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { canCrossReviewAtom, openCrossReviewDialog } from "~/state/crossReview";
@@ -131,7 +131,7 @@ export function useCrossReviewBannerItem(
   return {
     id: `cross-review:${loop.id}:${loop.phase}`,
     variant: VARIANTS[status.tone],
-    icon: <ScanSearchIcon />,
+    icon: loop.config.scope === "project" ? <ShieldCheckIcon /> : <ScanSearchIcon />,
     title: status.title,
     ...(status.detail === null ? {} : { description: status.detail }),
     actions: <>{actions}</>,
