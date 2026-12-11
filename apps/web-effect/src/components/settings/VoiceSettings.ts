@@ -1,4 +1,4 @@
-import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
@@ -59,6 +59,7 @@ import {
   setClient,
   setDevice,
   setServer,
+  toggleFold,
   UpdateClientSettings,
   type CoreFormContext,
   type CoreFormH,
@@ -1666,61 +1667,10 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
   const speechStatus =
     context.speech !== null && context.speech.status.supported ? context.speech.status : null;
   const prompt = client.speechPostProcessingPrompt;
+  const advancedOpen = model.open[VOICE_ADVANCED] === true;
+  const [languageRow, translateRow] =
+    onEnvironment && speechStatus !== null ? ModelLanguageRows(h, context, speechStatus) : [];
   return [
-    Settings.Section(h, {
-      id: "voice-input",
-      title: m(msg("Input")),
-      children: [
-        Settings.Row(h, {
-          id: "voice-microphone",
-          title: m(msg("Microphone")),
-          description: m(msg("Voice input uses the first connected microphone in this list.")),
-          control: Tooltip.Trigger(h, {
-            key: "refresh-microphones",
-            label: m(msg("Refresh microphones")),
-            render: (trigger) =>
-              Button(h, {
-                element: trigger(h.button),
-                variant: "outline",
-                size: "icon-sm",
-                onPress: CoreFormMessage.PressedRefreshMicrophones(),
-              })
-                .attr("aria-label", m(msg("Refresh microphones")))
-                .children(Icons.refreshCw(h, 13)),
-          }),
-          children: [
-            h.div
-              .class("mt-3 pb-2")
-              .children(MicrophoneList(h, m, remembered ?? order, model.microphones)),
-          ],
-        }),
-        (() => {
-          const microphoneId = preferredMicrophoneId(remembered ?? order, model.microphones);
-          return MicrophoneTest(h, {
-            key: `microphone-test-${microphoneId}`,
-            props: { microphoneId },
-            onEmit: { GrantedMicrophone: () => CoreFormMessage.PressedRefreshMicrophones() },
-          });
-        })(),
-        Settings.Row(h, {
-          id: "dictation-shortcut-mode",
-          title: m(msg("Dictation shortcut")),
-          description: `${m(SHORTCUT_MODES[client.voiceShortcutMode].hint)}.`,
-          control: SettingsSelect(h, {
-            key: "dictation-shortcut-mode",
-            value: client.voiceShortcutMode,
-            label: m(msg("Dictation shortcut mode")),
-            options: VoiceShortcutMode.literals.map((mode) => ({
-              value: mode,
-              label: m(SHORTCUT_MODES[mode].label),
-            })),
-            onChange: (value) =>
-              isVoiceShortcutMode(value) ? setClient({ voiceShortcutMode: value }) : undefined,
-            width: "w-full sm:w-40",
-          }),
-        }),
-      ],
-    }),
     Settings.Section(h, {
       id: "voice-transcription",
       title: m(msg("Transcription")),
@@ -1778,6 +1728,17 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
               control: Skeleton(h, { shape: "card" }).class("h-8 w-40 sm:h-7"),
             })
           : null,
+        speechEnvironmentId !== null
+          ? VoiceModelBrowser(h, {
+              key: `speech-summary-${speechEnvironmentId}`,
+              props: {
+                environmentId: speechEnvironmentId,
+                part: "summary",
+                language: client.speechLanguage,
+                active: false,
+              },
+            })
+          : null,
         destination === "device" && appleSpeechBridge
           ? AppleSpeechLanguageRow(h, { props: { speechLanguage: client.speechLanguage } })
           : null,
@@ -1788,52 +1749,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
               description: m(msg("The provider detects your language automatically.")),
             })
           : null,
-        ...(onEnvironment && speechStatus !== null
-          ? ModelLanguageRows(h, context, speechStatus)
-          : []),
-        Settings.Row(h, {
-          id: "speech-silence-filtering",
-          title: m(msg("Silence filtering")),
-          description:
-            destination === "device"
-              ? m(msg("Apple Speech handles silence itself."))
-              : cloudProvider === "openai"
-                ? m(msg("OpenAI handles silence itself."))
-                : m(msg("Skip silence and background noise before transcribing.")),
-          control: Switch(h, {
-            checked: client.speechSilenceFiltering,
-            label: m(msg("Silence filtering")),
-            disabled: destination === "device" || cloudProvider === "openai",
-            onToggle: setClient({ speechSilenceFiltering: !client.speechSilenceFiltering }),
-          }),
-        }),
-        Settings.Row(h, {
-          id: "remove-filler-words",
-          title: m(msg("Remove filler words")),
-          description:
-            destination === "device"
-              ? m(msg("Not available with Apple Speech."))
-              : m(msg("Drop “um” and “uh” from transcripts.")),
-          control: Switch(h, {
-            checked: client.speechRemoveFillerWords,
-            label: m(msg("Remove filler words")),
-            disabled: destination === "device",
-            onToggle: setClient({ speechRemoveFillerWords: !client.speechRemoveFillerWords }),
-          }),
-        }),
-        // apps/web's SpeechModelBrowser and AdvancedSpeechSettings, failures as toasts.
-        speechEnvironmentId !== null
-          ? VoiceModelBrowser(h, {
-              key: `speech-models-${speechEnvironmentId}`,
-              props: { environmentId: speechEnvironmentId },
-            })
-          : null,
-      ],
-    }),
-    Settings.Section(h, {
-      id: "voice-dictionary",
-      title: m(msg("Dictionary")),
-      children: [
+        languageRow ?? null,
         Settings.Row(h, {
           id: "speech-dictionary",
           title: m(msg("Your dictionary")),
@@ -1849,16 +1765,10 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
             ),
           ],
         }),
-        server ? ProjectDictionaryRow(h, context, server) : null,
-      ],
-    }),
-    Settings.Section(h, {
-      id: "speech-post-processing",
-      title: m(msg("Cleanup")),
-      children: [
         withSearchFallbacks(
           h,
           Settings.Row(h, {
+            id: "speech-post-processing",
             title: m(msg("Clean up transcripts")),
             description: m(
               msg(
@@ -1873,125 +1783,304 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
           }),
           [!cleanup && "speech-post-processing-model", !cleanup && "speech-correction-word"],
         ),
-        cleanup
-          ? Settings.Row(h, {
-              title: m(msg("Instructions")),
-              description:
-                prompt.mode === "custom"
-                  ? m(msg("Your own instructions for cleanup."))
-                  : m(msg("Fix punctuation, numbers, lists, and spoken corrections.")),
-              control: SettingsSelect(h, {
-                key: "cleanup-instructions",
-                value: prompt.mode,
-                label: m(msg("Cleanup instructions")),
-                options: [
-                  { value: "default", label: m(msg("Built-in")) },
-                  { value: "custom", label: m(msg("Custom")) },
+        // apps/web keeps the rest under Advanced; it stays mounted once opened, so a microphone
+        // test keeps recording while it closes.
+        Settings.AdvancedFold(h, {
+          key: VOICE_ADVANCED,
+          open: advancedOpen,
+          onToggle: toggleFold(VOICE_ADVANCED),
+          keepMounted: model.opened[VOICE_ADVANCED] === true,
+          resolve: m,
+          children: [
+            AdvancedGroup(h, m(msg("Microphone")), "voice-input", [
+              Settings.Row(h, {
+                id: "voice-microphone",
+                title: m(msg("Microphone")),
+                description: m(
+                  msg("Voice input uses the first connected microphone in this list."),
+                ),
+                control: Tooltip.Trigger(h, {
+                  key: "refresh-microphones",
+                  label: m(msg("Refresh microphones")),
+                  render: (trigger) =>
+                    Button(h, {
+                      element: trigger(h.button),
+                      variant: "outline",
+                      size: "icon-sm",
+                      onPress: CoreFormMessage.PressedRefreshMicrophones(),
+                    })
+                      .attr("aria-label", m(msg("Refresh microphones")))
+                      .children(Icons.refreshCw(h, 13)),
+                }),
+                children: [
+                  h.div
+                    .class("mt-3 pb-2")
+                    .children(MicrophoneList(h, m, remembered ?? order, model.microphones)),
                 ],
-                onChange: (value) =>
-                  value === "default" || value === "custom"
-                    ? setClient({
-                        speechPostProcessingPrompt: {
-                          mode: value,
-                          customInstructions:
-                            value === "custom" && !prompt.customInstructions.trim()
-                              ? DEFAULT_SPEECH_POST_PROCESSING_PROMPT
-                              : prompt.customInstructions,
-                        },
-                      })
-                    : undefined,
-                width: "w-full sm:w-40",
               }),
-              children:
-                prompt.mode === "custom"
-                  ? [
-                      h.div.class("mt-3 pb-2").children(
-                        Textarea(h, { size: "sm" })
-                          .attr("aria-label", m(msg("Custom cleanup instructions")))
-                          .attr("maxlength", "10000")
-                          .attr("rows", "6")
-                          .value(prompt.customInstructions)
-                          .on("change", ({ value }) =>
-                            setClient({
-                              speechPostProcessingPrompt: {
-                                mode: "custom",
-                                customInstructions: value,
-                              },
-                            }),
+              (() => {
+                const microphoneId = preferredMicrophoneId(remembered ?? order, model.microphones);
+                return MicrophoneTest(h, {
+                  key: `microphone-test-${microphoneId}`,
+                  props: { microphoneId },
+                  onEmit: { GrantedMicrophone: () => CoreFormMessage.PressedRefreshMicrophones() },
+                });
+              })(),
+              Settings.Row(h, {
+                id: "dictation-shortcut-mode",
+                title: m(msg("Dictation shortcut")),
+                description: `${m(SHORTCUT_MODES[client.voiceShortcutMode].hint)}.`,
+                control: SettingsSelect(h, {
+                  key: "dictation-shortcut-mode",
+                  value: client.voiceShortcutMode,
+                  label: m(msg("Dictation shortcut mode")),
+                  options: VoiceShortcutMode.literals.map((mode) => ({
+                    value: mode,
+                    label: m(SHORTCUT_MODES[mode].label),
+                  })),
+                  onChange: (value) =>
+                    isVoiceShortcutMode(value)
+                      ? setClient({ voiceShortcutMode: value })
+                      : undefined,
+                  width: "w-full sm:w-40",
+                }),
+              }),
+            ]),
+            AdvancedGroup(h, m(msg("Recognition")), undefined, [
+              translateRow ?? null,
+              Settings.Row(h, {
+                id: "speech-silence-filtering",
+                title: m(msg("Silence filtering")),
+                description:
+                  destination === "device"
+                    ? m(msg("Apple Speech handles silence itself."))
+                    : cloudProvider === "openai"
+                      ? m(msg("OpenAI handles silence itself."))
+                      : m(msg("Skip silence and background noise before transcribing.")),
+                control: Switch(h, {
+                  checked: client.speechSilenceFiltering,
+                  label: m(msg("Silence filtering")),
+                  disabled: destination === "device" || cloudProvider === "openai",
+                  onToggle: setClient({ speechSilenceFiltering: !client.speechSilenceFiltering }),
+                }),
+              }),
+              Settings.Row(h, {
+                id: "remove-filler-words",
+                title: m(msg("Remove filler words")),
+                description:
+                  destination === "device"
+                    ? m(msg("Not available with Apple Speech."))
+                    : m(msg("Drop “um” and “uh” from transcripts.")),
+                control: Switch(h, {
+                  checked: client.speechRemoveFillerWords,
+                  label: m(msg("Remove filler words")),
+                  disabled: destination === "device",
+                  onToggle: setClient({ speechRemoveFillerWords: !client.speechRemoveFillerWords }),
+                }),
+              }),
+              speechEnvironmentId !== null
+                ? VoiceModelBrowser(h, {
+                    key: `speech-engine-${speechEnvironmentId}`,
+                    props: {
+                      environmentId: speechEnvironmentId,
+                      part: "engine",
+                      language: client.speechLanguage,
+                      active: advancedOpen,
+                    },
+                  })
+                : null,
+            ]),
+            speechEnvironmentId !== null
+              ? AdvancedGroup(h, m(msg("Models")), undefined, [
+                  // apps/web's SpeechModelBrowser, failures as toasts.
+                  VoiceModelBrowser(h, {
+                    key: `speech-models-${speechEnvironmentId}`,
+                    props: {
+                      environmentId: speechEnvironmentId,
+                      part: "models",
+                      language: client.speechLanguage,
+                      active: advancedOpen,
+                    },
+                  }),
+                ])
+              : null,
+            server
+              ? AdvancedGroup(h, m(msg("Dictionary")), "voice-dictionary", [
+                  ProjectDictionaryRow(h, context, server),
+                ])
+              : null,
+            cleanup
+              ? AdvancedGroup(h, m(msg("Cleanup")), undefined, [
+                  cleanup
+                    ? Settings.Row(h, {
+                        title: m(msg("Instructions")),
+                        description:
+                          prompt.mode === "custom"
+                            ? m(msg("Your own instructions for cleanup."))
+                            : m(msg("Fix punctuation, numbers, lists, and spoken corrections.")),
+                        control: SettingsSelect(h, {
+                          key: "cleanup-instructions",
+                          value: prompt.mode,
+                          label: m(msg("Cleanup instructions")),
+                          options: [
+                            { value: "default", label: m(msg("Built-in")) },
+                            { value: "custom", label: m(msg("Custom")) },
+                          ],
+                          onChange: (value) =>
+                            value === "default" || value === "custom"
+                              ? setClient({
+                                  speechPostProcessingPrompt: {
+                                    mode: value,
+                                    customInstructions:
+                                      value === "custom" && !prompt.customInstructions.trim()
+                                        ? DEFAULT_SPEECH_POST_PROCESSING_PROMPT
+                                        : prompt.customInstructions,
+                                  },
+                                })
+                              : undefined,
+                          width: "w-full sm:w-40",
+                        }),
+                        children:
+                          prompt.mode === "custom"
+                            ? [
+                                h.div.class("mt-3 pb-2").children(
+                                  Textarea(h, { size: "sm" })
+                                    .attr("aria-label", m(msg("Custom cleanup instructions")))
+                                    .attr("maxlength", "10000")
+                                    .attr("rows", "6")
+                                    .value(prompt.customInstructions)
+                                    .on("change", ({ value }) =>
+                                      setClient({
+                                        speechPostProcessingPrompt: {
+                                          mode: "custom",
+                                          customInstructions: value,
+                                        },
+                                      }),
+                                    ),
+                                ),
+                              ]
+                            : [],
+                      })
+                    : null,
+                  cleanup
+                    ? Settings.Row(h, {
+                        id: "speech-post-processing-model",
+                        title: m(msg("Cleanup model")),
+                        badge:
+                          server === null
+                            ? null
+                            : InheritanceBadge(
+                                h,
+                                m,
+                                props,
+                                server.settings,
+                                "speechPostProcessingModelSelection",
+                              ),
+                        description: m(
+                          msg(
+                            "Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.",
                           ),
-                      ),
-                    ]
-                  : [],
-            })
-          : null,
-        cleanup
-          ? Settings.Row(h, {
-              id: "speech-post-processing-model",
-              title: m(msg("Cleanup model")),
-              badge:
-                server === null
-                  ? null
-                  : InheritanceBadge(
-                      h,
-                      m,
-                      props,
-                      server.settings,
-                      "speechPostProcessingModelSelection",
-                    ),
-              description: m(
-                msg(
-                  "Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.",
-                ),
-              ),
-              control:
-                server === null
-                  ? h.span
-                      .class("text-sm text-muted-foreground")
-                      .children(m(msg("Connect an environment first.")))
-                  : CleanupModelControl(h, {
-                      key: `cleanup-model-${server.environmentId}`,
-                      props: {
-                        selection: server.settings.speechPostProcessingModelSelection,
-                        textGeneration: server.settings.textGenerationModelSelection,
-                      },
-                      onEmit: {
-                        ChangedSelection: ({ selection }) =>
-                          setServer({ speechPostProcessingModelSelection: selection }),
-                      },
-                    }),
-            })
-          : null,
-        cleanup
-          ? Settings.Row(h, {
-              id: "speech-correction-word",
-              title: m(msg("Correction cue")),
-              description: m(msg("The phrase you say to fix a mistake, like “scratch that”.")),
-              control: Input(h, {
-                value: model.drafts["speech-correction-word"] ?? client.speechCorrectionWord,
-                onUpdate: (value) =>
-                  CoreFormMessage.UpdatedDraft({ id: "speech-correction-word", value }),
-                size: "sm",
-                width: "w-full sm:w-40",
-              })
-                .attr("type", "text")
-                .attr("maxlength", "50")
-                .attr("placeholder", "sorry")
-                .attr("aria-label", m(msg("Correction cue")))
-                .on("change", ({ value }) =>
-                  value.trim() !== client.speechCorrectionWord
-                    ? setClient({ speechCorrectionWord: value.trim() })
-                    : undefined,
-                ),
-            })
-          : null,
+                        ),
+                        control:
+                          server === null
+                            ? h.span
+                                .class("text-sm text-muted-foreground")
+                                .children(m(msg("Connect an environment first.")))
+                            : CleanupModelControl(h, {
+                                key: `cleanup-model-${server.environmentId}`,
+                                props: {
+                                  selection: server.settings.speechPostProcessingModelSelection,
+                                  textGeneration: server.settings.textGenerationModelSelection,
+                                },
+                                onEmit: {
+                                  ChangedSelection: ({ selection }) =>
+                                    setServer({ speechPostProcessingModelSelection: selection }),
+                                },
+                              }),
+                      })
+                    : null,
+                  cleanup
+                    ? Settings.Row(h, {
+                        id: "speech-correction-word",
+                        title: m(msg("Correction cue")),
+                        description: m(
+                          msg("The phrase you say to fix a mistake, like “scratch that”."),
+                        ),
+                        control: Input(h, {
+                          value:
+                            model.drafts["speech-correction-word"] ?? client.speechCorrectionWord,
+                          onUpdate: (value) =>
+                            CoreFormMessage.UpdatedDraft({ id: "speech-correction-word", value }),
+                          size: "sm",
+                          width: "w-full sm:w-40",
+                        })
+                          .attr("type", "text")
+                          .attr("maxlength", "50")
+                          .attr("placeholder", "sorry")
+                          .attr("aria-label", m(msg("Correction cue")))
+                          .on("change", ({ value }) =>
+                            value.trim() !== client.speechCorrectionWord
+                              ? setClient({ speechCorrectionWord: value.trim() })
+                              : undefined,
+                          ),
+                      })
+                    : null,
+                ])
+              : null,
+          ],
+        }),
       ],
     }),
     ReadAloudSettingsSection(h, { key: "read-aloud", props: {} }),
   ];
 }
 
+const VOICE_ADVANCED = "voice-advanced";
+
+/** apps/web's AdvancedGroup: a titled run of rows inside Advanced; `id` keeps an older anchor. */
+const AdvancedGroup = <C extends View.Children<CoreFormMessage>>(
+  h: CoreFormH,
+  title: string,
+  id: string | undefined,
+  children: C,
+) =>
+  h.div
+    .attr("id", id)
+    .attr("role", "group")
+    .attr("aria-label", title)
+    .children(
+      h.h3
+        .class("px-3 pt-4 pb-1 text-xs font-semibold text-muted-foreground sm:px-4")
+        .children(title),
+      h.div
+        .class("[&>*:not(:first-child)]:border-t [&>*:not(:first-child)]:border-border/50")
+        .children(children),
+    );
+
 export const VoiceSettings = makeCoreSettingsForm({
   name: "VoiceSettings",
+  // Settings search opens Advanced for the rows it holds.
+  foldTargets: [
+    [
+      VOICE_ADVANCED,
+      [
+        "voice-input",
+        "voice-microphone",
+        "microphone-test",
+        "dictation-shortcut-mode",
+        "speech-silence-filtering",
+        "remove-filler-words",
+        "speech-streaming",
+        "speech-hardware",
+        "speech-models",
+        "transcription-test",
+        "voice-dictionary",
+        "speech-project-dictionary",
+        "speech-post-processing-model",
+        "speech-correction-word",
+      ],
+    ],
+  ],
   server: true,
   microphones: true,
   speech: true,

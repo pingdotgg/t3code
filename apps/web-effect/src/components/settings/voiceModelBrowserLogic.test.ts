@@ -21,6 +21,7 @@ const model: CoreSpeechModel = {
   recommended: false,
   supportsStreaming: false,
   supportsTranslation: false,
+  supportsLanguageDetection: true,
   active: true,
   state: "installed",
   downloaded: null,

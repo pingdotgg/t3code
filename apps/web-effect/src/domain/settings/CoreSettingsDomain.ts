@@ -165,6 +165,7 @@ export const CoreSpeechModel = Schema.Struct({
   state: Schema.Literals(["downloadable", "downloading", "verifying", "installed"]),
   downloaded: Schema.NullOr(Schema.Number),
   supportsStreaming: Schema.Boolean,
+  supportsLanguageDetection: Schema.Boolean,
   supportsTranslation: Schema.Boolean,
   benchmark: Schema.optionalKey(CoreSpeechBenchmark),
   /** The file outside T3 Code's model folder this model is used from. */
@@ -180,6 +181,8 @@ export type CoreSpeechCatalog = typeof CoreSpeechCatalog.Type;
 
 export const CoreSpeechAction = Schema.Union([
   Schema.TaggedStruct("Download", { modelId: Schema.String }),
+  /** Downloads a model, then makes it the environment's transcription model. */
+  Schema.TaggedStruct("Install", { modelId: Schema.String }),
   Schema.TaggedStruct("Select", { modelId: Schema.String }),
   Schema.TaggedStruct("Remove", { modelId: Schema.String }),
   Schema.TaggedStruct("Cancel", { modelId: Schema.String }),

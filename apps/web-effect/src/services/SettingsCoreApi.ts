@@ -854,6 +854,7 @@ function speechModelsFrom(models: EnvironmentSpeechModels): ReadonlyArray<CoreSp
     state: model.state,
     downloaded: model.downloaded ?? null,
     supportsStreaming: model.supportsStreaming,
+    supportsLanguageDetection: model.supportsLanguageDetection,
     supportsTranslation: model.supportsTranslation,
     ...(model.benchmark === undefined ? {} : { benchmark: model.benchmark }),
     ...(model.linkedFrom === undefined ? {} : { linkedFrom: model.linkedFrom }),
@@ -1256,6 +1257,19 @@ const make = Effect.gen(function* () {
       switch (action._tag) {
         case "Download":
           return yield* post("/api/voice/models/download", { modelId: action.modelId });
+        case "Install": {
+          // apps/web's installEnvironmentSpeechModel: the download answers once it finishes.
+          yield* post("/api/voice/models/download", { modelId: action.modelId });
+          const { models } = yield* speechGet(
+            "/api/voice/models",
+            EnvironmentSpeechModels,
+            environmentId,
+          ).pipe(Effect.mapError(({ path, cause }) => new SpeechRequestError({ path, cause })));
+          const installed = models.find((model) => model.id === action.modelId);
+          return installed?.state === "installed" && !installed.active
+            ? yield* post("/api/voice/models/select", { modelId: action.modelId })
+            : undefined;
+        }
         case "Select":
           return yield* post("/api/voice/models/select", { modelId: action.modelId });
         case "Remove":

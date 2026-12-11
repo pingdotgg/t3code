@@ -293,6 +293,8 @@ export const AdvancedFold = <M, C extends View.Children<M>>(
     readonly key?: string | undefined;
     readonly open: boolean;
     readonly onToggle: M;
+    /** Keeps the closed panel's rows mounted, for a fold holding work in progress. */
+    readonly keepMounted?: boolean | undefined;
     readonly label?: string | undefined;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
     readonly resolve?: Messages | undefined;
@@ -301,7 +303,7 @@ export const AdvancedFold = <M, C extends View.Children<M>>(
 ) =>
   KitCollapsible(h, {
     key: options.key ?? JSON.stringify(options.onToggle),
-    props: { open: options.open },
+    props: { open: options.open, keepMounted: options.keepMounted === true },
     onEmit: (event) => (event._tag === "Toggled" ? options.onToggle : undefined),
     view: (fold) =>
       fold

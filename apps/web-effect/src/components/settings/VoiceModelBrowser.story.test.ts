@@ -53,6 +53,7 @@ const catalog: CoreSpeechCatalog = {
       downloaded: null,
       supportsStreaming: true,
       supportsTranslation: false,
+      supportsLanguageDetection: true,
     },
     {
       id: "large",
@@ -68,6 +69,7 @@ const catalog: CoreSpeechCatalog = {
       downloaded: null,
       supportsStreaming: false,
       supportsTranslation: false,
+      supportsLanguageDetection: true,
     },
   ],
 };
@@ -79,6 +81,9 @@ describe("Voice model browser", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(VoiceModelBrowser, {
         environmentId: EnvironmentId.make("local"),
+        part: "models",
+        language: "auto",
+        active: false,
       });
       s.shared(I18n, { locale: "en" })
         .loaded("grants", owner)
@@ -102,6 +107,9 @@ describe("Voice model browser", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(VoiceModelBrowser, {
         environmentId: EnvironmentId.make("local"),
+        part: "models",
+        language: "auto",
+        active: false,
       });
       s.shared(I18n, { locale: "en" })
         .loaded("catalog", catalog)
@@ -146,6 +154,9 @@ describe("Voice model browser", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(VoiceModelBrowser, {
         environmentId: EnvironmentId.make("local"),
+        part: "models",
+        language: "auto",
+        active: false,
       });
       s.shared(I18n, { locale: "en" })
         .loaded("catalog", catalog)

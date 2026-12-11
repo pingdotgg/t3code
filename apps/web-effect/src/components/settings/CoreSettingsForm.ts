@@ -166,6 +166,8 @@ export const CoreFormModel = Schema.Struct({
   server: Schema.NullOr(CoreServerState),
   serverError: Schema.NullOr(Schema.String),
   open: Schema.Record(Schema.String, Schema.Boolean),
+  /** Folds opened at least once, which a fold keeping its rows mounted reads. */
+  opened: Schema.Record(Schema.String, Schema.Boolean),
   drafts: Schema.Record(Schema.String, Schema.String),
   savingServer: Schema.Boolean,
   microphones: Schema.Array(CoreMicrophone),
@@ -861,6 +863,12 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
               true,
             ]),
           ),
+          opened: Object.fromEntries(
+            foldsHoldingTarget($.props.searchTarget, options.foldTargets ?? []).map((id) => [
+              id,
+              true,
+            ]),
+          ),
           drafts: {},
           savingServer: false,
           microphones: [],
@@ -900,9 +908,16 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         SucceededUpdateServerSettings: ($) => $.evolve({ savingServer: false }),
         FailedUpdateServerSettings: ($, { message }) =>
           $.evolve({ savingServer: false, error: message }),
-        ToggledFold: ($, { id }) => $.evolve({ open: (open) => ({ ...open, [id]: !open[id] }) }),
+        ToggledFold: ($, { id }) =>
+          $.evolve({
+            open: (open) => ({ ...open, [id]: !open[id] }),
+            opened: (opened) => ({ ...opened, [id]: true }),
+          }),
         ChangedFold: ($, { id, open: next }) =>
-          $.evolve({ open: (open) => ({ ...open, [id]: next }) }),
+          $.evolve({
+            open: (open) => ({ ...open, [id]: next }),
+            opened: (opened) => (next ? { ...opened, [id]: true } : opened),
+          }),
         UpdatedDraft: ($, { id, value }) =>
           $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: value }) }),
         CommittedDrafts: ($, { clear, client, server }) => {

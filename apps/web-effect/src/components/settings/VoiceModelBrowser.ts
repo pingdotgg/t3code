@@ -1,7 +1,11 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { AsyncResult } from "effect/reactivity";
-import { recommendSpeechModels } from "@t3tools/shared/speech";
+import {
+  chooseSetupSpeechModel,
+  recommendSpeechModels,
+  speechModelDownloadPercent,
+} from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -52,6 +56,7 @@ import {
   type SpeechModelSort,
   defaultSpeechLanguages,
   filterSpeechModels,
+  formatModelSize,
   languageLabel,
   orderSpeechLanguages,
   searchSpeechLanguages,
@@ -64,7 +69,6 @@ import {
 const Sort = Schema.Literals(["recommended", "size", "accuracy", "speed"]);
 const isSort = Schema.is(Sort);
 const isUnloadTimeout = Schema.is(SpeechModelUnloadTimeout);
-const DIVIDER = "border-t border-border/50";
 
 const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | GtMsg> = {
   never: msg({ context: "unload the speech model" })`Never`,
@@ -96,7 +100,6 @@ export const VoiceModelBrowserMessage = UiSchema.TaggedEnum({
   TickedLoadState: {},
   Refreshed: {},
   FailedLoad: { message: Schema.String },
-  ToggledAdvanced: {},
   ToggledStreaming: { enabled: Schema.Boolean },
   SavedClientSettings: {},
 });
@@ -215,10 +218,211 @@ const loadStateDescription = (state: Option.Option<CoreSpeechModelLoadState | nu
             : m(msg("The model reloads the next time you transcribe.")),
   });
 
+const action = (speechAction: CoreSpeechAction, failureTitle: string) =>
+  VoiceModelBrowserMessage.PressedAction({ action: speechAction, failureTitle });
+
+/** apps/web's SpeechEngineRows: engine controls for the environment that runs the local model. */
+function engineRows(
+  h: Html.H<Msg>,
+  m: M,
+  status: CoreSpeechCatalog["status"],
+  client: { readonly speechStreaming: boolean } | null,
+  loadState: Option.Option<CoreSpeechModelLoadState | null>,
+  controlsDisabled: boolean,
+) {
+  const unloadTimeout = isUnloadTimeout(status.modelUnloadTimeout)
+    ? status.modelUnloadTimeout
+    : "min_15";
+  const accelerationOptions = [
+    { value: "auto", label: m(msg("Auto")) },
+    { value: "cpu", label: m(msg("CPU")) },
+    ...status.gpuDevices.map((device) => ({ value: `gpu:${device.id}`, label: device.name })),
+    ...(status.acceleration.startsWith("gpu:") &&
+    !status.gpuDevices.some((device) => `gpu:${device.id}` === status.acceleration)
+      ? [{ value: status.acceleration, label: m(msg("Selected GPU")) }]
+      : []),
+  ];
+  return [
+    Settings.Row(h, {
+      id: "speech-streaming",
+      title: m(msg("Streaming transcription")),
+      description: status.supportsStreaming
+        ? m(
+            msg(
+              "Transcribe while recording. Turn off to transcribe after stopping, which may help when live transcription falls behind.",
+            ),
+          )
+        : m(msg("This model doesn’t support native streaming.")),
+      control: Switch(h, {
+        checked: client?.speechStreaming ?? true,
+        label: m(msg("Streaming transcription")),
+        disabled: !status.supportsStreaming,
+        onToggle: VoiceModelBrowserMessage.ToggledStreaming({
+          enabled: !(client?.speechStreaming ?? true),
+        }),
+      }),
+    }),
+    Settings.Row(h, {
+      id: "speech-hardware",
+      title: m(msg("Hardware")),
+      description: m(msg("Auto uses the environment’s GPU when it has one.")),
+      control: SettingsSelect(h, {
+        key: "speech-hardware",
+        label: m(msg("Transcription hardware")),
+        value: status.acceleration,
+        options: accelerationOptions,
+        disabled: controlsDisabled,
+        onChange: (acceleration) =>
+          action(
+            { _tag: "Acceleration", acceleration },
+            m(msg("Could not change transcription hardware")),
+          ),
+        width: "max-w-72",
+      }),
+    }),
+    Settings.Row(h, {
+      title: m(msg("Unload model")),
+      description: m(msg("Release the model’s memory on the environment after it sits idle.")),
+      control: SettingsSelect(h, {
+        key: "unload-model",
+        label: m(msg("Unload model")),
+        value: unloadTimeout,
+        options: SpeechModelUnloadTimeout.literals.map((timeout) => ({
+          value: timeout,
+          label: m(UNLOAD_LABELS[timeout]),
+        })),
+        disabled: controlsDisabled,
+        onChange: (timeout) =>
+          action(
+            { _tag: "UnloadTimeout", timeout },
+            m(msg("Could not change when the model unloads")),
+          ),
+        width: "max-w-72",
+      }),
+    }),
+    status.modelLoadState === undefined
+      ? null
+      : Settings.Row(h, {
+          title: m(msg("Model memory")),
+          description: h.span
+            .attr("aria-live", "polite")
+            .children(loadStateDescription(loadState, m)),
+          control: Button(h, {
+            variant: "outline",
+            size: "sm",
+            disabled: controlsDisabled || Option.getOrNull(loadState) !== "loaded",
+            onPress: action({ _tag: "Unload" }, m(msg("Could not unload the model"))),
+          }).children(m(msg("Unload now"))),
+        }),
+  ];
+}
+
+/**
+ * apps/web's SpeechModelSummaryRow: one line on the model the destination uses, so the default
+ * view never needs the browser. With nothing installed it offers what first-use setup would.
+ */
+function SummaryRow(
+  h: Html.H<Msg>,
+  m: M,
+  model: BrowserModel,
+  catalog: CoreSpeechCatalog,
+  language: string,
+) {
+  const { status, models } = catalog;
+  const title = m(msg({ context: "speech-to-text model setting" })`Model`);
+  if (!status.supported)
+    return Settings.Row(h, {
+      title,
+      description: m(
+        msg`This environment can’t transcribe audio: ${{ reason: status.reason ?? "" }}.`,
+      ),
+    });
+  const setupChoice =
+    status.state === "missing-model"
+      ? chooseSetupSpeechModel(models, {
+          selectedModelId: status.modelId,
+          intent: language,
+          preferred: preferredSpeechLanguages(),
+          benchmarkTier: status.benchmarkTier ?? undefined,
+        })
+      : null;
+  const listed =
+    models.find((entry) => entry.active) ??
+    setupChoice?.model ??
+    models.find((entry) => entry.id === status.modelId);
+  const id = listed?.id ?? status.modelId;
+  const name = listed?.name ?? status.model;
+  const size = listed?.size ?? 0;
+  const state =
+    listed?.id === model.requestedDownload && listed?.state === "downloadable"
+      ? "downloading"
+      : (listed?.state ?? (status.state === "missing-model" ? "downloadable" : "installed"));
+  // The offered model can already be on disk while the environment still points at a missing one.
+  const needsSelection = state === "installed" && listed !== undefined && !listed.active;
+  const stateLabel =
+    state === "verifying"
+      ? m(msg("Verifying download…"))
+      : state === "downloading"
+        ? m(
+            msg`${{ percent: speechModelDownloadPercent(listed?.downloaded ?? 0, size) }}% downloaded`,
+          )
+        : state === "downloadable"
+          ? m(msg("Not downloaded"))
+          : needsSelection
+            ? null
+            : m(msg("Ready"));
+  const disabled = model.busy || model.requestedDownload !== null || models.some(isDownloading);
+  return Settings.Row(h, {
+    title,
+    description: h.span
+      .attr("aria-live", "polite")
+      .children(
+        [
+          name,
+          ...(size > 0 ? [formatModelSize(size)] : []),
+          ...(stateLabel ? [stateLabel] : []),
+        ].join(" · "),
+      ),
+    control:
+      state === "downloadable"
+        ? Button(h, {
+            size: "sm",
+            variant: "outline",
+            disabled,
+            onPress: action(
+              { _tag: "Install", modelId: id },
+              m(msg("Could not download the model")),
+            ),
+          }).children(Icons.download(h, 16), m(msg("Download")))
+        : needsSelection
+          ? Button(h, {
+              size: "sm",
+              variant: "outline",
+              disabled,
+              onPress: action(
+                { _tag: "Select", modelId: id },
+                m(msg("Could not select the model")),
+              ),
+            }).children(m(msg("Use model")))
+          : null,
+  });
+}
+
 export const VoiceModelBrowser = Html.component({
   name: "VoiceModelBrowser",
   /** The environment this device transcribes on, which apps/web's browser follows. */
-  props: Schema.Struct({ environmentId: EnvironmentId }),
+  props: Schema.Struct({
+    environmentId: EnvironmentId,
+    /**
+     * apps/web splits the browser across Voice: the Model line in the essentials, Recognition's
+     * engine rows and the Models list inside Advanced.
+     */
+    part: Schema.Literals(["summary", "engine", "models"]),
+    /** The dictation language, which picks the model the Model line offers before any is chosen. */
+    language: Schema.String,
+    /** Whether Advanced shows the engine rows; their memory read pauses while it is closed. */
+    active: Schema.Boolean,
+  }),
   model: Schema.Struct({
     search: Schema.String,
     menu: OpenMenu,
@@ -229,7 +433,6 @@ export const VoiceModelBrowser = Html.component({
     existingPath: Schema.String,
     busy: Schema.Boolean,
     requestedDownload: Schema.NullOr(Schema.String),
-    advancedOpen: Schema.Boolean,
   }),
   message: VoiceModelBrowserMessage,
   reads: { i18n: I18n },
@@ -257,8 +460,10 @@ export const VoiceModelBrowser = Html.component({
     // apps/web's SpeechModelMemoryRow lives in Advanced and reads the state only while it shows.
     loadState: {
       query: GetSpeechModelLoadState,
-      args: ({ model, props }) =>
-        model.advancedOpen ? { environmentId: props.environmentId } : undefined,
+      args: ({ props }) =>
+        props.part === "engine" && props.active
+          ? { environmentId: props.environmentId }
+          : undefined,
     },
   },
 })
@@ -273,7 +478,6 @@ export const VoiceModelBrowser = Html.component({
       existingPath: "",
       busy: false,
       requestedDownload: null,
-      advancedOpen: false,
     }),
     update: {
       UpdatedSearch: ($, { value }) => $.evolve({ search: value }),
@@ -307,14 +511,14 @@ export const VoiceModelBrowser = Html.component({
       PressedAction: ($, { action, failureTitle }) => {
         if ($.model.busy) return $.model;
         return (
-          action._tag === "Download"
+          action._tag === "Download" || action._tag === "Install"
             ? $.evolve({ requestedDownload: action.modelId })
             : $.evolve({ busy: true })
         ).run(RunModelAction.make({ environmentId: $.props.environmentId, action, failureTitle }));
       },
       CompletedAction: ($, { action, failure }) => {
         const step = $.evolve(
-          action._tag === "Download"
+          action._tag === "Download" || action._tag === "Install"
             ? { requestedDownload: null }
             : action._tag === "Link" && failure === null
               ? { busy: false, existingPath: "" }
@@ -345,7 +549,6 @@ export const VoiceModelBrowser = Html.component({
             description: message,
           }),
         ),
-      ToggledAdvanced: ($) => $.evolve({ advancedOpen: !$.model.advancedOpen }),
       ToggledStreaming: ($, { enabled }) =>
         $.run(
           UpdateClientSettings.make({ patch: { speechStreaming: enabled } }).pipe(
@@ -354,10 +557,13 @@ export const VoiceModelBrowser = Html.component({
         ),
       SavedClientSettings: ($) => $.model,
     },
-    subscriptions: ({ model, queries }) => {
+    subscriptions: ({ model, props, queries }) => {
       const catalog = loaded(queries.catalog);
+      // The Model line polls a running download; a part polls only the request it just sent.
+      const catalogDownloading = (catalog?.models ?? []).some(isDownloading);
       return [
-        ...(downloading(model, catalog)
+        ...((props.part === "summary" && catalogDownloading) ||
+        (props.part !== "engine" && model.requestedDownload !== null && !catalogDownloading)
           ? [
               Subscription.make(
                 "speech-download-progress",
@@ -368,7 +574,8 @@ export const VoiceModelBrowser = Html.component({
               ),
             ]
           : []),
-        ...(model.advancedOpen &&
+        ...(props.part === "engine" &&
+        props.active &&
         catalog?.status.modelLoadState !== undefined &&
         !controlsDisabledFor(model, catalog, queries.grants)
           ? [
@@ -390,7 +597,9 @@ export const VoiceModelBrowser = Html.component({
       // As apps/web: nothing until the catalog arrives; Voice shows the Language placeholder.
       if (catalog === null) return h.div.class("contents");
       const status = catalog.status;
+      if (h.props.part === "summary") return SummaryRow(h, m, model, catalog, h.props.language);
       if (!status.supported) {
+        if (h.props.part === "engine") return h.div.class("contents");
         return withSearchFallbacks(
           h,
           Settings.Row(h, {
@@ -402,6 +611,21 @@ export const VoiceModelBrowser = Html.component({
           }),
           ["transcription-test"],
         );
+      }
+      if (h.props.part === "engine") {
+        const controlsDisabled = controlsDisabledFor(model, catalog, h.queries.grants);
+        return h.div
+          .class("contents")
+          .children(
+            ...engineRows(
+              h,
+              m,
+              status,
+              Option.getOrNull(AsyncResult.value(h.queries.client)),
+              AsyncResult.value(h.queries.loadState),
+              controlsDisabled,
+            ),
+          );
       }
       const models = catalog.models;
       const selected = selectedLanguages(model, catalog);
@@ -438,8 +662,6 @@ export const VoiceModelBrowser = Html.component({
         selected.length === 0
           ? m(msg("All languages"))
           : selected.map((code) => languageLabel(code, locale)).join(", ");
-      const action = (speechAction: CoreSpeechAction, failureTitle: string) =>
-        VoiceModelBrowserMessage.PressedAction({ action: speechAction, failureTitle });
       const actionsFor = (entry: CoreSpeechModel) => ({
         onDownload: action(
           { _tag: "Download", modelId: entry.id },
@@ -748,109 +970,7 @@ export const VoiceModelBrowser = Html.component({
           ),
         ],
       });
-      const client = Option.getOrNull(AsyncResult.value(h.queries.client));
-      const loadState = AsyncResult.value(h.queries.loadState);
-      const unloadTimeout = isUnloadTimeout(status.modelUnloadTimeout)
-        ? status.modelUnloadTimeout
-        : "min_15";
-      const accelerationOptions = [
-        { value: "auto", label: m(msg("Auto")) },
-        { value: "cpu", label: m(msg("CPU")) },
-        ...status.gpuDevices.map((device) => ({ value: `gpu:${device.id}`, label: device.name })),
-        ...(status.acceleration.startsWith("gpu:") &&
-        !status.gpuDevices.some((device) => `gpu:${device.id}` === status.acceleration)
-          ? [{ value: status.acceleration, label: m(msg("Selected GPU")) }]
-          : []),
-      ];
-      // apps/web's AdvancedSpeechSettings, with the same disabled state and failure toasts.
-      const advanced = Settings.AdvancedFold(h, {
-        key: "speech-advanced",
-        open: model.advancedOpen,
-        onToggle: VoiceModelBrowserMessage.ToggledAdvanced(),
-        resolve: m,
-        children: [
-          Settings.Row(h, {
-            id: "speech-streaming",
-            title: m(msg("Streaming transcription")),
-            description: status.supportsStreaming
-              ? m(
-                  msg(
-                    "Transcribe while recording. Turn off to transcribe after stopping, which may help when live transcription falls behind.",
-                  ),
-                )
-              : m(msg("This model doesn’t support native streaming.")),
-            control: Switch(h, {
-              checked: client?.speechStreaming ?? true,
-              label: m(msg("Streaming transcription")),
-              disabled: !status.supportsStreaming,
-              onToggle: VoiceModelBrowserMessage.ToggledStreaming({
-                enabled: !(client?.speechStreaming ?? true),
-              }),
-            }),
-          }),
-          Settings.Row(h, {
-            id: "speech-hardware",
-            title: m(msg("Hardware")),
-            description: m(msg("Auto uses the environment’s GPU when it has one.")),
-            control: SettingsSelect(h, {
-              key: "speech-hardware",
-              label: m(msg("Transcription hardware")),
-              value: status.acceleration,
-              options: accelerationOptions,
-              disabled: controlsDisabled,
-              onChange: (acceleration) =>
-                action(
-                  { _tag: "Acceleration", acceleration },
-                  m(msg("Could not change transcription hardware")),
-                ),
-              width: "max-w-72",
-            }),
-          }),
-          Settings.Row(h, {
-            title: m(msg("Unload model")),
-            description: m(
-              msg("Release the model’s memory on the environment after it sits idle."),
-            ),
-            control: SettingsSelect(h, {
-              key: "unload-model",
-              label: m(msg("Unload model")),
-              value: unloadTimeout,
-              options: SpeechModelUnloadTimeout.literals.map((timeout) => ({
-                value: timeout,
-                label: m(UNLOAD_LABELS[timeout]),
-              })),
-              disabled: controlsDisabled,
-              onChange: (timeout) =>
-                action(
-                  { _tag: "UnloadTimeout", timeout },
-                  m(msg("Could not change when the model unloads")),
-                ),
-              width: "max-w-72",
-            }),
-          }),
-          status.modelLoadState === undefined
-            ? null
-            : Settings.Row(h, {
-                title: m(msg("Model memory")),
-                description: h.span
-                  .attr("aria-live", "polite")
-                  .children(loadStateDescription(loadState, m)),
-                control: Button(h, {
-                  variant: "outline",
-                  size: "sm",
-                  disabled: controlsDisabled || Option.getOrNull(loadState) !== "loaded",
-                  onPress: action({ _tag: "Unload" }, m(msg("Could not unload the model"))),
-                }).children(m(msg("Unload now"))),
-              }),
-        ],
-      });
-      // Both card rows come from this one element, so the card's divider above Advanced is drawn here.
-      return h.div
-        .class("flex flex-col")
-        .children(
-          withSearchFallbacks(h, row, [!testable && "transcription-test"]),
-          h.div.class(DIVIDER).children(advanced),
-        );
+      return withSearchFallbacks(h, row, [!testable && "transcription-test"]);
     },
   })
   .pipe(

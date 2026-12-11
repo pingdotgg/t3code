@@ -130,6 +130,7 @@ export const MEMORY_SPEECH_CATALOG: CoreSpeechCatalog = {
       downloaded: null,
       supportsStreaming: true,
       supportsTranslation: false,
+      supportsLanguageDetection: true,
       benchmark: {
         accuracy: { en: { grade: "B", errorPercent: 7.5 } },
         secondsPer30s: { cpu: 2, accelerated: 0.8 },
@@ -149,6 +150,7 @@ export const MEMORY_SPEECH_CATALOG: CoreSpeechCatalog = {
       downloaded: null,
       supportsStreaming: false,
       supportsTranslation: true,
+      supportsLanguageDetection: true,
       benchmark: {
         accuracy: {
           en: { grade: "A", errorPercent: 3.2 },
@@ -176,6 +178,11 @@ function applyMemorySpeechAction(
             : model,
         ),
       };
+    case "Install":
+      return applyMemorySpeechAction(
+        applyMemorySpeechAction(catalog, { _tag: "Download", modelId: action.modelId }),
+        { _tag: "Select", modelId: action.modelId },
+      );
     case "Select": {
       const model = catalog.models.find((candidate) => candidate.id === action.modelId);
       return {

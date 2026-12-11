@@ -494,10 +494,14 @@ it.effect("voice's model rows follow the environment audio goes to, not the sett
     yield* play.click(destination);
     yield* play.click(Locator.inside(popup, Locator.text("Studio", { exact: true })));
     // Studio's own catalog, though the page is scoped to the memory environment.
-    yield* play.expect(Locator.text("Studio Turbo", { exact: true })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+    const models = HtmlLocator.role("group", { name: "Models" });
+    yield* play
+      .expect(Locator.inside(models, Locator.text("Studio Turbo", { exact: true })))
+      .toExist();
     yield* play.expect(Locator.text("Large", { exact: true })).toBeAbsent();
     // A model action runs there too.
-    yield* play.click(Locator.text("Download", { exact: true }));
+    yield* play.click(Locator.inside(models, Locator.text("Download", { exact: true })));
     const core = yield* SettingsCoreApi.SettingsCoreApi;
     const studio = yield* core.speechCatalog(STUDIO);
     assert.isTrue(
@@ -584,12 +588,36 @@ it.effect("voice's Advanced unloads the speech model from memory", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("voice shows the essentials and folds the rest under Advanced, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));
+    yield* play.click(HtmlLocator.label("Transcribe with"));
+    yield* play.click(
+      Locator.inside(
+        Locator.attr("data-slot", "select-popup"),
+        Locator.text("Memory", { exact: true }),
+      ),
+    );
+    yield* play.expect(HtmlLocator.label("Transcription language")).toExist();
+    // The Model line names the model in use without opening the browser.
+    yield* play.expect(Locator.text("Base (English) · 143 MB · Ready")).toExist();
+    yield* play.expect(HtmlLocator.label("Silence filtering")).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("group", { name: "Models" })).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+    yield* play.expect(HtmlLocator.label("Silence filtering")).toExist();
+    yield* play.expect(HtmlLocator.role("group", { name: "Microphone" })).toExist();
+    yield* play.expect(HtmlLocator.role("group", { name: "Models" })).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("voice loads the environment's models and downloads one", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));
 
     // A separate cleanup model starts from the text generation model and turns off again.
     yield* play.click(HtmlLocator.label("Clean up transcripts"));
+    yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
     yield* play.click(HtmlLocator.label("Use a separate cleanup model"));
     yield* play.expect(HtmlLocator.label("Cleanup model")).toExist();
     yield* play.click(HtmlLocator.label("Use a separate cleanup model"));
@@ -611,12 +639,15 @@ it.effect("voice loads the environment's models and downloads one", () =>
     );
     yield* play.expect(HtmlLocator.label("Transcription language")).toExist();
     // apps/web's model cards: the only downloadable model, then the only one to switch to.
-    yield* play.click(Locator.text("Download", { exact: true }));
-    yield* play.click(Locator.text("Use model", { exact: true }));
+    const models = HtmlLocator.role("group", { name: "Models" });
+    yield* play.click(Locator.inside(models, Locator.text("Download", { exact: true })));
+    yield* play.click(Locator.inside(models, Locator.text("Use model", { exact: true })));
     // Large is now selected; the previous model is installed, so it offers "Use model".
     yield* play.expect(Locator.text("Download", { exact: true })).toBeAbsent();
-    yield* play.expect(Locator.text("Selected", { exact: true })).toExist();
-    yield* play.expect(Locator.text("Use model", { exact: true })).toExist();
+    yield* play.expect(Locator.inside(models, Locator.text("Selected", { exact: true }))).toExist();
+    yield* play
+      .expect(Locator.inside(models, Locator.text("Use model", { exact: true })))
+      .toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 
