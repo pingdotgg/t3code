@@ -35,6 +35,16 @@ function backtracksSafely(pattern: string) {
   );
 }
 
+// ripgrep reads patterns by code point, as JavaScript's `u` flag does: `.` and classes keep an
+// emoji whole and `\p{…}` works. Patterns only valid without it, like `\-`, still highlight.
+function compilePattern(pattern: string, flags: string) {
+  try {
+    return new RegExp(pattern, `${flags}u`);
+  } catch {
+    return new RegExp(pattern, flags);
+  }
+}
+
 // Provider patterns are ripgrep regexes; JavaScript reads most of them the same way. Every
 // matched line is known to match, so when the case-sensitive form misses one the search
 // was case-insensitive. A pattern JavaScript can't parse just goes unhighlighted.
@@ -44,21 +54,24 @@ function patternMatcher(
 ): RegExp | undefined {
   if (!pattern?.trim() || !backtracksSafely(pattern)) return undefined;
   try {
-    const caseSensitiveCheck = new RegExp(pattern);
-    const ignoreCaseCheck = new RegExp(pattern, "i");
+    const caseSensitive = compilePattern(pattern, "g");
+    const ignoreCase = compilePattern(pattern, "gi");
     let sampled = 0;
     for (const group of visibleGroups) {
       for (const result of group.lines) {
         const text = result.preview?.trim() ?? "";
         if (text.length === 0 || text.length > MAX_HIGHLIGHTED_LINE_CHARS) continue;
-        sampled += 1;
-        if (text.search(caseSensitiveCheck) === -1 && text.search(ignoreCaseCheck) !== -1) {
-          return new RegExp(pattern, "gi");
+        if (
+          matchRanges(text, caseSensitive).length === 0 &&
+          matchRanges(text, ignoreCase).length > 0
+        ) {
+          return ignoreCase;
         }
-        if (sampled >= MAX_CASE_DETECT_SAMPLE_LINES) return new RegExp(pattern, "g");
+        sampled += 1;
+        if (sampled >= MAX_CASE_DETECT_SAMPLE_LINES) return caseSensitive;
       }
     }
-    return new RegExp(pattern, "g");
+    return caseSensitive;
   } catch {
     return undefined;
   }

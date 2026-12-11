@@ -369,13 +369,14 @@ function ComposerSurface(props: { readonly radius: number; readonly children: Re
       }}
     >
       <View style={{ cornerRadius: props.radius }} layout={{ overflow: "hidden" }}>
-        {/* Glass behind the row, 1 pt past the clip, which trims UIKit's edge highlight the
-            way apps/mobile's clipped GlassSurface does. */}
+        {/* Rounded itself so UIKit draws the glass rim along the pill; a square glass
+            clipped by its parent loses the rim and reads as a flat fill. */}
         {Platform.OS === "android" ? null : (
           <LiquidGlassView
             interactive={false}
             isUserInteractionEnabled={false}
-            layout={{ position: "absolute", top: -1, left: -1, right: -1, bottom: -1 }}
+            style={{ cornerRadius: props.radius }}
+            layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
           />
         )}
         {props.children}
