@@ -54,6 +54,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import type { TailscaleServeCheck } from "./tailscaleServe.ts";
 import { headlessServeOutput, resolveLocalOrigin } from "./startupAccess.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
@@ -390,6 +391,7 @@ export const openStartupBrowser = Effect.gen(function* () {
 });
 
 interface StartupOptions {
+  readonly initialTailscale?: Effect.Effect<TailscaleServeCheck>;
   readonly activate?: Effect.Effect<void>;
   readonly awaitAuxiliaryParked?: Effect.Effect<void>;
   readonly abort?: (error: ServerRuntimeStartupError) => Effect.Effect<void>;
@@ -641,7 +643,14 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         );
         if (serverConfig.startupPresentation === "headless") {
           yield* Effect.logDebug("startup phase: headless access info");
-          const output = yield* headlessServeOutput({ serviceManaged: launcher.managed });
+          const tailscale =
+            !launcher.managed && options?.initialTailscale
+              ? yield* options.initialTailscale
+              : undefined;
+          const output = yield* headlessServeOutput({
+            serviceManaged: launcher.managed,
+            tailscale,
+          });
           yield* runStartupPhase("headless.output", Console.log(output));
         } else {
           yield* Effect.logDebug("startup phase: browser open check");

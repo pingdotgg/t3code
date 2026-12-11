@@ -9,6 +9,7 @@ import {
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -40,6 +41,7 @@ import {
   SparseServerSettings,
   decodeSparseServerSettings,
 } from "./settings.ts";
+import { TailscaleServeStatus } from "./remoteAccess.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
@@ -1096,6 +1098,7 @@ export const ServerConfig = Schema.Struct({
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  tailscaleServeStatus: ForwardCompatibleOptional(TailscaleServeStatus),
   observability: ServerObservability,
   settings: ServerSettings,
   /** Present when an administrator's policy file manages this environment. */
@@ -1365,6 +1368,7 @@ export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  tailscaleServeStatus: ForwardCompatibleOptional(TailscaleServeStatus),
 });
 export type ServerConfigDiscoveryUpdatedPayload = typeof ServerConfigDiscoveryUpdatedPayload.Type;
 

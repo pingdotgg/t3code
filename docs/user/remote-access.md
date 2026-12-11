@@ -37,22 +37,57 @@ Free T3 Connect accounts can link up to **3 host machines** (phones and browsers
 ## Pair over a LAN or private network
 
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
-- **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL (`t3code://pair` opens directly in the desktop app).
+- **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL (`t3code://pair` opens directly in the desktop app). If Tailscale HTTPS is also on, use `t3 pair --no-tailscale` for the LAN address.
 - **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). T3 Code automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above T3 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
+A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). T3 Code learns available LAN and Tailscale routes, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above T3 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
 
-Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
+Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working if T3 Connect is unreachable. Before you turn off the T3 Connect tunnel, choose **Pair directly** on the Tailscale route on each device you want to keep connected. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
 
 ### Tailscale HTTPS
 
-Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) enabled (on Linux, grant [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)).
+You can pair over Tailscale without a T3 account or LAN access. Connect both devices to the same tailnet. Enable [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) for that tailnet.
 
-- **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
-- **CLI**: Run `t3 serve --tailscale-serve` or `t3 pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
+**Desktop host**
+
+1. Open **Settings → Sharing & access** and turn on **Tailscale HTTPS**. Leave **Network access** off if you only want Tailscale.
+2. Select **Restart and enable**. T3 Code returns to this page after the restart.
+3. Select **Pair device**, choose the permissions, and select **Show QR code**. Scan the code with T3 Code on the other device, or copy the link and open it there.
+
+In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
+
+**Connect several desktops to each other**
+
+1. Turn on **Tailscale HTTPS** on all the computers first. Use the same Tailscale account on each.
+2. On one computer, choose **Find computers** beside **Tailscale HTTPS**. Check the machine names, then choose **Connect all**. Leave the window open.
+3. Repeat on the other computers within 5 minutes. Each pair connects as soon as both sides approve. With three computers, approve once on each and each desktop saves the other two.
+
+Both sides get standard access, including files and terminal commands. To remove a computer’s access, revoke its session under **Sharing & access → Authorized clients** on the host. Each direction is separate. Agents still need [linked environments](#link-another-environment) to work across machines.
+
+Discovery checks your own online, untagged devices on the same tailnet. It checks HTTPS on ports 443, 8443 and the port this desktop uses. Use **Pair device** for other ports, shared or tagged computers, a single phone connection, one-way access, or different permissions.
+
+**Pair a phone with several computers**
+
+1. On a desktop that already connects to the other computers, open **Settings → Sharing & access → Tailscale HTTPS → Pair phone with all**.
+2. On your phone, join the same tailnet. In T3 Code, open **Add environment**, scan the QR code, check the addresses and tap **Connect all**.
+3. Compare the codes on the two screens. If they match, select **Approve phone** on the desktop within 5 minutes. If they differ, cancel and start again.
+
+The list includes up to eight online computers that have Tailscale HTTPS ready and let this desktop grant standard access. The phone can read and change files, run terminal commands and pair devices. To remove access, revoke the phone under **Authorized clients** on each computer. Use **Pair device** for a different set of permissions.
+
+**CLI host**
+
+Run `t3 up --tailscale` on the host. Scan the QR code or open the one-time link on the other device. Run `t3 pair` for each additional device. Scripts and runs with `--yes` skip the QR code.
+
+- Run `t3 status` to see the HTTPS address or what needs attention. The first certificate can take a moment. The host must be able to reach its own MagicDNS name. If it does not use [Tailscale DNS settings](https://tailscale.com/docs/features/client/manage-preferences), you can enable them with `tailscale set --accept-dns=true`.
+- Use a dedicated HTTPS port. If another app uses port 443, run `t3 up --tailscale --tailscale-serve-port 8443`. On desktop, set the port under **Advanced**.
+- If Linux denies access to Tailscale Serve, run `sudo tailscale set --operator=$USER` as the user who runs T3 Code. This [grants that user control of Tailscale](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission). T3 Code retries automatically.
+- To stop sharing over Tailscale HTTPS, run `t3 up --no-tailscale` or turn off **Tailscale HTTPS** on the desktop host. If Tailscale is offline, start it and retry so T3 Code can verify that the route is gone. Other routes and paired devices keep their settings.
+- If you changed Tailscale profiles, T3 Code can turn off sharing on the current profile and keep the old route’s local port reserved. To finish cleanup, switch back to the old profile and restart T3 Code or run `t3 up --no-tailscale` again.
+
+For a foreground server, run `t3 serve --tailscale-serve`. On a server that does not manage Tailscale, `t3 pair --tailscale` creates a persistent Serve route. Remove that route with `tailscale serve --https=443 --set-path=/ off`, using the port you chose.
 
 ### Balance new threads across machines
 

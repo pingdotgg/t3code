@@ -1,8 +1,39 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { EnvironmentId } from "@t3tools/contracts";
+import { encodePhoneInvite, readPhoneInvite, phoneVerificationCode } from "./tailscalePhone.ts";
 import { buildPairingAppLink, readPairingAppLink, resolveRemotePairingTarget } from "./remote.ts";
 
 describe("remote", () => {
+  it("binds phone approval to the full list of distinct hosts on one tailnet", () => {
+    const a = {
+      url: "https://laptop.home.ts.net/",
+      environmentId: EnvironmentId.make("laptop"),
+      pairId: "a".repeat(43),
+    };
+    const b = {
+      url: "https://studio.home.ts.net:8443/",
+      environmentId: EnvironmentId.make("studio"),
+      pairId: "b".repeat(43),
+    };
+    const invite = { expires: 123, hosts: [a, b] };
+    const scan = readPhoneInvite(encodePhoneInvite(invite));
+    expect(scan).toEqual(invite);
+    const phone = { thumbprint: "c".repeat(43), attempt: "phone" };
+    expect(phoneVerificationCode(invite, phone)).not.toBe(
+      phoneVerificationCode({ ...invite, hosts: [a] }, phone),
+    );
+    for (const host of [
+      { ...b, url: "https://studio.other.ts.net/" },
+      { ...b, url: "http://studio.home.ts.net/" },
+      { ...b, url: "https://studio.home.ts.net/oauth/" },
+      { ...b, environmentId: a.environmentId },
+      { ...b, pairId: a.pairId },
+    ]) {
+      expect(readPhoneInvite(encodePhoneInvite({ ...invite, hosts: [a, host] }))).toBeNull();
+    }
+  });
+
   it("derives backend urls and token from a pairing url", () => {
     expect(
       resolveRemotePairingTarget({

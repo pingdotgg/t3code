@@ -3,6 +3,7 @@ import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
   AuthStandardClientScopes,
+  TAILSCALE_PAIRING_PREFIX,
   AuthGrantScope,
   EnvironmentAuthInvalidError,
   type EnvironmentAuthCredentialFailureReason,
@@ -38,6 +39,9 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
+import { makeDesktopPairing } from "./DesktopPairing.ts";
+import * as ServerConfig from "../config.ts";
+import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
@@ -296,6 +300,9 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
+    const endpoints = yield* DirectEndpoints.DirectEndpoints;
+    const config = yield* ServerConfig.ServerConfig;
+    const pairing = yield* makeDesktopPairing(serverAuth, endpoints, config);
 
     return handlers
       .handle(
@@ -431,8 +438,21 @@ export const layer = HttpApiBuilder.group(
                 proof.consume,
               );
             }
+            let credential = args.payload.subject_token;
+            if (credential.startsWith(TAILSCALE_PAIRING_PREFIX)) {
+              const url = Option.getOrUndefined(requestUrl(request));
+              if (!proof || url?.protocol !== "https:")
+                return yield* failEnvironmentAuthInvalid("invalid_credential");
+              const bound = yield* pairing.resolve(
+                credential.slice(TAILSCALE_PAIRING_PREFIX.length),
+                url.origin,
+                proof.thumbprint,
+              );
+              if (!bound) return yield* failEnvironmentAuthInvalid("invalid_credential");
+              credential = bound;
+            }
             return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
-              args.payload.subject_token,
+              credential,
               requestedScopes,
               deriveAuthClientMetadata({
                 request,
@@ -524,6 +544,16 @@ export const layer = HttpApiBuilder.group(
                 return yield* failEnvironmentScopeRequired(delegatedScope);
               }
             }
+            if (
+              args.payload.purpose !== "peer-link" &&
+              args.payload.tailscaleUrl &&
+              !(yield* endpoints.canPairOverServe(args.payload.tailscaleUrl))
+            ) {
+              return yield* new EnvironmentHttpForbiddenError({
+                message:
+                  "Tailscale HTTPS no longer reaches this server safely. Check Sharing & access and try again.",
+              });
+            }
             const bindToSessionKey =
               args.payload.purpose !== "peer-link" && args.payload.bindToSessionKey === true;
             if (bindToSessionKey && !session.proofKeyThumbprint) {
@@ -541,6 +571,61 @@ export const layer = HttpApiBuilder.group(
             ManagedPolicyRefusedError: (error) =>
               Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
           }),
+        ),
+      )
+      .handle(
+        "tailscalePairing",
+        Effect.fn("environment.auth.tailscalePairing")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
+            const localDesktop =
+              session.subject === "desktop-bootstrap" && session.method === "bearer-access-token";
+            // An already paired desktop can delegate its own scopes on this host.
+            // It cannot opt this host's desktop into a reciprocal connection.
+            const phoneAction =
+              args.payload.action === "phone" ||
+              args.payload.action === "phone-status" ||
+              args.payload.action === "approve-phone" ||
+              args.payload.action === "cancel";
+            if (
+              !localDesktop &&
+              !(phoneAction && config.tailscaleServeEnabled && session.proofKeyThumbprint)
+            ) {
+              return yield* new EnvironmentHttpForbiddenError({
+                message: "Use the local desktop app.",
+              });
+            }
+            for (const scope of AuthStandardClientScopes) {
+              if (!session.scopes.has(scope)) return yield* failEnvironmentScopeRequired(scope);
+            }
+            return yield* pairing.update(session.sessionId, args.payload);
+          },
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("pairing_credential_issuance_failed", error),
+          ),
+          Effect.catchTags({
+            ManagedPolicyRefusedError: (error) =>
+              Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
+          }),
+        ),
+      )
+      .handle(
+        "checkTailscalePairing",
+        Effect.fn("environment.auth.checkTailscalePairing")(
+          function* (args) {
+            yield* appendCredentialResponseHeaders;
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const url = Option.getOrUndefined(requestUrl(request));
+            if (!url || url.protocol !== "https:") return null;
+            return yield* pairing.check(args.payload, url.origin, request);
+          },
+          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, () =>
+            failEnvironmentAuthInvalid("invalid_credential"),
+          ),
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("internal_error", error),
+          ),
         ),
       )
       .handle(

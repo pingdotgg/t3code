@@ -29,6 +29,7 @@ import * as EnvironmentKeys from "./environmentKeys.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
@@ -79,6 +80,9 @@ const layerConfig = Layer.effect(
 const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
   Layer.provide([AuthHttp.layer, ConnectHttp.layer]),
   Layer.provide(AuthHttp.layerAuthenticatedAuth),
+  Layer.provide(
+    Layer.mock(DirectEndpoints.DirectEndpoints)({ canPairOverServe: () => Effect.succeed(false) }),
+  ),
   Layer.provide(ServerHttp.layerApiBodyLimit),
   Layer.provide(CloudLink.layer),
   Layer.provide(ServerSettings.ServerSettingsService.layerTest()),

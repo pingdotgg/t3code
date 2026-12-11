@@ -1,5 +1,7 @@
 import {
   EnvironmentAuthInvalidError,
+  EnvironmentId,
+  ORCHESTRATION_PROTOCOL_VERSION,
   type AuthBrowserSessionResult,
   type AuthCreatePairingCredentialInput,
   type AuthSessionState,
@@ -221,6 +223,27 @@ describe("resolveInitialServerAuthGateState", () => {
     expect(takePairingTokenFromUrl()).toBe("pairing-token");
     expect(testWindow.location.hash).toBe("");
     expect(testWindow.location.searchParams.get("token")).toBeNull();
+  });
+
+  it("checks the linked host protocol before sending a browser pairing credential", async () => {
+    const environmentId = EnvironmentId.make("paired-host");
+    const api = await installEnvironmentHttpTest({
+      descriptor: () =>
+        Effect.succeed({
+          environmentId,
+          label: "Newer server",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1,
+          capabilities: { repositoryIdentity: true },
+        }),
+    });
+    disposeHttpTest = api.dispose;
+    const { submitServerAuthCredential } = await import("./environments/primary");
+    await expect(submitServerAuthCredential("one-time", environmentId)).rejects.toMatchObject({
+      reason: "unsupported",
+    });
+    expect(api.calls.browserSession).toEqual([]);
   });
 
   it.each([

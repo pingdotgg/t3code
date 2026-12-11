@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
+import { acquireSelectionLock as acquireServiceSelectionLock } from "./selectionLock.ts";
 
 it.layer(NodeServices.layer)("service selection lock", (it) => {
   it.effect("reclaims a lease from an earlier boot even when its PID is live again", () =>

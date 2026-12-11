@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { advertisesTailscaleUrl } from "@t3tools/shared/advertisedEndpoint";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { CheckIcon, PlugIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
@@ -17,6 +18,7 @@ import {
   type AuthEnvironmentScope,
   type AuthGrantScope,
   type AuthPairingCredentialResult,
+  type DesktopBridge,
   type AdvertisedEndpoint,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -39,6 +41,7 @@ import {
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   Dialog,
   DialogFooter,
@@ -59,8 +62,9 @@ import {
   type ServerPairingLinkRecord,
 } from "~/environments/primary";
 import { authEnvironment } from "~/state/auth";
+import { refreshDesktopNetworkAccessState } from "~/state/desktopNetworkAccess";
 import { readEnvironmentScope } from "~/state/session";
-import { useManagedPolicy, usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { useManagedPolicy } from "~/state/managedPolicy";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { ManagedControl } from "../ManagedPolicy";
 import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
@@ -69,11 +73,11 @@ import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import {
   formatAccessTimestamp,
   selectPairingEndpoint,
-  isTailscaleHttpsEndpoint,
   endpointDefaultPreferenceKey,
   resolveAdvertisedEndpointPairingUrl,
   resolveCurrentOriginPairingUrl,
   isHostedAppPairingUrl,
+  isTailscaleHttpsEndpoint,
   endpointShareHint,
 } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -138,9 +142,15 @@ function endpointRowClassName(isAvailable: boolean) {
   );
 }
 
+export type CreatedPairingCredential = {
+  readonly credential: string;
+  readonly tailscaleUrl: string | undefined;
+};
+
 type PairingLinkListRowProps = {
+  environmentId?: EnvironmentId | undefined;
   pairingLink: ServerPairingLinkRecord;
-  credential: string | undefined;
+  created: CreatedPairingCredential | undefined;
   defaultShareOpen: boolean;
   /** Whether this page is served by the environment the link pairs with. */
   servedByEnvironment: boolean;
@@ -153,12 +163,13 @@ type PairingLinkListRowProps = {
 };
 
 const PairingLinkListRow = memo(function PairingLinkListRow({
+  environmentId,
   pairingLink,
-  credential,
+  created,
   defaultShareOpen,
   servedByEnvironment,
   endpointUrl,
-  endpoints,
+  endpoints: advertisedEndpoints,
   defaultEndpointKey,
   revokingPairingLinkId,
   onRevoke,
@@ -174,6 +185,12 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const [qrEndpointId, setQrEndpointId] = useState<string | null>(null);
   const qrPanelId = useId();
 
+  const credential = created?.credential;
+  // A later discovery update must not attach a code to an origin we never checked.
+  const endpoints = advertisedEndpoints.filter(
+    (endpoint) =>
+      !isTailscaleHttpsEndpoint(endpoint) || endpoint.httpBaseUrl === created?.tailscaleUrl,
+  );
   const currentOriginPairingUrl = credential ? resolveCurrentOriginPairingUrl(credential) : null;
   const hostedPairingUrl =
     credential && endpointUrl != null && endpointUrl !== ""
@@ -182,7 +199,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const endpointPairingUrl = (() => {
     const endpoint = selectPairingEndpoint(endpoints, defaultEndpointKey);
     return endpoint && credential
-      ? resolveAdvertisedEndpointPairingUrl(endpoint, credential)
+      ? resolveAdvertisedEndpointPairingUrl(endpoint, credential, environmentId)
       : null;
   })();
   const endpointCopyOptions = (() => {
@@ -199,7 +216,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
       if (endpoint.status === "unavailable") {
         continue;
       }
-      const url = resolveAdvertisedEndpointPairingUrl(endpoint, credential);
+      const url = resolveAdvertisedEndpointPairingUrl(endpoint, credential, environmentId);
       options.push({
         id: endpoint.id,
         preferenceKey: endpointDefaultPreferenceKey(endpoint),
@@ -587,6 +604,9 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
 });
 
 type AuthorizedClientsHeaderActionProps = {
+  pairingRoute?:
+    | { url: string; desktopBridge?: Pick<DesktopBridge, "getAdvertisedEndpoints"> }
+    | undefined;
   environmentId: EnvironmentId;
   onPairingLinkCreated: (result: AuthPairingCredentialResult) => void;
   clientSessions: ReadonlyArray<ServerClientSessionRecord> | null;
@@ -597,6 +617,7 @@ type AuthorizedClientsHeaderActionProps = {
 
 export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHeaderAction({
   environmentId,
+  pairingRoute,
   onPairingLinkCreated,
   clientSessions,
   isRevokingOtherClients,
@@ -604,11 +625,65 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   delegatableScopes,
 }: AuthorizedClientsHeaderActionProps) {
   const gt = useGT();
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <Button
+        size="xs-multiline"
+        className="max-w-full"
+        variant="outline"
+        onClick={() => openUseInAnotherApp(environmentId)}
+      >
+        <PlugIcon className="size-3" />
+        <T>Use in another app (MCP)</T>
+      </Button>
+      <Button
+        size="xs-multiline"
+        className="max-w-full"
+        variant="destructive-outline"
+        disabled={isRevokingOtherClients || !canRevokeOtherClients(clientSessions)}
+        onClick={() => void onRevokeOtherClients()}
+      >
+        {isRevokingOtherClients ? gt`Revoking…` : gt`Revoke others`}
+      </Button>
+      <CreatePairingLinkButton
+        pairingRoute={pairingRoute}
+        environmentId={environmentId}
+        onPairingLinkCreated={onPairingLinkCreated}
+        delegatableScopes={delegatableScopes}
+      />
+    </div>
+  );
+});
+
+export const CreatePairingLinkButton = memo(function CreatePairingLinkButton({
+  environmentId,
+  onPairingLinkCreated,
+  delegatableScopes,
+  pairingRoute,
+  tailscale = false,
+}: Pick<
+  AuthorizedClientsHeaderActionProps,
+  "environmentId" | "onPairingLinkCreated" | "delegatableScopes" | "pairingRoute"
+> & {
+  tailscale?: boolean;
+}) {
+  const gt = useGT();
   const m = useMessages();
   const pairingDenial = managedCapabilityDenial(
     useManagedPolicy(environmentId),
     "remoteClients",
     m,
+  );
+  const trigger = (
+    <Button
+      size="xs-multiline"
+      className="max-w-full"
+      variant={tailscale ? "outline" : "default"}
+      disabled={pairingDenial !== undefined}
+    >
+      {tailscale ? <QrCodeIcon className="size-3" /> : <PlusIcon className="size-3" />}
+      {tailscale ? gt`Pair device` : gt`Create link`}
+    </Button>
   );
   const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
     reportFailure: false,
@@ -645,9 +720,28 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
     const dialogSession = pairingDialogSessionRef.current;
     setIsCreatingPairingLink(true);
     const trimmedLabel = pairingLabel.trim();
+    if (pairingRoute?.desktopBridge) {
+      const endpoints = await pairingRoute.desktopBridge.getAdvertisedEndpoints().catch(() => []);
+      if (!advertisesTailscaleUrl(endpoints, pairingRoute.url)) {
+        refreshDesktopNetworkAccessState();
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not create pairing URL`,
+            description: gt`Check Tailscale, MagicDNS, and HTTPS certificates on the host.`,
+          }),
+        );
+        setIsCreatingPairingLink(false);
+        return;
+      }
+    }
     const result = await createPairingCredential({
       environmentId,
-      input: { ...(trimmedLabel ? { label: trimmedLabel } : {}), scopes: selectedScopes },
+      input: {
+        ...(trimmedLabel ? { label: trimmedLabel } : {}),
+        ...(pairingRoute && !pairingRoute.desktopBridge ? { tailscaleUrl: pairingRoute.url } : {}),
+        scopes: selectedScopes,
+      },
     });
     if (result._tag === "Success") {
       onPairingLinkCreated(result.value);
@@ -675,58 +769,78 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
     setPairingScopes((current) => togglePairingScopeSelection(current, scope, checked));
   };
 
+  const readOnlyScopes = [
+    AuthOrchestrationReadScope,
+    AuthFilesystemReadScope,
+    AuthDiagnosticsReadScope,
+    AuthTerminalReadScope,
+  ].filter((scope) => delegatableScopes.includes(scope));
+  const standardScopes = AuthStandardClientScopes.filter((scope) =>
+    delegatableScopes.includes(scope),
+  );
+  const matchesPreset = (preset: ReadonlyArray<AuthGrantScope>) =>
+    preset.length === selectedScopes.length &&
+    preset.every((scope) => selectedScopes.includes(scope));
+  const scopeOptions = (
+    <div className="divide-y divide-border/60 rounded-lg border border-input bg-muted/25">
+      {PAIRING_SCOPE_OPTIONS.filter(({ scope }) => delegatableScopes.includes(scope)).map(
+        ({ scope, title, description }) => (
+          <label
+            key={scope}
+            className="flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors hover:bg-muted/40"
+          >
+            <Checkbox
+              className="mt-0.5"
+              checked={pairingScopes.includes(scope)}
+              disabled={isCreatingPairingLink}
+              onCheckedChange={(checked) => togglePairingScope(scope, checked === true)}
+            />
+            <span className="min-w-0">
+              <span className="block text-xs font-medium text-foreground">{m(title)}</span>
+              <span className="block text-xs leading-snug text-muted-foreground">
+                {m(description)}
+              </span>
+              {!tailscale && terminalSelected && scope === AuthTerminalOperateScope ? (
+                <span className="block text-xs text-warning">
+                  {gt`Terminal commands can read or change files within the server account’s permissions.`}
+                </span>
+              ) : null}
+              {relayAdminSelected && scope === AuthRelayConfigureScope ? (
+                <span className="block text-xs text-warning">
+                  {gt`This client can change who can issue pairing credentials.`}
+                </span>
+              ) : null}
+            </span>
+          </label>
+        ),
+      )}
+    </div>
+  );
+
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2">
-      <Button
-        size="xs-multiline"
-        className="max-w-full"
-        variant="outline"
-        onClick={() => openUseInAnotherApp(environmentId)}
-      >
-        <PlugIcon className="size-3" />
-        <T>Use in another app (MCP)</T>
-      </Button>
-      <Button
-        size="xs-multiline"
-        className="max-w-full"
-        variant="destructive-outline"
-        disabled={isRevokingOtherClients || !canRevokeOtherClients(clientSessions)}
-        onClick={() => void onRevokeOtherClients()}
-      >
-        {isRevokingOtherClients ? gt`Revoking…` : gt`Revoke others`}
-      </Button>
+    <>
       {pairingDenial !== undefined ? (
-        <ManagedControl reason={pairingDenial}>
-          <Button size="xs-multiline" className="max-w-full" variant="default" disabled>
-            <PlusIcon className="size-3" />
-            <T>Create link</T>
-          </Button>
-        </ManagedControl>
+        <ManagedControl reason={pairingDenial}>{trigger}</ManagedControl>
       ) : null}
       <Dialog
         open={dialogOpen && pairingDenial === undefined}
         onOpenChange={handlePairingDialogOpenChange}
       >
-        {pairingDenial === undefined ? (
-          <DialogTrigger
-            render={
-              <Button size="xs-multiline" className="max-w-full" variant="default">
-                <PlusIcon className="size-3" />
-                <T>Create link</T>
-              </Button>
-            }
-          />
-        ) : null}
+        {pairingDenial === undefined ? <DialogTrigger render={trigger} /> : null}
         <DialogPopup className="max-w-md">
           <DialogHeader>
             <DialogTitle>
-              <T>Create pairing link</T>
+              {tailscale ? gt`Pair over Tailscale` : gt`Create pairing link`}
             </DialogTitle>
             <DialogDescription>
-              <T>
-                Generate a one-time link that another device can use to pair with this backend as an
-                authorized client.
-              </T>
+              {tailscale ? (
+                gt`Create a one-time QR code for a device on your tailnet.`
+              ) : (
+                <T>
+                  Generate a one-time link that another device can use to pair with this backend as
+                  an authorized client.
+                </T>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -749,7 +863,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
               />
             </label>
             <section className="space-y-3">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-xs font-medium text-foreground">
                     <T>Permissions</T>
@@ -758,76 +872,46 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                     <T>Limit what the paired client can do.</T>
                   </p>
                 </div>
-                <div className="flex gap-1">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={isCreatingPairingLink}
-                    onClick={() =>
-                      setPairingScopes(
-                        [
-                          AuthOrchestrationReadScope,
-                          AuthFilesystemReadScope,
-                          AuthDiagnosticsReadScope,
-                          AuthTerminalReadScope,
-                        ].filter((scope) => delegatableScopes.includes(scope)),
-                      )
-                    }
-                  >
+                <ToggleGroup
+                  aria-label={gt`Permissions`}
+                  value={
+                    matchesPreset(readOnlyScopes)
+                      ? ["read-only"]
+                      : matchesPreset(standardScopes)
+                        ? ["standard"]
+                        : []
+                  }
+                  disabled={isCreatingPairingLink}
+                  onValueChange={([preset]) => {
+                    if (preset === "read-only") setPairingScopes(readOnlyScopes);
+                    if (preset === "standard") setPairingScopes(standardScopes);
+                  }}
+                >
+                  <Toggle value="read-only">
                     <T>Read only</T>
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={isCreatingPairingLink}
-                    onClick={() =>
-                      setPairingScopes(
-                        AuthStandardClientScopes.filter((scope) =>
-                          delegatableScopes.includes(scope),
-                        ),
-                      )
-                    }
-                  >
-                    {gt({ context: "standard permission preset" })`Standard`}
-                  </Button>
-                </div>
+                  </Toggle>
+                  <Toggle value="standard">{gt({
+                    context: "standard permission preset",
+                  })`Standard`}</Toggle>
+                </ToggleGroup>
               </div>
-              <div className="divide-y divide-border/60 rounded-lg border border-input bg-muted/25">
-                {PAIRING_SCOPE_OPTIONS.filter(({ scope }) => delegatableScopes.includes(scope)).map(
-                  ({ scope, title, description }) => (
-                    <label
-                      key={scope}
-                      className="flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors hover:bg-muted/40"
-                    >
-                      <Checkbox
-                        className="mt-0.5"
-                        checked={pairingScopes.includes(scope)}
-                        disabled={isCreatingPairingLink}
-                        onCheckedChange={(checked) => togglePairingScope(scope, checked === true)}
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-medium text-foreground">
-                          {m(title)}
-                        </span>
-                        <span className="block text-xs leading-snug text-muted-foreground">
-                          {m(description)}
-                        </span>
-                        {terminalSelected && scope === AuthTerminalOperateScope ? (
-                          <span className="block text-xs text-warning">
-                            {gt`Terminal commands can read or change files within the server account’s permissions.`}
-                          </span>
-                        ) : null}
-                        {relayAdminSelected && scope === AuthRelayConfigureScope ? (
-                          <span className="block text-xs text-warning">
-                            {gt`This client can change who can issue pairing credentials.`}
-                          </span>
-                        ) : null}
-                      </span>
-                    </label>
-                  ),
-                )}
-              </div>
-              {selectedScopes.length === 0 ? (
+              {tailscale ? (
+                <details>
+                  <summary className="cursor-pointer text-xs text-muted-foreground">
+                    <T>Customize permissions</T>
+                  </summary>
+                  <div className="mt-2">{scopeOptions}</div>
+                </details>
+              ) : (
+                scopeOptions
+              )}
+              {tailscale && terminalSelected ? (
+                <p className="text-xs text-warning">
+                  {selectedScopes.includes(AuthAccessWriteScope)
+                    ? gt`This device can run commands, change files, and manage access for other devices.`
+                    : gt`Terminal commands can read or change files within the server account’s permissions.`}
+                </p>
+              ) : selectedScopes.length === 0 ? (
                 <p className="text-xs text-destructive">
                   <T>Select at least one permission.</T>
                 </p>
@@ -842,7 +926,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
             <Button
               variant="outline"
               disabled={isCreatingPairingLink}
-              onClick={() => setDialogOpen(false)}
+              onClick={() => handlePairingDialogOpenChange(false)}
             >
               <T>Cancel</T>
             </Button>
@@ -850,23 +934,28 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
               disabled={isCreatingPairingLink || selectedScopes.length === 0}
               onClick={() => void handleCreatePairingLink()}
             >
-              {isCreatingPairingLink ? gt`Creating…` : gt`Create link`}
+              {isCreatingPairingLink
+                ? gt`Creating…`
+                : tailscale
+                  ? gt`Show QR code`
+                  : gt`Create link`}
             </Button>
           </DialogFooter>
         </DialogPopup>
       </Dialog>
-    </div>
+    </>
   );
 });
 
 type PairingClientsListProps = {
+  environmentId?: EnvironmentId | undefined;
   servedByEnvironment: boolean;
   endpointUrl: string | null | undefined;
   endpoints: ReadonlyArray<AdvertisedEndpoint>;
   defaultEndpointKey: string | null;
   isLoading: boolean;
   pairingLinks: ReadonlyArray<ServerPairingLinkRecord>;
-  createdPairingCredentials: ReadonlyMap<string, string>;
+  createdPairingCredentials: ReadonlyMap<string, CreatedPairingCredential>;
   sharedPairingLinkId: string | null;
   clientSessions: ReadonlyArray<ServerClientSessionRecord>;
   revokingPairingLinkId: string | null;
@@ -877,6 +966,7 @@ type PairingClientsListProps = {
 };
 
 export const PairingClientsList = memo(function PairingClientsList({
+  environmentId,
   servedByEnvironment,
   endpointUrl,
   endpoints,
@@ -897,8 +987,9 @@ export const PairingClientsList = memo(function PairingClientsList({
       {pairingLinks.map((pairingLink) => (
         <PairingLinkListRow
           key={pairingLink.id}
+          environmentId={environmentId}
           pairingLink={pairingLink}
-          credential={createdPairingCredentials.get(pairingLink.id)}
+          created={createdPairingCredentials.get(pairingLink.id)}
           defaultShareOpen={pairingLink.id === sharedPairingLinkId}
           servedByEnvironment={servedByEnvironment}
           endpointUrl={endpointUrl}
@@ -935,27 +1026,15 @@ type AdvertisedEndpointListRowProps = {
   endpoint: AdvertisedEndpoint;
   isDefault: boolean;
   onSetDefault: (endpoint: AdvertisedEndpoint) => void;
-  onSetupTailscaleServe: (endpoint: AdvertisedEndpoint) => void;
-  onDisableTailscaleServe: (endpoint: AdvertisedEndpoint) => void;
-  isUpdatingTailscaleServe: boolean;
 };
 
 export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow({
   endpoint,
   isDefault,
   onSetDefault,
-  onSetupTailscaleServe,
-  onDisableTailscaleServe,
-  isUpdatingTailscaleServe,
 }: AdvertisedEndpointListRowProps) {
   const gt = useGT();
   const isAvailable = endpoint.status === "available";
-  const needsTailscaleSetup = isTailscaleHttpsEndpoint(endpoint) && endpoint.status !== "available";
-  const canDisableTailscaleServe =
-    isTailscaleHttpsEndpoint(endpoint) && endpoint.status === "available";
-  const shouldShowEndpointUrl = !needsTailscaleSetup;
-  const m = useMessages();
-  const remoteDenial = managedCapabilityDenial(usePrimaryManagedPolicy(), "remoteClients", m);
   return (
     <div className={endpointRowClassName(isAvailable)}>
       {isDefault ? (
@@ -966,16 +1045,14 @@ export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow
           <h3 className="shrink-0 text-sm leading-5 font-medium text-foreground">
             {endpoint.label}
           </h3>
-          {shouldShowEndpointUrl ? (
-            <SharedTooltipTrigger
-              render={
-                <p className="min-w-0 truncate text-xs leading-5 text-muted-foreground">
-                  {endpoint.httpBaseUrl}
-                </p>
-              }
-              label={endpoint.httpBaseUrl}
-            />
-          ) : null}
+          <SharedTooltipTrigger
+            render={
+              <p className="min-w-0 truncate text-xs leading-5 text-muted-foreground">
+                {endpoint.httpBaseUrl}
+              </p>
+            }
+            label={endpoint.httpBaseUrl}
+          />
           {!isAvailable ? (
             <span className="inline-flex h-6 shrink-0 items-center rounded-md border border-border/70 px-1.5 text-3xs text-muted-foreground">
               <T>Setup required</T>
@@ -988,29 +1065,7 @@ export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow
               {gt({ context: "default endpoint badge" })`Default`}
             </span>
           ) : null}
-          {needsTailscaleSetup ? (
-            <ManagedControl reason={remoteDenial}>
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => onSetupTailscaleServe(endpoint)}
-                disabled={isUpdatingTailscaleServe || remoteDenial !== undefined}
-              >
-                {isUpdatingTailscaleServe ? gt`Restarting…` : gt({ context: "verb" })`Setup`}
-              </Button>
-            </ManagedControl>
-          ) : null}
-          {canDisableTailscaleServe ? (
-            <Button
-              size="xs"
-              variant="destructive-outline"
-              onClick={() => onDisableTailscaleServe(endpoint)}
-              disabled={isUpdatingTailscaleServe}
-            >
-              {isUpdatingTailscaleServe ? gt`Restarting…` : gt`Disable`}
-            </Button>
-          ) : null}
-          {!needsTailscaleSetup && !isDefault ? (
+          {!isDefault ? (
             <Button size="xs" variant="outline" onClick={() => onSetDefault(endpoint)}>
               <T>Set as default</T>
             </Button>

@@ -332,7 +332,9 @@ describe("connection onboarding", () => {
       const before = yield* registerSwitchedOffEnvironment;
 
       const error = yield* onboarding
-        .registerPairing({ host: "attacker.example.test", pairingCode: "pairing-token" })
+        .registerPairing({
+          pairingUrl: `https://attacker.example.test/pair#token=pairing-token&environmentId=${PAIRED_ENVIRONMENT_ID}`,
+        })
         .pipe(Effect.flip);
 
       expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
@@ -614,14 +616,23 @@ describe("connection onboarding", () => {
     ),
   );
 
-  it.effect("refuses to add a route that reaches a different machine, keeping the code", () =>
+  it.effect.each([
+    {
+      host: "remote.example.test",
+      pairingCode: "pairing-token",
+      expectedEnvironmentId: EnvironmentId.make("some-other-machine"),
+    },
+    {
+      pairingUrl:
+        "https://app.t3.codes/pair?host=remote.example.test#token=pairing-token&environmentId=some-other-machine",
+    },
+  ])("refuses a different machine before sending the pairing code ($host)", (input) =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
-      const error = yield* preparePairingRegistration({
-        host: "remote.example.test",
-        pairingCode: "pairing-token",
-        expectedEnvironmentId: EnvironmentId.make("some-other-machine"),
-      }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls)), Effect.flip);
+      const error = yield* preparePairingRegistration(input).pipe(
+        Effect.provide(layerPairingOnboarding(undefined, calls)),
+        Effect.flip,
+      );
       expect(error).toMatchObject({ reason: "configuration" });
       expect(error.message).toContain("different machine");
       expect(calls.map((call) => call.url)).toEqual([

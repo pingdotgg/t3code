@@ -1,8 +1,12 @@
+import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
 import { describe, expect, it } from "vite-plus/test";
 import {
   isServerNetworkAccessible,
   resolveCurrentOriginPairingUrl,
   selectQrEndpointOption,
+  selectPairingEndpoint,
+  serverTailscaleEndpoint,
+  resolveAdvertisedEndpointPairingUrl,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
 
@@ -38,10 +42,33 @@ describe("resolveCurrentOriginPairingUrl", () => {
   it.each([
     ["t3code://app/settings/connections", null],
     ["http://127.0.0.1:3774/settings", null],
-    ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],
+    ["https://host.example.ts.net/settings", null],
+    ["https://host.example.com/settings", "https://host.example.com/pair#token=abc"],
   ])("from %s", (href, expected) => {
     expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
   });
+});
+
+it("pairs over the host's HTTPS route by default and preserves an explicit LAN choice", () => {
+  const lan = createAdvertisedEndpoint({
+    id: "desktop-lan:http://192.168.1.42:3773",
+    provider: { id: "desktop-core", label: "Desktop", kind: "core", isAddon: false },
+    source: "desktop-core",
+    label: "Local network",
+    httpBaseUrl: "http://192.168.1.42:3773",
+    isDefault: true,
+    reachability: "lan",
+  });
+  const tailscale = serverTailscaleEndpoint([
+    { kind: "tailnet", httpBaseUrl: "http://100.64.1.10:3773/" },
+    { kind: "tailnet", httpBaseUrl: "https://box.test.ts.net:8443/" },
+  ]);
+  if (!tailscale) throw new Error("Expected a Tailscale endpoint");
+  const endpoints = [lan, tailscale];
+  expect(selectPairingEndpoint(endpoints)).toBe(tailscale);
+  expect(selectPairingEndpoint(endpoints, "desktop-core:lan:http")).toBe(lan);
+  const link = new URL(resolveAdvertisedEndpointPairingUrl(tailscale, "PAIRCODE", "this-host"));
+  expect(link.hash).toBe("#token=PAIRCODE&environmentId=this-host");
 });
 
 describe("selectQrEndpointOption", () => {

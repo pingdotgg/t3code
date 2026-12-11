@@ -11,7 +11,7 @@ import type {
   BrowserImportSourceId,
 } from "./browserImport.ts";
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
-import { AdvertisedEndpoint } from "./remoteAccess.ts";
+import { AdvertisedEndpoint, TailscaleServeStatus } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import type { EditorId } from "./editor.ts";
@@ -521,12 +521,20 @@ export const DesktopServerExposureModeSchema = Schema.Literals([
   "network-accessible",
 ]);
 
+export const DesktopTailscaleServeStatus = Schema.Union([
+  TailscaleServeStatus,
+  Schema.Literal("wsl-forwarding"),
+]);
+export type DesktopTailscaleServeStatus = typeof DesktopTailscaleServeStatus.Type;
+
 export interface DesktopServerExposureState {
   mode: DesktopServerExposureMode;
   endpointUrl: string | null;
   advertisedHost: string | null;
   tailscaleServeEnabled: boolean;
   tailscaleServePort: number;
+  tailscaleServeStatus?: DesktopTailscaleServeStatus;
+  tailscalePendingCleanup?: readonly string[];
 }
 
 export const DesktopServerExposureStateSchema = Schema.Struct({
@@ -535,6 +543,8 @@ export const DesktopServerExposureStateSchema = Schema.Struct({
   advertisedHost: Schema.NullOr(Schema.String),
   tailscaleServeEnabled: Schema.Boolean,
   tailscaleServePort: Schema.Number,
+  tailscaleServeStatus: Schema.optionalKey(DesktopTailscaleServeStatus),
+  tailscalePendingCleanup: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 export interface PickFolderOptions {
@@ -1123,6 +1133,20 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopTailscalePeer = Schema.Struct({
+  nodeId: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+  environmentId: EnvironmentId,
+});
+export type DesktopTailscalePeer = typeof DesktopTailscalePeer.Type;
+
+export const DesktopTailscaleDiscovery = Schema.Struct({
+  self: DesktopTailscalePeer,
+  peers: Schema.Array(DesktopTailscalePeer),
+  limited: Schema.Boolean,
+});
+export type DesktopTailscaleDiscovery = typeof DesktopTailscaleDiscovery.Type;
+
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
@@ -1218,6 +1242,7 @@ export interface DesktopBridge {
     readonly port?: number;
   }) => Promise<DesktopServerExposureState>;
   getAdvertisedEndpoints: () => Promise<readonly AdvertisedEndpoint[]>;
+  discoverTailscalePeers: (check?: DesktopTailscalePeer) => Promise<DesktopTailscaleDiscovery>;
   getWslState: () => Promise<DesktopWslState>;
   setWslBackendEnabled: (enabled: boolean) => Promise<DesktopWslState>;
   setWslDistro: (distro: string | null) => Promise<DesktopWslState>;

@@ -75,3 +75,15 @@ export function createAdvertisedEndpoint(input: CreateAdvertisedEndpointInput): 
     ...(input.description === undefined ? {} : { description: input.description }),
   };
 }
+
+/** A Tailscale HTTPS address counts as verified only while the desktop still advertises it. */
+export const advertisesTailscaleUrl = (
+  endpoints: ReadonlyArray<AdvertisedEndpoint>,
+  url: string,
+): boolean =>
+  endpoints.some(
+    (endpoint) =>
+      endpoint.status === "available" &&
+      endpoint.provider.id === "tailscale" &&
+      endpoint.httpBaseUrl === url,
+  );

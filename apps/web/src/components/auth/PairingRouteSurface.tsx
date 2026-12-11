@@ -11,7 +11,7 @@ import {
   submitServerAuthCredential,
 } from "../../environments/primary";
 import { readHostedPairingRequest } from "../../hostedPairing";
-import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import { pairingLinkIdentity, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
@@ -42,6 +42,7 @@ export function PairingRouteSurface({
   const gt = useGT();
   const messages = useMessages();
   const [autoPairToken] = useState(peekPairingTokenFromUrl);
+  const [link] = useState(() => pairingLinkIdentity(new URL(window.location.href)));
   const [credential, setCredential] = useState(autoPairToken ?? "");
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -51,7 +52,10 @@ export function PairingRouteSurface({
     setIsSubmitting(true);
     setErrorMessage("");
 
-    const submitError = await submitServerAuthCredential(nextCredential).then(
+    const submitError = await submitServerAuthCredential(
+      nextCredential,
+      nextCredential === autoPairToken ? link.linkEnvironmentId : undefined,
+    ).then(
       () => null,
       (error) => errorMessageFromUnknown(error),
     );
@@ -200,6 +204,7 @@ export function HostedPairingRouteSurface() {
     const result = await connectPairingEnvironment({
       host: request.host,
       pairingCode: request.token,
+      ...(request.linkEnvironmentId ? { linkEnvironmentId: request.linkEnvironmentId } : {}),
     });
     if (result._tag === "Success") {
       setStatus("paired");

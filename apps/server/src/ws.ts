@@ -398,7 +398,9 @@ const withLateConfigDiscovery = <E, R>(
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
-  directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve"> & {
+    readonly serveChanges?: ReturnType<typeof DirectEndpoints.serveDiscovery>;
+  },
   environmentLabel: Effect.Effect<string>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
   options?: { readonly discoveryDeltas?: boolean },
@@ -453,8 +455,14 @@ const withLateConfigDiscovery = <E, R>(
   );
 
   const lateDirectEndpoints = Stream.fromEffect(directEndpoints.resolve()).pipe(
+    Stream.map((endpoints) => ({ endpoints, status: config.tailscaleServeStatus })),
+    Stream.concat(directEndpoints.serveChanges ?? Stream.empty),
     Stream.catchCause(() => Stream.empty),
-    Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
+    Stream.map(({ endpoints, status }) => ({
+      type: "directEndpointsResolved" as const,
+      endpoints,
+      status,
+    })),
   );
 
   // A Git check that timed out during the snapshot left scratch off; deliver it once Git answers.
@@ -511,10 +519,17 @@ const withLateConfigDiscovery = <E, R>(
             ];
           }
           case "directEndpointsResolved": {
-            if (JSON.stringify(current.directEndpoints ?? []) === JSON.stringify(event.endpoints)) {
+            if (
+              current.tailscaleServeStatus === event.status &&
+              JSON.stringify(current.directEndpoints ?? []) === JSON.stringify(event.endpoints)
+            ) {
               return [current, []];
             }
-            const next = { ...current, directEndpoints: event.endpoints };
+            const payload = {
+              directEndpoints: event.endpoints,
+              ...(event.status === undefined ? {} : { tailscaleServeStatus: event.status }),
+            };
+            const next = { ...current, ...payload };
             return [
               next,
               [
@@ -522,7 +537,7 @@ const withLateConfigDiscovery = <E, R>(
                   ? {
                       version: 1,
                       type: "discoveryUpdated",
-                      payload: { directEndpoints: event.endpoints },
+                      payload,
                     }
                   : { version: 1, type: "snapshot", config: next },
               ],
@@ -2511,6 +2526,9 @@ export const layerWsRpc = (
           issues: keybindingsConfig.issues,
           providers,
           ...discovery,
+          ...(config.tailscaleServeEnabled
+            ? { tailscaleServeStatus: yield* directEndpoints.serveStatus }
+            : {}),
           observability: {
             logsDirectoryPath: config.logsDir,
             localTracingEnabled: true,
@@ -4595,7 +4613,12 @@ export const layerWsRpc = (
                     externalLauncher.resolveSettledFileManagerRevealKind(),
                 },
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
-                { resolve: () => directDiscovery.settled },
+                {
+                  resolve: () => directDiscovery.settled,
+                  ...(config.tailscaleServeStatus === undefined
+                    ? {}
+                    : { serveChanges: DirectEndpoints.serveDiscovery(directEndpoints) }),
+                },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 managedFolders.settledScratchRoot,
                 { discoveryDeltas: input.discoveryDeltas === true },

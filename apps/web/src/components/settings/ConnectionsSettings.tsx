@@ -21,6 +21,7 @@ import {
   type AdvertisedEndpoint,
   type DesktopServerExposureState,
   type DesktopWslState,
+  type DesktopTailscaleServeStatus,
   EnvironmentId,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
@@ -38,7 +39,7 @@ import {
   applyWslEnableSelection,
   connectDeviceName,
   isWslSettingsRowVisible,
-  missingTailscaleEndpointDescription,
+  serverTailscaleEndpoint,
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
@@ -86,9 +87,9 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
+import { CommandBlock } from "../CommandBlock";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { type ServerClientSessionRecord } from "~/environments/primary";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -110,6 +111,7 @@ import {
 import { useEnvironmentQuery } from "~/state/query";
 import {
   desktopNetworkAccessStateAtom,
+  rememberTailscaleSetup,
   refreshDesktopNetworkAccessState,
 } from "~/state/desktopNetworkAccess";
 import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/desktopWslState";
@@ -146,6 +148,8 @@ import {
 import {
   AdvertisedEndpointListRow,
   AuthorizedClientsHeaderAction,
+  CreatePairingLinkButton,
+  type CreatedPairingCredential,
   NetworkAccessDescription,
   PairingClientsList,
 } from "./AuthorizedClientsSettings";
@@ -156,6 +160,8 @@ import {
   LocalEnvironmentMcpUrlRow,
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
+import { TailscaleDesktops } from "./TailscaleDesktops";
+import { TailscalePhonePairing } from "./TailscalePhonePairing";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 import {
   type ConnectDeviceRevokeRequest,
@@ -170,6 +176,64 @@ const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 // Colons are invalid in distro names, keeping picker sentinels collision-free.
 const BACKEND_VALUE_DEFAULT_WSL = "backend:default-wsl";
 const BACKEND_VALUE_WSL_OFF = "backend:wsl-off";
+
+function TailscaleSetupHint({
+  status,
+  linux,
+}: {
+  status: DesktopTailscaleServeStatus | undefined;
+  linux: boolean;
+}) {
+  const gt = useGT();
+  switch (status) {
+    case "cli-unavailable":
+      return (
+        <InlineButton
+          render={
+            <a href="https://tailscale.com/download" target="_blank" rel="noreferrer noopener" />
+          }
+        >
+          <T>Install Tailscale on the host and sign in.</T>
+        </InlineButton>
+      );
+    case "not-logged-in":
+    case "not-running":
+      return gt`Start Tailscale on the host and sign in.`;
+    case "permission-denied":
+      return linux
+        ? gt`Run this command on the host as the user who runs T3 Code. T3 Code retries automatically.`
+        : gt`Allow T3 Code to use Tailscale Serve on the host.`;
+    case "port-in-use":
+      return gt`Another app uses this HTTPS port. Choose a different port.`;
+    case "no-dns":
+    case "https-disabled":
+      return (
+        <InlineButton
+          render={
+            <a
+              href="https://login.tailscale.com/admin/dns"
+              target="_blank"
+              rel="noreferrer noopener"
+            />
+          }
+        >
+          {status === "no-dns"
+            ? gt`Enable MagicDNS in your tailnet’s DNS settings.`
+            : gt`Enable HTTPS certificates in your tailnet’s DNS settings.`}
+        </InlineButton>
+      );
+    case "starting":
+      return gt`Starting Tailscale Serve…`;
+    case "configured":
+      return gt`Waiting for HTTPS. The first certificate can take a moment. If this continues, check that the host can resolve its MagicDNS name.`;
+    case "wsl-forwarding":
+      return gt`Windows cannot reach WSL. Enable localhost forwarding in WSL and restart WSL.`;
+    case "unsupported-target":
+      return gt`Set the server host to 127.0.0.1 to use Tailscale Serve.`;
+    default:
+      return gt`Check Tailscale, MagicDNS, and HTTPS certificates on the host.`;
+  }
+}
 
 // Subscribes on its own so desktop download progress does not re-render the page.
 function LocalVersionStatusLabel() {
@@ -357,13 +421,11 @@ function ConnectionsSettingsContent({
     string | null
   >(null);
   const [createdPairingCredentials, setCreatedPairingCredentials] = useState<
-    ReadonlyMap<string, string>
+    ReadonlyMap<string, CreatedPairingCredential>
   >(() => new Map());
-  const [newestPairingLinkId, setNewestPairingLinkId] = useState<string | null>(null);
-  const handlePairingLinkCreated = (created: AuthPairingCredentialResult) => {
-    setCreatedPairingCredentials((current) => new Map(current).set(created.id, created.credential));
-    setNewestPairingLinkId(created.id);
-  };
+  const [newestPairing, setNewestPairing] = useState<{ id: string; tailscale: boolean } | null>(
+    null,
+  );
   const [revokingDesktopPairingLinkId, setRevokingDesktopPairingLinkId] = useState<string | null>(
     null,
   );
@@ -413,8 +475,7 @@ function ConnectionsSettingsContent({
     | { readonly kind: "wsl-only"; readonly nextValue: boolean };
   const [pendingWslChange, setPendingWslChange] = useState<PendingWslChange | null>(null);
   const isWslConfirmDialogOpen = pendingWslChange !== null;
-  const [pendingTailscaleServeEndpoint, setPendingTailscaleServeEndpoint] =
-    useState<AdvertisedEndpoint | null>(null);
+  const [tailscaleSetupOpen, setTailscaleSetupOpen] = useState(false);
   const [disableTailscaleServeDialogOpen, setDisableTailscaleServeDialogOpen] = useState(false);
   const [tailscaleServePortInput, setTailscaleServePortInput] = useState(
     String(DEFAULT_TAILSCALE_SERVE_PORT),
@@ -425,7 +486,7 @@ function ConnectionsSettingsContent({
   const primaryServerConfig = primaryEnvironment?.serverConfig ?? null;
   // Turning remote access off stays possible; only the way in is managed.
   const remoteClientsDenial = managedCapabilityDenial(
-    primaryServerConfig?.managedPolicy,
+    accessEnvironment?.serverConfig?.managedPolicy,
     "remoteClients",
     m,
   );
@@ -477,6 +538,26 @@ function ConnectionsSettingsContent({
   const desktopServerExposureState = desktopNetworkAccess.data?.serverExposureState ?? null;
   const desktopAdvertisedEndpoints =
     desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
+  const accessServerConfig = accessEnvironment?.serverConfig ?? null;
+  const managesDesktop = canManageLocalBackend && desktopBridge !== undefined;
+  const hostServeStatus = managesDesktop
+    ? desktopServerExposureState?.tailscaleServeStatus
+    : undefined;
+  const serveStatus = accessServerConfig?.tailscaleServeStatus ?? hostServeStatus;
+  const tailscaleEnabled = managesDesktop
+    ? desktopServerExposureState?.tailscaleServeEnabled === true
+    : serveStatus !== undefined;
+  const desktopTailscaleEndpoint =
+    desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
+  // Older hosts advertise a URL after a descriptor probe alone, without checking other handlers.
+  const tailscaleHttpsEndpoint =
+    accessServerConfig?.tailscaleServeStatus === "configured"
+      ? serverTailscaleEndpoint(accessServerConfig.directEndpoints, m)
+      : hostServeStatus === "configured" &&
+          tailscaleEnabled &&
+          desktopTailscaleEndpoint?.status === "available"
+        ? desktopTailscaleEndpoint
+        : null;
   const desktopServerExposureError =
     desktopServerExposureMutationError ?? desktopNetworkAccess.error;
   const desktopAccessManagementError =
@@ -516,7 +597,7 @@ function ConnectionsSettingsContent({
     parsedTailscaleServePort <= 65_535;
 
   const pendingTailscaleServeBaseUrl = resolveTailscaleServeBaseUrl(
-    pendingTailscaleServeEndpoint,
+    desktopTailscaleEndpoint,
     parsedTailscaleServePort,
     isTailscaleServePortValid,
   );
@@ -559,86 +640,53 @@ function ConnectionsSettingsContent({
     void handleDesktopServerExposureChange(checked);
   };
 
-  const handleConfirmTailscaleServeSetup = async () => {
+  const changeTailscaleServe = async (enabled: boolean) => {
     if (
       !desktopBridge ||
+      !canManageLocalBackend ||
       primaryEnvironmentId === null ||
-      !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
+      !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope) ||
+      (enabled && (!isTailscaleServePortValid || remoteClientsDenial !== undefined))
     )
       return;
-    if (!isTailscaleServePortValid) return;
     setIsUpdatingTailscaleServe(true);
-    setDesktopServerExposureMutationError(null);
-    const settled = await settlePromise(async () => {
-      await desktopBridge.setTailscaleServeEnabled({
-        enabled: true,
-        port: parsedTailscaleServePort,
-      });
-      refreshDesktopNetworkAccessState();
-      setPendingTailscaleServeEndpoint(null);
-    });
+    rememberTailscaleSetup(true);
+    const settled = await settlePromise(() =>
+      desktopBridge.setTailscaleServeEnabled({
+        enabled,
+        ...(enabled ? { port: parsedTailscaleServePort } : {}),
+      }),
+    );
     if (settled._tag === "Failure") {
+      rememberTailscaleSetup(false);
       const error = Cause.squash(settled.cause);
-      const message =
-        error instanceof Error
-          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-          : gt`Failed to configure Tailscale HTTPS.`;
-      setDesktopServerExposureMutationError(message);
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Could not set up Tailscale HTTPS`,
-          description: message,
+          title: enabled
+            ? gt`Could not set up Tailscale HTTPS`
+            : gt`Could not disable Tailscale HTTPS`,
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+              : enabled
+                ? gt`Failed to configure Tailscale HTTPS.`
+                : gt`Failed to disable Tailscale HTTPS.`,
         }),
       );
+    } else {
+      refreshDesktopNetworkAccessState();
+      setTailscaleSetupOpen(false);
+      setDisableTailscaleServeDialogOpen(false);
     }
     setIsUpdatingTailscaleServe(false);
   };
 
-  const handleStartTailscaleServeSetup = (endpoint: AdvertisedEndpoint) => {
+  const handleStartTailscaleServeSetup = () => {
     setTailscaleServePortInput(
       String(desktopServerExposureState?.tailscaleServePort ?? DEFAULT_TAILSCALE_SERVE_PORT),
     );
-    setPendingTailscaleServeEndpoint(endpoint);
-  };
-
-  const handleConfirmTailscaleServeDisable = async () => {
-    if (
-      !desktopBridge ||
-      primaryEnvironmentId === null ||
-      !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
-    )
-      return;
-    setIsUpdatingTailscaleServe(true);
-    setDesktopServerExposureMutationError(null);
-    const settled = await settlePromise(async () => {
-      await desktopBridge.setTailscaleServeEnabled({
-        enabled: false,
-        port: desktopServerExposureState?.tailscaleServePort ?? DEFAULT_TAILSCALE_SERVE_PORT,
-      });
-      refreshDesktopNetworkAccessState();
-      setDisableTailscaleServeDialogOpen(false);
-    });
-    if (settled._tag === "Failure") {
-      const error = Cause.squash(settled.cause);
-      const message =
-        error instanceof Error
-          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-          : gt`Failed to disable Tailscale HTTPS.`;
-      setDesktopServerExposureMutationError(message);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not disable Tailscale HTTPS`,
-          description: message,
-        }),
-      );
-    }
-    setIsUpdatingTailscaleServe(false);
-  };
-
-  const handleStartTailscaleServeDisable = (_endpoint: AdvertisedEndpoint) => {
-    setDisableTailscaleServeDialogOpen(true);
+    setTailscaleSetupOpen(true);
   };
 
   const handleRevokeDesktopPairingLink = async (id: string) => {
@@ -852,7 +900,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       void handleRevokeOtherDesktopClients();
     }
   };
-  const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
     : [];
@@ -863,12 +910,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     visibleDesktopNetworkAdvertisedEndpoints,
     defaultAdvertisedEndpointKey,
   );
-  const defaultDesktopAdvertisedEndpoint =
-    defaultDesktopNetworkAdvertisedEndpoint ??
-    selectPairingEndpoint(
-      tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],
-      defaultAdvertisedEndpointKey,
-    );
+  const defaultDesktopAdvertisedEndpoint = selectPairingEndpoint(
+    visibleDesktopAdvertisedEndpoints,
+    defaultAdvertisedEndpointKey,
+  );
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
     ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
     : null;
@@ -896,9 +941,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               endpoint={endpoint}
               isDefault={endpointKey === defaultDesktopAdvertisedEndpointKey}
               onSetDefault={handleSetDefaultAdvertisedEndpoint}
-              onSetupTailscaleServe={handleStartTailscaleServeSetup}
-              onDisableTailscaleServe={handleStartTailscaleServeDisable}
-              isUpdatingTailscaleServe={isUpdatingTailscaleServe}
             />
           );
         })
@@ -1150,51 +1192,194 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     );
   };
 
-  const renderTailscaleRow = () => (
-    <SettingsRow
-      title={searchableSetting("tailscale-https").title}
-      description={
-        tailscaleHttpsEndpoint
-          ? tailscaleHttpsEndpoint.status === "available"
-            ? tailscaleHttpsEndpoint.httpBaseUrl
-            : gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
-          : missingTailscaleEndpointDescription(desktopServerExposureState, m)
+  const pairingRoute = tailscaleHttpsEndpoint
+    ? {
+        url: tailscaleHttpsEndpoint.httpBaseUrl,
+        // Only Windows can check the route for a WSL-only backend.
+        ...(tailscaleHttpsEndpoint === desktopTailscaleEndpoint && desktopBridge
+          ? { desktopBridge }
+          : {}),
       }
-      control={
-        tailscaleHttpsEndpoint ? (
-          <Switch
-            checked={tailscaleHttpsEndpoint.status === "available"}
-            disabled={isUpdatingTailscaleServe}
-            onCheckedChange={(checked) => {
-              if (checked) {
-                handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
-                return;
-              }
-              handleStartTailscaleServeDisable(tailscaleHttpsEndpoint);
-            }}
-            aria-label={gt`Enable Tailscale HTTPS`}
-          />
-        ) : null
-      }
-      managed={tailscaleHttpsEndpoint?.status === "available" ? undefined : remoteClientsDenial}
-    />
-  );
+    : undefined;
+  const defaultPairingRoute =
+    defaultDesktopAdvertisedEndpoint === tailscaleHttpsEndpoint ? pairingRoute : undefined;
+  const handlePairingLinkCreated = (created: AuthPairingCredentialResult, tailscale = false) => {
+    const tailscaleUrl = (tailscale ? pairingRoute : defaultPairingRoute)?.url;
+    setCreatedPairingCredentials((current) =>
+      new Map(current).set(created.id, { credential: created.credential, tailscaleUrl }),
+    );
+    setNewestPairing({ id: created.id, tailscale });
+  };
+  const canFindDesktops =
+    desktopBridge?.discoverTailscalePeers !== undefined &&
+    primaryEnvironmentId !== null &&
+    primaryServerConfig?.environment.capabilities.tailscaleDesktopPairing === true &&
+    !isLocalEnvironmentDisabled();
+  const canPairDesktops = useEnvironmentScope(primaryEnvironmentId, AuthAccessWriteScope);
+  const renderTailscaleRow = () => {
+    const ready = tailscaleHttpsEndpoint !== null;
+    if (
+      !managesDesktop &&
+      !ready &&
+      !tailscaleEnabled &&
+      (!canMaintain ||
+        remoteClientsDenial !== undefined ||
+        accessServerConfig?.environment.capabilities.tailscaleSetup !== true)
+    )
+      return null;
+    const linux =
+      hostServeStatus === undefined && accessServerConfig?.environment.platform.os === "linux";
+    const pendingCleanup = managesDesktop
+      ? desktopServerExposureState?.tailscalePendingCleanup?.join(", ")
+      : undefined;
+    const description = ready ? (
+      <span className="select-text break-all">{tailscaleHttpsEndpoint.httpBaseUrl}</span>
+    ) : tailscaleEnabled ? (
+      <TailscaleSetupHint status={serveStatus} linux={linux} />
+    ) : pendingCleanup ? (
+      gt`Cleanup pending for ${{ addresses: pendingCleanup }}. Switch to the Tailscale profile that owns the route and restart T3 Code to finish removing it.`
+    ) : managesDesktop ? (
+      gt`Pair devices on your tailnet without opening LAN access.`
+    ) : (
+      gt`Run this command on the host to pair over HTTPS.`
+    );
+    const command =
+      !managesDesktop && !tailscaleEnabled && !ready
+        ? "t3 up --tailscale"
+        : serveStatus === "permission-denied" && linux
+          ? "sudo tailscale set --operator=$USER"
+          : null;
+    return (
+      <>
+        <SettingsRow
+          title={searchableSetting("tailscale-https").title}
+          description={description}
+          status={
+            command ? (
+              <CommandBlock command={command} className="mt-1 w-fit max-w-full py-1 text-xs" />
+            ) : null
+          }
+          control={
+            <div className="flex items-center gap-3">
+              {ready &&
+              managesDesktop &&
+              defaultDesktopAdvertisedEndpoint !== tailscaleHttpsEndpoint ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => handleSetDefaultAdvertisedEndpoint(tailscaleHttpsEndpoint)}
+                >
+                  <T>Set as default</T>
+                </Button>
+              ) : null}
+              {ready &&
+              managesDesktop &&
+              canFindDesktops &&
+              canPairDesktops &&
+              !remoteClientsDenial ? (
+                <TailscaleDesktops
+                  compact
+                  bridge={desktopBridge}
+                  environmentId={primaryEnvironmentId}
+                  saved={savedEnvironments}
+                />
+              ) : null}
+              {pairingRoute &&
+              managesDesktop &&
+              primaryEnvironmentId &&
+              canPairDesktops &&
+              !remoteClientsDenial &&
+              primaryServerConfig?.environment.capabilities.tailscalePhonePairing ? (
+                <TailscalePhonePairing
+                  environmentId={primaryEnvironmentId}
+                  route={pairingRoute}
+                  saved={savedEnvironments}
+                />
+              ) : null}
+              {ready && canReadAccess && canWriteAccess && accessEnvironmentId !== null ? (
+                <CreatePairingLinkButton
+                  tailscale
+                  pairingRoute={pairingRoute}
+                  environmentId={accessEnvironmentId}
+                  delegatableScopes={currentSessionScopes ?? []}
+                  onPairingLinkCreated={(created) => handlePairingLinkCreated(created, true)}
+                />
+              ) : null}
+              {managesDesktop && tailscaleEnabled && !ready ? (
+                <>
+                  {serveStatus === "port-in-use" ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={isUpdatingTailscaleServe || remoteClientsDenial !== undefined}
+                      onClick={handleStartTailscaleServeSetup}
+                    >
+                      <T>Change port</T>
+                    </Button>
+                  ) : hostServeStatus !== undefined || serveStatus === undefined ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={desktopNetworkAccess.isPending || isUpdatingTailscaleServe}
+                      onClick={refreshDesktopNetworkAccessState}
+                    >
+                      {desktopNetworkAccess.isPending ? gt`Checking…` : gt`Check again`}
+                    </Button>
+                  ) : null}
+                </>
+              ) : null}
+              {managesDesktop ? (
+                <Switch
+                  checked={tailscaleEnabled}
+                  disabled={
+                    !desktopServerExposureState ||
+                    isUpdatingTailscaleServe ||
+                    (!tailscaleEnabled && remoteClientsDenial !== undefined)
+                  }
+                  onCheckedChange={(checked) => {
+                    if (checked) handleStartTailscaleServeSetup();
+                    else setDisableTailscaleServeDialogOpen(true);
+                  }}
+                  aria-label={gt`Enable Tailscale HTTPS`}
+                />
+              ) : null}
+            </div>
+          }
+          managed={managesDesktop && !tailscaleEnabled ? remoteClientsDenial : undefined}
+        />
+        {ready &&
+        canReadAccess &&
+        newestPairing?.tailscale &&
+        newestPairingLink &&
+        createdPairingCredentials.get(newestPairingLink.id)?.tailscaleUrl ===
+          tailscaleHttpsEndpoint.httpBaseUrl
+          ? renderPairingClientsList([newestPairingLink], [], tailscaleHttpsEndpoint)
+          : null}
+      </>
+    );
+  };
   const newestPairingLink = visibleDesktopPairingLinks.find(
-    (pairingLink) => pairingLink.id === newestPairingLinkId,
+    (pairingLink) => pairingLink.id === newestPairing?.id,
   );
   const renderPairingClientsList = (
     pairingLinks: typeof visibleDesktopPairingLinks,
     clientSessions: typeof desktopClientSessions,
+    endpoint?: AdvertisedEndpoint,
   ) => (
     <PairingClientsList
+      environmentId={accessEnvironmentId ?? undefined}
       servedByEnvironment={isPrimaryAccess}
       endpointUrl={desktopServerExposureState?.endpointUrl}
-      endpoints={visibleDesktopAdvertisedEndpoints}
-      defaultEndpointKey={defaultDesktopAdvertisedEndpointKey}
+      endpoints={endpoint ? [endpoint] : visibleDesktopAdvertisedEndpoints}
+      defaultEndpointKey={
+        endpoint ? endpointDefaultPreferenceKey(endpoint) : defaultDesktopAdvertisedEndpointKey
+      }
       isLoading={isLoadingDesktopAccessManagement}
       pairingLinks={pairingLinks}
       createdPairingCredentials={createdPairingCredentials}
-      sharedPairingLinkId={newestPairingLinkId}
+      sharedPairingLinkId={
+        endpoint || !newestPairing?.tailscale ? (newestPairing?.id ?? null) : null
+      }
       clientSessions={clientSessions}
       revokingPairingLinkId={revokingDesktopPairingLinkId}
       revokingClientSessionId={revokingDesktopClientSessionId}
@@ -1232,7 +1417,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             }
           />
         ) : desktopServerExposureState ? (
-          gt`Limited to this machine.`
+          gt`LAN access is off.`
         ) : (
           gt`Loading…`
         )
@@ -1255,7 +1440,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           : isLocalBackendNetworkAccessible
             ? gt`Remote access is already configured. Change network exposure where the server starts.`
             : currentAuthPolicy === "loopback-browser"
-              ? gt`Only this machine can connect. Restart with a non-loopback host for remote pairing.`
+              ? gt`LAN access is off.`
               : gt`Network exposure information is unavailable.`
       }
       control={
@@ -1285,7 +1470,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     />
   );
 
-  const accessServerConfig = accessEnvironment?.serverConfig ?? null;
   const renameDialog = renameEnvironment ? (
     <RenameEnvironmentDialog
       open
@@ -1427,12 +1611,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <>
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
-                {renderTailscaleRow()}
                 {renderWslRow()}
               </>
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
             ) : null}
+            {renderTailscaleRow()}
             {canReadRelay || canManageRelay ? (
               <CloudLinkRow
                 environmentId={accessEnvironmentId}
@@ -1490,7 +1674,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               id="authorized-clients"
               title={gt`Authorized clients`}
               collapsedContent={
-                canReadAccess && newestPairingLink
+                canReadAccess && newestPairingLink && !newestPairing?.tailscale
                   ? renderPairingClientsList([newestPairingLink], [])
                   : undefined
               }
@@ -1502,6 +1686,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               control={
                 canWriteAccess ? (
                   <AuthorizedClientsHeaderAction
+                    pairingRoute={defaultPairingRoute}
                     environmentId={accessEnvironmentId}
                     delegatableScopes={currentSessionScopes ?? []}
                     onPairingLinkCreated={handlePairingLinkCreated}
@@ -1735,7 +1920,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 </AlertDialogClose>
                 <Button
                   variant="destructive"
-                  onClick={() => void handleConfirmTailscaleServeDisable()}
+                  onClick={() => void changeTailscaleServe(false)}
                   disabled={isUpdatingTailscaleServe || !canManageLocalBackend}
                 >
                   {isUpdatingTailscaleServe ? (
@@ -1751,10 +1936,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             </AlertDialogPopup>
           </AlertDialog>
           <Dialog
-            open={pendingTailscaleServeEndpoint !== null}
+            open={tailscaleSetupOpen && managesDesktop}
             onOpenChange={(open) => {
               if (isUpdatingTailscaleServe) return;
-              if (!open) setPendingTailscaleServeEndpoint(null);
+              setTailscaleSetupOpen(open);
             }}
           >
             <DialogPopup className="max-w-md">
@@ -1764,50 +1949,48 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 </DialogTitle>
                 <DialogDescription>
                   <T>
-                    T3 Code will restart the local backend with Tailscale Serve enabled and ask
-                    Tailscale to proxy HTTPS traffic to this backend.
+                    Connect both devices to the same tailnet. T3 Code will restart and return here
+                    for pairing.
                   </T>
                 </DialogDescription>
               </DialogHeader>
               <DialogPanel>
-                <label className="block">
-                  <span className="text-sm font-medium text-foreground">
-                    <T>HTTPS port</T>
-                  </span>
-                  <Input
-                    className="mt-2"
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={65_535}
-                    step={1}
-                    value={tailscaleServePortInput}
-                    onChange={(event) => setTailscaleServePortInput(event.target.value)}
-                    disabled={isUpdatingTailscaleServe}
-                  />
-                </label>
-                {!isTailscaleServePortValid ? (
-                  <p className="mt-2 text-xs text-destructive">
-                    <T>Enter a port from 1 to 65535.</T>
-                  </p>
-                ) : null}
-                <div className="rounded-md border border-border/70 bg-muted/20 px-3 py-2">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    <T>HTTPS endpoint</T>
-                  </p>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <p className="mt-1 truncate text-sm text-foreground">
-                          {pendingTailscaleServeBaseUrl ?? gt`Pending MagicDNS endpoint`}
-                        </p>
-                      }
+                <details
+                  open={
+                    tailscaleEnabled ||
+                    desktopServerExposureState?.tailscaleServePort !== DEFAULT_TAILSCALE_SERVE_PORT
+                  }
+                >
+                  <summary className="cursor-pointer text-sm font-medium">
+                    <T>Advanced</T>
+                  </summary>
+                  <label className="mt-3 block">
+                    <span className="text-sm font-medium text-foreground">
+                      <T>HTTPS port</T>
+                    </span>
+                    <Input
+                      className="mt-2"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={65_535}
+                      step={1}
+                      value={tailscaleServePortInput}
+                      onChange={(event) => setTailscaleServePortInput(event.target.value)}
+                      disabled={isUpdatingTailscaleServe}
                     />
-                    {pendingTailscaleServeBaseUrl ? (
-                      <TooltipPopup side="top">{pendingTailscaleServeBaseUrl}</TooltipPopup>
-                    ) : null}
-                  </Tooltip>
-                </div>
+                  </label>
+                  {!isTailscaleServePortValid ? (
+                    <p className="mt-2 text-xs text-destructive">
+                      <T>Enter a port from 1 to 65535.</T>
+                    </p>
+                  ) : null}
+                  {isTailscaleServePortValid && pendingTailscaleServeBaseUrl ? (
+                    <p className="mt-2 break-all text-xs text-muted-foreground">
+                      {pendingTailscaleServeBaseUrl}
+                    </p>
+                  ) : null}
+                </details>
               </DialogPanel>
               <DialogFooter>
                 <DialogClose
@@ -1817,8 +2000,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   <T>Cancel</T>
                 </DialogClose>
                 <Button
-                  onClick={() => void handleConfirmTailscaleServeSetup()}
-                  disabled={isUpdatingTailscaleServe || !isTailscaleServePortValid}
+                  onClick={() => void changeTailscaleServe(true)}
+                  disabled={
+                    isUpdatingTailscaleServe ||
+                    !isTailscaleServePortValid ||
+                    remoteClientsDenial !== undefined
+                  }
                 >
                   {isUpdatingTailscaleServe ? (
                     <>
@@ -1826,7 +2013,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                       <T>Restarting…</T>
                     </>
                   ) : (
-                    gt`Enable`
+                    gt`Restart and enable`
                   )}
                 </Button>
               </DialogFooter>
@@ -1880,7 +2067,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             {savedServerUpdateTargets.length > 0 ? (
               <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
             ) : null}
-            {/* Actions on several machines at once, such as linking several, go here. */}
+            {canFindDesktops &&
+            canPairDesktops &&
+            primaryServerConfig.tailscaleServeStatus === "configured" ? (
+              <TailscaleDesktops
+                bridge={desktopBridge}
+                environmentId={primaryEnvironmentId}
+                saved={savedEnvironments}
+              />
+            ) : null}
             <AddEnvironmentDialog
               key={addPrefill?.environmentId ?? "any"}
               open={addBackendDialogOpen || addPrefill !== null}

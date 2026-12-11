@@ -14,7 +14,7 @@ import {
   disableTailscaleServeTcp,
   readTailscaleServeRoutesTo,
   tailscaleServeOffArgs,
-  readTailscaleStatus,
+  readTailscaleServeStatus,
   type TailscaleServeRoute,
   type TailscaleStderrDiagnostic,
 } from "@t3tools/tailscale";
@@ -150,7 +150,7 @@ export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServ
   if (found.length === 0) return;
   // `off` acts on the machine's current name, so a web route under a former name stays.
   const currentName = found.some((route) => route.mount !== undefined && route.owner === undefined)
-    ? yield* readTailscaleStatus.pipe(
+    ? yield* readTailscaleServeStatus.pipe(
         Effect.map((status) => status.magicDnsName?.toLowerCase() ?? null),
         Effect.orElseSucceed(() => null),
       )

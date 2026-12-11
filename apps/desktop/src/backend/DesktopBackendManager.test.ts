@@ -1,3 +1,4 @@
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import {
   SERVER_EXIT_CODE_MANAGED_POLICY,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
@@ -447,6 +448,7 @@ describe("DesktopBackendManager", () => {
       const loopbackProbed = yield* Ref.make(false);
       const firstLoopbackProbe = yield* Deferred.make<void>();
       const forwarding = yield* Ref.make(false);
+      const status = yield* Ref.make<string | undefined>(undefined);
       const activeTarget = yield* Ref.make<string | null>(null);
       const serveStatus = Ref.get(activeTarget).pipe(
         Effect.map((proxy) =>
@@ -511,6 +513,7 @@ describe("DesktopBackendManager", () => {
               label: "WSL backend",
               platform: { os: "linux", arch: "x64" },
               serverVersion: "0.1.9",
+              orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
               capabilities: { repositoryIdentity: true },
             }),
           );
@@ -533,15 +536,21 @@ describe("DesktopBackendManager", () => {
             path: "/launch-proof",
             accept: (body) => Effect.succeed(body === "current launch"),
           }),
-          hostTailscaleServe: { tailscaleServeEnabled: true, tailscaleServePort: 8443 },
+          hostTailscaleServe: {
+            tailscaleServeEnabled: true,
+            tailscaleServePort: 8443,
+            onCheck: (next) => Ref.set(status, next),
+          },
           desktopTelemetryStream: Stream.empty,
         }).pipe(Effect.scoped, Effect.forkChild);
         yield* Deferred.await(firstLoopbackProbe);
         yield* TestClock.adjust(Duration.seconds(11));
         assert.isFalse(yield* Deferred.isDone(published));
+        assert.equal(yield* Ref.get(status), "wsl-forwarding");
         yield* Ref.set(forwarding, true);
         yield* TestClock.adjust(Duration.seconds(1));
         yield* Deferred.await(published);
+        assert.equal(yield* Ref.get(status), "configured");
         const endpoints = yield* resolveTailscaleAdvertisedEndpoints({
           networkInterfaces: {},
           port: 3773,

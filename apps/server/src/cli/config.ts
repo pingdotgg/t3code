@@ -1,3 +1,4 @@
+import { recordedServePorts } from "@t3tools/tailscale";
 import * as NetService from "@t3tools/shared/Net";
 import { isWildcardHost, normalizeHostname } from "@t3tools/shared/hostClassification";
 import {
@@ -472,7 +473,12 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
         if (mode === "desktop") {
           return Effect.succeed(ServerConfig.DEFAULT_PORT);
         }
-        return selectAutomaticPort(ServerConfig.DEFAULT_PORT, host);
+        return Effect.gen(function* () {
+          const port = yield* selectAutomaticPort(ServerConfig.DEFAULT_PORT, host);
+          if (!options?.selectAutomaticPort) return port;
+          const reserved = yield* recordedServePorts(derivedPaths.stateDir);
+          return reserved.has(port) ? yield* selectAutomaticPort(0, host) : port;
+        });
       },
     },
   );

@@ -22,6 +22,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Schema from "effect/Schema";
 
 import * as CloudLink from "../cloud/CloudLink.ts";
+import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -74,6 +75,11 @@ const makeLayerRoutes = (
         ),
       ),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
+      Layer.provide(
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          canPairOverServe: () => Effect.succeed(false),
+        }),
+      ),
       Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
   ).pipe(

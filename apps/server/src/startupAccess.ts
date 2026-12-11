@@ -11,13 +11,14 @@ import {
 } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { QrCode } from "@t3tools/shared/qrCode";
-import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { buildPairingAppLink, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
+import type { TailscaleServeCheck } from "./tailscaleServe.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 
 export interface HeadlessServeAccessInfo {
@@ -223,12 +224,14 @@ const resolveListeningPort = (address: unknown, fallbackPort: number): number =>
   return fallbackPort;
 };
 
-export const buildPairingUrl = (connectionString: string, token: string): string => {
+export const buildPairingUrl = (
+  connectionString: string,
+  token: string,
+  environmentId?: string,
+): string => {
   const url = new URL(connectionString);
   url.pathname = "/pair";
-  url.searchParams.delete("token");
-  url.hash = new URLSearchParams([["token", token]]).toString();
-  return url.toString();
+  return setPairingTokenOnUrl(url, token, environmentId).toString();
 };
 
 export const renderTerminalQrCode = (value: string, margin = 2): string => {
@@ -260,7 +263,8 @@ const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string 
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
     `App link: ${buildPairingAppLink(accessInfo.pairingUrl)}`,
-    ...(isLoopbackHost(new URL(accessInfo.connectionString).hostname)
+    ...(accessInfo.connectionString.startsWith("https://") ||
+    isLoopbackHost(new URL(accessInfo.connectionString).hostname)
       ? []
       : [
           "",
@@ -283,15 +287,19 @@ const resolveServeConnectionString = Effect.gen(function* () {
   );
 });
 
-const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* () {
+const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* (
+  verified?: Extract<TailscaleServeCheck, { status: "ready" }>,
+) {
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  const connectionString = yield* resolveServeConnectionString;
-  const issued = yield* serverAuth.issueStartupPairingCredential();
+  const connectionString = verified?.url ?? (yield* resolveServeConnectionString);
+  const issued = verified
+    ? yield* serverAuth.issuePairingCredential({ label: "t3 serve --tailscale-serve" })
+    : yield* serverAuth.issueStartupPairingCredential();
 
   return {
     connectionString,
     token: issued.credential,
-    pairingUrl: buildPairingUrl(connectionString, issued.credential),
+    pairingUrl: buildPairingUrl(connectionString, issued.credential, verified?.environmentId),
   } satisfies HeadlessServeAccessInfo;
 });
 
@@ -301,9 +309,18 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
  */
 export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (options: {
   readonly serviceManaged: boolean;
+  readonly tailscale?: TailscaleServeCheck | undefined;
 }) {
   if (!options.serviceManaged) {
-    return formatHeadlessServeOutput(yield* issueHeadlessServeAccessInfo());
+    const { tailscale } = options;
+    if (tailscale && tailscale.status !== "ready") {
+      return [
+        "T3 Code is running. Tailscale HTTPS is not ready.",
+        tailscale.message,
+        "Run `t3 pair` when Tailscale is ready. For the direct address, run `t3 pair --no-tailscale`.",
+      ].join("\n");
+    }
+    return formatHeadlessServeOutput(yield* issueHeadlessServeAccessInfo(tailscale));
   }
   return [
     "T3 Code server is ready.",

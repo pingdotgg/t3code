@@ -35,6 +35,7 @@ import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { manageTailscaleServe } from "@t3tools/tailscale";
 
+import type { DesktopServerExposureBackendConfig } from "./DesktopServerExposure.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
@@ -99,10 +100,11 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
   readonly preflightFailure: Option.Option<PreflightFailure>;
   /** Set for a backend without a control channel; each evaluation yields a fresh probe. */
   readonly readinessProbe?: Effect.Effect<BackendReadinessProbe>;
-  readonly hostTailscaleServe?: {
-    readonly tailscaleServeEnabled: boolean;
-    readonly tailscaleServePort: number;
-  };
+  readonly hostTailscaleServe?: Pick<
+    DesktopServerExposureBackendConfig,
+    "tailscaleServeEnabled" | "tailscaleServePort"
+  > &
+    Partial<NonNullable<DesktopServerExposureBackendConfig["hostServe"]>>;
   readonly runningDistro?: string;
   readonly wslRuntimeId?: string;
   readonly wslT3Home?: string | null;
@@ -698,10 +700,14 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
                 logBackendProcessWarning(
                   "WSL localhost forwarding is not yet reachable; waiting before enabling Tailscale HTTPS",
                   { localPort: options.bootstrap.port, servePort: hostServe.tailscaleServePort },
-                ).pipe(Effect.andThen(loopbackReady.pipe(Effect.retry({ while: () => true })))),
+                ).pipe(
+                  Effect.andThen(hostServe.onCheck?.("wsl-forwarding") ?? Effect.void),
+                  Effect.andThen(loopbackReady.pipe(Effect.retry({ while: () => true }))),
+                ),
             }),
           );
           yield* manageTailscaleServe({
+            ...hostServe,
             localPort: options.bootstrap.port,
             servePort: hostServe.tailscaleServePort,
           }).pipe(Scope.provide(hostServeScope));

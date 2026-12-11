@@ -122,7 +122,9 @@ describe("PairingClientsList", () => {
         defaultEndpointKey={null}
         isLoading={false}
         pairingLinks={[pairingLink]}
-        createdPairingCredentials={new Map([[pairingLink.id, "PAIRCODE"]])}
+        createdPairingCredentials={
+          new Map([[pairingLink.id, { credential: "PAIRCODE", tailscaleUrl: undefined }]])
+        }
         sharedPairingLinkId={options.shareOpen ? pairingLink.id : null}
         clientSessions={[]}
         revokingPairingLinkId={null}

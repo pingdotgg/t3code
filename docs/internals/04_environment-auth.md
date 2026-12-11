@@ -25,6 +25,15 @@ model.
   bearer auth. Plain paired DPoP sessions renew in place so live sockets and Sharing & access rows
   stay stable; T3 Connect, CLI, and desktop sessions never self-renew so revoking/unlinking cuts
   them off.
+- **Mutual desktop pairing.** Tailscale membership only helps find machines. Each app approves
+  the key it reads from the selected desktop’s HTTPS descriptor path. Never grant access to a
+  key chosen by an incoming request. An attempt ID is public. Only the token endpoint resolves it
+  to the local one-time grant, after a DPoP proof from the approved key on the same origin.
+- **Phone pairing over Tailscale.** The QR contains a separate challenge per host. The desktop
+  already has delegation rights on every host. It must see the same phone key and attempt across
+  all of them before asking the user to compare a code bound to that key, attempt and complete
+  host list. Only the session that opened a challenge can approve its first claimant. A scan
+  alone grants no access.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares

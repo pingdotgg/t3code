@@ -16,6 +16,17 @@ describe("buildPairingUrl", () => {
     );
   });
 
+  it("replaces both the code and the destination when a new link is pasted over an address", () => {
+    const link =
+      "https://app.t3.codes/pair?host=new.example.ts.net#token=new-code&environmentId=new-host";
+    const pairingUrl = buildPairingUrl(link, "old-code", "old-host");
+    expect(resolveRemotePairingTarget({ pairingUrl })).toMatchObject({
+      credential: "new-code",
+      httpBaseUrl: "https://new.example.ts.net/",
+      linkEnvironmentId: "new-host",
+    });
+  });
+
   it("pairs with the address's own origin when the address carries a query", () => {
     const pairingUrl = buildPairingUrl(
       "https://remote.example.com/?host=https%3A%2F%2Fother.example.com",
@@ -45,11 +56,12 @@ describe("parsePairingUrl", () => {
   it("reads hosted pairing links into backend host fields", () => {
     expect(
       parsePairingUrl(
-        "https://app.t3.codes/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%2F#token=pairing-token",
+        "https://app.t3.codes/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%2F#token=pairing-token&environmentId=desktop",
       ),
     ).toEqual({
       host: "https://desktop.tailnet.ts.net",
       code: "pairing-token",
+      linkEnvironmentId: "desktop",
     });
   });
 });

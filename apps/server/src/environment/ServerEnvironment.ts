@@ -232,6 +232,10 @@ export const make = Effect.gen(function* () {
       attachmentUploads: true,
       accessTokenRenewal: true,
       sessionKeyPairing: true,
+      ...(serverConfig.mode === "desktop" ? { tailscaleDesktopPairing: true } : {}),
+      ...(serverConfig.tailscaleServeEnabled || serverConfig.mode === "desktop"
+        ? { tailscalePhonePairing: true }
+        : {}),
       questionAttachments: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
       pullRequests: true,
@@ -305,7 +309,9 @@ export const make = Effect.gen(function* () {
       ...(serverSelfUpdate === "boot-service" || desktopAppUpdate
         ? { serverSelfUpdateProgress: true }
         : {}),
-      ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
+      ...(serverSelfUpdate === "boot-service"
+        ? { serverUpdateStaging: true, tailscaleSetup: true }
+        : {}),
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
       serverBrowser: true,
       peerLinks: true,

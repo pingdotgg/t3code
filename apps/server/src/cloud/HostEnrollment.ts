@@ -24,7 +24,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CLOUD_HOST_REQUEST_SECRET, CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID } from "./config.ts";
 import { EnvironmentSigningKey } from "./environmentKeys.ts";
-import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
+import { acquireSelectionLock as acquireServiceSelectionLock } from "@t3tools/shared/selectionLock";
 
 /**
  * `t3 connect --for`: the CLI files a request and exits. The background server polls it with

@@ -1,6 +1,8 @@
 import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
 import {
   ExecutionEnvironmentDescriptor,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type DesktopTailscalePeer,
   type AdvertisedEndpoint,
   type AdvertisedEndpointProvider,
 } from "@t3tools/contracts";
@@ -9,9 +11,13 @@ import {
   isTailscaleIpv4Address,
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
+  probeEnvironmentDescriptor,
+  readTailscalePeers,
+  readTailscaleServeStatus,
   readTailscaleStatus,
   type TailscaleStatus,
 } from "@t3tools/tailscale";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
@@ -177,7 +183,10 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
     ChildProcessSpawner.ChildProcessSpawner | HttpClient.HttpClient
   > {
     const readStatus =
-      input.readStatus ?? readTailscaleStatus.pipe(Effect.orElseSucceed(() => null));
+      input.readStatus ??
+      (input.serveEnabled ? readTailscaleServeStatus : readTailscaleStatus).pipe(
+        Effect.orElseSucceed(() => null),
+      );
     const status =
       input.statusJson === undefined
         ? yield* readStatus
@@ -188,7 +197,10 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
     const magicDnsEndpoint = yield* resolveTailscaleMagicDnsAdvertisedEndpoint({
       dnsName: status?.magicDnsName ?? null,
       localHttpUrl: `http://127.0.0.1:${input.port}`,
-      serveEnabled: input.serveEnabled === true,
+      serveEnabled:
+        input.serveEnabled === true &&
+        status?.running !== false &&
+        status?.httpsServeEnabled !== false,
       ...(input.servePort === undefined ? {} : { servePort: input.servePort }),
       ...(input.probe === undefined ? {} : { probe: input.probe }),
     });
@@ -199,3 +211,59 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
     });
   },
 );
+
+class DesktopTailscaleDiscoveryError extends Schema.TaggedError<DesktopTailscaleDiscoveryError>()(
+  "DesktopTailscaleDiscoveryError",
+  {},
+) {}
+
+const probeDesktop = Effect.fn("desktop.probeTailscaleDesktop")(function* (
+  nodeId: string,
+  url: string,
+) {
+  const result = yield* probeEnvironmentDescriptor(url);
+  if (
+    result._tag !== "descriptor" ||
+    result.descriptor.orchestrationProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION ||
+    result.descriptor.capabilities.tailscaleDesktopPairing !== true ||
+    result.descriptor.capabilities.accessTokenRenewal !== true
+  )
+    return null;
+  return { nodeId, url, environmentId: result.descriptor.environmentId };
+});
+
+// The check before granting access repeats discovery for that one node only.
+// Rebuild every URL from fresh CLI output, even when the renderer supplies a peer.
+export const discoverTailscaleDesktops = Effect.fn("desktop.discoverTailscaleDesktops")(function* (
+  config: {
+    readonly tailscaleServeEnabled: boolean;
+    readonly tailscaleServePort: number;
+  },
+  check?: DesktopTailscalePeer,
+) {
+  if (!config.tailscaleServeEnabled) return yield* new DesktopTailscaleDiscoveryError();
+  const network = yield* readTailscalePeers;
+  if (!network) return yield* new DesktopTailscaleDiscoveryError();
+  const local = { magicDnsName: network.self.host, servePort: config.tailscaleServePort };
+  const self = yield* probeDesktop(network.self.nodeId, buildTailscaleHttpsBaseUrl(local));
+  if (!self) return yield* new DesktopTailscaleDiscoveryError();
+  const ports = new Set([443, 8443, config.tailscaleServePort]);
+  const candidates = network.peers
+    .flatMap(({ nodeId, host }) =>
+      [...ports].map((servePort) => ({
+        nodeId,
+        url: buildTailscaleHttpsBaseUrl({ magicDnsName: host, servePort }),
+      })),
+    )
+    .filter(({ nodeId, url }) => !check || (nodeId === check.nodeId && url === check.url));
+  const limit = 48;
+  const results = yield* Effect.forEach(
+    candidates.slice(0, limit),
+    ({ nodeId, url }) => probeDesktop(nodeId, url),
+    { concurrency: 8 },
+  );
+  const peers = results
+    .filter((peer) => peer !== null)
+    .filter((peer) => peer.environmentId !== self.environmentId);
+  return { self, peers, limited: candidates.length > limit };
+});

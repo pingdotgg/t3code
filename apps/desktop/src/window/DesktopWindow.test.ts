@@ -191,6 +191,7 @@ const layerDesktopAssets = Layer.succeed(DesktopAssets.DesktopAssets, {
 
 const layerDesktopServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExposure, {
   getState: Effect.die("unexpected getState"),
+  reservedServePorts: Effect.die("unexpected reservedServePorts"),
   backendConfig: Effect.succeed({
     port: 3773,
     bindHost: "127.0.0.1",

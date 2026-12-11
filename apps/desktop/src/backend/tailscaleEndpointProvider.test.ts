@@ -1,3 +1,4 @@
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -83,6 +84,7 @@ describe("tailscale endpoint provider", () => {
                     label: "T3 server",
                     platform: { os: "linux", arch: "x64" },
                     serverVersion: "0.1.9",
+                    orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
                     capabilities: { repositoryIdentity: true },
                   }),
                 ),

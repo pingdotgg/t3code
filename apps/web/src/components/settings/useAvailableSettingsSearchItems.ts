@@ -79,6 +79,14 @@ export function useAvailableSettingsSearchItems() {
     (cloudLinkState?.managedTunnelActive ?? cloudLinkState?.linked ?? false) === true;
   const localEnvironmentDisabled = isLocalEnvironmentDisabled() === true;
   const canManageLocalBackend = !localEnvironmentDisabled && canMaintain;
+  const hasTailscaleEnvironment =
+    (isElectron && canManageLocalBackend) ||
+    environments.some(
+      ({ serverConfig }) =>
+        serverConfig?.tailscaleServeStatus !== undefined ||
+        (serverConfig?.environment.capabilities.tailscaleSetup === true &&
+          serverConfig.managedPolicy?.limits?.clients?.includes("remote") !== false),
+    );
   const desktopWsl = useEnvironmentQuery(
     isElectron && canManageLocalBackend ? desktopWslStateAtom : null,
     useMessages(),
@@ -93,6 +101,7 @@ export function useAvailableSettingsSearchItems() {
     hasEnvironment,
     hasProviderSettingsEnvironment,
     canManageLocalBackend,
+    hasTailscaleEnvironment,
     isWslSettingsRowVisible: wslSettingsRowVisible,
     hasThreadAutoSettlement,
     managedTunnelActive,

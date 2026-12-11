@@ -4,7 +4,13 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg, plural, part as gtPart } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
+import { isTailnetHost } from "@t3tools/shared/hostClassification";
+import {
+  getPairingTokenFromUrl,
+  pairingLinkIdentity,
+  setPairingTokenOnUrl,
+} from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
@@ -22,7 +28,6 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type DesktopBridge,
-  type DesktopServerExposureState,
   type DesktopSshEnvironmentTarget,
   type DesktopUpdateState,
   type DesktopWslState,
@@ -67,15 +72,34 @@ export function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
   return endpoint.status !== "unavailable" && endpoint.reachability !== "loopback";
 }
 
-/** Desktop skips Tailscale probing until network/Serve is enabled to avoid macOS prompts; absence then
- * means unchecked. */
-export function missingTailscaleEndpointDescription(
-  state: Pick<DesktopServerExposureState, "mode" | "tailscaleServeEnabled"> | null,
+export function serverTailscaleEndpoint(
+  endpoints: ReadonlyArray<ServerDirectEndpoint> | undefined,
   resolve: MessageResolver = m,
-): string {
-  return state && state.mode !== "network-accessible" && !state.tailscaleServeEnabled
-    ? resolve(msg("Turn on Network access to detect Tailscale."))
-    : resolve(msg("Start Tailscale to set up HTTPS access through MagicDNS."));
+) {
+  for (const { kind, httpBaseUrl } of endpoints ?? []) {
+    if (kind !== "tailnet" || !URL.canParse(httpBaseUrl)) continue;
+    const url = new URL(httpBaseUrl);
+    if (
+      url.protocol !== "https:" ||
+      !isTailnetHost(url.hostname) ||
+      url.username ||
+      url.password ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash
+    )
+      continue;
+    return createAdvertisedEndpoint({
+      source: "server",
+      id: `tailscale-magicdns:${url.origin}/`,
+      label: resolve(msg("Tailscale HTTPS")),
+      provider: { id: "tailscale", label: "Tailscale", kind: "private-network", isAddon: true },
+      httpBaseUrl: url.origin,
+      reachability: "private-network",
+      hostedHttpsCompatibility: "compatible",
+    });
+  }
+  return null;
 }
 
 export function resolveTailscaleServeBaseUrl(
@@ -239,9 +263,11 @@ export function parseManualDesktopSshTarget(
   };
 }
 
-export function parsePairingUrlFields(
-  input: string,
-): { readonly host: string; readonly pairingCode: string } | null {
+export function parsePairingUrlFields(input: string): {
+  readonly host: string;
+  readonly pairingCode: string;
+  readonly linkEnvironmentId?: string;
+} | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
@@ -256,6 +282,7 @@ export function parsePairingUrlFields(
       return {
         host: hostedPairingRequest.host,
         pairingCode: hostedPairingRequest.token,
+        ...pairingLinkIdentity(url),
       };
     }
 
@@ -264,6 +291,7 @@ export function parsePairingUrlFields(
     return {
       host: url.origin,
       pairingCode,
+      ...pairingLinkIdentity(url),
     };
   } catch {
     return null;
@@ -395,6 +423,7 @@ export function selectPairingEndpoint(
     }
   }
   return (
+    availableEndpoints.find(isTailscaleHttpsEndpoint) ??
     availableEndpoints.find((endpoint) => endpoint.isDefault) ??
     availableEndpoints.find((endpoint) => endpoint.reachability !== "loopback") ??
     availableEndpoints.find((endpoint) => endpoint.compatibility.hostedHttpsApp === "compatible") ??
@@ -443,11 +472,15 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
 export function resolveAdvertisedEndpointPairingUrl(
   endpoint: AdvertisedEndpoint,
   credential: string,
+  environmentId?: string,
 ): string {
   if (endpoint.compatibility.hostedHttpsApp === "compatible") {
     return (
-      resolveHostedPairingUrl(endpoint.httpBaseUrl, credential) ??
-      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential)
+      resolveHostedPairingUrl(
+        endpoint.httpBaseUrl,
+        credential,
+        isTailscaleHttpsEndpoint(endpoint) ? environmentId : undefined,
+      ) ?? resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential)
     );
   }
   return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
@@ -458,8 +491,12 @@ export function resolveCurrentOriginPairingUrl(
   currentHref: string = window.location.href,
 ): string | null {
   const url = new URL("/pair", currentHref);
-  // The packaged desktop window loads from t3code://app, which no other device can open.
-  if ((url.protocol !== "http:" && url.protocol !== "https:") || isLoopbackHostname(url.hostname)) {
+  // A Serve origin needs a verified route. The generic fallback must not bypass a conflict.
+  if (
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    isLoopbackHostname(url.hostname) ||
+    (url.protocol === "https:" && isTailnetHost(url.hostname))
+  ) {
     return null;
   }
   return setPairingTokenOnUrl(url, credential).toString();

@@ -1,5 +1,6 @@
+import { PHONE_QR_PREFIX, readPhoneInvite, type PhoneInvite } from "@t3tools/shared/tailscalePhone";
 import { useAtomValue } from "@effect/atom-react";
-import { hasRelayRoute } from "@t3tools/client-runtime/connection";
+import { hasRelayRoute, type PhonePairingProgress } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
@@ -12,8 +13,13 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import { connectPairingUrl, environmentPresentations } from "../../state/environments.ts";
+import {
+  connectPairingUrl,
+  connectTailscalePhone,
+  environmentPresentations,
+} from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -52,8 +58,13 @@ export function AddEnvironmentScreen() {
   const linkedPairingUrl =
     (useRoute().params as SettingsRoutes["AddEnvironment"])?.pairingUrl ?? "";
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
-  const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
-  const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
+  const [invite, setInvite] = useState(() => readPhoneInvite(linkedPairingUrl));
+  const [initialPairing] = useState(() =>
+    parsePairingUrl(linkedPairingUrl.startsWith(PHONE_QR_PREFIX) ? "" : linkedPairingUrl),
+  );
+  const [host, setHost] = useState(initialPairing.host);
+  const [code, setCode] = useState(initialPairing.code);
+  const [linkEnvironmentId, setLinkEnvironmentId] = useState(initialPairing.linkEnvironmentId);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -63,21 +74,34 @@ export function AddEnvironmentScreen() {
   const [scanComplete, setScanComplete] = useState(false);
   const connectDisabled = connecting || host.trim() === "";
 
-  const fill = (next: { readonly host: string; readonly code: string }) => {
+  const fill = (next: ReturnType<typeof parsePairingUrl>) => {
     setHost(next.host);
     setCode(next.code);
+    setLinkEnvironmentId(next.linkEnvironmentId);
     setFieldsKey((key) => key + 1);
   };
   // A second link over the open form replaces its params; refill from it.
   if (linkedPairingUrl !== prefilledFrom) {
     setPrefilledFrom(linkedPairingUrl);
-    if (linkedPairingUrl !== "") {
-      fill(parsePairingUrl(linkedPairingUrl));
-      setError(null);
-    }
+    const next = readPhoneInvite(linkedPairingUrl);
+    const batch = linkedPairingUrl.startsWith(PHONE_QR_PREFIX);
+    setInvite(next);
+    fill(parsePairingUrl(batch ? "" : linkedPairingUrl));
+    setError(batch && !next ? m(msg("Invalid QR code")) : null);
   }
 
+  const receiveInvite = (value: string) => {
+    if (!value.trim().startsWith(PHONE_QR_PREFIX)) return false;
+    const next = readPhoneInvite(value);
+    setScanComplete(true);
+    fill(parsePairingUrl(""));
+    setError(next ? null : m(msg("Invalid QR code")));
+    setInvite(next);
+    return true;
+  };
+
   const onHostChange = (value: string) => {
+    if (receiveInvite(value)) return;
     // Split a pasted link only: refilling remounts the fields, which would end typing mid-link.
     const pasted = value.length - host.length > 1;
     const pairing = parsePairingUrl(value);
@@ -104,7 +128,9 @@ export function AddEnvironmentScreen() {
   const onScan = (data: string) => {
     if (scanComplete) return;
     try {
-      fill(parsePairingUrl(extractPairingUrlFromQrPayload(data)));
+      const url = extractPairingUrlFromQrPayload(data);
+      if (receiveInvite(url)) return;
+      fill(parsePairingUrl(url));
       setScanComplete(true);
       setError(null);
     } catch (scanError) {
@@ -123,20 +149,26 @@ export function AddEnvironmentScreen() {
     dismissKeyboard();
     setConnecting(true);
     setError(null);
-    void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
-      (result) => {
-        if (!mountedRef.current) return;
-        setConnecting(false);
-        if (result._tag !== "Success") {
-          setError(firstError(result.cause));
-          return;
-        }
-        if (!navigation.isFocused()) return;
-        navigation.goBack();
-      },
-    );
+    void runAtomCommand(
+      appAtomRegistry,
+      connectPairingUrl,
+      buildPairingUrl(host, code, linkEnvironmentId),
+    ).then((result) => {
+      if (!mountedRef.current) return;
+      setConnecting(false);
+      if (result._tag !== "Success") {
+        setError(firstError(result.cause));
+        return;
+      }
+      if (!navigation.isFocused()) return;
+      navigation.goBack();
+    });
   };
 
+  if (invite)
+    return (
+      <PhonePairing key={linkedPairingUrl} invite={invite} close={() => navigation.goBack()} />
+    );
   const cameraActive = cameraGranted && !scanComplete;
   const light = theme.appearance === "light";
   const overlay = light ? "rgba(0, 0, 0, 0.7)" : "rgba(255, 255, 255, 0.8)";
@@ -246,6 +278,7 @@ export function AddEnvironmentScreen() {
               defaultValue={code}
               onChange={(value) => {
                 setCode(value);
+                setLinkEnvironmentId(undefined);
                 setError(null);
               }}
             />
@@ -329,6 +362,117 @@ function T3ConnectSection() {
           />
         </GroupedSection>
       )}
+    </View>
+  );
+}
+
+function PhonePairing({
+  invite,
+  close,
+}: {
+  readonly invite: PhoneInvite;
+  readonly close: () => void;
+}) {
+  const [state, setState] = useState<PhonePairingProgress | null>(null);
+  const [finished, setFinished] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+  const connect = async () => {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setState({ paired: new Set() });
+    await runAtomCommand(
+      appAtomRegistry,
+      connectTailscalePhone,
+      { invite, progress: setState },
+      { signal: controller.signal, reportFailure: false, reportDefect: false },
+    );
+    if (!controller.signal.aborted) setFinished(true);
+  };
+  const complete = state?.paired.size === invite.hosts.length;
+  const m = useMessages();
+  const theme = useTheme();
+  const note = finished
+    ? complete
+      ? m(msg("Your computers are ready in Environments."))
+      : m(msg("Some computers did not connect. Check Tailscale and scan a new code."))
+    : state?.code
+      ? m(msg("Approve on your computer only if the codes match."))
+      : state
+        ? m(msg("Checking computers…"))
+        : m(
+            msg(
+              "Only connect to computers you trust. This phone will get access to files and terminal commands.",
+            ),
+          );
+  const status = (url: string) =>
+    state?.paired.has(url) ? m(msg("Paired")) : finished ? m(msg("Could not pair")) : undefined;
+  const actions = (
+    <>
+      {!state ? (
+        <Button
+          fullWidth
+          tone="primary"
+          label={m(msg("Connect all"))}
+          onPress={() => void connect()}
+        />
+      ) : null}
+      <Button
+        fullWidth
+        tone={finished ? "primary" : "text"}
+        label={finished ? m(msg("Done")) : m(msg("Cancel"))}
+        onPress={() => {
+          active.current?.abort();
+          close();
+        }}
+      />
+    </>
+  );
+
+  return (
+    <View layout={{ flex: 1 }}>
+      <NavigationBar itemStyle="standard" />
+      <ScrollPage
+        gap={20}
+        paddingTop={12}
+        paddingBottom={24}
+        paddingHorizontal={16}
+        background={theme.screen}
+      >
+        {state?.code && !finished ? (
+          <Text textAlign="center" fontSize={32} color={theme.foreground} fontWeight="medium">
+            {state.code}
+          </Text>
+        ) : null}
+        <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
+          {note}
+        </Text>
+        <GroupedSection title="Tailscale">
+          {invite.hosts.map(({ url }) => (
+            <View
+              key={url}
+              layout={{
+                minHeight: 56,
+                justifyContent: "center",
+                paddingHorizontal: 18,
+                paddingVertical: 10,
+                gap: 2,
+              }}
+            >
+              <Text fontSize={17} numberOfLines={0} color={theme.foreground}>
+                {new URL(url).host}
+              </Text>
+              {status(url) ? (
+                <Text fontSize={14} color={theme.secondary}>
+                  {status(url)}
+                </Text>
+              ) : null}
+            </View>
+          ))}
+        </GroupedSection>
+        {actions}
+      </ScrollPage>
     </View>
   );
 }
