@@ -485,11 +485,13 @@ describe("DesktopUpdates", () => {
         const state = yield* updates.getState;
         assert.equal(state.status, "available");
         assert.equal(state.notAppliedVersion, "1.2.4");
+        assert.isDefined(harness.previousInstallRecord());
 
-        // An empty check retires it for good; a later failed check must not bring it back.
+        // An empty check retires it, record included; a failed check must not bring it back.
         harness.emit("update-not-available");
         yield* flushCallbacks;
         assert.isUndefined((yield* updates.getState).notAppliedVersion);
+        assert.isUndefined(harness.previousInstallRecord());
         harness.emit("error", new Error("network timeout"));
         yield* flushCallbacks;
         assert.isUndefined((yield* updates.getState).notAppliedVersion);

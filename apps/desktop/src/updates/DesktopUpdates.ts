@@ -1267,8 +1267,10 @@ export const make = Effect.gen(function* () {
     const state = yield* Ref.get(updateStateRef);
     const next = yield* noOfferState(state, checkedAt);
     if (next.status === "up-to-date") {
-      // Nothing is left to retry, so later failed checks must not bring the failed install back.
+      // Nothing is left to retry, so later failed checks and relaunches must not bring the failed
+      // install back.
       yield* Ref.set(notAppliedVersionRef, Option.none());
+      yield* removeInstallRecord;
       const { notAppliedVersion: _retired, ...upToDate } = next;
       yield* setState(upToDate);
     } else {
