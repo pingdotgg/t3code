@@ -144,6 +144,7 @@ import { BrowseFilesystem } from "../queries/BrowseFilesystem.ts";
 import { GetSourceControlDiscovery } from "../queries/GetSourceControlDiscovery.ts";
 import { LiveProjectFavicon } from "../queries/LiveProjectFavicon.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { LiveSubagentsSummary } from "../queries/LiveSubagentsSummary.ts";
 import { LiveTheme } from "../queries/LiveTheme.ts";
 import {
   type KeybindingCommand,
@@ -1128,6 +1129,10 @@ interface PaletteResults {
   readonly configs: Component.KeyedResults<typeof LiveServerConfig>;
   readonly favicons: Component.KeyedResults<typeof LiveProjectFavicon>;
   readonly draft: AsyncResult.AsyncResult<StoredDraft | null, never>;
+  readonly subagents: AsyncResult.AsyncResult<
+    Query.Query.Success<typeof LiveSubagentsSummary>,
+    Query.Query.Error<typeof LiveSubagentsSummary>
+  >;
   readonly highlighted: AsyncResult.AsyncResult<
     Query.Query.Success<typeof HighlightSearchLines>,
     never
@@ -1582,6 +1587,10 @@ function buildGroups(
       promptLinks: promptLinksFor(props, results),
       now: model.now,
       ...featuresOnScreen(props, model),
+      activeThreadHasSubagents: Option.match(AsyncResult.value(results.subagents), {
+        onNone: () => (threadIn(props, props.activeThread ?? null)?.runningSubagents ?? 0) > 0,
+        onSome: (summary) => summary.available,
+      }),
       workspaceMovesAvailable:
         model.workspaceMoves?.environmentId === screenEnvironmentId(props) &&
         model.workspaceMoves.canMove,
@@ -2456,6 +2465,18 @@ const CommandPaletteDef = Html.component({
               lines: model.searchResults
                 .slice(0, contentSearchShown(model.searchVisible, model.activeIndex))
                 .map(({ path, text }) => ({ path, text })),
+            }
+          : undefined,
+      restore: false,
+    },
+    // apps/web's "Show subagents" is offered while the open thread has subagents.
+    subagents: {
+      query: LiveSubagentsSummary,
+      args: ({ props }) =>
+        props.open && props.activeThread != null
+          ? {
+              environmentId: props.activeThread.environmentId,
+              threadId: props.activeThread.threadId,
             }
           : undefined,
       restore: false,
@@ -3868,4 +3889,8 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(GetStoredDraft.layer),
   Component.provide(HighlightSearchLines.layer),
   Component.provide(MoveThreadWorkspace.layer),
-).pipe(Component.provide(SetEnvironmentPinned.layer), Component.provide(SwitchFrontend.layer));
+).pipe(
+  Component.provide(SetEnvironmentPinned.layer),
+  Component.provide(SwitchFrontend.layer),
+  Component.provide(LiveSubagentsSummary.layer),
+);

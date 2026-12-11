@@ -489,6 +489,8 @@ export interface PaletteInput {
   readonly previewInFront?: boolean | undefined;
   /** The open thread's machine has loaded its config, so it can link pull requests. */
   readonly linkPullRequestAvailable?: boolean | undefined;
+  /** apps/web: "Show subagents" waits for the open thread's first subagent. */
+  readonly activeThreadHasSubagents?: boolean | undefined;
   /** The open thread's machine moves thread workspaces for this session. */
   readonly workspaceMovesAvailable?: boolean | undefined;
   /** The applied theme and appearance setting, marked "Current" in their submenus. */
@@ -949,6 +951,7 @@ function currentThreadLeadItems(input: PaletteContext): ReadonlyArray<PaletteIte
       id: "action:open-thread-subagents",
       label: input.m(msg("Show subagents")),
       keywords: ["subagents", "agents", "lineage", "delegated", "children", "panel"],
+      disabled: input.activeThreadHasSubagents !== true,
       action: { _tag: "ShowSubagents", thread: thread.ref },
     },
     input.caps.guestSharing && {

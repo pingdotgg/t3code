@@ -156,6 +156,18 @@ describe("command palette rows", () => {
     );
   });
 
+  it("offer Show subagents only once the open thread has subagents, as apps/web (#49751)", () => {
+    const open = thread("A");
+    const disabled = (activeThreadHasSubagents: boolean) =>
+      buildPaletteGroups(
+        input({ activeThread: open.ref, threads: [open], activeThreadHasSubagents }),
+      )
+        .flatMap((group) => group.items)
+        .find((item) => item.id === "action:open-thread-subagents")?.disabled;
+    assert.strictEqual(disabled(false), true);
+    assert.strictEqual(disabled(true), false);
+  });
+
   it("offer Continue on another machine for the open thread when its machine offers links", () => {
     const open = thread("A");
     const activeThread = open.ref;
