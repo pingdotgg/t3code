@@ -18,7 +18,6 @@ import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
@@ -465,36 +464,26 @@ const makeEventStore = Effect.gen(function* () {
       LIMIT ${input.limit}
     `.pipe(NodeSqliteClient.readOnly);
 
-  let inFlightGlobalLatestAgentSequence:
-    | Deferred.Deferred<number, OrchestrationEventStoreError>
-    | undefined;
-
   const appendAgentEvents: OrchestrationEventStore["Service"]["appendAgentEvents"] = (input) =>
-    Effect.sync(() => {
-      inFlightGlobalLatestAgentSequence = undefined;
-    }).pipe(
-      Effect.andThen(
-        Effect.forEach(
-          input.events,
-          (event) =>
-            Effect.gen(function* () {
-              const encoded = yield* encodeV2EventJson(event);
-              const subagent =
-                encoded.type === "subagent.updated"
-                  ? encoded.payload
-                  : encoded.type === "turn-item.updated" && encoded.payload.type === "subagent"
-                    ? encoded.payload
-                    : undefined;
-              const promptKey =
-                subagent === undefined
-                  ? undefined
-                  : `${event.threadId}:${event.type}:${subagent.id}`;
-              const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
-              const payloadJson = yield* encodeJson(encoded.payload);
-              // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
-              const storedPayload =
-                hint !== undefined && subagent !== undefined
-                  ? sql`CASE WHEN EXISTS (
+    Effect.forEach(
+      input.events,
+      (event) =>
+        Effect.gen(function* () {
+          const encoded = yield* encodeV2EventJson(event);
+          const subagent =
+            encoded.type === "subagent.updated"
+              ? encoded.payload
+              : encoded.type === "turn-item.updated" && encoded.payload.type === "subagent"
+                ? encoded.payload
+                : undefined;
+          const promptKey =
+            subagent === undefined ? undefined : `${event.threadId}:${event.type}:${subagent.id}`;
+          const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
+          const payloadJson = yield* encodeJson(encoded.payload);
+          // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
+          const storedPayload =
+            hint !== undefined && subagent !== undefined
+              ? sql`CASE WHEN EXISTS (
                   SELECT 1 FROM orchestration_events
                   WHERE sequence = ${hint}
                     AND aggregate_kind = 'thread'
@@ -503,11 +492,11 @@ const makeEventStore = Effect.gen(function* () {
                     AND json_extract(payload_json, '$.prompt') = ${subagent.prompt}
                 ) THEN json_set(${payloadJson}, '$.prompt', '', '$.promptSequence', CAST(${hint} AS INTEGER))
                 ELSE ${payloadJson} END`
-                  : sql`${payloadJson}`;
-              const rows = yield* sql<{
-                readonly sequence: number;
-                readonly stores_full_prompt?: number;
-              }>`
+              : sql`${payloadJson}`;
+          const rows = yield* sql<{
+            readonly sequence: number;
+            readonly stores_full_prompt?: number;
+          }>`
             INSERT INTO orchestration_events (
               event_id,
               aggregate_kind,
@@ -551,32 +540,30 @@ const makeEventStore = Effect.gen(function* () {
                 : sql`, json_type(payload_json, '$.promptSequence') IS NULL AS stores_full_prompt`
             }
           `;
-              const row = rows[0];
-              if (promptKey !== undefined && row !== undefined) {
-                promptHints.delete(promptKey);
-                promptHints.set(
-                  promptKey,
-                  hint === undefined || row.stores_full_prompt === 1 ? row.sequence : hint,
-                );
-                if (promptHints.size > 4096) {
-                  const oldest = promptHints.keys().next().value;
-                  if (oldest !== undefined) promptHints.delete(oldest);
-                }
-              }
-              return yield* decodeV2StoredEvent({
-                sequence: rows[0]?.sequence,
-                commandId: input.commandId ?? null,
-                event,
-              });
-            }),
-          { concurrency: 1 },
-        ).pipe(
-          Effect.mapError(
-            toPersistenceSqlOrDecodeError(
-              "OrchestrationEventStore.appendAgentEvents:insert",
-              "OrchestrationEventStore.appendAgentEvents:decode",
-            ),
-          ),
+          const row = rows[0];
+          if (promptKey !== undefined && row !== undefined) {
+            promptHints.delete(promptKey);
+            promptHints.set(
+              promptKey,
+              hint === undefined || row.stores_full_prompt === 1 ? row.sequence : hint,
+            );
+            if (promptHints.size > 4096) {
+              const oldest = promptHints.keys().next().value;
+              if (oldest !== undefined) promptHints.delete(oldest);
+            }
+          }
+          return yield* decodeV2StoredEvent({
+            sequence: rows[0]?.sequence,
+            commandId: input.commandId ?? null,
+            event,
+          });
+        }),
+      { concurrency: 1 },
+    ).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "OrchestrationEventStore.appendAgentEvents:insert",
+          "OrchestrationEventStore.appendAgentEvents:decode",
         ),
       ),
     );
@@ -685,7 +672,9 @@ const makeEventStore = Effect.gen(function* () {
       })),
     );
 
-  const queryLatestAgentSequence = (threadId?: ThreadId) =>
+  const latestAgentSequence: OrchestrationEventStore["Service"]["latestAgentSequence"] = (
+    threadId,
+  ) =>
     sql<{ readonly sequence: number | null }>`
       SELECT MAX(sequence) AS sequence
       FROM orchestration_events
@@ -703,32 +692,6 @@ const makeEventStore = Effect.gen(function* () {
       Effect.map((rows) => rows[0]?.sequence ?? 0),
       Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.latestAgentSequence:query")),
     );
-
-  // Coalesce concurrent unscoped high-water reads (e.g. startup subscribers) into one SQLite query.
-  const latestAgentSequence: OrchestrationEventStore["Service"]["latestAgentSequence"] = (
-    threadId,
-  ) =>
-    threadId !== undefined
-      ? queryLatestAgentSequence(threadId)
-      : Effect.gen(function* () {
-          if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
-            return yield* queryLatestAgentSequence(undefined);
-          }
-          if (inFlightGlobalLatestAgentSequence !== undefined) {
-            return yield* Deferred.await(inFlightGlobalLatestAgentSequence);
-          }
-          const deferred = yield* Deferred.make<number, OrchestrationEventStoreError>();
-          inFlightGlobalLatestAgentSequence = deferred;
-          return yield* queryLatestAgentSequence(undefined).pipe(
-            Effect.onExit((exit) =>
-              Effect.sync(() => {
-                if (inFlightGlobalLatestAgentSequence === deferred) {
-                  inFlightGlobalLatestAgentSequence = undefined;
-                }
-              }).pipe(Effect.andThen(Deferred.done(deferred, exit))),
-            ),
-          );
-        });
 
   // The OR planner otherwise scans every V2 event instead of seeking the final sequence.
   const latestApplicationSequence = sql<{ readonly sequence: number | null }>`
