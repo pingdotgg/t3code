@@ -38,7 +38,6 @@ import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
 interface SignInDialogSession {
-  readonly changingAccount: boolean;
   readonly previousFlowId: string | null;
 }
 
@@ -141,12 +140,10 @@ export function ProviderAuthenticationSection({
   // The previous success can linger, and a fast change can skip every active render.
   const showSignedIn =
     signedIn &&
-    !active &&
     session !== null &&
-    (!session.changingAccount ||
-      (auth?.phase === "succeeded" &&
-        auth.flowId !== null &&
-        auth.flowId !== session.previousFlowId));
+    auth?.phase === "succeeded" &&
+    auth.flowId !== null &&
+    auth.flowId !== session.previousFlowId;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
   const url =
@@ -200,10 +197,7 @@ export function ProviderAuthenticationSection({
   // With one way to sign in the dialog starts it at once, as the row's button did.
   function openDialog() {
     setError(null);
-    setSession({
-      changingAccount: signedIn,
-      previousFlowId: active ? null : (auth?.flowId ?? null),
-    });
+    setSession({ previousFlowId: active ? null : (auth?.flowId ?? null) });
     if (!hasMethodChoice && canStart) void startSignIn();
   }
 
