@@ -3,81 +3,77 @@ import type { LucideIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { WorkLogButton, WorkLogRow } from "./WorkLog";
 
+/** A fork, new session, handoff or move: one line of the conversation, drawn like a work row. */
 export function TimelineSystemDivider(props: {
   readonly label: string;
   readonly detail?: ReactNode | null;
   readonly tone?: "neutral" | "danger";
   readonly icon?: LucideIcon;
-  readonly showDetailSeparator?: boolean;
   readonly wrapDetail?: boolean;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
 }) {
   const Icon = props.icon;
-  const content = (
-    <>
-      <span
-        className={cn(
-          "inline-flex items-baseline gap-1.5 align-baseline font-medium",
-          props.wrapDetail && "shrink-0 whitespace-nowrap",
-        )}
-      >
-        {Icon ? <Icon className="size-3 shrink-0 self-center" /> : null}
-        {props.label}
-      </span>
+  const danger = props.tone === "danger";
+  // The slot stays without an icon so the text lines up with the work rows.
+  const icon = (
+    <span
+      className={cn(
+        "flex size-4 items-center justify-center",
+        danger ? "text-destructive" : "text-icon-muted",
+      )}
+    >
+      {Icon ? <Icon aria-hidden className="block size-4 shrink-0 stroke-2" /> : null}
+    </span>
+  );
+  const inlineDetail = props.detail != null && typeof props.detail !== "string";
+  const wrapLabel = props.wrapDetail === true || inlineDetail;
+  const label = (
+    <span
+      className={cn(
+        "flex min-w-0 items-baseline gap-1.5",
+        wrapLabel && "flex-wrap",
+        danger && "text-destructive",
+      )}
+    >
+      <span className="shrink-0">{props.label}</span>
       {props.detail ? (
         <span
           className={cn(
             "min-w-0 opacity-70",
-            props.wrapDetail ? "ml-1.5 wrap-anywhere" : "inline-flex items-center",
-            typeof props.detail === "string" &&
-              (props.wrapDetail ? "whitespace-pre-wrap" : "max-w-80 truncate"),
+            inlineDetail
+              ? "inline-flex items-center"
+              : props.wrapDetail
+                ? "whitespace-pre-wrap wrap-anywhere"
+                : "truncate",
           )}
         >
-          {props.showDetailSeparator === false ? null : "·\u00a0"}
           {props.detail}
         </span>
       ) : null}
-    </>
+    </span>
   );
 
   return (
-    <div
-      className={cn(
-        "flex min-w-0 items-center gap-2 py-2 text-2xs text-muted-foreground",
-        props.tone === "danger" && "text-destructive",
-      )}
-    >
-      <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+    <div className="py-1">
       {props.onAction ? (
         <SharedTooltipTrigger
           render={
-            <button
-              type="button"
+            <WorkLogButton
               aria-label={props.actionLabel}
               onClick={props.onAction}
-              className={cn(
-                "min-w-0 cursor-pointer rounded-full border border-border/70 bg-background px-2.5 py-1 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-                props.wrapDetail ? "text-center" : "flex items-center gap-1.5",
-              )}
+              icon={icon}
+              label={label}
+              wrapLabel={wrapLabel}
             />
           }
           label={props.actionLabel}
-        >
-          {content}
-        </SharedTooltipTrigger>
+        />
       ) : (
-        <span
-          className={cn(
-            "min-w-0 rounded-full px-2 py-1",
-            props.wrapDetail ? "text-center" : "flex flex-wrap items-center justify-center gap-1.5",
-          )}
-        >
-          {content}
-        </span>
+        <WorkLogRow icon={icon} label={label} wrapLabel={wrapLabel} />
       )}
-      <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
     </div>
   );
 }
