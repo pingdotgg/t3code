@@ -7328,6 +7328,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         };
         // Starts of hidden agents that a level now lists as activity, until the router handles them.
         const shownAgentStarts: ClaudeTaskStartedMessage[] = [];
+        // Marks those starts in the wake buffer. Claude opens no wake turn for one, so while the
+        // root is idle it asks for a continuation, which shows the agent and then settles.
+        const promotedAgentStarts = new WeakSet<SDKMessage>();
         // A registered subagent stays one, whatever a later frame declares.
         const isNonAgentTask = Effect.fnUntraced(function* (taskId: string) {
           return opaqueTasks.has(taskId) && !(yield* Ref.get(sessionSubagentsByTaskId)).has(taskId);
@@ -7684,6 +7687,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (sessionCronNativeThreads.delete(fromId)) sessionCronNativeThreads.add(toId);
           if (possibleEarlyWakeNativeThreads.delete(fromId)) {
             possibleEarlyWakeNativeThreads.add(toId);
+          }
+          for (const [taskId, launch] of mcpTaskLaunches) {
+            if (launch.nativeThreadId === fromId) {
+              mcpTaskLaunches.set(taskId, { ...launch, nativeThreadId: toId });
+            }
           }
           const signInPrefix = mcpSignInKey(fromId, "");
           const rekeyedSignIns: Array<string> = [];
@@ -9521,7 +9529,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 !(
                   (outcomeIndex === -1 || index < outcomeIndex) &&
                   buffered.type === "system" &&
-                  (buffered.subtype === "task_started" || buffered.subtype === "task_progress") &&
+                  (buffered.subtype === "task_started" ||
+                    buffered.subtype === "task_updated" ||
+                    buffered.subtype === "task_progress") &&
                   buffered.task_id === taskId
                 ),
             );
@@ -12108,6 +12118,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (
             !isPendingSubagentNotification &&
             !isResumedSubagentTaskStarted &&
+            !promotedAgentStarts.has(message) &&
             !isNativeOpaqueWakeFrame &&
             !isWakeTurnStart &&
             message.type !== "result"
@@ -12198,14 +12209,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
           );
           const settledToolUseIds = claudeSettledSubagentToolUseIds(retired);
+          const keptTaskIds = new Set<string>();
           const kept = [
-            ...retired.filter(
-              (entry) =>
-                entry.type === "system" &&
-                entry.subtype === "task_started" &&
-                !retiredTaskIds.has(entry.task_id) &&
-                (entry.tool_use_id === undefined || !settledToolUseIds.has(entry.tool_use_id)),
-            ),
+            ...retired.filter((entry) => {
+              if (entry.type !== "system") return false;
+              // A patch stays behind the start it waits for.
+              if (entry.subtype === "task_updated") return keptTaskIds.has(entry.task_id);
+              if (
+                entry.subtype !== "task_started" ||
+                retiredTaskIds.has(entry.task_id) ||
+                (entry.tool_use_id !== undefined && settledToolUseIds.has(entry.tool_use_id))
+              ) {
+                return false;
+              }
+              keptTaskIds.add(entry.task_id);
+              return true;
+            }),
             ...later,
           ];
           if (!(yield* replaceWakeBuffer(nativeThreadId, buffered, kept, retiredTaskIds))) return;
@@ -12513,7 +12532,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               if (!ambient && hidden?.agentStart !== undefined) {
                 // The level lists a hidden agent as activity, so the router starts it after this frame.
                 opaqueTasks.delete(taskId);
-                shownAgentStarts.push({ ...hidden.agentStart, ambient: false });
+                const start = { ...hidden.agentStart, ambient: false };
+                promotedAgentStarts.add(start);
+                shownAgentStarts.push(start);
                 continue;
               }
               if (task !== null || ambient || hidden !== undefined) {
@@ -12876,7 +12897,31 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           yield* trackClaudeMonitorCalls(message);
           yield* trackClaudeScheduledWakeup(liveQuery.nativeThreadId, message);
           if (message.type === "system" && message.subtype === "task_updated") {
-            yield* applyTaskPatch(liveQuery.nativeThreadId, message);
+            // A start that waits for a continuation has shown no agent yet, so its patch waits
+            // behind it and the continuation replays both in order.
+            const held = yield* Ref.modify(wakeBuffers, (current) => {
+              const entry = current.get(liveQuery.nativeThreadId);
+              if (
+                entry === undefined ||
+                entry.messages.includes(message) ||
+                !entry.messages.some(
+                  (buffered) =>
+                    buffered.type === "system" &&
+                    buffered.subtype === "task_started" &&
+                    buffered.task_id === message.task_id,
+                )
+              ) {
+                return [false, current] as const;
+              }
+              return [
+                true,
+                new Map(current).set(liveQuery.nativeThreadId, {
+                  ...entry,
+                  messages: [...entry.messages, message],
+                }),
+              ] as const;
+            });
+            if (!held) yield* applyTaskPatch(liveQuery.nativeThreadId, message);
             return;
           }
           // Update before routing because the idle wake gate reads this.
@@ -13873,6 +13918,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       (replayIndex === -1 || index < replayIndex) &&
                       buffered.type === "system" &&
                       (buffered.subtype === "task_started" ||
+                        buffered.subtype === "task_updated" ||
                         buffered.subtype === "task_notification") &&
                       buffered.task_id === message.task_id
                     ),
@@ -15330,6 +15376,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (options?.forGoalCheck === true ? claudeRosterDefersGoal(roster) : roster.size > 0) {
             return true;
           }
+          // Claude can drop a task from the roster before its notification, and the launching call
+          // is still owed that result. Claude defers no goal for it.
+          if (options?.forGoalCheck !== true) {
+            for (const launch of mcpTaskLaunches.values()) {
+              if (launch.nativeThreadId === live.nativeThreadId) return true;
+            }
+          }
           const buffered = (yield* Ref.get(wakeBuffers)).get(live.nativeThreadId)?.messages ?? [];
           for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
             if (
@@ -16558,7 +16611,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 const wakeStart = drained.findLast((entry) => isClaudeRootTurnFrame(entry));
                 const wakeSource =
                   wakeStart === undefined ? undefined : bufferedWakeSources.get(wakeStart);
-                if (wakeAbsorbed || (hasOpaqueTaskNotification && !context.nativeWakeStarted)) {
+                if (
+                  wakeAbsorbed ||
+                  ((hasOpaqueTaskNotification ||
+                    drained.some((entry) => promotedAgentStarts.has(entry))) &&
+                    !context.nativeWakeStarted)
+                ) {
                   const completedAt = yield* DateTime.now;
                   yield* finalizeActiveTurn({ context, status: "completed", completedAt });
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
@@ -17087,7 +17145,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (
               scheduledWakeupsByNativeThread.size > 0 ||
               sessionCronNativeThreads.size > 0 ||
-              heldTurnNotificationsByNativeThread.size > 0
+              heldTurnNotificationsByNativeThread.size > 0 ||
+              // The result of a launch arrives only while this process lives.
+              mcpTaskLaunches.size > 0
             ) {
               return true;
             }

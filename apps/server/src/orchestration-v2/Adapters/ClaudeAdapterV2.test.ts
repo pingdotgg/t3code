@@ -16394,12 +16394,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             ],
           },
         );
-        // The first run keeps reading until the result it is owed has been sent.
+        // The first run keeps reading until the result it is owed has been sent. The hold names
+        // the turn that launched the task, and it is not agent activity.
+        const launchTurnId = harness.terminalEvents()[0]?.providerTurnId;
         assert.deepEqual(
           harness.events.flatMap((event) =>
-            event.type === "background_work.updated" ? [event.pending] : [],
+            event.type === "background_work.updated"
+              ? [[event.pending, event.providerTurnId, event.ingestionOnly]]
+              : [],
           ),
-          [true, false],
+          [
+            [true, launchTurnId, true],
+            [false, launchTurnId, true],
+          ],
         );
       }).pipe(
         Effect.provide(
