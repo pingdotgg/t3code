@@ -288,6 +288,7 @@ export const make = Effect.gen(function* () {
       threadToolOverridePreconditions: true,
       commitFileVersions: true,
       branchGuardedPull: true,
+      checkedPush: true,
       directoryWatch: true,
       threadProjectFromScratch: true,
       threadTitleRegeneration: true,

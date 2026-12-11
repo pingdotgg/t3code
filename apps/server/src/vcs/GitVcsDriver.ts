@@ -16,6 +16,8 @@ import { ChildProcessSpawner } from "effect/process";
 import {
   GitCommandError,
   type GitCommitFiles,
+  type GitPreviewPushInput,
+  type GitPushPreview,
   type GitGetCommitFilesResult,
   type GitGetCommitFilesInput,
   type GitRunStackedActionInput,
@@ -235,6 +237,7 @@ export interface GitCommitOptions {
   readonly progress?: GitCommitProgress;
   /** Fails, committing and staging nothing, when the checkout is on another branch. */
   readonly expectedBranch?: GitRunStackedActionInput["expectedBranch"];
+  readonly expectedHead?: string | null;
   readonly stage?: {
     readonly filePaths?: readonly string[];
     readonly allFilesListed?: boolean;
@@ -507,14 +510,21 @@ export class GitVcsDriver extends Context.Service<
         commitSha: string;
         /** Git recorded the commit, but the real index still holds the pre-commit selection. */
         indexSyncFailed?: boolean;
+        reviewChanged?: boolean;
       },
       GitCommandError | GitNothingToCommitError
     >;
+    readonly previewPush: (
+      cwd: string,
+      options?: Omit<GitPreviewPushInput, "cwd">,
+    ) => Effect.Effect<GitPushPreview, GitCommandError>;
     readonly pushCurrentBranch: (
       cwd: string,
       fallbackBranch: string | null,
       options?: {
         readonly remoteName?: string | null;
+        readonly expectedCommit?: string | undefined;
+        readonly review?: Pick<GitPushPreview, "head" | "version"> | undefined;
         /** Fails, pushing nothing, when the checkout is on another branch. */
         readonly expectedBranch?: string | undefined;
       },

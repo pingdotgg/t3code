@@ -702,24 +702,34 @@ it.effect("answering a secret request with a reference needs provider management
   }),
 );
 
-it.effect("requires file read permission to include a patch in commit review", () =>
+it.effect("requires file read permission for review patches and outgoing commit subjects", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
         (
           tag,
-        ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.gitGetCommitFiles> =>
-          tag !== WS_METHODS.gitGetCommitFiles,
+        ): tag is Exclude<
+          keyof typeof RPC_REQUIRED_SCOPES,
+          typeof WS_METHODS.gitGetCommitFiles | typeof WS_METHODS.gitPreviewPush
+        > => tag !== WS_METHODS.gitGetCommitFiles && tag !== WS_METHODS.gitPreviewPush,
       ),
     );
     const client = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
-        Layer.merge(
+        Layer.mergeAll(
           group.toLayerHandler(WS_METHODS.gitGetCommitFiles, () => Effect.succeed({ files: [] })),
+          group.toLayerHandler(WS_METHODS.gitPreviewPush, () =>
+            Effect.die("Expected permission check"),
+          ),
           RpcAuthorization.layer([AuthSourceControlWriteScope]),
         ),
       ),
     );
+    expect(
+      yield* client[WS_METHODS.gitPreviewPush]({ cwd: "/repo", includeSubjects: true }).pipe(
+        Effect.flip,
+      ),
+    ).toMatchObject({ requiredPermission: AuthFilesystemReadScope });
     const input = { cwd: "/repo", filePaths: ["notes.txt"] };
     yield* client[WS_METHODS.gitGetCommitFiles](input);
     for (const includePatch of [true, "staged"] as const) {

@@ -21,6 +21,8 @@ import {
   type GitPullRequestRefInput,
   type VcsRemoveWorktreeInput,
   type GitResolvePullRequestResult,
+  type GitPreviewPushInput,
+  type GitPushPreview,
   type GitGetCommitFilesInput,
   type GitGetCommitFilesResult,
   type GitRunStackedActionInput,
@@ -79,6 +81,9 @@ export class GitWorkflowService extends Context.Service<
     /** The checkout's own HEAD file, inside a linked worktree's admin directory when there is one. */
     readonly headPath: (cwd: string) => Effect.Effect<string | null, never>;
     readonly pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"];
+    readonly previewPush: (
+      input: GitPreviewPushInput,
+    ) => Effect.Effect<GitPushPreview, GitCommandError>;
     readonly getCommitFiles: (
       input: GitGetCommitFilesInput,
     ) => Effect.Effect<GitGetCommitFilesResult, GitCommandError>;
@@ -453,6 +458,10 @@ export const make = Effect.gen(function* () {
         );
       },
     ),
+    previewPush: Effect.fn("GitWorkflowService.previewPush")(function* (input) {
+      yield* ensureGitCommand("GitWorkflowService.previewPush", input.cwd);
+      return yield* git.previewPush(input.cwd, input);
+    }),
     getCommitFiles: Effect.fn("GitWorkflowService.getCommitFiles")(function* (input) {
       yield* ensureGitCommand("GitWorkflowService.getCommitFiles", input.cwd);
       const paths = input.filePaths;

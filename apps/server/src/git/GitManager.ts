@@ -25,6 +25,7 @@ import {
   GitActionProgressPhase,
   GitCommandError,
   GitPreparePullRequestThreadInput,
+  type GitPushPreview,
   GitPreparePullRequestThreadResult,
   GitPullRequestRefInput,
   GitResolvePullRequestResult,
@@ -1057,8 +1058,14 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
     expectedBranch?: string,
+    expectedCommit?: string,
+    review?: GitPushPreview,
   ) {
-    const result = yield* gitCore.pushCurrentBranch(cwd, branch, { expectedBranch });
+    const result = yield* gitCore.pushCurrentBranch(cwd, branch, {
+      expectedBranch,
+      expectedCommit,
+      review,
+    });
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
     }
@@ -2893,6 +2900,7 @@ export const make = Effect.gen(function* () {
     progressReporter?: GitActionProgressReporter,
     actionId?: string,
     expectedBranch?: GitRunStackedActionInput["expectedBranch"],
+    expectedHead?: string | null,
   ) {
     const emit = (event: GitActionProgressPayload) =>
       progressReporter && actionId
@@ -2992,6 +3000,7 @@ export const make = Effect.gen(function* () {
     const committed = yield* gitCore
       .commit(cwd, suggestion.subject, suggestion.body, {
         timeoutMs: COMMIT_TIMEOUT_MS,
+        ...(expectedHead !== undefined ? { expectedHead } : {}),
         ...(expectedBranch !== undefined ? { expectedBranch } : {}),
         stage: {
           ...selection,
@@ -3003,7 +3012,7 @@ export const make = Effect.gen(function* () {
     if (!committed) {
       return { status: "skipped_no_changes" as const };
     }
-    const { commitSha, indexSyncFailed = false } = committed;
+    const { commitSha, indexSyncFailed = false, reviewChanged = false } = committed;
     if (currentHookName !== null) {
       yield* emit({
         kind: "hook_finished",
@@ -3018,6 +3027,7 @@ export const make = Effect.gen(function* () {
       commitSha,
       subject: suggestion.subject,
       indexSyncFailed,
+      reviewChanged,
     };
   });
 
@@ -4643,6 +4653,7 @@ export const make = Effect.gen(function* () {
     selection: CommitSelection,
     commitMessage?: string,
     expectedBranch?: GitRunStackedActionInput["expectedBranch"],
+    approvedBranch?: string,
   ) {
     // A detached checkout is identified by its commit; an unborn one has neither.
     const readStartPoint = Effect.fn("GitManager.readStartPoint")(function* (
@@ -4679,8 +4690,9 @@ export const make = Effect.gen(function* () {
     }
 
     const preferredBranch = suggestion.branch ?? sanitizeFeatureBranchName(suggestion.subject);
-    const existingBranchNames = yield* gitCore.listLocalBranchNames(cwd);
-    const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
+    const resolvedBranch =
+      approvedBranch ??
+      resolveAutoFeatureBranchName(yield* gitCore.listLocalBranchNames(cwd), preferredBranch);
 
     if (selection.reviewed) {
       const current = yield* gitCore.prepareCommitContext(cwd, selection.filePaths, {
@@ -4730,6 +4742,7 @@ export const make = Effect.gen(function* () {
       const progress = yield* createProgressEmitter(input, options);
       const currentPhase = yield* Ref.make<Option.Option<GitActionProgressPhase>>(Option.none());
       const createdBranch = yield* Ref.make<string | undefined>(undefined);
+      let createdCommit: string | undefined;
 
       const runAction = Effect.fn("runStackedAction.runAction")(function* (): Effect.fn.Return<
         GitRunStackedActionResult,
@@ -4792,6 +4805,27 @@ export const make = Effect.gen(function* () {
             detail: `${typeof expected === "string" ? expected : "Detached HEAD"} is no longer checked out at ${input.cwd}. Nothing was changed.`,
           });
         }
+        const review =
+          input.expectedPush && wantsPush
+            ? yield* gitCore.previewPush(input.cwd, {
+                featureBranch: input.featureBranch,
+                commitMessage: input.commitMessage,
+              })
+            : undefined;
+        if (
+          review &&
+          (review.version !== input.expectedPush ||
+            (wantsCommit ? !selection.reviewed : !review.head))
+        ) {
+          return yield* new GitCommandError({
+            operation: "runStackedAction",
+            command: "git push",
+            cwd: input.cwd,
+            reason: "push_changed",
+            detail:
+              "The branch history or push destination changed. Nothing was committed or pushed. Review the destination again.",
+          });
+        }
         let branchStep: { status: "created" | "skipped_not_requested"; name?: string };
         let commitMessageForStep = input.commitMessage;
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
@@ -4843,6 +4877,7 @@ export const make = Effect.gen(function* () {
             selection,
             input.commitMessage,
             expected,
+            review?.branch,
           );
           branchStep = result.branchStep;
           commitMessageForStep = result.resolvedCommitMessage;
@@ -4879,11 +4914,32 @@ export const make = Effect.gen(function* () {
                   options?.progressReporter,
                   progress.actionId,
                   stepBranch,
+                  review?.head,
                 ),
               ),
             )
           : { status: "skipped_not_requested" as const };
-        const { indexSyncFailed, ...commit } = { indexSyncFailed: false, ...commitStep };
+        const { indexSyncFailed, reviewChanged, ...commit } = {
+          indexSyncFailed: false,
+          reviewChanged: false,
+          ...commitStep,
+        };
+        if (commit.status === "created") createdCommit = commit.commitSha;
+        if (
+          wantsPush &&
+          selection.reviewed &&
+          (reviewChanged || indexSyncFailed || !createdCommit)
+        ) {
+          return yield* new GitManagerError({
+            operation: "runStackedAction",
+            cwd: input.cwd,
+            detail: !createdCommit
+              ? "The selected changes were not committed. Nothing was pushed."
+              : reviewChanged
+                ? "The commit differs from the review. A Git hook may have changed it. Nothing was pushed. Review the local commit and staging before pushing."
+                : "Git could not verify the index after committing. Nothing was pushed. Check staging before pushing.",
+          });
+        }
 
         const push = wantsPush
           ? yield* progress
@@ -4901,9 +4957,13 @@ export const make = Effect.gen(function* () {
                     // The request is opened for the pushed branch, so push it by name.
                     typeof stepBranch === "string"
                       ? stepBranch
-                      : wantsPr
+                      : wantsPr || review || selection.reviewed
                         ? (currentBranch ?? undefined)
                         : undefined,
+                    selection.reviewed && createdCommit
+                      ? createdCommit
+                      : (review?.head ?? undefined),
+                    review,
                   ),
                 ),
               )
@@ -4942,14 +5002,20 @@ export const make = Effect.gen(function* () {
           push,
           pr,
         });
-        const toast = indexSyncFailed
+        const toast = reviewChanged
           ? {
               ...completionToast,
-              description: selection.stagedOnly
-                ? "Check the staged changes before committing again. A hook or another Git command may have changed the selected files."
-                : COMMIT_INDEX_SYNC_FAILED_DESCRIPTION,
+              description:
+                "The local commit differs from the review. A Git hook may have changed it. Check the commit and staging before pushing.",
             }
-          : completionToast;
+          : indexSyncFailed
+            ? {
+                ...completionToast,
+                description: selection.stagedOnly
+                  ? "Check the staged changes before committing again. A hook or another Git command may have changed the selected files."
+                  : COMMIT_INDEX_SYNC_FAILED_DESCRIPTION,
+              }
+            : completionToast;
 
         const result = {
           action: input.action,
@@ -4980,7 +5046,11 @@ export const make = Effect.gen(function* () {
             yield* progress.emit({
               kind: "action_failed",
               phase: Option.getOrNull(phase),
-              message: error.message,
+              message:
+                createdCommit && "detail" in error && typeof error.detail === "string"
+                  ? error.detail
+                  : error.message,
+              ...(createdCommit ? { createdCommit } : {}),
               ...(stillCheckedOut ? { createdBranch: branch } : {}),
             });
           }),

@@ -2763,6 +2763,50 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("keeps a commit local when a hook adds an excluded file before push", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      const remote = yield* makeTempDir("t3code-target-");
+      yield* initRepo(cwd);
+      yield* runGit(remote, ["init", "--bare"]);
+      yield* runGit(cwd, ["remote", "add", "origin", remote]);
+      yield* runGit(cwd, ["push", "-u", "origin", "main"]);
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const target = yield* git.previewPush(cwd);
+      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "reviewed\n");
+      NodeFS.writeFileSync(NodePath.join(cwd, "other.txt"), "excluded\n");
+      yield* runGit(cwd, ["add", "README.md"]);
+      const preview = yield* git.prepareCommitContext(cwd, ["README.md"], {
+        stagedOnly: true,
+        includeFileVersions: true,
+      });
+      yield* runGit(cwd, ["config", "core.hooksPath", ".git/hooks"]);
+      NodeFS.mkdirSync(NodePath.join(cwd, ".git/hooks"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(cwd, ".git/hooks/pre-commit"),
+        "#!/bin/sh\ngit add other.txt\n",
+        { mode: 0o755 },
+      );
+      const { manager } = yield* makeManager();
+      const error = yield* manager
+        .runStackedAction({
+          cwd,
+          actionId: "publish-readme",
+          action: "commit_push",
+          expectedBranch: "main",
+          expectedPush: target.version,
+          commitMessage: "Update README",
+          filePaths: { staged: preview?.files ?? [] },
+        })
+        .pipe(Effect.flip);
+      expect(error.message).toContain("differs from the review");
+      expect((yield* runGit(cwd, ["show", "HEAD:other.txt"])).stdout).toBe("excluded\n");
+      expect((yield* runGit(remote, ["--git-dir=.", "rev-parse", "main"])).stdout.trim()).toBe(
+        target.head,
+      );
+    }),
+  );
+
   it.effect("keeps a reviewed commit on its branch while Git runs hooks", () =>
     Effect.gen(function* () {
       const cwd = yield* makeTempDir("t3code-git-manager-");

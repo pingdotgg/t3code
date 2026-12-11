@@ -183,6 +183,8 @@ import {
   VcsPullResult,
   VcsRemoveWorktreeInput,
   GitResolvePullRequestResult,
+  GitPreviewPushInput,
+  GitPushPreview,
   GitGetCommitFilesInput,
   GitGetCommitFilesResult,
   GitRunStackedActionInput,
@@ -589,6 +591,7 @@ export const WS_METHODS = {
   vcsSwitchRef: "vcs.switchRef",
   vcsInit: "vcs.init",
 
+  gitPreviewPush: "git.previewPush",
   gitGetCommitFiles: "git.getCommitFiles",
   gitRunStackedAction: "git.runStackedAction",
   gitResolvePullRequest: "git.resolvePullRequest",
@@ -2085,6 +2088,12 @@ const WsWorktreeSetupCancelRpc = Rpc.make(WS_METHODS.worktreeSetupCancel, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsGitPreviewPushRpc = Rpc.make(WS_METHODS.gitPreviewPush, {
+  payload: GitPreviewPushInput,
+  success: GitPushPreview,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsGitGetCommitFilesRpc = Rpc.make(WS_METHODS.gitGetCommitFiles, {
   payload: GitGetCommitFilesInput,
   success: GitGetCommitFilesResult,
@@ -2935,6 +2944,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorktreeSetupCancelRpc,
   WsVcsPullRpc,
   WsVcsRefreshStatusRpc,
+  WsGitPreviewPushRpc,
   WsGitGetCommitFilesRpc,
   WsGitRunStackedActionRpc,
   WsGitResolvePullRequestRpc,

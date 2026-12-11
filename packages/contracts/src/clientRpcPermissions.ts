@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import {
+  GitPreviewPushInput,
   GitGetCommitFilesInput,
   GitPreparePullRequestThreadInput,
   GitRunStackedActionInput,
@@ -76,6 +77,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectCloneCancel]: AuthSourceControlWriteScope,
   [WS_METHODS.projectCloneRetry]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsPull]: AuthSourceControlWriteScope,
+  [WS_METHODS.gitPreviewPush]: AuthSourceControlWriteScope,
   [WS_METHODS.gitGetCommitFiles]: AuthSourceControlWriteScope,
   [WS_METHODS.gitRunStackedAction]: AuthSourceControlWriteScope,
   [WS_METHODS.gitPreparePullRequestThread]: AuthSourceControlWriteScope,
@@ -123,6 +125,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
+const decodePreviewPush = Schema.decodeUnknownSync(GitPreviewPushInput);
 const decodeCommitFiles = Schema.decodeUnknownSync(GitGetCommitFilesInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
@@ -132,9 +135,9 @@ export function clientRpcRequiredScopes(
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
   if (
-    method === WS_METHODS.gitGetCommitFiles &&
     input !== undefined &&
-    decodeCommitFiles(input).includePatch
+    ((method === WS_METHODS.gitGetCommitFiles && decodeCommitFiles(input).includePatch) ||
+      (method === WS_METHODS.gitPreviewPush && decodePreviewPush(input).includeSubjects))
   ) {
     return [AuthSourceControlWriteScope, AuthFilesystemReadScope];
   }

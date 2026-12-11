@@ -44,7 +44,11 @@ import {
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
-import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches } from "@t3tools/shared/git";
+import {
+  dedupeRemoteBranchesWithLocalMatches,
+  refSearchMatches,
+  resolveAutoFeatureBranchName,
+} from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compactTraceAttributes } from "@t3tools/shared/observability";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
@@ -3074,31 +3078,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // A fetch reads only the remote's first url, while a push writes every push URL (pushurl, else
   // each url). A fetched ref is evidence of the push destination only when those are the same one.
-  const pushesOnlyToFetchUrl = Effect.fn("GitVcsDriver.pushesOnlyToFetchUrl")(
-    function* (cwd: string, remoteName: string) {
-      const [fetchUrl, pushUrls] = yield* Effect.all([
-        runGitStdout("GitVcsDriver.pushesOnlyToFetchUrl.fetchUrl", cwd, [
-          "remote",
-          "get-url",
-          "--",
-          remoteName,
-        ]),
-        runGitStdout("GitVcsDriver.pushesOnlyToFetchUrl.pushUrls", cwd, [
-          "remote",
-          "get-url",
-          "--push",
-          "--all",
-          "--",
-          remoteName,
-        ]),
-      ]);
-      // Preserve whitespace in URLs and reject ambiguous multiline fetch URLs.
-      return (
-        fetchUrl.endsWith("\n") && !fetchUrl.slice(0, -1).includes("\n") && pushUrls === fetchUrl
-      );
-    },
-    Effect.orElseSucceed(() => false),
-  );
+  const readPushUrls = Effect.fn("GitVcsDriver.readPushUrls")(function* (
+    cwd: string,
+    remoteName: string,
+  ) {
+    const [fetchUrl, pushUrls] = yield* Effect.all([
+      runGitStdout("GitVcsDriver.pushesOnlyToFetchUrl.fetchUrl", cwd, [
+        "remote",
+        "get-url",
+        "--",
+        remoteName,
+      ]),
+      runGitStdout("GitVcsDriver.pushesOnlyToFetchUrl.pushUrls", cwd, [
+        "remote",
+        "get-url",
+        "--push",
+        "--all",
+        "--",
+        remoteName,
+      ]),
+    ]);
+    // Preserve whitespace in URLs and reject ambiguous multiline fetch URLs.
+    return {
+      pushUrls,
+      same:
+        fetchUrl.endsWith("\n") && !fetchUrl.slice(0, -1).includes("\n") && pushUrls === fetchUrl,
+    };
+  });
+  const pushesOnlyToFetchUrl = (cwd: string, remoteName: string) =>
+    readPushUrls(cwd, remoteName).pipe(
+      Effect.map(({ same }) => same),
+      Effect.orElseSucceed(() => false),
+    );
 
   const ensureRemote: GitVcsDriver.GitVcsDriver["Service"]["ensureRemote"] = Effect.fn(
     "ensureRemote",
@@ -5222,6 +5233,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ).pipe(Effect.ignore({ log: true }));
       return {
         index: { GIT_INDEX_FILE: backup },
+        head,
         headChanged: readHead.pipe(Effect.map((current) => current !== head)),
         lock: Effect.acquireRelease(acquireLock, () => releaseLock).pipe(
           Effect.mapError(
@@ -5365,7 +5377,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
       }
     }
-    const { selection, result, checkedIndex } = yield* Effect.scoped(
+    const { selection, result, checkedIndex, review } = yield* Effect.scoped(
       Effect.gen(function* () {
         const snapshot = options?.stage !== undefined ? yield* snapshotCommitIndex(cwd) : undefined;
         // --only re-reads the worktree, even after add. Commit the very index we checked.
@@ -5399,7 +5411,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 });
               }
             }
-            if (yield* snapshot.headChanged) {
+            if (
+              (options?.expectedHead !== undefined &&
+                (snapshot.head || null) !== options.expectedHead) ||
+              (yield* snapshot.headChanged)
+            ) {
               return yield* new GitCommandError({
                 operation: "GitVcsDriver.commit",
                 command: "git commit",
@@ -5504,6 +5520,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     options.progress?.onOutputLine?.({ stream: "stderr", text: line }) ??
                     Effect.void,
                 };
+          // A pre-commit hook may edit the private index, including files outside the selection.
+          const review =
+            env && snapshot
+              ? {
+                  parent: snapshot.head,
+                  tree: (yield* runGitStdoutWithOptions(
+                    "GitVcsDriver.commit.reviewTree",
+                    cwd,
+                    ["write-tree"],
+                    { env },
+                  )).trim(),
+                }
+              : undefined;
           const result = yield* executeGit("GitVcsDriver.commit.commit", cwd, args, {
             maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
             env,
@@ -5511,7 +5540,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
             ...(progress ? { progress } : {}),
           });
-          return { selection, result, checkedIndex: before };
+          return { selection, result, checkedIndex: before, review };
         }).pipe(Effect.onError(() => (env ? Effect.void : (snapshot?.restore ?? Effect.void))));
       }),
     );
@@ -5525,7 +5554,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd,
       created ? ["rev-list", "--parents", "-1", created, "--"] : ["rev-parse", "--verify", "HEAD"],
     );
-    const [commitSha = "", parent] = head.trim().split(" ");
+    const [commitSha = "", parent, otherParent] = head.trim().split(" ");
+    const reviewChanged =
+      review !== undefined &&
+      (!created ||
+        (parent ?? "") !== review.parent ||
+        otherParent !== undefined ||
+        (yield* runGitStdout("GitVcsDriver.commit.createdTree", cwd, [
+          "rev-parse",
+          "--verify",
+          `${commitSha}^{tree}`,
+        ]).pipe(
+          Effect.map((text) => text.trim()),
+          Effect.orElseSucceed(() => null),
+        )) !== review.tree);
     const syncSelectedIndex = Effect.fnUntraced(function* () {
       if (!selection) return false;
       if (options?.stage?.stagedOnly) {
@@ -5679,7 +5721,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
-    return { commitSha, indexSyncFailed };
+    return { commitSha, indexSyncFailed, ...(reviewChanged ? { reviewChanged } : {}) };
   });
 
   // `push -u` exits 0 without the upstream when another writer holds the config lock.
@@ -5821,6 +5863,103 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       : null;
   });
 
+  const pushSnapshot = Effect.fn("GitVcsDriver.pushSnapshot")(function* (
+    cwd: string,
+    branch: string,
+    head: string | null,
+    destination: Pick<GitVcsDriver.GitPushTarget, "remoteName" | "branchName"> | null,
+  ) {
+    const operation = "GitVcsDriver.previewPush";
+    if (!destination) {
+      return yield* new GitCommandError({
+        operation,
+        command: "git push",
+        cwd,
+        detail: "Could not resolve the push destination. Check the configured remote.",
+      });
+    }
+    const { remoteName, branchName } = destination;
+    const { pushUrls, same } = yield* readPushUrls(cwd, remoteName);
+    if (!pushUrls.endsWith("\n") || pushUrls.slice(0, -1).includes("\n")) {
+      return yield* new GitCommandError({
+        operation,
+        command: "git push",
+        cwd,
+        detail: "This remote has multiple push URLs. Review them and push from Terminal.",
+      });
+    }
+    const tracking = same
+      ? (yield* runGitStdout(
+          operation,
+          cwd,
+          ["rev-parse", "--verify", "--quiet", `refs/remotes/${remoteName}/${branchName}^{commit}`],
+          true,
+        )).trim() || null
+      : null;
+    // Never return a URL. It can contain credentials and can change without changing the remote name.
+    const version = yield* sha256Hex(
+      [branch, head, remoteName, branchName, pushUrls, tracking].join("\0"),
+    );
+    return { branch, head, remoteName, branchName, version, tracking };
+  });
+
+  const previewPush: GitVcsDriver.GitVcsDriver["Service"]["previewPush"] = Effect.fn(
+    "GitVcsDriver.previewPush",
+  )(function* (cwd, options) {
+    const operation = "GitVcsDriver.previewPush";
+    const branch = options?.featureBranch
+      ? resolveAutoFeatureBranchName(
+          yield* listLocalBranchNames(cwd),
+          options.commitMessage?.split("\n", 1)[0],
+        )
+      : yield* readCurrentBranch(operation, cwd);
+    if (!branch) {
+      return yield* new GitCommandError({
+        operation,
+        command: "git push",
+        cwd,
+        detail: "Cannot push from detached HEAD.",
+      });
+    }
+    const head =
+      (yield* runGitStdout(
+        operation,
+        cwd,
+        ["rev-parse", "--verify", "--quiet", "HEAD"],
+        true,
+      )).trim() || null;
+    const upstream = options?.featureBranch ? null : yield* readCurrentUpstreamRef(cwd, branch);
+    const destination = yield* resolvePushDestination(cwd, branch, upstream !== null);
+    const { tracking, ...snapshot } = yield* pushSnapshot(cwd, branch, head, destination);
+    const commits: Array<{ sha: string; subject: string }> = [];
+    if (!tracking || !head) return { ...snapshot, outgoingCount: head ? null : 0, commits };
+    const range = `${tracking}..${head}`;
+    const outgoingCount = Number(
+      (yield* runGitStdout(operation, cwd, ["rev-list", "--count", range, "--"])).trim(),
+    );
+    if (options?.includeSubjects && outgoingCount) {
+      const log = yield* runGitStdoutWithOptions(
+        operation,
+        cwd,
+        [
+          "log",
+          "--no-show-signature",
+          "--no-color",
+          "--max-count=8",
+          "--format=%H %s",
+          range,
+          "--",
+        ],
+        { maxOutputBytes: 32 * 1024, appendTruncationMarker: true },
+      );
+      for (const row of log.split("\n")) {
+        const match = /^([0-9a-f]{40}(?:[0-9a-f]{24})?) (.*)$/u.exec(row);
+        if (match?.[1]) commits.push({ sha: match[1], subject: (match[2] ?? "").slice(0, 240) });
+      }
+    }
+    return { ...snapshot, outgoingCount, commits };
+  });
+
   const pushCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pushCurrentBranch"] = Effect.fn(
     "pushCurrentBranch",
   )(function* (cwd, fallbackBranch, options) {
@@ -5851,7 +5990,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     // The branch read above is compared and pushed by its own ref, so a checkout that changes
     // meanwhile cannot send, or vouch for, another branch's commits.
-    const source = details.branch ? `refs/heads/${details.branch}` : "HEAD";
+    const branchRef = details.branch ? `refs/heads/${details.branch}` : "HEAD";
+    const source = options?.expectedCommit ?? branchRef;
+    if (
+      options?.expectedCommit &&
+      (yield* runGitStdout("GitVcsDriver.pushCurrentBranch.tip", cwd, [
+        "rev-parse",
+        "--verify",
+        branchRef,
+      ])).trim() !== options.expectedCommit
+    ) {
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.pushCurrentBranch",
+        command: "git push",
+        cwd,
+        detail:
+          "The branch moved after review. Nothing was pushed. Review its history before pushing.",
+      });
+    }
     // Callers pass exact Git remote names; trim() would strip Unicode whitespace Git allows.
     const requestedRemoteName = options?.remoteName || null;
     if (requestedRemoteName) {
@@ -5872,6 +6028,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
     const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
+    if (options?.review) {
+      const target = yield* pushSnapshot(cwd, branch, options.review.head, destination);
+      if (target.version !== options.review.version) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.pushCurrentBranch",
+          command: "git push",
+          cwd,
+          detail:
+            "The push destination or its history changed. Nothing was pushed. Review the branch before pushing.",
+        });
+      }
+    }
     if (hasNoLocalDelta && details.hasUpstream) {
       if (!destination?.pushRemote) {
         // A local upstream and a separate push URL both leave the publish destination unchecked.
@@ -6008,7 +6176,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       };
     }
 
-    if (options?.expectedBranch !== undefined) {
+    if (options?.expectedBranch !== undefined || options?.expectedCommit) {
       // A plain push sends whatever is checked out now, which may no longer be the expected branch.
       return yield* new GitCommandError({
         ...gitCommandContext({
@@ -6016,7 +6184,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           cwd,
           args: ["push"],
         }),
-        detail: `Could not resolve where to push ${options.expectedBranch}. Nothing was pushed.`,
+        detail: `Could not resolve where to push ${branch}. Nothing was pushed.`,
       });
     }
     yield* executeGitWithStableDiagnostics("GitVcsDriver.pushCurrentBranch.push", cwd, ["push"], {
@@ -10637,6 +10805,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* withListRefsInvalidation(cwd, commit(cwd, subject, body, options));
     }),
     pushHooks,
+    previewPush,
     resolvePushTarget,
     pushCurrentBranch: Effect.fnUntraced(function* (cwd, fallbackBranch, options) {
       return yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options));

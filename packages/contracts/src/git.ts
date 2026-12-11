@@ -137,6 +137,26 @@ export type VcsPullInput = typeof VcsPullInput.Type;
 
 const CommitPaths = Schema.Array(GitFilePath).check(Schema.isMinLength(1));
 const CommitObjectId = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
+const GitReviewVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+export const GitPreviewPushInput = Schema.Struct({
+  cwd: NonBlankString,
+  featureBranch: Schema.optional(Schema.Boolean),
+  commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
+  includeSubjects: Schema.optionalKey(Schema.Boolean),
+});
+export type GitPreviewPushInput = typeof GitPreviewPushInput.Type;
+export const GitPushPreview = Schema.Struct({
+  branch: GitRefName,
+  remoteName: GitRefName,
+  branchName: GitRefName,
+  head: Schema.NullOr(CommitObjectId),
+  version: GitReviewVersion,
+  /** The local tracking ref may be absent or describe a different push URL. */
+  outgoingCount: Schema.NullOr(NonNegativeInt),
+  commits: Schema.Array(Schema.Struct({ sha: CommitObjectId, subject: Schema.String })),
+});
+export type GitPushPreview = typeof GitPushPreview.Type;
+
 export const GitGetCommitFilesInput = Schema.Struct({
   cwd: NonBlankString,
   filePaths: Schema.Union([CommitPaths, Schema.Struct({ staged: CommitPaths })]),
@@ -146,7 +166,7 @@ export const GitGetCommitFilesInput = Schema.Struct({
 export type GitGetCommitFilesInput = typeof GitGetCommitFilesInput.Type;
 const GitCommitFile = Schema.Struct({
   path: GitFilePath,
-  version: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  version: GitReviewVersion,
   /** A checked commit must acknowledge a staged version different from both HEAD and disk. */
   replacesStaged: Schema.optionalKey(Schema.Boolean),
 });
@@ -175,6 +195,8 @@ export const GitRunStackedActionInput = Schema.Struct({
   expectedBranch: Schema.optional(
     Schema.Union([GitRefName, Schema.Struct({ detachedAt: CommitObjectId })]),
   ),
+  /** Binds the approved history, branch and resolved remote before commit and again before push. */
+  expectedPush: Schema.optionalKey(GitReviewVersion),
   // Older hosts must reject a checked commit instead of ignoring its versions.
   filePaths: Schema.optional(
     Schema.Union([
@@ -447,6 +469,7 @@ export const GitCommandFailureReason = Schema.Literals([
   "host_key_unverified",
   "not_a_repository",
   "path_already_exists",
+  "push_changed",
   "push_rejected_by_remote",
   "push_rejected_non_fast_forward",
   "ref_name_conflict",
@@ -572,6 +595,7 @@ const GitActionFailedEvent = Schema.Struct({
   phase: Schema.NullOr(GitActionProgressPhase),
   message: TrimmedNonEmptyStringSchema,
   createdBranch: Schema.optional(GitRefName),
+  createdCommit: Schema.optionalKey(CommitObjectId),
 });
 
 export const GitActionProgressEvent = Schema.Union([
