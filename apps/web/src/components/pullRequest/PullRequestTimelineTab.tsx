@@ -269,17 +269,20 @@ function RailEntry({
             ) : null
           }
         >
-          <T>
-            <Var>
-              <Actor actor={entry.actor} />
-            </Var>{" "}
-            <Verb>
-              opened this{" "}
-              <Select value={term} mr="merge request" cr="change request">
-                pull request
-              </Select>
-            </Verb>
-          </T>
+          {/* A long login gives way first; the verb keeps its line and truncates only when the pane is narrower. */}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <T>
+              <Var>
+                <Actor actor={entry.actor} />
+              </Var>{" "}
+              <Verb className="max-w-full shrink-0 truncate">
+                opened this{" "}
+                <Select value={term} mr="merge request" cr="change request">
+                  pull request
+                </Select>
+              </Verb>
+            </T>
+          </span>
         </RailRow>
       );
     case "merged":
@@ -334,22 +337,26 @@ function RailEntry({
             onClick={() => onOpenCommit(commit.oid)}
             className="group flex min-h-6 w-full min-w-0 cursor-pointer items-center gap-2 rounded-row text-left text-body outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            {author ? <PullRequestActorAvatar actor={author} /> : null}
-            <span
-              className={cn(
-                "min-w-0 flex-1 text-foreground group-hover:underline",
-                defaultOpen ? "whitespace-normal break-words" : "truncate",
-              )}
-            >
-              {commit.messageHeadline || gt`Untitled commit`}
+            {/* A subject too long for the line wraps; the avatar, sha, checks and time stay on its first line. */}
+            <span className="flex min-w-0 flex-1 items-start gap-2">
+              {author ? (
+                <span className="flex h-lh shrink-0 items-center">
+                  <PullRequestActorAvatar actor={author} />
+                </span>
+              ) : null}
+              <span className="min-w-0 flex-1 break-words text-foreground group-hover:underline">
+                {commit.messageHeadline || gt`Untitled commit`}
+              </span>
+              <span className="flex h-lh shrink-0 items-center gap-2">
+                <code className="font-mono text-meta text-muted-foreground">
+                  {commit.oid.slice(0, 7)}
+                </code>
+                {commit.checks ? <CommitChecksPill checks={commit.checks} /> : null}
+                <time dateTime={entry.at} className="text-meta text-muted-foreground">
+                  <TimelineRelativeTime timestamp={entry.at} />
+                </time>
+              </span>
             </span>
-            <code className="shrink-0 font-mono text-meta text-muted-foreground">
-              {commit.oid.slice(0, 7)}
-            </code>
-            {commit.checks ? <CommitChecksPill checks={commit.checks} /> : null}
-            <time dateTime={entry.at} className="shrink-0 text-meta text-muted-foreground">
-              <TimelineRelativeTime timestamp={entry.at} />
-            </time>
           </button>
         </li>
       );
