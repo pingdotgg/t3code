@@ -232,6 +232,17 @@ function accountKey(
     : null;
 }
 
+// A keychain sign-in reports no email. `agy usage` gives the started Gemini weekly window's end to
+// the second, the same on every machine signed in to that account, so it names the account.
+function antigravityWeeklyResetKey(report: AccountReport): string | null {
+  if (report.driver !== "antigravity") return null;
+  const weekly = report.usageLimits?.windows.find(
+    (window) =>
+      window.kind === "weekly" && window.resetsAt && antigravityWindowGroup(window).rank === 0,
+  );
+  return weekly?.resetsAt ? `antigravity:weekly-reset:${weekly.resetsAt}` : null;
+}
+
 interface AccountReport {
   readonly driver: ServerProvider["driver"];
   readonly email?: string | undefined;
@@ -249,19 +260,36 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
 // Include every enabled login, even unreadable workspaces.
 function accountKeyResolver(reports: Iterable<AccountReport>) {
   const workspaces = new Map<string, Set<string>>();
+  const accountsByWeeklyReset = new Map<string, Set<string>>();
   for (const report of reports) {
     const key = accountKey(report.driver, report.email, report.usageLimits);
-    if (key && report.workspaceId) {
+    if (!key) continue;
+    if (report.workspaceId) {
       workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
     }
+    const resetKey = antigravityWeeklyResetKey(report);
+    if (resetKey) {
+      accountsByWeeklyReset.set(
+        resetKey,
+        (accountsByWeeklyReset.get(resetKey) ?? new Set()).add(key),
+      );
+    }
   }
-  return (report: AccountReport): string | null => {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
-    if (!key) return null;
-    if (report.workspaceId) return `${key}:${report.workspaceId}`;
+  const inWorkspace = (key: string, workspaceId: string | undefined) => {
+    if (workspaceId) return `${key}:${workspaceId}`;
     const known = workspaces.get(key);
     if (!known) return key;
     return known.size === 1 ? `${key}:${[...known][0]}` : null;
+  };
+  return (report: AccountReport): string | null => {
+    const key = accountKey(report.driver, report.email, report.usageLimits);
+    if (key) return inWorkspace(key, report.workspaceId);
+    const resetKey = antigravityWeeklyResetKey(report);
+    if (!resetKey) return null;
+    const matches = accountsByWeeklyReset.get(resetKey);
+    if (!matches) return resetKey;
+    const [only] = matches;
+    return matches.size === 1 && only ? inWorkspace(only, undefined) : null;
   };
 }
 
