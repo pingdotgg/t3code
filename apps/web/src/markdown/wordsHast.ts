@@ -200,7 +200,8 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     last = match.index + match[0].length;
     const tagName = match[2]?.toLowerCase();
     if (!tagName) continue;
-    if (match[1]) {
+    const brEndTag = match[1] === "/" && tagName === "br" && svgDepth === 0;
+    if (match[1] && !brEndTag) {
       const anchor = tagName === "a" ? popAnchor() : undefined;
       if (tagName === "p" && openParagraph(stack) < 0) {
         // A stray `</p>` is an empty paragraph to an HTML parser.
@@ -260,7 +261,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     const element: Element = {
       type: "element",
       tagName: inSvg ? match[2]! : tagName,
-      properties: properties(match[3], inSvg),
+      properties: brEndTag ? {} : properties(match[3], inSvg),
       children: [],
     };
     const sourcepos = element.properties.dataSourcepos;
