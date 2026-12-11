@@ -33,26 +33,23 @@ export class CopyTextHapticFeedbackError extends Schema.TaggedError<CopyTextHapt
 interface CopyTextWithHapticOptions {
   readonly target?: string;
   readonly feedback?: "light-impact" | "selection";
-  /** Rich text written alongside `value`. Android derives the plain text from its visible text. */
+  /**
+   * Rich text written alongside `value`. iOS keeps `value` as the plain text; Android's
+   * clipboard derives the plain text from the HTML's visible text instead.
+   */
   readonly html?: string;
 }
-
-// Absent from iOS builds made before copyHtml existed; those copy `value` alone.
-const nativeClipboard =
-  Platform.OS === "ios"
-    ? requireOptionalNativeModule<{
-        copyHtml?: (html: string, text: string) => Promise<void>;
-      }>("T3NativeControls")
-    : null;
 
 function writeClipboard(value: string, html: string | undefined): Promise<unknown> {
   if (html === undefined) return Clipboard.setStringAsync(value);
   if (Platform.OS !== "ios")
     return Clipboard.setStringAsync(html, { inputFormat: Clipboard.StringFormat.HTML });
   // expo-clipboard's iOS HTML import can stall off the main thread and then blank the pasteboard.
-  return nativeClipboard?.copyHtml
-    ? nativeClipboard.copyHtml(html, value)
-    : Clipboard.setStringAsync(value);
+  // Builds made before copyHtml existed copy `value` alone.
+  const native = requireOptionalNativeModule<{
+    copyHtml?: (html: string, text: string) => Promise<void>;
+  }>("T3NativeControls");
+  return native?.copyHtml ? native.copyHtml(html, value) : Clipboard.setStringAsync(value);
 }
 
 export async function tryCopyTextWithHaptic(
