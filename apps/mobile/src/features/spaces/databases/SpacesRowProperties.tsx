@@ -50,6 +50,7 @@ import { cardLine, type CardLine, type LineRelation } from "./cellText";
 import { useDatabaseModel } from "./useDatabaseModel";
 import { uuidv4 } from "../../../lib/uuid";
 import { useRowCells } from "./useRowCells";
+import { SpacesRowAgentButton } from "./SpacesRowAgentButton";
 import { WriteNotices } from "./WriteNotices";
 
 const noHint: CellTextContext["optionHint"] = () => undefined;
@@ -244,7 +245,16 @@ function RowPropertyList(props: {
         <Text className="text-sm text-foreground-muted">{TEMPLATE_NOTE}</Text>
       ) : null}
       {shown.map(({ property, line, editor }) =>
-        canEdit && editor.kind === "checkbox" ? (
+        property.type === "agent_button" ? (
+          <SpacesRowAgentButton
+            key={property.id}
+            environmentId={environmentId}
+            dataSourceId={props.dataSourceId}
+            pageId={row.page.id}
+            property={property}
+            template={props.template}
+          />
+        ) : canEdit && editor.kind === "checkbox" ? (
           <ListToggleRow
             key={line.propertyId}
             label={line.name}

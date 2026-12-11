@@ -1,5 +1,6 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts";
 import { SpacePageId } from "@t2code/contracts/spaces";
+import { spaceAgentReviewKey } from "@t2code/client-runtime/spaces";
 import { expect, it } from "vite-plus/test";
 
 import type { Preferences } from "../../persistence/mobile-preferences";
@@ -65,4 +66,40 @@ it("remembers the session each environment's asks went to", async () => {
     [environmentId]: { kind: "thread", threadId: "t2" },
     [other]: { kind: "new", projectId: "p1" },
   });
+});
+
+it("keeps each page's review decisions and the session row runs went to apart from asks", async () => {
+  const { store, held } = fakeStore();
+  const preferences = createAgentPreferences(store);
+  const key = spaceAgentReviewKey(environmentId, pageId);
+  await preferences.recordAgentReview(key, { run: "t:2:3", kept: [], rejected: [], done: true });
+  await preferences.recordRowRunTarget(environmentId, {
+    kind: "new",
+    projectId: ProjectId.make("p1"),
+  });
+  await preferences.recordAskTarget(environmentId, {
+    kind: "thread",
+    threadId: ThreadId.make("t1"),
+  });
+  expect((await preferences.readAgentReviews())?.[key]?.done).toBe(true);
+  expect(await preferences.readRowRunTargets()).toEqual({
+    [environmentId]: { kind: "new", projectId: "p1" },
+  });
+  expect(held().spacesAskTargets).toEqual({ [environmentId]: { kind: "thread", threadId: "t1" } });
+});
+
+it("keeps the 200 most recently reviewed pages", async () => {
+  const { store, held } = fakeStore();
+  const preferences = createAgentPreferences(store);
+  for (let index = 0; index < 205; index++)
+    await preferences.recordAgentReview(`k${index}`, {
+      run: "r",
+      kept: [],
+      rejected: [],
+      done: false,
+    });
+  const reviews = held().spacesAgentReviews ?? {};
+  expect(Object.keys(reviews)).toHaveLength(200);
+  expect(reviews["k4"]).toBeUndefined();
+  expect(reviews["k204"]).toBeDefined();
 });

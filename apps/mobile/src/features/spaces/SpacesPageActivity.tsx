@@ -25,6 +25,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { spacesEnvironment, useSpacesReadAccess } from "../../state/spaces";
 import { activityBase, agentPreferences, spacesSeenKey } from "./agentPreferences";
 import type { SpacesPageReader } from "./reader";
+import { SpacesAgentReviewButton } from "./SpacesAgentReviewSheet";
 import { SpacesAskAgentButton } from "./SpacesAskAgentSheet";
 import { SpacesMarkdownActions } from "./SpacesMarkdownActions";
 import { SpacesSessionsButton } from "./SpacesSessionsSheet";
@@ -185,6 +186,12 @@ export function SpacesPageActivity(props: {
           pending={pending}
         />
         <SpacesSessionsButton environmentId={environmentId} pageId={page.id} />
+        <SpacesAgentReviewButton
+          environmentId={environmentId}
+          pageId={page.id}
+          dirty={dirty}
+          pending={pending}
+        />
         <SpacesMarkdownActions
           environmentId={environmentId}
           page={page}

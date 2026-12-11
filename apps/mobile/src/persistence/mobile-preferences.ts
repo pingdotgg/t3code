@@ -16,7 +16,7 @@ import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@t2code/client-runtime/saved-views";
 import { ReviewPromptHistory } from "@t2code/client-runtime/app-store";
 import { readSearchQueryHistory } from "@t2code/client-runtime/search-query-history";
-import { SpaceAskTargetMemory } from "@t2code/client-runtime/spaces";
+import { type SpacesPreferencesMemory, sanitizeSpacesMemory } from "./spacesPreferencesMemory.ts";
 import { PullRequestListControls, PullRequestSavedView } from "@t2code/client-runtime/pull-request-list";
 import { HostPressureDismissal, type HostPressureDismissals } from "@t2code/client-runtime/host-pressure-dismissals";
 import { EnvironmentId, IssueInvolvement, IssueListSort, IssueListState, ProjectId, type ProviderInstanceId, PullRequestMergeMethod, type SidebarProjectGroupingMode } from "@t2code/contracts";
@@ -55,8 +55,6 @@ export const IssueSavedView = Schema.Struct({
 });
 export type IssueSavedView = typeof IssueSavedView.Type;
 const isIssueSavedView = Schema.is(IssueSavedView);
-const isSpaceAskTargetMemory = Schema.is(SpaceAskTargetMemory);
-const SPACES_SEEN_REVISIONS_MAX = 200;
 const isHostPressureDismissal = Schema.is(HostPressureDismissal);
 const isReviewPromptHistory = Schema.is(ReviewPromptHistory);
 
@@ -218,10 +216,6 @@ export interface Preferences extends SpacesPreferencesMemory {
   readonly workspaceSelections?: WorkspaceSelections;
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
-  /** The revision of each Spaces page this device last looked at, by `environmentId:pageId`. */
-  readonly spacesSeenRevisions?: Readonly<Record<string, number>>;
-  /** The session each environment's Spaces asks went to last. */
-  readonly spacesAskTargets?: SpaceAskTargetMemory;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -267,7 +261,7 @@ const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
-function sanitizePreferences(parsed: Preferences): Preferences {
+export function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     readAloud?: ReadAloudSettings;
     navigationTabOrder?: readonly string[];
@@ -338,9 +332,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workspaceSelections?: WorkspaceSelections;
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
-    spacesSeenRevisions?: Readonly<Record<string, number>>;
-    spacesAskTargets?: SpaceAskTargetMemory;
-  } = {};
+  } & SpacesPreferencesMemory = {};
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
 
@@ -605,16 +597,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (Array.isArray(parsed.issueSavedViews)) {
     preferences.issueSavedViews = parsed.issueSavedViews.filter(isIssueSavedView);
   }
-  if (typeof parsed.spacesSeenRevisions === "object" && parsed.spacesSeenRevisions !== null) {
-    preferences.spacesSeenRevisions = Object.fromEntries(
-      Object.entries(parsed.spacesSeenRevisions)
-        .filter((entry): entry is [string, number] => Number.isFinite(entry[1]))
-        .slice(-SPACES_SEEN_REVISIONS_MAX),
-    );
-  }
-  if (isSpaceAskTargetMemory(parsed.spacesAskTargets)) {
-    preferences.spacesAskTargets = parsed.spacesAskTargets;
-  }
+  Object.assign(preferences, sanitizeSpacesMemory(parsed));
   return preferences;
 }
 

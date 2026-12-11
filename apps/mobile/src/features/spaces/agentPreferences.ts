@@ -1,19 +1,29 @@
 import {
   withSeenRevision,
+  withSpaceAgentReviewState,
+  type SpaceAgentReviewMemory,
+  type SpaceAgentReviewState,
   type SpaceAskTarget,
   type SpaceAskTargetMemory,
+  type SpaceRowRunTargetMemory,
 } from "@t2code/client-runtime/spaces";
 import type { EnvironmentId } from "@t2code/contracts";
 import type { SpacePageId } from "@t2code/contracts/spaces";
 
 import type { Preferences } from "../../persistence/mobile-preferences";
 
+type AgentPreferenceKeys =
+  | "spacesSeenRevisions"
+  | "spacesAskTargets"
+  | "spacesAgentReviews"
+  | "spacesRowRunTargets";
+
 export interface AgentPreferenceStore {
-  readonly load: () => Promise<Pick<Preferences, "spacesSeenRevisions" | "spacesAskTargets">>;
+  readonly load: () => Promise<Pick<Preferences, AgentPreferenceKeys>>;
   readonly update: (
     transform: (
-      current: Pick<Preferences, "spacesSeenRevisions" | "spacesAskTargets">,
-    ) => Pick<Preferences, "spacesSeenRevisions" | "spacesAskTargets">,
+      current: Pick<Preferences, AgentPreferenceKeys>,
+    ) => Pick<Preferences, AgentPreferenceKeys>,
   ) => Promise<unknown>;
 }
 
@@ -34,7 +44,7 @@ export function activityBase(
   return stored ?? current;
 }
 
-/** What this device remembers about Spaces pages it showed and sessions it asked. */
+/** What this device remembers about Spaces pages it showed and sessions it asked, agent runs it reviewed and where its row runs went. */
 export function createAgentPreferences(store: AgentPreferenceStore = preferenceStore) {
   return {
     readSeenRevision: async (key: string): Promise<number | null> =>
@@ -48,6 +58,18 @@ export function createAgentPreferences(store: AgentPreferenceStore = preferenceS
     recordAskTarget: (environmentId: EnvironmentId, target: SpaceAskTarget) =>
       store.update((current) => ({
         spacesAskTargets: { ...current.spacesAskTargets, [environmentId]: target },
+      })),
+    readAgentReviews: async (): Promise<SpaceAgentReviewMemory | undefined> =>
+      (await store.load()).spacesAgentReviews,
+    recordAgentReview: (key: string, state: SpaceAgentReviewState) =>
+      store.update((current) => ({
+        spacesAgentReviews: withSpaceAgentReviewState(current.spacesAgentReviews ?? {}, key, state),
+      })),
+    readRowRunTargets: async (): Promise<SpaceRowRunTargetMemory | undefined> =>
+      (await store.load()).spacesRowRunTargets,
+    recordRowRunTarget: (environmentId: EnvironmentId, target: SpaceAskTarget) =>
+      store.update((current) => ({
+        spacesRowRunTargets: { ...current.spacesRowRunTargets, [environmentId]: target },
       })),
   };
 }
