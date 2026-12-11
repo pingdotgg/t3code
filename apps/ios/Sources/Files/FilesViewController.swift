@@ -102,9 +102,11 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     }
 
     @objc private func fileCreated(_ note: Notification) {
-        guard let source = note.object as? WorkspaceFiles, source.rpc === files.rpc, source.cwd == files.cwd,
-              search.text?.isEmpty == false || note.userInfo?["directory"] as? String == directory else { return }
-        refresh()
+        guard let source = note.object as? WorkspaceFiles, source.rpc === files.rpc,
+              source.cwd.utf8.elementsEqual(files.cwd.utf8) else { return }
+        if search.text?.isEmpty == false { refresh() }
+        else if watch == nil, viewIfLoaded?.window != nil,
+                (note.userInfo?["directory"] as? String)?.utf8.elementsEqual(directory.utf8) == true { folderChanged() }
     }
 
     let files: WorkspaceFiles
@@ -117,6 +119,8 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     private var showsPaths = false
     private var truncated = false
     private var request: Task<Void, Never>?
+    private var watch: Task<Void, Never>?
+    private var needsListing = false
     private var editsRequest: Task<Void, Never>?
     private var unsaved: [String] = []
     private var emptyState: UIContentUnavailableConfiguration?
@@ -139,7 +143,11 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { request?.cancel() }
+    deinit {
+        request?.cancel()
+        editsRequest?.cancel()
+        watch?.cancel()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -186,8 +194,67 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         }
         refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(refresh), for: .valueChanged)
-        refresh()
     }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if search.text?.isEmpty != false { showFolder() }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopWatching()
+    }
+
+    private func stopWatching() {
+        watch?.cancel()
+        watch = nil
+        needsListing = false
+    }
+
+    private func showFolder() {
+        guard files.environment.permissions.contains("filesystem:read") else { return }
+        stopWatching()
+        request?.cancel()
+        request = nil
+        guard enclosingWorkspace?.catalog?.supportsDirectoryWatch == true else { refresh(); return }
+        loadEdits()
+        if entries.isEmpty { emptyState = .loading(); reload() }
+        // Each connection sends its first version after the host has attached the watch.
+        watch = Task { [weak self, files, directory] in
+            if await files.rpc.connectedSocketID == nil, !Task.isCancelled { self?.folderChanged() }
+            let input: JSON = ["cwd": .string(files.cwd), "relativePath": .string(directory.isEmpty ? "." : directory), "directory": true]
+            var received = false
+            do {
+                for try await _ in try await files.rpc.stream("subscribeProjectFile", input) {
+                    guard !Task.isCancelled else { return }
+                    received = true
+                    self?.folderChanged()
+                }
+            } catch { /* Keep ordinary folder reads available on hosts without a watch. */ }
+            guard !Task.isCancelled else { return }
+            self?.watch = nil
+            if !received { self?.folderChanged() }
+        }
+    }
+
+    private func folderChanged() {
+        needsListing = true
+        listWhenIdle()
+    }
+
+    private func listWhenIdle() {
+        guard needsListing, request == nil, !tableView.isDragging, !tableView.isDecelerating,
+              search.text?.isEmpty != false else { return }
+        needsListing = false
+        load(debounce: false, automatic: true)
+    }
+
+    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { listWhenIdle() }
+    }
+
+    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { listWhenIdle() }
 
     func initialStack() -> [UIViewController] {
         // A reader can start above Files. A modal preview needs Files on screen first.
@@ -219,14 +286,18 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     func searchBarTextDidEndEditing(_ searchBar: UISearchBar) { layoutSearch(editing: false) }
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
         if searchText.isEmpty && !searchBar.searchTextField.isFirstResponder { layoutSearch(editing: false) }
-        load(debounce: true)
+        if searchText.isEmpty { showFolder() }
+        else {
+            stopWatching()
+            load(debounce: true)
+        }
     }
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
 
     func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
         searchBar.text = ""
         searchBar.resignFirstResponder()
-        refresh()
+        showFolder()
     }
 
     @objc private func refresh() { load(debounce: false) }
@@ -252,9 +323,10 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         tableView.reloadData()
     }
 
-    private func load(debounce: Bool) {
+    private func load(debounce: Bool, automatic: Bool = false) {
         request?.cancel()
-        loadEdits()
+        request = nil
+        if !automatic { loadEdits() }
         let contents = scope.selectedSegmentIndex == 1
         let raw = search.text ?? ""
         let query = contents ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -265,11 +337,21 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         }
         if entries.isEmpty { emptyState = .loading(); reload() }
         request = Task { [weak self, files, directory] in
+            defer {
+                if !Task.isCancelled {
+                    self?.request = nil
+                    self?.listWhenIdle()
+                }
+            }
             do {
                 if debounce && !query.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
                 let page = try await files.list(directory: directory, query: query, contents: contents)
                 guard let self, !Task.isCancelled else { return }
                 refreshControl?.endRefreshing()
+                if automatic, tableView.isDragging || tableView.isDecelerating {
+                    needsListing = true
+                    return
+                }
                 if page.entries.isEmpty {
                     if query.isEmpty {
                         showMessage(String(localized: "Empty folder"), symbol: "folder")
@@ -278,12 +360,19 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
                     }
                     return
                 }
+                let anchor = tableView.readingRow.flatMap { index, y -> (String, CGFloat)? in
+                    guard query.isEmpty, !showsPaths, !showsEdits(index.section), entries.indices.contains(index.row) else { return nil }
+                    return (entries[index.row].path, y)
+                }
+                let clearedSearch = showsPaths && query.isEmpty
                 emptyState = nil
                 entries = page.entries
                 truncated = page.truncated
                 showsPaths = !query.isEmpty
                 reload()
-                if debounce {
+                if let (path, y) = anchor, let row = entries.firstIndex(where: { $0.path.utf8.elementsEqual(path.utf8) }) {
+                    tableView.restoreReadingRow(IndexPath(row: row, section: unsaved.isEmpty ? 0 : 1), at: y)
+                } else if debounce || clearedSearch {
                     tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
                 }
             } catch {

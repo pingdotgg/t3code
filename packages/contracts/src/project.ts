@@ -502,7 +502,11 @@ export const ProjectReadFileInput = Schema.Struct({
 });
 export type ProjectReadFileInput = typeof ProjectReadFileInput.Type;
 
-export const ProjectFileWatchInput = Schema.Struct(projectFilePath);
+export const ProjectFileWatchInput = Schema.Struct({
+  ...projectFilePath,
+  /** Watch direct children of a folder. Use "." for the workspace root. */
+  directory: Schema.optionalKey(Schema.Boolean),
+});
 export type ProjectFileWatchInput = typeof ProjectFileWatchInput.Type;
 
 export const ProjectReadFileResult = Schema.Struct({

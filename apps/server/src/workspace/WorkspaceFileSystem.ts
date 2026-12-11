@@ -711,6 +711,7 @@ export const make = Effect.gen(function* () {
    */
   const resolveReadTarget = Effect.fn("WorkspaceFileSystem.resolveReadTarget")(function* (
     input: ProjectReadFileInput,
+    allowRoot = false,
   ) {
     const requestedPath = input.relativePath;
     const hostPath =
@@ -752,10 +753,13 @@ export const make = Effect.gen(function* () {
       return { relativePath: requestedPath, realTargetPath, outsideRoot: false };
     }
 
-    const target = yield* workspacePaths.resolveRelativePathWithinRoot({
-      workspaceRoot: input.cwd,
-      relativePath: input.relativePath,
-    });
+    const target =
+      allowRoot && input.relativePath === "."
+        ? { absolutePath: path.resolve(input.cwd), relativePath: "." }
+        : yield* workspacePaths.resolveRelativePathWithinRoot({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+          });
 
     const realWorkspaceRoot = yield* Effect.tryPromise({
       try: () => realpathWithFallback(path.resolve(input.cwd)),
@@ -855,12 +859,16 @@ export const make = Effect.gen(function* () {
   const watchFile: WorkspaceFileSystem["Service"]["watchFile"] = Effect.fn(
     "WorkspaceFileSystem.watchFile",
   )(function* (input: ProjectFileWatchInput) {
-    const target = yield* resolveReadTarget({ ...input, allowMissing: true });
+    const directory = input.directory === true;
+    if (directory && isNetworkPath(input.cwd)) return Stream.make(null);
+    const target = yield* resolveReadTarget({ ...input, allowMissing: true }, directory);
     const file = target.watchPath;
     const requested = target.workspacePath;
     if (!file || !requested || target.outsideRoot || isNetworkPath(file)) {
       return Stream.make(null);
     }
+    if (directory && (!target.realTargetPath || file.split(path.sep).includes(".git")))
+      return Stream.make(null);
     yield* assertReadable(input, file);
     const name = path.basename(file);
     const watchError = (cause: unknown) =>
@@ -872,30 +880,32 @@ export const make = Effect.gen(function* () {
         operation: "watch",
         cause,
       });
-    // Editors replace the inode. Watch the parent and discard unrelated filenames
-    // before they can queue work, including in busy build directories.
-    return Stream.callback<void, WorkspaceFileSystemOperationError>(
-      (queue) =>
-        Effect.acquireRelease(
-          Effect.try({
-            try: () => {
-              const watcher = NodeFS.watch(path.dirname(file), (_, entry) => {
-                if (entry === name || entry === null) Queue.offerUnsafe(queue, undefined);
-              });
-              watcher.on("error", (cause) =>
-                Queue.failCauseUnsafe(queue, Cause.fail(watchError(cause))),
-              );
-              watcher.on("close", () => Queue.endUnsafe(queue));
+    const queue = yield* Queue.sliding<void, WorkspaceFileSystemOperationError | Cause.Done>(1);
+    yield* Effect.acquireRelease(
+      Effect.try({
+        try: () => {
+          // Editors replace the inode. Watch a file's parent, or a folder's direct children.
+          const watcher = NodeFS.watch(directory ? file : path.dirname(file), (event, entry) => {
+            if (
+              entry === null ||
+              (directory ? event === "rename" && entry !== ".git" : entry === name)
+            ) {
               Queue.offerUnsafe(queue, undefined);
-              return watcher;
-            },
-            catch: watchError,
-          }),
-          (watcher) => Effect.sync(() => watcher.close()),
-        ),
-      { bufferSize: 1, strategy: "sliding" },
-    ).pipe(
-      Stream.debounce("100 millis"),
+            }
+          });
+          watcher.on("error", (cause) =>
+            Queue.failCauseUnsafe(queue, Cause.fail(watchError(cause))),
+          );
+          watcher.on("close", () => Queue.endUnsafe(queue));
+          return watcher;
+        },
+        catch: watchError,
+      }),
+      (watcher) => Effect.sync(() => watcher.close()),
+    );
+    // Read the first version after attaching. Only later events need to wait for the burst to end.
+    return Stream.make(undefined).pipe(
+      Stream.concat(Stream.fromQueue(queue).pipe(Stream.debounce("100 millis"))),
       Stream.mapEffect(() =>
         Effect.tryPromise({
           try: async () => {
@@ -903,7 +913,8 @@ export const make = Effect.gen(function* () {
             if ((await realpathWithFallback(requested).catch(changedPathAsNull)) !== file)
               return null;
             const stat = await NodeFSP.lstat(file, { bigint: true }).catch(changedPathAsNull);
-            return stat?.isFile() ? watchVersion(stat) : null;
+            if (!stat || !(directory ? stat.isDirectory() : stat.isFile())) return null;
+            return watchVersion(stat);
           },
           catch: watchError,
         }),
