@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no SQLite reader; this opens the file read-only.
 import * as NodeSqlite from "node:sqlite";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -12,11 +12,12 @@ export const detectOpenCodeDatabaseGeneration = Effect.fn("detectOpenCodeDatabas
     const path = yield* Path.Path;
     const file = environment.OPENCODE_DB?.trim() || "opencode.db";
     if (file === ":memory:") return "absent" as const;
+    const home = (yield* HostProcess.isWindows) ? environment.USERPROFILE : environment.HOME;
     const dataHome =
       environment.XDG_DATA_HOME?.trim() ||
-      path.join(environment.HOME?.trim() || homeDirectory, ".local", "share");
+      path.join(home?.trim() || homeDirectory, ".local", "share");
     const database = path.resolve(dataHome, "opencode", file);
-    if (!(yield* fileSystem.exists(database).pipe(Effect.orElseSucceed(() => false)))) {
+    if (!(yield* fileSystem.exists(database))) {
       return "absent" as const;
     }
     return yield* Effect.try({
@@ -36,8 +37,8 @@ export const detectOpenCodeDatabaseGeneration = Effect.fn("detectOpenCodeDatabas
           sqlite.close();
         }
       },
-      // Locked or unreadable: the caller treats it as not OpenCode 1.
       catch: () => "unknown" as const,
-    }).pipe(Effect.orElseSucceed(() => "unknown" as const));
+    });
   },
+  Effect.orElseSucceed(() => "unknown" as const),
 );

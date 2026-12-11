@@ -1004,6 +1004,7 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
   >,
   environment?: NodeJS.ProcessEnv,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  readSignIn: Effect.Effect<ServerProvider["auth"]> = Effect.succeed({ status: "unknown" }),
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -1076,7 +1077,14 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
   }
   const probed = probedExit.value;
   if (probed.generation === "v2") {
-    return yield* checkOpenCode2(openCodeSettings, probed.version, checkedAt, loadOpenCode2Models);
+    const [provider, auth] = yield* Effect.all(
+      [
+        checkOpenCode2(openCodeSettings, probed.version, checkedAt, loadOpenCode2Models),
+        readSignIn,
+      ],
+      { concurrency: "unbounded" },
+    );
+    return { ...provider, auth, setup: { canAuthenticate: true, canInstall: false } };
   }
   const refuseBroken = Effect.fnUntraced(function* (detected: string) {
     const broken = brokenVersionDetail({

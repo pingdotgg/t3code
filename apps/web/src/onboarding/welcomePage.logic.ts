@@ -2,7 +2,6 @@ import {
   isProviderAvailable,
   managedCapabilityDenial,
   type ManagedPolicySummary,
-  type ProviderInstanceConfig,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
@@ -105,21 +104,6 @@ export function groupWelcomeAgents(
     firstClass,
     found: found.map((entry) => entry.provider),
     available,
-  };
-}
-
-/** Older settings can also keep `enabled: false` inside `config`, which still turns the agent off. */
-export function turnedOnInstance(instance: ProviderInstanceConfig): ProviderInstanceConfig {
-  const { config } = instance;
-  const configOff =
-    typeof config === "object" &&
-    config !== null &&
-    "enabled" in config &&
-    config.enabled === false;
-  return {
-    ...instance,
-    enabled: true,
-    ...(configOff ? { config: { ...config, enabled: true } } : {}),
   };
 }
 

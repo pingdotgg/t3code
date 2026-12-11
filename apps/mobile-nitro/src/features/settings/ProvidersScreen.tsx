@@ -1,3 +1,8 @@
+import {
+  canManageProvider,
+  isInstallRunning,
+  turnOnProviderInput,
+} from "@t3tools/client-runtime/provider-clients";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -10,10 +15,9 @@ import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   type ProviderAuthResponse,
-  type ProviderInstanceConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -51,21 +55,6 @@ export function ProvidersScreen() {
       ))}
     </SettingsPage>
   );
-}
-
-function canManageProvider(provider: ServerProvider) {
-  return Boolean(
-    provider.setup?.canAuthenticate ||
-    (provider.setup?.canInstall && !provider.installed) ||
-    (provider.driver === "acpRegistry" && provider.installed),
-  );
-}
-
-function enabledProviderInstance(
-  provider: ServerProvider,
-  existing: ProviderInstanceConfig | undefined,
-): ProviderInstanceConfig {
-  return { ...(existing ?? { driver: provider.driver }), enabled: true };
 }
 
 function EnvironmentProviders(props: {
@@ -115,6 +104,8 @@ function EnvironmentProviders(props: {
   );
 }
 
+const NO_INSTALL = Atom.make(AsyncResult.initial<never, never>(false));
+
 function ProviderAccount(props: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
@@ -128,14 +119,15 @@ function ProviderAccount(props: {
   const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
   const state = AsyncResult.getOrElse(authResult, () => null);
   const install = AsyncResult.getOrElse(
-    useAtomValue(serverEnvironment.providerInstallState(target)),
+    useAtomValue(
+      provider.setup?.canInstall && !provider.installed
+        ? serverEnvironment.providerInstallState(target)
+        : NO_INSTALL,
+    ),
     () => null,
   );
-  const installing =
-    provider.setup?.canInstall === true &&
-    (install?.phase === "downloading" ||
-      install?.phase === "extracting" ||
-      install?.phase === "verifying");
+  const installing = isInstallRunning(install);
+  const operationId = install?.operationId;
   const authError =
     authResult._tag === "Failure" ? m(msg("Could not read the sign-in state.")) : null;
   const [pending, setPending] = useState(false);
@@ -218,30 +210,27 @@ function ProviderAccount(props: {
       ),
     );
 
+  const installStatus = installing
+    ? m(msg("Installing…"))
+    : install?.phase === "failed"
+      ? install.message
+      : null;
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
       : !provider.enabled
         ? m(msg("Turned off"))
-        : installing
-          ? m(msg("Installing…"))
-          : signedIn
-            ? m(msg("Signed in"))
-            : discovering
-              ? m(msg("Discovering sign-in methods…"))
-              : needsExternalSetup
-                ? m(
-                    msg(
-                      "No in-app sign-in advertised. Follow the provider's docs to finish setup.",
-                    ),
-                  )
-                : !provider.installed
-                  ? install?.phase === "failed" && install.message
-                    ? install.message
-                    : m(msg("Not installed"))
-                  : provider.auth.status === "unknown" && provider.auth.label
-                    ? provider.auth.label
-                    : m(msg("Not signed in"));
+        : signedIn
+          ? m(msg("Signed in"))
+          : discovering
+            ? m(msg("Discovering sign-in methods…"))
+            : needsExternalSetup
+              ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
+              : !provider.installed
+                ? (installStatus ?? m(msg("Not installed")))
+                : provider.auth.status === "unknown" && provider.auth.label
+                  ? provider.auth.label
+                  : m(msg("Not signed in"));
   const methods = state?.methods ?? [];
   const name = provider.displayName ?? provider.driver;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
@@ -340,7 +329,11 @@ function ProviderAccount(props: {
         <>
           <FieldRow
             key={`${draftId}:callback`}
-            placeholder={m(msg("Final localhost URL"))}
+            placeholder={
+              provider.driver === "opencode"
+                ? m(msg("Paste the code"))
+                : m(msg("Final localhost URL"))
+            }
             defaultValue=""
             onChange={(text) => setField("callback", text)}
           />
@@ -384,29 +377,20 @@ function ProviderAccount(props: {
           title={m(msg`Turn on ${{ provider: name }}`)}
           busy={pending}
           onPress={() => {
-            const existing = props.environment.serverConfig.settings.providerInstances[instanceId];
             void run(() =>
               runAtomCommand(appAtomRegistry, serverEnvironment.mutateProviderInstance, {
                 environmentId,
-                input: {
-                  patch: {},
-                  providerInstanceMutation: {
-                    operation: "upsert",
-                    instanceId,
-                    instance: enabledProviderInstance(provider, existing),
-                  },
-                },
+                input: turnOnProviderInput(provider, props.environment.serverConfig.settings),
               }),
             );
           }}
         />
-      ) : installing && install?.operationId ? (
+      ) : installing && operationId ? (
         <ActionRow
           icon="xmark.circle"
           title={m(msg`Cancel ${{ provider: name }} install`)}
           disabled={pending}
           onPress={() => {
-            const operationId = install.operationId!;
             void run(() =>
               runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderInstall, {
                 environmentId,
