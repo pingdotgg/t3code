@@ -8,6 +8,7 @@ import {
   wordsHast,
   type WordsHastOptions,
 } from "./wordsHast";
+import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
@@ -81,6 +82,18 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr">kept text and <a>bad</a></p>',
   ],
   [
+    "Changed **`a.ts`**: and *[b.ts](/b.ts)*, done",
+    '<p dir="ltr">Changed <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><strong><code data-inline-code="" dir="ltr">a.ts</code></strong>:</span> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><em><a href="/b.ts">b.ts</a></em>,</span> done</p>',
+  ],
+  [
+    "**Moved it into `src/retry.ts`**.",
+    '<p dir="ltr"><strong>Moved it into <code data-inline-code="" dir="ltr">src/retry.ts</code></strong>.</p>',
+  ],
+  [
+    "See „`a.ts`“ and «`b.ts`» now",
+    '<p dir="ltr">See „<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><code data-inline-code="" dir="ltr">a.ts</code>“</span> and «<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><code data-inline-code="" dir="ltr">b.ts</code>»</span> now</p>',
+  ],
+  [
     "From <A> to <A> keeps /tmp/a.ts",
     '<p dir="ltr">From &#x3C;A> to &#x3C;A> keeps <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
   ],
@@ -88,6 +101,19 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
 
 describe("wordsHast", () => {
   it.each(CASES)("renders %j as the remark pipeline did", (markdown, html) => {
+    expect(wordsHtml(markdown)).toBe(html);
+  });
+
+  it.each([
+    [
+      "<dl><dt>T1<dd>D1<dt>T2<dd>D2</dl>",
+      '<dl dir="ltr"><dt>T1</dt><dd>D1</dd><dt>T2</dt><dd>D2</dd></dl>',
+    ],
+    [
+      "<dl><dt>Outer<dd><dl><dt>Inner<dd>InnerDef</dl><dt>Next<dd>NextDef</dl>",
+      '<dl dir="ltr"><dt>Outer</dt><dd><dl><dt>Inner</dt><dd>InnerDef</dd></dl></dd><dt>Next</dt><dd>NextDef</dd></dl>',
+    ],
+  ])("closes list items at the next item in %j", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
@@ -281,6 +307,26 @@ describe("wordsHast", () => {
     );
   });
 
+  it("flattens a subagent result to one line without losing literal text", () => {
+    const preview = (markdown: string) =>
+      wordsHtml(markdown, {
+        extensions: { preview: { fallback: "fallback", maxLength: 2_048, html: "text" } },
+      });
+    expect(preview("## Done\n**Result:** fixed _all_ of `snake_case`\n- one\n- two")).toBe(
+      "Done Result: fixed all of snake_case one two",
+    );
+    expect(preview("The parser treats # as a comment marker.")).toBe(
+      "The parser treats # as a comment marker.",
+    );
+    expect(preview("**Added** `__init__.py` under `src/**/*.ts`, see issue #12")).toBe(
+      "Added __init__.py under src/**/*.ts, see issue #12",
+    );
+    expect(preview("Fixed <Button> in <div>x</div>")).toBe(
+      "Fixed &#x3C;Button> in &#x3C;div>x&#x3C;/div>",
+    );
+    expect(preview("---")).toBe("fallback");
+  });
+
   it("keeps escaped asterisks literal in a preview without touching formulas", () => {
     const options = {
       math: true,
@@ -422,5 +468,26 @@ describe("wordsHast", () => {
     );
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
+  });
+});
+
+// The chunked file preview collects footnote references itself; they must match what Words links.
+describe("chunked footnote references", () => {
+  it.each([
+    ["a newline-opened $$ whose closer carries text", "$$\nx [^hidden]\n$$ text [^note]"],
+    ["multiline $$ math whose closer carries text", "$$x [^hidden]\ny$$ text [^note]"],
+  ])("match the rendered document: %s", (_name, body) => {
+    const text = `${body}\n\n${"filler paragraph text.\n\n".repeat(200)}See[^note].\n\n[^hidden]: hidden\n[^note]: note\n`;
+    const html = wordsHtml(text, { math: true });
+    const labels = new Map(
+      Array.from(html.matchAll(/id="user-content-user-content-fn-(\d+)">\s*<p>(\w+)/g), (m) => [
+        m[1],
+        m[2],
+      ]),
+    );
+    const rendered = Array.from(html.matchAll(/href="#user-content-fn-(\d+)"/g), (m) =>
+      labels.get(m[1]),
+    );
+    expect(splitMarkdown(text).footnotes?.chunkRefs.flat()).toEqual(rendered);
   });
 });

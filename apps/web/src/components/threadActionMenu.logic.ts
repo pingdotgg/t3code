@@ -8,6 +8,7 @@ export type ThreadActionMenuId =
   | "view-tasks"
   | "view-usage"
   | "find"
+  | "popout"
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
@@ -107,6 +108,9 @@ export interface ThreadActionMenuState {
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
   readonly canViewInsights?: boolean;
+  /** Labs pop-out windows are on and this surface can open one. */
+  readonly canPopout?: boolean;
+  readonly isPoppedOut?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
   readonly grouped?: boolean;
@@ -148,6 +152,7 @@ export interface ThreadActionMenuState {
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
     "find",
+    "popout",
     "new-thread-on-branch",
     "view-tasks",
     "view-usage",
@@ -245,6 +250,21 @@ export function buildThreadActionMenuItems(
       : []),
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
+      : []),
+    ...(state.canPopout
+      ? [
+          state.isPoppedOut
+            ? {
+                id: "popout" as const,
+                label: resolve(msg("Return to main window")),
+                icon: "square-arrow-down-left",
+              }
+            : {
+                id: "popout" as const,
+                label: resolve(msg("Pop out into window")),
+                icon: "square-arrow-out-up-right",
+              },
+        ]
       : []),
     ...(state.branch
       ? [

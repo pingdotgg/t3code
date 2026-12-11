@@ -12,21 +12,25 @@ import {
   type AuthSessionState,
   type ScopedThreadRef,
   type ServerProvider,
+  ThreadIssueLink,
   type ThreadPullRequestLink,
   type VcsRef,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
 
 const state = vi.hoisted(() => ({
   workspaceRoot: "",
   folder: "",
   pullRequests: [] as unknown[],
+  issues: [] as unknown[],
   configLoaded: true,
   hasServerThread: true,
   statusAtom: null as unknown,
@@ -86,6 +90,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           branch: null,
           runtime: null,
           pullRequests: state.pullRequests,
+          issues: state.issues,
         };
   return {
     ...(await importOriginal()),
@@ -199,15 +204,18 @@ function setup(input: {
   workspaceRoot: string;
   folder: string;
   pullRequests?: ThreadPullRequestLink[];
+  issues?: ThreadIssueLink[];
   configLoaded?: boolean;
   hasServerThread?: boolean;
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
+  workingTree?: { insertions: number; deletions: number };
   draftId?: DraftId;
 }) {
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
   state.pullRequests = input.pullRequests ?? [];
+  state.issues = input.issues ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
   state.statusAtom = input.repo
     ? Atom.make(
@@ -216,8 +224,13 @@ function setup(input: {
           hasPrimaryRemote: true,
           isDefaultRef: false,
           refName: input.repo.currentBranch,
-          hasWorkingTreeChanges: false,
-          workingTree: { rootPath: input.workspaceRoot, files: [], insertions: 0, deletions: 0 },
+          hasWorkingTreeChanges: input.workingTree !== undefined,
+          workingTree: {
+            rootPath: input.workspaceRoot,
+            files: [],
+            insertions: input.workingTree?.insertions ?? 0,
+            deletions: input.workingTree?.deletions ?? 0,
+          },
           hasUpstream: false,
           aheadCount: 0,
           behindCount: 0,
@@ -529,4 +542,48 @@ it("shows active and pending tasks when collapsed and reveals completed tasks on
   );
   await expect.element(page.getByText("All done")).toBeVisible();
   await expect.element(page.getByText("Completed: Sync upstream main")).not.toBeInTheDocument();
+});
+
+it("names the Changes row's line counts in words for screen readers", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: {
+      currentBranch: "feature",
+      refs: [{ name: "feature", current: true, isDefault: false, worktreePath: "/work/repo" }],
+    },
+    workingTree: { insertions: 84, deletions: 2 },
+  });
+
+  await using _screen = await render(<Panel fixture={fixture} isGitRepo />);
+
+  const changes = page.getByRole("button", { name: /^Changes/ });
+  await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
+});
+
+it("lists a linked issue when the project root is not a repository", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    issues: [
+      decodeIssueLink({
+        tracker: "jira",
+        host: "example.atlassian.net",
+        scope: "PROJ",
+        key: "PROJ-7",
+        projectId: "project",
+        url: "https://example.atlassian.net/browse/PROJ-7",
+        source: "agent",
+        linkedAt: "2026-12-10T00:00:00.000Z",
+        displayKey: "PROJ-7",
+        title: "Linked from a plain folder",
+      }),
+    ],
+  });
+
+  await using _screen = await render(<Panel fixture={fixture} />);
+
+  await expect
+    .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
+    .toBeInTheDocument();
 });

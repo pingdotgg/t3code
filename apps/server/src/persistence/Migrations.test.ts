@@ -85,6 +85,7 @@ describe("runMigrations", () => {
         [134, "WorkflowRunResultPreviews"],
         [135, "DropCommandReceiptSequenceIndex"],
         [136, "StripStoredToolOutputImageBytes"],
+        [137, "RefreshLinkLabelSearchText"],
       ]);
       assert.deepStrictEqual(yield* history, migrationManifest);
       assert.deepStrictEqual(yield* sql`SELECT cents FROM usage_subscription_payments`, [

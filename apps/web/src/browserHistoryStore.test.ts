@@ -52,6 +52,7 @@ import {
   recordVisitForThread,
   resetBrowserHistoryForTests,
   startPreviewTitleRecording,
+  upsertHistoryEntry,
   useBrowserHistoryStore,
 } from "./browserHistoryStore";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "./previewStateStore";
@@ -78,6 +79,21 @@ describe("normalizeHistoryUrl", () => {
       "http://localhost:3000/app#/route",
     );
     expect(normalizeHistoryUrl("https://user:secret@example.com/")).toBe("https://example.com/");
+  });
+});
+
+describe("upsertHistoryEntry", () => {
+  it("merges wildcard-host visits into the localhost entry", () => {
+    const entries = [{ url: "http://localhost:3000/", lastVisitedAt: 1 }];
+    expect(upsertHistoryEntry(entries, "http://[::]:3000/", 2)).toEqual([
+      { url: "http://localhost:3000/", lastVisitedAt: 2 },
+    ]);
+    const lanEntries = [{ url: "http://192.168.64.2:3000/", lastVisitedAt: 1 }];
+    expect(
+      upsertHistoryEntry(lanEntries, "http://[::]:3000/", 2, {
+        environmentHostname: "192.168.64.2",
+      }),
+    ).toEqual([{ url: "http://[::]:3000/", lastVisitedAt: 2 }]);
   });
 });
 

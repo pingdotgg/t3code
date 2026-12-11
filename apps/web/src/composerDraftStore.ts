@@ -935,17 +935,17 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
 function createEmptyThreadDraft(): ComposerThreadDraftState {
   return {
     prompt: "",
-    images: [],
-    files: [],
-    nonPersistedImageIds: [],
-    persistedAttachments: [],
-    terminalContexts: [],
-    previewAnnotations: [],
-    reviewComments: [],
-    threadContexts: [],
-    environmentContexts: [],
+    images: EMPTY_IMAGES,
+    files: EMPTY_FILES,
+    nonPersistedImageIds: EMPTY_IDS,
+    persistedAttachments: EMPTY_PERSISTED_ATTACHMENTS,
+    terminalContexts: EMPTY_TERMINAL_CONTEXTS,
+    previewAnnotations: EMPTY_PREVIEW_ANNOTATIONS,
+    reviewComments: EMPTY_REVIEW_COMMENTS,
+    threadContexts: EMPTY_THREAD_CONTEXTS,
+    environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
     replyTo: null,
-    modelSelectionByProvider: {},
+    modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
     activeProvider: null,
     runtimeMode: null,
     interactionMode: null,
@@ -1326,7 +1326,10 @@ export function deriveEffectiveComposerModelState(input: {
           input.settings,
           input.providers,
           baseModelCandidate,
-          { preserveUnavailableSelection: preserveThreadModel },
+          {
+            preserveUnavailableSelection: preserveThreadModel,
+            preserveHiddenSelection: preserveThreadModel && input.threadStarted,
+          },
         )
       : null) ??
     // Antigravity has no static model or cross-account catalog fallback.
@@ -4337,9 +4340,19 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 reviewCommentContextId(previous.id),
               ).prompt;
             }
-            prompt = ensureInlineContextReferences(
-              prompt,
-              reviewComments.map(reviewCommentContextReference),
+            const references = new Map(
+              reviewComments.map((comment) => {
+                const reference = reviewCommentContextReference(comment);
+                return [reference.contextId, reference] as const;
+              }),
+            );
+            // A comment can move to other lines, so its chip label follows the record.
+            prompt = replaceComposerContextReferences(
+              ensureInlineContextReferences(prompt, [...references.values()]),
+              (occurrence) => {
+                const reference = references.get(occurrence.contextId);
+                return reference ? formatInlineContextReference(reference) : occurrence.source;
+              },
             );
             const nextDraft = { ...existing, prompt, reviewComments };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };

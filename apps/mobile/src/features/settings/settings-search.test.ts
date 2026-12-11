@@ -64,6 +64,7 @@ describe("filterSettingsSections", () => {
       expected: [
         [null, ["Usage"]],
         ["Connections", ["Environments"]],
+        ["Interface", ["Appearance"]],
       ],
     },
     { query: "usage synchronization", expected: [["Connections", ["Environments"]]] },

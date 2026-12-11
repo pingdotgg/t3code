@@ -8,7 +8,6 @@ import {
   isMarkdownFileLinkLabel,
   isWindowsDrivePathHref,
   shouldRenderMarkdownImageAsFileLink,
-  normalizeMarkdownLinkDestination,
   extractInlineCodeSpans,
   encodeMarkdownLinkBoundaryWhitespace,
   extractMarkdownLinkHrefs,
@@ -138,6 +137,7 @@ import { useClientSettings } from "../hooks/useSettings";
 import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
 import {
   isLocalEditorFileHref,
+  normalizeMarkdownLinkHrefKey,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
   rewriteMarkdownFileUriHref,
@@ -233,6 +233,7 @@ import {
   ChatMarkdownImageFallback,
   ChatMarkdownVideo,
   MarkdownLinkContext,
+  markdownDestination,
   markdownImageCopy,
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
@@ -365,8 +366,6 @@ function CodexArtifactTemplateCard(props: {
   );
 }
 
-const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
-
 function orderedListGutterStyle(
   itemValues: ReadonlyArray<unknown>,
   start: unknown,
@@ -425,14 +424,6 @@ const GITHUB_ALERT_PRESENTATIONS: Record<
     titleClassName: "text-red-600 dark:text-red-400",
   },
 };
-
-function normalizeMarkdownLinkHrefKey(href: string): string {
-  const normalizedHref = normalizeMarkdownLinkDestination(href);
-  const rewrittenHref = rewriteMarkdownFileUriHref(normalizedHref) ?? normalizedHref;
-  return WINDOWS_DRIVE_PATH_REGEX.test(rewrittenHref)
-    ? rewrittenHref.replaceAll("\\", "/")
-    : rewrittenHref;
-}
 
 /** A component per element, with the hast node it renders, as react-markdown typed them. */
 type MarkdownComponents = {
@@ -1479,6 +1470,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             projects,
             pullRequestsEnabled,
             url: pullRequestCandidateUrl,
+            projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
           })
         : null;
       const issueTarget =
@@ -1753,7 +1745,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       source.startsWith("[") && source.includes("](")
         ? source
         : // Drive paths keep backslash escapes literally, so character references stand in.
-          `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${normalizedHref})`;
+          `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(normalizedHref)})`;
     // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
     const labelledWithFile = isMarkdownFileLinkLabel(label, normalizedHref);
     const chip = fileLinkChip(
@@ -1830,6 +1822,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   path: filePath,
                 },
                 onOpen: () => useRightPanelStore.getState().openFile(threadRef, filePath),
+                workspaceMutationId,
               }
             : imageSource._tag === "Direct"
               ? { src: resolveProtocolRelativeMediaUrl(imageSource.uri) }

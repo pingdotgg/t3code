@@ -1,4 +1,9 @@
-import { USAGE_ARCHIVE_PEER_PATH, UsageArchivePage, type EnvironmentId } from "@t3tools/contracts";
+import {
+  managedCapabilityDenial,
+  USAGE_ARCHIVE_PEER_PATH,
+  UsageArchivePage,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { LINK_EXPIRES_AT_HEADER } from "../mcp/McpInvocationContext.ts";
 import * as Effect from "effect/Effect";
@@ -33,7 +38,7 @@ export const archivePeerRoute = HttpRouter.add(
     const limit = settings.managedPolicy?.limits?.maxRuntimeMode;
     if (
       (limit && limit !== "full-access") ||
-      !(yield* settings.getSettings).linkedEnvironmentsEnabled
+      managedCapabilityDenial(settings.managedPolicy, "linkedEnvironments") !== undefined
     )
       return empty(403);
     const auth = yield* EnvironmentAuth;
@@ -63,7 +68,7 @@ export const replicateLinkedUsage = Effect.fn("UsageArchive.replicateLinked")(fu
   archive: ReturnType<typeof makeUsageArchive>,
 ) {
   const links = yield* PeerLinks;
-  if (!(yield* links.enabled)) return;
+  if (links.disabled !== undefined) return;
   const http = yield* HttpClient.HttpClient;
   const stored = yield* archive.status;
   const pull = Effect.fn("UsageArchive.pullPeer")(function* (id: EnvironmentId) {
@@ -88,12 +93,7 @@ export const replicateLinkedUsage = Effect.fn("UsageArchive.replicateLinked")(fu
         Effect.flatMap(Schema.decodeUnknownEffect(UsageArchivePage)),
         Effect.timeout("15 seconds"),
       );
-      if (
-        page.environmentId !== id ||
-        page.from !== cursor ||
-        !(yield* links.enabled) ||
-        Option.isNone(yield* links.get(id))
-      )
+      if (page.environmentId !== id || page.from !== cursor || Option.isNone(yield* links.get(id)))
         return;
       const expiry = response.headers[LINK_EXPIRES_AT_HEADER];
       if (expiry) {

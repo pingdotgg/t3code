@@ -421,6 +421,42 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(search("resume layout", thread(`Fix ${nfdResume} layout`))?.quality).toBe(1.25);
     expect(search("my cafe", thread("My cafe\u0301"))?.quality).toBe(1.5);
     expect(search("pi docs", thread("Add API docs", { projectTitle: "pi" }))?.quality).toBe(0.875);
+    expect(search("resumetools", thread(`${nfdResume} Tools`))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 8 },
+        { start: 9, end: 14 },
+      ],
+    });
+    expect(search("cafes", thread("Cafe\u0301's"))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 5 },
+        { start: 6, end: 7 },
+      ],
+    });
+    expect(search("cafetools", thread("Cafe\u0301 Tools"))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 5 },
+        { start: 6, end: 11 },
+      ],
+    });
+    expect(search("lecole", thread("L'e\u0301cole"))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 1 },
+        { start: 2, end: 8 },
+      ],
+    });
+    expect(search("etap", thread("Fix e\u0301t app"))).toBeNull();
+    const typo = (query: string, title: string) =>
+      scoreThreadSearch(foldSearchQuery(query), thread(title), NOW, { typos: true });
+    expect(typo("resuem", nfdResume)).toMatchObject({
+      quality: 0.45,
+      ranges: [{ start: 0, end: 8 }],
+    });
+    expect(typo("edietur", "e\u0301diteur")?.ranges).toEqual([{ start: 0, end: 8 }]);
   });
 });
 
@@ -692,6 +728,13 @@ describe("scoreMessageMatch", () => {
       quality: 1.25,
       offset: together.indexOf("vp run dev"),
     });
+    // Find searches each paragraph apart, so a blank line parts the words.
+    expect(scoreMessageMatch("The alpha\n\nbravo update", "alpha bravo")?.quality).toBe(1.1);
+    expect(scoreMessageMatch("The alpha\nbravo update", "alpha bravo")?.quality).toBe(1.25);
+    expect(scoreMessageMatch("The alpha\n\nbravo update", '"alpha bravo"')).toBeNull();
+    // A heading renders as its own block; a shell comment in fenced code does not.
+    expect(scoreMessageMatch("# Quartz\nDiagnostics on", "quartz diagnostics")?.quality).toBe(1.1);
+    expect(scoreMessageMatch("~~~\n# install\nnpm i\n~~~", "install npm")?.quality).toBe(1.25);
     // Near each other ranks above far apart.
     expect(scoreMessageMatch("dev notes: vp is slow, run it", "vp run dev")?.quality).toBe(1.1);
     const far = `run the tests. ${"More notes. ".repeat(10)}Then dev mode, then vp`;

@@ -9,7 +9,11 @@ import {
   type PreparedConnection,
 } from "../connection/model.ts";
 import * as RpcHttp from "../rpc/http.ts";
-import { installEnvironmentSpeechModel, startSpeechSynthesis } from "./environment.ts";
+import {
+  finishOpenRouterSignIn,
+  installEnvironmentSpeechModel,
+  startSpeechSynthesis,
+} from "./environment.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PREPARED: PreparedConnection = {
@@ -123,6 +127,29 @@ describe("startSpeechSynthesis", () => {
       );
       expect(error._tag).toBe("SpeechSynthesisError");
       expect(error.message).toBe("Download a local speech model in Settings → Voice.");
+    }),
+  );
+});
+
+describe("finishOpenRouterSignIn", () => {
+  it.effect("fails with the environment's sign-in error instead of a fetch failure", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        finishOpenRouterSignIn(SPEECH_PREPARED, "state", "code").pipe(
+          Effect.provide(
+            RpcHttp.layerRemoteHttpClient(() =>
+              Promise.resolve(
+                Response.json(
+                  { _tag: "OpenRouterSignInError", reason: "rejected" },
+                  { status: 422 },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(error._tag).toBe("OpenRouterSignInError");
+      expect(error.message).toBe("OpenRouter didn’t accept this sign-in. Sign in again.");
     }),
   );
 });

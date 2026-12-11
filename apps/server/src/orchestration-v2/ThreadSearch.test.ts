@@ -478,6 +478,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const labeled = ThreadId.make("thread:heron-label");
       const addressOnly = ThreadId.make("thread:heron-address");
       const mention = ThreadId.make("thread:heron-mention");
+      const escaped = ThreadId.make("thread:heron-escaped");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -491,6 +492,37 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "heron-mention",
             "user",
             String.raw`Fix [\_\_init\_\_.py](pkg/__init__.py), [\_café\_.py](pkg/_caf%C3%A9_.py), [\~\~draft\~\~.md](./notes/~~draft~~.md), [&#91;TODO&#93;.md](notes/%5BTODO%5D.md), and [\&#91;lit\&#93;.md](./notes/%26%2391;lit%26%2393;.md)`,
+          ),
+          thread(escaped, project),
+          message(
+            escaped,
+            "heron-citations",
+            "assistant",
+            String.raw`Updated [posts.\$postId.tsx](<src/routes/posts.$postId.tsx#L12>) and [\[\[...slug\]\].tsx](<src/pages/[[...slug]].tsx#L1>)`,
+          ),
+          message(
+            escaped,
+            "heron-controls",
+            "user",
+            String.raw`See \[kept](https://esc.dev/x), [v1\.2 \#3](https://release.dev/n) and [\[fix\](retention)](t3-thread://v1/t2)`,
+          ),
+          message(
+            escaped,
+            "heron-badge",
+            "user",
+            String.raw`Open [![\_badge\_](https://img.example/badge-artwork.png)](https://docs.example/releases) now`,
+          ),
+          message(
+            escaped,
+            "heron-code",
+            "user",
+            "Open [\\_caption\\_ `[sample](literalneedle)` now](https://example.test/outerneedle).",
+          ),
+          message(
+            escaped,
+            "heron-code-cr",
+            "user",
+            "See [\\_first\\_ `one](https://example.test/firsthidden).\r\rSee [\\_secondparagraph\\_ `two](https://example.test/secondhidden).",
           ),
         ],
         projections.apply,
@@ -516,6 +548,41 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         );
       }
       assert.deepEqual((yield* search.search({ query: "[lit" })).matches, []);
+      for (const [query, expectedSnippetPart] of [
+        ["posts.$postId.tsx", "posts.$postId.tsx"],
+        ["[[...slug]].tsx", "[[...slug]].tsx"],
+        ["esc.dev", String.raw`\[kept](https://esc.dev/x)`],
+        ["retention", "[fix](retention)"],
+        ["v1.2 #3", "v1.2 #3"],
+        ["_badge_", "Open _badge_ now"],
+        ["_caption_", "_caption_"],
+        ["literalneedle", "[sample](literalneedle)"],
+        ["_secondparagraph_", "_secondparagraph_"],
+      ] as const) {
+        const hits = (yield* search.search({ query })).matches;
+        assert.deepEqual(
+          hits.map((match) => match.threadId),
+          [escaped],
+          query,
+        );
+        assert.isTrue(
+          hits[0]!.snippet.includes(expectedSnippetPart),
+          `${query}: expected ${hits[0]!.snippet} to include ${expectedSnippetPart}`,
+        );
+      }
+      for (const hidden of [
+        "src/pages",
+        "src/routes",
+        "t3-thread",
+        "release.dev",
+        "badge-artwork",
+        "docs.example",
+        "outerneedle",
+        "firsthidden",
+        "secondhidden",
+      ]) {
+        assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
+      }
     }),
   );
 });
@@ -570,6 +637,24 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         );
         for (const query of ["résumé 部署", "resume 部署", "résumé"]) {
           assert.include(yield* threadIds(query), resume, query);
+        }
+        // A short word's plain letter still finds that letter written as an accented capital.
+        const capitals = ThreadId.make("thread:capitals");
+        yield* Effect.forEach(
+          [thread(capitals, project), message(capitals, "capitals", "user", "Review résumé ÇÀ")],
+          projections.apply,
+          { discard: true },
+        );
+        assert.include(yield* threadIds("résumé ça"), capitals);
+        // A short accented or stroke word finds its plain spelling and sibling accents.
+        const latin = ThreadId.make("thread:latin");
+        yield* Effect.forEach(
+          [thread(latin, project), message(latin, "latin", "user", "Kestrel lo nè")],
+          projections.apply,
+          { discard: true },
+        );
+        for (const query of ["kestrel ło", "kestrel né"]) {
+          assert.include(yield* threadIds(query), latin, query);
         }
         // A word beats the same letters inside a longer word, even in an older message.
         const trust = ThreadId.make("thread:trust");

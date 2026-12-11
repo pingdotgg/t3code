@@ -23,7 +23,7 @@ it("serves only usage to a full-access peer, including when no GUI is open", asy
       Layer.mergeAll(
         db,
         NodeCrypto.layer,
-        ServerSettingsService.layerTest({ linkedEnvironmentsEnabled: true }),
+        ServerSettingsService.layerTest(),
         Layer.mock(ServerEnvironment)({
           getDescriptor: Effect.succeed(descriptor),
           getEnvironmentId: Effect.succeed(descriptor.environmentId),

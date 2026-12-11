@@ -24,14 +24,50 @@ const directoryTails = new Map<string, Promise<unknown>>();
 const waiting: Array<() => void> = [];
 let running = 0;
 
-const access = async (path: string, mode: number) => {
+// The `#!` interpreter of a script, which execve fails on as it would on the script itself.
+const shebangInterpreter = async (path: string) => {
+  const file = await NodeFSP.open(path, "r").catch(() => undefined);
+  if (file === undefined) return undefined;
+  try {
+    const buffer = Buffer.alloc(256);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+    if (bytesRead < 2 || buffer[0] !== 0x23 || buffer[1] !== 0x21) return undefined;
+    // Kept as bytes: the kernel reads the path undecoded.
+    const isBlank = (byte: number | undefined) => byte === 0x20 || byte === 0x09;
+    let start = 2;
+    while (start < bytesRead && isBlank(buffer[start])) start++;
+    let end = start;
+    while (end < bytesRead && !isBlank(buffer[end]) && buffer[end] !== 0x0a) end++;
+    return end === start ? undefined : Buffer.from(buffer.subarray(start, end));
+  } catch {
+    return undefined;
+  } finally {
+    await file.close();
+  }
+};
+
+const access = async (path: string, mode: number, cwd: string | undefined) => {
   if (running < CHECK_LIMIT) running++;
   else await new Promise<void>((resume) => waiting.push(resume));
   try {
     await NodeFSP.access(path, mode);
+    if (mode !== NodeFS.constants.X_OK) return undefined;
     // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
-    if (mode === NodeFS.constants.X_OK && (await NodeFSP.stat(path)).isDirectory()) {
+    const stats = await NodeFSP.stat(path);
+    if (stats.isDirectory()) {
       return Object.assign(new Error(`access '${path}'`), { code: "EACCES" });
+    }
+    // Opening a FIFO would wait for a writer.
+    if (!stats.isFile()) return undefined;
+    const interpreter = await shebangInterpreter(path);
+    if (interpreter === undefined) return undefined;
+    const resolved =
+      cwd === undefined || interpreter[0] === 0x2f
+        ? interpreter
+        : Buffer.concat([Buffer.from(`${cwd}/`), interpreter]);
+    await NodeFSP.access(resolved, mode);
+    if ((await NodeFSP.stat(resolved)).isDirectory()) {
+      return Object.assign(new Error(`access '${resolved.toString()}'`), { code: "EACCES" });
     }
     return undefined;
   } catch (error) {
@@ -45,9 +81,9 @@ const access = async (path: string, mode: number) => {
 };
 
 /** The errno error of `access(path, mode)`, or undefined when it passes. */
-const check = (directory: string, path: string, mode: number) => {
+const check = (directory: string, path: string, mode: number, cwd?: string) => {
   const result = (directoryTails.get(directory) ?? Promise.resolve()).then(() =>
-    access(path, mode),
+    access(path, mode, cwd),
   );
   directoryTails.set(directory, result);
   void result.then(() => {
@@ -139,6 +175,7 @@ const findExecutable = Effect.fnUntraced(function* (
       candidate.slice(0, candidate.lastIndexOf("/")) || "/",
       candidate,
       NodeFS.constants.X_OK,
+      cwd,
     );
     const code = error?.code;
     // Any other errno is left for `env` to report through its exit code.
