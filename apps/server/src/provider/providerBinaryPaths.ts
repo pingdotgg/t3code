@@ -1,5 +1,8 @@
 import type { ProviderInstanceConfigMap } from "@t3tools/contracts";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
@@ -10,6 +13,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as Schema from "effect/Schema";
 
 export const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
+const managedCodex = Schema.is(Schema.Struct({ setupMode: Schema.Literal("managed") }));
 
 export const providerBinaryPaths = Effect.fn("providerBinaryPaths")(function* (
   entries: ProviderInstanceConfigMap,
@@ -18,8 +22,10 @@ export const providerBinaryPaths = Effect.fn("providerBinaryPaths")(function* (
   const home = yield* HostProcess.HomeDirectory;
   const windows = (yield* HostProcess.Platform) === "win32";
   for (const entry of Object.values(entries)) {
-    if (!hasBinaryPath(entry.config) || !entry.config.binaryPath.trim()) continue;
-    const binary = expandHomePath(entry.config.binaryPath.trim(), home);
+    const configured = hasBinaryPath(entry.config) ? entry.config.binaryPath.trim() : "";
+    const existingCodex = entry.driver === "codex" && !managedCodex(entry.config);
+    if (!configured && !existingCodex) continue;
+    const binary = expandHomePath(configured || "codex", home);
     if (
       !binary.includes("/") &&
       !(windows && binary.includes("\\")) &&
@@ -33,8 +39,9 @@ export const providerBinaryPaths = Effect.fn("providerBinaryPaths")(function* (
       );
     }
     paths.push(binary);
+    const env = yield* mergeProviderInstanceEnvironment(entry.environment);
     const resolved = yield* resolveCommandPath(binary, {
-      env: yield* mergeProviderInstanceEnvironment(entry.environment),
+      env: existingCodex ? yield* withVendorCliInstallPath(env) : env,
     });
     if (resolved && resolved !== binary) paths.push(resolved);
   }

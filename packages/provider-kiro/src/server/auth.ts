@@ -166,6 +166,13 @@ export const makeKiroAuth = Effect.fn("makeKiroAuth")(function* (options: KiroAu
   const setupError = (op: string, detail: string) =>
     new ProviderSetupError({ instanceId: options.instanceId, operation: op, detail });
 
+  const clearSavedKey = (operation: string, detail: string) =>
+    options.credentials.remove.pipe(
+      Effect.mapError(() => setupError(operation, detail)),
+      Effect.andThen(options.onCredentialsChanged(null)),
+      Effect.uninterruptible,
+    );
+
   const publish = (ownerSessionId: string | null, state: ProviderAuthState) =>
     SubscriptionRef.set(snapshot, { ownerSessionId, state });
 
@@ -309,19 +316,14 @@ export const makeKiroAuth = Effect.fn("makeKiroAuth")(function* (options: KiroAu
           flowId: flow.id,
           message: "Verifying Kiro sign-in.",
         });
+        yield* clearSavedKey(
+          "start",
+          "Could not clear saved Kiro API key credentials after sign-in. Try again.",
+        );
         return true;
       }),
     );
     if (!stillActive) return;
-    yield* options.credentials.remove.pipe(
-      Effect.mapError(() =>
-        setupError(
-          "start",
-          "Could not clear saved Kiro API key credentials after sign-in. Try again.",
-        ),
-      ),
-    );
-    yield* options.onCredentialsChanged(null);
     yield* options.onNativeAuthChanged ?? options.onAuthenticated;
     yield* lock.withPermit(
       Effect.gen(function* () {
@@ -662,13 +664,7 @@ export const makeKiroAuth = Effect.fn("makeKiroAuth")(function* (options: KiroAu
           }
           if (hasSavedKey) {
             yield* stopInstanceSessions;
-            yield* options.credentials.remove.pipe(
-              Effect.mapError(() =>
-                setupError("logout", "Could not remove saved Kiro credentials. Try again."),
-              ),
-              Effect.andThen(options.onCredentialsChanged(null)),
-              Effect.uninterruptible,
-            );
+            yield* clearSavedKey("logout", "Could not remove saved Kiro credentials. Try again.");
             yield* options.onSignedOut;
           } else {
             yield* stopSessions;
