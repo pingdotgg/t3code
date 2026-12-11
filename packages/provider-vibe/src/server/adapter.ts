@@ -1838,11 +1838,11 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const hasDeviceTools = mcpSession?.capabilities?.has("device") === true;
       const hasBrowserTools = mcpSession?.capabilities?.has("preview") === true;
-      state.agentFeedback = turnInput.agentFeedback ?? state.agentFeedback;
+      const agentFeedback = turnInput.agentFeedback ?? state.agentFeedback;
       // Leave out the model, which can change between turns; resend when the feedback mode changes.
       const runtimeInstructions = buildRuntimeInstructions({
         harness: "Mistral Vibe",
-        agentFeedback: state.agentFeedback,
+        agentFeedback,
         runtimePolicy: turnInput.runtimePolicy,
       });
       const promptText = t3OrchestrationPrompt({
@@ -1914,6 +1914,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           onNotification("turn/started", { sessionId: nativeSessionId, turn }),
         );
       }
+      state.agentFeedback = agentFeedback;
       if (mcpSession !== undefined) {
         state.instructionsDelivered = {
           orchestration: true,
