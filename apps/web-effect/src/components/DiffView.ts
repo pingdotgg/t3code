@@ -27,6 +27,7 @@ import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -306,6 +307,10 @@ export const DiffViewModel = Schema.Struct({
   addMenuOpen: Schema.Boolean,
   /** The window is 980px or narrower: an unmaximized panel is a modal sheet over the chat. */
   sheet: Schema.Boolean,
+  /** The latest answer of the sheet media query, which `sheet` ignores while an element is
+   * fullscreen: fullscreen grows the viewport, and changing layout then would end it. */
+  sheetQuery: Schema.Boolean,
+  fullscreen: Schema.Boolean,
   /** The server hosts browser tabs it streams here; web has no local browser runtime. */
   serverBrowser: Schema.Boolean,
   /** This thread's preview tabs on the server, by tab id. */
@@ -391,6 +396,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedCloseTooltip: { id: Schema.String },
   ToggledMaximize: {},
   ChangedSheetLayout: { sheet: Schema.Boolean },
+  ChangedFullscreen: { fullscreen: Schema.Boolean },
   ResizedPanel: { width: Schema.Number },
   PressedClose: {},
   ReceivedPreviewToggle: { show: Schema.Boolean },
@@ -1379,6 +1385,8 @@ export const DiffViewNoDeps = Html.component({
       shortcutContext: {},
       addMenuOpen: false,
       sheet: false,
+      sheetQuery: false,
+      fullscreen: false,
       serverBrowser: false,
       sessions: {},
       closingTabIds: [],
@@ -1484,7 +1492,10 @@ export const DiffViewNoDeps = Html.component({
     OpenedAddMenu: ($) => $.evolve({ addMenuOpen: true }),
     DismissedAddMenu: ($) => $.evolve({ addMenuOpen: false }),
     ToggledMaximize: ($) => $.run(toggledMaximize($.reads.rightPanelStore, $.props)),
-    ChangedSheetLayout: ($, { sheet }) => $.evolve({ sheet }),
+    ChangedSheetLayout: ($, { sheet }) =>
+      $.evolve({ sheetQuery: sheet, sheet: $.model.fullscreen ? $.model.sheet : sheet }),
+    ChangedFullscreen: ($, { fullscreen }) =>
+      $.evolve({ fullscreen, sheet: fullscreen ? $.model.sheet : $.model.sheetQuery }),
     HighlightedLauncherRow: ($, { index }) => $.evolve({ launcherHighlight: index }),
     LeftLauncherRow: ($, { index }) =>
       $.model.launcherHighlight === index ? $.evolve({ launcherHighlight: -1 }) : $,
@@ -3080,76 +3091,84 @@ export const DiffViewNoDeps = Html.component({
       .on("cancel", () => DiffViewMessage.PressedClose());
     const trapped = trapsWithDetails ? panel.onMount(TrapSheetFocus({})) : panel;
     // `contents`: the wrapper takes no box, so the panel stays a flex item of the thread row.
-    return h.div.class("contents").children(
-      (modal ? trapped.modal(open) : trapped.open(true))
-        .class(
-          "relative m-0 flex h-full max-h-none min-h-0 min-w-0 shrink-0 flex-col self-stretch overflow-visible border-0 border-l border-border bg-background p-0 text-foreground outline-none",
-          sheet,
-          // apps/web PreviewPanelShell: the width eases open and shut while panel animations are
-          // on; a drag follows the pointer without it.
-          "[[data-panel-animations=true]_&]:motion-safe:transition-[width] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out data-resizing:transition-none!",
-          open
-            ? "[[data-panel-animations=true]_&]:motion-safe:starting:w-0!"
-            : "pointer-events-none overflow-hidden border-l-0 max-[980px]:hidden",
-        )
-        // Maximized, the panel takes the whole row and the chat column shrinks to nothing.
-        .style({ width: !open ? "0px" : model.maximized ? "100%" : `${model.width}px` })
-        .children(
-          model.maximized
-            ? null
-            : ResizeHandle(h, {
-                edge: "left",
-                label: m(msg("Resize workspace panel")),
-                value: model.width,
-                min: MIN_WIDTH,
-                max: MAX_WIDTH,
-                siblingMin: CHAT_MIN_WIDTH,
-                maxFraction: MAX_WIDTH_FRACTION,
-                onResize: (width) => DiffViewMessage.ResizedPanel({ width }),
-              }),
-          tabBar,
-          model.panelError !== null
-            ? h.div
-                .attr("role", "alert")
-                .class("bg-error-surface px-3 py-1.5 text-[11px] text-error")
-                .children(model.panelError)
-            : null,
-          model.linkDialogOpen && threadId.length > 0
-            ? LinkPullRequestDialog(h, {
-                key: "link-pull-request",
-                props: {
-                  thread: { environmentId: props.environmentId, threadId },
-                  repositoryIdentity: null,
-                },
-                onEmit: () => DiffViewMessage.ClosedLinkDialog(),
-              })
-            : null,
-          h.div.class("flex min-h-0 flex-1").children(
-            content,
-            shown.length === 0 &&
-              SurfaceLauncher(h, {
-                label: m(msg("Open a surface")),
-                actions,
-                highlight: model.launcherHighlight,
-                onPick: (kind) => DiffViewMessage.PickedAddSurface({ kind }),
-                onHighlight: (index) => DiffViewMessage.HighlightedLauncherRow({ index }),
-                onLeave: (index) => DiffViewMessage.LeftLauncherRow({ index }),
-                tips,
-                profileMenu:
-                  model.browserProfiles.length > 1
-                    ? {
-                        profiles: model.browserProfiles,
-                        open: model.profileMenuOpen,
-                        label: m(msg("Open browser in a profile")),
-                        onOpen: () => DiffViewMessage.OpenedProfileMenu(),
-                        onClose: () => DiffViewMessage.DismissedProfileMenu(),
-                        onPick: (profileId) => DiffViewMessage.PickedBrowserProfile({ profileId }),
-                      }
-                    : null,
-              }).ref(SurfacePanel.at(LAUNCHER_ID)),
-          ),
+    return h.div
+      .class("contents")
+      .onMount(
+        TrackFullscreen({}).pipe(
+          Mount.map((fullscreen) => DiffViewMessage.ChangedFullscreen({ fullscreen })),
         ),
-    );
+      )
+      .children(
+        (modal ? trapped.modal(open) : trapped.open(true))
+          .class(
+            "relative m-0 flex h-full max-h-none min-h-0 min-w-0 shrink-0 flex-col self-stretch overflow-visible border-0 border-l border-border bg-background p-0 text-foreground outline-none",
+            sheet,
+            // apps/web PreviewPanelShell: the width eases open and shut while panel animations are
+            // on; a drag follows the pointer without it.
+            "[[data-panel-animations=true]_&]:motion-safe:transition-[width] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out data-resizing:transition-none!",
+            open
+              ? "[[data-panel-animations=true]_&]:motion-safe:starting:w-0!"
+              : "pointer-events-none overflow-hidden border-l-0 max-[980px]:hidden",
+          )
+          // Maximized, the panel takes the whole row and the chat column shrinks to nothing.
+          .style({ width: !open ? "0px" : model.maximized ? "100%" : `${model.width}px` })
+          .children(
+            model.maximized
+              ? null
+              : ResizeHandle(h, {
+                  edge: "left",
+                  label: m(msg("Resize workspace panel")),
+                  value: model.width,
+                  min: MIN_WIDTH,
+                  max: MAX_WIDTH,
+                  siblingMin: CHAT_MIN_WIDTH,
+                  maxFraction: MAX_WIDTH_FRACTION,
+                  onResize: (width) => DiffViewMessage.ResizedPanel({ width }),
+                }),
+            tabBar,
+            model.panelError !== null
+              ? h.div
+                  .attr("role", "alert")
+                  .class("bg-error-surface px-3 py-1.5 text-[11px] text-error")
+                  .children(model.panelError)
+              : null,
+            model.linkDialogOpen && threadId.length > 0
+              ? LinkPullRequestDialog(h, {
+                  key: "link-pull-request",
+                  props: {
+                    thread: { environmentId: props.environmentId, threadId },
+                    repositoryIdentity: null,
+                  },
+                  onEmit: () => DiffViewMessage.ClosedLinkDialog(),
+                })
+              : null,
+            h.div.class("flex min-h-0 flex-1").children(
+              content,
+              shown.length === 0 &&
+                SurfaceLauncher(h, {
+                  label: m(msg("Open a surface")),
+                  actions,
+                  highlight: model.launcherHighlight,
+                  onPick: (kind) => DiffViewMessage.PickedAddSurface({ kind }),
+                  onHighlight: (index) => DiffViewMessage.HighlightedLauncherRow({ index }),
+                  onLeave: (index) => DiffViewMessage.LeftLauncherRow({ index }),
+                  tips,
+                  profileMenu:
+                    model.browserProfiles.length > 1
+                      ? {
+                          profiles: model.browserProfiles,
+                          open: model.profileMenuOpen,
+                          label: m(msg("Open browser in a profile")),
+                          onOpen: () => DiffViewMessage.OpenedProfileMenu(),
+                          onClose: () => DiffViewMessage.DismissedProfileMenu(),
+                          onPick: (profileId) =>
+                            DiffViewMessage.PickedBrowserProfile({ profileId }),
+                        }
+                      : null,
+                }).ref(SurfacePanel.at(LAUNCHER_ID)),
+            ),
+          ),
+      );
   },
 });
 
@@ -3194,6 +3213,24 @@ export function trappedFocusTarget<T>(
  * draws the popover outside the sheet's `dialog`, which then can't be modal; this keeps Tab in
  * the sheet and the popover instead.
  */
+/** Whether an element of the page is fullscreen, as it changes. */
+export const TrackFullscreen = Mount.makeStream(
+  "TrackFullscreen",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<boolean>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const owner = node.ownerDocument;
+          const report = () => Queue.offerUnsafe(queue, owner.fullscreenElement !== null);
+          owner.addEventListener("fullscreenchange", report);
+          return () => owner.removeEventListener("fullscreenchange", report);
+        }),
+        (release) => Effect.sync(release),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
+);
+
 export const TrapSheetFocus = Mount.make("TrapSheetFocus", { args: {} }, (node: HTMLElement) =>
   Effect.gen(function* () {
     if (typeof document === "undefined" || !("ownerDocument" in node)) return Component.noop;

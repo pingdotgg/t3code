@@ -5,7 +5,13 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import { DiffViewEvents, DiffViewNoDeps, TrapSheetFocus, trappedFocusTarget } from "./DiffView.ts";
+import {
+  DiffViewEvents,
+  DiffViewNoDeps,
+  TrackFullscreen,
+  TrapSheetFocus,
+  trappedFocusTarget,
+} from "./DiffView.ts";
 import { RightPanelStore } from "./app/appCommands.ts";
 import { emptyStore } from "./app/appState.ts";
 import { TrackResizeDrag } from "./panel/resize.ts";
@@ -39,6 +45,7 @@ describe("DiffView sheet", () => {
         .keepPending("config")
         .keepPending("diffContext")
         .expectMount(resizeDrag)
+        .expectMount(TrackFullscreen({}))
         .expect(Locator.attr("data-sheet"))
         .toHaveAttributes({ closedby: "any" })
         .click(Locator.attr("aria-label", "Toggle thread details panel"))
@@ -50,6 +57,27 @@ describe("DiffView sheet", () => {
         .expectMount(TrapSheetFocus({}))
         .expect(Locator.attr("data-sheet"))
         .toHaveAttributes({ closedby: false });
+    }),
+  );
+
+  it.effect("keeps the sheet while a video is fullscreen and the viewport grows (#52021)", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(DiffViewNoDeps, props);
+      s.shared(RightPanelStore, emptyStore("rightPanel"))
+        .keepPending("config")
+        .keepPending("diffContext")
+        .expectMount(resizeDrag)
+        .expectMount(TrackFullscreen({}))
+        .mediaQuery("(max-width: 980px)", true)
+        .expect(Locator.attr("data-sheet"))
+        .toExist()
+        .mounted(TrackFullscreen, true)
+        .mediaQuery("(max-width: 980px)", false)
+        .expect(Locator.attr("data-sheet"))
+        .toExist()
+        .mounted(TrackFullscreen, false)
+        .expect(Locator.attr("data-sheet"))
+        .toBeAbsent();
     }),
   );
 
@@ -82,6 +110,7 @@ describe("DiffView sheet", () => {
         .keepPending("config")
         .keepPending("diffContext")
         .expectMount(resizeDrag)
+        .expectMount(TrackFullscreen({}))
         .expect(Locator.attr("aria-label", "Toggle thread details panel"))
         .toBeAbsent();
     }),
@@ -107,6 +136,7 @@ describe("DiffView linked-thread tab", () => {
         .keepPending("config")
         .keepPending("diffContext")
         .expectMount(resizeDrag)
+        .expectMount(TrackFullscreen({}))
         .expect(HtmlLocator.role("tab", { name: "Thread on Studio" }))
         .toExist()
         .expect(HtmlLocator.role("tabpanel", { name: "Thread on Studio" }))
@@ -123,6 +153,7 @@ describe("DiffView linked-thread tab", () => {
         .keepPending("config")
         .keepPending("diffContext")
         .expectMount(resizeDrag)
+        .expectMount(TrackFullscreen({}))
         .expect(HtmlLocator.role("tab", { name: "Audit tests" }))
         .toExist();
     }),
@@ -160,7 +191,8 @@ describe("DiffView browser tab favicon", () => {
           }))
           .keepPending("config")
           .keepPending("diffContext")
-          .expectMount(resizeDrag),
+          .expectMount(resizeDrag)
+          .expectMount(TrackFullscreen({})),
       ),
     );
 
