@@ -92,6 +92,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.forkUpdaterCheck]: AuthOrchestrationReadScope,
   [WS_METHODS.forkUpdaterRestart]: AuthEnvironmentMaintainScope,
   [WS_METHODS.forkUpdaterCancel]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.goalWatchdogSet]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,

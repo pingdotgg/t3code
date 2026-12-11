@@ -404,6 +404,7 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import { useGoalWatchdogThread } from "./chat/GoalWatchdogBanner";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -1609,6 +1610,10 @@ export default function ChatView(props: ChatViewProps) {
     hasMultipleRegisteredEnvironments: environments.length > 1,
     automaticEnvironment,
     autoUpdateEnvironments,
+  });
+  const goalWatchdog = useGoalWatchdogThread({
+    environmentId: activeThread?.environmentId ?? null,
+    threadId: activeThread?.id ?? null,
   });
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
@@ -3116,6 +3121,7 @@ export default function ChatView(props: ChatViewProps) {
       : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
+        ...(goalWatchdog.bannerItem ? [goalWatchdog.bannerItem] : []),
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
@@ -3129,6 +3135,7 @@ export default function ChatView(props: ChatViewProps) {
       ];
     }
     return [
+      ...(goalWatchdog.bannerItem ? [goalWatchdog.bannerItem] : []),
       ...feedbackBannerItems,
       ...fallbackItems,
       ...limitRecoveryItems,
@@ -4343,6 +4350,13 @@ export default function ChatView(props: ChatViewProps) {
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
+                                }
+                                onToggleGoalWatchdog={
+                                  goalWatchdog.canToggle
+                                    ? () => {
+                                        void goalWatchdog.toggle();
+                                      }
+                                    : undefined
                                 }
                                 onUsageLimitsCommand={
                                   usageLimitsOffered &&

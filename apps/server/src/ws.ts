@@ -169,6 +169,7 @@ import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import * as ForkUpdaterService from "./forkUpdater/ForkUpdaterService.ts";
+import * as GoalWatchdogService from "./goalWatchdog/GoalWatchdogService.ts";
 import {
   applyShellStreamWireOptions,
   bufferShellLiveStream,
@@ -2078,6 +2079,7 @@ export const layerWsRpc = (
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
       const guestShares = yield* GuestShareService.GuestShareService;
       const forkUpdater = yield* ForkUpdaterService.ForkUpdaterService;
+      const goalWatchdog = yield* GoalWatchdogService.GoalWatchdogService;
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
       const threadIssues = yield* ThreadIssueService.ThreadIssueService;
@@ -3223,6 +3225,15 @@ export const layerWsRpc = (
         [WS_METHODS.forkUpdaterCheck]: (_input) => forkUpdater.check(),
         [WS_METHODS.forkUpdaterCancel]: ({ runId }) => forkUpdater.cancel(runId),
         [WS_METHODS.forkUpdaterRestart]: (input) => forkUpdater.restart(input),
+        [WS_METHODS.goalWatchdogGet]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(goalWatchdog.get(input)),
+          ),
+        [WS_METHODS.goalWatchdogSet]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(goalWatchdog.set(input)),
+          ),
+        [WS_METHODS.goalWatchdogSubscribe]: (_input) => goalWatchdog.subscribe(),
         [WS_METHODS.secretsAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(secretRequests.answer(input)),

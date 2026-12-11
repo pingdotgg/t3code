@@ -62,6 +62,14 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { ForkUpdaterError, ForkUpdaterState } from "./forkUpdater.ts";
+import {
+  GoalWatchdogError,
+  GoalWatchdogGetInput,
+  GoalWatchdogGetResult,
+  GoalWatchdogSetInput,
+  GoalWatchdogSetResult,
+  GoalWatchdogSnapshot,
+} from "./goalWatchdog.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -703,6 +711,9 @@ export const WS_METHODS = {
   forkUpdaterCheck: "forkUpdater.check",
   forkUpdaterCancel: "forkUpdater.cancel",
   forkUpdaterRestart: "forkUpdater.restart",
+  goalWatchdogGet: "goalWatchdog.get",
+  goalWatchdogSet: "goalWatchdog.set",
+  goalWatchdogSubscribe: "goalWatchdog.subscribe",
   secretsAnswerRequest: "secrets.answerRequest",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
@@ -2639,6 +2650,25 @@ const WsForkUpdaterRestartRpc = Rpc.make(WS_METHODS.forkUpdaterRestart, {
   error: Schema.Union([ForkUpdaterError, EnvironmentAuthorizationError]),
 });
 
+const WsGoalWatchdogGetRpc = Rpc.make(WS_METHODS.goalWatchdogGet, {
+  payload: GoalWatchdogGetInput,
+  success: GoalWatchdogGetResult,
+  error: Schema.Union([GoalWatchdogError, EnvironmentAuthorizationError]),
+});
+
+const WsGoalWatchdogSetRpc = Rpc.make(WS_METHODS.goalWatchdogSet, {
+  payload: GoalWatchdogSetInput,
+  success: GoalWatchdogSetResult,
+  error: Schema.Union([GoalWatchdogError, EnvironmentAuthorizationError]),
+});
+
+const WsGoalWatchdogSubscribeRpc = Rpc.make(WS_METHODS.goalWatchdogSubscribe, {
+  payload: Schema.Struct({}),
+  success: GoalWatchdogSnapshot,
+  error: Schema.Union([GoalWatchdogError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
   payload: ScheduledTaskUpsertInput,
   success: ScheduledTaskMutationResult,
@@ -2745,6 +2775,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsForkUpdaterCheckRpc,
   WsForkUpdaterCancelRpc,
   WsForkUpdaterRestartRpc,
+  WsGoalWatchdogGetRpc,
+  WsGoalWatchdogSetRpc,
+  WsGoalWatchdogSubscribeRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
