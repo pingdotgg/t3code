@@ -1558,6 +1558,14 @@ describe("AcpRegistryAdapterV2", () => {
         ),
         { new: stdio("Bearer opened-token"), load: stdio("Bearer rotated-token") },
       );
+      // Kimi Code advertises mcpCapabilities.http and should get T3's endpoint over HTTP.
+      assert.deepEqual(
+        yield* sessionMcpServers(
+          { source: "local", commandPath: "/usr/local/bin/kimi", commandArgs: ["acp"] },
+          { T3_ACP_MCP_HTTP: "1" },
+        ),
+        { new: plainHttp("Bearer opened-token"), load: plainHttp("Bearer rotated-token") },
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
