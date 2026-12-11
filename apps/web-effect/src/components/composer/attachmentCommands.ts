@@ -220,7 +220,9 @@ export class PickComposerFolder extends Command.Service<PickComposerFolder>()(
 
 /**
  * apps/web's local path fallback: in full access, a file too large (or of a kind the server cannot
- * take) goes into the prompt as its path on this computer, when the server reads this disk.
+ * take) goes into the prompt as its path on this computer, when the server reads this disk. A file
+ * past the usual cap that a direct route could upload (`uploads`) takes its path only where the
+ * server is known to share this disk, and uploads otherwise.
  */
 export class ResolveLocalFilePaths extends Command.Service<ResolveLocalFilePaths>()(
   "t3/ComposerResolveLocalFilePaths",
@@ -229,6 +231,9 @@ export class ResolveLocalFilePaths extends Command.Service<ResolveLocalFilePaths
       environmentId: EnvironmentId,
       files: Schema.Array(Schema.instanceOf(File)),
       errors: Schema.Array(Schema.String),
+      uploads: Schema.Array(Schema.Boolean),
+      /** Each file's path on this computer when known already, such as a saved recording's. */
+      paths: Schema.Array(Schema.NullOr(Schema.String)),
     },
     success: ComposerMessage,
     mode: "queue",
@@ -237,18 +242,23 @@ export class ResolveLocalFilePaths extends Command.Service<ResolveLocalFilePaths
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const environments = yield* Effect.serviceOption(Environments.Environments);
-      return ({ environmentId, files, errors }) =>
+      return ({ environmentId, files, errors, uploads, paths }) =>
         Effect.gen(function* () {
           const bridge = desktopBridge;
+          const uploadable = files.filter((_, index) => uploads[index] === true);
           const failed = ComposerMessage.ResolvedLocalFilePaths({
             paths: [],
-            errors: errors.slice(-1),
+            errors: errors.filter((_, index) => uploads[index] !== true).slice(-1),
+            uploads: uploadable,
           });
           if (bridge === undefined || Option.isNone(environments)) return failed;
           const target = yield* folderDropTarget(environments.value, environmentId);
           if (target === "remote") return failed;
-          const resolved = yield* Effect.forEach(files, (file) => {
-            const path = bridge.getPathForFile(file);
+          const sharesDisk =
+            (yield* folderDropTarget(environments.value, environmentId, false)) !== "remote";
+          const resolved = yield* Effect.forEach(files, (file, index) => {
+            if (uploads[index] === true && !sharesDisk) return Effect.succeed(null);
+            const path = paths[index] ?? bridge.getPathForFile(file);
             if (typeof path !== "string" || path.length === 0) return Effect.succeed(null);
             return target === "local"
               ? Effect.succeed(path)
@@ -262,10 +272,16 @@ export class ResolveLocalFilePaths extends Command.Service<ResolveLocalFilePaths
                   Effect.orElseSucceed(() => null),
                 );
           });
-          const lastFailed = errors.filter((_, index) => resolved[index] === null).at(-1);
+          // A path that could not be used leaves a file that can upload to upload.
+          const lastFailed = errors
+            .filter((_, index) => resolved[index] === null && uploads[index] !== true)
+            .at(-1);
           return ComposerMessage.ResolvedLocalFilePaths({
             paths: resolved.flatMap((path) => (path === null ? [] : [path])),
             errors: lastFailed === undefined ? [] : [lastFailed],
+            uploads: files.filter(
+              (_, index) => resolved[index] === null && uploads[index] === true,
+            ),
           });
         });
     }),

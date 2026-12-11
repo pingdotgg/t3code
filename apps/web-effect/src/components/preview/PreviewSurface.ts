@@ -251,6 +251,8 @@ const SavedArtifact = Schema.Struct({
   path: Schema.String,
   mimeType: Schema.String,
   sizeBytes: Schema.Number,
+  /** A recording past the usual cap keeps the recorder's bytes, so a chat can upload them. */
+  blob: Schema.optional(Schema.instanceOf(Blob)),
 });
 type SavedArtifact = typeof SavedArtifact.Type;
 
@@ -2045,6 +2047,7 @@ const savedArtifact = (artifact: SavedArtifact): SavedArtifact => ({
   path: artifact.path,
   mimeType: artifact.mimeType,
   sizeBytes: artifact.sizeBytes,
+  ...(artifact.blob === undefined ? {} : { blob: artifact.blob }),
 });
 
 /** apps/web's handlePickElement: the annotation, and its cropped screenshot, go to the composer. */
@@ -2203,20 +2206,23 @@ class AttachCapture extends Command.Service<AttachCapture>()("t3/preview/AttachC
           if (!(yield* inbox.accepting(threadId))) {
             return PreviewSurfaceMessage.AttachedCapture({ failure: AttachFailure.WrongChat() });
           }
-          const maxBytes = yield* Ref.get(fileLimit);
-          if (maxBytes === null) {
-            return PreviewSurfaceMessage.AttachedCapture({ failure: AttachFailure.Unsupported() });
+          const plan = captureAttachPlan(artifact, name, yield* Ref.get(fileLimit));
+          if (plan._tag === "Refused") {
+            return PreviewSurfaceMessage.AttachedCapture({ failure: plan.failure });
           }
-          // Checked before reading so an oversized recording never crosses IPC.
-          if (artifact.sizeBytes > maxBytes) {
-            return PreviewSurfaceMessage.AttachedCapture({
-              failure: AttachFailure.TooLarge({ name, maxBytes }),
-            });
-          }
-          const bytes = yield* host.readArtifact(artifact.id, maxBytes);
-          const file = new File([new Uint8Array(bytes)], name, { type: artifact.mimeType });
+          const file =
+            plan._tag === "Recorded"
+              ? plan.file
+              : new File(
+                  [new Uint8Array(yield* host.readArtifact(artifact.id, plan.maxBytes))],
+                  name,
+                  {
+                    type: artifact.mimeType,
+                  },
+                );
           const delivered = yield* inbox.deliver(threadId, {
             files: [file],
+            ...(plan._tag === "Recorded" ? { localPaths: [artifact.path] } : {}),
             annotation: null,
             send: false,
           });
@@ -2235,6 +2241,28 @@ class AttachCapture extends Command.Service<AttachCapture>()("t3/preview/AttachC
     }),
   );
 }
+
+/**
+ * apps/web's attachArtifactToChat: a capture within the chat's limit is read back from its file
+ * (checked first, so an oversized one never crosses IPC). One past it that kept the recorder's
+ * bytes goes to the composer with its path: an agent that may read this machine's files gets the
+ * path, any other an upload where the route takes the size.
+ */
+export const captureAttachPlan = (artifact: SavedArtifact, name: string, maxBytes: number | null) =>
+  maxBytes !== null && artifact.sizeBytes <= maxBytes
+    ? ({ _tag: "Read", maxBytes } as const)
+    : artifact.blob !== undefined
+      ? ({
+          _tag: "Recorded",
+          file: new File([artifact.blob], name, { type: artifact.mimeType }),
+        } as const)
+      : ({
+          _tag: "Refused",
+          failure:
+            maxBytes === null
+              ? AttachFailure.Unsupported()
+              : AttachFailure.TooLarge({ name, maxBytes }),
+        } as const);
 
 class RevealCapture extends Command.Service<RevealCapture>()("t3/preview/RevealCapture", {
   args: { path: Schema.String },

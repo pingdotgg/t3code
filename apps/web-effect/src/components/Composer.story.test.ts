@@ -9,6 +9,7 @@ import {
   type TerminalContextRecord,
   MessageId,
   ProjectId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
@@ -1554,7 +1555,11 @@ describe("Composer attachments", () => {
     assert.isNull(full.current.model.uploadError);
     full.resolve(
       ResolveLocalFilePaths,
-      ComposerMessage.ResolvedLocalFilePaths({ paths: ["/Users/me/scan.log"], errors: [] }),
+      ComposerMessage.ResolvedLocalFilePaths({
+        paths: ["/Users/me/scan.log"],
+        errors: [],
+        uploads: [],
+      }),
     );
     settle(full);
     assert.strictEqual(full.current.model.draft, "See [scan.log](/Users/me/scan.log) and");
@@ -1571,6 +1576,25 @@ describe("Composer attachments", () => {
     limited.send(ComposerMessage.ChoseFiles({ files: [bitmap()] }));
     assert.lengthOf(pendingNamed(limited, "t3/ComposerResolveLocalFilePaths"), 0);
     assert.match(limited.current.model.uploadError ?? "", /does not support file attachments/);
+  });
+
+  it("in full access, a file past the usual cap goes in by path where the disk is shared, and uploads otherwise, as apps/web (#51627)", () => {
+    const direct = { ...MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: 2 * 1024 ** 3 };
+    const big = new File([new Uint8Array(PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1)], "dump.bin");
+    const s = started({ runtimeMode: "full-access" })
+      .loaded("catalog", direct)
+      .loaded("runtimeModeLimits", []);
+    s.send(ComposerMessage.ChoseFiles({ files: [big] }));
+    const [resolve] = pendingNamed(s, "t3/ComposerResolveLocalFilePaths");
+    assert.deepNestedInclude(resolve?.command.args, { "uploads[0]": true });
+    assert.lengthOf(s.current.model.pending, 0);
+    s.resolve(
+      ResolveLocalFilePaths,
+      ComposerMessage.ResolvedLocalFilePaths({ paths: [], errors: [], uploads: [big] }),
+    );
+    assert.lengthOf(s.current.model.pending, 1);
+    assert.isNull(s.current.model.uploadError);
+    assert.lengthOf(pendingNamed(s, "t3/ComposerResolveLocalFilePaths"), 0);
   });
 
   it("in full access, a local path replaces the selected text", () => {
@@ -1595,7 +1619,11 @@ describe("Composer attachments", () => {
     );
     s.resolve(
       ResolveLocalFilePaths,
-      ComposerMessage.ResolvedLocalFilePaths({ paths: ["/Users/me/scan.log"], errors: [] }),
+      ComposerMessage.ResolvedLocalFilePaths({
+        paths: ["/Users/me/scan.log"],
+        errors: [],
+        uploads: [],
+      }),
     );
     settle(s);
     assert.strictEqual(s.current.model.draft, "See [scan.log](/Users/me/scan.log) and");
@@ -1615,7 +1643,11 @@ describe("Composer attachments", () => {
     assert.lengthOf(s.current.model.questionAttachments, 0);
     s.resolve(
       ResolveLocalFilePaths,
-      ComposerMessage.ResolvedLocalFilePaths({ paths: ["/Users/me/scan.log"], errors: [] }),
+      ComposerMessage.ResolvedLocalFilePaths({
+        paths: ["/Users/me/scan.log"],
+        errors: [],
+        uploads: [],
+      }),
     );
     settle(s);
     assert.strictEqual(s.current.model.draft, "");

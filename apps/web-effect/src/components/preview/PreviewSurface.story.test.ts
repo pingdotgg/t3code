@@ -7,6 +7,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import { Toast } from "../../ui/index.ts";
 import { ImportAppsWebHistory } from "./browserHistory.ts";
 import {
+  captureAttachPlan,
   PreviewSurfaceMessage,
   PreviewSurfaceNoDeps,
   UploadChooserFiles,
@@ -94,6 +95,26 @@ it("the page's file picker is answered here and stays open after a rejected uplo
     PreviewSurfaceMessage.SettledChooserUpload({ uploadUrl: chooser.uploadUrl, failure: null }),
   );
   assert.isNull(s.current.model.fileChooser);
+});
+
+it("a recording past the chat's limit attaches from the recorder's bytes with its path, as apps/web (#51627)", () => {
+  const artifact = {
+    id: "rec-1",
+    path: "/Users/me/.t3/captures/rec-1.webm",
+    mimeType: "video/webm",
+    sizeBytes: 80,
+  };
+  assert.strictEqual(captureAttachPlan(artifact, "rec.webm", 100)._tag, "Read");
+  assert.deepStrictEqual(captureAttachPlan(artifact, "rec.webm", 50), {
+    _tag: "Refused",
+    failure: { _tag: "TooLarge", name: "rec.webm", maxBytes: 50 },
+  });
+  const recorded = captureAttachPlan({ ...artifact, blob: new Blob(["x"]) }, "rec.webm", 50);
+  assert.strictEqual(recorded._tag === "Recorded" ? recorded.file.name : null, "rec.webm");
+  assert.strictEqual(
+    captureAttachPlan({ ...artifact, blob: new Blob(["x"]) }, "rec.webm", null)._tag,
+    "Recorded",
+  );
 });
 
 it("Hard reload of a page the desktop draws reloads it there, which asks before leaving, as apps/web (#51570)", () => {

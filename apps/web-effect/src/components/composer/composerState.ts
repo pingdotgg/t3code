@@ -863,10 +863,14 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ResolvedLocalFilePaths: {
     paths: Schema.Array(Schema.String),
     errors: Schema.Array(Schema.String),
+    /** Files past the usual cap whose path could not be used; they upload instead. */
+    uploads: Schema.Array(Schema.instanceOf(File)),
   },
   /** apps/web's preview hand-off: a capture's files, and an annotation to cite and maybe send. */
   ReceivedPreviewDelivery: {
     files: Schema.Array(Schema.instanceOf(File)),
+    /** Each file's path on this computer, when it is a saved file there (a recording). */
+    localPaths: Schema.optional(Schema.Array(Schema.NullOr(Schema.String))),
     annotation: Schema.NullOr(PreviewAnnotationContextRecord),
     send: Schema.Boolean,
   },

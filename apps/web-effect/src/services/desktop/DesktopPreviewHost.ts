@@ -16,9 +16,16 @@ import {
   type PreviewCaptureFailureEncoded,
   type PreviewSessionSnapshot,
   type PreviewViewportSetting,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+
+/**
+ * apps/web's SavedBrowserRecording: a recording too large to read back from its saved file keeps
+ * the recorder's own bytes, so a chat can upload them.
+ */
+export type SavedRecording = DesktopPreviewRecordingArtifact & { readonly blob?: Blob };
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as FiberSet from "effect/FiberSet";
@@ -98,7 +105,7 @@ interface Recording {
   compositor: { readonly stream: MediaStream; readonly dispose: () => void } | null;
   /** Set by a stop, so a start still waiting on its capture gives up. */
   cancelled: boolean;
-  stopping: Promise<DesktopPreviewRecordingArtifact | null> | null;
+  stopping: Promise<SavedRecording | null> | null;
 }
 
 /** Thrown inside a start that a stop cut short. */
@@ -265,7 +272,7 @@ export class DesktopPreviewHost extends Context.Service<
     readonly stopRecording: (
       threadId: string,
       tabId: string,
-    ) => Effect.Effect<DesktopPreviewRecordingArtifact | null, DesktopPreviewError>;
+    ) => Effect.Effect<SavedRecording | null, DesktopPreviewError>;
     /** Whether the tab is recording, now and on every change. */
     readonly recording: (threadId: string, tabId: string) => Stream.Stream<boolean>;
     /** The tab's popped-out window, now and on every change: whether it can open, and is open. */
@@ -690,11 +697,12 @@ const make = Effect.gen(function* () {
           recording.chunks.find((chunk) => chunk.type.length > 0)?.type;
         if (!mimeType) throw new Error("MediaRecorder did not report an output format.");
         const blob = new Blob(recording.chunks, { type: mimeType });
-        return await bridge.recording.save(
+        const artifact = await bridge.recording.save(
           recording.runtimeTabId,
           mimeType,
           new Uint8Array(await blob.arrayBuffer()),
         );
+        return blob.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES ? { ...artifact, blob } : artifact;
       } finally {
         await stopRecorder(recording.recorder).catch(() => undefined);
         releaseRecording(key, recording);

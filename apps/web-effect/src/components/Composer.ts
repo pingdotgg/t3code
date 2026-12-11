@@ -36,6 +36,7 @@ import {
   type PreviewAnnotationContextRecord,
   ProjectId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type SnapShotSource,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProviderInstanceId,
@@ -4881,6 +4882,10 @@ interface IntakeOptions {
   readonly dataUrls?: ReadonlyArray<string | null>;
   /** For each file, the id it was staged under, so its upload in the page's queue is joined. */
   readonly ids?: ReadonlyArray<string>;
+  /** For each file, its path on this computer when known, such as a saved recording's. */
+  readonly localPaths?: ReadonlyArray<string | null>;
+  /** Files whose path could not be used: they upload, without trying the path again. */
+  readonly uploadOnly?: boolean;
 }
 
 /** An empty image is refused before it takes a slot a readable image later in the batch needs. */
@@ -5019,15 +5024,16 @@ const intake = (
   let reserved = $.model.attachments.length + $.model.pending.length + markers.length;
   let error: string | null = null;
   const accepted: Array<PendingAttachment> = [];
-  const fallback = options.annotation === undefined && localPathFallback($);
-  const byPath: Array<{ readonly file: File; readonly error: string }> = [];
+  const fallback =
+    options.annotation === undefined && options.uploadOnly !== true && localPathFallback($);
+  const byPath: Array<{
+    readonly file: File;
+    readonly error: string;
+    readonly upload: boolean;
+    readonly path: string | null;
+  }> = [];
   for (const [index, source] of files.entries()) {
     const kind = classifyComposerAttachmentFile(source);
-    const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
-    if (unstageable !== null) {
-      byPath.push({ file: source, error: unstageable });
-      continue;
-    }
     const marker =
       kind === "file"
         ? markers.find(
@@ -5039,6 +5045,26 @@ const intake = (
                 candidate.mimeType === composerFileAttachmentMimeType(source)),
           )
         : undefined;
+    const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
+    // A direct route would upload a file past the usual cap; its path avoids the copy. A pick
+    // that restores a needs-reattach marker uploads, or the marker would stay broken.
+    const oversized =
+      fallback &&
+      unstageable === null &&
+      kind === "file" &&
+      source.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
+      marker === undefined;
+    if (unstageable !== null || oversized) {
+      byPath.push({
+        file: source,
+        error:
+          unstageable ??
+          fileAttachmentTooLargeMessage(source.name, PROVIDER_SEND_TURN_MAX_FILE_BYTES, m),
+        upload: unstageable === null,
+        path: options.localPaths?.[index] ?? null,
+      });
+      continue;
+    }
     const replaces = marker?.replaces ?? options.replaces?.[index] ?? [];
     const empty = emptyImageError(source, m);
     if (empty !== null) {
@@ -5135,6 +5161,8 @@ const intake = (
               environmentId: $.props.environmentId,
               files: byPath.map((entry) => entry.file),
               errors: byPath.map((entry) => entry.error),
+              uploads: byPath.map((entry) => entry.upload),
+              paths: byPath.map((entry) => entry.path),
             }),
           ]),
       ...accepted.flatMap((entry) =>
@@ -5297,6 +5325,8 @@ const attachToQuestion = (
             environmentId: $.props.environmentId,
             files: byPath.map((entry) => entry.file),
             errors: byPath.map((entry) => entry.error),
+            uploads: byPath.map(() => false),
+            paths: byPath.map(() => null),
           }),
         ]),
   );
@@ -7842,14 +7872,18 @@ export const ComposerNoDeps = ComposerDef.make({
         ($) => (errors.length === 0 ? $.model : $.evolve({ uploadError: errors.join(" ") })),
         ($) => (files.length === 0 && mentions.length === 0 ? $.model : $.run(focusPrompt())),
       ),
-    ResolvedLocalFilePaths: ($, { paths, errors }) =>
+    ResolvedLocalFilePaths: ($, { paths, errors, uploads }) =>
       $.combine(
         ($) => (paths.length === 0 ? $.model : insertLocalPaths($, paths)),
         ($) => (errors.length === 0 ? $.model : $.evolve({ uploadError: errors.join(" ") })),
         ($) => (paths.length === 0 ? $.model : $.run(focusPrompt())),
+        ($) =>
+          uploads.length === 0
+            ? $.model
+            : uploadFiles($, messagesFor($.reads.i18n.locale), uploads, { uploadOnly: true }),
       ),
     // An annotation's Send waits for its screenshot, as apps/web sends both in one message.
-    ReceivedPreviewDelivery: ($, { files, annotation, send }) =>
+    ReceivedPreviewDelivery: ($, { files, localPaths, annotation, send }) =>
       $.combine(
         ($) => (annotation === null ? $.model : citeAnnotation($, annotation)),
         // apps/web keeps an annotation's screenshot behind its chip: no tile, no reference.
@@ -7858,7 +7892,11 @@ export const ComposerNoDeps = ComposerDef.make({
             $,
             messagesFor($.reads.i18n.locale),
             files,
-            annotation === null ? {} : { annotation: annotation.contextId },
+            annotation === null
+              ? localPaths === undefined
+                ? {}
+                : { localPaths }
+              : { annotation: annotation.contextId },
           ),
         ($) =>
           !send
@@ -9589,6 +9627,9 @@ export const ComposerNoDeps = ComposerDef.make({
                 Stream.map((delivery) =>
                   ComposerMessage.ReceivedPreviewDelivery({
                     files: [...delivery.files],
+                    ...(delivery.localPaths === undefined
+                      ? {}
+                      : { localPaths: [...delivery.localPaths] }),
                     annotation: delivery.annotation,
                     send: delivery.send,
                   }),

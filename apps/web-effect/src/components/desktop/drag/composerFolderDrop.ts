@@ -31,6 +31,11 @@ const isLoopbackAddress = (address: string | null) => {
 export const folderDropTarget = Effect.fn("ComposerFolderDrop.target")(function* (
   environments: Environments.Environments["Service"],
   environmentId: EnvironmentId,
+  /**
+   * False where a path would replace an upload that works: a saved loopback address can be a
+   * forward to another machine, which does not share this disk.
+   */
+  trustSavedLoopback = true,
 ) {
   const primaryId = yield* environments.primaryId;
   const localEnabled = desktopBridge?.getLocalEnvironmentEnabled() !== false;
@@ -50,7 +55,9 @@ export const folderDropTarget = Effect.fn("ComposerFolderDrop.target")(function*
   const entry = Option.getOrElse(entries, () => []).find(
     (candidate) => candidate.environmentId === environmentId,
   );
-  return entry !== undefined && isLoopbackAddress(entry.address) ? ("local" as const) : "remote";
+  return trustSavedLoopback && entry !== undefined && isLoopbackAddress(entry.address)
+    ? ("local" as const)
+    : "remote";
 });
 
 /**

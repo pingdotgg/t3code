@@ -36,6 +36,8 @@ export type PreviewFileDelivery =
 /** What a preview tool hands a thread's composer: files to stage, and an annotation to cite. */
 export interface PreviewDelivery {
   readonly files: ReadonlyArray<File>;
+  /** Each file's path on this computer, which an agent that may read it gets instead. */
+  readonly localPaths?: ReadonlyArray<string | null>;
   readonly annotation: PreviewAnnotationContextRecord | null;
   /** The annotation's own Send: the composer sends its draft once the files are staged. */
   readonly send: boolean;
