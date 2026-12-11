@@ -2,14 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 
 import {
+  BRIEF_AGED_WHILE_WORKING_MS,
   formatThreadStatus,
   isCheckCommand,
   lastMessageLine,
   threadStatusDigest,
+  threadStatusPullRequests,
   threadBriefStale,
   threadStatusRowText,
   threadStatusState,
   threadStatusSummary,
+  THREAD_STALL_THRESHOLD_MS,
   type ThreadStatusShell,
 } from "./threadStatus.ts";
 
@@ -264,6 +267,196 @@ describe("the agent's plain-language status", () => {
     ]);
     expect(formatThreadStatus(digest, { omitStatus: true })).toContain("Goal: Fix the stall");
     expect(formatThreadStatus(digest, { omitStatus: true })).not.toContain("out of date");
+  });
+});
+
+describe("waiting and hanging", () => {
+  const at = (ms: number) => DateTime.makeUnsafe(ms);
+  const running = (overrides: Partial<ThreadStatusShell> = {}) =>
+    shell({ status: "running", activityRunStatus: "running", ...overrides });
+
+  it.each([
+    [{ status: "waiting", activityRunStatus: "waiting" }, "waiting"],
+    [{ status: "waiting", activityRunStatus: null }, "waiting"],
+    [{ status: "running", activityRunStatus: "running" }, "working"],
+    [{ status: "queued", activityRunStatus: null }, "working"],
+  ] as const)("reads %o as %s", (overrides, expected) => {
+    expect(threadStatusState(shell(overrides))).toBe(expected);
+  });
+
+  it("calls a working thread hanging by its silence, not by how long it has run", () => {
+    const longAndChatty = threadStatusDigest({
+      nowMs: NOW,
+      shell: running({
+        latestRunStartedAt: at(NOW - 5 * 60 * 60_000),
+        updatedAt: at(NOW - 2 * 60_000),
+      }),
+    });
+    expect(longAndChatty).toMatchObject({
+      silentMs: 2 * 60_000,
+      stalled: false,
+      stalledReason: null,
+    });
+
+    const frozen = threadStatusDigest({
+      nowMs: NOW,
+      shell: running({
+        latestRunStartedAt: at(NOW - 2 * 60 * 60_000),
+        updatedAt: at(NOW - 102 * 60_000),
+      }),
+    });
+    expect(frozen).toMatchObject({
+      silentMs: 102 * 60_000,
+      stalled: true,
+      stalledReason: "thread_silent",
+    });
+    expect(formatThreadStatus(frozen).split("\n")[0]).toBe(
+      "Fix the sync stall: working (possibly hanging, silent for 2h)",
+    );
+    expect(threadStatusSummary(frozen)).toBe("possibly hanging, silent for 2h");
+
+    const silentFor = (ms: number) =>
+      threadStatusDigest({ nowMs: NOW, shell: running({ updatedAt: at(NOW - ms) }) }).stalled;
+    expect(silentFor(THREAD_STALL_THRESHOLD_MS)).toBe(true);
+    expect(silentFor(THREAD_STALL_THRESHOLD_MS - 60_000)).toBe(false);
+
+    // Without the shell's own update time there is nothing to measure silence by.
+    expect(
+      threadStatusDigest({
+        nowMs: NOW,
+        shell: running({ latestRunStartedAt: at(NOW - 60 * 60_000) }),
+      }),
+    ).toMatchObject({ silentMs: null, stalled: false });
+  });
+
+  it("does not call a quiet lead hanging while it waits on subagents or another thread", () => {
+    const quiet = { updatedAt: at(NOW - 45 * 60_000) };
+    for (const overrides of [{ runningSubagentCount: 2 }, { blockedOnThreadWait: true }]) {
+      expect(
+        threadStatusDigest({ nowMs: NOW, shell: running({ ...quiet, ...overrides }) }).stalled,
+      ).toBe(false);
+    }
+    const child = shell({ status: "running", activityRunStatus: "running", updatedAt: at(NOW) });
+    expect(
+      threadStatusDigest({ nowMs: NOW, shell: running(quiet), children: [{ shell: child }] }),
+    ).toMatchObject({ stalled: false, children: { running: 1, stalled: 0 } });
+  });
+
+  it("names the silent subagent a waiting lead is stuck on", () => {
+    const digest = threadStatusDigest({
+      nowMs: NOW,
+      shell: shell({ status: "waiting", activityRunStatus: "waiting", updatedAt: at(NOW) }),
+      children: [
+        { shell: shell({ title: "Docs pass" }) },
+        {
+          shell: shell({
+            title: "Verify #12",
+            status: "running",
+            activityRunStatus: "running",
+            updatedAt: at(NOW - 40 * 60_000),
+          }),
+        },
+      ],
+    });
+    expect(digest).toMatchObject({
+      state: "waiting",
+      silentMs: null,
+      stalled: true,
+      stalledReason: "child_silent",
+      children: { running: 1, done: 1, stalled: 1 },
+    });
+    expect(digest.children.shown[0]).toMatchObject({
+      title: "Verify #12",
+      stalled: true,
+      silentMs: 40 * 60_000,
+    });
+    expect(threadStatusSummary(digest)).toBe("1 of 2 subagents running, 1 hanging");
+    expect(formatThreadStatus(digest)).toContain(
+      "- Verify #12: working (possibly hanging, silent for 40m)",
+    );
+  });
+
+  it("marks a brief aged once a working thread has not touched it for half an hour", () => {
+    const briefAt = (ms: number) => ({
+      brief: { goal: "Fix the stall", next: null, updatedAt: DateTime.formatIso(at(ms)) },
+    });
+    const aged = (overrides: Partial<ThreadStatusShell>) =>
+      threadStatusDigest({ nowMs: NOW, shell: shell(overrides) }).briefAged;
+    expect(aged({ ...running(), ...briefAt(NOW - BRIEF_AGED_WHILE_WORKING_MS) })).toBe(true);
+    expect(aged({ ...running(), ...briefAt(NOW - 10 * 60_000) })).toBe(false);
+    // An idle thread's brief may be as old as it likes.
+    expect(aged(briefAt(NOW - BRIEF_AGED_WHILE_WORKING_MS))).toBe(false);
+  });
+
+  it("uses each child's own clock when provided so cross-box clock skew does not false-flag a hang", () => {
+    const childNow = NOW - 35 * 60_000;
+    const digest = threadStatusDigest({
+      nowMs: NOW,
+      shell: shell({ status: "waiting", activityRunStatus: "waiting", updatedAt: at(NOW) }),
+      children: [
+        {
+          shell: shell({
+            title: "Remote verify",
+            status: "running",
+            activityRunStatus: "running",
+            updatedAt: at(childNow - 5 * 60_000),
+          }),
+          nowMs: childNow,
+        },
+      ],
+    });
+    expect(digest).toMatchObject({
+      stalled: false,
+      stalledReason: null,
+      children: { running: 1, stalled: 0 },
+    });
+    expect(digest.children.shown[0]).toMatchObject({ silentMs: 5 * 60_000, stalled: false });
+  });
+
+  it("returns every visible pull request from threadStatusPullRequests while digest keeps 5", () => {
+    const prs = [1, 2, 3, 4, 5, 6, 7].map((number) => pullRequest(number, { state: "open" }));
+    const target = shell({ pullRequests: prs });
+    expect(threadStatusPullRequests(target)).toHaveLength(7);
+    expect(threadStatusDigest({ nowMs: NOW, shell: target }).pullRequests).toHaveLength(5);
+  });
+
+  it("marks a background task with needsUserAction as needs_you", () => {
+    const waitingOnLogin = shell({
+      status: "completed",
+      pendingBackgroundTasks: [
+        {
+          taskId: "login",
+          kind: "command",
+          description: "Complete browser sign-in",
+          awaited: true,
+          needsUserAction: true,
+        },
+      ],
+    });
+    expect(threadStatusState(waitingOnLogin)).toBe("needs_you");
+    expect(threadStatusDigest({ nowMs: NOW, shell: waitingOnLogin })).toMatchObject({
+      state: "needs_you",
+      needsYou: "a question",
+    });
+  });
+
+  it("does not flag an intermediate child as stalled while it has running descendants", () => {
+    const digest = threadStatusDigest({
+      nowMs: NOW,
+      shell: shell({ status: "waiting", activityRunStatus: "waiting", updatedAt: at(NOW) }),
+      children: [
+        {
+          shell: shell({
+            title: "Middle lead",
+            status: "running",
+            activityRunStatus: "running",
+            updatedAt: at(NOW - 45 * 60_000),
+          }),
+          hasRunningChildren: true,
+        },
+      ],
+    });
+    expect(digest).toMatchObject({ stalled: false, children: { running: 1, stalled: 0 } });
   });
 });
 

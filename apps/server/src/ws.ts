@@ -1711,8 +1711,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     let subagentThreadIds = new Set<string>();
+    let subagentHeartbeatAt = new Map<string, number>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
-      shouldPublishShellApplicationEvent(stored, subagentThreadIds);
+      shouldPublishShellApplicationEvent(stored, subagentThreadIds, subagentHeartbeatAt);
 
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
@@ -1747,6 +1748,11 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
+      subagentHeartbeatAt = new Map(
+        forSubscriber.snapshot.threads
+          .filter((thread) => subagentThreadIds.has(thread.id))
+          .map((thread) => [thread.id, DateTime.toEpochMillis(thread.updatedAt)] as const),
+      );
       const enriched = yield* enrichProjectShells(forSubscriber.snapshot.projects);
       return {
         snapshot: {
@@ -1963,6 +1969,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         startImmediately: true,
       });
       subagentThreadIds = new Set(yield* threadManagement.listActiveSubagentThreadIds());
+      subagentHeartbeatAt = new Map();
       let replayed: ReadonlyArray<ShellApplicationEvent> | undefined;
       if (input.afterSequence < highWater) {
         if (resume.kind === "changes") {

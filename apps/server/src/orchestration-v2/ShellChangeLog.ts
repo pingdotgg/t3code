@@ -2,6 +2,8 @@ import type { ApplicationStoredEvent, ThreadId } from "@t3tools/contracts";
 
 import {
   isSubagentTranscriptEvent,
+  shellEventOccurredAtMs,
+  SUBAGENT_ACTIVITY_HEARTBEAT_MS,
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./ShellStream.ts";
@@ -18,6 +20,8 @@ interface ThreadChange {
   readonly sequence: number;
   /** The last event a subagent's shell row keeps; 0 when none. */
   readonly subagentSequence: number;
+  /** Epoch ms of the last kept subagent activity event, or null when unrecorded. */
+  readonly subagentHeartbeatAt: number | null;
   /** The last event that acknowledges a command; 0 when none. */
   readonly acknowledgedSequence: number;
   /** Its `thread.created` as a subagent; 0 when not seen. */
@@ -49,12 +53,25 @@ export function makeShellChangeLog(maxChanges = MAX_CHANGED_AGGREGATES) {
     previous: ThreadChange | undefined,
   ): ThreadChange => {
     const { event, sequence } = stored;
+    const occurredMs = shellEventOccurredAtMs(event);
+    const isTranscript = isSubagentTranscriptEvent(event);
+    const previousHeartbeat = previous?.subagentHeartbeatAt ?? null;
+    const heartbeatDue =
+      isTranscript &&
+      occurredMs !== null &&
+      (previousHeartbeat === null ||
+        occurredMs - previousHeartbeat >= SUBAGENT_ACTIVITY_HEARTBEAT_MS);
+    const keepForSubagent = !isTranscript || heartbeatDue;
     return {
       threadId: event.threadId,
       sequence,
-      subagentSequence: isSubagentTranscriptEvent(event)
-        ? (previous?.subagentSequence ?? 0)
-        : sequence,
+      subagentSequence: keepForSubagent ? sequence : (previous?.subagentSequence ?? 0),
+      subagentHeartbeatAt:
+        event.type === "thread.deleted"
+          ? null
+          : keepForSubagent && occurredMs !== null
+            ? occurredMs
+            : previousHeartbeat,
       acknowledgedSequence:
         "acknowledgesCommand" in toShellApplicationEvent(stored)
           ? sequence

@@ -587,6 +587,21 @@ const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
 ]);
 
 /**
+ * Subagent transcript updates still publish at most this often so clients keep seeing live
+ * `updatedAt` progress and do not false-flag a healthy long-running subagent as hanging.
+ */
+export const SUBAGENT_ACTIVITY_HEARTBEAT_MS = 2 * 60_000;
+
+export function shellEventOccurredAtMs(event: OrchestrationV2StoredEvent["event"]): number | null {
+  const occurredAt = (event as { readonly occurredAt?: unknown }).occurredAt;
+  if (occurredAt === null || occurredAt === undefined) return null;
+  const ms = DateTime.isDateTime(occurredAt)
+    ? DateTime.toEpochMillis(occurredAt)
+    : Date.parse(String(occurredAt));
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/**
  * Transcript updates a subagent's shell row skips; a focused subagent receives them through its
  * thread subscription. `ShellChangeLog` applies the same rule to long-gap resumes.
  */
@@ -607,20 +622,41 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
+  subagentHeartbeatAt?: Map<string, number>,
+  heartbeatIntervalMs = SUBAGENT_ACTIVITY_HEARTBEAT_MS,
 ): boolean {
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
+  const occurredMs = shellEventOccurredAtMs(event);
   if (event.type === "thread.created") {
     if (event.payload.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(event.threadId);
+      if (subagentHeartbeatAt !== undefined && occurredMs !== null) {
+        subagentHeartbeatAt.set(event.threadId, occurredMs);
+      }
     }
     return true;
   }
   if (event.type === "thread.deleted") {
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
+    subagentHeartbeatAt?.delete(event.threadId);
     return true;
   }
-  return !(subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event));
+  if (!subagentThreadIds.has(event.threadId)) return true;
+  if (!isSubagentTranscriptEvent(event)) {
+    if (subagentHeartbeatAt !== undefined && occurredMs !== null) {
+      subagentHeartbeatAt.set(event.threadId, occurredMs);
+    }
+    return true;
+  }
+  if (subagentHeartbeatAt !== undefined && occurredMs !== null) {
+    const previous = subagentHeartbeatAt.get(event.threadId);
+    if (previous === undefined || occurredMs - previous >= heartbeatIntervalMs) {
+      subagentHeartbeatAt.set(event.threadId, occurredMs);
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */

@@ -36,6 +36,7 @@ import {
   shellStreamItemFromThreadShell,
   shellStreamItemsFromInitialSnapshot,
   shellStreamItemsFromResumeSnapshot,
+  SUBAGENT_ACTIVITY_HEARTBEAT_MS,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
@@ -97,6 +98,36 @@ describe("subagent shell events", () => {
       shouldPublishShellApplicationEvent(stored("new-child", "thread.deleted"), subagents),
     ).toBe(true);
     expect(subagents.has("new-child")).toBe(true);
+  });
+
+  it("forwards a throttled liveness heartbeat for healthy long-running subagents", () => {
+    const baseMs = Date.parse("2026-12-02T12:00:00.000Z");
+    const subagents = new Set(["child"]);
+    const heartbeats = new Map<string, number>([["child", baseMs]]);
+    let published = 0;
+    for (let minute = 1; minute <= 21; minute++) {
+      const event = {
+        event: {
+          threadId: "child",
+          type: "message.updated",
+          occurredAt: DateTime.makeUnsafe(baseMs + minute * 60_000),
+          payload: {},
+        },
+      } as ApplicationStoredEvent;
+      if (
+        shouldPublishShellApplicationEvent(
+          event,
+          subagents,
+          heartbeats,
+          SUBAGENT_ACTIVITY_HEARTBEAT_MS,
+        )
+      ) {
+        published += 1;
+      }
+    }
+    // At 2-minute intervals across minutes 1..21: minutes 2,4,6,8,10,12,14,16,18,20 (10 updates, not 0 or 21).
+    expect(published).toBe(10);
+    expect(heartbeats.get("child")).toBe(baseMs + 20 * 60_000);
   });
 });
 

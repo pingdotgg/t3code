@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { ApplicationStoredEvent } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";
@@ -97,6 +98,46 @@ describe("shellReplayFromChanges", () => {
         expect(loggedIds).toEqual(replayedIds);
       }
     }
+  });
+
+  it("replays subagent transcript activity once the heartbeat interval elapses", () => {
+    const baseMs = Date.parse("2026-12-02T12:00:00.000Z");
+    const log = makeShellChangeLog();
+    log.record([
+      {
+        sequence: 1,
+        commandId: null,
+        event: {
+          threadId: "child",
+          type: "thread.created",
+          occurredAt: DateTime.makeUnsafe(baseMs),
+          payload: { lineage: { relationshipToParent: "subagent" } },
+        },
+      } as ApplicationStoredEvent,
+      {
+        sequence: 2,
+        commandId: null,
+        event: {
+          threadId: "child",
+          type: "message.updated",
+          occurredAt: DateTime.makeUnsafe(baseMs + 60_000),
+          payload: {},
+        },
+      } as ApplicationStoredEvent,
+      {
+        sequence: 3,
+        commandId: null,
+        event: {
+          threadId: "child",
+          type: "message.updated",
+          occurredAt: DateTime.makeUnsafe(baseMs + 3 * 60_000),
+          payload: {},
+        },
+      } as ApplicationStoredEvent,
+    ]);
+    const changes = log.changesAfter(1)!;
+    const replayed = shellReplayFromChanges(changes.changes, 1, new Set(["child"]));
+    expect(replayed).toEqual([{ sequence: 3, event: { threadId: "child" } }]);
   });
 });
 

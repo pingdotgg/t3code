@@ -34,6 +34,8 @@ vi.mock("../hooks/useCopyToClipboard", async (original) => ({
 vi.mock("../state/use-orchestration-command", () => ({
   useOrchestrationCommand: () => harness.startTurn,
 }));
+// Every working fixture last changed five minutes before this, so none reads as hanging.
+vi.mock("../hooks/useNowMinute", () => ({ useNowMinute: () => "2026-03-01T00:05" }));
 vi.mock("../localApi", async (original) => ({
   ...(await original<typeof import("../localApi")>()),
   readLocalApi: () => ({ dialogs: { confirm: harness.confirm } }),
@@ -55,7 +57,13 @@ const working = (id: string, source: Partial<Thread["source"]> = {}): Thread => 
   });
   return {
     ...thread,
-    source: { ...thread.source, status: "running", activityRunStatus: "running", ...source },
+    source: {
+      ...thread.source,
+      status: "running",
+      activityRunStatus: "running",
+      updatedAt: DateTime.makeUnsafe("2026-03-01T00:00:00.000Z"),
+      ...source,
+    },
   };
 };
 
@@ -71,9 +79,10 @@ it("answers where every working chat is from T3's own state, sending nothing", a
       },
     }),
     working("flaky-tests"),
+    working("frozen", { updatedAt: DateTime.makeUnsafe("2026-02-28T23:00:00.000Z") }),
     makeThreadFixture({ environmentId: EnvironmentId.make("box-1"), id: ThreadId.make("idle") }),
   ];
-  await using _screen = await render(
+  await using screen = await render(
     <CommandPalette>
       <div />
     </CommandPalette>,
@@ -89,6 +98,11 @@ it("answers where every working chat is from T3's own state, sending nothing", a
   await expect.element(page.getByText("Send quick prompt anyway")).toBeVisible();
   expect(harness.startTurn).not.toHaveBeenCalled();
   expect(harness.confirm).not.toHaveBeenCalled();
+
+  // A chat silent for an hour mid-run is called out, and the board is one row away.
+  await expect.element(page.getByText("1 working chat may be hanging")).toBeVisible();
+  await page.getByRole("option", { name: /Open fleet board/ }).click();
+  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/board"));
 });
 
 it("shows each chat's own plain status, marks a stale one, and copies the prose with every status", async () => {

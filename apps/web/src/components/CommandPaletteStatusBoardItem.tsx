@@ -1,9 +1,11 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   formatThreadStatus,
   threadStatusDigest,
   threadStatusRowText,
+  threadStatusState,
   type ThreadStatusState,
 } from "@t3tools/shared/threadStatus";
 import { useNavigate } from "@tanstack/react-router";
@@ -15,6 +17,7 @@ import {
   ClipboardCopyIcon,
   GaugeIcon,
   HourglassIcon,
+  LayoutGridIcon,
 } from "lucide-react";
 
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
@@ -30,7 +33,8 @@ import {
 import { quickPromptBroadcastTargets } from "./CommandPaletteQuickPromptItem";
 import { toastManager } from "./ui/toast";
 
-function stateIcon(state: ThreadStatusState) {
+function stateIcon(state: ThreadStatusState, stalled: boolean) {
+  if (stalled) return <CircleAlertIcon className={ITEM_ICON_CLASS} />;
   switch (state) {
     case "needs_you":
     case "failed":
@@ -47,12 +51,42 @@ function stateIcon(state: ThreadStatusState) {
 function childrenByParent(threads: ReadonlyArray<EnvironmentThreadShell>) {
   const children = new Map<string, Array<EnvironmentThreadShell>>();
   for (const thread of threads) {
-    const parent = thread.lineage.parentThreadId;
-    if (parent === null || thread.deletedAt !== null) continue;
-    const key = `${thread.environmentId}\u0000${parent}`;
+    if (thread.deletedAt !== null || thread.archivedAt !== null) continue;
+    const key =
+      thread.lineage.parentThreadId !== null && thread.lineage.relationshipToParent === "subagent"
+        ? `${thread.environmentId}\u0000${thread.lineage.parentThreadId}`
+        : thread.delegatedFrom != null
+          ? `${thread.delegatedFrom.environmentId}\u0000${thread.delegatedFrom.threadId}`
+          : null;
+    if (key === null) continue;
     children.set(key, [...(children.get(key) ?? []), thread]);
   }
   return children;
+}
+
+function collectDescendants(
+  rootKey: string,
+  children: ReadonlyMap<string, ReadonlyArray<EnvironmentThreadShell>>,
+): ReadonlyArray<EnvironmentThreadShell> {
+  const seen = new Set<string>([rootKey]);
+  const queue = [rootKey];
+  const result: Array<EnvironmentThreadShell> = [];
+  for (const current of queue) {
+    for (const child of children.get(current) ?? []) {
+      const childKey = `${child.environmentId}\u0000${child.id}`;
+      if (seen.has(childKey)) continue;
+      seen.add(childKey);
+      result.push(child);
+      queue.push(childKey);
+    }
+  }
+  return result;
+}
+
+function liveShell(thread: EnvironmentThreadShell) {
+  return thread.connectionPhase === undefined || thread.connectionPhase === "connected"
+    ? thread.source
+    : { ...thread.source, updatedAt: undefined };
 }
 
 function statusOf(
@@ -60,12 +94,21 @@ function statusOf(
   children: ReadonlyMap<string, ReadonlyArray<EnvironmentThreadShell>>,
   nowMs: number,
 ) {
+  const descendants = collectDescendants(`${thread.environmentId}\u0000${thread.id}`, children);
   return threadStatusDigest({
-    shell: thread.source,
-    children: (children.get(`${thread.environmentId}\u0000${thread.id}`) ?? []).map((child) => ({
-      shell: child.source,
+    shell: liveShell(thread),
+    children: descendants.map((child) => ({
+      shell: liveShell(child),
+      nowMs: toServerClock(child.environmentId, nowMs),
+      hasRunningChildren: collectDescendants(
+        `${child.environmentId}\u0000${child.id}`,
+        children,
+      ).some((grandchild) => {
+        const state = threadStatusState(grandchild.source);
+        return state === "working" || state === "waiting" || state === "needs_you";
+      }),
     })),
-    nowMs,
+    nowMs: toServerClock(thread.environmentId, nowMs),
   });
 }
 
@@ -84,6 +127,28 @@ export function useCommandPaletteStatusBoardItem(
   const targets = quickPromptBroadcastTargets(threads, new Date(nowMs).toISOString());
   const children = childrenByParent(threads);
   const rows = targets.map((thread) => ({ thread, digest: statusOf(thread, children, nowMs) }));
+  const hanging = rows.filter(({ digest }) => digest.stalled).length;
+
+  const openBoard: CommandPaletteActionItem = {
+    kind: "action",
+    value: "action:status-board-open-board",
+    searchTerms: ["fleet", "board", "kanban", "hanging", "boxes"],
+    title: gt`Open fleet board`,
+    description:
+      hanging === 0
+        ? gt`Every active thread on every connected box`
+        : gt`${plural(
+            { count: hanging },
+            {
+              one: part`${{ count: hanging }} working chat may be hanging`,
+              other: part`${{ count: hanging }} working chats may be hanging`,
+            },
+          )}`,
+    icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/board" });
+    },
+  };
 
   const copyAll: CommandPaletteActionItem = {
     kind: "action",
@@ -120,6 +185,7 @@ export function useCommandPaletteStatusBoardItem(
     icon: <GaugeIcon className={ITEM_ICON_CLASS} />,
     addonIcon: <GaugeIcon className={ADDON_ICON_CLASS} />,
     groups: [
+      { value: "status-board-fleet", label: gt`Fleet board`, items: [openBoard] },
       {
         value: "status-board",
         label: gt`Working chats`,
@@ -137,7 +203,7 @@ export function useCommandPaletteStatusBoardItem(
             // A status wraps and clamps on its own line; beside the title it would be cut to one.
             ...(summary.length === 0 ? {} : { description: summary, descriptionBelow: true }),
             searchTerms: [thread.title, summary],
-            icon: stateIcon(digest.state),
+            icon: stateIcon(digest.state, digest.stalled),
             run: async () => {
               await navigate({
                 to: "/$environmentId/$threadId",
