@@ -463,7 +463,7 @@ class RunVcsAction extends Command.Service<RunVcsAction>()("t3/thread/RunVcsActi
               .pipe(Effect.mapError(ThreadApi.threadApiErrorText))
           : action._tag === "open"
             ? api
-                .openInEditor({ cwd: action.path ?? cwd, editor: action.editor })
+                .openInEditor({ cwd: action.path ?? cwd, editor: action.editor, exactPath: true })
                 .pipe(Effect.mapError((error) => `${error.message}: ${String(error.cause)}`))
             : (action._tag === "switch"
                 ? server.switchVcsRef({ cwd, refName: action.refName })
