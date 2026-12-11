@@ -2,21 +2,28 @@
 // another window, so there the globals `window` and `document` name the wrong one for focus and
 // the clipboard. Code with a node at hand reads its `ownerDocument` instead.
 
-const popoutWindows = new Set<Window>();
+/** Each open thread pop-out window, with its thread's `threadKey`. */
+const popoutWindows = new Map<Window, string>();
 
-/** Tracks an open thread pop-out window until the returned function is called. */
-export const registerPopoutWindow = (popout: Window): (() => void) => {
-  popoutWindows.add(popout);
+/** Tracks a thread's open pop-out window until the returned function is called. */
+export const registerPopoutWindow = (popout: Window, threadKey: string): (() => void) => {
+  popoutWindows.set(popout, threadKey);
   return () => {
     popoutWindows.delete(popout);
   };
 };
 
 const focusedPopout = (): Window | undefined => {
-  for (const popout of popoutWindows) {
+  for (const popout of popoutWindows.keys()) {
     if (popout.document.hasFocus()) return popout;
   }
   return undefined;
+};
+
+/** Whether the user is looking at the thread in its own window. */
+export const isPopoutFocused = (threadKey: string): boolean => {
+  const popout = focusedPopout();
+  return popout !== undefined && popoutWindows.get(popout) === threadKey;
 };
 
 /**

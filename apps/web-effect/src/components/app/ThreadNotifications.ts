@@ -14,6 +14,7 @@ import { CircleAlert, CircleCheck, MessageCircleQuestion, ShieldQuestion } from 
 
 import { I18n } from "../../i18n/I18n.ts";
 import { isElectron } from "../../lib/desktop.ts";
+import { isPopoutFocused } from "../../lib/ownerWindow.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { LucideIcon, Toast } from "../../ui/index.ts";
@@ -209,16 +210,19 @@ export class CloseThreadNotification extends Command.Service<CloseThreadNotifica
 // A toast only while the page is in view, where it would be seen.
 export class CheckPageInView extends Command.Service<CheckPageInView>()("t3/CheckPageInView", {
   args: { notification: ThreadNotification },
-  success: ThreadNotificationsMessage,
+  success: Schema.Union([ThreadNotificationsMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
       SystemNotifications,
       (notifications) =>
         ({ notification }) =>
-          Effect.map(notifications.inBackground, (background) =>
-            ThreadNotificationsMessage.CheckedPageInView({ notification, inView: !background }),
-          ),
+          // apps/web: a thread watched in its own focused window needs no toast or notification.
+          isPopoutFocused(threadKey(notification.thread))
+            ? Effect.succeed(Component.noop)
+            : Effect.map(notifications.inBackground, (background) =>
+                ThreadNotificationsMessage.CheckedPageInView({ notification, inView: !background }),
+              ),
     ),
   );
 }
@@ -271,6 +275,8 @@ const ThreadNotificationsDef = Html.component({
     /** The environments whose threads it hears about. */
     environments: Schema.Array(Schema.Struct({ environmentId: EnvironmentId })),
     activeThread: Schema.NullOr(ScopedThreadRef),
+    /** Threads in their own window: the main window has only a placeholder for them. */
+    poppedOut: Schema.optional(Schema.Array(ScopedThreadRef)),
     /** The sidebar filter's projects, as apps/web: other projects' threads stay quiet. */
     scopedProjects: Schema.NullOr(Schema.Array(ScopedProjectRef)),
     inAppNotifications: Schema.Boolean,
@@ -378,7 +384,10 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
       // Every thread, other than the open one, that newly finished or started waiting.
       const notifications = threads.flatMap((thread) => {
         const ref = threadRefOf(thread);
-        if (sameThreadRef(ref, $.props.activeThread) || !inScope($.props.scopedProjects, thread)) {
+        const shownHere =
+          sameThreadRef(ref, $.props.activeThread) &&
+          !($.props.poppedOut ?? []).some((popped) => sameThreadRef(popped, ref));
+        if (shownHere || !inScope($.props.scopedProjects, thread)) {
           return [];
         }
         const prev = $.model.seen[threadKey(ref)];

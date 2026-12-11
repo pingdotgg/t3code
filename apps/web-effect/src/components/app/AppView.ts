@@ -986,11 +986,16 @@ export function AppView(
           props: {
             environments: shellArgs(model),
             activeThread,
+            poppedOut: model.threadPopouts.map((item) => item.thread),
             scopedProjects: scopedProjectMembers(model.projectScopeKeys, rows.projects),
             inAppNotifications: model.inAppNotifications,
             notificationMode: model.notificationMode,
           },
-          onEmit: (event) => AppMessage.SelectedThread({ thread: event.thread }),
+          // apps/web: a notification for a thread in its own window raises that window.
+          onEmit: (event) =>
+            poppedOut(event.thread)
+              ? AppMessage.PressedShowThreadPopout({ thread: event.thread })
+              : AppMessage.SelectedThread({ thread: event.thread }),
         }),
 
         // Keyed: they hold state across sign-in, which changes the siblings before them.

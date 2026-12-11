@@ -162,7 +162,7 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
       yield* Effect.addFinalizer(() => Effect.sync(() => child.close()));
       makeNodesWithThisDocument(child.document);
       yield* Effect.acquireRelease(
-        Effect.sync(() => registerPopoutWindow(child)),
+        Effect.sync(() => registerPopoutWindow(child, threadKey(args.view))),
         (unregister) => Effect.sync(unregister),
       );
       yield* Effect.acquireRelease(

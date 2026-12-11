@@ -187,3 +187,44 @@ it.effect("a toast closes once the tag filter hides its thread, as apps/web (#29
     assert.deepStrictEqual(s.current.model.toasted, []);
   }),
 );
+
+it.effect("the open thread still notifies while it is in its own window, as apps/web", () =>
+  Effect.gen(function* () {
+    const env = { environmentId: memoryEnvironmentId };
+    const base = memoryShell.threads[0]!;
+    const thread = { environmentId: memoryEnvironmentId, threadId: base.id };
+    const done = (at: string) => ({
+      ...memoryShell,
+      threads: [{ ...base, latestRunCompletedAt: at }],
+    });
+    const s = yield* Story.make(ThreadNotificationsNoDeps, {
+      environments: [env],
+      activeThread: thread,
+      scopedProjects: null,
+      inAppNotifications: true,
+      notificationMode: "off",
+    });
+    s.shared(I18n, { locale: "en" }).loaded("shells", env, memoryShell);
+    s.subscription(
+      `active::${threadKey(thread)}`,
+      ThreadNotificationsMessage.OpenedThread({ thread }),
+    );
+    for (const kind of ["completion", "approval", "input", "failed", "limited", "request"]) {
+      s.sent(Toast.Owner, Toast.close(`${kind}|${threadKey(thread)}`));
+    }
+    s.resolve(CloseThreadNotification, Component.noop);
+    // Shown in the main window, its completion is no news.
+    s.loaded("shells", env, done("2026-11-25T22:05:00.000Z")).expectNone();
+    // The main window has only a placeholder for a popped-out thread.
+    s.props((props) => ({ ...props, poppedOut: [thread] }));
+    const notification = {
+      thread,
+      projectId: base.projectId,
+      title: base.title,
+      kind: "completion" as const,
+    };
+    s.loaded("shells", env, done("2026-11-25T22:10:00.000Z"))
+      .expectExact(CheckPageInView.make({ notification }))
+      .resolve(CheckPageInView, Component.noop);
+  }),
+);

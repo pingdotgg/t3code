@@ -2303,7 +2303,11 @@ export const AppNoDeps = Html.component({
                     ? null
                     : {
                         label: messagesFor(model.locale)(msg("Open thread")),
-                        onPress: AppMessage.SelectedThread({ thread: ref.thread }),
+                        // apps/web: a thread in its own window is raised there.
+                        onPress:
+                          threadPopoutOf(model, ref.thread) === undefined
+                            ? AppMessage.SelectedThread({ thread: ref.thread })
+                            : AppMessage.PressedShowThreadPopout({ thread: ref.thread }),
                       };
                 },
                 children: (toasts, expanded) => [
