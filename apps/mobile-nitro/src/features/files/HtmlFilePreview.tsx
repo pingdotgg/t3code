@@ -39,6 +39,8 @@ export function HtmlFilePreview(props: { readonly url: string | null }) {
           onLoadEnd={() => setLoading(false)}
           onLoadError={() => setFailed(true)}
           onTerminate={() => {
+            // The remount reloads anyway, so take the freshest signature.
+            if (props.url !== null) setUrl(props.url);
             setLoading(true);
             setGeneration((value) => value + 1);
           }}
