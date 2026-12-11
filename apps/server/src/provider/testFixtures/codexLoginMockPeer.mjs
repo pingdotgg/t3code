@@ -95,7 +95,8 @@ rl.on("line", (line) => {
           result: {
             type: "chatgpt",
             loginId: "login-browser",
-            authUrl: "https://auth.openai.com/oauth/authorize?state=s",
+            authUrl:
+              "https://auth.openai.com/oauth/authorize?state=s&redirect_uri=http://localhost:1455/auth/callback",
           },
         });
         if (scenario === "complete") complete("login-browser");

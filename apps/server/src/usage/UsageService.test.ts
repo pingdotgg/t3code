@@ -1286,6 +1286,14 @@ describe("UsageService", () => {
       });
       for (const [index, testCase] of [
         { key: "environment-key", stored: Option.none(), expectedKey: "environment-key" },
+        {
+          key: {
+            provider: SecretProviderId.make("personal"),
+            reference: "op://Private/Cursor/key",
+          },
+          stored: Option.some(signIn),
+          expectedKey: undefined,
+        },
         { key: undefined, stored: Option.some(signIn), expectedKey: "signed-in-key" },
         { key: undefined, stored: Option.none(), expectedKey: undefined },
       ].entries()) {

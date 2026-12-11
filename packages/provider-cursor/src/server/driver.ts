@@ -45,13 +45,8 @@ import * as CursorUsageAccounts from "./CursorUsageAccounts.ts";
 const decodeCursorSettings = Schema.decodeSync(CursorSettings);
 const isSdkRunnerError = Schema.is(CursorAgentSdk.CursorAgentSdkRunnerError);
 
-function readConfiguredCursorApiKey(
-  environment: ProviderInstanceEnvironment | undefined,
-): string | undefined {
-  const configured = environment?.findLast(
-    (entry) => entry.name.toUpperCase() === "CURSOR_API_KEY",
-  );
-  return typeof configured?.value === "string" ? configured.value.trim() || undefined : undefined;
+function configuredCursorKey(environment: ProviderInstanceEnvironment | undefined) {
+  return environment?.findLast((entry) => entry.name.toUpperCase() === "CURSOR_API_KEY")?.value;
 }
 
 const DRIVER_KIND = ProviderDriverKind.make("cursor");
@@ -89,14 +84,12 @@ export const CursorDriver: ProviderDriver<
       CursorUsageAccounts.CursorUsageAccounts.pipe(
         Effect.flatMap((accounts) =>
           accounts.scan({
-            instances: instances.map(({ instanceId }) => ({
-              instanceId,
-              environment: {
-                CURSOR_API_KEY: readConfiguredCursorApiKey(
-                  settings.providerInstances[instanceId]?.environment,
-                ),
-              },
-            })),
+            instances: instances.flatMap(({ instanceId }) => {
+              const key = configuredCursorKey(settings.providerInstances[instanceId]?.environment);
+              // A secret reference must never fall back to a different saved account.
+              if (key !== undefined && typeof key !== "string") return [];
+              return [{ instanceId, environment: { CURSOR_API_KEY: key } }];
+            }),
             windowStartMs,
             retentionCutoffMs,
             awaitRefresh,
@@ -117,7 +110,8 @@ export const CursorDriver: ProviderDriver<
     const path = yield* Path.Path;
     const httpClient = yield* HttpClient.HttpClient;
     const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-    const instanceApiKey = readConfiguredCursorApiKey(environment);
+    const key = configuredCursorKey(environment);
+    const instanceApiKey = typeof key === "string" ? key.trim() : undefined;
     const processEnv = { ...(yield* mergeProviderInstanceEnvironment(environment)) };
     for (const key of Object.keys(processEnv)) {
       if (key.toUpperCase() === "CURSOR_API_KEY") delete processEnv[key];
