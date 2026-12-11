@@ -514,7 +514,9 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version,
         status: "error",
         auth: { status: "unknown" },
-        message: "Pi CLI is installed but failed to run.",
+        message: `Pi CLI is installed but \`pi --version\` exited with code ${versionOutput.code}${
+          versionOutput.stderr.trim() ? `: ${versionOutput.stderr.trim()}` : "."
+        }`,
       },
     });
   }

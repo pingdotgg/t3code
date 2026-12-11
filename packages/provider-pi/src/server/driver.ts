@@ -46,7 +46,8 @@ const UPDATE = makePackageManagedProviderMaintenanceResolver({
   provider: DRIVER_KIND,
   npmPackageName: "@earendil-works/pi-coding-agent",
   mise: { tool: "pi" },
-  nativeUpdate: { args: ["update", "--self"] },
+  // `pi update --self` only updates package-manager installs, which T3 already updates directly.
+  nativeUpdate: null,
 });
 
 export type PiDriverEnv =
