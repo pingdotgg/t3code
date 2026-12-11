@@ -218,7 +218,10 @@ function ProviderSetupActions({
     provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
   const queryError = authQuery.error ?? installQuery.error;
   const actionsDisabled = pendingLabel !== null || queryError !== null;
-  const versionLabel = getProviderVersionLabel(installation?.installedVersion);
+  // A compatible agy on PATH takes precedence over the managed runtime.
+  const versionLabel = getProviderVersionLabel(
+    provider.installed && provider.version ? provider.version : installation?.installedVersion,
+  );
   const runtimeDescription = installActive
     ? gt`Installing on ${{ environment: environmentLabel }}…`
     : installed
