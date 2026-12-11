@@ -24938,5 +24938,8 @@
     },
     " nie może tworzyć kodów parowania."
   ],
-  "906ff163a619191c": "Użyj zamiast tego kodu parowania"
+  "906ff163a619191c": "Użyj zamiast tego kodu parowania",
+  "fd57ce952a2aa416": "opcjonalnie",
+  "22061727f95c9104": "Skrypt warunku",
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0."
 }

@@ -159,6 +159,8 @@ describe("extractTerminalLinks", () => {
     ["ls: cannot access 'notes [draft].md': No such file or directory", ["notes [draft].md"]],
     ['  File "my script (1).py", line 3, in <module>', ["my script (1).py:3"]],
     ['echo "see (src/a.ts:1:2)"', ["src/a.ts:1:2"]],
+    ["'Project (1)/notes.md'", ["Project (1)/notes.md"]],
+    ["cat: 'notes [draft]/plan.md': No such file or directory", ["notes [draft]/plan.md"]],
   ])("keeps a bracketed copy suffix in the quoted name of %j", (line, texts) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
   });
