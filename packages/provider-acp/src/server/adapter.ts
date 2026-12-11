@@ -11422,11 +11422,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             `${context.nativeTurnId}:assistant:`,
             `${context.nativeTurnId}:reasoning:`,
           ];
+          // A subagent launch takes its row from the native task id, not a tool prefix.
           return context.itemOrdinals
             .entries()
             .some(
               ([nativeItemId, later]) =>
-                later > ordinal && laterPrefixes.some((prefix) => nativeItemId.startsWith(prefix)),
+                later > ordinal &&
+                (context.subagents.has(nativeItemId) ||
+                  laterPrefixes.some((prefix) => nativeItemId.startsWith(prefix))),
             );
         };
 
