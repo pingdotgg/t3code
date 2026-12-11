@@ -11856,7 +11856,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         cause,
                       });
                       const earlier = context.supersededPromptSettles.get(sequence - 1);
-                      if (earlier === undefined) return;
+                      // The earlier prompt's reply may have ended while the steer was in flight.
+                      if (earlier === undefined) {
+                        return yield* scheduleUnsettledReplyVerification(context);
+                      }
                       context.supersededPromptSettles.delete(sequence - 1);
                       yield* earlier;
                       return;
@@ -12673,18 +12676,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       appContext: steerAppContext,
                       compactSession: undefined,
                       // Only a steer that replaced an open prompt has one to hand the turn back
-                      // to. A tracked steer stays in pendingPromptSteers, which the turn settles.
+                      // to. The refused steer stays pending, for orchestration to requeue, but no
+                      // longer holds back the settling of the reply it would have followed.
                       declineSteer:
                         previousPromptSettled || wasPromptSettled || context.promptSequence === 0
                           ? undefined
                           : Effect.gen(function* () {
-                              if (!trackSteer || trackedSteer !== undefined) return;
+                              if (!trackSteer) return;
+                              if (trackedSteer !== undefined) {
+                                const idx = context.pendingPromptSteers.indexOf(trackedSteer);
+                                if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+                              }
                               if (!(yield* Deferred.isDone(dispatched))) return;
-                              yield* emitSteerStatus(
-                                context,
-                                turnInput.message.messageId,
-                                "pending",
-                              );
+                              if (trackedSteer !== undefined) {
+                                yield* emitPendingSteer(context, trackedSteer);
+                              } else {
+                                yield* emitSteerStatus(
+                                  context,
+                                  turnInput.message.messageId,
+                                  "pending",
+                                );
+                              }
                             }),
                     },
                   ).pipe(Effect.forkIn(sessionScope));

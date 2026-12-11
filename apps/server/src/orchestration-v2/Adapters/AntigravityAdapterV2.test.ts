@@ -2953,6 +2953,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         event.type === "subagent.updated" ? [event.subagent.status] : [],
       );
       assert.notInclude(subagentStatuses, "failed");
+      assert.isTrue(
+        run.some(
+          (event) =>
+            event.type === "steer.updated" &&
+            event.messageId === "message-antigravity-rejected-steer" &&
+            event.status === "pending",
+        ),
+        "the refused steer stays pending for orchestration to requeue",
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 
