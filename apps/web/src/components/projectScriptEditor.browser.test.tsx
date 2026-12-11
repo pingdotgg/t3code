@@ -5,10 +5,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { isMacPlatform } from "~/lib/utils";
 
+const scope = vi.hoisted(() => ({ canEdit: true }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
-  readEnvironmentScope: () => true,
-  useEnvironmentScope: () => true,
+  readEnvironmentScope: () => scope.canEdit,
+  useEnvironmentScope: () => scope.canEdit,
 }));
 
 import {
@@ -36,6 +37,7 @@ const open = (screen: Screen, nextRequest: ProjectScriptEditorRequest) =>
   );
 
 function setup() {
+  scope.canEdit = true;
   onSubmit.mockReset();
   onClose.mockReset();
   onDelete.mockReset();
@@ -148,33 +150,34 @@ describe("project action editor removed elsewhere", () => {
   });
 });
 
+function OpenerHarness() {
+  const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
+      >
+        Add action
+      </button>
+      <ProjectScriptEditorDialog
+        environmentId={EnvironmentId.make("test")}
+        request={request}
+        scripts={[]}
+        onSubmit={onSubmit}
+        onClose={() => setRequest(null)}
+        onDelete={onDelete}
+      />
+    </>
+  );
+}
+
 describe("project action editor focus", () => {
   it("focuses the name field on open and returns focus to the opener on close", async () => {
     setup();
-    function Harness() {
-      const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
-      return (
-        <>
-          <button
-            type="button"
-            onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
-          >
-            Add action
-          </button>
-          <ProjectScriptEditorDialog
-            environmentId={EnvironmentId.make("test")}
-            request={request}
-            scripts={[]}
-            onSubmit={onSubmit}
-            onClose={() => setRequest(null)}
-            onDelete={onDelete}
-          />
-        </>
-      );
-    }
     await using _screen = await render(
       <StrictMode>
-        <Harness />
+        <OpenerHarness />
       </StrictMode>,
     );
     const opener = page.getByRole("button", { name: "Add action" });
@@ -184,5 +187,17 @@ describe("project action editor focus", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect.element(opener).toHaveFocus();
+  });
+
+  it("moves focus into the editor when the name field is read-only", async () => {
+    setup();
+    scope.canEdit = false;
+    await using _screen = await render(
+      <StrictMode>
+        <OpenerHarness />
+      </StrictMode>,
+    );
+    await page.getByRole("button", { name: "Add action" }).click();
+    await expect.element(page.getByRole("dialog").getByRole("switch").first()).toHaveFocus();
   });
 });

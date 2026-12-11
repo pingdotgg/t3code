@@ -207,7 +207,7 @@ export function ProjectScriptEditorDialog({
         }}
       >
         {/* The form owns its fields so a keystroke re-renders it, not the dialog chrome. */}
-        <DialogPopup initialFocus={nameInputRef}>
+        <DialogPopup {...(canEditActions ? { initialFocus: nameInputRef } : {})}>
           {shown ? (
             <ProjectScriptEditorForm
               key={shown.key}
