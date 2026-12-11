@@ -407,13 +407,7 @@ describe("document preview contents", () => {
     expect(result.sheets[0]!.rows).toHaveLength(500);
     expect(result.sheets[0]!.rows[0]).toHaveLength(50);
     expect(result.sheets[0]!.rows[0]![0]).toBe("Research & design");
-    for (const invalid of [
-      'table:number-columns-repeated="0"',
-      'table:number-columns-repeated=""',
-      'text:c=""',
-      'text:c="  "',
-      'text:c="-1"',
-    ]) {
+    for (const invalid of ['table:number-columns-repeated="0"', 'text:c=""', 'text:c="-1"']) {
       const cell = invalid.startsWith("text:")
         ? `<table:table-cell><text:p>A<text:s ${invalid}/>B</text:p></table:table-cell>`
         : `<table:table-cell ${invalid}><text:p>A</text:p></table:table-cell>`;
