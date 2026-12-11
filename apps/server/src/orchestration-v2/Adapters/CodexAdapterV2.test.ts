@@ -5038,18 +5038,47 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const nativeThreadId = `native-${scenario}`;
       const nativeTurnId = (attempt: number) => `${nativeThreadId}-${attempt}`;
       const prompt = "Continue the task.";
-      const lateInterrupt = outcome === "late-interrupt" || outcome === "repeated-interrupt";
-      const turnError = lateInterrupt
-        ? {
-            message:
-              '{"type":"error","status":400,"error":{"message":"no active upstream websocket for response.interrupt","type":"invalid_request_error"}}',
-            codexErrorInfo: "other",
-          }
-        : {
-            message: "Selected model is at capacity. Please try a different model.",
-            codexErrorInfo: "serverOverloaded",
-          };
+      // Interleave capacity failures so each kind must keep its own count.
+      const isInterrupt = (attempt: number) =>
+        outcome === "late-interrupt" ||
+        (outcome === "repeated-interrupt" && (attempt === 1 || attempt === 3));
+      const turnError = (attempt: number) =>
+        isInterrupt(attempt)
+          ? {
+              message:
+                '{"type":"error","status":400,"error":{"message":"no active upstream websocket for response.interrupt","type":"invalid_request_error"}}',
+              codexErrorInfo: "other",
+            }
+          : {
+              message: "Selected model is at capacity. Please try a different model.",
+              codexErrorInfo: "serverOverloaded",
+            };
       const failureEntries = (attempt: number): Array<CodexReplay.CodexAppServerReplayEntry> => [
+        ...(isInterrupt(attempt)
+          ? [
+              {
+                type: "emit_inbound" as const,
+                frame: {
+                  method: "item/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId(attempt),
+                    item: {
+                      type: "userMessage",
+                      id: nativeTurnId(attempt),
+                      content: [
+                        {
+                          type: "text",
+                          text: attempt === 0 ? prompt : "Change of plan.",
+                          text_elements: [],
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ]
+          : []),
         {
           type: "emit_inbound",
           frame: {
@@ -5058,7 +5087,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               threadId: nativeThreadId,
               turnId: nativeTurnId(attempt),
               willRetry: false,
-              error: turnError,
+              error: turnError(attempt),
             },
           },
         },
@@ -5070,7 +5099,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               threadId: nativeThreadId,
               turn: {
                 ...makeCodexReplayTurn({ id: nativeTurnId(attempt), status: "failed" }),
-                error: turnError,
+                error: turnError(attempt),
               },
             },
           },
@@ -5081,23 +5110,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         nativeTurnId: nativeTurnId(0),
         prompt,
       });
-      if (lateInterrupt) {
-        entries.push({
-          type: "emit_inbound",
-          frame: {
-            method: "item/completed",
-            params: {
-              threadId: nativeThreadId,
-              turnId: nativeTurnId(0),
-              item: {
-                type: "userMessage",
-                id: "prompt",
-                content: [{ type: "text", text: prompt, text_elements: [] }],
-              },
-            },
-          },
-        });
-      }
       // A speed picked while the first attempt runs; the retry must not send the old one.
       const changedTier = outcome === "keep-changed-tier" ? "fast" : undefined;
       if (changedTier !== undefined) {
@@ -5133,7 +5145,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           { type: "emit_inbound", frame: { id: 4, result: {} } },
         );
       }
-      const retries = outcome === "exhaust" ? 5 : outcome === "stop" ? 0 : 1;
+      const retries =
+        outcome === "exhaust"
+          ? 5
+          : outcome === "repeated-interrupt"
+            ? 3
+            : outcome === "stop"
+              ? 0
+              : 1;
       const steeredText = "Use the smaller change.";
       for (let attempt = 1; attempt <= retries; attempt++) {
         const startId = 3 + attempt + (renamedBeforeRetry || changedTier !== undefined ? 1 : 0);
@@ -5342,10 +5361,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const providerTurnId = milestone.turnItem.providerTurnId;
         assert.isNotNull(providerTurnId);
         if (providerTurnId === null) return;
+        const retryAttempt =
+          outcome === "repeated-interrupt" && attempt > 1 ? attempt - 1 : attempt;
+        const retryDelayMs = Math.min(2_000 * 2 ** (retryAttempt - 1), 30_000);
         assert.deepEqual(milestone.turnItem.retry, {
-          attempt,
-          maxAttempts: lateInterrupt ? 1 : 5,
-          retryDelayMs: Math.min(2_000 * 2 ** (attempt - 1), 30_000),
+          attempt: retryAttempt,
+          maxAttempts: isInterrupt(attempt - 1) ? 1 : 5,
+          retryDelayMs,
         });
         assert.isEmpty(harness.terminalEvents());
         if (outcome === "stop") {
@@ -5370,7 +5392,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             title: "Renamed",
           });
         }
-        yield* TestClock.adjust(Math.min(2_000 * 2 ** (attempt - 1), 30_000));
+        yield* TestClock.adjust(retryDelayMs);
         if (outcome === "stop-starting") {
           yield* Deferred.await(retryStarted);
           const stopping = yield* harness.runtime
