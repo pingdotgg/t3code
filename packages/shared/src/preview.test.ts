@@ -54,6 +54,9 @@ describe("resolveAddressBarInput", () => {
       "http://127.0.0.1:44605/health",
     );
     expect(resolveAddressBarInput("//example.com/docs")).toBe("https://example.com/docs");
+    expect(resolveAddressBarInput("//user:pass@2130706433:8080/private")).toBe(
+      "http://user:pass@127.0.0.1:8080/private",
+    );
     expect(resolveAddressBarInput("localhost:5173")).toBe("http://localhost:5173/");
     expect(resolveAddressBarInput("127.0.0.1:3000/path")).toBe("http://127.0.0.1:3000/path");
     expect(resolveAddressBarInput("my-box.tailnet.ts.net")).toBe("https://my-box.tailnet.ts.net/");
@@ -94,6 +97,8 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("what is 10:30")).toBe(
       "https://duckduckgo.com/?q=what%20is%2010%3A30",
     );
+    expect(resolveAddressBarInput("10:30")).toBe("https://duckduckgo.com/?q=10%3A30");
+    expect(resolveAddressBarInput("16:9")).toBe("https://duckduckgo.com/?q=16%3A9");
     expect(resolveAddressBarInput("note: buy milk")).toBe(
       "https://duckduckgo.com/?q=note%3A%20buy%20milk",
     );
