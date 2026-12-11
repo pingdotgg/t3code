@@ -213,6 +213,7 @@ export function IssueTrackerCredentialForm(props: {
           }}
         >
           <SettingsRow
+            icon={undefined}
             label={gt`Connection type`}
             valuePosition="trailing"
             value={
