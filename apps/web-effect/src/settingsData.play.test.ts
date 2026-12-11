@@ -233,6 +233,8 @@ it.effect("archived threads unarchive and confirm before deleting", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Delete Refactor auth" }));
     yield* play.click(HtmlLocator.role("button", { name: "Confirm" }));
     yield* play.expect(Locator.text("No archived threads")).toExist();
+    // apps/web's empty Archive page says how threads get there.
+    yield* play.expect(Locator.text("From its menu in the sidebar.")).toExist();
   }).pipe(
     Effect.provide(
       makeTestLayer({

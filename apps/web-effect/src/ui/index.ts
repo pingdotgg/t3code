@@ -20,6 +20,7 @@ export { CodeBlock, InlineCode } from "./CodeBlock.ts";
 export { ColorPicker } from "./ColorPicker.ts";
 export { CopyButton } from "./CopyButton.ts";
 export { Empty, EmptyMedia, type EmptySize } from "./Empty.ts";
+export { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "./PageEmptyState.ts";
 export { fileTypeIconStyle } from "./fileTypeIcon.ts";
 export { InlineButton, inlineButtonClass, type InlineButtonTone } from "./InlineButton.ts";
 export { Input, inputClass, type FieldWidth, type InputSize } from "./Input.ts";

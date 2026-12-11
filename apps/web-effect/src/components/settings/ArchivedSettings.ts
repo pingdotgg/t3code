@@ -8,7 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import { ArchiveX, Trash2 } from "lucide";
+import { Archive, ArchiveX, CheckCheck, Trash2 } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { sameThreadRef, threadRefOf } from "../../model.ts";
@@ -23,6 +23,9 @@ import {
   ConfirmDialog,
   LucideIcon,
   Menu,
+  PageEmptyState,
+  PageEmptyTile,
+  PageEmptyTiles,
   Settings,
   Spinner,
   Toast,
@@ -462,85 +465,116 @@ export const ArchivedSettings = Html.component({
               ),
         });
 
-      return Settings.Page(h).children(
-        model.error && archive !== null
-          ? Alert(h, { variant: "error" }).children(model.error)
-          : null,
-        groups.length === 0
-          ? Settings.Section(h, {
-              title: m(msg("Archived threads")),
-              ...(archive === null && model.error === null ? {} : { id: "archive" }),
-              children: [
-                Settings.Row(h, {
-                  title: h.span
-                    .class("inline-flex items-center gap-2")
-                    .children(
-                      archive === null && model.error === null
-                        ? Spinner(h, { resolve: m, tone: "muted" })
-                        : h.span.class("text-muted-foreground").children(Icons.archive(h, 14)),
-                      archive === null && model.error === null
-                        ? m(msg("Loading archived threads"))
-                        : model.error
-                          ? m(msg("Could not load archived threads"))
-                          : m(msg("No archived threads")),
+      const empty = groups.length === 0 && archive !== null && model.error === null;
+      return Settings.Page(h)
+        .class(empty ? "min-h-full" : "")
+        .children(
+          model.error && archive !== null
+            ? Alert(h, { variant: "error" }).children(model.error)
+            : null,
+          empty
+            ? Settings.Section(h, {
+                title: m(msg("Archived threads")),
+                id: "archive",
+                hideTitle: true,
+                plain: true,
+                children: [
+                  PageEmptyState(h, {
+                    icon: LucideIcon(h, Archive, { size: 18 }),
+                    title: m(msg("No archived threads")),
+                    description: m(
+                      msg("Threads you archive stay here and can be restored at any time."),
                     ),
-                  description:
-                    archive === null && model.error === null
-                      ? m(msg("Checking connected environments."))
-                      : (model.error ?? m(msg("Archived threads will appear here."))),
-                }),
-              ],
-            })
-          : groups.map((group, index) =>
-              h.div.key(group.key).children(
-                Settings.Section(h, {
-                  title: group.title,
-                  icon: projectFavicon(
-                    h,
-                    { id: group.key, title: group.title, projectIcon: group.projectIcon },
-                    model.favicons,
-                    16,
-                  ),
-                  ...(index === 0 ? { id: "archive" } : {}),
-                  children: [rows(group)],
-                }),
-              ),
-            ),
-        model.rowMenu !== null && !isElectron
-          ? Menu.Root(h, {
-              key: `row-menu:${threadKey(model.rowMenu.thread)}`,
-              props: {
-                open: true,
-                items: ARCHIVE_ACTIONS.map(({ action, label }) => ({
-                  value: action,
-                  label: m(label),
-                })),
-                anchor: { x: model.rowMenu.x, y: model.rowMenu.y, width: 0, height: 0 },
-                side: "bottom",
-                align: "start",
-              },
-              onEmit: Menu.events(h, {
-                onClose: () => ArchivedSettingsMessage.DismissedRowMenu(),
-                onPick: (value) => ArchivedSettingsMessage.PickedRowMenuItem({ value }),
-              }),
-              view: (menu) =>
-                Menu.Popup(h, menu).children(
-                  ARCHIVE_ACTIONS.map(({ action, label }) =>
-                    Menu.Item(h, menu, {
-                      value: action,
-                      variant: action === "delete" ? "destructive" : "default",
-                    }).children(m(label)),
+                    children: [
+                      PageEmptyTiles(h, [
+                        PageEmptyTile(h, {
+                          icon: LucideIcon(h, Archive, { size: 14 }),
+                          title: m(msg("Archive a thread")),
+                          description: m(msg("From its menu in the sidebar.")),
+                        }),
+                        PageEmptyTile(h, {
+                          icon: LucideIcon(h, CheckCheck, { size: 14 }),
+                          title: m(msg("Settled threads")),
+                          description: m(msg("Cleared from Settled.")),
+                        }),
+                      ]),
+                    ],
+                  }),
+                ],
+              }).class("flex flex-1 flex-col justify-center pt-20")
+            : groups.length === 0
+              ? Settings.Section(h, {
+                  title: m(msg("Archived threads")),
+                  ...(archive === null && model.error === null ? {} : { id: "archive" }),
+                  children: [
+                    Settings.Row(h, {
+                      title: h.span
+                        .class("inline-flex items-center gap-2")
+                        .children(
+                          archive === null && model.error === null
+                            ? Spinner(h, { resolve: m, tone: "muted" })
+                            : h.span.class("text-muted-foreground").children(Icons.archive(h, 14)),
+                          archive === null && model.error === null
+                            ? m(msg("Loading archived threads"))
+                            : m(msg("Could not load archived threads")),
+                        ),
+                      description:
+                        archive === null && model.error === null
+                          ? m(msg("Checking connected environments."))
+                          : model.error,
+                    }),
+                  ],
+                })
+              : groups.map((group, index) =>
+                  h.div.key(group.key).children(
+                    Settings.Section(h, {
+                      title: group.title,
+                      icon: projectFavicon(
+                        h,
+                        { id: group.key, title: group.title, projectIcon: group.projectIcon },
+                        model.favicons,
+                        16,
+                      ),
+                      ...(index === 0 ? { id: "archive" } : {}),
+                      children: [rows(group)],
+                    }),
                   ),
                 ),
-            })
-          : null,
-        ConfirmDialog.Root(h, {
-          m,
-          state: model.confirming,
-          onConfirm: ArchivedSettingsMessage.PressedConfirmDelete(),
-          onCancel: ArchivedSettingsMessage.CancelledDelete(),
-        }),
-      );
+          model.rowMenu !== null && !isElectron
+            ? Menu.Root(h, {
+                key: `row-menu:${threadKey(model.rowMenu.thread)}`,
+                props: {
+                  open: true,
+                  items: ARCHIVE_ACTIONS.map(({ action, label }) => ({
+                    value: action,
+                    label: m(label),
+                  })),
+                  anchor: { x: model.rowMenu.x, y: model.rowMenu.y, width: 0, height: 0 },
+                  side: "bottom",
+                  align: "start",
+                },
+                onEmit: Menu.events(h, {
+                  onClose: () => ArchivedSettingsMessage.DismissedRowMenu(),
+                  onPick: (value) => ArchivedSettingsMessage.PickedRowMenuItem({ value }),
+                }),
+                view: (menu) =>
+                  Menu.Popup(h, menu).children(
+                    ARCHIVE_ACTIONS.map(({ action, label }) =>
+                      Menu.Item(h, menu, {
+                        value: action,
+                        variant: action === "delete" ? "destructive" : "default",
+                      }).children(m(label)),
+                    ),
+                  ),
+              })
+            : null,
+          ConfirmDialog.Root(h, {
+            m,
+            state: model.confirming,
+            onConfirm: ArchivedSettingsMessage.PressedConfirmDelete(),
+            onCancel: ArchivedSettingsMessage.CancelledDelete(),
+          }),
+        );
     },
   })
   .pipe(
