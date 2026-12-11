@@ -28,6 +28,8 @@ const makeDeps = Effect.fn("SandboxBootTest.makeDeps")(function* (
 ) {
   const phases = yield* Ref.make<ReadonlyArray<SandboxBootPhase>>([]);
   const commands = yield* Ref.make<ReadonlyArray<string>>([]);
+  const restoreCount = yield* Ref.make(0);
+  const syncCount = yield* Ref.make(0);
   const shutdown = yield* Deferred.make<void>();
   const stopped = yield* Ref.make<ReadonlyArray<string>>([]);
 
@@ -36,10 +38,16 @@ const makeDeps = Effect.fn("SandboxBootTest.makeDeps")(function* (
     writeStatus: (_path, phase) => Ref.update(phases, (list) => [...list, phase]),
     fetchBackupTarget: () =>
       Effect.succeed({
-        bucket: "plana-backups",
-        endpoint: "https://r2.example.test",
-        prefix: "env-1/",
+        AccessKeyId: "AKIA_TEST",
+        SecretAccessKey: "secret",
+        Token: "token",
+        Expiration: "2099-01-01T00:00:00Z",
+        Bucket: "plana-backups",
+        Endpoint: "https://r2.example.test",
+        Prefix: "env-1/",
       }),
+    restoreFiles: () => Ref.update(restoreCount, (n) => n + 1),
+    syncFiles: () => Ref.update(syncCount, (n) => n + 1),
     runCommand: ({ command, args }) =>
       Ref.update(commands, (list) => [...list, `${command} ${args.join(" ")}`]),
     probeServerReady: () => Effect.succeed(true),
@@ -52,7 +60,7 @@ const makeDeps = Effect.fn("SandboxBootTest.makeDeps")(function* (
     ...overrides,
   };
 
-  return { deps, phases, commands, shutdown, stopped };
+  return { deps, phases, commands, restoreCount, syncCount, shutdown, stopped };
 });
 
 describe("runSandboxBoot", () => {
@@ -71,10 +79,10 @@ describe("runSandboxBoot", () => {
         expect(phases).toEqual(["restoring", "restoring", "starting", "serving"]);
 
         const commands = yield* Ref.get(harness.commands);
-        expect(commands[0]).toContain("rclone copy");
-        expect(commands[1]).toContain("litestream restore -if-db-not-exists -if-replica-exists -o");
-        // Final sync on shutdown
-        expect(commands.at(-1)).toContain("rclone sync");
+        expect(yield* Ref.get(harness.restoreCount)).toBe(1);
+        expect(commands[0]).toContain("litestream restore -if-db-not-exists -if-replica-exists -o");
+        // Final native R2 sync on shutdown
+        expect(yield* Ref.get(harness.syncCount)).toBe(1);
         expect(yield* Ref.get(harness.stopped)).toEqual(["t3", "litestream"]);
       }),
   );
@@ -116,19 +124,17 @@ describe("runSandboxBoot", () => {
     Effect.gen(function* () {
       const restoreAttempts = yield* Ref.make(0);
       const harness = yield* makeDeps({
-        runCommand: ({ command }) =>
-          command === "rclone"
-            ? Ref.update(restoreAttempts, (count) => count + 1).pipe(
-                Effect.andThen(
-                  Effect.fail(
-                    new SandboxBootStepError({
-                      reason: "backup_restore_failed",
-                      detail: "rclone exited 1",
-                    }),
-                  ),
-                ),
-              )
-            : Effect.void,
+        restoreFiles: () =>
+          Ref.update(restoreAttempts, (count) => count + 1).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new SandboxBootStepError({
+                  reason: "backup_restore_failed",
+                  detail: "R2 list returned HTTP 503",
+                }),
+              ),
+            ),
+          ),
       });
 
       const fiber = yield* Effect.forkChild(runSandboxBoot(BASE_CONFIG, harness.deps));

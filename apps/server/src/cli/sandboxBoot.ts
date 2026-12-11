@@ -20,16 +20,14 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
+import { restoreSandboxFiles, syncSandboxFiles } from "./sandboxBackupSync.ts";
+
 const encodeBootPhase = Schema.encodeSync(Schema.fromJsonString(SandboxBootPhase));
 
 const BackupTargetSchema = Schema.fromJsonString(SandboxBackupCredentials);
 const decodeBackupTarget = Schema.decodeUnknownOption(BackupTargetSchema);
 
-export interface SandboxBackupTarget {
-  readonly bucket: string;
-  readonly endpoint: string;
-  readonly prefix: string;
-}
+export type SandboxBackupTarget = SandboxBackupCredentials;
 
 export class SandboxBootStepError extends Schema.TaggedError<SandboxBootStepError>()(
   "SandboxBootStepError",
@@ -59,11 +57,18 @@ export interface SandboxBootDeps {
     url: string,
     token: string,
   ) => Effect.Effect<SandboxBackupTarget, SandboxBootStepError>;
+  readonly restoreFiles: (
+    stateDir: string,
+    target: SandboxBackupTarget,
+  ) => Effect.Effect<void, SandboxBootStepError>;
+  readonly syncFiles: (
+    stateDir: string,
+    target: SandboxBackupTarget,
+  ) => Effect.Effect<void, SandboxBootStepError>;
   readonly runCommand: (input: {
     readonly command: string;
     readonly args: ReadonlyArray<string>;
     readonly env?: Readonly<Record<string, string>>;
-    readonly umaskPrivate?: boolean;
   }) => Effect.Effect<void, SandboxBootStepError>;
   readonly probeServerReady: (port: number) => Effect.Effect<boolean>;
   readonly startLongLived: (input: {
@@ -79,6 +84,7 @@ export interface SandboxBootDeps {
 
 const BACKUP_CREDENTIALS_RETRIES = 4;
 const BACKUP_RESTORE_RETRIES = 3;
+const CREDENTIALS_REFRESH_MARGIN_MS = 5 * 60_000;
 const SERVER_READY_TIMEOUT = Duration.seconds(30);
 
 function r2Env(config: SandboxBootConfig): Readonly<Record<string, string>> {
@@ -90,11 +96,12 @@ function r2Env(config: SandboxBootConfig): Readonly<Record<string, string>> {
 }
 
 function replicaUrl(target: SandboxBackupTarget): string {
-  return `s3://${target.bucket}/${target.prefix}statev2.sqlite?endpoint=${target.endpoint}&region=auto`;
+  return `s3://${target.Bucket}/${target.Prefix}statev2.sqlite?endpoint=${target.Endpoint}&region=auto`;
 }
 
-function filesRemoteUrl(target: SandboxBackupTarget): string {
-  return `:s3,provider=Cloudflare,env_auth=true,no_check_bucket=true,endpoint='${target.endpoint}':${target.bucket}/${target.prefix}files`;
+function isCredentialsNearExpiry(target: SandboxBackupTarget, nowMs: number): boolean {
+  const expiresMs = Date.parse(target.Expiration);
+  return !Number.isFinite(expiresMs) || expiresMs - nowMs <= CREDENTIALS_REFRESH_MARGIN_MS;
 }
 
 /**
@@ -170,18 +177,13 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
     const restoreAttempt = Effect.scoped(
       Effect.gen(function* () {
         yield* reportPhase({ phase: "restoring" });
-        // Keep the restoring heartbeat fresh while long rclone/Litestream restores run.
+        // Keep the restoring heartbeat fresh while long R2/Litestream restores run.
         yield* Effect.sleep("15 seconds").pipe(
           Effect.andThen(reportPhase({ phase: "restoring" })),
           Effect.forever,
           Effect.forkScoped,
         );
-        yield* deps.runCommand({
-          command: "rclone",
-          args: ["copy", filesRemoteUrl(target), config.stateDir],
-          env,
-          umaskPrivate: true,
-        });
+        yield* deps.restoreFiles(config.stateDir, target);
         yield* deps.runCommand({
           command: "litestream",
           args: [
@@ -214,28 +216,34 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
 
   yield* reportPhase({ phase: "starting" });
 
-  const syncFilesFor = (target: SandboxBackupTarget | undefined) =>
-    target === undefined
-      ? Effect.void
-      : deps
-          .runCommand({
-            command: "rclone",
-            args: [
-              "sync",
-              config.stateDir,
-              filesRemoteUrl(target),
-              "--include",
-              "/settings.json",
-              "--include",
-              "/keybindings.json",
-              "--include",
-              "/attachments/**",
-              "--include",
-              "/secrets/**",
-            ],
-            env: r2Env(config),
-          })
-          .pipe(Effect.ignore);
+  const syncFilesFor = Effect.fn("SandboxBoot.syncFiles")(function* (
+    getTarget: () => SandboxBackupTarget | undefined,
+    setTarget: (next: SandboxBackupTarget) => void,
+  ) {
+    let target = getTarget();
+    if (target === undefined) return;
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (
+      isCredentialsNearExpiry(target, nowMs) &&
+      config.backupCredentialsUrl !== undefined &&
+      config.backupToken !== undefined
+    ) {
+      const refreshed = yield* deps
+        .fetchBackupTarget(config.backupCredentialsUrl, config.backupToken)
+        .pipe(Effect.option);
+      if (Option.isSome(refreshed)) {
+        target = refreshed.value;
+        setTarget(target);
+      }
+    }
+    yield* deps
+      .syncFiles(config.stateDir, target)
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Periodic R2 file sync failed.", { detail: error.detail }),
+        ),
+      );
+  });
 
   // Scoped supervision ensures every spawned child is stopped on readiness failure, crash, or shutdown.
   yield* Effect.scoped(
@@ -275,7 +283,14 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
         }).pipe(Effect.ignoreCause, Effect.forkScoped);
 
         yield* Effect.sleep("60 seconds").pipe(
-          Effect.andThen(syncFilesFor(target)),
+          Effect.andThen(
+            syncFilesFor(
+              () => activeBackupTarget,
+              (next) => {
+                activeBackupTarget = next;
+              },
+            ),
+          ),
           Effect.forever,
           Effect.forkScoped,
         );
@@ -292,7 +307,12 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
           }),
         );
         yield* Effect.addFinalizer(() =>
-          Effect.suspend(() => syncFilesFor(activeBackupTarget).pipe(Effect.ignore)),
+          syncFilesFor(
+            () => activeBackupTarget,
+            (next) => {
+              activeBackupTarget = next;
+            },
+          ).pipe(Effect.ignore),
         );
 
         if (backupTarget !== undefined) {
@@ -401,6 +421,7 @@ export const runSandboxBoot = Effect.fn("SandboxBoot.run")(function* (
 });
 
 function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
+  const syncedDigests = new Map<string, string>();
   return {
     dbExists: (dbPath) => Effect.sync(() => NodeFS.existsSync(dbPath)),
     writeStatus: (statusPath, phase) =>
@@ -451,24 +472,36 @@ function makeLiveDeps(httpClient: HttpClient.HttpClient): SandboxBootDeps {
           detail: "backup credentials payload was malformed",
         });
       }
-      return {
-        bucket: decoded.value.Bucket,
-        endpoint: decoded.value.Endpoint,
-        prefix: decoded.value.Prefix,
-      };
+      return decoded.value;
     }),
-    runCommand: ({ command, args, env, umaskPrivate }) =>
+    restoreFiles: (stateDir, credentials) =>
+      restoreSandboxFiles({ stateDir, credentials, httpClient, syncedDigests }).pipe(
+        Effect.mapError(
+          (error) =>
+            new SandboxBootStepError({
+              reason: "backup_restore_failed",
+              detail: error.detail,
+            }),
+        ),
+      ),
+    syncFiles: (stateDir, credentials) =>
+      syncSandboxFiles({ stateDir, credentials, httpClient, syncedDigests }).pipe(
+        Effect.mapError(
+          (error) =>
+            new SandboxBootStepError({
+              reason: "backup_restore_failed",
+              detail: error.detail,
+            }),
+        ),
+      ),
+    runCommand: ({ command, args, env }) =>
       Effect.tryPromise({
         try: () =>
           new Promise<void>((resolve, reject) => {
-            const previousUmask = umaskPrivate ? process.umask(0o077) : undefined;
             const child = NodeChildProcess.spawn(command, [...args], {
               env: env ? { ...process.env, ...env } : process.env,
               stdio: "inherit",
             });
-            if (previousUmask !== undefined) {
-              process.umask(previousUmask);
-            }
             child.once("error", reject);
             child.once("exit", (code) => {
               if (code === 0) resolve();

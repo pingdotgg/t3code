@@ -14,14 +14,11 @@ RUN apt-get update \
   && echo "$CLOUDFLARED_SHA256  $CLOUDFLARED_PATH" | sha256sum -c - \
   && chmod +x "$CLOUDFLARED_PATH" \
   && mkdir -p "$T3_STATE_ROOT"
-# `t3 sandbox-boot` backs the state dir up to R2: Litestream streams the SQLite WAL, rclone copies files.
+# `t3 sandbox-boot` backs the state dir up to R2: Litestream streams the SQLite WAL, native SigV4 syncs files.
 RUN curl -fsSL https://github.com/benbjohnson/litestream/releases/download/v0.5.19/litestream-0.5.19-linux-x86_64.tar.gz -o /tmp/litestream.tgz \
   && echo "35d6df14ea5462e442a56f819318a6fd305ae7d9f8a5d9b71b27662124c2ec87  /tmp/litestream.tgz" | sha256sum -c - \
   && tar -xzf /tmp/litestream.tgz -C /usr/local/bin litestream \
-  && curl -fsSL https://downloads.rclone.org/v1.75.2/rclone-v1.75.2-linux-amd64.zip -o /tmp/rclone.zip \
-  && echo "349ac8fba6ff65d6247043f1750cdcb518ec5d500ef91463a10d37c0ccdf3702  /tmp/rclone.zip" | sha256sum -c - \
-  && unzip -j /tmp/rclone.zip '*/rclone' -d /usr/local/bin \
-  && rm /tmp/litestream.tgz /tmp/rclone.zip
+  && rm /tmp/litestream.tgz
 COPY t3.tgz /tmp/t3.tgz
 # Pinned, so an image rebuild never moves a provider CLI; bump these on purpose.
 RUN npm install -g /tmp/t3.tgz @anthropic-ai/claude-code@2.1.332 @openai/codex@0.174.0 \
