@@ -1,5 +1,5 @@
 /**
- * Jira Cloud as an issue tracker. A scope is a project key (`ENG`) and an issue key its own
+ * Jira, Cloud or a self-hosted Data Center, as an issue tracker. A scope is a project key (`ENG`) and an issue key its own
  * (`ENG-123`). A status is closed when its category is Done. An issue moves only along the
  * transitions its workflow offers from where it stands, so those are the states a detail lists.
  */
@@ -24,29 +24,40 @@ import type {
 
 import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";
+import { hasUnwritableWiki, markdownToWiki, wikiToMarkdown } from "./wiki.ts";
 
 const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   tracker: JiraApi.KIND,
   displayName: "Jira",
-  // Every Jira Cloud site; the one this server reads is part of the saved credential.
+  // Every Jira site, a Data Center on its own domain too; the one this server reads is part of
+  // the saved credential.
   host: "atlassian.net",
   scopeNoun: "project",
   credential: {
+    // Clients translate the sentences they build from this label, so it stays the known one.
     label: "API token",
     helpUrl: "https://id.atlassian.com/manage-profile/security/api-tokens",
     fields: [
-      { key: "site", label: "Site", placeholder: "yourteam.atlassian.net" },
+      { key: "site", label: "Site", placeholder: "Cloud site or server address" },
       { key: "email", label: "Account email", placeholder: "you@example.com" },
     ],
   },
 };
 
-/** `https://<site>.atlassian.net/browse/<PROJECT>-<n>`, keeping the site as the workspace. */
+/**
+ * `https://<site>/browse/<PROJECT>-<n>`, keeping the site as the workspace. A Data Center has any
+ * hostname and may sit under a context path, so the path is all that marks a Jira link; the
+ * service then checks the site against the connected one.
+ */
 export function parseJiraIssueUrl(url: URL) {
   const site = url.hostname.toLowerCase();
-  if (url.protocol !== "https:" || !site.endsWith(`.${DESCRIPTOR.host}`)) return null;
-  const [, resource, key] = url.pathname.split("/");
-  if (resource !== "browse" || key === undefined) return null;
+  if (url.protocol !== "https:") return null;
+  const segments = url.pathname.split("/");
+  const at = segments.indexOf("browse");
+  // Right under the site or its short context path; deeper is another product's page, such as a
+  // file Bitbucket Server browses at `/projects/P/repos/R/browse/ABC-1`.
+  const key = at >= 1 && at <= 3 ? segments[at + 1] : undefined;
+  if (key === undefined) return null;
   const scope = /^([A-Z][A-Z0-9_]*)-[1-9][0-9]*$/.exec(key)?.[1];
   return scope === undefined ? null : { host: DESCRIPTOR.host, workspace: site, scope, key };
 }
@@ -100,7 +111,7 @@ const toState = (status: JiraApi.JiraStatus): IssueState => ({
 function toActor(user: JiraApi.JiraUser): IssueActor {
   return {
     ...(user.accountType === "app" ? { isBot: true } : {}),
-    login: user.displayName?.trim() || user.accountId,
+    login: user.displayName?.trim() || JiraApi.userId(user),
     name: user.displayName ?? null,
     avatarUrl: user.avatarUrls?.["48x48"] ?? null,
   };
@@ -149,14 +160,18 @@ function toStates(issue: JiraApi.JiraIssue): IssueState[] {
   return [...byName.values()].toSorted((a, b) => rank(a) - rank(b)).map(toState);
 }
 
+/** Cloud sends a body as an ADF document, Data Center as wiki markup. */
+const toMarkdown = (body: unknown) =>
+  typeof body === "string" ? wikiToMarkdown(body) : adfToMarkdown(body);
+
 function toComment(comment: JiraApi.JiraComment, issueUrl: string): IssueComment {
   return {
     id: comment.id,
     author: actorOf(comment.author),
-    body: adfToMarkdown(comment.body),
+    body: toMarkdown(comment.body),
     createdAt: iso(comment.created),
     url: `${issueUrl}?focusedCommentId=${comment.id}`,
-    ...(comment.jsdPublic === false ? { internal: true } : {}),
+    ...(JiraApi.isInternalNote(comment) ? { internal: true } : {}),
   };
 }
 
@@ -234,7 +249,7 @@ const sameText = (a: string | null | undefined, b: string) =>
   a != null && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const matchesUser = (user: JiraApi.JiraUser, named: string) =>
-  user.accountId === named ||
+  JiraApi.userId(user) === named ||
   sameText(user.displayName, named) ||
   sameText(user.emailAddress, named);
 
@@ -282,8 +297,8 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       const byName = (yield* jira.findUsers(named)).find((user) => matchesUser(user, named));
       // A picker search past the pages read sends an account id, which user search does not match.
       if (byName !== undefined || /[\s@]/u.test(named)) return byName;
-      const { users } = yield* jira.assignable(project, { accountId: named });
-      return users.find((user) => user.accountId === named);
+      const { users } = yield* jira.assignable(project, { userId: named });
+      return users.find((user) => JiraApi.userId(user) === named);
     });
 
     /** The account a client named by display name, email or id, among those the project assigns. */
@@ -310,8 +325,16 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           `"${first}" cannot be assigned issues in this Jira project.`,
         );
       }
-      return found.accountId;
+      return JiraApi.userId(found);
     });
+
+    const fromMarkdown = (markdown: string) =>
+      Effect.map(jira.dataCenter, (dataCenter) =>
+        dataCenter ? markdownToWiki(markdown) : markdownToAdf(markdown),
+      );
+
+    const assigneeField = (id: string) =>
+      Effect.map(jira.dataCenter, (dataCenter) => (dataCenter ? { name: id } : { accountId: id }));
 
     const labelNames = (operation: string, labels: ReadonlyArray<string>) =>
       Effect.forEach(labels, (label) =>
@@ -333,7 +356,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           concurrency: 2,
         }).pipe(
           Effect.map(([me, projects]) => ({
-            account: me.displayName?.trim() || me.emailAddress?.trim() || me.accountId,
+            account: me.displayName?.trim() || me.emailAddress?.trim() || JiraApi.userId(me),
             workspace: URL.parse(JiraApi.siteOrigin(credential.fields["site"] ?? "") ?? "")
               ?.hostname,
             scopes: projects.flatMap((project) =>
@@ -353,9 +376,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         const assignee =
           input.assignee === undefined
             ? null
-            : ((yield* jira.findUsers(input.assignee)).find((user) =>
-                sameText(user.displayName, input.assignee!),
-              )?.accountId ?? input.assignee);
+            : ((yield* jira.findUsers(input.assignee))
+                .filter((user) => sameText(user.displayName, input.assignee!))
+                .map(JiraApi.userId)[0] ?? input.assignee);
         // `ENG-12`, `#12` or `12` also asks for that one issue of this project.
         const reference =
           input.query === undefined
@@ -415,7 +438,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         const summary = toSummary(issue, origin, page.total);
         return {
           ...summary,
-          body: adfToMarkdown(issue.fields.description),
+          body: toMarkdown(issue.fields.description),
           viewer: me === null ? null : toActor(me).login,
           viewerPermissions:
             allowed === null
@@ -475,9 +498,11 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           project: { key: project },
           issuetype: { id: type.id },
           summary: input.title,
-          ...(input.body.trim().length === 0 ? {} : { description: markdownToAdf(input.body) }),
+          ...(input.body.trim().length === 0
+            ? {}
+            : { description: yield* fromMarkdown(input.body) }),
           ...(labels.length === 0 ? {} : { labels }),
-          ...(assignee === null ? {} : { assignee: { accountId: assignee } }),
+          ...(assignee === null ? {} : { assignee: yield* assigneeField(assignee) }),
         });
         return {
           key: created.key,
@@ -488,14 +513,17 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
 
       comment: Effect.fn("JiraIssueTracker.comment")(function* (input) {
         const key = yield* requireProjectKey("comment", input);
-        yield* jira.addComment(key, markdownToAdf(input.body), input.audience);
+        yield* jira.addComment(key, yield* fromMarkdown(input.body), input.audience);
       }),
 
       update: Effect.fn("JiraIssueTracker.update")(function* (input) {
         const key = yield* requireProjectKey("update", input);
         if (input.body !== undefined) {
           const current = yield* jira.getIssue(key);
-          if (hasUnwritableContent(current.fields.description)) {
+          if (
+            hasUnwritableContent(current.fields.description) ||
+            hasUnwritableWiki(current.fields.description)
+          ) {
             return yield* JiraApi.fail(
               "update",
               "failed",
@@ -505,14 +533,15 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         }
         yield* jira.updateIssue(key, {
           ...(input.title === undefined ? {} : { summary: input.title }),
-          ...(input.body === undefined ? {} : { description: markdownToAdf(input.body) }),
+          ...(input.body === undefined ? {} : { description: yield* fromMarkdown(input.body) }),
           ...(input.labels === undefined
             ? {}
             : { labels: yield* labelNames("update", input.labels) }),
           ...(input.assignees === undefined
             ? {}
             : yield* accountId("update", input.scope, input.assignees).pipe(
-                Effect.map((id) => ({ assignee: id === null ? null : { accountId: id } })),
+                Effect.flatMap((id) => (id === null ? Effect.succeed(null) : assigneeField(id))),
+                Effect.map((assignee) => ({ assignee })),
               )),
         });
       }),
@@ -548,7 +577,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           [
             // A person search does not need the label catalogue.
             input.query === undefined
-              ? jira.labels
+              ? jira.labels(projectKey(input.scope))
               : Effect.succeed({ names: [], truncated: false }),
             jira.assignable(
               projectKey(input.scope),
@@ -561,7 +590,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             labels: labels.names.flatMap((name) =>
               name.trim() ? [{ name, color: null, description: null }] : [],
             ),
-            assignees: people.users.map((user) => ({ ...toActor(user), id: user.accountId })),
+            assignees: people.users.map((user) => ({ ...toActor(user), id: JiraApi.userId(user) })),
             // Jira filters each assignable page after reading it, so no page shows the list ended.
             assigneeSearch: true,
             truncated: labels.truncated || people.truncated,

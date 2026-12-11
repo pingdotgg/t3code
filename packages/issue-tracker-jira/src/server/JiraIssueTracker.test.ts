@@ -445,4 +445,137 @@ describe("JiraIssueTracker", () => {
         });
       }),
   );
+
+  it.effect("speaks to a self-hosted Data Center in its own API, sign-in and text", () =>
+    Effect.gen(function* () {
+      const jdoe = { name: "jdoe", key: "JIRAUSER1", displayName: "Jo Doe" };
+      const { tracker, requests } = fakeJira(
+        {
+          "GET /jira/rest/api/2/myself": () => jdoe,
+          "GET /jira/rest/api/2/project": () => [{ key: "ENG", name: "Engineering" }],
+          "POST /jira/rest/api/2/search": ({ body }) => {
+            // The label picker reads the labels the project's issues carry.
+            if ((body as { fields: string[] }).fields.length === 1) {
+              return { issues: [{ fields: { labels: ["alpha", "bug"] } }, { fields: {} }] };
+            }
+            expect(body).toMatchObject({ startAt: 30, maxResults: 30 });
+            return { startAt: 30, total: 62, issues: [issue("ENG-2", { reporter: jdoe })] };
+          },
+          "GET /jira/rest/api/2/issue/ENG-2": () =>
+            issue("ENG-2", { reporter: jdoe, description: "h1. Crash\nSee {{log}}" }),
+          "GET /jira/rest/api/2/issue/ENG-2/comment": ({ query }) => {
+            expect(query.get("expand")).toBe("properties");
+            return {
+              total: 1,
+              comments: [
+                {
+                  id: "c1",
+                  author: jdoe,
+                  body: "*noted*",
+                  created: "2026-07-02T10:00:00.000+0000",
+                  properties: [{ key: "sd.public.comment", value: { internal: true } }],
+                },
+              ],
+            };
+          },
+          "GET /jira/rest/api/2/mypermissions": () => ({ permissions: {} }),
+          // A Data Center answers every `startAt` with the same people.
+          "GET /jira/rest/api/2/user/assignable/search": () => [jdoe],
+          "PUT /jira/rest/api/2/issue/ENG-2": () => undefined,
+          "GET /jira/rest/api/2/jql/autocompletedata/suggestions": () => ({
+            results: [{ value: "bug" }, { value: "zeta" }],
+          }),
+          "GET /jira/rest/api/2/user/search": ({ query }) => {
+            expect(query.get("username")).toBe("Jo Doe");
+            return [jdoe];
+          },
+          "GET /jira/rest/api/2/project/ENG": () => ({
+            issueTypes: [
+              { id: "5", name: "Sub-task", subtask: true },
+              { id: "3", name: "Task" },
+            ],
+          }),
+          "POST /jira/rest/api/2/issue": () => ({ key: "ENG-3" }),
+          "GET /jira/rest/api/2/issue/HELP-3": () =>
+            issue("HELP-3", { project: { key: "HELP", projectTypeKey: "service_desk" } }),
+          "POST /jira/rest/api/2/issue/HELP-3/comment": () => ({}),
+        },
+        { token: "pat", fields: { site: "https://jira.acme.test/jira/browse/ENG-1", email: "-" } },
+      );
+      const api = yield* tracker;
+      const dataCenter = { ...target, key: "ENG-2" };
+
+      const probe = yield* api.probeCredential({
+        token: "pat_new",
+        fields: { site: "jira.acme.test/jira", email: "-" },
+      });
+      expect(probe).toMatchObject({ account: "Jo Doe", workspace: "jira.acme.test" });
+      expect(requests[0]?.authorization).toBe("Bearer pat_new");
+
+      const page = yield* api.listIssues({ ...listInput, cursor: "30", assignee: "Jo Doe" });
+      expect(page.nextCursor).toBe("31");
+      expect(page.items[0]?.url).toBe("https://jira.acme.test/jira/browse/ENG-2");
+      expect(api.parseIssueUrl(new URL(page.items[0]!.url))).toMatchObject({
+        workspace: "jira.acme.test",
+        scope: "ENG",
+        key: "ENG-2",
+      });
+
+      const detail = yield* api.getIssue(dataCenter);
+      expect(detail.body).toBe("# Crash\nSee `log`");
+      expect(detail.comments).toMatchObject([{ body: "**noted**", internal: true }]);
+
+      const candidates = yield* api.listCandidates!({ ...target, query: "Jo" });
+      expect(candidates.assignees.map((person) => person.id)).toEqual(["jdoe"]);
+      const catalogue = yield* api.listCandidates!(target);
+      expect(catalogue.labels.map((label) => label.name)).toEqual(["alpha", "bug", "zeta"]);
+
+      const created = yield* api.create({
+        ...target,
+        title: "New",
+        body: "See `log`",
+        labels: [],
+        assignees: ["jdoe"],
+      });
+      expect(created.url).toBe("https://jira.acme.test/jira/browse/ENG-3");
+      expect(requests.at(-1)?.body).toEqual({
+        fields: {
+          project: { key: "ENG" },
+          issuetype: { id: "3" },
+          summary: "New",
+          description: "See {{log}}",
+          assignee: { name: "jdoe" },
+        },
+      });
+
+      yield* api.comment({ ...target, scope: "HELP", key: "HELP-3", body: "*Looking*" });
+      expect(requests.at(-1)?.body).toEqual({
+        body: "_Looking_",
+        properties: [{ key: "sd.public.comment", value: { internal: true } }],
+      });
+
+      yield* api.update({ ...dataCenter, body: "**fixed** in `main`", assignees: ["Jo Doe"] });
+      expect(requests.at(-1)?.body).toEqual({
+        fields: { description: "*fixed* in {{main}}", assignee: { name: "jdoe" } },
+      });
+    }),
+  );
+
+  it("tells a Cloud site from a server, and a Jira issue link from another product's page", () => {
+    for (const [site, origin] of [
+      ["acme", "https://acme.atlassian.net"],
+      ["https://acme.atlassian.net/jira/software/projects/ENG", "https://acme.atlassian.net"],
+      ["jira.acme.test", "https://jira.acme.test"],
+      ["https://jira.acme.test/jira/secure/Dashboard.jspa", "https://jira.acme.test/jira"],
+      ["https://jira.acme.test/jira/", "https://jira.acme.test/jira"],
+      ["http://jira.acme.test", null],
+    ] as const)
+      expect(JiraApi.siteOrigin(site)).toBe(origin);
+
+    const parse = (url: string) => JiraIssueTracker.parseJiraIssueUrl(new URL(url))?.key ?? null;
+    expect(parse("https://acme.atlassian.net/browse/ENG-1")).toBe("ENG-1");
+    expect(parse("https://jira.acme.test/jira/browse/ENG-1?focusedCommentId=2")).toBe("ENG-1");
+    expect(parse("https://git.acme.test/projects/P/repos/R/browse/ABC-1")).toBeNull();
+    expect(parse("https://jira.acme.test/browse/readme.md")).toBeNull();
+  });
 });
