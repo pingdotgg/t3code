@@ -713,35 +713,31 @@ export type TriggerPart = <B extends View.PartTarget<"button" | "a">>(
   builder: B,
 ) => ReturnType<B["attr"]>;
 
-/**
- * A control with a tooltip (apps/web's `SharedTooltipTrigger`). `render` gets the trigger part to
- * apply to the control's root builder; a disabled button keeps its tooltip with
- * `focusableWhenDisabled`. `key` is required: two unkeyed tooltips under
- * one component crash it, since each is a child component.
- */
-export const Trigger = <M>(
+type TriggerOptions<M> = {
+  readonly key: string;
+  /**
+   * The control, built in the caller's render. Use it for another kit component's trigger
+   * (`control: menu.trigger({ element: h.button })`): `render` also runs when only the tooltip
+   * redraws, and calling a menu or popover part there counts as a second trigger, so the open
+   * popup loses its anchor.
+   */
+  readonly control?: TriggerTarget<M> | undefined;
+  readonly render?: ((trigger: TriggerPart) => View.Content<M>) | undefined;
+  readonly side?: TooltipSide | undefined;
+  readonly align?: TooltipAlign | undefined;
+  readonly sideOffset?: number | undefined;
+  readonly variant?: TooltipVariant | undefined;
+  readonly popupClass?: string | undefined;
+  readonly disabled?: boolean | undefined;
+  /** For text that adds to the control's own name, such as a shortcut. */
+  readonly describesTrigger?: boolean | undefined;
+  readonly holdPositionOnExit?: boolean | undefined;
+};
+
+const withTooltip = <M, R>(
   h: Html.H<M>,
-  options: {
-    readonly key: string;
-    readonly label: string | View.Content<M>;
-    /**
-     * The control, built in the caller's render. Use it for another kit component's trigger
-     * (`control: menu.trigger({ element: h.button })`): `render` also runs when only the tooltip
-     * redraws, and calling a menu or popover part there counts as a second trigger, so the open
-     * popup loses its anchor.
-     */
-    readonly control?: TriggerTarget<M> | undefined;
-    readonly render?: ((trigger: TriggerPart) => View.Content<M>) | undefined;
-    readonly side?: TooltipSide | undefined;
-    readonly align?: TooltipAlign | undefined;
-    readonly sideOffset?: number | undefined;
-    readonly variant?: TooltipVariant | undefined;
-    readonly popupClass?: string | undefined;
-    readonly disabled?: boolean | undefined;
-    /** For text that adds to the control's own name, such as a shortcut. */
-    readonly describesTrigger?: boolean | undefined;
-    readonly holdPositionOnExit?: boolean | undefined;
-  },
+  options: TriggerOptions<M>,
+  label: string | View.Content<M, R>,
 ) =>
   Self(h, {
     key: options.key,
@@ -766,8 +762,25 @@ export const Trigger = <M>(
                 variant: options.variant,
                 popupClass: options.popupClass,
                 keep: tooltip.kept,
-                children: [options.label],
+                children: [label],
               }),
         );
     },
   });
+
+/**
+ * A control with a tooltip (apps/web's `SharedTooltipTrigger`). `render` gets the trigger part to
+ * apply to the control's root builder; a disabled button keeps its tooltip with
+ * `focusableWhenDisabled`. `key` is required: two unkeyed tooltips under
+ * one component crash it, since each is a child component.
+ */
+export const Trigger = <M>(
+  h: Html.H<M>,
+  options: TriggerOptions<M> & { readonly label: string | View.Content<M> },
+) => withTooltip(h, options, options.label);
+
+/** A trigger whose label is a component, such as a hover card loaded with `Component.lazy`. */
+export const CardTrigger = <M, R>(
+  h: Html.H<M>,
+  options: TriggerOptions<M> & { readonly card: View.Content<M, R> },
+) => withTooltip(h, options, options.card);

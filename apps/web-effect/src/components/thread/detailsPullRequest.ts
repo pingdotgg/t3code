@@ -51,6 +51,11 @@ import {
   TONE_PRIMARY,
 } from "./detailsStyles.ts";
 
+// The row's glass card and its change breakdown query load once a card is first opened.
+const LazyDetailsPullRequestCard = Component.lazy("DetailsPullRequestCard", () =>
+  import("./DetailsPullRequestCard.ts").then((module) => module.DetailsPullRequestCard),
+);
+
 // apps/web ThreadDetailsPrRow: one pull request of the thread, its title, checks and the action
 // its state calls for. The host's detail fills it in; until then it shows the linked snapshot.
 
@@ -424,27 +429,43 @@ export const DetailsPullRequest = Html.component({
         detail.mergeability !== "conflicting" &&
         !detail.isDraft;
 
-      const openRow = (text: string, className: string, wrap: boolean) =>
-        Tooltip.Trigger(h, {
-          key: "open",
-          label: openLabel,
-          render: (trigger) =>
-            PlainButton(h, { element: trigger(h.button) })
-              .on("click", ({ meta, ctrl, shift, alt }) =>
-                DetailsPullRequestMessage.PressedOpen({ external: meta || ctrl || shift || alt }),
-              )
-              .attr("aria-label", openLabel)
-              .class(className)
-              .children(
-                stateGlyph,
-                h.span
-                  .class(
-                    "min-w-0 flex-1 text-left",
-                    wrap ? "line-clamp-2 whitespace-normal leading-4.5" : `truncate ${LABEL}`,
-                  )
-                  .children(text),
-              ),
-        });
+      const ref = reference(props);
+      const card =
+        detail === null || ref === null
+          ? null
+          : LazyDetailsPullRequestCard(h, {
+              key: "card",
+              props: { environmentId: props.environmentId, reference: ref, detail },
+            });
+      const openRow = (text: string, className: string, wrap: boolean) => {
+        const render = (trigger: Tooltip.TriggerPart) =>
+          PlainButton(h, { element: trigger(h.button) })
+            .on("click", ({ meta, ctrl, shift, alt }) =>
+              DetailsPullRequestMessage.PressedOpen({ external: meta || ctrl || shift || alt }),
+            )
+            .attr("aria-label", openLabel)
+            .class(className)
+            .children(
+              stateGlyph,
+              h.span
+                .class(
+                  "min-w-0 flex-1 text-left",
+                  wrap ? "line-clamp-2 whitespace-normal leading-4.5" : `truncate ${LABEL}`,
+                )
+                .children(text),
+            );
+        return card === null
+          ? Tooltip.Trigger(h, { key: "open", label: openLabel, render })
+          : Tooltip.CardTrigger(h, {
+              key: "open",
+              card,
+              variant: "glass",
+              align: "start",
+              sideOffset: 4,
+              popupClass: "max-w-80 text-left whitespace-normal",
+              render,
+            });
+      };
 
       const watchButton = (part: "secondary" | "icon") =>
         Tooltip.Trigger(h, {

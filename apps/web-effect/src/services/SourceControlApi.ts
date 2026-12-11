@@ -27,6 +27,7 @@ import {
   type IssueUpdateInput,
   type PullRequestActionInput,
   type PullRequestActivity,
+  type PullRequestChangeBreakdown,
   type PullRequestCommentInput,
   type PullRequestCommentUpdateInput,
   type PullRequestDetail,
@@ -98,6 +99,7 @@ const OPERATION_LABELS = {
   pullRequestFilesViewed: "Viewed files failed",
   pullRequestDiffFileContents: "File contents failed",
   pullRequestPreview: "Preview failed",
+  pullRequestChangeBreakdown: "Breakdown failed",
   setPullRequestFilesViewed: "Marking files failed",
   pullRequestLinkedThreads: "Linked threads failed",
   pullRequestThreadComments: "Older replies failed",
@@ -314,6 +316,8 @@ export class SourceControlApi extends Context.Service<
     readonly pullRequestFilesViewed: Scoped<PullRequestRef, PullRequestFilesViewedResult>;
     /** What a pull request link's hover card shows. */
     readonly pullRequestPreview: Scoped<PullRequestRef, PullRequestPreview>;
+    /** Changed lines by kind of file, which the thread details card's hover shows. */
+    readonly pullRequestChangeBreakdown: Scoped<PullRequestRef, PullRequestChangeBreakdown>;
     /** A changed file's two sides, which expand the unchanged lines around its hunks. */
     readonly pullRequestDiffFileContents: Scoped<
       PullRequestDiffFileContentsInput,
@@ -505,6 +509,9 @@ const make = Effect.gen(function* () {
     ),
     pullRequestPreview: run("pullRequestPreview", (c, i: PullRequestRef) =>
       c[WS_METHODS.pullRequestsPreview](i),
+    ),
+    pullRequestChangeBreakdown: run("pullRequestChangeBreakdown", (c, i: PullRequestRef) =>
+      c[WS_METHODS.pullRequestsChangeBreakdown](i),
     ),
     pullRequestDiffFileContents: run(
       "pullRequestDiffFileContents",

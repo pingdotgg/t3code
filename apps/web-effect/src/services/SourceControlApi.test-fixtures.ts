@@ -609,6 +609,16 @@ export const makeMemory = (environmentId: EnvironmentId) =>
               truncated: false,
             })),
           ),
+        pullRequestChangeBreakdown: (ref) =>
+          findPr(ref, "pullRequestChangeBreakdown").pipe(
+            Effect.map(({ detail }) => ({
+              code: { additions: detail.additions, deletions: detail.deletions },
+              tests: { additions: 0, deletions: 0 },
+              mocks: { additions: 0, deletions: 0 },
+              generated: { additions: 0, deletions: 0 },
+              docs: { additions: 0, deletions: 0 },
+            })),
+          ),
         pullRequestPreview: (ref) =>
           findPr(ref, "pullRequestPreview").pipe(
             Effect.map(({ detail }) => ({
