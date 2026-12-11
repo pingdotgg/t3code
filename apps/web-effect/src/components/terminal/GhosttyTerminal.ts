@@ -163,6 +163,8 @@ export const MountGhosttyTerminal = Mount.makeStream(
             let linksInApp = initial.linksInApp;
             // What earlier stats found, so a link hovered once activates without asking again.
             const knownPaths = new Map<string, boolean>();
+            // The hovered candidate's readings, longest first.
+            let hoveredLink: ReadonlyArray<string> = [];
             // apps/web handles a session's end once: the surface says why, the drawer closes it.
             let ended = false;
             const report = (event: GhosttyTerminalEvent) => Queue.offerUnsafe(events, event);
@@ -310,15 +312,23 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   // A path is a link only once the host says it exists, as apps/web.
                   canActivateLink: (text) => {
                     if (isTerminalUrl(text)) return true;
-                    const target = canOpenPaths ? terminalPathTarget(text, cwd) : null;
-                    return target !== null && knownPaths.get(target.path) === true;
+                    const known = (reading: string) => {
+                      const target = canOpenPaths ? terminalPathTarget(reading, cwd) : null;
+                      return target === null ? false : knownPaths.get(target.path);
+                    };
+                    // A shorter reading stands in only once every longer one is known to be no file.
+                    const index = hoveredLink.indexOf(text);
+                    return (
+                      known(text) === true &&
+                      hoveredLink.slice(0, Math.max(0, index)).every((r) => known(r) === false)
+                    );
                   },
                   validateLink: (text) =>
                     isTerminalUrl(text) ? Promise.resolve(true) : pathExists(text),
                   linkFolder: cwd,
-                  onLinkHover: (text, fallback) => {
-                    if (text !== null && !isTerminalUrl(text)) void pathExists(text);
-                    if (fallback !== undefined) void pathExists(fallback);
+                  onLinkHover: (text, ...fallbacks) => {
+                    hoveredLink = text !== null && !isTerminalUrl(text) ? [text, ...fallbacks] : [];
+                    for (const reading of hoveredLink) void pathExists(reading);
                   },
                   onLinkActivate: (text, event) => {
                     if (isTerminalUrl(text)) {
