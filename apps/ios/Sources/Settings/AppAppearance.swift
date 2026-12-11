@@ -1,7 +1,7 @@
 import UIKit
 
 struct AppAppearance: UITraitDefinition, Equatable, Sendable {
-    static let defaultValue = Self()
+    static let defaultValue: Self? = nil
     static let affectsColorAppearance = true
     static let didChange = Notification.Name("appAppearanceChanged")
 
@@ -118,8 +118,10 @@ extension UIColor {
 
     private static func paletteColor(_ role: KeyPath<AppAppearance.Colors, Int>) -> UIColor {
         UIColor { traits in
-            let theme = traits[AppAppearance.self]
-            let dark = traits.userInterfaceStyle == .dark
+            // A pane built offscreen hasn't inherited its window yet. Resolving with the
+            // system colors here animates a white background into a dark workspace.
+            let theme = traits[AppAppearance.self] ?? .current
+            let dark = (theme.mode == .system ? traits.userInterfaceStyle : theme.mode.style) == .dark
             let palette = dark ? theme.dark : theme.light
             return UIColor(rgb: palette.colors(dark: dark)[keyPath: role])
         }

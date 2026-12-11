@@ -52,6 +52,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         smartQuotesType = .no
         smartInsertDeleteType = .no
         textLayoutManager?.delegate = self
+        addGestureRecognizer(ReaderFrames())
         NotificationCenter.default.addObserver(self, selector: #selector(sourceChanged),
                                                name: NSTextStorage.didProcessEditingNotification, object: textStorage)
     }

@@ -3,7 +3,7 @@ import UIKit
 // On Duo, UIKit can skip a reader update as a fast swipe starts to coast.
 // Request frames from first contact until scrolling stops. UIKit still moves
 // the text. Fail the gesture immediately so selection and links work as usual.
-private final class ReaderFrames: UIGestureRecognizer {
+final class ReaderFrames: UIGestureRecognizer {
     private weak var link: CADisplayLink?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
