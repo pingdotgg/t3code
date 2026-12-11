@@ -2871,7 +2871,12 @@ it.each([false, true])(
   "folds settled subagent wakes into the response that launched them, working=%s",
   (isWorking) => {
     const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
-    const work = (id: string, run: string, second: number, wake = false) => ({
+    const work = (
+      id: string,
+      run: string,
+      second: number,
+      notice?: "delegated_task" | "monitor",
+    ) => ({
       kind: "work" as const,
       id,
       createdAt: time(second),
@@ -2881,13 +2886,13 @@ it.each([false, true])(
         createdAt: time(second),
         label: id,
         tone: "info" as const,
-        ...(wake
+        ...(notice
           ? {
               itemType: "notification" as const,
               projectedItem: {
                 item: {
                   type: "notification",
-                  source: { kind: "delegated_task", taskIds: [id] },
+                  source: notice === "monitor" ? { kind: notice } : { kind: notice, taskIds: [id] },
                   outcome: "completed",
                 },
               } as never,
@@ -2922,11 +2927,12 @@ it.each([false, true])(
             } as never,
           })),
           answer("launched", "initial", 5),
-          work("wake-a", "wake-a", 20, true),
-          work("read-a", "wake-a", 21),
+          work("wake-a", "wake-a", 20, "delegated_task"),
+          work("monitor-notice", "wake-a", 21, "monitor"),
+          work("read-a", "wake-a", 22),
           answer("ack-a", "wake-a", 25),
           ...intervening,
-          work("wake-b", "wake-b", 40, true),
+          work("wake-b", "wake-b", 40, "delegated_task"),
           work("read-b", "wake-b", 41),
           ...(!isWorking ? [answer("summary", "wake-b", 45)] : []),
         ],
@@ -2944,6 +2950,7 @@ it.each([false, true])(
     const rows = present();
     const ids = rows.map((row) => row.id);
     expect(ids.filter((id) => id.startsWith("turn-fold:"))).toEqual(["turn-fold:initial"]);
+    expect(ids).toContain("monitor-notice");
     for (const hidden of ["launch-tools", "launched", "wake-a", "read-a"]) {
       expect(ids).not.toContain(hidden);
     }

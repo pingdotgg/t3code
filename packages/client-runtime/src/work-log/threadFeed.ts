@@ -1499,6 +1499,7 @@ function groupFeedEntriesByRun(
   groupsByRunId: Map<RunId, FeedRunGroup>;
   runlessKey: RunId | null;
   wakeTargetByRunId: ReadonlyMap<RunId, RunId>;
+  wakeEntryIds: ReadonlySet<string>;
 } {
   const promptIndexByRunId = new Map<RunId, number>();
   for (const [index, entry] of feed.entries()) {
@@ -1517,6 +1518,7 @@ function groupFeedEntriesByRun(
   let responseKey: RunId | null = null;
   let pendingUserBoundary: string | null = null;
   const wakeTargetByRunId = new Map<RunId, RunId>();
+  const wakeEntryIds = new Set<string>();
   const wakes = createSubagentWakeMatcher();
   let previousKey: RunId | null = null;
   for (const [index, entry] of feed.entries()) {
@@ -1548,6 +1550,7 @@ function groupFeedEntriesByRun(
       wakes.matches(entry.activities[0]?.projectedItem.item, previousKey)
     ) {
       wakeTargetByRunId.set(ownRunId, previousKey);
+      wakeEntryIds.add(entry.id);
     }
     // Resumed subagents keep their original turn position and fold, leaving later run folds under their own prompts.
     const resolvedRunId =
@@ -1577,7 +1580,7 @@ function groupFeedEntriesByRun(
     }
     group.entries.push(entry);
   }
-  return { groupsByRunId, runlessKey, wakeTargetByRunId };
+  return { groupsByRunId, runlessKey, wakeTargetByRunId, wakeEntryIds };
 }
 
 function feedRunGroupIsStreaming(group: FeedRunGroup): boolean {
@@ -1623,7 +1626,7 @@ function deriveThreadFeedRunFolds(
   resolve: M,
   retainedAnswerIds: ReadonlySet<string>,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
-  const { groupsByRunId, runlessKey, wakeTargetByRunId } = groupFeedEntriesByRun(
+  const { groupsByRunId, runlessKey, wakeEntryIds } = groupFeedEntriesByRun(
     feed,
     separateSubagentWakeRunIds(latestRun),
   );
@@ -1674,11 +1677,7 @@ function deriveThreadFeedRunFolds(
           return (
             !(entry.type === "message" && retainedAnswerIds.has(entry.message.id)) &&
             entry.id !== visibleCompactionId &&
-            (!staysOutOfFold(entry) ||
-              (entry.type === "activity-group" &&
-                entry.activities[0]?.projectedItem.item.type === "notification" &&
-                entry.runId !== null &&
-                wakeTargetByRunId.has(entry.runId)))
+            (!staysOutOfFold(entry) || wakeEntryIds.has(entry.id))
           );
         })
         .map((entry) => entry.id),

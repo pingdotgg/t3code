@@ -349,10 +349,17 @@ it("folds settled subagent wakes into the response that launched them", () => {
         })),
         reply("launched", "run-1", 3, 4),
         wake("wake-a", "wake-a", 10, 5),
-        reply("ack-a", "wake-a", 11, 6),
+        inRun("wake-a", {
+          ...base("command-notice", at(10), 6),
+          type: "notification",
+          source: { kind: "command" },
+          outcome: "completed",
+          summary: "Command finished",
+        }),
+        reply("ack-a", "wake-a", 11, 7),
         ...intervening,
-        wake("wake-b", "wake-b", 20, 9),
-        reply("final", "wake-b", 21, 10),
+        wake("wake-b", "wake-b", 20, 10),
+        reply("final", "wake-b", 21, 11),
       ].map((item, index) => projected(item, index)),
     );
   const feed = feedFor();
@@ -374,7 +381,8 @@ it("folds settled subagent wakes into the response that launched them", () => {
   const settled = rowIds("completed");
   expect(settled.filter((id) => id.startsWith("run-fold:"))).toEqual(["run-fold:run-1"]);
   expect(settled.some((id) => id.includes("final"))).toBe(true);
-  for (const hidden of ["launched", "ack-a", "item-command"]) {
+  expect(settled.some((id) => id.includes("command-notice"))).toBe(true);
+  for (const hidden of ["launched", "ack-a", "item-command", "wake-a", "wake-b"]) {
     expect(settled.some((id) => id.includes(hidden))).toBe(false);
   }
   expect(
@@ -396,10 +404,10 @@ it("folds settled subagent wakes into the response that launched them", () => {
   const separated = feedFor([
     inRun("other", {
       ...userMessage(at(12)),
-      ...base("question", at(12), 7),
+      ...base("question", at(12), 8),
       messageId: MessageId.make("question"),
     }),
-    reply("unrelated", "other", 13, 8),
+    reply("unrelated", "other", 13, 9),
   ]);
   const rows = deriveThreadFeedPresentation(separated, latestRun("completed"), new Set());
   expect(rows.some((row) => row.id.includes("unrelated"))).toBe(true);
