@@ -150,6 +150,7 @@ import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventS
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as ExternalBrowserGateway from "../src/preview/ExternalBrowserGateway.ts";
+import * as ExternalBrowserInstaller from "../src/preview/ExternalBrowserInstaller.ts";
 import * as PreviewManager from "../src/preview/Manager.ts";
 import * as PortScanner from "../src/preview/PortScanner.ts";
 import * as ServerBrowser from "../src/preview/ServerBrowser.ts";
@@ -1353,6 +1354,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
         Layer.mock(PreviewManager.PreviewManager)({}),
         Layer.mock(ExternalBrowserGateway.ExternalBrowserGateway)({}),
+        Layer.mock(ExternalBrowserInstaller.ExternalBrowserInstaller)({}),
         Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
         Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({}),
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
