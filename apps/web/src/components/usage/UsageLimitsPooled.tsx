@@ -434,7 +434,7 @@ function SegmentTriggers({
             type="button"
             style={{ gridColumn: index, gridRow: 1, ...paceMark?.gappedTrack }}
             aria-label={segmentLabel}
-            className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
+            className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none forced-colors:border focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
           />
         }
       >
@@ -446,7 +446,10 @@ function SegmentTriggers({
               className="absolute inset-y-0 left-0 overflow-hidden rounded-md"
               style={{ width: `${displayed}%` }}
             >
-              <div className="absolute inset-0 opacity-35" style={{ backgroundColor: color }} />
+              <div
+                className="absolute inset-0 opacity-35 forced-colors:bg-[Highlight]! forced-colors:opacity-100"
+                style={{ backgroundColor: color }}
+              />
               {showUsed && showRefillHatch && displayed > 0 ? (
                 <div
                   aria-hidden
