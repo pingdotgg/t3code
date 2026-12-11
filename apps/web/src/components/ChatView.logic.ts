@@ -407,16 +407,43 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
   entries: T;
 };
 
-const MAX_REMEMBERED_THREAD_TIMELINES = 16;
+const MAX_REMEMBERED_THREAD_TIMELINES = 8;
+const REMEMBERED_THREAD_TIMELINE_TTL_MS = 5 * 60_000;
 
-let rememberedThreadTimelines = new Map<string, HeldThreadTimeline<readonly unknown[]>>();
+interface RememberedThreadTimelineEntry {
+  readonly held: HeldThreadTimeline<readonly unknown[]>;
+  readonly expiresAt: number;
+}
+
+let rememberedThreadTimelines = new Map<string, RememberedThreadTimelineEntry>();
 let rememberedThreadTimelineOrder: string[] = [];
+
+function pruneExpiredRememberedThreadTimelines(now: number): void {
+  if (rememberedThreadTimelines.size === 0) return;
+  let removedAny = false;
+  for (const [key, entry] of rememberedThreadTimelines) {
+    if (entry.expiresAt <= now) {
+      rememberedThreadTimelines.delete(key);
+      removedAny = true;
+    }
+  }
+  if (removedAny) {
+    rememberedThreadTimelineOrder = rememberedThreadTimelineOrder.filter((key) =>
+      rememberedThreadTimelines.has(key),
+    );
+  }
+}
 
 function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown[]>): void {
   if (held.threadKey === null) {
     return;
   }
-  rememberedThreadTimelines.set(held.threadKey, held);
+  const now = Date.now();
+  pruneExpiredRememberedThreadTimelines(now);
+  rememberedThreadTimelines.set(held.threadKey, {
+    held,
+    expiresAt: now + REMEMBERED_THREAD_TIMELINE_TTL_MS,
+  });
   rememberedThreadTimelineOrder = [
     ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
     held.threadKey,
@@ -444,7 +471,23 @@ export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
   if (threadKey === null) {
     return null;
   }
-  return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
+  const entry = rememberedThreadTimelines.get(threadKey);
+  if (entry === undefined) {
+    return null;
+  }
+  if (entry.expiresAt <= Date.now()) {
+    rememberedThreadTimelines.delete(threadKey);
+    rememberedThreadTimelineOrder = rememberedThreadTimelineOrder.filter((key) => key !== threadKey);
+    return null;
+  }
+  return entry.held.entries as T;
+}
+
+export function forgetRememberedThreadTimeline(threadKey: string | null): void {
+  if (threadKey === null || !rememberedThreadTimelines.delete(threadKey)) {
+    return;
+  }
+  rememberedThreadTimelineOrder = rememberedThreadTimelineOrder.filter((key) => key !== threadKey);
 }
 
 export function resetHeldThreadTimeline(): void {

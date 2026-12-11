@@ -54,6 +54,7 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
+import { forgetRememberedThreadTimeline } from "../components/ChatView.logic";
 import { clearThreadPreviewState } from "../previewStateStore";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -262,6 +263,7 @@ function expireThreadUndos(target: ScopedThreadRef, kinds: readonly string[]) {
 
 function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
   clearThreadPreviewState(ref);
+  forgetRememberedThreadTimeline(scopedThreadKey(ref));
   useRightPanelStore.getState().removeThread(ref);
   useDiffPanelStore.getState().removeThread(ref);
   usePreviewMiniPlayerStore.getState().removeThread(ref);
