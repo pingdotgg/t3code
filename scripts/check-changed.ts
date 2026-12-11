@@ -568,6 +568,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       file.startsWith("patches/") ||
       file.startsWith("apps/mobile/deps/") ||
       file.startsWith("apps/web/deps/") ||
+      file.startsWith("packages/sandbox-core/deps/") ||
       path.basename(file) === "package.json",
   );
 
@@ -592,7 +593,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           if (yield* fs.exists(inRoot(manifest))) yield* copy(manifest);
         }
       }
-      for (const extra of ["apps/mobile/deps", "apps/web/deps", "patches", ".pnpmfile.cjs"]) {
+      for (const extra of [
+        "apps/mobile/deps",
+        "apps/web/deps",
+        "packages/sandbox-core/deps",
+        "patches",
+        ".pnpmfile.cjs",
+      ]) {
         if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
       }
       const result = yield* vp(["install", "--lockfile-only", "--ignore-scripts"], temp);

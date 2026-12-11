@@ -1,0 +1,54 @@
+name: Infisical OIDC Login
+description: Mint a Depot OIDC token for Infisical (and optionally exchange it for an Infisical access token).
+inputs:
+  audience:
+    description: OIDC token audience
+    required: false
+    default: infisical
+  api-url:
+    description: Infisical API base URL
+    required: false
+    default: https://eu.infisical.com
+  identity-id:
+    description: Optional Infisical machine identity ID; when set, exchanges the OIDC token for an access token
+    required: false
+    default: ""
+  export-env:
+    description: Export INFISICAL_OIDC_TOKEN into GITHUB_ENV for subsequent steps (disable when build steps must not see OIDC credentials)
+    required: false
+    default: "true"
+outputs:
+  oidc-token:
+    description: Depot OIDC JWT (also exported as INFISICAL_OIDC_TOKEN)
+    value: ${{ steps.mint.outputs.oidc-token }}
+  access-token:
+    description: Infisical access token (populated when identity-id is provided)
+    value: ${{ steps.mint.outputs.access-token }}
+runs:
+  using: composite
+  steps:
+    - id: mint
+      shell: bash
+      env:
+        AUDIENCE: ${{ inputs.audience }}
+        API_URL: ${{ inputs.api-url }}
+        IDENTITY_ID: ${{ inputs.identity-id }}
+        EXPORT_ENV: ${{ inputs.export-env }}
+      run: |
+        set -euo pipefail
+        sep="?"; [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *"?"* ]] && sep="&"
+        oidc=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "${ACTIONS_ID_TOKEN_REQUEST_URL}${sep}audience=${AUDIENCE}" | jq -er .value)
+        echo "::add-mask::$oidc"
+        if [[ "$EXPORT_ENV" == "true" ]]; then
+          echo "INFISICAL_OIDC_TOKEN=$oidc" >> "$GITHUB_ENV"
+        fi
+        echo "oidc-token=$oidc" >> "$GITHUB_OUTPUT"
+        if [[ -n "$IDENTITY_ID" ]]; then
+          access=$(curl -fsS -X POST "${API_URL%/}/api/v1/auth/oidc-auth/login" \
+            -H 'Content-Type: application/json' \
+            -d "$(jq -n --arg id "$IDENTITY_ID" --arg jwt "$oidc" '{identityId: $id, jwt: $jwt}')" \
+            | jq -er .accessToken)
+          echo "::add-mask::$access"
+          echo "access-token=$access" >> "$GITHUB_OUTPUT"
+        fi

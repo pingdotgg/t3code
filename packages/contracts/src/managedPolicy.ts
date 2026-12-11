@@ -4,6 +4,8 @@ import * as Struct from "effect/Struct";
 import { CliArgsString, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
+import { EnvironmentTheme } from "./environmentTheme.ts";
+import { AntigravityAuthMethod } from "./settings.ts";
 
 /**
  * One server setting an administrator manages, keyed in the policy by its dot path in the
@@ -18,18 +20,31 @@ export type ManagedPolicySetting = typeof ManagedPolicySetting.Type;
 
 /**
  * Fields an administrator pins on every instance of one driver, merged over the user's instance
- * when settings are read. `binaryPath` and `launchArgs` land in the driver's `config`, so a driver
- * without that config field rejects the policy. `locked: false` fills only what the user left empty.
+ * when settings are read. The fields besides `environment` land in the driver's `config`, so a
+ * driver without that config field rejects the policy. `locked: false` fills only what the user
+ * left empty.
  */
 export const ManagedProviderInstance = Schema.Struct({
   locked: Schema.Boolean,
   environment: Schema.optionalKey(
     Schema.Array(
-      Schema.Struct({ name: ProviderInstanceEnvironmentVariableName, value: Schema.String }),
+      Schema.Struct({
+        name: ProviderInstanceEnvironmentVariableName,
+        value: Schema.String,
+        sensitive: Schema.optionalKey(Schema.Boolean),
+      }),
+    ).check(
+      Schema.makeFilter(
+        (variables) => new Set(variables.map(({ name }) => name)).size === variables.length,
+        { expected: "environment variables with distinct names" },
+      ),
     ),
   ),
   binaryPath: Schema.optionalKey(TrimmedNonEmptyString),
   launchArgs: Schema.optionalKey(CliArgsString.check(isNonBlank)),
+  authMethod: Schema.optionalKey(AntigravityAuthMethod),
+  gcpProject: Schema.optionalKey(TrimmedNonEmptyString),
+  gcpLocation: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ManagedProviderInstance = typeof ManagedProviderInstance.Type;
 
@@ -65,6 +80,60 @@ export type ManagedUpdatesPolicy = typeof ManagedUpdatesPolicy.Type;
 /** A kind of client the server may accept, mapped onto `ServerAuthPolicy`. */
 export const ManagedPolicyClient = Schema.Literals(["desktop", "local-browser", "remote"]);
 export type ManagedPolicyClient = typeof ManagedPolicyClient.Type;
+
+/**
+ * Parts of the interface people do not need. Hiding one never restricts anything: agents, MCP
+ * tools, and scheduled tasks keep every capability. Enforced restrictions belong in `limits`.
+ */
+export const UiSurface = Schema.Literals([
+  "git",
+  "dev",
+  "modelPicker",
+  "accessControls",
+  "workspaceDetails",
+  "projectFilter",
+  "settledShelf",
+  "connect",
+  "t3Chat",
+  "mobileClients",
+]);
+export type UiSurface = typeof UiSurface.Type;
+
+/**
+ * The product a policy is written for. It changes nothing by itself: the policy's own `ui` and
+ * `clientSettings` shape the interface, so a Plana policy lists what it hides and presets.
+ */
+export const UiShell = Schema.Literals(["default", "plana"]);
+export type UiShell = typeof UiShell.Type;
+
+export const ManagedPolicyUi = Schema.Struct({
+  shell: Schema.optionalKey(UiShell),
+  hidden: Schema.optionalKey(Schema.Array(UiSurface)),
+  /** Only these Settings paths (e.g. `"/settings/appearance"`) are shown and reachable. */
+  settingsSections: Schema.optionalKey(Schema.NonEmptyArray(TrimmedNonEmptyString)),
+  /** Setting keys, such as `"chatWidth"`, whose Settings row and search entry are hidden. */
+  hiddenSettings: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  /** Names the app in the window title, the sidebar header and the welcome page instead of T3 Code. */
+  appName: Schema.optionalKey(TrimmedNonEmptyString),
+  /** An image shown in the sidebar header and used as the favicon. */
+  logoUrl: Schema.optionalKey(HttpsUrl),
+  /** Optional logo shown on dark surfaces (dark mode and stage backdrops) instead of `logoUrl`. */
+  darkLogoUrl: Schema.optionalKey(HttpsUrl),
+  /** Set true for a single dark monochrome `logoUrl` so dark surfaces invert it for contrast. */
+  monochromeLogo: Schema.optionalKey(Schema.Boolean),
+});
+export type ManagedPolicyUi = typeof ManagedPolicyUi.Type;
+
+export function isUiSurfaceVisible(ui: ManagedPolicyUi | undefined, surface: UiSurface): boolean {
+  return !(ui?.hidden ?? []).includes(surface);
+}
+
+export function isSettingsSectionVisible(
+  ui: ManagedPolicyUi | undefined,
+  pathname: string,
+): boolean {
+  return ui?.settingsSections === undefined || ui.settingsSections.includes(pathname);
+}
 
 /**
  * Restrictions that are not settings: users cannot opt out of them anywhere. For the boolean
@@ -132,18 +201,25 @@ export const ManagedPolicyDocument = Schema.Struct({
   organization: TrimmedNonEmptyString,
   supportUrl: Schema.optionalKey(TrimmedNonEmptyString),
   settings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
+  clientSettings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   limits: Schema.optionalKey(ManagedPolicyLimits),
+  ui: Schema.optionalKey(ManagedPolicyUi),
+  /** Organization-published themes merged in memory alongside disk themes; policy wins by id. */
+  themes: Schema.optionalKey(Schema.Array(EnvironmentTheme)),
 });
 export type ManagedPolicyDocument = typeof ManagedPolicyDocument.Type;
 
-/** What clients learn about the policy: enough to explain a locked control, no values. */
+/** What clients learn about the policy: enough to explain a locked control, plus client defaults/locks. */
 export const ManagedPolicySummary = Schema.Struct({
   organization: TrimmedNonEmptyString,
   supportUrl: Schema.optionalKey(TrimmedNonEmptyString),
   /** Dot paths into `ServerSettings` that users cannot change. */
   lockedSettings: Schema.Array(Schema.String),
+  /** Client setting defaults and locks keyed by dot path into `ClientSettings`. */
+  clientSettings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   /** What the server enforces; a missing key means no limit. */
   limits: Schema.optionalKey(ManagedPolicySummaryLimits),
+  ui: Schema.optionalKey(ManagedPolicyUi),
 });
 export type ManagedPolicySummary = typeof ManagedPolicySummary.Type;
 
@@ -165,6 +241,20 @@ export function isManagedSettingPath(
   if (summary === undefined) return false;
   return summary.lockedSettings.some(
     (locked) => locked === path || locked.startsWith(`${path}.`) || path.startsWith(`${locked}.`),
+  );
+}
+
+/** Whether a `ClientSettings` path is locked by `summary`. */
+export function isManagedClientSettingPath(
+  summary: Pick<ManagedPolicySummary, "clientSettings"> | undefined,
+  path: string,
+): boolean {
+  const entries = summary?.clientSettings;
+  if (entries === undefined) return false;
+  return Object.entries(entries).some(
+    ([locked, setting]) =>
+      setting.locked &&
+      (locked === path || locked.startsWith(`${path}.`) || path.startsWith(`${locked}.`)),
   );
 }
 

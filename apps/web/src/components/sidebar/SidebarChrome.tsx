@@ -5,16 +5,19 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { resolveSidebarLogo } from "../../branding.logic";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { useRenderedAppearance } from "../../hooks/useTheme";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
-import { primaryServerKeybindingsAtom } from "../../state/server";
+import { globalUiPolicyAtom, primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
 import {
@@ -172,9 +175,10 @@ function HistoryNavigationButton({
 
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
+  const appName = useAtomValue(globalUiPolicyAtom)?.appName;
   return (
     <Link
-      aria-label={gt`T3 Code home`}
+      aria-label={appName === undefined ? gt`T3 Code home` : gt`${{ appName }} home`}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -187,6 +191,21 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 }
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+  const ui = useAtomValue(globalUiPolicyAtom);
+  const renderedAppearance = useRenderedAppearance();
+  const logo = resolveSidebarLogo(ui, onBackdrop || renderedAppearance === "dark");
+  if (logo !== null) {
+    return (
+      <img
+        alt={ui?.appName ?? ""}
+        className={cn("h-5 w-auto max-w-36 shrink-0 object-contain", logo.invert && "invert")}
+        src={logo.src}
+      />
+    );
+  }
+  if (ui?.appName !== undefined) {
+    return <span className="truncate text-sm font-medium tracking-tight">{ui.appName}</span>;
+  }
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
       <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
@@ -234,8 +253,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
-  const pullRequestsSupported = usePullRequestsSupported();
-  const issuesSupported = useIssuesSupported();
+  const surfaces = usePrimaryUiSurfaces();
+  const pullRequestsSupported = usePullRequestsSupported() && surfaces.visible("git");
+  const issuesSupported = useIssuesSupported() && surfaces.visible("git");
+  const usageVisible = surfaces.visible("dev");
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
@@ -302,7 +323,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
-          {!hiddenEntries.includes("usage") ? (
+          {usageVisible && !hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}
               label={gt`Usage`}

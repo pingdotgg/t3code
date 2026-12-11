@@ -936,7 +936,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ? {
                 label: gt({ context: "thread status: needs user input" })`Input`,
                 icon: "input" as const,
-                className: "text-indigo-600 dark:text-indigo-300",
+                className: "text-attention",
               }
             : status === "request"
               ? {

@@ -16,7 +16,10 @@ export type McpAppDisplayMode = "inline" | "fullscreen" | "pip";
 
 export interface McpAppHostContext {
   readonly theme: "light" | "dark";
-  readonly styles: { readonly variables: Readonly<Record<string, string>> };
+  readonly styles: {
+    readonly variables: Readonly<Record<string, string>>;
+    readonly css?: { readonly controls: string };
+  };
   readonly displayMode: McpAppDisplayMode;
   readonly availableDisplayModes: ReadonlyArray<McpAppDisplayMode>;
   /**
@@ -91,6 +94,8 @@ export interface McpAppHostOptions {
   }) => Promise<McpAppCallToolResult>;
   readonly readResource: (input: { readonly uri: string }) => Promise<unknown>;
   readonly openLink: (url: string) => Promise<void>;
+  /** Opens another app page from a `ui://` link; without it, such links are refused. */
+  readonly openAppLink?: (url: string) => Promise<void>;
   readonly sendMessage: (text: string) => Promise<void>;
   /** Replaces what this app tells the agent on its next turn; undefined content clears it. */
   readonly updateModelContext: (context: {
@@ -109,6 +114,11 @@ export interface McpAppHost {
   readonly setToolCall: (call: {
     readonly arguments: unknown;
     readonly result: McpAppCallToolResult | undefined;
+  }) => void;
+  /** Starts another finished call in the same document, as when a page opens a different row. */
+  readonly replaceToolCall: (call: {
+    readonly arguments: unknown;
+    readonly result: McpAppCallToolResult;
   }) => void;
   readonly updateHostContext: () => void;
   /**
@@ -287,11 +297,19 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       }
       case "ui/open-link": {
         const url = params.url;
-        if (typeof url !== "string" || !/^https?:\/\//i.test(url)) {
+        const open =
+          typeof url !== "string"
+            ? undefined
+            : /^https?:\/\//i.test(url)
+              ? options.openLink
+              : /^ui:\/\//i.test(url)
+                ? options.openAppLink
+                : undefined;
+        if (typeof url !== "string" || open === undefined) {
           fail(id, -32602, "Only http(s) links can be opened.");
           return;
         }
-        answer(id, () => options.openLink(url).then(() => ({})));
+        answer(id, () => open(url).then(() => ({})));
         return;
       }
       case "ui/message": {
@@ -450,6 +468,11 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       toolCall = { arguments: toolCall.arguments, result: call.result };
       notify("ui/notifications/tool-result", normalizeMcpAppToolResult(call.result));
     },
+    replaceToolCall: (call) => {
+      toolCall = call;
+      toolCallSent = false;
+      sendToolCall();
+    },
     updateHostContext: () => {
       // The spec forbids messages before the app finishes initializing; it
       // reads the then-current context from the initialize response anyway.
@@ -549,13 +572,15 @@ export function mcpAppStyleVariables(
   theme: Readonly<Record<string, string>>,
 ): Record<string, string> {
   const pick = (name: string) => theme[name];
+  const radius = pick("--radius") ?? "0.625rem";
   const pairs: ReadonlyArray<readonly [string, string | undefined]> = [
     ["--color-background-primary", pick("--background")],
     ["--color-background-secondary", pick("--card")],
     ["--color-background-tertiary", pick("--muted")],
     ["--color-background-inverse", pick("--foreground")],
-    ["--color-background-info", pick("--info")],
+    ["--color-background-info", pick("--info-surface")],
     ["--color-background-danger", pick("--destructive-surface")],
+    ["--color-background-success", pick("--success-surface")],
     ["--color-background-warning", pick("--warning-surface")],
     ["--color-text-primary", pick("--foreground")],
     ["--color-text-secondary", pick("--muted-foreground")],
@@ -567,11 +592,23 @@ export function mcpAppStyleVariables(
     ["--color-text-warning", pick("--warning-foreground")],
     ["--color-border-primary", pick("--border")],
     ["--color-border-secondary", pick("--input")],
+    ["--color-border-info", pick("--info")],
     ["--color-border-danger", pick("--destructive")],
+    ["--color-border-success", pick("--success")],
+    ["--color-border-warning", pick("--warning")],
     ["--color-ring-primary", pick("--ring")],
     ["--font-sans", pick("--font-sans")],
     ["--font-mono", pick("--font-mono")],
-    ["--border-radius-md", pick("--radius")],
+    ["--font-text-sm-size", "0.8125rem"],
+    ["--font-text-xs-size", "0.75rem"],
+    ["--border-radius-xs", `calc(${radius} - 6px)`],
+    ["--border-radius-sm", `calc(${radius} - 4px)`],
+    ["--border-radius-md", `calc(${radius} - 2px)`],
+    ["--border-radius-lg", radius],
+    ["--border-radius-full", "9999px"],
+    ["--shadow-hairline", "0 1px 2px 0 rgb(0 0 0 / 0.04)"],
+    ["--shadow-sm", "0 1px 2px 0 rgb(0 0 0 / 0.06), 0 1px 1px 0 rgb(0 0 0 / 0.03)"],
+    ["--shadow-md", "0 4px 12px -2px rgb(0 0 0 / 0.12)"],
   ];
   const variables: Record<string, string> = {};
   for (const [name, value] of pairs) {

@@ -32,6 +32,8 @@ const workspaceFiles = [
   "apps/mobile-nitro/Modules/T3Voice/package.json",
   "apps/docs/package.json",
   "apps/marketing/package.json",
+  "infra/executor/package.json",
+  "infra/plana/package.json",
   "infra/relay/package.json",
   "oxlint-plugin-t3code/package.json",
   "packages/audio-cpp/package.json",
@@ -80,7 +82,7 @@ function copyWorkspaceManifestFixture(targetRoot: string): void {
   }
 
   // Fork tarballs that file: dependencies install from.
-  for (const forks of ["apps/mobile/deps", "apps/web/deps"]) {
+  for (const forks of ["apps/mobile/deps", "apps/web/deps", "packages/sandbox-core/deps"]) {
     const source = NodePath.resolve(repoRoot, forks);
     if (NodeFS.existsSync(source)) {
       NodeFS.cpSync(source, NodePath.resolve(targetRoot, forks), { recursive: true });

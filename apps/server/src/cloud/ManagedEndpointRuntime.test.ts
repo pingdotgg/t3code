@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -400,6 +401,62 @@ describe("CloudManagedEndpointRuntime", () => {
       expect(yield* runtime.inspectConnector).toMatchObject({ pid: 801 });
     }),
   );
+
+  it.effect("restarts the relay client as soon as the host wakes from sleep", () => {
+    // After a pause, cloudflared's connections are dead and it drains them until SIGKILL.
+    const exits: Array<Deferred.Deferred<ChildProcessSpawner.ExitCode>> = [];
+    return Effect.gen(function* () {
+      // A paused VM resumes with its wall clock ahead of every pending timer.
+      let sleptMillis = 0;
+      const testClock = yield* Clock.Clock;
+      const hostClock: Clock.Clock = {
+        ...testClock,
+        currentTimeMillisUnsafe: () => testClock.currentTimeMillisUnsafe() + sleptMillis,
+        currentTimeMillis: Effect.sync(() => testClock.currentTimeMillisUnsafe() + sleptMillis),
+      };
+      const started = yield* Queue.unbounded<number>();
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.gen(function* () {
+          const pid = 700 + exits.length;
+          const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+          exits.push(exit);
+          const handle = ChildProcessSpawner.makeHandle({
+            ...makeHandle({ pid, exitCode: Deferred.await(exit), onKill: () => {} }),
+            kill: (options) =>
+              options?.killSignal === "SIGKILL"
+                ? Deferred.succeed(exit, ChildProcessSpawner.ExitCode(137)).pipe(Effect.asVoid)
+                : Effect.sleep(options?.forceKillAfter ?? Duration.infinity).pipe(
+                    Effect.andThen(Deferred.succeed(exit, ChildProcessSpawner.ExitCode(137))),
+                    Effect.asVoid,
+                  ),
+          });
+          yield* Queue.offer(started, pid);
+          return handle;
+        }),
+      );
+      const runtime = yield* buildCloudManagedEndpointRuntime(spawner).pipe(
+        Effect.provideService(Clock.Clock, hostClock),
+      );
+      // The sleep watcher runs with the relay client, so it reads the clock the start ran with.
+      yield* runtime.applyConfig(tunnelConfig).pipe(Effect.provideService(Clock.Clock, hostClock));
+      expect(yield* Queue.take(started)).toBe(700);
+      yield* TestClock.adjust(Duration.minutes(1));
+      expect(yield* Queue.size(started)).toBe(0);
+
+      sleptMillis = Duration.toMillis(Duration.minutes(5));
+      yield* TestClock.adjust(Duration.seconds(1));
+      expect(yield* Queue.size(started)).toBe(1);
+      expect(yield* Queue.take(started)).toBe(701);
+    }).pipe(
+      Effect.ensuring(
+        Effect.suspend(() =>
+          Effect.forEach(exits, (exit) => Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)), {
+            discard: true,
+          }),
+        ),
+      ),
+    );
+  });
 
   it.effect("restarts a relay client that ignores SIGTERM within a bounded time", () => {
     // cloudflared on a half-open HTTP/2 socket keeps running after SIGTERM; only SIGKILL stops it.

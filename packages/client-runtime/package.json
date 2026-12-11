@@ -404,6 +404,10 @@
       "types": "./src/state/relayDiscovery.ts",
       "default": "./src/state/relayDiscovery.ts"
     },
+    "./state/sandbox-ensure": {
+      "types": "./src/state/sandboxEnsure.ts",
+      "default": "./src/state/sandboxEnsure.ts"
+    },
     "./state/review": {
       "types": "./src/state/review.ts",
       "default": "./src/state/review.ts"
@@ -771,6 +775,14 @@
     "./provider-clients": {
       "types": "./src/providerClients.ts",
       "default": "./src/providerClients.ts"
+    },
+    "./settings-credentials": {
+      "types": "./src/settingsCredentials.ts",
+      "default": "./src/settingsCredentials.ts"
+    },
+    "./managed-client-settings": {
+      "types": "./src/managedClientSettings.ts",
+      "default": "./src/managedClientSettings.ts"
     },
     "./provider-instance-ids": {
       "types": "./src/providerInstanceIds.ts",

@@ -21,6 +21,7 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   providerStatusDeltas: true,
   modelCapabilityProfiles: true,
   omitRefreshedProviders: true,
+  managedPolicyUpdates: true,
 });
 export const describeOutdatedServer = createOutdatedServerDescriptionCommand(connectionAtomRuntime);
 export const updateOutdatedServer = createOutdatedServerUpdateCommand(connectionAtomRuntime);

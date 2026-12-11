@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import * as HttpApiError from "effect/http-api/HttpApiError";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
@@ -15,6 +16,8 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
+import { ManagedPolicyDocument } from "./managedPolicy.ts";
+import { SandboxEnsureResult } from "./sandbox.ts";
 import {
   RelayApproveHostRequestPayload,
   RelayHostRequest,
@@ -682,6 +685,7 @@ export class RelayClientPrincipal extends Context.Service<
   {
     readonly userId: string;
     readonly token: string;
+    readonly orgId?: string;
     readonly proofKeyThumbprint?: string;
     readonly dpopScopes?: ReadonlyArray<RelayDpopAccessTokenScope>;
   }
@@ -1163,6 +1167,16 @@ const RelayClientGroup = HttpApiGroup.make("client")
         OpenApi.Description,
         "Deletes the provisioned Cloudflare tunnel while keeping the environment link and its hostname reservation, so a later link re-provisions the tunnel under the same URL. Environments call this when they shut down; Cloudflare bills per provisioned tunnel, so idle tunnels should not outlive their environment.",
       ),
+    HttpApiEndpoint.post("ensureSandbox", "/v1/sandbox/ensure", {
+      headers: RelayBearerRequestHeaders,
+      success: SandboxEnsureResult,
+      error: RelayAuthAndInternalErrors,
+    })
+      .annotate(OpenApi.Summary, "Ensure the account's cloud sandbox")
+      .annotate(
+        OpenApi.Description,
+        "Creates or wakes the signed-in account's own sandbox where the relay runs one, and links a new one to the account with a link grant. `starting` means ask again.",
+      ),
     HttpApiEndpoint.get("listHostRequests", "/v1/client/host-requests", {
       headers: RelayBearerRequestHeaders,
       success: RelayListHostRequestsResponse,
@@ -1324,6 +1338,14 @@ const RelayServerGroup = HttpApiGroup.make("server")
         error: RelayAuthAndInternalErrors,
       },
     ),
+    HttpApiEndpoint.post("keepAwake", "/v1/environments/:environmentId/keep-awake", {
+      params: Schema.Struct({ environmentId: EnvironmentId }),
+      success: RelayOkResponse,
+      error: RelayAuthAndInternalErrors,
+    }).annotate(
+      OpenApi.Summary,
+      "Keep the environment's sandbox from pausing while its agents work",
+    ),
     HttpApiEndpoint.post("wakeHeldHooks", "/v1/environments/:environmentId/hooks/wake", {
       params: Schema.Struct({ environmentId: EnvironmentId }),
       success: RelayWakeHeldHooksResponse,
@@ -1331,6 +1353,19 @@ const RelayServerGroup = HttpApiGroup.make("server")
     }).annotate(
       OpenApi.Summary,
       "Deliver webhook requests held while the environment was offline now",
+    ),
+    HttpApiEndpoint.get("getHostPolicy", "/v1/host/policy", {
+      headers: {
+        "if-none-match": Schema.optionalKey(Schema.String),
+      },
+      success: [
+        ManagedPolicyDocument.pipe(HttpApiSchema.status(200)),
+        HttpApiSchema.NoContent.pipe(HttpApiSchema.status(304)),
+      ],
+      error: [...RelayAuthAndInternalErrors, HttpApiError.NotFound],
+    }).annotate(
+      OpenApi.Summary,
+      "Fetch the managed policy for the organization owning this linked environment",
     ),
   )
   .annotate(OpenApi.Description, "Environment-authenticated activity publication.")
@@ -1369,6 +1404,16 @@ const RelayHostEnrollmentGroup = HttpApiGroup.make("hostEnrollment")
       OpenApi.Summary,
       "Claim an approval once and link the machine to the approving account",
     ),
+    HttpApiEndpoint.post("linkEnvironmentWithGrant", "/v1/host/environment-links", {
+      payload: RelayEnvironmentLinkRequest,
+      success: RelayEnvironmentLinkResponse,
+      error: RelayEnvironmentLinkErrors,
+    })
+      .annotate(OpenApi.Summary, "Link a machine with a grant the relay issued for it")
+      .annotate(
+        OpenApi.Description,
+        "The proof's challenge is a single-use link grant that names the account and the one environment it may link, so the machine needs no account credential. The relay issues grants only for sandboxes it provisions.",
+      ),
   )
   .annotate(OpenApi.Description, "Host enrollment without an account credential on the host.");
 

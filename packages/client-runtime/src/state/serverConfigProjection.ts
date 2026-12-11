@@ -284,6 +284,26 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    case "managedPolicyUpdated":
+      return Option.map(current, (projection) => {
+        const nextPolicy =
+          event.payload.managedPolicy === undefined
+            ? undefined
+            : reuseUnchanged(projection.config.managedPolicy, event.payload.managedPolicy);
+        if (nextPolicy === projection.config.managedPolicy) {
+          return {
+            config: projection.config,
+            latestEvent: event,
+            source: "live",
+          };
+        }
+        const { managedPolicy: _previous, ...rest } = projection.config;
+        return {
+          config: nextPolicy === undefined ? rest : { ...rest, managedPolicy: nextPolicy },
+          latestEvent: event,
+          source: "live",
+        };
+      });
     // Callers expand compact wire events first.
     case "compactSnapshot":
     case "settingsPatched":

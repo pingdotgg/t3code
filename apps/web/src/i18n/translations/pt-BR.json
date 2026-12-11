@@ -430,6 +430,8 @@
     ]
   ],
   "fdd298e5952bda51": "Responda à pergunta para editar as mensagens na fila",
+  "efe351f7ec99eea8": "Não foi possível ler esta resposta.",
+  "15dd6ee655517763": "Não foi possível retomar a leitura.",
   "84207cfdd492fd97": "Contexto, sem código",
   "79ffc779b271fe0b": [
     [
@@ -2862,6 +2864,7 @@
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Conectando...",
   "fc6c336587b4276a": "Aguardando aprovação no host",
+  "d0e3cbd0f0d6bbb1": "Ativando seu espaço de trabalho…",
   "ad23f0f364e5ddc1": ["Falha ao conectar. Reconectando... Motivo: ", ["error"]],
   "41fc7348cf720a15": "Reconectando...",
   "3f7a4f552eb9ee75": "Conectado",
@@ -2999,6 +3002,11 @@
     ["reason"],
     ")."
   ],
+  "60b223a4ed49fb07": "A chave desta máquina mudou. Atualize e compare o código novamente.",
+  "93cd1976850fed52": ["O relay rejeitou a solicitação da máquina (", ["reason"], ")."],
+  "2bd26446508bc312": "Esta solicitação de máquina não existe mais.",
+  "c68e969fff89a16e": "Esta solicitação de máquina já foi tratada.",
+  "6fc38d4f0413a5d5": "Há máquinas demais aguardando para este endereço.",
   "95690dfe04bff138": ["O relay encontrou um erro interno (", ["reason"], ")."],
   "451052f59781a678": "O relay atingiu o tempo limite antes de concluir a solicitação (HTTP 504). Tente novamente em alguns minutos. Se continuar falhando, copie o ID de rastreamento ao relatar o problema.",
   "cd1b7f7fe4209f60": ["O relay retornou um HTTP ", ["status"], " inesperado."],
@@ -3019,6 +3027,10 @@
   "aac81e62cf8cd19b": "A consulta do vínculo com o T3 Chat no relay atingiu o tempo limite.",
   "fd16edb8e14be650": "A solicitação de vínculo com o T3 Chat no relay atingiu o tempo limite.",
   "3757a7e7e6614061": "A desvinculação do T3 Chat no relay atingiu o tempo limite.",
+  "9f9dada02adab17f": "Relay workspace preparation timed out.",
+  "ee5ae0984a30bebf": "O carregamento das solicitações de máquinas expirou.",
+  "d9496b9763a7f3b3": "A adição da máquina expirou.",
+  "54466884913fc9fd": "A rejeição da máquina expirou.",
   "3972e190f347696f": "A URL do relay precisa ser uma origem HTTPS absoluta e segura.",
   "ea5ada135b0ccf17": "Não foi possível trocar o token de acesso DPoP do relay.",
   "737d3906ffff5cc6": "Não foi possível trocar o token de acesso DPoP do relay:",
@@ -3050,6 +3062,14 @@
   "2a84feba2a5a0f50": "Não foi possível iniciar a vinculação com o T3 Chat:",
   "2574c185a04794cc": "Não foi possível desvincular a conta do T3 Chat.",
   "9aede2e3f482a399": "Não foi possível desvincular a conta do T3 Chat:",
+  "138ffb82155214a3": "Could not prepare your workspace.",
+  "7f477b6675bbf1c2": "Could not prepare your workspace:",
+  "3fee85a44fb6e14e": "Não foi possível carregar as solicitações de máquinas.",
+  "56aab9a5adf8bd92": "Não foi possível carregar as solicitações de máquinas:",
+  "64d07c90396d11ae": "Não foi possível adicionar a máquina.",
+  "d94081fe7365f85b": "Não foi possível adicionar a máquina:",
+  "a91876ba6f77c9da": "Não foi possível rejeitar a máquina.",
+  "9d4f6d521e23b390": "Não foi possível rejeitar a máquina:",
   "732a89aba392f0e2": "O relay concedeu escopos inesperados ao token de acesso DPoP.",
   "5f452876d6f22e93": "Não foi possível criar a prova DPoP do token do relay.",
   "5ccb5d6ac62fb4c4": "Não foi possível criar a prova DPoP da solicitação ao relay.",
@@ -3059,8 +3079,12 @@
   "5dcd1920bf4390e5": "Entre no T3 Connect antes de cancelar o registro de um ambiente.",
   "90eecee7de5a621f": "Entre no T3 Connect antes de vincular o T3 Chat.",
   "165d0f587b040a74": "Entre no T3 Connect antes de desvincular o T3 Chat.",
+  "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
+  "92ec6fee3f2afee1": "Entre no T3 Connect antes de adicionar ou rejeitar uma máquina.",
   "4ab74e5b04bcbbdb": "Entre no T3 Connect antes de carregar os dados do relay.",
   "f50c2c167df8c59e": "Não foi possível carregar os dados do T3 Connect.",
+  "2f265aafcdfec00f": "Could not register your workspace.",
+  "6beaa38a87b0ae29": "Workspace took too long to start.",
   "3d04fa76db44a4c8": ["Esta conexão exige ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " não está conectado."],
   "0521142bfed308ba": [
@@ -7312,6 +7336,7 @@
   "105f99a4e5b6c362": "Arquivos",
   "72c74536ea4cbbb4": "Concluído",
   "b0d6a54da63aa886": "Editar",
+  "9bbecec926c3b695": "Tentar novamente",
   "f780864e3218484a": "nenhum",
   "df6dad594cd78417": "Excluído",
   "983426d3b3735ae3": "Mensagem do commit (opcional)",
@@ -7331,7 +7356,14 @@
   "ae659281075cedc6": "Nenhum computador conectado",
   "3ad17519c118edf8": "Ligue-o novamente ou conecte outro computador.",
   "1fa714c0c7855545": "Seus agentes rodam no seu computador.",
-  "5ba39b13f1bfe4f5": "Seus agentes rodam no seu computador. Inicie o T3 Code nele primeiro.",
+  "8ea532e2871c8917": [
+    "Your agents run on your computer. Start ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " there first."
+  ],
   "0e2f68b7c6915c72": "Abrir Ambientes",
   "6b4bbecf3df324fa": "Tentar entrar novamente",
   "83be7aade7ff6360": "Conectado",
@@ -8007,8 +8039,8 @@
   "3cfff9baf0809826": "Pedido de convidado",
   "fdfb7966ab932a7c": "Resposta necessária",
   "c14ef1651db95d7f": "Abrir thread",
-  "70bdebaa3d291d3b": "Thread indisponível",
   "f3de0e2fedbaace6": "Não foi possível carregar este thread",
+  "70bdebaa3d291d3b": "Thread indisponível",
   "a351ebbdcf1a3f7a": "Esta thread está em um ambiente ao qual este app não está conectado.",
   "54fccb6e1ebbd42a": [["label"], ":"],
   "3e597ec938e7551b": "Você:",
@@ -8705,10 +8737,12 @@
   ],
   "48a27989d7021873": ["Não foi possível listar os destinos: ", ["cause"]],
   "973e4a358c53313f": ["Não foi possível listar os destinos desativados: ", ["cause"]],
+  "90dc1a10c5f91071": ["Não foi possível listar os destinos fixados: ", ["cause"]],
   "85597037a07d509b": ["Não foi possível registrar a conexão: ", ["cause"]],
   "23deac1c3ab0c1ab": ["Não foi possível definir as rotas da conexão: ", ["cause"]],
   "a16c00b0b70123d2": ["Não foi possível remover a conexão: ", ["cause"]],
   "0aec0587f838a979": ["Não foi possível ativar a conexão: ", ["cause"]],
+  "a76c815f75905b7c": ["Não foi possível fixar a conexão: ", ["cause"]],
   "a07cfe14a1b67ee4": ["Não foi possível carregar o shell: ", ["cause"]],
   "63ad088bf0d29f54": ["Não foi possível salvar o shell: ", ["cause"]],
   "dca14d90e7fef651": ["Não foi possível carregar a thread: ", ["cause"]],
@@ -8846,6 +8880,10 @@
   "609cb65aa4b24ee9": "Falha ao copiar o texto para a área de transferência.",
   "a2e88c6000ce259f": "A API da área de transferência não está disponível ao ler o texto.",
   "29e03bbf849d87e3": "Falha ao ler o texto da área de transferência.",
+  "2738331b829934c0": "Não foi possível fixar o ambiente",
+  "97f8c83ea826b655": "Não foi possível desafixar o ambiente",
+  "fd9d8d170c75cbb5": "Falha ao fixar o ambiente.",
+  "4836930a469c8a9c": "Falha ao desafixar o ambiente.",
   "d0615e8d78797816": ["Não foi possível criar o repositório no ", ["label"]],
   "5c159f439485e134": [
     ["error"],
@@ -9084,6 +9122,244 @@
   "3c508acf751e65ff": "Conteúdo gravado depois",
   "d3d4906c67de01ee": "Explorador de Arquivos",
   "3a046338454e5d36": "Arquivos",
+  "1a390a20ccdc9ed3": ["Reload ", ["page"]],
+  "0116f07ca4cac356": [
+    "Unable to open ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "f6ad84a94aa347e3": "App pages are off on this environment.",
+  "926ddddf10937c93": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " refused access: ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "38567c3acaac36a0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " could not be reached: ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "e0951cc6f606d46d": "This page is not available.",
+  "90e1f38aa6540186": "This app is hidden.",
+  "2f219c3d4e119643": "This row is not available.",
+  "c8e5d8e9e51be6fb": "Recarregar",
+  "4de15eadddffa5e7": "Loading apps",
+  "004b2b37fbbf025e": ["Gerenciado por ", ["organization"], "."],
+  "a8b9e81f72db2d5e": "This connection lacks permission to change settings on this environment.",
+  "64bbefb21de3ee07": "Manage apps",
+  "58bd53673434bd5b": "Apps",
+  "4e727df66fe44a33": [
+    "Apps from ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8875f4caf9cd538b": "Apps could not be loaded.",
+  "36cdd5ed71d319af": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " refused access."
+  ],
+  "3648dbacdd8ae00d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " could not be reached."
+  ],
+  "79443b2fcca39fae": "All apps are hidden.",
+  "8ca6ae8f30017ed2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " has no pages yet."
+  ],
+  "4b638696b669c51a": ["Start a thread from ", ["app"], "?"],
+  "9de7e13a8be95c82": "Scratch project",
+  "3dd7d473c7744b71": "This environment has no project to start the thread in.",
+  "ff6c392262a3629b": "Start thread",
+  "4a15c2fb7fc2a3c7": "Could not open app page.",
+  "98f327972bd9bd06": "The server answered without an app document.",
+  "e376d83d89b035c0": "Could not load the company policy",
+  "47e0b9a78694ec3c": "Policy not saved",
+  "cc423ba542c74378": "Recarregar",
+  "c99ddd7befe319d0": ["Saved the policy for ", ["organization"]],
+  "479399190a553894": "Organização",
+  "a96c8598ac960564": "Descartar alterações",
+  "205893bb09e22321": "Edit company policy",
+  "0846be9859422699": "Save policy",
+  "b68b48e00ebf9580": [
+    "Editing the policy for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (version",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "). Saved changes reach everyone in the organization. Rows the policy can't set are dimmed."
+  ],
+  "1381f649a54865d2": "Nome",
+  "0df7409935f71813": "Shown on every setting the policy locks.",
+  "da4322cd004fd20e": "Organization name",
+  "23bf163dc7982a6a": "Support link",
+  "46128a4d9b15a684": "Where people go with questions about a locked setting.",
+  "b0b7e4d351fb1773": "Users choose",
+  "29d8b88c443dab1f": "Atualizados recentemente",
+  "d8b98fb83ce49efb": "Recently created",
+  "418b319790539d66": "Look",
+  "42063c3ca406ea3d": "App name",
+  "544d1df49e5e0b94": "Replaces T3 Code in the window title and at the top of the sidebar.",
+  "2a47b3f658111d0a": "Logo",
+  "0f9072a409776431": "An https image used as the favicon and at the top of the sidebar.",
+  "f7162caeadf65a3a": "Logo address",
+  "a5eaf947628e6f63": "Logotipo no modo escuro",
+  "b6bc86831de998a2": "Imagem https opcional usada no modo escuro no lugar do logotipo principal.",
+  "b3721f35072927d2": "Endereço do logotipo no modo escuro",
+  "de5e0277a841e87c": "Inverter logotipo no modo escuro",
+  "84ba33a3b7de56a5": "Para um único logotipo monocromático escuro quando nenhum logotipo para modo escuro estiver definido.",
+  "b012e706ae3ee0f9": "Default theme",
+  "67943e4c5e78c912": "Locked: every client uses this theme.",
+  "ff4ab07bf5059b24": "The theme every client starts on. People can still pick their own.",
+  "b9b5f8911255abbd": "Lock default theme",
+  "b28d1576c609019a": "Locked",
+  "b534404f30d39dd2": "Publish as company theme",
+  "5d69433229297c0c": "Embed a theme from the Theme Editor into the company policy and lock it as the default.",
+  "fcd35ad3d73f17fa": "Choose a theme…",
+  "bfe73639f9c7cc32": "Thread order",
+  "684837d5c08807a5": "Locked: conversations in the sidebar always use this order.",
+  "934396de86201552": "How conversations are ordered in the sidebar. People can still pick their own.",
+  "ba54a90a8b707849": "Lock thread order",
+  "679e82b221c3031e": "Hidden parts of the app",
+  "35044dbb0f69e2ba": "Hiding removes controls, shortcuts and command palette entries. Agents keep every capability.",
+  "dab8fed945549de7": ["Hide ", ["part"]],
+  "99a4c3e88fad5453": "Limites",
+  "24ce0e74db5fe925": "Highest permission mode",
+  "1fc19eb94c2fb413": "No thread runs with more access than this.",
+  "cc84de5aae856d4e": "No limit",
+  "3484d82b65f2022d": "Product analytics",
+  "c293dc6cb0a2abcc": "Off stops usage data and relay tracing.",
+  "02e1b594e2acb6ed": "T3 Connect",
+  "2819e77e22af712b": "Off turns T3 Connect off and unlinks machines.",
+  "3a76c05491ffa620": "Webhook tasks",
+  "0f0b7398a705e465": "Off stops scheduled tasks and workflows from taking webhooks.",
+  "3bea49f0341b396d": "Allowed providers",
+  "8166dadaf05eea78": "Only enabled providers can run in this organization. Turn off providers you do not route through your gateway.",
+  "13d9dfd73637cf2f": ["Allow ", ["provider"]],
+  "495257c36d63edf6": "Provider pins",
+  "a51e86139453de15": "Environment variables and launch arguments every instance of a provider gets, such as an AI gateway or Braintrust tracing. Every user can read them: keep keys out.",
+  "58d780877c412af9": "Pin a provider",
+  "26dbcb3c50155f9a": "Locked: users can't change these fields.",
+  "5cb47e990d02eaca": "Defaults: fill only what users left empty.",
+  "1002cfed36501377": ["Lock ", ["provider"]],
+  "6e10ea372c3070b4": ["Unpin ", ["provider"]],
+  "1894118c5ac15892": "Nome da variável",
+  "3273214e16e284f5": "Variable value",
+  "3bcdb4aa83c99ebf": "Valor",
+  "959f54a77c421419": ["Remove ", ["variable"]],
+  "9b4cfa3a8ad08c2c": ["Launch arguments for ", ["provider"]],
+  "6dd647ab5f06aad0": "Argumentos de inicialização",
+  "297f415036fbc412": "History",
+  "b1bb6dec4a29209c": "Git and pull requests",
+  "fa3009e5b6a60f25": "Branch, worktree and pull request controls.",
+  "c74470d26f3f9ce6": "Developer tools",
+  "a3d0b01425aad20b": "Terminal, side panels and developer commands.",
+  "f6f0fa0987ea7fe8": "Model picker",
+  "2ecd14f6aa29869c": "The model and effort picker in the composer.",
+  "d9a16d33e4e1e5c7": "Permission mode picker",
+  "f9f4868c0bdc8c6e": "The composer's choice of how much agents may do unasked.",
+  "3ed9c97f8d57c3ee": "Detalhes da thread",
+  "4e71dc9ffc5894a5": "The thread details card.",
+  "224c1377509eb376": "Filtro de projetos da barra lateral",
+  "cb3568ba31f31f9f": "O filtro de projetos da barra lateral e a opção de filtro do menu de threads.",
+  "f546e4b5b011d313": "Seção de threads concluídas",
+  "a26f4b33a0bb7db8": "Threads concluídas continuam pesquisáveis e ainda podem ser abertas.",
+  "7d6b42434ca71ae0": "Connect onboarding and account server management.",
+  "c3bd49592d9caaee": "T3 Chat",
+  "0e0d566b2967f9a0": "The T3 Chat account link tab.",
+  "5f22769ea6e0ca23": "Clientes móveis",
+  "4eea8b3319acab27": "The mobile clients tab in the account menu.",
+  "6d3b4c97176f5fce": "Organization admins manage their organization here after choosing Edit company policy at the top of Settings.",
+  "0232524d6f27437d": "Pin a provider",
+  "6d888da071961105": "No provider is pinned.",
+  "68a76cecbc1e0b6d": "Adicionar variável",
+  "333669142c508e38": "Nothing has changed yet.",
+  "76ca411a671eef05": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "370aafde9ca4f083": "Sign-in is unavailable on this address",
+  "d6c46b326d81fb77": [
+    "Configure a development Clerk key and Relay URL to test ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "sign-in here, or open the hosted app on its production domain."
+  ],
+  "78a1a02732fc74e8": "Sair",
+  "865dcc28f3457471": "Preparing your workspace",
+  "9afd58a30ce73f1c": "Checking your organization membership…",
+  "4e81bb6f0a9af8a7": "Waiting for organization invite",
+  "7a6114928608ed06": "Your account is not a member of an organization yet. Ask your administrator for an invite, or sign in with another account.",
+  "a93e693da4705cae": "Select your organization",
+  "4ab4e519510f20ee": "Choose an organization to open your workspace.",
+  "b45fa730fb6cefa9": "Connecting to your cloud workspace…",
+  "100ae635775a379a": [
+    "Sign in to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1ae29c03bb6af521": "Sign in with your organization account to open your workspace.",
+  "85f313cb85aaf771": "Ativando seu espaço de trabalho…",
+  "53edae4e0e3f12ca": "Could not prepare your workspace.",
+  "85f6773617da0762": "Cloud workspaces are unavailable on this relay.",
+  "782fff46e5fd792e": "Opening your workspace…",
+  "83b1fd87c572724d": "You are offline. Reconnect to open your workspace.",
+  "8329d03e9a26ff75": "Could not reach the workspace relay.",
+  "3878b9dab0426262": "Checking your workspace…",
+  "51516c84ee7fc8a8": "The policy has a value that is not valid.",
+  "5b5b6558fc0e40ab": ["The policy service answered HTTP ", ["status"], "."],
+  "444236f6bf7ec10e": "Someone saved the policy after you opened it. Reload to see their version.",
+  "311b5c588ed9a717": "Você não tem permissão para salvar a política desta organização.",
+  "665933dd233bc4e6": "Entre novamente para salvar a política desta organização.",
+  "7f29eb59d50e5246": "Entre para gerenciar esta organização.",
   "76711c22a3f59fcb": "A API da área de transferência não está disponível ao copiar o relatório de erro.",
   "7a679c7892b828b7": "Falha ao copiar o relatório de erro para a área de transferência.",
   "207c38a9d85f6d9a": "Ocorreu um erro inesperado no roteador.",
@@ -9126,6 +9402,7 @@
     },
     " para alterar as configurações."
   ],
+  "c9c44e38504cc5ab": "Your organization has not made any settings pages available here.",
   "886648d451e3a22e": "A pré-visualização é exclusiva do desktop",
   "5941315e5a7107f4": "Abra o T3 Code no app para desktop para usar a pré-visualização no app.",
   "ea57f4b5a0a6b25f": [
@@ -9177,7 +9454,6 @@
   "540fd44cfe628730": "Falha ao carregar o estado do WSL.",
   "857a246a038cdef7": "O projeto não apareceu no app para desktop.",
   "408c27891222a45e": [["organization"], " desativou os dados de uso do produto."],
-  "004b2b37fbbf025e": ["Gerenciado por ", ["organization"], "."],
   "32fc030f2962f0cf": "Conecte-se a este servidor para verificar as versões.",
   "14cba9a2080ebbc9": "Este servidor não permite consultas ao registro. Atualize-o antes de trocar de canal.",
   "5d381e48fec89417": "Não foi possível verificar o registro npm deste ambiente. Verifique a conexão e as configurações do registro.",
@@ -9395,10 +9671,12 @@
   "9589508432b3f913": "Clique na citação para tentar novamente.",
   "6d81f52fa8882a54": "O texto citado mudou",
   "e6314752a98ebf43": "Mostrando a resposta de origem. A citação salva não mudou.",
+  "f6b33f6c6ccc404d": "Ações da seleção",
   "ffabe82493bb2edc": "A seleção é longa demais para citar",
   "9e1e62e0dcb6c4a6": "Citar a seleção no editor de mensagens",
   "3f14c9a413fb5094": "Encurtar seleção",
   "66181bbbc33b88fc": "Citar",
+  "a64fc1719e73c34e": "Ler a partir daqui",
   "b4e94c16db1d9373": "subagente",
   "a296bc3c238859b9": "comando",
   "b6ef047cb7b6c0dd": "monitor",
@@ -10065,7 +10343,6 @@
       "v": "v"
     }
   ],
-  "9bbecec926c3b695": "Tentar novamente",
   "de5331276861cb54": "Copiar mensagem",
   "4e61e6a74e395adc": [
     [
@@ -10079,6 +10356,7 @@
   ],
   "42b5d2e261922d73": "Tentativa substituída",
   "c2cd1abeed1da46d": "Compactação do contexto",
+  "96596a9c1cf43dcc": "Não foi possível ler em voz alta",
   "b155a9a21242207e": "Contexto de",
   "fe3b3460786d3529": "Subagente de",
   "06eaa31e4413f4f0": "Abrir a thread principal",
@@ -10343,6 +10621,16 @@
   "de5c52c3f47ff209": "Enviado pelo T3 Code",
   "ded43a280aed9f20": "Abrir thread",
   "7635dd64bbbe10ec": "Abrir automação",
+  "a5f0bcfda41e0b8c": "Retomar leitura",
+  "945aec5c9eb93728": "Pausar a leitura",
+  "e8390228d598643b": "Ler em voz alta",
+  "da71f3e542e592d1": "Preparando a leitura",
+  "93efe2d31392f93f": "Pausada",
+  "1651b2b4470b3502": "Lendo em voz alta",
+  "ee5965c6551e270b": "Ir para o trecho atual",
+  "3156457de567e2e3": "Velocidade de leitura em voz alta",
+  "88e63f144acff25e": "Parar leitura",
+  "912fdb97fe4427d7": "Cancelar geração de voz",
   "6f0e108a57a89d78": "Pull requests indisponíveis",
   "41a63028636d3638": "Atualize o servidor do T3 Code deste ambiente para navegar pelos pull requests.",
   "9d4dd7d1d3c2c1bf": "Issues indisponíveis",
@@ -10479,7 +10767,6 @@
   "bc4f9e0dbf9ed78b": [["item"], " devolvido ao lugar."],
   "0e88ab9f5175886c": [["item"], " solto em ", ["target"], "."],
   "01c4c228140e4c4d": ["Mover ", ["name"]],
-  "3ed9c97f8d57c3ee": "Detalhes da thread",
   "43c5fbd02c6f330a": "Mostrar menos",
   "28d123ab4d64cf98": [
     "Mostrar mais ",
@@ -10502,6 +10789,27 @@
   "0d10fae8b000d03a": ["Responsáveis: ", ["names"]],
   "42f634397f3960aa": "Mostrar nos detalhes da thread",
   "e3738ef0423ddfe7": "Redefinir para o padrão",
+  "378baf0052fef265": [
+    ["free"],
+    " livres em ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " disco"],
+        "other": [["count"], " discos"]
+      }
+    ]
+  ],
+  "0ac46648469c172c": [["used"], " / ", ["total"], " usados (", ["percent"], "%)"],
+  "dad537d19fd2b20d": [["free"], " livres de ", ["total"]],
+  "db135655b9ec1f23": [["percent"], "% usado · 1 disco · ", ["name"]],
+  "5e392fe6184a9cfd": [["percent"], "% usado"],
+  "6e3c8364346c2462": ["Quase sem espaço em disco · ", ["free"], " livres"],
+  "73c1c19ec2b2398d": "Quase sem espaço em disco",
+  "dc7dde9e5aa8c55e": "Os agentes falham quando o disco enche. Libere espaço ou remova worktrees sem uso.",
+  "58a95270c996a4c9": ["Pouco espaço em disco · ", ["free"], " livres"],
+  "8c4d63afc3ec27fc": "Pouco espaço em disco",
   "6db1a671fe0d556c": "Carga da máquina",
   "a249c54a2e2de3b4": "CPU",
   "15166c1be00d83be": "Indisponível",
@@ -10520,6 +10828,7 @@
   "1c528b5b00db717f": [["available"], " disponíveis"],
   "2a38ecc77815d9a8": "Os agentes ficam esperando enquanto o sistema libera memória.",
   "b4d3e3d43fd03323": "Disco",
+  "41301931ddd142c7": [["used"], " de ", ["total"], " usados, ", ["free"], " livres"],
   "8ab1235557b08956": "Escolha o que mostrar",
   "f3e7ef7251a8e6f4": "Adicionado ao editor de mensagens",
   "14f9582ca9470f21": "A tarefa está no editor de mensagens. Revise e envie.",
@@ -11383,12 +11692,13 @@
   "d20f79d41609a48e": "Bloco de código do chat",
   "31b60d3150b19482": "Esta pergunta não aceita anexos.",
   "ae7c801438d57a3c": ["Não foi possível ler '", ["name"], "' como imagem."],
-  "422734bb99eac85f": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' não é um tipo de imagem compatível. Anexe imagens GIF, HEIC, HEIF, JPEG, PNG ou WebP."
   ],
+  "019717b4c58809c6": ["'", ["name"], "' é grande demais para anexar, mesmo após a compressão."],
+  "422734bb99eac85f": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
   "d4e09351930b6f94": ["'", ["name"], "' está vazio ou não pôde ser lido."],
   "c6ccb0295c76cfbb": ["Colagem grande anexada como ", ["name"]],
   "e21de5544877528d": [
@@ -11397,7 +11707,6 @@
     ["shortcut"],
     " para manter uma colagem grande no texto."
   ],
-  "019717b4c58809c6": ["'", ["name"], "' é grande demais para anexar, mesmo após a compressão."],
   "0fcedfe017ea763a": [
     "Não foi possível restaurar ",
     ["names"],
@@ -11672,7 +11981,6 @@
   "d00ce5f6ca7e5cb0": "Notificações push",
   "6c0a71b163b635a6": "Atividades ao Vivo",
   "acde508d4b005bc8": "Carregando clientes móveis",
-  "5f22769ea6e0ca23": "Clientes móveis",
   "e3fdf96d0915cc82": "Dispositivos móveis que recebem notificações dos seus ambientes.",
   "fe4e834cd36123fe": "Nenhum cliente móvel",
   "3260726e13a6882b": "Instale o T3 Code no seu celular e entre no T3 Connect para receber notificações push e Live Activities.",
@@ -11850,6 +12158,46 @@
   "caaf2ca5395728f5": "Não mostrar novamente",
   "fb4516dffeebe159": "Concluído",
   "a4461ecfdea68985": "Nenhum outro ambiente foi publicado na sua conta ainda. Publique um a partir de outro dispositivo e ele aparecerá aqui.",
+  "f86e7e678621647e": "Não foi possível adicionar a máquina",
+  "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
+  "d87189f4efe88d9a": "Tente novamente em instantes.",
+  "cd54512f1e4f9f95": "Máquinas aguardando entrada",
+  "d0f0ffdbc8828415": [
+    "Informado: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "e68641b96cc3941d": [
+    "Visto de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8993e80e33c44b6": [
+    "Solicitado ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Rejeitar",
+  "826346d0d6895dd7": "Adicionar máquina",
+  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
+  "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
+  "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
   "1a8f76b3aee18b3c": "Verificando a instalação atual",
   "eff1b91c43c2b398": "Aguardando o instalador",
   "5e9af86ca862bfd6": "Baixando o cliente do relay",
@@ -11903,6 +12251,7 @@
   "2851d4a61427a90d": "Seus túneis acabaram (eles custam dinheiro para nós).",
   "923433741e1c10a2": "Conectado",
   "55deb73d09aefc3a": "Aguardando aprovação…",
+  "c456e4e6bc389d59": "Ativando…",
   "54749e4dbf685fcb": "Reconectando…",
   "98d972592024c01a": "Não foi possível abrir o link",
   "66c2203e8ec53f5e": "Não foi possível adicionar o backend",
@@ -12209,6 +12558,7 @@
   "5795a0816a769bb2": "Mostrar o código HTML",
   "e72b61666a3eb635": "Mostrar a página renderizada",
   "66251caf5c62b282": "Não foi possível carregar este arquivo.",
+  "13d102953829974d": "Não foi possível copiar o arquivo",
   "17152036324b3d69": "Não foi possível carregar o arquivo. Tente novamente.",
   "844e7289a3f27db4": "Não foi possível salvar o arquivo",
   "6c987c36a20ce867": "Tente novamente.",
@@ -12219,7 +12569,6 @@
   "cd5b9b44450869c0": "Ativar quebra automática",
   "ee361b7450085f83": "Copiar pré-visualização",
   "537ec701af9e7cd6": "Copiar conteúdo",
-  "13d102953829974d": "Não foi possível copiar o arquivo",
   "54367c72c33f08aa": "Aguarde o arquivo terminar de carregar antes de copiar.",
   "194297f5a3784c22": "Preparando o arquivo…",
   "875b2caa1031dd9a": "Salvar arquivo",
@@ -12305,7 +12654,6 @@
   "8fb4451717425201": "Pré-visualização do vídeo",
   "2d65ecab1d4b2e9e": "Prévia de áudio",
   "6b15826a94660c9d": "Pausar narração",
-  "e8390228d598643b": "Ler em voz alta",
   "db2ceba8607de735": "Não foi possível reproduzir a narração.",
   "23bbde5000dbfcac": ["Capítulo ", ["number"]],
   "2eadad21918d4f2e": "Capítulo anterior",
@@ -12800,7 +13148,6 @@
   "f73cafb0c66c7b0e": "Atribuídas a mim",
   "ad695bcabf50c396": "Abertas por mim",
   "8da8a448c6efc2b2": "Que me mencionam",
-  "29d8b88c443dab1f": "Atualizados recentemente",
   "b09ad1ea73a1d76c": "Mais recentes",
   "ee07a37a7d4fa36f": "Falha ao carregar a próxima página.",
   "2efc3a752cd1f1d3": [
@@ -13001,11 +13348,12 @@
   "4c55f95d7bf70897": "Não foi possível ler as configurações",
   "a88b5d1676f9a308": "Ainda conectando",
   "a57764994115b134": "Não foi possível carregar suas configurações salvas.",
-  "ea18b97c64846a15": "O T3 Code não conseguiu confirmar este workspace.",
-  "cc423ba542c74378": "Recarregar",
+  "b7722cd6ffa797d8": ["O ", ["appName"], " não conseguiu confirmar este workspace."],
   "148cf2b3cf1dc68a": "A API da área de transferência não está disponível ao copiar o código de login.",
   "462408c0af7ee994": "Não foi possível copiar o código de login para a área de transferência.",
+  "b9c52595a28114dd": "Não foi possível instalar.",
   "9b69b797e414b981": ["Não foi possível iniciar o login em ", ["agent"], "."],
+  "c870f332717d2183": "Não foi possível fazer login. Tente novamente.",
   "4591b4cd227d043e": "Instalado · a seguir",
   "0275eb1124b6ad4a": "A seguir",
   "8eacea665a81477b": "Não configurado",
@@ -13015,12 +13363,10 @@
   "263bbf1f89b24081": ["Instalando · ", ["downloaded"], " de ", ["total"], " MB"],
   "dda722035074c27b": ["Etapa ", ["step"], " de ", ["total"]],
   "b7a51955fca275ca": ["Cancelar configuração: ", ["agent"]],
-  "c870f332717d2183": "Não foi possível fazer login. Tente novamente.",
   "8301f8ff80b05204": "Não foi possível abrir a página de login. Copie o link e abra-o no navegador.",
   "fca4fee455eb9f83": ["Instalado · ", ["version"]],
   "621605b2a21e3ef5": "Instalado",
   "f05e14274ba999ff": ["Instalar ", ["agent"]],
-  "b9c52595a28114dd": "Não foi possível instalar.",
   "3cb18bcc0f51cfd2": "Iniciando o instalador oficial…",
   "fafa2027faa4bc6f": "Instala com o instalador oficial.",
   "1f9bc880de61009e": "Instalar",
@@ -13032,8 +13378,8 @@
   "30e0e6c6c14637ab": "Login interrompido.",
   "1dc0940634d324a9": "Preparando a página de login…",
   "7b87ecd5d1497d56": "a página de login",
-  "e960190b2d7ffefd": [["host"], " aberto"],
   "32f61b4fa30d9d3e": ["Entre em ", ["host"]],
+  "e960190b2d7ffefd": [["host"], " aberto"],
   "f1163af4ee00a757": [
     "Termine de entrar em ",
     ["host"],
@@ -13238,10 +13584,15 @@
   "41c978af6006ea19": "Mais agentes no ACP Registry",
   "2e2db5059c528f47": "Navegar",
   "53d6f3510e1d2505": "Traga seus projetos",
-  "01c6bbc1f4d6794d": [
-    "O T3 Code pode ler seu histórico de sessões do ",
+  "9a104df0a71d6dd8": [
+    "O ",
     {
       "i": 1,
+      "v": "v"
+    },
+    " pode ler seu histórico de sessões do ",
+    {
+      "i": 2,
       "v": "v"
     },
     " para encontrar as pastas em que você trabalhou e seus remotos git."
@@ -13413,7 +13764,6 @@
   "6ed1357c34d130ae": "Confirmar que o servidor de desenvolvimento está rodando",
   "8dde65fb15633837": "Abrir no navegador do ambiente, que acessa a rede dele",
   "a7cc5ea7388fc0bd": "Verificar o proxy e o firewall",
-  "c8e5d8e9e51be6fb": "Recarregar",
   "765a5bd90b0d110e": "Perfil removido",
   "3e2baa73d40b4fe6": "Não foi possível abrir este endereço",
   "c51251c6922d0597": "Digite uma URL http ou https.",
@@ -14205,6 +14555,18 @@
     " em um worktree próprio, com uma thread aberta nele."
   ],
   "8c5f332ff347a550": "Checkout pronto",
+  "34bb5bc6948a02bf": [
+    "Não foi possível carregar a atividade ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de alteração",
+        "mr": "do merge request",
+        "other": "do pull request"
+      }
+    ]
+  ],
   "1517e82329a0bdd1": ["Excluir o branch ", ["branch"], "?"],
   "c4d6af780a065085": [
     "Isso exclui ",
@@ -16243,7 +16605,6 @@
     " para usar o ditado do OpenRouter."
   ],
   "d7acad5dde4c1d1b": "Verificando se há uma chave de API…",
-  "8257030da7a4ad4e": "Modelo",
   "e3202f9db28aaf1c": [
     "Peça a um administrador de ",
     {
@@ -16490,6 +16851,8 @@
   "4014c9f0505a6337": "As informações de exposição na rede não estão disponíveis.",
   "49811d498a77ce28": "Ambiente principal",
   "7174ec78d27b54d4": "Mais ações para esta máquina",
+  "70cf445fcddd0a13": "Desafixar",
+  "a0264063c718257f": "Fixar",
   "32f50e2de26da758": "Versão",
   "7bc4713b617218c1": "servidor",
   "a6fb12d3c1a0859c": "Tentar atualizar novamente",
@@ -16551,6 +16914,8 @@
   "2a0148ea9068a814": "Porta HTTPS",
   "7f4f2ba57d3d1c76": "Informe uma porta de 1 a 65535.",
   "82af9c66caf2f40c": "Endpoint HTTPS",
+  "3f48a92617b7e6ce": "Fixados",
+  "f505b62311ba6476": "Outros ambientes",
   "7925ae502ce5cf55": "valor",
   "ed9c8f4da4edf8e3": "Valor da opção",
   "05464c1206795a4e": "Rótulo da opção",
@@ -17662,8 +18027,6 @@
   "29dd981bf838aad1": "Só se o cliente tiver um",
   "a09e9567c6f08d66": ["O T3 Code não mantém estas configurações: ", ["settings"], "."],
   "be21b2f58d2e4c60": "Nome do cabeçalho",
-  "1894118c5ac15892": "Nome da variável",
-  "3bcdb4aa83c99ebf": "Valor",
   "427ae6ae4b00ea39": ["Valor do cabeçalho ", ["name"]],
   "9d81377ebcc1ad8c": ["Valor de ", ["name"]],
   "305dbd9eab931373": "Remover cabeçalho",
@@ -17675,7 +18038,6 @@
   "6447d18e36447191": "Cabeçalhos",
   "9cdd790f59a62a8e": "Variáveis de ambiente",
   "c9ecf66bcd100d79": "Adicionar cabeçalho",
-  "68a76cecbc1e0b6d": "Adicionar variável",
   "51084dc8b78ed141": [
     "Escreva ",
     {
@@ -17732,6 +18094,17 @@
   "9c44d877725e13a7": "Conecte-se ao seu servidor pelo celular ou tablet.",
   "a70037f5ab490816": ["Link da ", ["store"]],
   "cdcdc54a444a3636": "Escaneie com a câmera do celular.",
+  "4d8e39af5dac3ee2": "Todos os idiomas",
+  "a08041ce01ad26cd": "Pesquisar modelos",
+  "09239b357ef4f844": ["Filtrar por idioma: ", ["languagesLabel"]],
+  "8718916fbebbc891": "Pesquisar idiomas",
+  "77dce8bc4cb85009": "Navegar pelos modelos por idioma",
+  "ef01f3dbff322a51": ["Ordenar e filtrar modelos: ", ["sort"], ", só baixados"],
+  "4b3d0128311d3d2f": ["Ordenar e filtrar modelos: ", ["sort"]],
+  "dc4980666a27677e": "Todos os idiomas",
+  "111dbc8f88feacff": "Nenhum idioma corresponde.",
+  "003aa9115365f752": "Ordenar por",
+  "736406a96ddadcd8": "Só baixados",
   "3f2d35c74165d3fb": [
     "Não recomendamos gerenciar várias contas ",
     {
@@ -17751,6 +18124,16 @@
   "ef17f1556922239b": "As notificações não estão disponíveis neste navegador. A opção só som continua disponível.",
   "9ee6f063bf6f5ed6": "Permita notificações nas configurações do navegador ou do sistema e escolha esta opção novamente. A opção só som continua disponível.",
   "492e983fffbd2d95": "Notificações de threads",
+  "09b131a81b2a523b": "Não foi possível iniciar o login com o OpenRouter. Tente novamente.",
+  "02157f2744ed96c4": "O OpenRouter não aceitou este login. Entre novamente.",
+  "293d38ac52586556": "Não foi possível acessar o OpenRouter. Tente novamente.",
+  "e395a22746810e5d": "Este login do OpenRouter expirou. Entre novamente.",
+  "f4abbd30baa9742f": "O OpenRouter não aceitou este código. Entre novamente.",
+  "3b93e2367d454a12": "Código do OpenRouter",
+  "efe494823426a7f9": "Entrar novamente",
+  "fa06965dfd9ea0d0": "Entrar com o OpenRouter",
+  "afbadb4e8f9cf280": "Conclua o login no OpenRouter e depois volte aqui.",
+  "394673f8222519ae": "ou cole uma chave de API",
   "6fecb28c9edcca49": [
     "A requisição do manifesto de licenças falhou com o status ",
     ["status"],
@@ -17913,7 +18296,6 @@
   "8ae0bbf23e82945a": "Checkouts",
   "93b7ec1b229a1891": "As configurações compartilhadas exigem permissão para alterar todos os checkouts deste grupo.",
   "89d42b4f72b4fa15": "Esta conexão não pode alterar este projeto.",
-  "1381f649a54865d2": "Nome",
   "82b10d50406f35b8": "O nome compartilhado deste grupo de projetos na barra lateral e nas listas de threads.",
   "5c0bce378e4ca231": "Redefinir o nome do projeto para o padrão",
   "6776ca527dd2a19f": "Redefinir o ícone do projeto para o padrão",
@@ -18031,7 +18413,6 @@
   "366e370da9d8b04c": "Abrir navegador",
   "50c877d9fa8db3ec": "Copiar link de login",
   "663df6ba60de573b": "Abrir documentação",
-  "78a1a02732fc74e8": "Sair",
   "cc3ba9e67fbfaf2b": [
     "Digite o código",
     " ",
@@ -18164,7 +18545,6 @@
   "f3208165e06efd92": "Mover para baixo",
   "b6ad307ba765d6f4": "Editar nome e opções",
   "082c6baa31baf1c7": "Remover modelo personalizado",
-  "6dd647ab5f06aad0": "Argumentos de inicialização",
   "1133859d617c8eea": "Caminho do CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Compactar automaticamente após",
   "7fd508716da071e1": "Compactar threads ociosas",
@@ -18325,6 +18705,163 @@
   "db1e3734340dd332": "Não foi possível salvar a permissão de roteamento de pull requests",
   "e91d7f236678f00d": ["Roteamento de pull requests de ", ["environment"]],
   "ae4761ddc038b102": "As máquinas em que você confia aqui podem ler dados de PRs pelo acesso ao controle de versão umas das outras. Ative nas duas máquinas. \"Ler e agir\" pode usar permissões mais amplas que as da máquina dona delas. Isso vale só para este dispositivo.",
+  "06b1ecea7b15828d": ["Ler respostas em voz alta com ", ["name"], "?"],
+  "bee4ec4cd3cfddf7": "Atualizar a chave mantém a leitura em voz alta ativada.",
+  "d714166664a03cf0": [
+    "Todos que usam ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " para ditado ou leitura em voz alta em ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    " perderão o acesso."
+  ],
+  "6a2aa7285096e11d": [
+    "As respostas que você reproduz são enviadas à ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " por meio de ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    ", que cobra na chave de API dele. A chave é compartilhada com o ditado."
+  ],
+  "82c3fa468dc6423c": [
+    "Conecte-se a ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " para continuar."
+  ],
+  "b0900f4938210634": "Chave de API",
+  "0387aace40c65bee": ["Parar de usar seu arquivo ", ["name"], "; o arquivo continua no disco"],
+  "d810ec7c6078968a": ["Excluir ", ["name"]],
+  "d36051f565e7adbe": "Não foi possível baixar o modelo. Verifique a conexão e o espaço em disco do ambiente.",
+  "0a75e07822f0a9dc": "Não foi possível alterar o modelo. Tente novamente.",
+  "b04636a77e7686a9": "Recomendado",
+  "d7a188a723ac7d5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " idioma"],
+        "other": [["count"], " idiomas"]
+      }
+    ]
+  ],
+  "382b5d1725db7488": ["Progresso do download de ", ["name"]],
+  "43585b71a2f6edd2": "Verificando download…",
+  "f3df412f1662e110": [["percent"], "% baixado"],
+  "635dac88b4f0e978": ["Cancelar o download de ", ["name"]],
+  "71c234bec79ffadf": "Sincronização de palavras",
+  "3c7e71927fd34fac": "Acompanha exatamente cada palavra falada e começa a ler bem na palavra que você escolher. Sem ela, o destaque é estimado. O modelo é apenas para uso não comercial.",
+  "6824eba4ad58e35a": "Cancelar o download da sincronização de palavras",
+  "6914a3bab90407f8": "Excluir o modelo de sincronização de palavras",
+  "28b12cbfd2d8ff59": ["Baixar ", ["size"]],
+  "5980af7915ca477f": "Nenhum arquivo de modelo de voz foi encontrado nesse caminho.",
+  "f604a0ac7b8d5637": "Caminho de um arquivo ou pasta de modelo que já está neste ambiente",
+  "18cdcfdb859e8bde": "Já baixou em outro lugar? Cole o caminho do arquivo ou da pasta do modelo",
+  "4c322a734555389a": "Menores",
+  "7cf85962765685ae": "Baixado uma vez no ambiente selecionado, que lê as respostas sem que o texto saia dele.",
+  "5022f68899d7f68b": "Pesquisar modelos de voz",
+  "a895ce2cca36dcc5": "Modelos de leitura em voz alta",
+  "885e0aee8c35a656": "Não foi possível carregar os modelos de voz. Verifique o ambiente selecionado e a configuração do provedor.",
+  "261386581f512a13": "Provedor de voz",
+  "9ed2e7d282523c0e": [
+    ["environment"],
+    " não tem uma chave de API da ",
+    ["company"],
+    ". Adicione uma com o botão de chave."
+  ],
+  "effc8d20d853fff8": [
+    "Este ambiente não tem uma chave de API da ",
+    ["company"],
+    ". Adicione uma com o botão de chave."
+  ],
+  "281d3070965b1ad3": "Leia respostas concluídas com o botão de reproduzir ao lado de Copiar. Provedores hospedados recebem o texto pelo ambiente selecionado; um modelo local é executado nele.",
+  "6245b7bc0bbe2c25": "Provedor de leitura em voz alta",
+  "2852779774344558": "Ambiente escolhido (indisponível)",
+  "53e6bb4bce806746": "ambiente indisponível",
+  "16686b85fec51704": "Vozes do sistema",
+  "dae732e30148d98c": "Desativado",
+  "d5d3f2346f187a20": "Gerenciar chave de leitura em voz alta",
+  "b4ce3aedbbaf7da7": "Modelo",
+  "22ad648f364e866c": ["O modelo da ", ["company"], " que lê as respostas em voz alta."],
+  "46358e5ef2c56554": "Modelo de leitura em voz alta",
+  "19e2a9ff13a49122": "Voz",
+  "eebf4c72cea52c81": "Um valor vazio usa a voz padrão do provedor.",
+  "3a00471c7a24c9ca": "Padrão",
+  "191adbb054026bc0": "Voz de leitura em voz alta",
+  "97f5396b2104de65": "Pesquisar vozes",
+  "95392c8b9041ca83": "Voz padrão",
+  "b971c34c2a6001c1": "Velocidade",
+  "b406fdff78ca6204": "Velocidade de reprodução.",
+  "06159fe223ae0433": "Pular blocos de código",
+  "8e581086faee8a75": "Lê o texto e os identificadores em linha sem narrar os blocos de código.",
+  "a7ed9f047a895afc": "Pular blocos de código ao ler",
+  "c4bc14284dfb850e": "Prévia",
+  "327315889483ee44": "Reproduz uma amostra curta com o provedor de voz selecionado.",
+  "184c28e16922152d": "Este é o T3 Code. A resposta do seu agente está pronta para ser lida em voz alta.",
+  "95be9183d2878d55": "Parar prévia",
+  "92d17671e6a4dff8": "Reproduzir prévia",
+  "41713934f94f2521": [
+    "Usando seu arquivo em ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bff944189ba9c100": "Baixar",
+  "b3976c9787134fd1": "Selecionado",
+  "f4c5cba0cd5dbb68": "Usar modelo",
+  "0b5ab0399461fdbd": "Usar existente",
+  "b2ae5ae37b088f1b": "Nenhum modelo corresponde.",
+  "3b7e02db063aee0c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "c": [
+        "via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ],
+      "i": 2,
+      "t": "span"
+    }
+  ],
+  "26aafec418058787": "Neste dispositivo",
+  "23196cabaa71f1da": "Em um ambiente",
+  "0380a55af2abd035": [
+    "Nuvem via ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6793112a0a873441": "Gerenciar chave",
+  "172bd168010e1783": "Nenhum modelo de voz corresponde.",
+  "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
   "add9fe899cdbb545": "Conecte-se a este ambiente para renomeá-lo.",
   "b628f596e7e9e45d": "Atualize o T3 Code neste ambiente para renomeá-lo.",
   "d9b307729a2ddeaf": "Nome da máquina",
@@ -18530,6 +19067,8 @@
   ],
   "356a351409aa54b5": ["servidor ", ["label"]],
   "7c16da895b8f6c2a": "Atualizar",
+  "36fe056f9e13d36f": ["Desafixar ", ["label"]],
+  "b71568956ab7ff02": ["Fixar ", ["label"]],
   "b0c86b3130480d20": ["Desligar ", ["label"]],
   "84cc62623bcaa084": ["Ligar ", ["label"]],
   "9e36adf4dc5897ed": "Desligar",
@@ -18577,7 +19116,6 @@
   "5f669fd5872b89f4": "Reter requisições de webhook enquanto este ambiente está offline",
   "3d1d92c9a884cd2a": "Exigir aprovação de novos dispositivos do T3 Connect",
   "3bcb3fc1a1c35db7": "Sua sessão não tem permissão para gerenciar o acesso.",
-  "02e1b594e2acb6ed": "T3 Connect",
   "74e07ef595e2da40": "Para editar estas configurações, pareie esta conexão com as permissões View relay e Manage relay.",
   "381a8aa201ad37bb": "Clique em “Adicionar ambiente” para parear outro ambiente ou conecte um pelo T3 Connect.",
   "65bd4de1da736b95": "Clique em “Adicionar ambiente” para parear outro ambiente.",
@@ -18629,7 +19167,6 @@
   "5c31830a0107114a": ["Excluir \"", ["title"], "\"?"],
   "916cac37cfe13e64": "Isso não pode ser desfeito.",
   "b0526919863fa87e": "Não foi possível atualizar a tarefa agendada",
-  "93efe2d31392f93f": "Pausada",
   "1c4e8f979f5fe1f0": "Aguardando",
   "9eef6c4b1c023fee": ["Ativar ", ["title"]],
   "8e922e5211799412": ["Ações de ", ["title"]],
@@ -19149,7 +19686,6 @@
   "a468efeb1dea3419": "Inspecione processos, uso de recursos e logs neste ambiente.",
   "87cd79254ab0a7e9": "Inspecione processos, uso de recursos e logs em um ambiente por vez.",
   "191fbce0f977ee6b": "App",
-  "479399190a553894": "Organização",
   "515276a96c03e6f4": [
     "Este ambiente é gerenciado por ",
     ["organization"],
@@ -20227,7 +20763,6 @@
     ]
   ],
   "62ed9af1f3e53073": "Salvar e continuar",
-  "a08041ce01ad26cd": "Pesquisar modelos",
   "9ad488fdfbc6d6b0": ["Não foi possível carregar os modelos de ", ["name"]],
   "58515932773d9d0e": ["Modelos de ", ["name"]],
   "b396d0685d40620a": "Não foi possível carregar a lista de modelos.",
@@ -20278,7 +20813,6 @@
     " respondeu. Funciona."
   ],
   "74718b8533319acb": "Segue o modelo de geração de texto",
-  "b2ae5ae37b088f1b": "Nenhum modelo corresponde.",
   "726e44c1a56e4a44": "Fundo",
   "89d6e86f80c8fc6b": "Fundo da barra de ferramentas",
   "27fa2e889df0f1ce": "Texto da barra de ferramentas",
@@ -20292,6 +20826,12 @@
   "7bb03b6223c421ed": "Fundo de aviso",
   "01ae7bfcc27aa6eb": "Texto de atualização",
   "d724ac4919368a30": "Fundo de atualização",
+  "2e9b4061f35af98f": "Success text",
+  "806b1d91a793e248": "Success background",
+  "e1ac1a196deee3c0": "Info text",
+  "9a1f4a02e7cfc03b": "Info background",
+  "b746c0394790307e": "Guest text",
+  "def46032348f5902": "Scrollbar hover",
   "3c8d7447f0ca2b4e": ["Matiz de ", ["label"]],
   "d4e97aac7756bb9e": ["Valor hexadecimal do seletor de ", ["label"]],
   "62f9b4da00c123a0": ["Valor RGB do seletor de ", ["label"]],
@@ -20342,6 +20882,12 @@
   "5351d8c32e601f49": "Seleção da barra lateral",
   "4206a8260db40259": "Fundo do terminal",
   "921e608e5fef7ef6": "Erro",
+  "fa69b250c9420db8": "Success",
+  "c7bb52978e14514f": "Info",
+  "ab3eb29c2afd79f9": "Needs input",
+  "d60b6b409d88cae5": "Merged",
+  "db2583dc7fc91754": "Tool error icon",
+  "e01a2037d0199077": "Scrollbar",
   "f9dacebb4b0c056b": [
     "“",
     ["label"],
@@ -20637,6 +21183,7 @@
   "aa30e856573729b0": "Blocos de código, diffs, pré-visualizações de arquivos e o terminal.",
   "08b028810a47dcf4": "Tipografia",
   "a1fdf30827883729": ["Família de ", ["title"]],
+  "41455f3acdf7c6c2": "The organization's policy can't set this.",
   "f185179de4cad4e1": [
     "Não foi possível encontrar a versão mais recente de ",
     ["label"],
@@ -20681,7 +21228,6 @@
   "c40923cf1430cbfe": "Após 10 minutos",
   "4bd1a474bd649f6f": "Após 15 minutos",
   "cbf46839bd191a3b": "Após 1 hora",
-  "b04636a77e7686a9": "Recomendado",
   "2f66d69eba48ff4c": "Mais rápido",
   "f354124cf85736d0": "Mais preciso",
   "d6680863aecd5aad": "Equilíbrio entre precisão e velocidade para os idiomas selecionados nos benchmarks de referência do Handy.",
@@ -20691,22 +21237,6 @@
   "a7e74fc6f2e96237": "Mostra as palavras no seu rascunho enquanto você fala, antes de a gravação terminar.",
   "0e49a875f4e8853c": "Traduzir",
   "e8ec4ed1bb30bb41": "Pode escrever texto em inglês a partir de fala em outro idioma. Ative Traduzir para o inglês para usar.",
-  "d7a188a723ac7d5a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " idioma"],
-        "other": [["count"], " idiomas"]
-      }
-    ]
-  ],
-  "382b5d1725db7488": ["Progresso do download de ", ["name"]],
-  "43585b71a2f6edd2": "Verificando download…",
-  "f3df412f1662e110": [["percent"], "% baixado"],
-  "635dac88b4f0e978": ["Cancelar o download de ", ["name"]],
-  "0387aace40c65bee": ["Parar de usar seu arquivo ", ["name"], "; o arquivo continua no disco"],
-  "d810ec7c6078968a": ["Excluir ", ["name"]],
   "07eef13e9bd59a25": "Adicione palavras separadas por vírgulas",
   "79bd76f73cb78738": ["Adicionar uma palavra ou frase ao ", ["label"]],
   "77c7740b0f77268b": ["Alias de ", ["term"]],
@@ -20742,21 +21272,14 @@
   "41672160686ac197": "Descarregar modelo",
   "df473787d3255703": "Libera a memória do modelo no ambiente depois que ele fica ocioso.",
   "8b1eae2b2d097c84": "Não foi possível alterar quando o modelo é descarregado",
-  "4c322a734555389a": "Menores",
   "7093490e3e3d7f13": "Mais precisos",
   "b0666712d61dddd1": "Mais rápidos",
-  "4d8e39af5dac3ee2": "Todos os idiomas",
   "49948e775d2c43a0": ["Este ambiente não consegue transcrever áudio: ", ["reason"], "."],
   "5dfc522fe7e3f728": [
     "As notas e os segundos por 30 s usam a ",
     ["tier"],
     " de referência do Handy, não o seu hardware. Selecione idiomas para ver recomendações equilibradas."
   ],
-  "09239b357ef4f844": ["Filtrar por idioma: ", ["languagesLabel"]],
-  "8718916fbebbc891": "Pesquisar idiomas",
-  "77dce8bc4cb85009": "Navegar pelos modelos por idioma",
-  "ef01f3dbff322a51": ["Ordenar e filtrar modelos: ", ["sort"], ", só baixados"],
-  "4b3d0128311d3d2f": ["Ordenar e filtrar modelos: ", ["sort"]],
   "23604cafef636979": ["Mais precisos em ", ["language"]],
   "fe315230bfb476ef": "Modelos de transcrição",
   "75aebd806f505fd2": "Não foi possível baixar o modelo",
@@ -20764,8 +21287,6 @@
   "d3d4ee48c1a1c271": "Não foi possível cancelar o download",
   "61dcc4eb4e4ea337": "Não foi possível excluir o modelo",
   "fcd0d677469f083a": "Não foi possível usar um modelo desse caminho",
-  "f604a0ac7b8d5637": "Caminho de um arquivo ou pasta de modelo que já está neste ambiente",
-  "18cdcfdb859e8bde": "Já baixou em outro lugar? Cole o caminho do arquivo ou da pasta do modelo",
   "798b900ac3d8496c": "Aguardando o ambiente se conectar",
   "87f5a4a50c13781c": "Transcrição de teste",
   "8315d9aff8b15b04": "Nenhuma fala reconhecida. Tente novamente.",
@@ -20783,8 +21304,8 @@
     " não consegue transcrever áudio localmente. Escolha outro destino."
   ],
   "74f386d545336418": "Onde sua fala é convertida em texto.",
-  "2852779774344558": "Ambiente escolhido (indisponível)",
-  "53e6bb4bce806746": "ambiente indisponível",
+  "466fedece1f482ae": "Modelo",
+  "b04d07a7e53f477b": "O modelo do OpenRouter que transcreve seu ditado.",
   "5e9c9a38a3605adb": "Verificando quais idiomas o modelo suporta…",
   "93fbea9e08d34925": "Automático usa o idioma do seu Mac. Um idioma é baixado no primeiro uso.",
   "366c2e196d62d437": "O provedor detecta seu idioma automaticamente.",
@@ -20813,37 +21334,14 @@
   "c0669001abafbec7": "Instruções de limpeza personalizadas",
   "aee29150e98ad30c": "Frase de correção",
   "a828c1aab4c856c6": "A frase que você diz para corrigir um erro, como “apaga isso”.",
-  "41713934f94f2521": [
-    "Usando seu arquivo em ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "bff944189ba9c100": "Baixar",
-  "b3976c9787134fd1": "Selecionado",
-  "f4c5cba0cd5dbb68": "Usar modelo",
   "38b344bfa7d50343": "Alias",
   "c893707203cb6aee": "Conecte um ambiente primeiro.",
   "adbdddea9a7ee3ec": "Liberar agora",
   "a4f43ec3d6dbdef6": "Automático",
-  "dc4980666a27677e": "Todos os idiomas",
-  "111dbc8f88feacff": "Nenhum idioma corresponde.",
-  "003aa9115365f752": "Ordenar por",
-  "736406a96ddadcd8": "Só baixados",
-  "0b5ab0399461fdbd": "Usar existente",
   "790951b4fc82052f": "Testar modelo",
   "a3eda37e8d337ebb": "Diga uma frase. A limpeza é ignorada, então você vê exatamente o que o modelo ouviu.",
   "c613b9c5d54f3c91": "Atualizar microfones",
   "1119a2b45988a069": "Neste Mac",
-  "23196cabaa71f1da": "Em um ambiente",
-  "0380a55af2abd035": [
-    "Nuvem via ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "625f25278bc683ba": "Ambiente escolhido (indisponível)",
   "e69e34d4f44d4136": "Integrado",
   "cddc988a3dec56bf": "Usa o commit mais recente do branch remoto rastreado pelo branch base, mesmo que o nome seja diferente. Caso contrário, usa o branch de mesmo nome no origin. Usa seu branch local se esse branch remoto não existir.",
@@ -20912,6 +21410,9 @@
     ["idleMinutes"],
     " min de inatividade"
   ],
+  "b0c56c28315d4004": "Policy rule",
+  "b55e418d7ea48186": "Default",
+  "5308bf90f08146cb": "Hide from users",
   "d0e96f3fe761fab8": "Endpoint de API personalizado",
   "8666717172688da8": "Verificando o status do provedor",
   "e855a298a345f695": "Aguardando o servidor informar os detalhes de instalação e autenticação.",
@@ -21066,6 +21567,7 @@
   "f64cfb78d6194173": "beta alpha simlock callstack simulador emulador ios android pool lease gateway",
   "53893f6abff70b43": "beta rápido worktree checkout clonar apfs copy-on-write cache macos velocidade",
   "7980d0b2268783f3": "enviar áudio do microfone ditado destino fala voz stt transcrição ambiente máquina consentimento privacidade nuvem OpenAI Grok OpenRouter",
+  "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs",
   "3645943f4c91d7ff": "microfone entrada áudio dispositivo ordem prioridade preferido",
   "a2fbf8687257120c": "fala voz teclado atalho manter pressionado alternar automático",
   "4313846f0ecda368": "fala voz traduzir inglês detectar automaticamente",
@@ -21275,6 +21777,7 @@
   "2fbd421139ce3c29": "Voltar",
   "c4828c33d09ed09c": "Avançar",
   "18600b36873c0a35": "Início do T3 Code",
+  "1b8d12f1c3904289": ["Início do ", ["appName"]],
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -21304,7 +21807,6 @@
   "363c45212a7c270b": [["count"], " máquinas estão sobrecarregadas"],
   "a5f1381358ff85c4": "Pouca memória",
   "17cd422cc04c96ad": [["name"], " está com pouca memória"],
-  "73c1c19ec2b2398d": "Quase sem espaço em disco",
   "ac73cf5a2fe2e009": [["name"], " está quase sem espaço em disco"],
   "d931ea4a823c5243": "Máquina sobrecarregada",
   "20de429f218cecde": [["name"], " está sobrecarregado"],
@@ -22094,6 +22596,7 @@
   "6753deea17e91bf5": "Uso compartilhado do ChatGPT",
   "b3481abb98960bd9": "Totais",
   "8a86175b5560c0b4": "Detalhamento",
+  "8257030da7a4ad4e": "Modelo",
   "f144193ca84271f5": "Custo",
   "fc41173bcd7495a4": "Participação",
   "b4ae29a86f8a6ade": "Tokens",
@@ -22134,7 +22637,6 @@
   "a88a5f313dac798f": "Salvo",
   "842d1da3568f931c": ["As alterações valem para ", ["destination"]],
   "e9c2ea712df2dc1c": "Descartar alterações pendentes",
-  "a96c8598ac960564": "Descartar alterações",
   "94bad292dda970dc": "Tentar novamente os salvamentos que falharam",
   "444207c5e39fb191": "Preços personalizados de modelos",
   "551ebfb727b3c9a4": "Preços e mapeamentos valem para todo o uso passado e futuro nos ambientes selecionados.",
@@ -22171,7 +22673,6 @@
   "ffcc98184d347eb2": ["Os mapeamentos de modelos não podem formar um ciclo em ", ["target"], "."],
   "bb73dd0d9c91a45a": "Atualize o servidor para mapear modelos",
   "00933e00ea3ba26b": "Não foi possível salvar. Tente novamente.",
-  "99a4c3e88fad5453": "Limites",
   "d62deebbf56a21aa": "Últimas 24 h",
   "31d67745f32ff01e": "7 dias",
   "034099202926ab1d": "30 dias",
@@ -22800,246 +23301,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "60b223a4ed49fb07": "A chave desta máquina mudou. Atualize e compare o código novamente.",
-  "93cd1976850fed52": ["O relay rejeitou a solicitação da máquina (", ["reason"], ")."],
-  "2bd26446508bc312": "Esta solicitação de máquina não existe mais.",
-  "c68e969fff89a16e": "Esta solicitação de máquina já foi tratada.",
-  "6fc38d4f0413a5d5": "Há máquinas demais aguardando para este endereço.",
-  "ee5ae0984a30bebf": "O carregamento das solicitações de máquinas expirou.",
-  "d9496b9763a7f3b3": "A adição da máquina expirou.",
-  "54466884913fc9fd": "A rejeição da máquina expirou.",
-  "3fee85a44fb6e14e": "Não foi possível carregar as solicitações de máquinas.",
-  "56aab9a5adf8bd92": "Não foi possível carregar as solicitações de máquinas:",
-  "64d07c90396d11ae": "Não foi possível adicionar a máquina.",
-  "d94081fe7365f85b": "Não foi possível adicionar a máquina:",
-  "a91876ba6f77c9da": "Não foi possível rejeitar a máquina.",
-  "9d4f6d521e23b390": "Não foi possível rejeitar a máquina:",
-  "92ec6fee3f2afee1": "Entre no T3 Connect antes de adicionar ou rejeitar uma máquina.",
-  "f86e7e678621647e": "Não foi possível adicionar a máquina",
-  "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
-  "d87189f4efe88d9a": "Tente novamente em instantes.",
-  "cd54512f1e4f9f95": "Máquinas aguardando entrada",
-  "d0f0ffdbc8828415": [
-    "Informado: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Visto de ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Solicitado ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Rejeitar",
-  "826346d0d6895dd7": "Adicionar máquina",
-  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
-  "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
-  "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
-  "90dc1a10c5f91071": ["Não foi possível listar os destinos fixados: ", ["cause"]],
-  "a76c815f75905b7c": ["Não foi possível fixar a conexão: ", ["cause"]],
-  "2738331b829934c0": "Não foi possível fixar o ambiente",
-  "97f8c83ea826b655": "Não foi possível desafixar o ambiente",
-  "fd9d8d170c75cbb5": "Falha ao fixar o ambiente.",
-  "4836930a469c8a9c": "Falha ao desafixar o ambiente.",
-  "70cf445fcddd0a13": "Desafixar",
-  "a0264063c718257f": "Fixar",
-  "3f48a92617b7e6ce": "Fixados",
-  "f505b62311ba6476": "Outros ambientes",
-  "36fe056f9e13d36f": ["Desafixar ", ["label"]],
-  "b71568956ab7ff02": ["Fixar ", ["label"]],
-  "34bb5bc6948a02bf": [
-    "Não foi possível carregar a atividade ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "da solicitação de alteração",
-        "mr": "do merge request",
-        "other": "do pull request"
-      }
-    ]
-  ],
-  "6e3c8364346c2462": ["Quase sem espaço em disco · ", ["free"], " livres"],
-  "dc7dde9e5aa8c55e": "Os agentes falham quando o disco enche. Libere espaço ou remova worktrees sem uso.",
-  "58a95270c996a4c9": ["Pouco espaço em disco · ", ["free"], " livres"],
-  "db135655b9ec1f23": [["percent"], "% usado · 1 disco · ", ["name"]],
-  "378baf0052fef265": [
-    ["free"],
-    " livres em ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " disco"],
-        "other": [["count"], " discos"]
-      }
-    ]
-  ],
-  "0ac46648469c172c": [["used"], " / ", ["total"], " usados (", ["percent"], "%)"],
-  "dad537d19fd2b20d": [["free"], " livres de ", ["total"]],
-  "5e392fe6184a9cfd": [["percent"], "% usado"],
-  "41301931ddd142c7": [["used"], " de ", ["total"], " usados, ", ["free"], " livres"],
-  "8c4d63afc3ec27fc": "Pouco espaço em disco",
-  "efe351f7ec99eea8": "Não foi possível ler esta resposta.",
-  "15dd6ee655517763": "Não foi possível retomar a leitura.",
-  "f6b33f6c6ccc404d": "Ações da seleção",
-  "a64fc1719e73c34e": "Ler a partir daqui",
-  "96596a9c1cf43dcc": "Não foi possível ler em voz alta",
-  "a5f0bcfda41e0b8c": "Retomar leitura",
-  "945aec5c9eb93728": "Pausar a leitura",
-  "da71f3e542e592d1": "Preparando a leitura",
-  "1651b2b4470b3502": "Lendo em voz alta",
-  "ee5965c6551e270b": "Ir para o trecho atual",
-  "3156457de567e2e3": "Velocidade de leitura em voz alta",
-  "88e63f144acff25e": "Parar leitura",
-  "912fdb97fe4427d7": "Cancelar geração de voz",
-  "09b131a81b2a523b": "Não foi possível iniciar o login com o OpenRouter. Tente novamente.",
-  "02157f2744ed96c4": "O OpenRouter não aceitou este login. Entre novamente.",
-  "293d38ac52586556": "Não foi possível acessar o OpenRouter. Tente novamente.",
-  "e395a22746810e5d": "Este login do OpenRouter expirou. Entre novamente.",
-  "f4abbd30baa9742f": "O OpenRouter não aceitou este código. Entre novamente.",
-  "3b93e2367d454a12": "Código do OpenRouter",
-  "efe494823426a7f9": "Entrar novamente",
-  "fa06965dfd9ea0d0": "Entrar com o OpenRouter",
-  "afbadb4e8f9cf280": "Conclua o login no OpenRouter e depois volte aqui.",
-  "394673f8222519ae": "ou cole uma chave de API",
-  "06b1ecea7b15828d": ["Ler respostas em voz alta com ", ["name"], "?"],
-  "bee4ec4cd3cfddf7": "Atualizar a chave mantém a leitura em voz alta ativada.",
-  "d714166664a03cf0": [
-    "Todos que usam ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " para ditado ou leitura em voz alta em ",
-    {
-      "c": {
-        "i": 3,
-        "v": "v"
-      },
-      "i": 2,
-      "t": "strong"
-    },
-    " perderão o acesso."
-  ],
-  "6a2aa7285096e11d": [
-    "As respostas que você reproduz são enviadas à ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " por meio de ",
-    {
-      "c": {
-        "i": 3,
-        "v": "v"
-      },
-      "i": 2,
-      "t": "strong"
-    },
-    ", que cobra na chave de API dele. A chave é compartilhada com o ditado."
-  ],
-  "82c3fa468dc6423c": [
-    "Conecte-se a ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " para continuar."
-  ],
-  "b0900f4938210634": "Chave de API",
-  "d36051f565e7adbe": "Não foi possível baixar o modelo. Verifique a conexão e o espaço em disco do ambiente.",
-  "0a75e07822f0a9dc": "Não foi possível alterar o modelo. Tente novamente.",
-  "71c234bec79ffadf": "Sincronização de palavras",
-  "3c7e71927fd34fac": "Acompanha exatamente cada palavra falada e começa a ler bem na palavra que você escolher. Sem ela, o destaque é estimado. O modelo é apenas para uso não comercial.",
-  "6824eba4ad58e35a": "Cancelar o download da sincronização de palavras",
-  "6914a3bab90407f8": "Excluir o modelo de sincronização de palavras",
-  "28b12cbfd2d8ff59": ["Baixar ", ["size"]],
-  "5980af7915ca477f": "Nenhum arquivo de modelo de voz foi encontrado nesse caminho.",
-  "7cf85962765685ae": "Baixado uma vez no ambiente selecionado, que lê as respostas sem que o texto saia dele.",
-  "5022f68899d7f68b": "Pesquisar modelos de voz",
-  "a895ce2cca36dcc5": "Modelos de leitura em voz alta",
-  "885e0aee8c35a656": "Não foi possível carregar os modelos de voz. Verifique o ambiente selecionado e a configuração do provedor.",
-  "261386581f512a13": "Provedor de voz",
-  "9ed2e7d282523c0e": [
-    ["environment"],
-    " não tem uma chave de API da ",
-    ["company"],
-    ". Adicione uma com o botão de chave."
-  ],
-  "effc8d20d853fff8": [
-    "Este ambiente não tem uma chave de API da ",
-    ["company"],
-    ". Adicione uma com o botão de chave."
-  ],
-  "281d3070965b1ad3": "Leia respostas concluídas com o botão de reproduzir ao lado de Copiar. Provedores hospedados recebem o texto pelo ambiente selecionado; um modelo local é executado nele.",
-  "6245b7bc0bbe2c25": "Provedor de leitura em voz alta",
-  "16686b85fec51704": "Vozes do sistema",
-  "dae732e30148d98c": "Desativado",
-  "d5d3f2346f187a20": "Gerenciar chave de leitura em voz alta",
-  "b4ce3aedbbaf7da7": "Modelo",
-  "22ad648f364e866c": ["O modelo da ", ["company"], " que lê as respostas em voz alta."],
-  "46358e5ef2c56554": "Modelo de leitura em voz alta",
-  "19e2a9ff13a49122": "Voz",
-  "eebf4c72cea52c81": "Um valor vazio usa a voz padrão do provedor.",
-  "3a00471c7a24c9ca": "Padrão",
-  "191adbb054026bc0": "Voz de leitura em voz alta",
-  "97f5396b2104de65": "Pesquisar vozes",
-  "95392c8b9041ca83": "Voz padrão",
-  "b971c34c2a6001c1": "Velocidade",
-  "b406fdff78ca6204": "Velocidade de reprodução.",
-  "06159fe223ae0433": "Pular blocos de código",
-  "8e581086faee8a75": "Lê o texto e os identificadores em linha sem narrar os blocos de código.",
-  "a7ed9f047a895afc": "Pular blocos de código ao ler",
-  "c4bc14284dfb850e": "Prévia",
-  "327315889483ee44": "Reproduz uma amostra curta com o provedor de voz selecionado.",
-  "184c28e16922152d": "Este é o T3 Code. A resposta do seu agente está pronta para ser lida em voz alta.",
-  "95be9183d2878d55": "Parar prévia",
-  "92d17671e6a4dff8": "Reproduzir prévia",
-  "3b7e02db063aee0c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "c": [
-        "via ",
-        {
-          "i": 3,
-          "v": "v"
-        }
-      ],
-      "i": 2,
-      "t": "span"
-    }
-  ],
-  "26aafec418058787": "Neste dispositivo",
-  "6793112a0a873441": "Gerenciar chave",
-  "172bd168010e1783": "Nenhum modelo de voz corresponde.",
-  "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
-  "466fedece1f482ae": "Modelo",
-  "b04d07a7e53f477b": "O modelo do OpenRouter que transcreve seu ditado.",
-  "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }

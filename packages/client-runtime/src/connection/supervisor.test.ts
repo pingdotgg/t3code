@@ -51,7 +51,13 @@ import {
   type SupervisorConnectionState,
 } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
-import { presentConnectionState } from "./presentation.ts";
+import { mapManagedRelayConnectError } from "./errors.ts";
+import {
+  connectionErrorText,
+  connectionStatusText,
+  presentConnectionState,
+  SANDBOX_WAKE_ATTEMPTS,
+} from "./presentation.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import { connectionRouteId, entryWithRoutes, isLearned, mergeLearnedRoutes } from "./routes.ts";
@@ -152,6 +158,17 @@ function transient(message = "Connection failed.") {
     detail: message,
   });
 }
+
+/** What the relay's 9 s deadline does to a connect while the account's sandbox wakes. */
+const sandboxWaking = () =>
+  mapManagedRelayConnectError(
+    new ManagedRelay.ManagedRelayRequestFailedError({
+      action: "connect relay environment",
+      cause: new Error("relay_request_deadline_exceeded"),
+      status: 504,
+    }),
+    { sandbox: true },
+  );
 
 function blocked(message = "Authentication required.") {
   return new ConnectionBlockedError({
@@ -518,6 +535,62 @@ describe("EnvironmentSupervisor", () => {
         (state) => state.phase === "backoff" && state.attempt === 9,
       );
       expect((failed.retryAt ?? 0) - (yield* Clock.currentTimeMillis)).toBeLessThanOrEqual(2_000);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("shows a waking sandbox while the relay holds its connect, then connects", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: (attempt) =>
+          attempt <= 2 ? Effect.fail(sandboxWaking()) : Effect.succeed(PREPARED_CONNECTION),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const waiting = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "backoff" && state.attempt === attempt,
+        );
+        const shown = presentConnectionState(waiting);
+        expect(shown).toMatchObject({ phase: "reconnecting", wakingSandbox: true });
+        expect(connectionErrorText(shown)).toBeNull();
+        expect(connectionStatusText(shown)).toBe("Waking your workspace…");
+        yield* TestClock.adjust((waiting.retryAt ?? 0) - (yield* Clock.currentTimeMillis));
+      }
+      const connected = yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(presentConnectionState(connected)).toEqual({
+        phase: "connected",
+        error: null,
+        traceId: null,
+      });
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("shows the relay's error once a sandbox stays asleep past the wake budget", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ prepare: () => Effect.fail(sandboxWaking()) });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      for (let attempt = 1; attempt <= SANDBOX_WAKE_ATTEMPTS; attempt++) {
+        const waiting = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "backoff" && state.attempt === attempt,
+        );
+        expect(presentConnectionState(waiting).wakingSandbox).toBe(true);
+        yield* TestClock.adjust((waiting.retryAt ?? 0) - (yield* Clock.currentTimeMillis));
+      }
+      const failed = yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "backoff" && state.attempt === SANDBOX_WAKE_ATTEMPTS + 1,
+      );
+      const shown = presentConnectionState(failed);
+      expect(shown.wakingSandbox).toBeUndefined();
+      expect(shown.phase).toBe("reconnecting");
+      expect(connectionErrorText(shown)).toBe(sandboxWaking().detail);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -1462,6 +1535,7 @@ describe("EnvironmentSupervisor", () => {
         getT3ChatLink: unused,
         createT3ChatLinkRequest: unused,
         unlinkT3Chat: unused,
+        ensureSandbox: unused,
         listHostRequests: unused,
         approveHostRequest: unused,
         rejectHostRequest: unused,

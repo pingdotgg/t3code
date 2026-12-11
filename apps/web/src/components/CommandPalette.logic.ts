@@ -34,6 +34,7 @@ import {
   type SourceControlDiscoveryResult,
   type SourceControlRepositoryInfo,
   THREAD_JUMP_KEYBINDING_COMMANDS,
+  type UiSurface,
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
 import { type ReactNode } from "react";
@@ -977,4 +978,45 @@ export function newThreadNoProjectIndex(
   }
   const pinnedCount = projects.filter((entry) => entry.pinned).length;
   return Math.min(pinnedCount + 1, projects.length);
+}
+
+const COMMAND_PALETTE_SURFACES: ReadonlyMap<string, UiSurface> = new Map([
+  ["action:triage", "dev"],
+  ["find-in-browser-page", "dev"],
+  ["action:copy-prompt-link", "dev"],
+  ["action:copy-prompt-link-with-context", "dev"],
+  ["action:copy-thread-reference", "dev"],
+  ["action:link-pull-request", "git"],
+  ["action:open-thread-pull-requests", "git"],
+  ["action:share-thread-with-guest", "dev"],
+  ["action:restart-agent-session", "dev"],
+  ["action:open-file-picker", "dev"],
+  ["action:search-project-contents", "dev"],
+  ["action:new-project", "dev"],
+  ["action:add-project", "dev"],
+  ["action:add-project:wsl-folder", "dev"],
+  ["action:pull-requests", "git"],
+  ["action:issues", "git"],
+  ["action:use-in-another-app", "dev"],
+  ["action:workflows", "dev"],
+  ["action:usage", "dev"],
+  ["action:project-settings", "dev"],
+  ["action:port-forwards", "dev"],
+  ["action:theme-editor", "dev"],
+]);
+
+/** Drops rows on hidden surfaces, and submenus left with nothing to show. */
+export function withoutHiddenSurfaces(
+  items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>,
+  visible: (surface: UiSurface) => boolean,
+): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
+  return items.flatMap((item): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> => {
+    const surface = COMMAND_PALETTE_SURFACES.get(item.value);
+    if (surface !== undefined && !visible(surface)) return [];
+    if (item.kind === "action") return [item];
+    const groups = item.groups
+      .map((group) => ({ ...group, items: withoutHiddenSurfaces(group.items, visible) }))
+      .filter((group) => group.items.length > 0);
+    return groups.length === 0 ? [] : [{ ...item, groups }];
+  });
 }

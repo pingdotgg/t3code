@@ -2,6 +2,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   type EnvironmentTheme,
+  type ManagedPolicySummary,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerLifecycleLegacyThreadMigrationPayload,
@@ -27,10 +28,12 @@ import {
   connectionAtomRuntime,
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
 } from "../connection/runtime";
+import { STARTING_LOOK } from "../plana/startingLook";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
+import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
@@ -124,24 +127,33 @@ export const primaryServerProvidersAtom = Atom.make(
 ).pipe(Atom.withLabel("web-primary-server-providers"));
 
 /** Without a primary, global shortcuts follow unscoped Settings. */
-export function createShortcutKeybindingsAtom(input: {
+interface GlobalConfigSources {
   readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
   readonly primaryConfigAtom: Atom.Atom<ServerConfig | null>;
   readonly environmentsAtom: Atom.Atom<
     ReadonlyMap<EnvironmentId, Pick<EnvironmentPresentation, "connection" | "serverConfig">>
   >;
-}) {
-  // Selected before merging, so unrelated config updates keep the merged array.
-  const customAtom = Atom.make((get) => {
+}
+
+/** The config app-wide UI follows: the primary's, else the first connected environment's. */
+function createGlobalConfigAtom(input: GlobalConfigSources) {
+  return Atom.make((get) => {
     if (get(input.primaryEnvironmentIdAtom) !== null) {
       // A primary stays authoritative while its config loads.
-      return get(input.primaryConfigAtom)?.keybindings ?? null;
+      return get(input.primaryConfigAtom);
     }
     const environments = [...get(input.environmentsAtom).values()];
-    return environments.find(isConnectedWithConfig)?.serverConfig?.keybindings ?? null;
+    return environments.find(isConnectedWithConfig)?.serverConfig ?? null;
   });
+}
+
+export function createShortcutKeybindingsAtom(input: GlobalConfigSources) {
+  const sourceConfigAtom = createGlobalConfigAtom(input);
+  // Selected before merging, so unrelated config updates keep the merged array.
+  const customAtom = Atom.make((get) => get(sourceConfigAtom)?.keybindings ?? null);
+  const uiAtom = Atom.make((get) => get(sourceConfigAtom)?.managedPolicy?.ui);
   return Atom.make((get): ServerConfig["keybindings"] =>
-    mergeWithDefaultKeybindings(get(customAtom) ?? []),
+    withoutHiddenKeybindings(mergeWithDefaultKeybindings(get(customAtom) ?? []), get(uiAtom)),
   );
 }
 
@@ -168,16 +180,57 @@ const environmentConnectionsAtom = Atom.make((get) => {
   return environments;
 });
 
-export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
+const globalConfigSources: GlobalConfigSources = {
   primaryEnvironmentIdAtom,
   primaryConfigAtom: primaryServerConfigAtom,
   environmentsAtom: environmentConnectionsAtom,
-}).pipe(Atom.withLabel("web-primary-server-keybindings"));
+};
+
+export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom(globalConfigSources).pipe(
+  Atom.withLabel("web-primary-server-keybindings"),
+);
+
+const globalConfigAtom = createGlobalConfigAtom(globalConfigSources);
+
+export const globalManagedPolicyAtom = Atom.make((get): ManagedPolicySummary | undefined => {
+  const config = get(globalConfigAtom);
+  return config === null ? STARTING_LOOK?.policy : config.managedPolicy;
+}).pipe(Atom.withLabel("web-global-managed-policy"));
+
+/** The environment app-wide UI follows: the primary, else the first connected one with a config. */
+export const globalEnvironmentIdAtom = Atom.make(
+  (get): EnvironmentId | null =>
+    get(primaryEnvironmentIdAtom) ??
+    [...get(environmentConnectionsAtom)].find(([, environment]) =>
+      isConnectedWithConfig(environment),
+    )?.[0] ??
+    null,
+).pipe(Atom.withLabel("web-global-environment-id"));
+
+export const globalUiPolicyAtom = Atom.make((get) => get(globalManagedPolicyAtom)?.ui).pipe(
+  Atom.withLabel("web-global-ui-policy"),
+);
 
 const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 
+/** Hosted clients have no local environment; a managed global one sets their theme. */
+export const themeEnvironmentIdAtom = Atom.make((get): EnvironmentId | null => {
+  const local = get(localEnvironmentIdAtom);
+  if (local !== null) return local;
+  const global = get(globalEnvironmentIdAtom);
+  return global !== null &&
+    get(serverEnvironment.configValueAtom(global))?.managedPolicy !== undefined
+    ? global
+    : null;
+}).pipe(Atom.withLabel("web-theme-environment-id"));
+
+/** The build's starting look, until a connected environment says whether it is managed. */
+const startingLookAtom = Atom.make((get) =>
+  get(globalConfigAtom) === null ? STARTING_LOOK : null,
+).pipe(Atom.withLabel("web-starting-look"));
+
 const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
-  const environmentId = get(localEnvironmentIdAtom);
+  const environmentId = get(themeEnvironmentIdAtom);
   return environmentId === null ? null : get(serverEnvironment.configValueAtom(environmentId));
 }).pipe(Atom.withLabel("web-theme-server-config"));
 
@@ -189,7 +242,7 @@ const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
 export const themeServerEnvironmentThemesAtom = Atom.make(
   (get): ReadonlyArray<EnvironmentTheme> | null => {
     const config = get(themeServerConfigAtom);
-    if (config === null) return null;
+    if (config === null) return get(startingLookAtom)?.environmentThemes ?? null;
     if (config.environmentThemes !== undefined) return config.environmentThemes;
     return config.environment.capabilities.environmentThemes === true
       ? null
@@ -197,9 +250,14 @@ export const themeServerEnvironmentThemesAtom = Atom.make(
   },
 ).pipe(Atom.withLabel("web-theme-server-environment-themes"));
 
-export const themeServerSettingsAtom = Atom.make(
-  (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
-).pipe(Atom.withLabel("web-theme-server-settings"));
+export const themeServerSettingsAtom = Atom.make((get): ServerSettings => {
+  const config = get(themeServerConfigAtom);
+  if (config !== null) return config.settings;
+  const startingLook = get(startingLookAtom);
+  return startingLook === null
+    ? DEFAULT_SERVER_SETTINGS
+    : { ...DEFAULT_SERVER_SETTINGS, defaultTheme: startingLook.defaultTheme };
+}).pipe(Atom.withLabel("web-theme-server-settings"));
 
 export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): ReadonlyArray<ServerProvider> =>

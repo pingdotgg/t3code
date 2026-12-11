@@ -1,4 +1,10 @@
-import type { McpServerVariable, ResolvedMcpServer } from "@t3tools/contracts";
+import type { McpServerTransport, McpServerVariable, ResolvedMcpServer } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import { readLoginShellVariables } from "../os-jank.ts";
 
 // `${NAME}` and `${NAME:-default}` as in Claude Code's .mcp.json, and `${env:NAME}` as in Cursor's.
 export const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
@@ -88,3 +94,61 @@ export function expandEnvironmentReferences(
   });
   return { servers: expanded, missing };
 }
+
+/**
+ * Expands `${NAME}` references for `servers` from `HostProcess.Environment` and login-shell
+ * variables, returning both the fully expanded subset (`servers`, `missing`) and a 1:1 list (`all`)
+ * that leaves entries with unset variables unexpanded.
+ */
+export const expandServerTransports = Effect.fn("mcpEnvironmentReferences.expandServerTransports")(
+  function* (
+    servers: ReadonlyArray<ResolvedMcpServer>,
+    spawner: Option.Option<ChildProcessSpawner.ChildProcessSpawner["Service"]> = Option.none(),
+  ) {
+    const names = environmentReferenceNames(servers);
+    if (names.length === 0) {
+      return { servers, missing: [] as ReadonlyArray<string>, all: servers };
+    }
+    const environment = yield* HostProcess.Environment;
+    const unset = names.filter((name) => environment[name] === undefined);
+    const shell: Partial<Record<string, string>> =
+      unset.length === 0 || Option.isNone(spawner)
+        ? {}
+        : yield* readLoginShellVariables(unset).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+            Effect.orElseSucceed(() => ({})),
+          );
+    const lookup = (name: string) => environment[name] ?? shell[name];
+    const expanded: Array<ResolvedMcpServer> = [];
+    const missing: Array<string> = [];
+    const all: Array<ResolvedMcpServer> = [];
+    for (const server of servers) {
+      const result = expandEnvironmentReferences([server], lookup);
+      const next = result.servers[0];
+      if (next !== undefined) {
+        expanded.push(next);
+        all.push(next);
+      } else {
+        missing.push(...result.missing);
+        all.push(server);
+      }
+    }
+    return { servers: expanded, missing, all };
+  },
+);
+
+/** Expands `${NAME}` references on one server transport, returning it when HTTP and fully set. */
+export const expandServerTransport = Effect.fn("mcpEnvironmentReferences.expandServerTransport")(
+  function* (
+    name: string,
+    transport: McpServerTransport,
+    spawner: Option.Option<ChildProcessSpawner.ChildProcessSpawner["Service"]> = Option.none(),
+  ) {
+    const { servers, missing } = yield* expandServerTransports([{ name, transport }], spawner);
+    const [ready] = servers;
+    return {
+      ready: ready !== undefined && ready.transport.type === "http" ? ready : undefined,
+      missing,
+    };
+  },
+);

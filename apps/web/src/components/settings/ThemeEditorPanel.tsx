@@ -243,6 +243,48 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
         role: "warning",
         roles: ["warning", "warningForeground", "warningSurface"],
       },
+      {
+        id: "success",
+        label: msg("Success"),
+        role: "success",
+        roles: ["success", "successForeground", "successSurface"],
+      },
+      {
+        id: "info",
+        label: msg("Info"),
+        role: "info",
+        roles: ["info", "infoForeground", "infoSurface"],
+      },
+      {
+        id: "attention",
+        label: msg("Needs input"),
+        role: "attention",
+        roles: ["attention"],
+      },
+      {
+        id: "merged",
+        label: msg("Merged"),
+        role: "merged",
+        roles: ["merged"],
+      },
+      {
+        id: "guest",
+        label: msg("Guest"),
+        role: "guest",
+        roles: ["guest", "guestForeground"],
+      },
+      {
+        id: "tool-error-icon",
+        label: msg("Tool error icon"),
+        role: "toolErrorIcon",
+        roles: ["toolErrorIcon"],
+      },
+      {
+        id: "scrollbar",
+        label: msg("Scrollbar"),
+        role: "scrollbar",
+        roles: ["scrollbar", "scrollbarHover"],
+      },
     ],
   },
 ];

@@ -4,7 +4,13 @@ import {
   RelayConnectionTarget,
   type EnvironmentConnectionPhase,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  type KeybindingRule,
+  type ManagedPolicyUi,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import {
   DEFAULT_KEYBINDINGS,
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -18,15 +24,18 @@ import {
   shouldSubscribeEnvironmentThemes,
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
 } from "../connection/runtime";
+import { configuredHostedAppUrl } from "../hostedPairing";
 import { resolveShortcutCommand } from "../keybindings";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import {
   createProviderLastCheckedAtAtom,
   createShortcutKeybindingsAtom,
+  globalEnvironmentIdAtom,
   latestProviderCheckedAt,
   primaryRelayTracingAllowedAtom,
   providerManualRefreshStampAtom,
   serverEnvironment,
+  themeServerSettingsAtom,
 } from "./server";
 import { environmentSession } from "./session";
 
@@ -38,11 +47,16 @@ const B = EnvironmentId.make("b");
 const SWAPPED: KeybindingRule[] = [{ key: "mod+n", command: "chat.newLocal" }];
 const STALE: KeybindingRule[] = [{ key: "mod+n", command: "chat.newWithoutProject" }];
 
-function config(rules: readonly KeybindingRule[], relayTracingAllowed?: boolean) {
+function config(
+  rules: readonly KeybindingRule[],
+  relayTracingAllowed?: boolean,
+  ui?: ManagedPolicyUi,
+) {
   return {
     keybindings: compileResolvedKeybindingsConfig(rules),
     providers: [],
     observability: { relayTracingAllowed },
+    ...(ui ? { managedPolicy: { organization: "Example Corp", lockedSettings: [], ui } } : {}),
   } as unknown as ServerConfig;
 }
 
@@ -146,6 +160,27 @@ describe("createShortcutKeybindingsAtom", () => {
 
     harness.registry.set(harness.primaryEnvironmentIdAtom, null);
     expect(harness.cmdN()).toBe("chat.newLocal");
+  });
+
+  it("drops shortcuts for surfaces the managed policy hides", () => {
+    const terminalOnCmdN: KeybindingRule[] = [{ key: "mod+n", command: "terminal.toggle" }];
+    const harness = makeHarness({
+      primaryEnvironmentId: PRIMARY,
+      primaryConfig: config(terminalOnCmdN),
+    });
+    expect(harness.cmdN()).toBe("terminal.toggle");
+
+    harness.registry.set(
+      harness.primaryConfigAtom,
+      config(terminalOnCmdN, undefined, { hidden: ["dev"] }),
+    );
+    expect(harness.cmdN()).toBe("chat.new");
+
+    harness.registry.set(
+      harness.primaryConfigAtom,
+      config(terminalOnCmdN, undefined, { hidden: ["git"] }),
+    );
+    expect(harness.cmdN()).toBe("terminal.toggle");
   });
 
   it("produces identical shortcuts for overrides-only defaults, custom bindings, and unbinds", () => {
@@ -309,6 +344,86 @@ it("clears relay tracing permission when the primary session ends", () => {
   expect(answers).toEqual([true, null, false]);
 });
 
+// The hosted app has no local environment, so the company's default theme comes from the global one.
+it("takes theme settings from a managed global environment when there is no local one", () => {
+  const published = [{ id: "brand", name: "Brand", appearance: "dark" as const }];
+  const hosted = {
+    ...config([]),
+    settings: { ...DEFAULT_SERVER_SETTINGS, defaultTheme: "brand" },
+    environmentThemes: published,
+  } as unknown as ServerConfig;
+  const themeSettings = (environmentConfig: ServerConfig) => {
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [globalEnvironmentIdAtom, A],
+        [serverEnvironment.configValueAtom(A), environmentConfig],
+      ],
+    });
+    registries.push(registry);
+    return registry.get(themeServerSettingsAtom).defaultTheme;
+  };
+  // Without a policy the hosted app keeps upstream's own theme.
+  expect(themeSettings(hosted)).toBe(DEFAULT_SERVER_SETTINGS.defaultTheme);
+  const managed = { ...hosted, managedPolicy: { organization: "Acme", lockedSettings: [] } };
+  expect(themeSettings(managed)).toBe("brand");
+});
+
+// Before sign-in the hosted Plana app has no environment, so it shows the policy a new organization starts with.
+it("shows the starting policy in a Plana build until an environment's own policy arrives", async () => {
+  vi.resetModules();
+  vi.doMock("../plana/policyApiUrl", () => ({
+    resolvePolicyApiUrl: () => "https://policy.example.com",
+  }));
+  const plana = await import("./server");
+  const { primaryEnvironmentIdAtom: planaPrimaryAtom, localEnvironmentIdAtom: planaLocalAtom } =
+    await import("./primaryEnvironment");
+  vi.doUnmock("../plana/policyApiUrl");
+
+  const signedOut = AtomRegistry.make();
+  registries.push(signedOut);
+  expect(signedOut.get(plana.globalUiPolicyAtom)).toMatchObject({
+    appName: "Plana",
+    logoUrl: "https://planasolutions.ai/favicon.svg",
+  });
+  expect(signedOut.get(plana.globalManagedPolicyAtom)?.clientSettings?.language?.value).toBe("sv");
+  expect(signedOut.get(plana.themeServerSettingsAtom).defaultTheme).toBe("plana");
+  expect(signedOut.get(plana.themeServerEnvironmentThemesAtom)?.map((theme) => theme.id)).toEqual([
+    "plana",
+  ]);
+
+  const orgPolicy = {
+    ...config([], undefined, { appName: "Acme" }),
+    settings: DEFAULT_SERVER_SETTINGS,
+  } as ServerConfig;
+  const signedIn = AtomRegistry.make({
+    initialValues: [
+      [planaPrimaryAtom, PRIMARY],
+      [plana.primaryServerConfigAtom, orgPolicy],
+      [plana.globalEnvironmentIdAtom, PRIMARY],
+      [plana.serverEnvironment.configValueAtom(PRIMARY), orgPolicy],
+    ],
+  });
+  registries.push(signedIn);
+  expect(signedIn.get(plana.globalUiPolicyAtom)).toEqual({ appName: "Acme" });
+  expect(signedIn.get(plana.themeServerSettingsAtom).defaultTheme).toBe("");
+
+  // An unmanaged server makes the hosted Plana build plain T3 Code, starting look included.
+  const unmanaged = config([]);
+  const plain = AtomRegistry.make({
+    initialValues: [
+      [planaPrimaryAtom, PRIMARY],
+      [planaLocalAtom, null],
+      [plana.primaryServerConfigAtom, unmanaged],
+      [plana.globalEnvironmentIdAtom, PRIMARY],
+      [plana.serverEnvironment.configValueAtom(PRIMARY), unmanaged],
+    ],
+  });
+  registries.push(plain);
+  expect(plain.get(plana.globalUiPolicyAtom)).toBeUndefined();
+  expect(plain.get(plana.themeServerSettingsAtom)).toEqual(DEFAULT_SERVER_SETTINGS);
+  expect(plain.get(plana.themeServerEnvironmentThemesAtom)).toBeNull();
+});
+
 describe("web server config subscription options", () => {
   it("enables on-demand provider catalogs, digests, and status deltas for web and desktop", () => {
     expect(WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS).toMatchObject({
@@ -321,7 +436,7 @@ describe("web server config subscription options", () => {
     });
   });
 
-  it("subscribes to environmentThemes only for the primary target unless desktop local env is disabled", () => {
+  it("subscribes to environmentThemes only for the primary target unless there is no local environment", () => {
     const primaryTarget = new PrimaryConnectionTarget({
       environmentId: PRIMARY,
       label: "Local",
@@ -347,6 +462,15 @@ describe("web server config subscription options", () => {
     });
     try {
       expect(shouldSubscribeEnvironmentThemes(primaryTarget)).toBe(true);
+      expect(shouldSubscribeEnvironmentThemes(bearerTarget)).toBe(true);
+      expect(shouldSubscribeEnvironmentThemes(relayTarget)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    // The hosted app has no local environment, so any one may lock the theme.
+    vi.stubGlobal("window", { location: { href: `${configuredHostedAppUrl()}/` } });
+    try {
       expect(shouldSubscribeEnvironmentThemes(bearerTarget)).toBe(true);
       expect(shouldSubscribeEnvironmentThemes(relayTarget)).toBe(true);
     } finally {

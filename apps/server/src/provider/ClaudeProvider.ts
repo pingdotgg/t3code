@@ -49,6 +49,7 @@ import {
   claudeSignedOutMessage,
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
+  writeScopedClaudeSettingsFile,
 } from "./Drivers/ClaudeHome.ts";
 import {
   customClaudeApiEndpointHost,
@@ -260,6 +261,7 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   readonly executablePath: string;
   readonly abortController: AbortController;
   readonly environment: NodeJS.ProcessEnv;
+  readonly settingsPath?: string | undefined;
   readonly cwd: string | undefined;
   readonly managedMcpConfig: boolean;
   readonly spawnVia: LaunchedChild.Spawn | "launcher-thread" | undefined;
@@ -276,7 +278,7 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     abortController: input.abortController,
     settingSources: [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
     // Keep settings for slash-command discovery, but disable hooks so health checks do not run SessionStart repeatedly.
-    settings: { disableAllHooks: true },
+    settings: input.settingsPath ?? { disableAllHooks: true },
     allowedTools: [],
     // Exclude filesystem MCP servers; omit strict mode when managed-mcp.json already excludes them and forbids the flag.
     mcpServers: {},
@@ -481,6 +483,7 @@ const probeClaudeCapabilities = (
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   includeStatus: boolean | "usageOnly" = true,
+  lockedEnvironment?: Readonly<Record<string, string>>,
 ) => {
   const includeUsage = includeStatus !== false;
   const includeSettings = includeStatus === true;
@@ -495,11 +498,26 @@ const probeClaudeCapabilities = (
       claudeEnvironment,
     );
     const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
+    const settingsPath =
+      lockedEnvironment === undefined
+        ? undefined
+        : yield* writeScopedClaudeSettingsFile(
+            {
+              disableAllHooks: true,
+              env: lockedEnvironment,
+            },
+            "t3code-claude-probe-settings-",
+          ).pipe(
+            Effect.mapError(
+              (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "initialize", cause }),
+            ),
+          );
     // Workspace and usage-only probes discard models; the machine probe refreshes the shared cache.
     const graceMs = includeSettings
       ? claudeGatewayDiscoveryGraceMs({
           ...claudeEnvironment,
           ...(yield* readClaudeSettingsEnv(claudeSettings, cwd, claudeEnvironment)),
+          ...lockedEnvironment,
         })
       : 0;
     const platform = yield* HostProcess.Platform;
@@ -520,6 +538,7 @@ const probeClaudeCapabilities = (
             executablePath,
             abortController: abort,
             environment: claudeEnvironment,
+            settingsPath,
             cwd,
             managedMcpConfig,
             spawnVia,
@@ -606,6 +625,7 @@ const probeClaudeCapabilities = (
     Effect.tapError((error) =>
       Effect.logWarning("Claude capability probe failed.", { errorTag: error._tag }),
     ),
+    Effect.scoped,
   );
 };
 
@@ -634,6 +654,7 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   machineSnapshot: ServerProvider,
   cwd: string,
   environment?: NodeJS.ProcessEnv,
+  lockedEnvironment?: Readonly<Record<string, string>>,
 ): Effect.fn.Return<
   ProviderWorkspaceSnapshot,
   never,
@@ -645,7 +666,13 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   // A deleted worktree can never answer the probe. Pending would make clients rescan it forever.
   const cwdExists = yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true));
   const probeResult = cwdExists
-    ? yield* probeClaudeCapabilities(claudeSettings, environment, cwd, false).pipe(Effect.result)
+    ? yield* probeClaudeCapabilities(
+        claudeSettings,
+        environment,
+        cwd,
+        false,
+        lockedEnvironment,
+      ).pipe(Effect.result)
     : undefined;
   const capabilities =
     probeResult && Result.isSuccess(probeResult) ? probeResult.success : undefined;
@@ -673,6 +700,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
   resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
+  lockedEnvironment?: Readonly<Record<string, string>>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -828,6 +856,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   // First-party account fields cannot verify custom endpoint credentials.
   const baseUrl =
+    lockedEnvironment?.ANTHROPIC_BASE_URL ??
     (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
     resolvedEnvironment.ANTHROPIC_BASE_URL;
   const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;

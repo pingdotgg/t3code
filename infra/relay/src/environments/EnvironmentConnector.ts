@@ -45,6 +45,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+import * as SandboxWake from "./SandboxWake.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import { isManagedEndpointHostname } from "../deploymentConfig.ts";
@@ -371,6 +372,7 @@ export function validateManagedEndpoint(input: {
 const make = Effect.gen(function* () {
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
+  const sandboxWake = yield* SandboxWake.SandboxWake;
   const settings = yield* RelayConfiguration.RelayConfiguration;
   const httpClient = yield* HttpClient.HttpClient;
   const random = yield* SecureRandom.SecureRandom;
@@ -593,6 +595,11 @@ const make = Effect.gen(function* () {
         operation: "connect",
         link,
         allocation,
+      });
+      yield* SandboxWake.beforeConnect(sandboxWake, {
+        userId: input.userId,
+        environmentId: link.environmentId,
+        httpBaseUrl: endpoint.httpBaseUrl,
       });
       const now = yield* DateTime.now;
       const expiresAt = DateTime.add(now, { minutes: 2 });

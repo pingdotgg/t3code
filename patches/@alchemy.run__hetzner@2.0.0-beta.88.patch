@@ -1,0 +1,235 @@
+diff --git a/lib/Service.d.ts b/lib/Service.d.ts
+index 061d37699c26dab5da89dcbaf5b20541db119515..eda44d3f30e9fd95dc8b07e8c6b7a83a79083d28 100644
+--- a/lib/Service.d.ts
++++ b/lib/Service.d.ts
+@@ -31,9 +31,36 @@ export interface ServiceProps extends PlatformProps {
+      * bundled `main`: built on the deploying machine for the Server's
+      * architecture (`cax` types are arm64), copied over SSH, and run under
+      * systemd with Docker (installed if missing) on the host network. The
+-     * image's own `CMD` runs, with {@link env}. Set this or {@link main}.
++     * image's own `CMD` runs, with {@link env}. Set exactly one of this,
++     * {@link main} and {@link image}.
+      */
+     context?: string;
++    /**
++     * A published image the Server pulls and runs the same way as a
++     * {@link context} build, e.g. `ghcr.io/org/app:1.2.3`. A changed
++     * reference is pulled on deploy; `--force` picks up a moved tag.
++     */
++    image?: string;
++    /**
++     * Arguments passed to the container in place of the image's `CMD`.
++     * Without {@link main}, {@link context} or {@link image}, the command
++     * runs on the Server itself, as root, with {@link env}.
++     */
++    command?: ReadonlyArray<string>;
++    /**
++     * A systemd calendar time (`OnCalendar=`), e.g. `*-*-* 03:00:00 UTC`.
++     * The Service then runs once at each time, and again at boot if a run
++     * was missed, instead of running all the time.
++     */
++    schedule?: string;
++    /**
++     * Absolute host paths mounted into the container of a {@link context}
++     * or {@link image} Service.
++     */
++    volumes?: ReadonlyArray<{
++        source: string;
++        destination: string;
++    }>;
+     /**
+      * The Dockerfile for {@link context}, relative to it unless absolute.
+      * @default "Dockerfile"
+diff --git a/lib/Service.js b/lib/Service.js
+index 92333edc968e1e1acebffb29910b6d146362fcce..491e0a9170d9efd11ae2e3fd277dc028ff10d6a9 100644
+--- a/lib/Service.js
++++ b/lib/Service.js
+@@ -8,6 +8,7 @@ import { Platform } from "alchemy/Platform";
+ import * as Provider from "alchemy/Provider";
+ import { Resource } from "alchemy/Resource";
+ import { Stack } from "alchemy/Stack";
++import { sha256Object } from "alchemy/Util/sha256";
+ import * as Data from "effect/Data";
+ import * as Effect from "effect/Effect";
+ import * as FileSystem from "effect/FileSystem";
+@@ -197,11 +198,19 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
+                     message: "Service requires the Server to have a public IPv4",
+                 });
+             }
+-            if ((news.main === undefined) === (news.context === undefined)) {
++            const sources = [news.main, news.context, news.image].filter((source) => source !== undefined).length;
++            if (sources > 1 || (sources === 0 && news.command === undefined)) {
+                 return yield* new ServiceError({
+-                    message: "Service takes exactly one of 'main' and 'context'",
++                    message: "Service takes one of 'main', 'context' and 'image', or a 'command' alone",
+                 });
+             }
++            const run = {
++                image: news.image,
++                command: news.command,
++                volumes: news.volumes,
++                schedule: news.schedule,
++                host: sources === 0,
++            };
+             const port = news.port ?? DEFAULT_PORT;
+             const unitName = yield* createUnitName(id, output?.unitName);
+             const { env: bindingEnv, volumes } = collectBindingState(bindings);
+@@ -226,10 +235,11 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
+                     };
+                 }).pipe(Effect.scoped, Effect.provideService(Docker, docker))
+                 : undefined;
+-            const program = image === undefined
++            const program = news.main !== undefined
+                 ? yield* hosted.bundleProgram(id, { ...news, main: news.main ?? "" })
+                 : undefined;
+-            const { archive, hash } = image ?? program;
++            const { archive, hash } = image ??
++                program ?? { archive: undefined, hash: yield* sha256Object(run) };
+             const entryRel = program?.entryRel;
+             const ssh = yield* openSession(news);
+             yield* Effect.ensuring(Effect.gen(function* () {
+@@ -242,8 +252,8 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
+                     serverId,
+                     volumes,
+                 });
+-                if (image !== undefined) {
+-                    yield* hosted.deployImageUnit({ ssh, unitName, archive, env });
++                if (program === undefined) {
++                    yield* hosted.deployImageUnit({ ssh, unitName, archive, env, ...run });
+                 }
+                 else {
+                     yield* hosted.deployUnit({
+diff --git a/lib/hosted.js b/lib/hosted.js
+index 3d143ef7e7038634554abf5c99fb7c36751ff36c..883044ab03604b62b4f019e3acfa3e70b4fafb52 100644
+--- a/lib/hosted.js
++++ b/lib/hosted.js
+@@ -419,27 +419,42 @@ WantedBy=multi-user.target
+             `exit 1`,
+         ].join("\n"));
+     });
+-    const renderImageUnit = (unitName, appDir) => `[Unit]
++    // systemd splits ExecStart on spaces, expands `$` and `%`, and unescapes `\n`.
++    const unitArg = (value) => `"${value.replace(/[\\"]/g, "\\$&").replace(/\n/g, "\\n").replace(/\$/g, "$$$$").replace(/%/g, "%%")}"`;
++    // A `host` unit runs `command` on the Server. A `schedule` makes it a oneshot its timer starts.
++    const renderImageUnit = (unitName, appDir, run = {}) => {
++        const args = (run.command ?? []).map((arg) => ` ${unitArg(arg)}`).join("");
++        const container = `/usr/bin/docker run --rm --name ${unitName} --network host $${DOCKER_ENV}${(run.volumes ?? []).map((v) => ` -v ${unitArg(`${v.source}:${v.destination}`)}`).join("")} ${run.image !== undefined ? unitArg(run.image) : `alchemy-${unitName}:latest`}${args}`;
++        return `[Unit]
+ Description=Alchemy Hetzner Service ${unitName}
+-After=network-online.target docker.service
++After=network-online.target${run.host ? "" : " docker.service"}
+ Wants=network-online.target
+-Requires=docker.service
+-
++${run.host ? "" : "Requires=docker.service\n"}${(run.volumes ?? []).map((v) => `RequiresMountsFor=${v.source.replace(/%/g, "%%")}\n`).join("")}
+ [Service]
+-Type=simple
+-ExecStartPre=-/usr/bin/docker rm -f ${unitName}
+-EnvironmentFile=-${appDir}/env
+-ExecStart=/usr/bin/docker run --rm --name ${unitName} --network host $${DOCKER_ENV} alchemy-${unitName}:latest
+-ExecStop=/usr/bin/docker stop ${unitName}
+-Restart=always
++Type=${run.schedule === undefined ? "simple" : "oneshot"}
++${run.host ? "" : `ExecStartPre=-/usr/bin/docker rm -f ${unitName}\n`}EnvironmentFile=-${appDir}/env
++ExecStart=${run.host ? args.slice(1) : container}
++${run.host ? "" : `ExecStop=/usr/bin/docker stop ${unitName}\n`}${run.schedule !== undefined ? "" : `Restart=always
+ RestartSec=5
+ 
+ [Install]
+ WantedBy=multi-user.target
++`}`;
++    };
++    const renderTimer = (unitName, schedule) => `[Unit]
++Description=Alchemy Hetzner Service ${unitName} schedule
++
++[Timer]
++OnCalendar=${schedule.replace(/%/g, "%%")}
++Persistent=true
++
++[Install]
++WantedBy=timers.target
+ `;
+     /**
+-     * Run an image archive as the unit: install Docker, copy the archive
+-     * over SSH, load it, and run it on the host network under systemd.
++     * Run an image as the unit: install Docker, then either copy the
++     * archive over SSH and load it, or pull the published `image`, and
++     * run it on the host network under systemd.
+      */
+     const deployImageUnit = Effect.fn(function* (input) {
+         const appDir = `/opt/${input.unitName}`;
+@@ -454,32 +469,45 @@ WantedBy=multi-user.target
+             `touch ${JSON.stringify(`${appDir}/env`)}`,
+             `chmod 600 ${JSON.stringify(`${appDir}/env`)}`,
+             `if command -v cloud-init >/dev/null 2>&1; then cloud-init status --wait >/dev/null 2>&1 || true; fi`,
+-            `if ! command -v docker >/dev/null 2>&1; then`,
+-            `  for attempt in 1 2 3 4 5; do`,
+-            `    apt-get -o DPkg::Lock::Timeout=300 update && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y docker.io && break`,
+-            `    sleep 5`,
+-            `  done`,
+-            `fi`,
+-            `if ! command -v docker >/dev/null 2>&1; then`,
+-            `  echo "docker install failed" >&2`,
+-            `  exit 1`,
+-            `fi`,
+-            `systemctl enable --now docker`,
++            ...(input.host ? [] : [
++                `if ! command -v docker >/dev/null 2>&1; then`,
++                `  for attempt in 1 2 3 4 5; do`,
++                `    apt-get -o DPkg::Lock::Timeout=300 update && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y docker.io && break`,
++                `    sleep 5`,
++                `  done`,
++                `fi`,
++                `if ! command -v docker >/dev/null 2>&1; then`,
++                `  echo "docker install failed" >&2`,
++                `  exit 1`,
++                `fi`,
++                `systemctl enable --now docker`,
++            ]),
+         ].join("\n"));
+-        yield* input.ssh.scp(input.archive, `${appDir}/image.tar`);
++        if (input.archive !== undefined) {
++            yield* input.ssh.scp(input.archive, `${appDir}/image.tar`);
++        }
+         yield* input.ssh.scp(new TextEncoder().encode(envFile), `${appDir}/env`);
+-        yield* input.ssh.scp(new TextEncoder().encode(renderImageUnit(input.unitName, appDir)), `/etc/systemd/system/${input.unitName}.service`);
++        yield* input.ssh.scp(new TextEncoder().encode(renderImageUnit(input.unitName, appDir, input)), `/etc/systemd/system/${input.unitName}.service`);
++        if (input.schedule !== undefined) {
++            yield* input.ssh.scp(new TextEncoder().encode(renderTimer(input.unitName, input.schedule)), `/etc/systemd/system/${input.unitName}.timer`);
++        }
++        // A scheduled unit runs only when its timer fires, never on deploy.
++        const started = `${input.unitName}.${input.schedule === undefined ? "service" : "timer"}`;
+         yield* input.ssh.exec([
+             `set -euo pipefail`,
+-            loadImageArchiveScript(`${appDir}/image.tar`),
++            input.archive !== undefined
++                ? loadImageArchiveScript(`${appDir}/image.tar`)
++                : input.image !== undefined
++                    ? `docker pull ${JSON.stringify(input.image)}`
++                    : `true`,
+             `systemctl daemon-reload`,
+-            `systemctl enable ${input.unitName}.service`,
+-            `systemctl restart ${input.unitName}.service`,
++            `systemctl enable ${started}`,
++            `systemctl restart ${started}`,
+         ].join("\n"));
+         yield* input.ssh.exec([
+             `set -uo pipefail`,
+             `for attempt in $(seq 1 30); do`,
+-            `  if systemctl is-active --quiet ${input.unitName}.service; then exit 0; fi`,
++            `  if systemctl is-active --quiet ${started}; then exit 0; fi`,
+             `  sleep 2`,
+             `done`,
+             `echo "unit ${input.unitName} not ready" >&2`,
+@@ -491,9 +519,10 @@ WantedBy=multi-user.target
+         const appDir = `/opt/${input.unitName}`;
+         yield* input.ssh
+             .exec([
++            `systemctl disable --now ${input.unitName}.timer >/dev/null 2>&1 || true`,
+             `systemctl disable --now ${input.unitName}.service || true`,
+             `docker rm -f ${input.unitName} >/dev/null 2>&1 || true`,
+-            `rm -f /etc/systemd/system/${input.unitName}.service`,
++            `rm -f /etc/systemd/system/${input.unitName}.service /etc/systemd/system/${input.unitName}.timer`,
+             `rm -rf ${JSON.stringify(appDir)}`,
+             `systemctl daemon-reload || true`,
+         ].join("\n"))

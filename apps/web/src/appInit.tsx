@@ -59,7 +59,11 @@ import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
-import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
+import {
+  globalUiPolicyAtom,
+  primaryRelayTracingAllowedAtom,
+  primaryServerConfigAtom,
+} from "./state/server";
 import { environmentShell } from "./state/shell";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
@@ -172,14 +176,17 @@ function startDocumentTitle(router: AppRouter): void {
               scopeProjectRef(thread.environmentId, thread.projectId),
             ),
           );
+    const policyAppName = appAtomRegistry.get(globalUiPolicyAtom)?.appName;
     const title = resolveWindowTitle({
-      appDisplayName: resolveServerBackedAppDisplayName({
-        baseName: APP_BASE_NAME,
-        fallbackDisplayName: APP_DISPLAY_NAME,
-        fallbackStageLabel: APP_STAGE_LABEL,
-        primaryServerVersion:
-          appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
-      }),
+      appDisplayName:
+        policyAppName ??
+        resolveServerBackedAppDisplayName({
+          baseName: APP_BASE_NAME,
+          fallbackDisplayName: APP_DISPLAY_NAME,
+          fallbackStageLabel: APP_STAGE_LABEL,
+          primaryServerVersion:
+            appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
+        }),
       projectTitle: project?.title ?? null,
       threadTitle: thread?.title ?? null,
       ...(getClientSettings().screenReaderWindowTitle && {
@@ -221,11 +228,22 @@ function startDocumentTitle(router: AppRouter): void {
   };
   watchOpenThread();
   appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
+  appAtomRegistry.subscribe(globalUiPolicyAtom, write);
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
   onCurrentMessagesChange(write);
   router.subscribe("onResolved", updateOpenThread);
   useComposerDraftStore.subscribe(updateOpenThread);
+}
+
+function startPolicyFavicon(): void {
+  const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if (icon === null) return;
+  const write = () => {
+    const href = appAtomRegistry.get(globalUiPolicyAtom)?.logoUrl ?? "/favicon.ico";
+    if (icon.getAttribute("href") !== href) icon.setAttribute("href", href);
+  };
+  appAtomRegistry.subscribe(globalUiPolicyAtom, write, { immediate: true });
 }
 
 /**
@@ -279,6 +297,7 @@ export function startAppServices(): AppRouter {
   startClientAppearance();
   startI18n();
   startDocumentTitle(router);
+  startPolicyFavicon();
   startHostEnvironmentLookup();
   appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
     immediate: true,

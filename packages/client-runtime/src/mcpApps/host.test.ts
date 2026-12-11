@@ -157,6 +157,21 @@ describe("makeMcpAppHost", () => {
     ]);
   });
 
+  it("hands a running app a replacement call, input first", () => {
+    const { host, sent } = setup();
+    host.setToolCall({ arguments: { city: "Oslo" }, result: { content: [] } });
+    initialize(host);
+    sent.length = 0;
+    host.replaceToolCall({
+      arguments: { city: "Bergen" },
+      result: { content: [{ type: "text", text: "Rain" }] },
+    });
+    expect(sent.map((message) => [message.method, message.params])).toEqual([
+      ["ui/notifications/tool-input", { arguments: { city: "Bergen" } }],
+      ["ui/notifications/tool-result", { content: [{ type: "text", text: "Rain" }] }],
+    ]);
+  });
+
   it("accepts ui/message as one text block or the SDK's block array", async () => {
     const messages: Array<string> = [];
     const { host, sent } = setup({ sendMessage: async (text) => void messages.push(text) });
@@ -371,5 +386,29 @@ describe("makeMcpAppHost", () => {
       expect(downloads[downloadIndex]?.[0]).toMatchObject({ _tag: "embedded", name: "report.csv" });
       expect(sent.find((m) => m.id === id)?.result).toEqual({});
     }
+  });
+
+  it("forwards ui:// links only to openAppLink", async () => {
+    const opened: Array<string> = [];
+    const { host, sent } = setup({ openAppLink: async (url) => void opened.push(url) });
+    host.receive({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/open-link",
+      params: { url: "ui://executor/plana-mallar/index.html" },
+    });
+    await flush();
+    expect(opened).toEqual(["ui://executor/plana-mallar/index.html"]);
+    expect(sent.find((m) => m.id === 1)?.result).toEqual({});
+
+    // Thread apps, mobile included, have no app pages to open.
+    const thread = setup();
+    thread.host.receive({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/open-link",
+      params: { url: "ui://executor/plana-mallar/index.html" },
+    });
+    expect(thread.sent[0]?.error).toMatchObject({ code: -32602 });
   });
 });

@@ -1,0 +1,13 @@
+// Hosted web app on Cloudflare: a static-assets Worker on dashboard.planasolutions.ai.
+// Deployed by .depot/workflows/deploy-web.yml; the counterpart of upstream's vercel.ts.
+{
+  "name": "plana-dashboard-web",
+  "compatibility_date": "2026-11-09",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+  },
+  "routes": [{ "pattern": "dashboard.planasolutions.ai", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+}

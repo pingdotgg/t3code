@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   exchangeRemoteDpopAccessToken,
@@ -20,7 +21,7 @@ import {
 import {
   credentialMissingError,
   environmentMismatchError,
-  mapManagedRelayError,
+  mapManagedRelayConnectError,
   mapRemoteDpopEnvironmentError,
   mapRemoteEnvironmentError,
 } from "../connection/errors.ts";
@@ -387,7 +388,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         environmentId,
         ...(Option.isSome(deviceId) ? { deviceId: deviceId.value } : {}),
       })
-      .pipe(Effect.mapError(mapManagedRelayError));
+      .pipe(
+        Effect.mapError((error) =>
+          mapManagedRelayConnectError(error, {
+            sandbox: environmentId === sandboxEnvironmentIdForUser(identity.accountId),
+          }),
+        ),
+      );
     if (connected.environmentId !== environmentId) {
       return yield* environmentMismatchError({
         expected: environmentId,

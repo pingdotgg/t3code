@@ -255,12 +255,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-update: var(--update);
   --color-success-foreground: var(--success-foreground);
   --color-success: var(--success);
+  --color-success-surface: var(--success-surface);
   --color-diff-addition: var(--diff-addition);
   --color-diff-deletion: var(--diff-deletion);
   --color-diff-addition-foreground: var(--diff-addition-foreground);
   --color-diff-deletion-foreground: var(--diff-deletion-foreground);
   --color-info-foreground: var(--info-foreground);
   --color-info: var(--info);
+  --color-info-surface: var(--info-surface);
+  --color-attention: var(--attention);
+  --color-merged: var(--merged);
   --color-guest: var(--guest);
   --color-guest-foreground: var(--guest-foreground);
   --color-guest-surface: var(--guest-surface);
@@ -1238,6 +1242,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --destructive-foreground: var(--error-foreground);
   --info: var(--color-blue-500);
   --info-foreground: var(--color-blue-700);
+  --info-surface: color-mix(in srgb, var(--info) 8%, transparent);
+  /* Threads waiting on the user's input. */
+  --attention: var(--color-indigo-600);
+  /* Merged pull requests and ready plans. */
+  --merged: var(--color-violet-600);
   /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
   --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
   --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
@@ -1247,6 +1256,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --guest-surface: color-mix(in srgb, var(--guest) 14%, var(--message-surface));
   --success: var(--color-emerald-500);
   --success-foreground: var(--color-emerald-700);
+  --success-surface: color-mix(in srgb, var(--success) 8%, transparent);
   --warning: var(--color-amber-500);
   --warning-foreground: var(--color-amber-700);
   --warning-surface: color-mix(in srgb, var(--warning) 8%, transparent);
@@ -1298,10 +1308,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --border: --alpha(var(--color-white) / 8%);
     --input: --alpha(var(--color-white) / 11%);
     --info-foreground: var(--color-blue-400);
+    --info-surface: color-mix(in srgb, var(--info) 16%, transparent);
+    --attention: var(--color-indigo-300);
+    --merged: var(--color-violet-300);
     --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
     --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: var(--color-emerald-400);
+    --success-surface: color-mix(in srgb, var(--success) 16%, transparent);
     --warning-foreground: var(--color-amber-400);
     --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
     --update-foreground: var(--color-blue-400);
@@ -1406,8 +1420,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 /* Theme files are expressed in app color roles and mapped to the existing
    semantic surface tokens here. Keep this block after the sidebar-version
    compatibility overrides so both navigation implementations receive the
-   same palette. Success, info, provider, and channel identity colors remain
-   independent; error, warning, and update roles are themeable below. */
+   same palette. Provider and channel identity colors remain independent;
+   status roles are themeable below. */
 /* The non-empty marker adds enough specificity to outrank the generated root
    dark variant without reintroducing raw `.dark` selectors. */
 html[data-theme-id]:not([data-theme-id=""]) {
@@ -1447,7 +1461,7 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --message-action-hover: var(--app-theme-message-action-hover);
   --error: var(--app-theme-error);
   --error-foreground: var(--app-theme-error-foreground);
-  --tool-error-icon: var(--error-foreground);
+  --tool-error-icon: var(--app-theme-tool-error-icon);
   --error-surface: var(--app-theme-error-surface);
   --destructive: var(--error);
   --destructive-foreground: var(--error-foreground);
@@ -1456,6 +1470,18 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --warning-surface: var(--app-theme-warning-surface);
   --update: var(--app-theme-update);
   --update-foreground: var(--app-theme-update-foreground);
+  --success: var(--app-theme-success);
+  --success-foreground: var(--app-theme-success-foreground);
+  --success-surface: var(--app-theme-success-surface);
+  --info: var(--app-theme-info);
+  --info-foreground: var(--app-theme-info-foreground);
+  --info-surface: var(--app-theme-info-surface);
+  --attention: var(--app-theme-attention);
+  --merged: var(--app-theme-merged);
+  --guest: var(--app-theme-guest);
+  --guest-foreground: var(--app-theme-guest-foreground);
+  --app-scrollbar-thumb: var(--app-theme-scrollbar);
+  --app-scrollbar-thumb-hover: var(--app-theme-scrollbar-hover);
   --border: var(--app-theme-border);
   --input: var(--app-theme-input);
   --ring: var(--app-theme-focus);

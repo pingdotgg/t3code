@@ -1,8 +1,15 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type EnvironmentTheme,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const server = vi.hoisted(() => ({
   settings: null as unknown as import("effect/reactivity").Atom.Writable<ServerSettings>,
+  themes: null as unknown as import("effect/reactivity").Atom.Writable<
+    ReadonlyArray<EnvironmentTheme>
+  >,
 }));
 vi.mock(import("../state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
@@ -15,14 +22,12 @@ vi.mock(import("../state/server"), async () => {
     canvas: "#1a1b26",
     accent: "#7aa2f7",
   } as const;
+  server.themes = Atom.make<ReadonlyArray<EnvironmentTheme>>([nightfall]);
   return {
     themeServerSettingsAtom: server.settings,
-    themeServerEnvironmentThemesAtom: Atom.make([nightfall]),
+    themeEnvironmentIdAtom: Atom.make("env-1"),
+    themeServerEnvironmentThemesAtom: server.themes,
   } as never;
-});
-vi.mock(import("../state/primaryEnvironment"), async () => {
-  const { Atom } = await import("effect/reactivity");
-  return { localEnvironmentIdAtom: Atom.make("env-1") } as never;
 });
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -95,5 +100,32 @@ describe("adopting both defaults together", () => {
     },
   ])("$name", ({ expected, name: _name, ...defaults }) => {
     expect(adopt({ ...defaults, defaultThemeSetAt: "2026-11-13T10:00:00.000Z" })).toEqual(expected);
+  });
+
+  it("stays clean when defaultTheme plana is unpublished, then adopts it once published", () => {
+    stubWindowStorage();
+    appAtomRegistry.set(server.themes, []);
+    appAtomRegistry.set(server.settings, {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultTheme: "plana",
+      defaultThemeSetAt: "",
+    });
+    const stop = startDefaultThemeAdoption();
+    try {
+      expect(getThemeSnapshot().theme).toBe("system");
+      appAtomRegistry.set(server.themes, [
+        {
+          id: "plana",
+          version: 1,
+          name: "Plana",
+          appearance: "light",
+          colors: { canvas: "oklch(0.979827 0.00452 78.298)" },
+        },
+      ]);
+      expect(getThemeSnapshot()).toMatchObject({ theme: "plana", appearanceMode: "light" });
+    } finally {
+      stop();
+      vi.unstubAllGlobals();
+    }
   });
 });

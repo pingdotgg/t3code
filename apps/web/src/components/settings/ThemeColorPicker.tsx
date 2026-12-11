@@ -23,6 +23,12 @@ const THEME_ROLE_LABELS: Partial<Record<ThemeColorRole, string>> = {
   warningSurface: msg("Warning background"),
   updateForeground: msg("Update text"),
   updateSurface: msg("Update background"),
+  successForeground: msg("Success text"),
+  successSurface: msg("Success background"),
+  infoForeground: msg("Info text"),
+  infoSurface: msg("Info background"),
+  guestForeground: msg("Guest text"),
+  scrollbarHover: msg("Scrollbar hover"),
 };
 
 export function getThemeRoleLabel(role: ThemeColorRole, resolve: MessageResolver = m): string {

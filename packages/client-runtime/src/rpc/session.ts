@@ -190,6 +190,7 @@ export interface RpcSessionOptions {
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
   readonly modelCapabilityProfiles?: boolean;
+  readonly managedPolicyUpdates?: boolean;
   readonly pingInterval?: Duration.Input;
   readonly onInitialConfig?: () => void;
 }
@@ -328,6 +329,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
       ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
+      ...(options.managedPolicyUpdates === true ? { managedPolicyUpdates: true } : {}),
     };
   };
   // Config state merges fetched snapshots, discovery deltas, and check-stamp deltas back in,

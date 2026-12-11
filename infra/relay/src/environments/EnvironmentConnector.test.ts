@@ -15,6 +15,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import { RELAY_HEALTH_RESPONSE_TYP, RELAY_MINT_RESPONSE_TYP } from "@t3tools/shared/relayJwt";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -25,6 +26,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
+import * as SandboxWake from "./SandboxWake.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as EnvironmentConnector from "./EnvironmentConnector.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
@@ -160,9 +162,20 @@ function layerConnectorTest(
   options?: {
     readonly links?: EnvironmentLinks.EnvironmentLinks["Service"];
     readonly allocations?: ManagedEndpointAllocations.ManagedEndpointAllocations["Service"];
+    readonly sandboxWake?: SandboxWake.SandboxWake["Service"];
   },
 ) {
   return EnvironmentConnector.layer.pipe(
+    Layer.provide(
+      Layer.succeed(
+        SandboxWake.SandboxWake,
+        options?.sandboxWake ?? {
+          awaitReady: () => Effect.die("unexpected sandbox wake"),
+          ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+          clear: () => Effect.void,
+        },
+      ),
+    ),
     Layer.provide(CloudMintSigner.layer),
     Layer.provide(NodeCryptoLayer.layer),
     Layer.provide(Layer.succeed(EnvironmentLinks.EnvironmentLinks, options?.links ?? makeLinks())),
@@ -523,5 +536,103 @@ describe("EnvironmentConnector", () => {
         expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
       }
     }).pipe(Effect.provide(layerConnectorTest(execute)));
+  });
+
+  it.effect("waits for the account's own sandbox, and no other environment, before minting", () => {
+    const sandboxEnvironmentId = sandboxEnvironmentIdForUser("user_123");
+    const events: Array<string> = [];
+    const execute = (request: HttpClientRequest.HttpClientRequest) =>
+      Effect.sync(() => {
+        events.push(`mint:${request.url}`);
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json(signMintResponse(decodeMintRequestBody(requestBodyText(request))), {
+            status: 200,
+          }),
+        );
+      });
+    const sandboxWake: SandboxWake.SandboxWake["Service"] = {
+      awaitReady: (target) =>
+        Effect.sync(() => {
+          events.push(`wake:${target.userId}:${target.environmentId}:${target.httpBaseUrl}`);
+          return { status: "ready" };
+        }),
+      ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+      clear: () => Effect.void,
+    };
+    const connect = (environmentId: string) =>
+      Effect.gen(function* () {
+        const connector = yield* EnvironmentConnector.EnvironmentConnector;
+        return yield* connector.connect({
+          userId: "user_123",
+          environmentId,
+          clientProofKeyThumbprint: "client-proof-key-thumbprint",
+        });
+      }).pipe(
+        Effect.provide(
+          layerConnectorTest(execute, {
+            links: makeLinks({ environmentId: environmentId as never }),
+            sandboxWake,
+          }),
+        ),
+      );
+
+    return Effect.gen(function* () {
+      yield* connect("env-connector-test");
+      expect(events).toEqual(["mint:https://env.example.test/api/t3-connect/mint-credential"]);
+
+      events.length = 0;
+      yield* connect(sandboxEnvironmentId);
+      expect(events).toEqual([
+        `wake:user_123:${sandboxEnvironmentId}:https://env.example.test/`,
+        "mint:https://env.example.test/api/t3-connect/mint-credential",
+      ]);
+    });
+  });
+
+  it.effect("fails a connect to a sandbox that is not ready without minting", () => {
+    let mints = 0;
+    const execute = (request: HttpClientRequest.HttpClientRequest) =>
+      Effect.sync(() => {
+        mints += 1;
+        return HttpClientResponse.fromWeb(request, new Response(null, { status: 500 }));
+      });
+    const connectWhile = (readiness: SandboxWake.SandboxReadiness) =>
+      Effect.gen(function* () {
+        const connector = yield* EnvironmentConnector.EnvironmentConnector;
+        return yield* Effect.result(
+          connector.connect({
+            userId: "user_123",
+            environmentId: sandboxEnvironmentIdForUser("user_123"),
+            clientProofKeyThumbprint: "client-proof-key-thumbprint",
+          }),
+        );
+      }).pipe(
+        Effect.provide(
+          layerConnectorTest(execute, {
+            links: makeLinks({ environmentId: sandboxEnvironmentIdForUser("user_123") }),
+            sandboxWake: {
+              awaitReady: () => Effect.succeed(readiness),
+              ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+              clear: () => Effect.void,
+            },
+          }),
+        ),
+      );
+
+    return Effect.gen(function* () {
+      for (const [readiness, failure] of [
+        [{ status: "starting" }, { _tag: "EnvironmentMintRequestTimedOut" }],
+        [{ status: "failed", reason: "timed_out" }, { _tag: "EnvironmentMintRequestTimedOut" }],
+        [
+          { status: "failed", reason: "wake_failed" },
+          { _tag: "EnvironmentMintRequestFailed", endpointFailure: "tunnel_down" },
+        ],
+      ] as const) {
+        const result = yield* connectWhile(readiness);
+        expect(Result.isFailure(result) && result.failure).toMatchObject(failure);
+      }
+      expect(mints).toBe(0);
+    });
   });
 });

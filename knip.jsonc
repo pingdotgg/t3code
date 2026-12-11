@@ -164,6 +164,23 @@
         "src/preload.mjs",
       ],
     },
+    "infra/executor": {
+      // Alchemy loads src/backupMonitorWorker.ts as the Worker entry and reads its default export.
+      "entry": ["alchemy.run.ts!", "src/backupMonitorWorker.ts!"],
+    },
+    "infra/plana": {
+      // Alchemy loads each Worker's `main` as its entry and reads its default export.
+      "entry": [
+        "alchemy.run.ts!",
+        "sandboxWake.run.ts!",
+        // Run by hand before a deploy, to pack the sandbox image's `t3`.
+        "scripts/pack-sandbox-t3.ts",
+        // Run by hand to apply Plana's Clerk settings (docs/operations/06_plana-clerk.md).
+        "scripts/clerk-setup.ts",
+        "src/worker.ts!",
+        "src/sandboxWake.ts!",
+      ],
+    },
     "infra/relay": {
       // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
       "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],

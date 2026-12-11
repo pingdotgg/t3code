@@ -70,6 +70,7 @@ import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "./environments/EnvironmentLinker.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
 import * as EnvironmentPublishSignatures from "./environments/EnvironmentPublishSignatures.ts";
+import * as RelaySandboxes from "./environments/RelaySandboxes.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
 import * as ManagedTunnelLimits from "./environments/ManagedTunnelLimits.ts";
@@ -242,16 +243,9 @@ export const layer = Api.make(
         },
       },
     );
-    const mobileSourceMaps = yield* Cloudflare.R2.ReadBucket(observability.mobileSourceMaps);
-    const mobileTelemetryToken = yield* observability.mobileTelemetryIngestToken.token;
-    const mobileTracesUrl = yield* observability.traces.otelTracesEndpoint;
-    const mobileTracesDataset = yield* observability.traces.name;
-    const mobileLogsUrl = yield* observability.mobileLogs.otelLogsEndpoint;
-    const mobileLogsDataset = yield* observability.mobileLogs.name;
-    const mobileMetricsUrl = yield* observability.mobileMetrics.otelMetricsEndpoint;
-    const mobileMetricsDataset = yield* observability.mobileMetrics.name;
 
     const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
+    const sandboxes = yield* RelaySandboxes.make(alchemyRuntimeContext);
 
     // Every stage sends from the production subdomain; only production owns it.
     const accountEmailSender = AccountEmails.accountEmailSender(relayApiZoneName);
@@ -395,6 +389,7 @@ export const layer = Api.make(
         Layer.mergeAll(
           CloudflareApiPause.layer,
           EnvironmentLinks.layer,
+          sandboxes.layer,
           ManagedEndpointAllocations.layer,
           ManagedTunnelLimits.layer,
         ),
@@ -439,56 +434,72 @@ export const layer = Api.make(
       ),
     });
 
-    // `fetch` rebuilds its layers per request; the source map cache must outlive one.
-    const mobileSourceMapLookups = yield* MobileTelemetry.SourceMaps.pipe(
-      Effect.provide(MobileTelemetry.layerSourceMaps),
-      Effect.provideService(MobileTelemetry.SourceMapObjects, {
-        get: (key) =>
-          mobileSourceMaps.get(key).pipe(
-            Effect.map((object) =>
-              object === null
-                ? undefined
-                : {
-                    size: object.size,
-                    text: object.text().pipe(
-                      Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
-                      Effect.mapError(
-                        (cause) => new MobileTelemetry.SourceMapObjectError({ key, cause }),
+    const layerMobileTelemetryApi = yield* Effect.gen(function* () {
+      const { mobile, relay } = observability;
+      if (mobile === undefined || relay === undefined) return MobileTelemetry.layerDisabledApi;
+
+      const mobileSourceMaps = yield* Cloudflare.R2.ReadBucket(observability.mobileSourceMaps);
+      const mobileTelemetryToken = yield* mobile.mobileTelemetryIngestToken.token;
+      const mobileTracesUrl = yield* relay.traces.otelTracesEndpoint;
+      const mobileTracesDataset = yield* relay.traces.name;
+      const mobileLogsUrl = yield* mobile.mobileLogs.otelLogsEndpoint;
+      const mobileLogsDataset = yield* mobile.mobileLogs.name;
+      const mobileMetricsUrl = yield* mobile.mobileMetrics.otelMetricsEndpoint;
+      const mobileMetricsDataset = yield* mobile.mobileMetrics.name;
+
+      // `fetch` rebuilds its layers per request; the source map cache must outlive one.
+      const mobileSourceMapLookups = yield* MobileTelemetry.SourceMaps.pipe(
+        Effect.provide(MobileTelemetry.layerSourceMaps),
+        Effect.provideService(MobileTelemetry.SourceMapObjects, {
+          get: (key) =>
+            mobileSourceMaps.get(key).pipe(
+              Effect.map((object) =>
+                object === null
+                  ? undefined
+                  : {
+                      size: object.size,
+                      text: object.text().pipe(
+                        Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+                        Effect.mapError(
+                          (cause) => new MobileTelemetry.SourceMapObjectError({ key, cause }),
+                        ),
                       ),
-                    ),
+                    },
+              ),
+              Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+              Effect.mapError((cause) => new MobileTelemetry.SourceMapObjectError({ key, cause })),
+            ),
+        }),
+      );
+      const layerMobileTelemetry = MobileTelemetry.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.effect(
+              MobileTelemetry.MobileTelemetrySettings,
+              Effect.gen(function* () {
+                return MobileTelemetry.MobileTelemetrySettings.of({
+                  axiomToken: yield* mobileTelemetryToken,
+                  destinations: {
+                    traces: { url: yield* mobileTracesUrl, dataset: yield* mobileTracesDataset },
+                    logs: { url: yield* mobileLogsUrl, dataset: yield* mobileLogsDataset },
+                    metrics: { url: yield* mobileMetricsUrl, dataset: yield* mobileMetricsDataset },
                   },
+                });
+              }),
             ),
-            Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
-            Effect.mapError((cause) => new MobileTelemetry.SourceMapObjectError({ key, cause })),
-          ),
-      }),
-    );
-    const layerMobileTelemetry = MobileTelemetry.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.effect(
-            MobileTelemetry.MobileTelemetrySettings,
-            Effect.gen(function* () {
-              return MobileTelemetry.MobileTelemetrySettings.of({
-                axiomToken: yield* mobileTelemetryToken,
-                destinations: {
-                  traces: { url: yield* mobileTracesUrl, dataset: yield* mobileTracesDataset },
-                  logs: { url: yield* mobileLogsUrl, dataset: yield* mobileLogsDataset },
-                  metrics: { url: yield* mobileMetricsUrl, dataset: yield* mobileMetricsDataset },
-                },
-              });
+            Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
+              allow: allowWith(
+                mobileTelemetryRateLimit,
+                "relay.mobile_telemetry.rate_limiter_failed_open",
+              ),
             }),
+            Layer.succeed(MobileTelemetry.SourceMaps, mobileSourceMapLookups),
           ),
-          Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
-            allow: allowWith(
-              mobileTelemetryRateLimit,
-              "relay.mobile_telemetry.rate_limiter_failed_open",
-            ),
-          }),
-          Layer.succeed(MobileTelemetry.SourceMaps, mobileSourceMapLookups),
         ),
-      ),
-    );
+      );
+
+      return MobileTelemetry.layerApi.pipe(Layer.provide(layerMobileTelemetry));
+    });
 
     const layerApp = Layer.mergeAll(
       layerRelayApi.pipe(Layer.provide(layerHostRequestRateLimiter)),
@@ -496,7 +507,7 @@ export const layer = Api.make(
         Layer.provide(HookForwarder.layer),
         Layer.provide(layerHookRateLimiter),
       ),
-      MobileTelemetry.layerApi.pipe(Layer.provide(layerMobileTelemetry)),
+      layerMobileTelemetryApi,
       AccountDeletion.layerApi,
     ).pipe(
       Layer.provideMerge(RelayHttpApi.layerClientAuth),
@@ -536,6 +547,8 @@ export const layer = Api.make(
           Effect.provide(layerRuntime),
         ),
     );
+
+    yield* sandboxes.consumeEnsureQueue(layerRuntime);
 
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
       Effect.all(
@@ -644,19 +657,38 @@ export const layer = Api.make(
         Layer.provideMerge(Cloudflare.R2.ReadBucketBinding),
         Layer.provideMerge(Cloudflare.Email.SendBinding),
         Layer.provideMerge(HookInboxObject.layer),
+        Layer.provideMerge(RelaySandboxes.layerBindings),
         // Disable the duplicate runtime span; ours applies route/header/token redaction and rejects sender traceparent.
         Layer.provideMerge(
           Alchemy.Telemetry.layer(Layer.succeed(HttpMiddleware.TracerDisabledWhen)(() => true)),
         ),
         Layer.provideMerge(
           Layer.unwrap(
-            Effect.map(RelayObservability, (observability) =>
-              Axiom.Telemetry({
+            Effect.gen(function* () {
+              const { relay } = yield* RelayObservability;
+              if (relay === undefined) return Layer.empty;
+              const { traces, workerIngestToken } = relay;
+              const targetToken = yield* Config.option(
+                Config.Redacted("AXIOM_RELAY_WORKER_INGEST_TOKEN"),
+              ).pipe(Effect.map(Option.filter((token) => Redacted.value(token).trim().length > 0)));
+              if (Option.isNone(targetToken)) {
+                return Axiom.Telemetry({
+                  serviceName: "t3code-relay",
+                  token: workerIngestToken,
+                  traces,
+                });
+              }
+              return Alchemy.Telemetry.layerOtlp({
                 serviceName: "t3code-relay",
-                token: observability.workerIngestToken,
-                traces: observability.traces,
-              }),
-            ),
+                traces: {
+                  url: traces.otelTracesEndpoint,
+                  headers: {
+                    Authorization: Redacted.make(`Bearer ${Redacted.value(targetToken.value)}`),
+                    "X-Axiom-Dataset": traces.name,
+                  },
+                },
+              });
+            }),
           ),
         ),
       ),

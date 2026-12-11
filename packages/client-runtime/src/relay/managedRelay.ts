@@ -33,6 +33,7 @@ import {
   type RelayHostRequest,
   type RelayHostRequestId,
 } from "@t3tools/contracts/relay";
+import type { SandboxEnsureResult } from "@t3tools/contracts/sandbox";
 import { encodeOAuthScope, oauthScopeSetEquals } from "@t3tools/shared/oauthScope";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
@@ -110,6 +111,7 @@ export const ManagedRelayRequestAction = Schema.Literals([
   "read linked T3 Chat account",
   "start T3 Chat linking",
   "unlink T3 Chat account",
+  "prepare cloud workspace",
   "list relay host requests",
   "approve relay host request",
   "reject relay host request",
@@ -132,6 +134,7 @@ export const ManagedRelayRequestActivity = Schema.Literals([
   "Relay T3 Chat link lookup",
   "Relay T3 Chat link request",
   "Relay T3 Chat unlinking",
+  "Relay workspace preparation",
   "Relay host request listing",
   "Relay host request approval",
   "Relay host request rejection",
@@ -154,6 +157,7 @@ const REQUEST_TIMED_OUT_TEXT: Record<ManagedRelayRequestActivity, string> = {
   "Relay T3 Chat link lookup": msg("Relay T3 Chat link lookup timed out."),
   "Relay T3 Chat link request": msg("Relay T3 Chat link request timed out."),
   "Relay T3 Chat unlinking": msg("Relay T3 Chat unlinking timed out."),
+  "Relay workspace preparation": msg("Relay workspace preparation timed out."),
   "Relay host request listing": msg("Loading machine requests timed out."),
   "Relay host request approval": msg("Adding the machine timed out."),
   "Relay host request rejection": msg("Rejecting the machine timed out."),
@@ -254,6 +258,10 @@ const REQUEST_FAILED_TEXT: Record<
   "unlink T3 Chat account": {
     failed: msg("Could not unlink T3 Chat account."),
     failedWithDetail: msg("Could not unlink T3 Chat account:"),
+  },
+  "prepare cloud workspace": {
+    failed: msg("Could not prepare your workspace."),
+    failedWithDetail: msg("Could not prepare your workspace:"),
   },
   "list relay host requests": {
     failed: msg("Could not load machine requests."),
@@ -443,6 +451,10 @@ export class ManagedRelayClient extends Context.Service<
     readonly unlinkT3Chat: (input: {
       readonly clerkToken: string;
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
+    /** Creates or wakes the account's own cloud sandbox where the relay runs one. */
+    readonly ensureSandbox: (input: {
+      readonly clerkToken: string;
+    }) => Effect.Effect<SandboxEnsureResult, ManagedRelayClientError>;
     readonly getEnvironmentStatus: (input: {
       readonly clerkToken: string;
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
@@ -513,12 +525,15 @@ function isRejectedDpopAccessToken(error: ManagedRelayClientError): boolean {
   );
 }
 
-function timeoutRelayRequest(activity: ManagedRelayRequestActivity) {
+function timeoutRelayRequest(
+  activity: ManagedRelayRequestActivity,
+  timeoutMs = MANAGED_RELAY_REQUEST_TIMEOUT_MS,
+) {
   return <A, E, R>(
     effect: Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | ManagedRelayClientError, R> =>
     effect.pipe(
-      Effect.timeoutOption(Duration.millis(MANAGED_RELAY_REQUEST_TIMEOUT_MS)),
+      Effect.timeoutOption(Duration.millis(timeoutMs)),
       Effect.flatMap(
         Option.match({
           onNone: () =>
@@ -529,7 +544,7 @@ function timeoutRelayRequest(activity: ManagedRelayRequestActivity) {
                 Effect.fail(
                   new ManagedRelayRequestTimeoutError({
                     activity,
-                    timeoutMs: MANAGED_RELAY_REQUEST_TIMEOUT_MS,
+                    timeoutMs,
                     traceId,
                   }),
                 ),
@@ -601,6 +616,7 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     rejectHostRequest: unavailable("clientRuntime.managedRelay.rejectHostRequest"),
     createT3ChatLinkRequest: unavailable("clientRuntime.managedRelay.createT3ChatLinkRequest"),
     unlinkT3Chat: unavailable("clientRuntime.managedRelay.unlinkT3Chat"),
+    ensureSandbox: unavailable("clientRuntime.managedRelay.ensureSandbox"),
     getEnvironmentStatus: unavailable("clientRuntime.managedRelay.getEnvironmentStatus"),
     connectEnvironment: unavailable("clientRuntime.managedRelay.connectEnvironment"),
     registerDevice: unavailable("clientRuntime.managedRelay.registerDevice"),
@@ -1044,6 +1060,19 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           );
       },
       Effect.withSpan("clientRuntime.managedRelay.unlinkT3Chat"),
+      withRelayClientTracing,
+    ),
+    ensureSandbox: Effect.fnUntraced(
+      function* (input) {
+        return yield* client.client
+          .ensureSandbox({ headers: bearerHeaders(input.clerkToken) })
+          .pipe(
+            Effect.mapError(relayRequestError("prepare cloud workspace")),
+            // The relay gives a first call, which creates the sandbox, up to 60 s.
+            timeoutRelayRequest("Relay workspace preparation", 70_000),
+          );
+      },
+      Effect.withSpan("clientRuntime.managedRelay.ensureSandbox"),
       withRelayClientTracing,
     ),
     getEnvironmentStatus: Effect.fnUntraced(

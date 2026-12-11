@@ -171,6 +171,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -212,9 +213,11 @@ import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import {
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
+  lockedClaudeEnvironment,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
+  writeScopedClaudeSettingsFile,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -1833,7 +1836,10 @@ export const layerQueryRunner: Layer.Layer<
     };
 
     // The open span below is the tracing boundary for both attempts.
-    const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
+    const openQueryInScope = Effect.fnUntraced(function* (
+      input: ClaudeAgentSdkQueryOpenInput,
+      queryScope: Scope.Closeable,
+    ) {
       const protocolLogger = makeClaudeAgentSdkProtocolLogger({
         nativeEventLogger,
         threadId: input.threadId,
@@ -1851,6 +1857,20 @@ export const layerQueryRunner: Layer.Layer<
       );
       // Send MCP credentials over stdin to keep them out of SDK argv and inherited command environments.
       const { mcpServers, ...sdkOptions } = input.options;
+      // The SDK puts object settings on argv; env can contain credentials.
+      if (
+        typeof sdkOptions.settings === "object" &&
+        sdkOptions.settings !== null &&
+        sdkOptions.settings.env !== undefined
+      ) {
+        sdkOptions.settings = yield* writeScopedClaudeSettingsFile(
+          encodeClaudeJson(sdkOptions.settings),
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Scope.provide(queryScope),
+          Effect.mapError((cause) => queryRunnerError(cause, "settings")),
+        );
+      }
       // Jobs the agent starts inherit the thread, so port discovery can attribute their servers.
       let resumeSessionAt = sdkOptions.resumeSessionAt;
       let endsOnFailedRequest = false;
@@ -1976,10 +1996,15 @@ export const layerQueryRunner: Layer.Layer<
         const releaseAgent = portDiscovery.trackAgent();
         child.once("exit", releaseAgent);
         child.on("error", releaseAgent);
+        const releaseSettings = () => void runFork(Scope.close(queryScope, Exit.void));
+        child.once("exit", releaseSettings);
+        child.once("error", releaseSettings);
         processExited = child.exitCode !== null || child.signalCode != null;
         processExit = new Promise<void>((resolve) => {
-          if (processExited) resolve();
-          else
+          if (processExited) {
+            releaseSettings();
+            resolve();
+          } else
             child.once("exit", () => {
               processExited = true;
               resolve();
@@ -2356,6 +2381,7 @@ export const layerQueryRunner: Layer.Layer<
         ).pipe(
           Effect.andThen(Queue.shutdown(promptQueue)),
           Effect.andThen(closeClaudeQuery(queryRuntime)),
+          Effect.ensuring(Scope.close(queryScope, Exit.void)),
           Effect.tap(() =>
             logProtocolEvent({
               direction: "outgoing",
@@ -2367,6 +2393,18 @@ export const layerQueryRunner: Layer.Layer<
           ),
         ),
       } satisfies ClaudeAgentSdkQuerySession;
+    });
+
+    // Each attempt owns its settings until its CLI exits or the session closes.
+    const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const queryScope = yield* Scope.make();
+          return yield* restore(openQueryInScope(input, queryScope)).pipe(
+            Effect.onError((cause) => Scope.close(queryScope, Exit.failCause(cause))),
+          );
+        }),
+      );
     });
 
     return ClaudeAgentSdkQueryRunner.of({
@@ -2698,6 +2736,7 @@ export function makeClaudeQueryOptions(input: {
   readonly promptSuggestions?: boolean;
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly lockedEnvironment?: Readonly<Record<string, string>>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly agentFeedback?: AgentFeedbackMode;
   /** The thread's T3 MCP session holds the `device` capability. */
@@ -2783,17 +2822,37 @@ export function makeClaudeQueryOptions(input: {
           [`ANTHROPIC_DEFAULT_${compiledSelection.pinnedAlias.toUpperCase()}_MODEL`]:
             compiledSelection.pinnedAlias,
         };
-  // A settings file path cannot take extra keys, so it goes through unchanged.
+  const hasEnvOverrides =
+    input.toolSearchOverride !== undefined ||
+    aliasOverrideEnv !== undefined ||
+    autoCompactWindow !== undefined ||
+    input.lockedEnvironment !== undefined;
+  // A settings file path cannot take extra keys, except policy-locked env must never be dropped.
+  const baseQuerySettings: ClaudeSdkSettings | undefined =
+    typeof compactQuerySettings === "object" && compactQuerySettings !== null
+      ? compactQuerySettings
+      : typeof compactQuerySettings === "string" &&
+          input.lockedEnvironment !== undefined &&
+          compactQuerySettings.trimStart().startsWith("{")
+        ? (() => {
+            try {
+              const parsed: unknown = JSON.parse(compactQuerySettings);
+              return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+                ? (parsed as ClaudeSdkSettings)
+                : undefined;
+            } catch {
+              return undefined;
+            }
+          })()
+        : undefined;
   const effectiveQuerySettings =
-    (input.toolSearchOverride === undefined &&
-      aliasOverrideEnv === undefined &&
-      autoCompactWindow === undefined) ||
-    typeof compactQuerySettings === "string"
+    !hasEnvOverrides ||
+    (typeof compactQuerySettings === "string" && input.lockedEnvironment === undefined)
       ? compactQuerySettings
       : ({
-          ...compactQuerySettings,
+          ...baseQuerySettings,
           env: {
-            ...compactQuerySettings?.env,
+            ...baseQuerySettings?.env,
             ...aliasOverrideEnv,
             // Claude Code ranks this env var above the autoCompactWindow setting.
             ...(autoCompactWindow === undefined
@@ -2802,6 +2861,7 @@ export function makeClaudeQueryOptions(input: {
             ...(input.toolSearchOverride === undefined
               ? {}
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
+            ...input.lockedEnvironment,
           },
         } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
@@ -3096,6 +3156,7 @@ function claudeHttpMcpServer(transport: Extract<ResolvedMcpServer["transport"], 
     type: "http" as const,
     url: transport.url,
     headers: mcpServerVariableRecord(transport.headers),
+    ...(transport.alwaysLoad === true ? { alwaysLoad: true } : {}),
     ...(oauth === undefined
       ? {}
       : {
@@ -6469,6 +6530,7 @@ export interface ClaudeAdapterV2Options {
   readonly settings: ClaudeSettings;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
+  readonly lockedEnvironment?: Readonly<Record<string, string>>;
   readonly attachmentsDir: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
@@ -14951,6 +15013,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+            ...(adapterOptions.lockedEnvironment === undefined
+              ? {}
+              : { lockedEnvironment: adapterOptions.lockedEnvironment }),
           });
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
@@ -16958,6 +17023,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       hostEnvironment,
     );
     const claudeEnvironment = yield* makeClaudeEnvironment(config, baseEnvironment);
+    const lockedEnvironment = lockedClaudeEnvironment(environment, claudeEnvironment);
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = yield* resolveClaudeSdkExecutablePath(
@@ -16968,6 +17034,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       instanceId,
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
+      ...(lockedEnvironment === undefined ? {} : { lockedEnvironment }),
       attachmentsDir: serverConfig.attachmentsDir,
       fileSystem,
       path,

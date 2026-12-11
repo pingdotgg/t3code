@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import {
+  buildThreadActionMenuItems,
+  type ThreadActionMenuState,
+  withoutHiddenThreadActions,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -76,5 +80,17 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+  });
+
+  it("drops actions for hidden surfaces, including inside the copy submenu", () => {
+    const items = withoutHiddenThreadActions(
+      buildThreadActionMenuItems({ ...baseState, branch: "main" }),
+      (surface) => surface !== "git" && surface !== "dev",
+    );
+    const ids = items.flatMap((item) => [item.id, ...(item.children ?? []).map((c) => c.id)]);
+    expect(ids).not.toContain("copy-branch");
+    expect(ids).not.toContain("copy-path");
+    expect(ids).not.toContain("new-thread-on-branch");
+    expect(ids).toContain("copy-thread");
   });
 });

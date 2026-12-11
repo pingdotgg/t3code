@@ -106,6 +106,10 @@ interface ActiveConnector {
 const isRotatingFileSinkError = Schema.is(RotatingFileSinkError);
 
 const RELAY_RESTART_STABLE_UPTIME_MS = 30_000;
+// A host that slept (a paused VM, a closed laptop) wakes with the relay client's connections dead,
+// and cloudflared takes seconds to notice. A wall clock that jumps past a tick means it slept.
+const HOST_WAKE_TICK = Duration.seconds(1);
+const HOST_WAKE_MIN_SLEEP_MS = 10_000;
 const RELAY_RESTART_BACKOFF_BASE_MS = 1_000;
 const RELAY_RESTART_BACKOFF_MAX_MS = 60_000;
 // Newly created tunnels can fail authorization briefly while Cloudflare propagates their token.
@@ -910,6 +914,7 @@ export const make = Effect.gen(function* () {
           yield* Effect.forkIn(restore(superviseConnector(connector)), connectorScope);
           yield* Effect.forkIn(restore(watchConnectorRegistration(connector)), connectorScope);
           yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
+          yield* Effect.forkIn(restore(watchHostSleep(connector)), connectorScope);
         }),
       );
       return {
@@ -968,6 +973,35 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
   }, reconcileSemaphore.withPermits(1));
+
+  const restartAfterHostWake = Effect.fn("CloudManagedEndpointRuntime.restartAfterHostWake")(
+    function* (connector: ActiveConnector, sleptMillis: number) {
+      const active = yield* Ref.get(activeRef);
+      if (active !== connector) return;
+      yield* Effect.logInfo("The host woke from sleep; restarting the relay client to reconnect", {
+        pid: Number(active.child.pid),
+        sleptMillis,
+      });
+      // Its connections are dead, so there is nothing to drain; SIGTERM would wait for them.
+      yield* active.child.kill({ killSignal: "SIGKILL" }).pipe(Effect.ignore);
+    },
+    reconcileSemaphore.withPermits(1),
+  );
+
+  const watchHostSleep = Effect.fnUntraced(function* (connector: ActiveConnector) {
+    let lastTick = yield* Clock.currentTimeMillis;
+    return yield* Effect.sleep(HOST_WAKE_TICK).pipe(
+      Effect.andThen(Clock.currentTimeMillis),
+      Effect.flatMap((now) => {
+        const sleptMillis = now - lastTick - Duration.toMillis(HOST_WAKE_TICK);
+        lastTick = now;
+        return sleptMillis >= HOST_WAKE_MIN_SLEEP_MS
+          ? restartAfterHostWake(connector, sleptMillis)
+          : Effect.void;
+      }),
+      Effect.forever,
+    );
+  });
 
   const readMetrics = <S extends Schema.Decoder<unknown>>(url: string, schema: S) =>
     httpClient.get(url).pipe(

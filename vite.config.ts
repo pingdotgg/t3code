@@ -442,6 +442,34 @@ export default defineConfig({
         rules: { "eslint/no-restricted-imports": ["error", { paths: RESTRICTED_IMPORT_PATHS }] },
       },
       {
+        files: ["apps/web/src/**"],
+        excludeFiles: [
+          "apps/web/src/components/ui/**",
+          "apps/web/src/components/pullRequest/pullRequestIcons.tsx",
+          "**/*.logic.ts",
+          "**/*.test.*",
+          "apps/web/src/hostedPairing.ts",
+          "apps/web/src/plana/**",
+        ],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                {
+                  name: "@t3tools/shared/planaConfig",
+                  message:
+                    "Read Plana product config through a *.logic.ts module, hostedPairing.ts, or apps/web/src/plana/.",
+                },
+              ],
+              patterns: RESTRICTED_UI_VARIANT_PATTERNS,
+            },
+          ],
+        },
+      },
+      {
         // The server and every client load a forge's shared definition, so a UI runtime
         // imported there would break the server; client-only forge code goes in `src/client/`.
         files: ["packages/source-control-*/src/shared/**"],

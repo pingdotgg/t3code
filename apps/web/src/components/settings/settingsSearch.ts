@@ -36,6 +36,7 @@ export type SettingsPath =
   | "/settings/source-control"
   | "/settings/worktrees"
   | "/settings/connections"
+  | "/settings/organization"
   | "/settings/access"
   | "/settings/secrets"
   | "/settings/maintenance"
@@ -118,6 +119,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
+  "/settings/organization": msg("Organization"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
   "/settings/maintenance": msg("Maintenance"),
@@ -172,7 +174,12 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Connections"),
-    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
+    paths: [
+      "/settings/connections",
+      "/settings/organization",
+      "/settings/access",
+      "/settings/secrets",
+    ],
   },
   {
     heading: msg("More"),
@@ -207,6 +214,23 @@ const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navG
   "01": navGroupsWithout(new Set(["/settings/secrets"])),
   "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
 };
+
+/**
+ * The first policy-allowed page that can open, or null when none can. An unknown page, or Secrets
+ * without providers, would redirect away again and loop.
+ */
+export function firstOpenableSettingsSection(
+  allowedSections: ReadonlyArray<string>,
+  hasSecretProvidersEnvironment: boolean,
+): string | null {
+  return (
+    allowedSections.find(
+      (section) =>
+        Object.hasOwn(SETTINGS_SECTION_LABELS, section) &&
+        (section !== "/settings/secrets" || hasSecretProvidersEnvironment),
+    ) ?? null
+  );
+}
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -1642,6 +1666,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",
+  "/settings/organization": null,
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,

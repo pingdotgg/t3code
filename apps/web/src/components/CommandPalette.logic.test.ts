@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type UiSurface,
+} from "@t3tools/contracts";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
@@ -11,6 +17,9 @@ import {
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   type CommandPaletteUiState,
+  withoutHiddenSurfaces,
+  type CommandPaletteActionItem,
+  type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
 
 describe("reduceCommandPaletteUiState", () => {
@@ -370,5 +379,52 @@ describe("command palette search return", () => {
     state = reduceCommandPaletteSearchState(state, { type: "back" });
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
+  });
+});
+
+describe("withoutHiddenSurfaces", () => {
+  const action = (value: string): CommandPaletteActionItem => ({
+    kind: "action",
+    value,
+    searchTerms: [],
+    title: value,
+    icon: null,
+    run: async () => {},
+  });
+  const visible = (surface: UiSurface) => surface !== "dev";
+
+  it("drops rows on hidden surfaces and keeps untagged rows", () => {
+    const items = withoutHiddenSurfaces(
+      [action("new-thread"), action("action:usage"), action("action:issues")],
+      visible,
+    );
+    expect(items.map((item) => item.value)).toEqual(["new-thread", "action:issues"]);
+  });
+
+  it("filters inside submenus and drops submenus left empty", () => {
+    const submenu = (
+      value: string,
+      children: CommandPaletteActionItem[],
+    ): CommandPaletteSubmenuItem => ({
+      kind: "submenu",
+      value,
+      searchTerms: [],
+      title: value,
+      icon: null,
+      addonIcon: null,
+      groups: [{ value, label: value, items: children }],
+    });
+    const items = withoutHiddenSurfaces(
+      [
+        submenu("copy", [action("copy-thread"), action("action:copy-prompt-link")]),
+        submenu("dev-only", [action("action:copy-thread-reference")]),
+      ],
+      visible,
+    );
+    expect(items.map((item) => item.value)).toEqual(["copy"]);
+    const [copy] = items;
+    expect(copy?.kind === "submenu" && copy.groups[0]?.items.map((item) => item.value)).toEqual([
+      "copy-thread",
+    ]);
   });
 });

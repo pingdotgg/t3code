@@ -1,19 +1,34 @@
+import { useAtomValue } from "@effect/atom-react";
+import { globalManagedPolicyAtom } from "../../state/server";
 import { SettingsGroup } from "./SettingsGroup";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
-import { isManagedSettingPath, type ServerSettings } from "@t3tools/contracts";
+import {
+  isManagedClientSettingPath,
+  isManagedSettingPath,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type ComponentProps,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+  useContext,
+} from "react";
 
 import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
   usePrimarySettingsAvailable,
 } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
+import { ManagedPolicyRowControls, useManagedPolicyEditor } from "./managedPolicyEdit";
+import { clientSettingPathsForRow } from "../../plana/companyPolicy.logic";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -313,7 +328,17 @@ function projectOverrides(
   });
 }
 
-export function SettingsRow({
+/**
+ * Rows the organization's policy hides render nothing, like their search entries. While a
+ * policy is being edited every row shows, so the editor can show it again.
+ */
+export function SettingsRow(props: ComponentProps<typeof VisibleSettingsRow>) {
+  const { settingRowVisible } = usePrimaryUiSurfaces();
+  const editor = useManagedPolicyEditor();
+  return editor !== null || settingRowVisible(props.id) ? <VisibleSettingsRow {...props} /> : null;
+}
+
+function VisibleSettingsRow({
   title,
   description,
   status,
@@ -323,7 +348,7 @@ export function SettingsRow({
   serverScoped = false,
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
-  managedPaths = EMPTY_MANAGED_PATHS,
+  managedPaths,
   mixed: mixedOverride,
   managed,
   children,
@@ -340,7 +365,7 @@ export function SettingsRow({
   /** Saved on this device, so a project cannot override it and the row is read-only there. */
   devicePreference?: boolean;
   settingKeys?: readonly (keyof ServerSettings)[];
-  /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
+  /** Explicit lock paths override the client row mapping; server settingKeys still apply. */
   managedPaths?: readonly string[];
   mixed?: boolean;
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
@@ -349,6 +374,10 @@ export function SettingsRow({
 }) {
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
+  const policyEditor = useManagedPolicyEditor();
+  // Only search rows can belong to a policy; a row without an id keeps working as usual.
+  const policyEditing = policyEditor !== null && rowProps.id !== undefined;
+  const policySetting = policyEditing ? policyEditor.settingForRow(rowProps.id) : null;
   const primarySettingsAvailable = usePrimarySettingsAvailable();
   const context = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -363,21 +392,25 @@ export function SettingsRow({
       context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))
     : primaryCanWrite;
   const serverConfigs = useServerConfigs();
-  // An administrator's lock on any target wins over every other reason a control is inert.
-  const lockablePaths = [...settingKeys, ...managedPaths];
+  // Client locks follow the active policy; server locks follow the selected targets.
+  const clientPolicy = useAtomValue(globalManagedPolicyAtom);
+  const clientPaths = managedPaths ?? clientSettingPathsForRow(rowProps.id);
+  const lockablePaths = [...settingKeys, ...(managedPaths ?? EMPTY_MANAGED_PATHS)];
   const managedBy =
-    lockablePaths.length === 0
-      ? undefined
-      : (context
-          ? context.connectedEnvironments.map((environment) => environment.serverConfig)
-          : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
-        )
-          .map((config) => config?.managedPolicy)
-          .find(
-            (policy) =>
-              policy !== undefined &&
-              lockablePaths.some((path) => isManagedSettingPath(policy, path)),
-          )?.organization;
+    clientPolicy && clientPaths.some((path) => isManagedClientSettingPath(clientPolicy, path))
+      ? clientPolicy.organization
+      : lockablePaths.length === 0
+        ? undefined
+        : (context
+            ? context.connectedEnvironments.map((environment) => environment.serverConfig)
+            : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
+          )
+            .map((config) => config?.managedPolicy)
+            .find(
+              (policy) =>
+                policy !== undefined &&
+                lockablePaths.some((path) => isManagedSettingPath(policy, path)),
+            )?.organization;
   const clearOverrides = useClearScopedSettings();
   const clearProjectOverrides = useClearProjectOverrides();
   const isProjectScope =
@@ -408,6 +441,7 @@ export function SettingsRow({
   );
   const overridingProjects = isProjectScope ? [] : projectOverrides(context, scopedKeys);
   const renderedReset =
+    policyEditing ||
     unavailable ||
     deviceReadOnly ||
     managedBy !== undefined ||
@@ -504,7 +538,7 @@ export function SettingsRow({
             ? { state: "environment", summary: gt`Set on the environment` }
             : { state: "default", summary: gt`Built-in default` };
   const renderedInheritance =
-    context && serverScoped && settingKeys.length > 0 ? (
+    !policyEditing && context && serverScoped && settingKeys.length > 0 ? (
       <SettingInheritance
         state={inheritance.state}
         summary={inheritance.summary}
@@ -520,7 +554,20 @@ export function SettingsRow({
           : {})}
       />
     ) : null;
-  const renderedStatus = status;
+  const renderedStatus =
+    policyEditor !== null && policySetting !== null ? (
+      <ManagedPolicyRowControls editor={policyEditor} setting={policySetting} />
+    ) : (
+      status
+    );
+  const shownControl = !policyEditing
+    ? renderedControl
+    : policySetting !== null
+      ? control
+      : control && inertControl(gt`The organization's policy can't set this.`);
+  const childrenInert = policyEditing
+    ? policySetting === null
+    : managed !== undefined || managedBy !== undefined || unavailable;
 
   return (
     <div
@@ -566,13 +613,13 @@ export function SettingsRow({
             <div className="pt-0.5 text-xs text-muted-foreground">{renderedStatus}</div>
           ) : null}
         </div>
-        {renderedControl ? (
+        {shownControl ? (
           <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
-            {renderedControl}
+            {shownControl}
           </div>
         ) : null}
       </div>
-      {unavailable && children ? (
+      {childrenInert && children ? (
         <div inert className="opacity-50">
           {children}
         </div>

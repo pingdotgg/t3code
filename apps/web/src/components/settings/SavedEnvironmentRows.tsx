@@ -34,6 +34,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { SettingsRow } from "./settingsLayout";
+import { useManagedPolicyEditor, useManagedPolicyWrite } from "./managedPolicyEdit";
 import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
@@ -112,6 +113,9 @@ export function savedBackendStatus(
     case "reconnecting":
       if (connection.awaitingApproval) {
         return { text: error ?? resolve(msg("Waiting for approval")), tone: "muted" };
+      }
+      if (connection.wakingSandbox) {
+        return { text: resolve(msg("Waking your workspace…")), tone: "muted" };
       }
       return {
         text: error ? resolve(msg`Reconnecting: ${{ error }}`) : resolve(msg("Reconnecting")),
@@ -680,6 +684,8 @@ function ConfiguredCloudLinkRow({
   const setting = useSearchableSetting();
   const gt = useGT();
   const updateEnvironmentSettings = useUpdateEnvironmentSettings(environmentId);
+  const policyEditor = useManagedPolicyEditor();
+  const writePolicy = useManagedPolicyWrite();
   const {
     isSignedIn,
     linkState: cloudLinkState,
@@ -920,21 +926,27 @@ function ConfiguredCloudLinkRow({
       ) : null}
       {managedTunnelActive && connectDeviceApproval ? (
         <SettingsRow
-          title={setting("connect-device-approval").title}
+          {...setting("connect-device-approval")}
           description={gt`Devices that sign in to your T3 Connect account wait until someone already connected here approves them.`}
           managed={connectDenial}
           control={
             <CloudLinkSwitch
               ariaLabel={gt`Require approval for new T3 Connect devices`}
-              checked={connectDeviceApproval.required}
-              disabled={!connectDeviceApproval.canManage}
+              checked={
+                policyEditor
+                  ? policyEditor.settings.requireConnectDeviceApproval
+                  : connectDeviceApproval.required
+              }
+              disabled={!writePolicy && !connectDeviceApproval.canManage}
               disabledReason={
-                connectDeviceApproval.canManage
+                writePolicy || connectDeviceApproval.canManage
                   ? null
                   : gt`Your session does not have permission to manage access.`
               }
               onCheckedChange={(enabled) =>
-                updateEnvironmentSettings({ requireConnectDeviceApproval: enabled })
+                writePolicy
+                  ? writePolicy({ requireConnectDeviceApproval: enabled })
+                  : updateEnvironmentSettings({ requireConnectDeviceApproval: enabled })
               }
             />
           }

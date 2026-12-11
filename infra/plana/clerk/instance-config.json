@@ -1,0 +1,10 @@
+{
+  "auth_access_control": { "sign_up_mode": "restricted" },
+  "connection_oauth_google": { "enabled": false },
+  "connection_oauth_microsoft": { "enabled": false },
+  "organization_settings": {
+    "enabled": true,
+    "slug_disabled": false,
+    "max_allowed_memberships": 20
+  }
+}

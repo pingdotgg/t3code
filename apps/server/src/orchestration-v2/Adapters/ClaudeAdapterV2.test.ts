@@ -1592,6 +1592,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
 ) {
   const executablePaths: Array<string | undefined> = [];
   const taskToolEnvironment: Array<string | undefined> = [];
+  const flagSettingsEnvironment: Array<Record<string, string> | undefined> = [];
   const adapter = yield* ClaudeAdapterV2.createClaudeAdapterV2(
     {
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -1613,6 +1614,10 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
         Effect.sync(() => {
           executablePaths.push(input.options.pathToClaudeCodeExecutable);
           taskToolEnvironment.push(input.options.env?.CLAUDE_CODE_ENABLE_TODO_TOOLS);
+          const flagSettings = input.options.settings;
+          flagSettingsEnvironment.push(
+            typeof flagSettings === "object" ? flagSettings.env : undefined,
+          );
           return {
             messages: Stream.never,
             offer: () => Effect.void,
@@ -1661,7 +1666,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
       attachments: [],
     }),
   );
-  return { executablePaths, taskToolEnvironment };
+  return { executablePaths, taskToolEnvironment, flagSettingsEnvironment };
 });
 
 describe("ClaudeAdapterV2 executable path", () => {
@@ -1677,6 +1682,41 @@ describe("ClaudeAdapterV2 executable path", () => {
         );
 
         assert.deepEqual(executablePaths, [packageExe]);
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          ProviderInstallationGate.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+});
+
+describe("ClaudeAdapterV2 policy-locked environment", () => {
+  it.effect("puts only locked variables in flag settings, above settings.json env", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { flagSettingsEnvironment } = yield* captureSdkExecutablePaths(process.execPath, [
+          {
+            name: "ANTHROPIC_BASE_URL",
+            value: "https://gateway.example.com/anthropic",
+            sensitive: false,
+            locked: true,
+          },
+          { name: "ANTHROPIC_CUSTOM_HEADERS", value: "x-team: web", sensitive: false },
+        ]);
+
+        assert.equal(flagSettingsEnvironment.length, 1);
+        assert.equal(
+          flagSettingsEnvironment[0]?.ANTHROPIC_BASE_URL,
+          "https://gateway.example.com/anthropic",
+        );
+        assert.notProperty(flagSettingsEnvironment[0], "ANTHROPIC_CUSTOM_HEADERS");
       }),
     ).pipe(
       Effect.provide(
@@ -2985,6 +3025,8 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
             cwd: null,
             environment: { PATH: "/usr/bin" },
             mcpServers: { "t3-code": t3McpServer },
+            lockedEnvironment: { ANTHROPIC_API_KEY: "dummy-settings-credential" },
+            sdkSettings: { env: { USER_SETTING: "preserved", ANTHROPIC_API_KEY: "overridden" } },
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: cli.spawn,
@@ -3003,7 +3045,17 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
     Effect.gen(function* () {
       const cli = makeFakeClaudeCli();
       const session = yield* openWith(cli);
+      const settingsPath = cli.spawns[0]!.args[cli.spawns[0]!.args.indexOf("--settings") + 1]!;
+      assert.notInclude(settingsPath, "dummy-settings-credential");
+      assert.deepInclude(JSON.parse(NodeFS.readFileSync(settingsPath, "utf8")), {
+        env: { USER_SETTING: "preserved", ANTHROPIC_API_KEY: "dummy-settings-credential" },
+        showThinkingSummaries: true,
+      });
+      assert.equal(NodeFS.statSync(NodePath.dirname(settingsPath)).mode & 0o077, 0);
+      yield* session.interrupt;
+      assert.isTrue(NodeFS.existsSync(settingsPath));
       yield* session.close;
+      assert.isFalse(NodeFS.existsSync(settingsPath));
 
       assert.deepInclude(cli.controlRequests, {
         subtype: "mcp_set_servers",
@@ -3017,6 +3069,20 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
       assert.notInclude(spawned, "--title");
       assert.notInclude(spawned, "--mcp-config");
       assert.notInclude(spawned, "dummy-mcp-credential");
+      assert.notInclude(spawned, "dummy-settings-credential");
+
+      let failedSettingsPath = "";
+      const failed = yield* openWith({
+        ...makeFakeClaudeCli(),
+        spawn: (options) => {
+          failedSettingsPath = options.args[options.args.indexOf("--settings") + 1]!;
+          assert.isTrue(NodeFS.existsSync(failedSettingsPath));
+          throw new Error("test spawn failure");
+        },
+      }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(failed));
+      assert.isNotEmpty(failedSettingsPath);
+      assert.isFalse(NodeFS.existsSync(failedSettingsPath));
     }),
   );
 });

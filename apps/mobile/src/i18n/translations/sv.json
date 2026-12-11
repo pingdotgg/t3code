@@ -13558,5 +13558,12 @@
     ]
   ],
   "172bd168010e1783": "Ingen talmodell matchar.",
-  "15cf1e5f6faf65ee": "Ingen röst matchar."
+  "15cf1e5f6faf65ee": "Ingen röst matchar.",
+  "d0e3cbd0f0d6bbb1": "Väcker din arbetsyta…",
+  "9f9dada02adab17f": "Förberedelsen av arbetsytan via reläet tog för lång tid.",
+  "138ffb82155214a3": "Det gick inte att förbereda din arbetsyta.",
+  "7f477b6675bbf1c2": "Det gick inte att förbereda din arbetsyta:",
+  "ce62f37da9b038e1": "Logga in på T3 Connect innan du förbereder din arbetsyta.",
+  "2f265aafcdfec00f": "Kunde inte registrera din arbetsyta.",
+  "6beaa38a87b0ae29": "Arbetsytan tog för lång tid att starta."
 }

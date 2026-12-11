@@ -59,6 +59,7 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
+import { jsonValuesEqual } from "@t3tools/shared/managedPolicySettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -365,6 +366,13 @@ export class ServerSettingsService extends Context.Service<
 
     /** The administrator's policy as clients see it; absent when unmanaged. */
     readonly managedPolicy?: ManagedPolicySummary | undefined;
+
+    /** Live updates whenever the active managed policy changes while running. */
+    readonly subscribeManagedPolicyChanges?: Effect.Effect<
+      Stream.Stream<ManagedPolicySummary | undefined>,
+      never,
+      Scope.Scope
+    >;
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
@@ -930,17 +938,16 @@ const make = Effect.gen(function* () {
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const sql = yield* SqlClient.SqlClient;
-  const {
-    settings: managed,
-    providers: managedProviders,
-    summary: managedPolicy,
-  } = yield* ManagedPolicy.ManagedPolicy;
+  const managedPolicyService = yield* ManagedPolicy.ManagedPolicy;
   // Locks are laid over every settings value that leaves this service, never persisted.
-  const toEffective = (settings: ServerSettings) =>
-    resolveTextGenerationProvider(
+  const toEffective = (settings: ServerSettings) => {
+    const managed = managedPolicyService.settings;
+    const managedProviders = managedPolicyService.providers;
+    return resolveTextGenerationProvider(
       managedProviders.applyLimits(managed.applyLocks(settings)),
       managedProviders.isDriverAllowed,
     );
+  };
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
@@ -983,6 +990,7 @@ const make = Effect.gen(function* () {
 
   const writeSettingsAtomically = Effect.fnUntraced(
     function* (settings: ServerSettings) {
+      const managed = managedPolicyService.settings;
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
       const sparseSettingsJson = yield* encodeServerSettingsJson(
         managed.keepStored === undefined
@@ -1058,6 +1066,7 @@ const make = Effect.gen(function* () {
   );
 
   const loadSettingsFromDisk = Effect.gen(function* () {
+    const managed = managedPolicyService.settings;
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
@@ -1512,6 +1521,9 @@ const make = Effect.gen(function* () {
           ),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
+        const managed = managedPolicyService.settings;
+        const managedProviders = managedPolicyService.providers;
+        const managedPolicy = managedPolicyService.summary;
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
         if (vetted._tag === "Locked") {
           return yield* new ServerSettingsError({
@@ -1702,6 +1714,29 @@ const make = Effect.gen(function* () {
     );
     // Edits made once `start` returns must reach a registered watch.
     yield* Deferred.await(linkTargetReady);
+
+    // Subscribe before the watch starts, so the first reload cannot slip past.
+    const policySettingsState = (snapshot: ManagedPolicy.ManagedPolicySnapshot) => ({
+      settings: snapshot.document?.settings,
+      maxRuntimeMode: snapshot.document?.limits?.maxRuntimeMode,
+      providers: snapshot.document?.limits?.providers,
+    });
+    let lastPolicySettings = policySettingsState(managedPolicyService);
+    const policyChanges = yield* managedPolicyService.subscribeChanges.pipe(
+      Effect.provideService(Scope.Scope, watcherScope),
+    );
+    yield* policyChanges.pipe(
+      Stream.filter((snapshot) => {
+        const next = policySettingsState(snapshot);
+        if (jsonValuesEqual(lastPolicySettings, next)) return false;
+        lastPolicySettings = next;
+        return true;
+      }),
+      Stream.runForEach(() => revalidateAndEmitSafely),
+      Effect.ignoreCause({ log: true }),
+      Effect.forkIn(watcherScope),
+    );
+    yield* managedPolicyService.watch.pipe(Effect.provideService(Scope.Scope, watcherScope));
   });
 
   const start = Effect.gen(function* () {
@@ -1725,7 +1760,12 @@ const make = Effect.gen(function* () {
   });
 
   return {
-    managedPolicy,
+    get managedPolicy() {
+      return managedPolicyService.summary;
+    },
+    subscribeManagedPolicyChanges: managedPolicyService.subscribeChanges.pipe(
+      Effect.map((stream) => stream.pipe(Stream.map((snapshot) => snapshot.summary))),
+    ),
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,

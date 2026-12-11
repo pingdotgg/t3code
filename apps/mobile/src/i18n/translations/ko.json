@@ -12872,5 +12872,12 @@
     ]
   ],
   "172bd168010e1783": "일치하는 음성 모델이 없습니다.",
-  "15cf1e5f6faf65ee": "일치하는 음성이 없습니다."
+  "15cf1e5f6faf65ee": "일치하는 음성이 없습니다.",
+  "d0e3cbd0f0d6bbb1": "워크스페이스를 깨우는 중…",
+  "9f9dada02adab17f": "Relay workspace preparation timed out.",
+  "138ffb82155214a3": "Could not prepare your workspace.",
+  "7f477b6675bbf1c2": "Could not prepare your workspace:",
+  "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
+  "2f265aafcdfec00f": "Could not register your workspace.",
+  "6beaa38a87b0ae29": "Workspace took too long to start."
 }

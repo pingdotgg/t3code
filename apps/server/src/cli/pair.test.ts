@@ -107,8 +107,14 @@ const withDescriptorServer = <A, E, R>(
     (server) => Effect.sync(() => server.close()),
   );
 
+// Some CI sandboxes (Depot CI) boot a kernel without IPv6, where `::1` cannot be bound.
+const ipv6LoopbackSupported = Object.values(NodeOS.networkInterfaces()).some((addresses) =>
+  addresses?.some((address) => address.internal && address.family === "IPv6"),
+);
+const itIpv6 = it.effect.skipIf(!ipv6LoopbackSupported);
+
 describe("t3 pair", () => {
-  it.effect("publishes an IPv6-only server through Tailscale Serve when pairing", () =>
+  itIpv6("publishes an IPv6-only server through Tailscale Serve when pairing", () =>
     withDescriptorServer(
       (origin) =>
         Effect.gen(function* () {

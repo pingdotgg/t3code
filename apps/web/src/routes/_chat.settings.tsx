@@ -1,14 +1,33 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { Outlet, createFileRoute, redirect, useLocation, useRouter } from "@tanstack/react-router";
+import {
+  Navigate,
+  Outlet,
+  createFileRoute,
+  redirect,
+  useLocation,
+  useRouter,
+} from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
+import { globalUiPolicyAtom } from "../state/server";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
+import { useManagedPolicyEditor } from "../components/settings/managedPolicyEdit";
+import {
+  CompanyPolicyBanner,
+  CompanyPolicyEditButton,
+  CompanyPolicyEditingProvider,
+} from "../plana/CompanyPolicyEditing";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
-import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
+import {
+  SETTINGS_DETAIL_PAGE_PARENTS,
+  SettingsSidebarNav,
+} from "../components/settings/SettingsSidebarNav";
 import {
   SettingsScopeProvider,
   useSettingsScope,
@@ -18,11 +37,13 @@ import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice"
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import { useRenderedSettingsPathname } from "../components/settings/useRenderedSettingsPathname";
+import { useHasSecretProvidersEnvironment } from "../components/settings/useAvailableSettingsSearchItems";
 import {
   retainSettingsScope,
   validateSettingsRouteSearch,
 } from "../components/settings/settingsScopeNavigation";
 import {
+  firstOpenableSettingsSection,
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
@@ -149,6 +170,20 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
+  const { settingsSectionVisible } = usePrimaryUiSurfaces();
+  const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
+  const allowedSections = useAtomValue(globalUiPolicyAtom)?.settingsSections;
+  const policyEditing = useManagedPolicyEditor() !== null;
+  // An admin editing the policy sees every section, whatever the policy shows its users.
+  const blocked =
+    !policyEditing &&
+    allowedSections !== undefined &&
+    navPathname.startsWith("/settings") &&
+    !settingsSectionVisible(SETTINGS_DETAIL_PAGE_PARENTS[navPathname] ?? navPathname);
+  const target = blocked
+    ? firstOpenableSettingsSection(allowedSections, hasSecretProvidersEnvironment)
+    : null;
+  if (target !== null && target !== navPathname) return <Navigate replace to={target} />;
 
   return (
     <AppRouteModal label={gt`Settings`}>
@@ -158,7 +193,8 @@ function SettingsContentLayout() {
           <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
             <SettingsBreadcrumb pathname={pathname} />
             <div className="ms-auto flex shrink-0 items-center gap-1">
-              {pathname === "/settings/general" ? (
+              <CompanyPolicyEditButton />
+              {pathname === "/settings/general" && !blocked && !policyEditing ? (
                 <RestoreDeviceDefaultsButton
                   onRestored={() => setRestoreSignal((value) => value + 1)}
                 />
@@ -166,10 +202,19 @@ function SettingsContentLayout() {
               <AppRouteModalClose />
             </div>
           </header>
+          <CompanyPolicyBanner />
           <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
-            <SettingsScopeBoundary pathname={pathname}>
-              <Outlet />
-            </SettingsScopeBoundary>
+            {blocked ? (
+              <SettingsPageContainer>
+                <p className="text-sm text-muted-foreground">
+                  <T>Your organization has not made any settings pages available here.</T>
+                </p>
+              </SettingsPageContainer>
+            ) : (
+              <SettingsScopeBoundary pathname={pathname}>
+                <Outlet />
+              </SettingsScopeBoundary>
+            )}
           </div>
         </div>
       </div>
@@ -207,7 +252,9 @@ function SettingsRouteLayout() {
         });
       }}
     >
-      <SettingsContentLayout />
+      <CompanyPolicyEditingProvider>
+        <SettingsContentLayout />
+      </CompanyPolicyEditingProvider>
     </SettingsScopeProvider>
   );
 }

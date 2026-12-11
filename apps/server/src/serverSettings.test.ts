@@ -25,6 +25,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SchemaAST from "effect/SchemaAST";
@@ -2040,6 +2042,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
     const claude = ProviderDriverKind.make("claudeAgent");
     const codex = ProviderDriverKind.make("codex");
     const cursor = ProviderDriverKind.make("cursor");
+    const antigravity = ProviderDriverKind.make("antigravity");
     const bedrock = { name: "CLAUDE_CODE_USE_BEDROCK", value: "1", sensitive: false };
     const policy: ManagedPolicyDocument = {
       schemaVersion: 1,
@@ -2170,6 +2173,78 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       ),
     );
 
+    it.effect("pins Antigravity's Vertex project and flags only locked variables", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const antigravityId = ProviderInstanceId.make("antigravity");
+        const gateway = { name: "OPENAI_BASE_URL", value: "https://gateway.example.com/openai" };
+        const storedAntigravity = { driver: antigravity, config: { apiKey: "personal-key" } };
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({ providerInstances: { [antigravityId]: storedAntigravity } }),
+        );
+
+        // A saved key would outrank the pinned project, so it is not used; it stays stored.
+        const effective = yield* service.getSettings;
+        assert.deepEqual(effective.providerInstances[antigravityId]?.config, {
+          authMethod: "agent-platform",
+          gcpProject: "example-vertex",
+          gcpLocation: "europe-west4",
+        });
+        yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: antigravityId,
+          instance: { ...effective.providerInstances[antigravityId]!, displayName: "Work" },
+        });
+        assert.deepEqual(
+          JSON.parse(yield* fs.readFileString(config.settingsPath)).providerInstances[
+            antigravityId
+          ],
+          // The key moved to the secret store, where it waits for the policy to go.
+          { ...storedAntigravity, displayName: "Work", config: { apiKey: SECRET_REDACTED } },
+        );
+        assert.deepEqual(
+          effective.providerInstances[ProviderInstanceId.make("codex")]?.environment,
+          [{ ...gateway, sensitive: false }],
+        );
+        const refused = yield* service
+          .updateProviderInstance({
+            operation: "upsert",
+            instanceId: antigravityId,
+            instance: { driver: antigravity, config: { gcpProject: "personal-project" } },
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused.managedSetting, "providerInstances.antigravity.config.gcpProject");
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: {
+              providers: {
+                instances: {
+                  [antigravity]: {
+                    locked: true,
+                    authMethod: "agent-platform",
+                    gcpProject: "example-vertex",
+                    gcpLocation: "europe-west4",
+                  },
+                  [codex]: {
+                    locked: false,
+                    environment: [
+                      { name: "OPENAI_BASE_URL", value: "https://gateway.example.com/openai" },
+                    ],
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      ),
+    );
+
     it.effect("pins instance fields at read time and refuses edits to locked ones", () =>
       Effect.gen(function* () {
         const service = yield* ServerSettingsModule.ServerSettingsService;
@@ -2193,7 +2268,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 
         const effective = yield* service.getSettings;
         const claudeInstance = effective.providerInstances[claudeId];
-        assert.deepEqual(claudeInstance?.environment, [bedrock, userVariable]);
+        assert.deepEqual(claudeInstance?.environment, [{ ...bedrock, locked: true }, userVariable]);
         assert.deepEqual(claudeInstance?.config, { binaryPath: "/opt/claude/bin/claude" });
         // The implicit default Codex instance gets the unlocked default too.
         assert.deepEqual(effective.providerInstances[codexId]?.config, {
@@ -2255,6 +2330,88 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           launchArgs: "--mine",
         });
       }).pipe(Effect.provide(layerServerSettings(policy))),
+    );
+
+    it.effect(
+      "redacts sensitive pinned environment variables for clients and accepts redacted echoes",
+      () => {
+        const sensitivePolicy: ManagedPolicyDocument = {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: {
+            providers: {
+              instances: {
+                [claude]: {
+                  locked: true,
+                  environment: [
+                    { name: "ANTHROPIC_BASE_URL", value: "https://gateway.example/anthropic" },
+                    {
+                      name: "ANTHROPIC_CUSTOM_HEADERS",
+                      value: "cf-aig-authorization: Bearer cf-secret-token",
+                      sensitive: true,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        };
+        return Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const claudeId = ProviderInstanceId.make("claudeAgent");
+
+          const effective = yield* service.getSettings;
+          assert.deepEqual(effective.providerInstances[claudeId]?.environment, [
+            {
+              name: "ANTHROPIC_BASE_URL",
+              value: "https://gateway.example/anthropic",
+              sensitive: false,
+              locked: true,
+            },
+            {
+              name: "ANTHROPIC_CUSTOM_HEADERS",
+              value: "cf-aig-authorization: Bearer cf-secret-token",
+              sensitive: true,
+              locked: true,
+            },
+          ]);
+
+          const forClient = ServerSettingsModule.redactServerSettingsForClient(effective, {
+            secretReferences: true,
+          });
+          assert.deepEqual(forClient.providerInstances[claudeId]?.environment, [
+            {
+              name: "ANTHROPIC_BASE_URL",
+              value: "https://gateway.example/anthropic",
+              sensitive: false,
+              locked: true,
+            },
+            {
+              name: "ANTHROPIC_CUSTOM_HEADERS",
+              value: "",
+              sensitive: true,
+              locked: true,
+              valueRedacted: true,
+            },
+          ]);
+
+          // Saving an unrelated edit while echoing the redacted pinned variable succeeds without
+          // persisting the gateway token into stored settings.
+          yield* service.updateProviderInstance({
+            operation: "upsert",
+            instanceId: claudeId,
+            instance: { ...forClient.providerInstances[claudeId]!, displayName: "Claude" },
+          });
+          const rawStored = yield* fs.readFileString(config.settingsPath);
+          assert.notInclude(rawStored, "cf-secret-token");
+          assert.deepEqual(JSON.parse(rawStored).providerInstances[claudeId], {
+            driver: claude,
+            displayName: "Claude",
+          });
+        }).pipe(Effect.provide(layerServerSettings(sensitivePolicy)));
+      },
     );
   },
 );
@@ -2359,6 +2516,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.notInclude(JSON.stringify(cleared), "op://Private");
       }).pipe(Effect.provide(shared));
     });
+
+    it.effect("keeps a pinned Antigravity Vertex project under the ceiling", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const antigravityId = ProviderInstanceId.make("antigravity");
+        const vertex = {
+          authMethod: "agent-platform",
+          gcpProject: "example-vertex",
+          gcpLocation: "europe-west4",
+        };
+        assert.deepEqual((yield* service.getSettings).providerInstances[antigravityId]?.config, {
+          ...vertex,
+        });
+        const refused = yield* service
+          .updateProviderInstance({
+            operation: "upsert",
+            instanceId: antigravityId,
+            instance: {
+              driver: ProviderDriverKind.make("antigravity"),
+              config: { ...vertex, gcpProject: "personal-project" },
+            },
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused.managedSetting, "providerInstances.antigravity.config.gcpProject");
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: {
+              maxRuntimeMode: "auto-accept-edits",
+              providers: {
+                instances: {
+                  [ProviderDriverKind.make("antigravity")]: {
+                    locked: true,
+                    authMethod: "agent-platform",
+                    gcpProject: "example-vertex",
+                    gcpLocation: "europe-west4",
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      ),
+    );
 
     it.effect("ignores stored launch configuration and refuses new values", () =>
       Effect.gen(function* () {
@@ -2540,4 +2743,94 @@ it.effect("publishes edits made before the restored settings watch is registered
       assert.equal(Option.getOrThrow(published).responseStreamingMode, "paragraph");
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "server settings policy reload filtering",
+  (it) => {
+    it.effect(
+      "skips disk/secret re-materialization on UI-only policy changes while still reloading on settings or provider changes",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          let readCount = 0;
+          const docRef = yield* Ref.make<ManagedPolicyDocument>({
+            schemaVersion: 1,
+            organization: "Plana",
+            ui: { hidden: ["git"] },
+            clientSettings: { language: { value: "en", locked: false } },
+          });
+          const trigger = yield* Queue.unbounded<void>();
+          const sourceLayer = Layer.succeed(
+            ManagedPolicy.PolicySource,
+            ManagedPolicy.PolicySource.of({
+              read: Ref.get(docRef).pipe(Effect.map((document) => ({ path: "/live", document }))),
+              watch: Stream.fromQueue(trigger),
+            }),
+          );
+          const countedFs = Layer.succeed(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.of({
+              ...fs,
+              readFileString: (filePath, encoding) =>
+                Effect.suspend(() => {
+                  if (filePath.endsWith("settings.json")) readCount += 1;
+                  return fs.readFileString(filePath, encoding);
+                }),
+            }),
+          );
+          const settingsLayer = ServerSettingsModule.layer.pipe(
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(ManagedPolicy.layerFromSource.pipe(Layer.provide(sourceLayer))),
+            Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+            Layer.provideMerge(
+              Layer.fresh(
+                ServerConfig.layerTest(process.cwd(), { prefix: "t3code-ui-policy-skip-" }),
+              ),
+            ),
+            Layer.provide(countedFs),
+          );
+
+          yield* Effect.gen(function* () {
+            const config = yield* ServerConfig.ServerConfig;
+            yield* fs.writeFileString(config.settingsPath, `{"responseStreamingMode":"turn"}\n`);
+            const service = yield* ServerSettingsModule.ServerSettingsService;
+            yield* service.start;
+            const settingsChanges = yield* (yield* service.subscribeChanges).pipe(
+              Stream.toQueue({ capacity: 16 }),
+            );
+            const policyChanges = yield* (yield* service.subscribeManagedPolicyChanges!).pipe(
+              Stream.toQueue({ capacity: 16 }),
+            );
+            const baselineReads = readCount;
+
+            // UI-only change should update managedPolicy summary without re-reading settings.json or emitting settingsChanges.
+            yield* Ref.set(docRef, {
+              schemaVersion: 1,
+              organization: "Plana",
+              ui: { hidden: ["git", "dev"] },
+              clientSettings: { language: { value: "sv", locked: true } },
+            });
+            yield* Queue.offer(trigger, undefined);
+            const uiSummary = yield* Queue.take(policyChanges);
+            assert.deepEqual(uiSummary?.ui, { hidden: ["git", "dev"] });
+            yield* Effect.yieldNow;
+            assert.equal(readCount, baselineReads);
+            assert.isTrue((yield* Queue.poll(settingsChanges))._tag === "None");
+
+            // Settings-affecting change should reload and emit settingsChanges.
+            yield* Ref.set(docRef, {
+              schemaVersion: 1,
+              organization: "Plana",
+              ui: { hidden: ["git", "dev"] },
+              settings: { defaultRuntimeMode: { value: "approval-required", locked: true } },
+            });
+            yield* Queue.offer(trigger, undefined);
+            const updatedSettings = yield* Queue.take(settingsChanges);
+            assert.equal(updatedSettings.defaultRuntimeMode, "approval-required");
+            assert.isAbove(readCount, baselineReads);
+          }).pipe(Effect.scoped, Effect.provide(settingsLayer));
+        }),
+    );
+  },
 );

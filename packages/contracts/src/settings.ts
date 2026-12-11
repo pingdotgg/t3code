@@ -1443,6 +1443,20 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+/**
+ * Which `mcpServers` entry feeds app pages, and which of its apps are hidden. Lock
+ * `mcpAppPages.hidden` to enforce a hide by policy.
+ */
+const McpAppPagesServer = Schema.Union([Schema.Literal(""), McpServerName]);
+
+export const McpAppPagesSettings = Schema.Struct({
+  /** An `mcpServers` key; empty turns pages off. The entry's `enabled` governs agents only. */
+  server: McpAppPagesServer.pipe(Schema.withDecodingDefault(Effect.succeed("" as const))),
+  /** App ids (tool-name prefix before "."). Hidden apps are listed but never opened or called. */
+  hidden: Schema.Array(TrimmedNonEmptyString).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type McpAppPagesSettings = typeof McpAppPagesSettings.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1709,6 +1723,9 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  mcpAppPages: McpAppPagesSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ server: "" as const, hidden: [] })),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2350,6 +2367,12 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  mcpAppPages: Schema.optionalKey(
+    Schema.Struct({
+      server: Schema.optionalKey(McpAppPagesServer),
+      hidden: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+    }),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

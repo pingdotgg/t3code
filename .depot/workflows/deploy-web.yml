@@ -1,0 +1,171 @@
+name: Deploy Web
+
+# Plana's port of upstream release.yml `build_web` / `deploy_web`: the same build, deployed to
+# the Cloudflare Worker `plana-dashboard-web` (apps/web/wrangler.jsonc) instead of Vercel.
+# Like upstream it stages first and then promotes: `wrangler versions upload` stands in for
+# `vercel deploy --skip-domain`, and `wrangler versions deploy` for `vercel alias set`.
+# Upstream splits these into two jobs so the alias waits for the release; Plana has no release
+# to wait for, so both run in one job.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+env:
+  WRANGLER_VERSION: 4.165.0
+  INFISICAL_API_URL: https://eu.infisical.com
+  # Infisical project `plana-policy-d-yib`, environment prod, path `/`.
+  INFISICAL_PROJECT_ID: 44700023-a45c-40a7-9f95-2ca69713cce2
+  INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_IDENTITY_ID || secrets.INFISICAL_IDENTITY_ID }}
+
+jobs:
+  deploy_web:
+    name: Build and deploy hosted web app
+    # Automatic deploys follow only a green CI run of a push to main, at the commit it tested.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_sha != '') }}
+    runs-on: depot-ubuntu-24.04-8
+    timeout-minutes: 15
+    # No VITE_HOSTED_APP_CHANNEL: it turns on upstream's latest/nightly switcher, whose
+    # /__t3code/channel route exists only in apps/web/vercel.ts.
+    env:
+      VITE_HOSTED_APP_URL: https://dashboard.planasolutions.ai
+      VITE_PLANA_POLICY_URL: https://policy.planasolutions.ai
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      # `depot ci run` applies local, unpushed changes on top of the checkout while GITHUB_SHA
+      # stays the pushed commit. Record before anything else writes to the tree whether it is
+      # exactly the target commit; only such a tree may go live.
+      - id: tree
+        name: Check the tree is the pushed commit
+        shell: bash
+        env:
+          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          # Assigned first so a failing git command fails the step instead of reading as clean.
+          head=$(git rev-parse HEAD)
+          changes=$(git status --porcelain)
+          if [[ "$head" == "$TARGET_SHA" && -z "$changes" ]]; then
+            echo "pristine=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The tree differs from $TARGET_SHA; this run will only stage."
+            echo "pristine=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup dependencies
+        uses: ./.depot/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts... --filter=@t3tools/web...
+
+      # Upstream gets these from its relay_public_config job and repo secrets; Plana keeps them
+      # in Infisical. The public config goes to the build through GITHUB_ENV; the Cloudflare
+      # credentials go only to the upload and promote steps, as upstream keeps its Vercel
+      # secrets off the build.
+      - id: infisical_auth
+        name: Log in to Infisical via OIDC
+        uses: ./.depot/actions/infisical-oidc-login
+        with:
+          api-url: ${{ env.INFISICAL_API_URL }}
+          identity-id: ${{ env.INFISICAL_IDENTITY_ID }}
+          export-env: "false"
+
+      - id: infisical
+        name: Load public config and Cloudflare credentials from Infisical
+        shell: bash
+        env:
+          INFISICAL_ACCESS_TOKEN: ${{ steps.infisical_auth.outputs.access-token }}
+        run: |
+          set -euo pipefail
+          secrets=$(curl -fsS -G "$INFISICAL_API_URL/api/v3/secrets/raw" \
+            -H "Authorization: Bearer $INFISICAL_ACCESS_TOKEN" \
+            --data-urlencode "workspaceId=$INFISICAL_PROJECT_ID" \
+            --data-urlencode environment=prod \
+            --data-urlencode secretPath=/ \
+            --data-urlencode expandSecretReferences=true)
+          for name in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID \
+            T3CODE_RELAY_URL CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN; do
+            value=$(jq -r --arg k "$name" '.secrets[] | select(.secretKey == $k) | .secretValue' <<<"$secrets")
+            # An unresolved Infisical reference comes back as literal `${...}` text.
+            if [[ -z "$value" || "$value" == *$'\n'* || "$value" == *'${'* ]]; then
+              echo "Infisical prod / has no usable $name." >&2
+              exit 1
+            fi
+            echo "::add-mask::$value"
+            if [[ "$name" == CLOUDFLARE_* ]]; then
+              echo "${name,,}=$value" >> "$GITHUB_OUTPUT"
+            else
+              echo "$name=$value" >> "$GITHUB_ENV"
+            fi
+          done
+
+      - name: Build
+        run: |
+          vp run --filter @t3tools/web build
+          node scripts/apply-web-brand-assets.ts --channel latest
+
+      - id: stage
+        name: Upload staged version
+        working-directory: apps/web
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ steps.infisical.outputs.cloudflare_account_id }}
+          CLOUDFLARE_API_TOKEN: ${{ steps.infisical.outputs.cloudflare_api_token }}
+          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+        run: |
+          set -euo pipefail
+          vp dlx "wrangler@$WRANGLER_VERSION" versions upload \
+            --message "${TARGET_SHA::12}" --tag "${TARGET_SHA::12}"
+          version_id=$(jq -er 'select(.type == "version-upload") | .version_id' "$WRANGLER_OUTPUT_FILE_PATH")
+          echo "Staged version $version_id."
+          echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
+
+      # Only an unmodified checkout of main's current tip goes live, asked from git rather than
+      # the run's context: a `depot ci run` from a branch reports refs/heads/main and can carry
+      # local changes under a pushed GITHUB_SHA. The tip check also stops a rerun of an older
+      # push from replacing a newer deploy. Every other run only stages.
+      - name: Promote staged version
+        working-directory: apps/web
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ steps.infisical.outputs.cloudflare_account_id }}
+          CLOUDFLARE_API_TOKEN: ${{ steps.infisical.outputs.cloudflare_api_token }}
+          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          VERSION_ID: ${{ steps.stage.outputs.version_id }}
+          PRISTINE: ${{ steps.tree.outputs.pristine }}
+        run: |
+          set -euo pipefail
+          if [[ "$PRISTINE" != "true" ]]; then
+            echo "The tree was not the pushed commit; leaving version $VERSION_ID staged."
+            exit 0
+          fi
+          main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$main" != "$TARGET_SHA" ]]; then
+            echo "main is at $main, not $TARGET_SHA; leaving version $VERSION_ID staged."
+            exit 0
+          fi
+          vp dlx "wrangler@$WRANGLER_VERSION" versions deploy "$VERSION_ID@100%" --yes \
+            --message "${TARGET_SHA::12}"

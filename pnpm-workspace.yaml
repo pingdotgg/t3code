@@ -30,11 +30,13 @@ allowBuilds:
   workerd: false
 
 catalog:
-  "@alchemy.run/axiom": 2.0.0-beta.85
-  "@alchemy.run/cloudflare": 2.0.0-beta.85
-  "@alchemy.run/drizzle": 2.0.0-beta.85
-  "@alchemy.run/planetscale": 2.0.0-beta.85
-  "@alchemy.run/test": 2.0.0-beta.85
+  "@alchemy.run/axiom": 2.0.0-beta.88
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@alchemy.run/drizzle": 2.0.0-beta.88
+  "@alchemy.run/hetzner": 2.0.0-beta.88
+  "@alchemy.run/infisical": 2.0.0-beta.88
+  "@alchemy.run/planetscale": 2.0.0-beta.88
+  "@alchemy.run/test": 2.0.0-beta.88
   "@clerk/backend": 3.36.0
   "@clerk/clerk-js": 6.50.1
   "@clerk/electron": 0.1.25
@@ -44,7 +46,7 @@ catalog:
   "@clerk/shared": 4.53.0
   # Must match the version alchemy depends on: the relay overrides its
   # Cloudflare retry policy through this package's Retry service.
-  "@distilled.cloud/cloudflare": 1.0.0-rc.18
+  "@distilled.cloud/cloudflare": 1.0.0-rc.23
   "@effect/atom-react": 4.2.0
   "@effect/graphql-generator": 4.2.0
   "@effect/openapi-generator": 4.2.0
@@ -73,7 +75,7 @@ catalog:
   "@types/react": ~19.3.0
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
-  alchemy: 2.0.0-beta.85
+  alchemy: 2.0.0-beta.88
   effect: 4.2.0
   electron-webauthn: 1.3.1
   jose: 6.2.2
@@ -109,6 +111,34 @@ catalog:
   unified: 11.0.5
 
 overrides:
+  # Alchemy PR #3982: Daytona at 673cb4e624; other packages unchanged since f505005813.
+  # Distilled SDKs use its submodule pin 346a99ffbe (native preview tarballs). The state store speaks v11;
+  # npm's beta.88 speaks v9. Drop these once alchemy publishes a release that speaks v11.
+  alchemy: "file:packages/sandbox-core/deps/alchemy-f505005.tgz"
+  "@alchemy.run/acme": "file:packages/sandbox-core/deps/alchemy-acme-f505005.tgz"
+  "@alchemy.run/axiom": "file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz"
+  "@alchemy.run/cloudflare": "file:packages/sandbox-core/deps/alchemy-cloudflare-f505005.tgz"
+  "@alchemy.run/cloudflare-runtime": "file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-f505005.tgz"
+  "@alchemy.run/daytona": "file:packages/sandbox-core/deps/alchemy-daytona-673cb4e.tgz"
+  "@alchemy.run/docker": "file:packages/sandbox-core/deps/alchemy-docker-f505005.tgz"
+  "@alchemy.run/drizzle": "file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz"
+  "@alchemy.run/infisical": "file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz"
+  "@alchemy.run/node-utils": "file:packages/sandbox-core/deps/alchemy-node-utils-f505005.tgz"
+  "@alchemy.run/planetscale": "file:packages/sandbox-core/deps/alchemy-planetscale-f505005.tgz"
+  "@alchemy.run/sql": "file:packages/sandbox-core/deps/alchemy-sql-f505005.tgz"
+  "@alchemy.run/test": "file:packages/sandbox-core/deps/alchemy-test-f505005.tgz"
+  "@distilled.cloud/acme": "file:packages/sandbox-core/deps/distilled-acme-346a99f.tgz"
+  "@distilled.cloud/aws": "file:packages/sandbox-core/deps/distilled-aws-346a99f.tgz"
+  "@distilled.cloud/aws4signer": "file:packages/sandbox-core/deps/distilled-aws4signer-346a99f.tgz"
+  "@distilled.cloud/axiom": "file:packages/sandbox-core/deps/distilled-axiom-346a99f.tgz"
+  "@distilled.cloud/cloudflare": "file:packages/sandbox-core/deps/distilled-cloudflare-346a99f.tgz"
+  "@distilled.cloud/core": "file:packages/sandbox-core/deps/distilled-core-346a99f.tgz"
+  "@distilled.cloud/daytona": "file:packages/sandbox-core/deps/distilled-daytona-346a99f.tgz"
+  "@distilled.cloud/iceberg": "file:packages/sandbox-core/deps/distilled-iceberg-346a99f.tgz"
+  "@distilled.cloud/infisical": "file:packages/sandbox-core/deps/distilled-infisical-346a99f.tgz"
+  "@distilled.cloud/planetscale": "file:packages/sandbox-core/deps/distilled-planetscale-346a99f.tgz"
+  "@distilled.cloud/s3": "file:packages/sandbox-core/deps/distilled-s3-346a99f.tgz"
+  "@distilled.cloud/upload": "file:packages/sandbox-core/deps/distilled-upload-346a99f.tgz"
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   react-native-image-viewing: 0.2.2
@@ -118,7 +148,6 @@ overrides:
   micromark-extension-llm-math: 3.1.0
   micromark: 4.0.2
   mdast-util-to-hast: 13.2.1
-  alchemy: "catalog:"
   expo-audio: 58.0.12
   expo-network: 58.0.5
   "@clerk/expo-native-components": 1.0.0
@@ -253,7 +282,7 @@ patchedDependencies:
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
   "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch
-  "@alchemy.run/test@2.0.0-beta.85": patches/@alchemy.run__test@2.0.0-beta.85.patch
+  "@alchemy.run/test@2.0.0-beta.88": patches/@alchemy.run__test@2.0.0-beta.88.patch
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
   expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
   expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch
@@ -294,8 +323,6 @@ patchedDependencies:
   # Preserve resume for runs saved before 1.5.4. Report startup phases and keep background
   # shells alive for the host. Refresh model lists on a miss and clone marketplace caches sparsely.
   "@cursor/sdk@1.5.5": patches/@cursor__sdk@1.5.5.patch
-  # A failed Artifacts.cached effect hangs every later caller: https://github.com/alchemy-run/alchemy/issues/2981
-  alchemy@2.0.0-beta.85: patches/alchemy@2.0.0-beta.85.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
@@ -325,6 +352,10 @@ patchedDependencies:
   nitro-ui-cli@0.3.0: patches/nitro-ui-cli@0.3.0.patch
   nitro-ui-renderer@0.3.0: patches/nitro-ui-renderer@0.3.0.patch
   nitro-ui-navigation@0.3.0: patches/nitro-ui-navigation@0.3.0.patch
+  # Hetzner.Service could only run a bundled program or a locally built image. This lets it pull
+  # and run a published image, with a command and mounts (infra/executor). Drop it once Alchemy
+  # ships the same: https://github.com/alchemy-run/alchemy/issues/4234
+  "@alchemy.run/hetzner@2.0.0-beta.88": patches/@alchemy.run__hetzner@2.0.0-beta.88.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -342,6 +373,8 @@ peerDependencyRules:
     "ws@7>utf-8-validate": "6"
     # blume 2.2.7 pins oxc-transform-react 0.145 beside a plugin-react that asks for 0.152+.
     "@vitejs/plugin-react>oxc-transform-react": "0.145"
+    "@alchemy.run/cloudflare>@cloudflare/workers-types": "*"
+    "@alchemy.run/sql>@cloudflare/workers-types": "*"
 
 # pnpm 12 links agent skills that dependencies ship into .claude/skills once
 # approved. We curate our own skills, so deny these to keep installs quiet.
@@ -362,6 +395,8 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
+  - "@alchemy.run/frontend-frameworks@2.0.0-beta.88"
+  - "@alchemy.run/hetzner@2.0.0-beta.88"
   - "@legendapp/list@3.9.0"
   - "@effect/tsgo-darwin-arm64@0.67.1"
   - "@effect/tsgo-darwin-x64@0.67.1"

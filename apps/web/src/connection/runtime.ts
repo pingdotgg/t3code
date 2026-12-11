@@ -11,15 +11,21 @@ import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
 import { isGuestPage } from "../guestPage";
+import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import * as ConnectionPlatform from "./platform";
 
-/** Only the local machine's environment feeds theme palettes; skip remote theme streams unless local is off and host lookup runs asynchronously. */
+/**
+ * Only the local machine's environment feeds theme palettes; skip remote theme streams unless
+ * there is no local environment (local off, or the hosted app), where any one may lock the theme.
+ */
 export function shouldSubscribeEnvironmentThemes(target: ConnectionTarget): boolean {
-  return target._tag === "PrimaryConnectionTarget" || isLocalEnvironmentDisabled();
+  return (
+    target._tag === "PrimaryConnectionTarget" || isLocalEnvironmentDisabled() || isHostedStaticApp()
+  );
 }
 
 export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
@@ -33,6 +39,7 @@ export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
   providerCatalogDigests: true,
   providerStatusDeltas: true,
   modelCapabilityProfiles: true,
+  managedPolicyUpdates: true,
 } satisfies ServerConfigSubscriptionOptions;
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));

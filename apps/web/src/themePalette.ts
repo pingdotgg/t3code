@@ -178,7 +178,10 @@ function lenientThemeColorOverrides(
 
 function parseStoredThemeColors(value: unknown, appearance: ThemeAppearance): ThemeColors | null {
   if (!isRecord(value)) return null;
-  return { ...getDefaultThemeColors(appearance), ...lenientThemeColorOverrides(value) };
+  const overrides = lenientThemeColorOverrides(value);
+  const colors = { ...getDefaultThemeColors(appearance), ...overrides };
+  // Themes saved before the tool error icon was a role drew it from their error text.
+  return overrides.toolErrorIcon ? colors : { ...colors, toolErrorIcon: colors.errorForeground };
 }
 
 function parseStoredThemeVariants(
@@ -318,7 +321,11 @@ function publishedThemeColors(
     appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
       ? createVividThemeColors(appearance, theme.canvas, theme.accent)
       : getDefaultThemeColors(appearance);
-  return { ...base, ...lenientThemeColorOverrides(colors ?? {}) };
+  const overrides = lenientThemeColorOverrides(colors ?? {});
+  const resolved = { ...base, ...overrides };
+  return overrides.toolErrorIcon
+    ? resolved
+    : { ...resolved, toolErrorIcon: resolved.errorForeground };
 }
 
 function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
@@ -834,22 +841,37 @@ const STANDARD_STATUS_COLORS = {
     errorForeground: "#c10007",
     warning: "#fe9a00",
     warningForeground: "#bb4d00",
+    success: "#00bc7d",
+    successForeground: "#007a55",
+    info: "#2b7fff",
+    infoForeground: "#1447e6",
   },
   dark: {
     error: "#fb414a",
     errorForeground: "#ff6467",
     warning: "#fe9a00",
     warningForeground: "#ffb900",
+    success: "#00bc7d",
+    successForeground: "#00d492",
+    info: "#2b7fff",
+    infoForeground: "#51a2ff",
   },
 } as const;
 
 function standardStatusColors(canvas: ThemeRgbColor): {
+  toolErrorIcon: string;
   error: string;
   errorForeground: string;
   errorSurface: string;
   warning: string;
   warningForeground: string;
   warningSurface: string;
+  success: string;
+  successForeground: string;
+  successSurface: string;
+  info: string;
+  infoForeground: string;
+  infoSurface: string;
 } {
   const appearance: ThemeAppearance = themeRelativeLuminance(canvas) < 0.179 ? "dark" : "light";
   const standard = STANDARD_STATUS_COLORS[appearance];
@@ -866,13 +888,23 @@ function standardStatusColors(canvas: ThemeRgbColor): {
     );
   const errorSurface = surfaceOf(standard.error);
   const warningSurface = surfaceOf(standard.warning);
+  const successSurface = surfaceOf(standard.success);
+  const infoSurface = surfaceOf(standard.info);
+  const errorForeground = readableOn(standard.errorForeground, errorSurface);
   return {
+    toolErrorIcon: errorForeground,
     error: toCanonicalThemeColor(standard.error)!,
-    errorForeground: readableOn(standard.errorForeground, errorSurface),
+    errorForeground,
     errorSurface: themeRgbToThemeColor(errorSurface),
     warning: toCanonicalThemeColor(standard.warning)!,
     warningForeground: readableOn(standard.warningForeground, warningSurface),
     warningSurface: themeRgbToThemeColor(warningSurface),
+    success: toCanonicalThemeColor(standard.success)!,
+    successForeground: readableOn(standard.successForeground, successSurface),
+    successSurface: themeRgbToThemeColor(successSurface),
+    info: toCanonicalThemeColor(standard.info)!,
+    infoForeground: readableOn(standard.infoForeground, infoSurface),
+    infoSurface: themeRgbToThemeColor(infoSurface),
   };
 }
 
@@ -1258,6 +1290,7 @@ export function updateThemeColorFamily(
         error: normalized,
         errorForeground: status.foreground,
         errorSurface: status.surface,
+        toolErrorIcon: status.foreground,
       };
     }
     case "warning": {
@@ -1267,6 +1300,34 @@ export function updateThemeColorFamily(
         warning: normalized,
         warningForeground: status.foreground,
         warningSurface: status.surface,
+      };
+    }
+    case "guest":
+      return { ...colors, guest: normalized, guestForeground: statusColors().foreground };
+    case "scrollbar": {
+      const text = parseThemeRgbColor(colors.text, readableThemeForeground(canvas));
+      return {
+        ...colors,
+        scrollbar: normalized,
+        scrollbarHover: colorOf(mixThemeRgbColors(selectedOnCanvas, text, 0.2)),
+      };
+    }
+    case "success": {
+      const status = statusColors();
+      return {
+        ...colors,
+        success: normalized,
+        successForeground: status.foreground,
+        successSurface: status.surface,
+      };
+    }
+    case "info": {
+      const status = statusColors();
+      return {
+        ...colors,
+        info: normalized,
+        infoForeground: status.foreground,
+        infoSurface: status.surface,
       };
     }
     default:
@@ -1719,6 +1780,19 @@ const APP_THEME_VARIABLES: Readonly<Record<ThemeColorRole, string>> = {
   update: "--app-theme-update",
   updateForeground: "--app-theme-update-foreground",
   updateSurface: "--app-theme-update-surface",
+  success: "--app-theme-success",
+  successForeground: "--app-theme-success-foreground",
+  successSurface: "--app-theme-success-surface",
+  info: "--app-theme-info",
+  infoForeground: "--app-theme-info-foreground",
+  infoSurface: "--app-theme-info-surface",
+  attention: "--app-theme-attention",
+  merged: "--app-theme-merged",
+  guest: "--app-theme-guest",
+  guestForeground: "--app-theme-guest-foreground",
+  toolErrorIcon: "--app-theme-tool-error-icon",
+  scrollbar: "--app-theme-scrollbar",
+  scrollbarHover: "--app-theme-scrollbar-hover",
   accentSurface: "--app-theme-accent-surface",
   accentSurfaceForeground: "--app-theme-accent-surface-foreground",
   messageSurface: "--app-theme-message-surface",

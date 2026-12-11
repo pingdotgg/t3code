@@ -21,6 +21,9 @@ import * as RelayDb from "../db.ts";
 import * as AccountEmails from "./AccountEmails.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
+import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
+import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
+import * as SandboxWake from "../environments/SandboxWake.ts";
 import { unlinkEnvironmentRecord } from "../http/Api.ts";
 import {
   relayAccountDeletions,
@@ -47,6 +50,7 @@ export class AccountDeletionFailed extends Schema.TaggedError<AccountDeletionFai
       "deprovision",
       "delete-rows",
       "unlink-t3chat",
+      "delete-sandbox",
     ]),
     cause: Schema.Defect(),
   },
@@ -70,6 +74,7 @@ const DELETION_SETTLE = Duration.sum(
   Duration.minutes(5),
 );
 const PENDING_BATCH_SIZE = 25;
+const isSandboxEnsureError = Schema.is(EnvironmentWakeClient.SandboxEnsureError);
 // A notice that keeps failing (for example, a dead address) stops being retried after this.
 const NOTICE_GIVE_UP = Duration.days(1);
 
@@ -105,6 +110,8 @@ const make = Effect.gen(function* () {
   const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
   const inbox = yield* HookInbox.HookInbox;
   const emails = yield* AccountEmails.AccountEmails;
+  const sandboxes = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+  const sandboxWake = yield* SandboxWake.SandboxWake;
   // unlinkEnvironmentRecord reads these from context; capture them once for the service.
   const unlinkContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof unlinkEnvironmentRecord>>>();
@@ -258,6 +265,10 @@ const make = Effect.gen(function* () {
         Effect.mapError(fail("unlink-t3chat")),
       );
     }
+
+    // Every pass deletes it again, so a sandbox an old token recreated mid-deletion goes too.
+    yield* sandboxes.deleteSandbox({ userId }).pipe(Effect.mapError(fail("delete-sandbox")));
+    yield* sandboxWake.clear(userId);
   });
 
   const request = Effect.fn("relay.account_deletion.request")(function* (input: {
@@ -295,7 +306,19 @@ const make = Effect.gen(function* () {
     let completed = 0;
     let failed = 0;
     for (const row of pending) {
-      const result = yield* Effect.exit(deleteAccount({ userId: row.userId }));
+      const result = yield* deleteAccount({ userId: row.userId }).pipe(
+        Effect.as("deleted" as const),
+        Effect.catchTags({
+          AccountDeletionFailed: (error) =>
+            row.requestedAt > settledBefore &&
+            error.stage === "delete-sandbox" &&
+            isSandboxEnsureError(error.cause) &&
+            error.cause.reason === "delete_pending"
+              ? Effect.succeed("pending" as const)
+              : Effect.fail(error),
+        }),
+        Effect.exit,
+      );
       if (result._tag === "Failure") {
         failed += 1;
         yield* Effect.logWarning("Account deletion attempt failed; retrying next sweep", {
@@ -308,7 +331,7 @@ const make = Effect.gen(function* () {
           .set({ attempts: sql`${relayAccountDeletions.attempts} + 1` })
           .where(eq(relayAccountDeletions.userId, row.userId))
           .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
-      } else if (row.requestedAt <= settledBefore) {
+      } else if (result.value === "deleted" && row.requestedAt <= settledBefore) {
         completed += 1;
         yield* db
           .update(relayAccountDeletions)
@@ -473,6 +496,9 @@ export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhoo
     return HttpServerResponse.empty({ status: 400 });
   }
   yield* Effect.annotateCurrentSpan({ "relay.clerk_webhook.type": event.value.type });
+  if (event.value.type === "user.created") {
+    return yield* SandboxEnsureQueue.handleUserCreated(event.value.data);
+  }
   if (event.value.type !== "user.deleted") {
     return HttpServerResponse.empty({ status: 204 });
   }
@@ -503,11 +529,13 @@ export const layerApi = HttpApiBuilder.group(
     const config = yield* RelayConfiguration.RelayConfiguration;
     const accounts = yield* AccountDeletion;
     const mac = yield* Mac.Mac;
+    const ensures = yield* SandboxEnsureQueue.SandboxEnsureQueue;
     return handlers.handleRaw("clerk", ({ request }) =>
       handleClerkWebhook(request).pipe(
         Effect.provideService(RelayConfiguration.RelayConfiguration, config),
         Effect.provideService(AccountDeletion, accounts),
         Effect.provideService(Mac.Mac, mac),
+        Effect.provideService(SandboxEnsureQueue.SandboxEnsureQueue, ensures),
       ),
     );
   }),

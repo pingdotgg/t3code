@@ -12564,5 +12564,12 @@
     ]
   ],
   "172bd168010e1783": "没有匹配的语音模型。",
-  "15cf1e5f6faf65ee": "没有匹配的声音。"
+  "15cf1e5f6faf65ee": "没有匹配的声音。",
+  "d0e3cbd0f0d6bbb1": "正在唤醒你的工作区…",
+  "9f9dada02adab17f": "Relay workspace preparation timed out.",
+  "138ffb82155214a3": "Could not prepare your workspace.",
+  "7f477b6675bbf1c2": "Could not prepare your workspace:",
+  "ce62f37da9b038e1": "Sign in to T3 Connect before preparing your workspace.",
+  "2f265aafcdfec00f": "Could not register your workspace.",
+  "6beaa38a87b0ae29": "Workspace took too long to start."
 }

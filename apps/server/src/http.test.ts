@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1504,4 +1505,69 @@ describe("downloadContentDisposition", () => {
     expect(downloadContentDisposition("report.pdf")).toBe('attachment; filename="report.pdf"');
     expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');
   });
+});
+
+describe("layerStaticAndDevRoute", () => {
+  const sendRoot = (env: Record<string, string>) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-route-" });
+        const staticDir = path.join(dir, "web");
+        yield* fs.makeDirectory(staticDir, { recursive: true });
+        yield* fs.writeFileString(path.join(staticDir, "index.html"), "<!doctype html>ok");
+
+        const serverConfigLayer = Layer.effect(
+          ServerConfig.ServerConfig,
+          Effect.map(ServerConfig.ServerConfig, (cfg) => ({ ...cfg, staticDir })),
+        ).pipe(Layer.provide(ServerConfig.layerTest(dir, { prefix: "t3-static-route-" })));
+        const envLayer = Layer.mergeAll(
+          serverConfigLayer,
+          ConfigProvider.layer(ConfigProvider.fromUnknown(env)),
+        );
+        return yield* Effect.gen(function* () {
+          const route = yield* HttpRouter.toHttpEffect(ServerHttp.layerStaticAndDevRoute);
+          const response = yield* route.pipe(
+            Effect.provideService(
+              HttpServerRequest.HttpServerRequest,
+              HttpServerRequest.fromWeb(new Request("https://sandbox.example.test/")),
+            ),
+          );
+          const web = HttpServerResponse.toWeb(response);
+          return {
+            status: web.status,
+            location: web.headers.get("location"),
+            body: yield* Effect.promise(() => web.text()),
+          };
+        }).pipe(Effect.provide(envLayer));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer));
+
+  it.effect("returns 404 on a provisioned sandbox when T3CODE_HOSTED_APP_URL is unset", () =>
+    Effect.gen(function* () {
+      const response = yield* sendRoot({ T3CODE_ENVIRONMENT_ID: "env-sandbox-1" });
+      expect(response.status).toBe(404);
+      expect(response.location).toBeNull();
+    }),
+  );
+
+  it.effect("redirects a provisioned sandbox to T3CODE_HOSTED_APP_URL when set", () =>
+    Effect.gen(function* () {
+      const response = yield* sendRoot({
+        T3CODE_ENVIRONMENT_ID: "env-sandbox-1",
+        T3CODE_HOSTED_APP_URL: "https://dashboard.planasolutions.ai/",
+      });
+      expect(response.status).toBe(302);
+      expect(response.location).toBe("https://dashboard.planasolutions.ai");
+    }),
+  );
+
+  it.effect("serves HTML when not a provisioned sandbox", () =>
+    Effect.gen(function* () {
+      const response = yield* sendRoot({});
+      expect(response.status).toBe(200);
+      expect(response.body).toBe("<!doctype html>ok");
+    }),
+  );
 });

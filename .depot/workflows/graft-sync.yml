@@ -1,0 +1,103 @@
+name: Graft sync
+
+# Weekly: when upstream T3 Code has a stable release newer than the one the fork
+# graft (.grafts/plana) was verified on, open an issue with Graft's sync report for
+# a T3 task to pick up. Graft's own Action can't skip upstream's nightly tags for a
+# fork (its `tags` input only filters npm dist-tags), so this job picks the version.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Print the issue instead of opening it.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: graft-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Graft sync
+    runs-on: depot-ubuntu-24.04-8
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Setup Vite+
+        uses: ./.depot/actions/setup-ci-deps
+        with:
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+      - name: Find a newer stable upstream release
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verified="$(sed -n 's/^  verified: //p' .grafts/plana/graft.md)"
+          upstream="$(sed -n 's/^  upstream: //p' .grafts/plana/graft.md)"
+          # Stable tags only: vX.Y.Z with no prerelease part.
+          tags="$(git ls-remote --tags --refs "$upstream" 'v*' | sed 's#.*refs/tags/v##' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+          version="$(VERIFIED="$verified" TAGS="$tags" node --input-type=module -e '
+            import { compareSemverVersions } from "./packages/shared/src/semver.ts";
+            const newer = process.env.TAGS.split("\n")
+              .filter((tag) => tag && compareSemverVersions(tag, process.env.VERIFIED) > 0)
+              .sort(compareSemverVersions);
+            process.stdout.write(newer.at(-1) ?? "");
+          ')"
+          title="build: graft sync t3 to ${version}"
+          if [ -z "$version" ]; then
+            echo "No stable upstream release is newer than ${verified}."
+          elif [ -n "$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --search "\"${title}\" in:title" --json number --jq '.[].number')" ]; then
+            echo "An issue for ${version} already exists."
+            version=""
+          fi
+          echo "verified=${verified}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "title=${title}" >> "$GITHUB_OUTPUT"
+      - name: Sync against it
+        if: steps.target.outputs.version != ''
+        id: sync
+        run: |
+          set +e
+          pnpm exec graft sync --id plana --version "${{ steps.target.outputs.version }}" --dry-run
+          code=$?
+          set -e
+          # 0: green, 1: needs an agent. 2 is a tooling error.
+          if [ "$code" -ge 2 ]; then exit "$code"; fi
+          echo "outcome=$([ "$code" = 0 ] && echo green || echo needs-agent)" >> "$GITHUB_OUTPUT"
+      - name: Open an issue
+        if: steps.target.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.target.outputs.version }}
+          VERIFIED: ${{ steps.target.outputs.verified }}
+          OUTCOME: ${{ steps.sync.outputs.outcome }}
+          TITLE: ${{ steps.target.outputs.title }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          {
+            echo "Upstream T3 Code released v${VERSION}. The fork graft \`.grafts/plana\` was verified on \`${VERIFIED}\`. Graft's dry run says: **${OUTCOME}**."
+            echo
+            echo "To take the upgrade, follow \`.agents/skills/graft-sync/SKILL.md\` and \`.grafts/plana/graft.md\`:"
+            echo
+            echo "1. In a checkout of this branch, run \`pnpm exec graft sync --id plana --version ${VERSION}\`."
+            echo "2. Resolve what it reports. Adopt the result as a merge of the upstream commit it names, as the report says."
+            echo "3. Run the tests under Invariants in \`graft.md\` and \`vp run check:changed\`, then open a PR."
+            echo
+            echo "<details><summary>Graft sync report</summary>"
+            echo
+            head -c 55000 .grafts/.report/sync.md
+            echo
+            echo "</details>"
+          } > "$RUNNER_TEMP/issue.md"
+          if [ "$DRY_RUN" = "true" ]; then
+            cat "$RUNNER_TEMP/issue.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/issue.md"
+          fi

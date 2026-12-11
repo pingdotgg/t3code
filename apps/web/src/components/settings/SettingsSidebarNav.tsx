@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   ArchiveIcon,
+  Building2Icon,
   FlaskConicalIcon,
   BotIcon,
   PlugIcon,
@@ -69,6 +70,8 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
+import { useManagedPolicyEditor } from "./managedPolicyEdit";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -114,6 +117,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/source-control": GitBranchIcon,
   "/settings/worktrees": FolderTreeIcon,
   "/settings/connections": ServerIcon,
+  "/settings/organization": Building2Icon,
   "/settings/access": ShieldCheckIcon,
   "/settings/secrets": KeyRoundIcon,
   "/settings/maintenance": WrenchIcon,
@@ -123,7 +127,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
 };
 
 // Detail pages without a nav entry highlight the page that links to them.
-const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
+export const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
   "/settings/diagnostics": "/settings/maintenance",
   "/settings/open-source-licenses": "/settings/about",
 };
@@ -150,12 +154,22 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
+  const { settingsSectionVisible } = usePrimaryUiSurfaces();
+  const policyEditing = useManagedPolicyEditor() !== null;
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),
-  );
+  )
+    .map((group) => ({
+      ...group,
+      paths: group.paths.filter(
+        (path) =>
+          policyEditing || (settingsSectionVisible(path) && path !== "/settings/organization"),
+      ),
+    }))
+    .filter((group) => group.paths.length > 0);
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
