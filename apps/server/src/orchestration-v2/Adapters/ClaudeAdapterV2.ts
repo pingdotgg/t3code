@@ -2755,6 +2755,8 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
   return steps;
 }
 
+const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
+
 // Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
 // to reach for t3_background_wait.
 const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
@@ -8199,7 +8201,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     const updated = new Set(current);
                     for (const task of tasks) updated.add(task.taskId);
                     for (const oldest of updated) {
-                      if (updated.size <= 256) break;
+                      if (updated.size <= LISTED_BACKGROUND_TASK_IDS_MAX) break;
                       updated.delete(oldest);
                     }
                     return updated;
@@ -17012,12 +17014,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const matched = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
               if (matched.length === 0) {
                 const listed = yield* Ref.get(listedBackgroundTaskIds);
-                return {
-                  matched,
-                  unmatchedKind: taskIds.some((taskId) => listed.has(taskId))
-                    ? ("finished" as const)
-                    : ("never_listed" as const),
-                };
+                if (taskIds.some((taskId) => listed.has(taskId))) {
+                  return { matched, unmatchedKind: "finished" as const };
+                }
+                // A full history has dropped ids, so an absent one may still have been listed.
+                return listed.size < LISTED_BACKGROUND_TASK_IDS_MAX
+                  ? { matched, unmatchedKind: "never_listed" as const }
+                  : { matched };
               }
               if (awaited) {
                 yield* addTaskIdsToNativeThreadSet(
