@@ -4,6 +4,7 @@ import {
   truncateLongDiffLines,
 } from "@t3tools/source-control-core/server/diffFileRevisions";
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
+import { cloudflareDeploymentComments } from "./cloudflareDeploymentComments.ts";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import { runGitHubStackAction, type GitHubStackActionError } from "./githubStackActions.ts";
 import * as Cache from "effect/Cache";
@@ -62,6 +63,7 @@ import {
 import {
   PullRequestActionState,
   PullRequestCore,
+  PullRequestDeploymentComments,
   PullRequestReadsGraphQLGroup,
 } from "./pullRequestReads.graphql.ts";
 import { PullRequestReviewsGraphQLGroup } from "./pullRequestReviews.graphql.ts";
@@ -1686,6 +1688,42 @@ export const make = Effect.gen(function* () {
                   ),
               ),
             ),
+          ),
+          Effect.filterOrElse(
+            (core) =>
+              core.headSha == null ||
+              core.deployments.some((deployment) => deployment.url !== null) ||
+              !core.checks.some((check) => check.name.startsWith("Workers Builds:")),
+            (core) =>
+              client.PullRequestDeploymentComments({ owner, name, number: input.number }).pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(PullRequestDeploymentComments.result)),
+                graphql({ ...input, operation: "getPullRequestDeploymentComments", allowReserve }),
+                Effect.map((result) => {
+                  const pr = result.repository?.pullRequest;
+                  return pr == null || pr.headRefOid !== core.headSha
+                    ? core
+                    : {
+                        ...core,
+                        deployments: [
+                          ...new Map(
+                            [
+                              ...core.deployments,
+                              ...cloudflareDeploymentComments(
+                                pr.comments.nodes ?? [],
+                                pr.headRefOid,
+                              ),
+                            ].map((deployment) => [deployment.environment, deployment]),
+                          ).values(),
+                        ],
+                      };
+                }),
+                Effect.catchIf(
+                  (error) =>
+                    error._tag !== "GitHubApiRateLimitError" &&
+                    error._tag !== "SourceControlRateLimitPausedError",
+                  () => Effect.succeed(core),
+                ),
+              ),
           ),
         ),
       ),

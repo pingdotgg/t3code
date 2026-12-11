@@ -569,6 +569,7 @@ const checkContextsPage = (
             nodes: [
               {
                 commit: {
+                  deployments: { nodes: [] },
                   statusCheckRollup: {
                     contexts: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } },
                   },
@@ -2756,6 +2757,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   nodes: [
                     {
                       commit: {
+                        deployments: { nodes: [] },
                         statusCheckRollup: {
                           contexts: {
                             nodes: [
@@ -2822,6 +2824,101 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("reads Cloudflare comment previews only when native deployment URLs are absent", () =>
+    Effect.gen(function* () {
+      const head = "92c910f55241e4da884825391c21e18ca754f9cb";
+      const commits = (deployments: ReadonlyArray<Record<string, unknown>>) => ({
+        nodes: [
+          {
+            commit: {
+              deployments: { nodes: deployments },
+              statusCheckRollup: {
+                contexts: {
+                  nodes: [
+                    checkRun({
+                      name: "Workers Builds: werkstack",
+                      status: "COMPLETED",
+                      conclusion: "SUCCESS",
+                    }),
+                  ],
+                  pageInfo: lastPage,
+                },
+              },
+            },
+          },
+        ],
+      });
+      const body = `[cloudflare-bot-data]: #${Buffer.from(JSON.stringify({ version: 2, worker_name: "werkstack", rows: [{ commit_hash: head, status: "Deployed", deployment_urls: ["https://preview.example.com"] }] })).toString("base64")}`;
+      const commentsResponse = (headRefOid: string) =>
+        encodeJson({
+          data: {
+            repository: {
+              pullRequest: {
+                headRefOid,
+                comments: {
+                  nodes: [
+                    {
+                      author: { __typename: "Bot", login: "cloudflare-workers-and-pages" },
+                      body,
+                      updatedAt: "2026-12-11T12:00:00Z",
+                      isMinimized: false,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      for (const observedHead of [head, "a".repeat(40)]) {
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(encodeJson(coreResponse({ headRefOid: head, commits: commits([]) }))),
+          ),
+        );
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(commentsResponse(observedHead))));
+        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(detail.deployments).toEqual(
+          observedHead === head
+            ? [
+                {
+                  environment: "Preview – werkstack",
+                  state: "success",
+                  url: "https://preview.example.com/",
+                  logUrl: null,
+                },
+              ]
+            : [],
+        );
+      }
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson(
+              coreResponse({
+                headRefOid: head,
+                commits: commits([
+                  {
+                    environment: "Preview",
+                    createdAt: "2026-12-11T12:00:00Z",
+                    latestStatus: {
+                      state: "SUCCESS",
+                      environmentUrl: "https://native.example.com",
+                      logUrl: null,
+                    },
+                  },
+                ]),
+              }),
+            ),
+          ),
+        ),
+      );
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.deployments[0]?.url).toBe("https://native.example.com");
+      expect(variablesOf("PullRequestDeploymentComments")).toHaveLength(2);
+    }),
+  );
+
   const unresolvedCore = {
     ...coreResponse({ baseRef: { compare: null } }),
     errors: [unresolvedPullRef],
@@ -2856,6 +2953,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                     nodes: [
                       {
                         commit: {
+                          deployments: { nodes: [] },
                           statusCheckRollup: {
                             contexts: {
                               nodes: [checkRun({ name: "first", conclusion: "SUCCESS" })],

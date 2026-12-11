@@ -1,3 +1,4 @@
+import { cloudflareDeploymentComments } from "./cloudflareDeploymentComments.ts";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
@@ -1295,5 +1296,91 @@ describe("pull request watch fingerprints", () => {
     // GitHub's totalCount counts every timeline item, whatever itemTypes asks for.
     const queued = fingerprint({ ...base, timelineItems: 4 });
     expect(queued.status).toBe(before.status);
+  });
+});
+
+describe("Cloudflare deployment comments", () => {
+  const head = "92c910f55241e4da884825391c21e18ca754f9cb";
+  const comment = (body: string) => ({
+    body,
+    updatedAt: "2026-12-11T12:00:00Z",
+    isMinimized: false,
+    author: { __typename: "Bot", login: "cloudflare-workers-and-pages" },
+  });
+  const metadataBody = (sha = head, urls = ["https://preview.example.com"]) =>
+    `[cloudflare-bot-data]: #${Buffer.from(JSON.stringify({ version: 2, worker_name: "werkstack", rows: [{ commit_hash: sha, status: "Deployed", deployment_urls: urls }] })).toString("base64")}\n\nCloudflare builds and deploys previews for this pull request.`;
+
+  it("reads current-head metadata only from Cloudflare's visible bot comments", () => {
+    const valid = comment(metadataBody());
+    expect(
+      cloudflareDeploymentComments(
+        [
+          null,
+          { ...valid, author: { __typename: "User", login: "cloudflare-workers-and-pages" } },
+          { ...valid, author: { __typename: "Bot", login: "another-bot" } },
+          { ...valid, isMinimized: true },
+          comment(metadataBody("a".repeat(40))),
+          comment("[cloudflare-bot-data]: #e30="),
+        ],
+        head,
+      ),
+    ).toEqual([]);
+    expect(cloudflareDeploymentComments([valid], head)).toEqual([
+      {
+        environment: "Preview – werkstack",
+        state: "success",
+        url: "https://preview.example.com/",
+        logUrl: null,
+      },
+    ]);
+    expect(
+      cloudflareDeploymentComments(
+        [
+          comment(
+            metadataBody(head, [
+              "javascript:alert(1)",
+              "https://dash.cloudflare.com/log",
+              "https://custom.example.com",
+            ]),
+          ),
+        ],
+        head,
+      )[0]?.url,
+    ).toBe("https://custom.example.com/");
+  });
+
+  it("reads legacy preview columns without mistaking build logs or stale commits for a preview", () => {
+    const body = `## Deploying with Cloudflare Workers
+| Status | Name | Latest Commit | Preview URL | Updated (UTC) |
+| -|-|-|-|-|
+| ✅ Deployment successful! <br>[View logs](https://dash.cloudflare.com/build) | ccusage-guide | 92c910f5 | <a href='https://preview.example.com'>Commit Preview URL</a> | Dec 11 2026 |
+| ✅ Deployment successful! | stale | aaaaaaaa | <a href='https://old.example.com'>Commit Preview URL</a> | Dec 10 2026 |`;
+    expect(cloudflareDeploymentComments([comment(body)], head)).toEqual([
+      {
+        environment: "Preview – ccusage-guide",
+        state: "success",
+        url: "https://preview.example.com/",
+        logUrl: null,
+      },
+    ]);
+  });
+
+  it("does not resurrect a preview removed by a newer comment for the same worker", () => {
+    expect(
+      cloudflareDeploymentComments(
+        [
+          comment(metadataBody()),
+          { ...comment(metadataBody(head, [])), updatedAt: "2026-12-11T13:00:00Z" },
+        ],
+        head,
+      ),
+    ).toEqual([
+      {
+        environment: "Preview – werkstack",
+        state: "success",
+        url: null,
+        logUrl: null,
+      },
+    ]);
   });
 });

@@ -691,3 +691,22 @@ query PullRequestSourceBranch($repositoryId: ID!, $ref: String!) {
     }
   }
 }
+
+query PullRequestDeploymentComments($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      headRefOid
+      comments(last: 100) {
+        nodes {
+          author {
+            __typename
+            login
+          }
+          body
+          updatedAt
+          isMinimized
+        }
+      }
+    }
+  }
+}

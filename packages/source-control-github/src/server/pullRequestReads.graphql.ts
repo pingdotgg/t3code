@@ -819,7 +819,7 @@ export const PullRequestActivityRepositoryPullRequestCommitsPullRequestCommitCon
 export interface PullRequestActivityRepositoryPullRequestCommitsPullRequestCommitConnection extends Schema.Struct.Type<typeof PullRequestActivityRepositoryPullRequestCommitsPullRequestCommitConnection.fields> {}
 
 /** Represents a comment on an Issue. */
-export const NodesIssueComment = Schema.Struct({
+export const PullRequestActivityRepositoryPullRequestCommentsNodesIssueComment = Schema.Struct({
   /** The Node ID of the IssueComment object */
   id: Shared.ID,
   /** The body as Markdown. */
@@ -838,16 +838,16 @@ export const NodesIssueComment = Schema.Struct({
     ActorOther
   ]))
 })
-export interface NodesIssueComment extends Schema.Struct.Type<typeof NodesIssueComment.fields> {}
+export interface PullRequestActivityRepositoryPullRequestCommentsNodesIssueComment extends Schema.Struct.Type<typeof PullRequestActivityRepositoryPullRequestCommentsNodesIssueComment.fields> {}
 
 /** The connection type for IssueComment. */
-export const IssueCommentConnection = Schema.Struct({
+export const PullRequestActivityRepositoryPullRequestCommentsIssueCommentConnection = Schema.Struct({
   /** Information to aid in pagination. */
   pageInfo: ContextsPageInfoPageInfo,
   /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(NodesIssueComment)))
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestActivityRepositoryPullRequestCommentsNodesIssueComment)))
 })
-export interface IssueCommentConnection extends Schema.Struct.Type<typeof IssueCommentConnection.fields> {}
+export interface PullRequestActivityRepositoryPullRequestCommentsIssueCommentConnection extends Schema.Struct.Type<typeof PullRequestActivityRepositoryPullRequestCommentsIssueCommentConnection.fields> {}
 
 /** A review object for a given pull request. */
 export const NodesPullRequestReview = Schema.Struct({
@@ -892,7 +892,7 @@ export const PullRequestActivityRepositoryPullRequestPullRequest = Schema.Struct
   /** A list of commits present in this pull request's head branch not present in the base branch. */
   commits: Schema.optionalKey(PullRequestActivityRepositoryPullRequestCommitsPullRequestCommitConnection),
   /** A list of comments associated with the pull request. */
-  comments: Schema.optionalKey(IssueCommentConnection),
+  comments: Schema.optionalKey(PullRequestActivityRepositoryPullRequestCommentsIssueCommentConnection),
   /** A list of reviews associated with the pull request. */
   reviews: Schema.optionalKey(Schema.NullOr(PullRequestReviewConnection))
 })
@@ -1922,5 +1922,69 @@ export declare namespace PullRequestSourceBranch {
   export type Result = typeof PullRequestSourceBranch.result.Type
 }
 
+/** Represents a comment on an Issue. */
+export const PullRequestDeploymentCommentsRepositoryPullRequestCommentsNodesIssueComment = Schema.Struct({
+  /** The actor who authored the comment. */
+  author: Schema.NullOr(Actor),
+  /** The body as Markdown. */
+  body: Schema.String,
+  /** Identifies the date and time when the object was last updated. */
+  updatedAt: Shared.DateTime,
+  /** Returns whether or not a comment has been minimized. */
+  isMinimized: Schema.Boolean
+})
+export interface PullRequestDeploymentCommentsRepositoryPullRequestCommentsNodesIssueComment extends Schema.Struct.Type<typeof PullRequestDeploymentCommentsRepositoryPullRequestCommentsNodesIssueComment.fields> {}
+
+/** The connection type for IssueComment. */
+export const PullRequestDeploymentCommentsRepositoryPullRequestCommentsIssueCommentConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestDeploymentCommentsRepositoryPullRequestCommentsNodesIssueComment)))
+})
+export interface PullRequestDeploymentCommentsRepositoryPullRequestCommentsIssueCommentConnection extends Schema.Struct.Type<typeof PullRequestDeploymentCommentsRepositoryPullRequestCommentsIssueCommentConnection.fields> {}
+
+/** A repository pull request. */
+export const PullRequestDeploymentCommentsRepositoryPullRequestPullRequest = Schema.Struct({
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID,
+  /** A list of comments associated with the pull request. */
+  comments: PullRequestDeploymentCommentsRepositoryPullRequestCommentsIssueCommentConnection
+})
+export interface PullRequestDeploymentCommentsRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PullRequestDeploymentCommentsRepositoryPullRequestPullRequest.fields> {}
+
+/** A repository contains the content for a project. */
+export const PullRequestDeploymentCommentsRepositoryRepository = Schema.Struct({
+  /** Returns a single pull request from the current repository by number. */
+  pullRequest: Schema.NullOr(PullRequestDeploymentCommentsRepositoryPullRequestPullRequest)
+})
+export interface PullRequestDeploymentCommentsRepositoryRepository extends Schema.Struct.Type<typeof PullRequestDeploymentCommentsRepositoryRepository.fields> {}
+
+/** `query PullRequestDeploymentComments` */
+export const PullRequestDeploymentComments = GraphQL.query("PullRequestDeploymentComments", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){headRefOid comments(last:100){nodes{author{__typename login}body updatedAt isMinimized}}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(PullRequestDeploymentCommentsRepositoryRepository)
+  })
+})
+export declare namespace PullRequestDeploymentComments {
+  export type Variables = typeof PullRequestDeploymentComments.variables.Type
+  export type Result = typeof PullRequestDeploymentComments.result.Type
+}
+
 /** Every operation in pullRequestReads.graphql. */
-export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, PullRequestCore, PullRequestCheckContexts, PullRequestPreview, PullRequestActivity, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, ReviewerCandidates, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestActionState, PullRequestBranchToDelete, PullRequestSourceBranch)
+export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, PullRequestCore, PullRequestCheckContexts, PullRequestPreview, PullRequestActivity, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, ReviewerCandidates, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestActionState, PullRequestBranchToDelete, PullRequestSourceBranch, PullRequestDeploymentComments)
