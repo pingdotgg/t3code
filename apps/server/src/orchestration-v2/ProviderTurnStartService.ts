@@ -37,6 +37,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
@@ -2751,14 +2752,14 @@ export const layer: Layer.Layer<
           const pendingSideChatHandoff =
             activeSideChatHandoff === undefined
               ? undefined
-              : (() => {
-                  const { delivery: _delivery, ...pending } = activeSideChatHandoff;
-                  return {
-                    ...pending,
-                    targetRunId: run.id,
-                    toProviderThreadId: targetThread.id,
-                  };
-                })();
+              : {
+                  ...Struct.omit(activeSideChatHandoff, ["delivery"]),
+                  targetRunId: run.id,
+                  toProviderThreadId: targetThread.id,
+                };
+          // A handoff an earlier session took goes back to pending until this session takes it.
+          const redeliveredSideChatHandoff =
+            activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
           const deferSideChatContext =
             activeSideChatHandoff !== undefined && (compact || slashCommand);
           // Like history, the side chat context waits for a turn that sends a prompt.
@@ -2824,10 +2825,9 @@ export const layer: Layer.Layer<
                 ? Effect.all(
                     [
                       delivery.unsent,
-                      ...(pendingSideChatHandoff !== undefined &&
-                      activeSideChatHandoff?.delivery !== undefined
-                        ? [persistHandoff(pendingSideChatHandoff)]
-                        : []),
+                      ...(redeliveredSideChatHandoff === undefined
+                        ? []
+                        : [persistHandoff(redeliveredSideChatHandoff)]),
                     ],
                     { discard: true },
                   ).pipe(
@@ -2849,10 +2849,8 @@ export const layer: Layer.Layer<
               yield* Effect.forEach(
                 [
                   delivery.delivered,
-                  ...(deferSideChatContext &&
-                  pendingSideChatHandoff !== undefined &&
-                  activeSideChatHandoff?.delivery !== undefined
-                    ? [persistHandoff(pendingSideChatHandoff)]
+                  ...(deferSideChatContext && redeliveredSideChatHandoff !== undefined
+                    ? [persistHandoff(redeliveredSideChatHandoff)]
                     : sideChatContext === "" ||
                         activeSideChatHandoff === undefined ||
                         nativeThreadId == null
