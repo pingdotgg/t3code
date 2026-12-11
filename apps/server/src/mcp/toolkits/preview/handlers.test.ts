@@ -35,6 +35,10 @@ import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
 import { PreviewStandardToolkit } from "./tools.ts";
 
+const layerPlatform = ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-test-" }).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
 const withPreviewScope = flow(
   Effect.provideService(McpInvocationContext.McpInvocationContext, {
     environmentId: EnvironmentId.make("environment-1"),
@@ -53,7 +57,7 @@ const withPreviewScope = flow(
       PreviewAutomationBroker.layer,
       liveThreadsLayer,
       ServerSettings.ServerSettingsService.layerTest(),
-    ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    ).pipe(Layer.provide(layerPlatform)),
   ),
 );
 
@@ -153,10 +157,12 @@ const withThreadRun = (origin: {
           getThreadRecords: () => Effect.succeed({ runs: [{ id: runId, userMessageId }] } as never),
           getMessagesById: () =>
             Effect.succeed(
-              new Map([[userMessageId, { scheduledTaskId: origin.scheduledTaskId }]]) as never,
+              new Map([
+                [userMessageId, { createdBy: "user", scheduledTaskId: origin.scheduledTaskId }],
+              ]) as never,
             ),
         }),
-      ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      ).pipe(Layer.provide(layerPlatform)),
     ),
   );
 
@@ -181,7 +187,7 @@ const connectRecordingHost = Effect.fn(function* (
       result: {
         available: true,
         visible: false,
-        tabId: PreviewTabId.make(options.explicitOnly ? `ext:${clientId}` : "tab-1"),
+        tabId: PreviewTabId.make(options.external ? `ext:${clientId}` : "tab-1"),
         url: "https://example.com/",
         title: "Example",
         loading: false,
@@ -194,9 +200,7 @@ const connectRecordingHost = Effect.fn(function* (
 
 const externalBrowser = (label: string) =>
   ({
-    explicitOnly: true,
-    evictOnTimeout: false,
-    hostMeta: { label, browserName: "Chrome", os: "mac", loopbackShared: false, paused: false },
+    external: { label, browserName: "Chrome", os: "mac", loopbackShared: false, paused: false },
   }) satisfies PreviewAutomationBroker.PreviewAutomationConnectOptions;
 
 const operations = (requests: ReadonlyArray<PreviewAutomationRequest>) =>
