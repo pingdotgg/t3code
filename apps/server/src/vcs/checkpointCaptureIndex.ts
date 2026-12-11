@@ -251,6 +251,57 @@ export const make = (
   });
 
   /**
+   * Of captured paths HEAD lacks, the ones no longer spelled as on disk. Where the filesystem
+   * ignores case or Unicode normalization, `git add -A` matches a renamed file to the kept entry
+   * and keeps its old spelling; a rebuilt index records the new one.
+   */
+  const respelled = Effect.fn("GitVcsDriver.checkpoints.respelledCapturePaths")(function* (
+    topLevel: string,
+    paths: ReadonlyArray<string>,
+    fingerprint: string,
+  ) {
+    // The fingerprint starts with the capture's Git config.
+    const ignoreCase = lastConfigValue(fingerprint, "core.ignorecase");
+    const precompose = lastConfigValue(fingerprint, "core.precomposeunicode");
+    if ((ignoreCase === undefined || !gitBool(ignoreCase)) && precompose === undefined) {
+      return new Set<string>();
+    }
+    // Git reads names from disk as NFC then, so only a change beyond normalization respells.
+    const normalize =
+      precompose !== undefined && gitBool(precompose)
+        ? (name: string) => name.normalize("NFC")
+        : (name: string) => name;
+    const directories = new Set([""]);
+    for (const entryPath of paths) {
+      for (let end = entryPath.indexOf("/"); end !== -1; end = entryPath.indexOf("/", end + 1)) {
+        directories.add(entryPath.slice(0, end));
+      }
+    }
+    const listings = new Map<string, Set<string>>();
+    yield* Effect.forEach(
+      directories,
+      (directory) =>
+        fileSystem.readDirectory(path.join(topLevel, directory)).pipe(
+          Effect.map((names) => {
+            listings.set(directory, new Set(names.map(normalize)));
+          }),
+          Effect.ignore,
+        ),
+      { concurrency: 64, discard: true },
+    );
+    return new Set(
+      paths.filter((entryPath) =>
+        entryPath
+          .split("/")
+          .some(
+            (name, index, names) =>
+              !listings.get(names.slice(0, index).join("/"))?.has(normalize(name)),
+          ),
+      ),
+    );
+  });
+
+  /**
    * Moves the scope's index to `indexFile` and makes it hold exactly what a rebuilt index would
    * before `git add`: HEAD outside the staged pathspec, and inside it every previously captured
    * path that `git add -A` would still stage, except a nested checkout HEAD does not track.
@@ -335,13 +386,12 @@ export const make = (
       }
 
       if (candidates.length > 0) {
-        const dropped = yield* noLongerStaged(
-          input.topLevel,
-          candidates.map((entry) => entry.path),
-        );
+        const candidatePaths = candidates.map((entry) => entry.path);
+        const dropped = yield* noLongerStaged(input.topLevel, candidatePaths);
         if (dropped === undefined) return undefined;
+        const renamed = yield* respelled(input.topLevel, candidatePaths, input.fingerprint);
         for (const entry of candidates) {
-          if (dropped.has(entry.path)) {
+          if (dropped.has(entry.path) || renamed.has(entry.path)) {
             updates.push(`0 ${entry.oid}\t${entry.path}`);
           } else {
             kept.add(entry.oid);
@@ -493,6 +543,7 @@ export const make = (
       );
       if (restored.includes(true)) return false;
       if (added.length === 0) return true;
+      if ((yield* respelled(input.topLevel, added, meta.fingerprint)).size > 0) return false;
       return (yield* noLongerStaged(input.topLevel, added))?.size === 0;
     },
     Effect.orElseSucceed(() => false),
