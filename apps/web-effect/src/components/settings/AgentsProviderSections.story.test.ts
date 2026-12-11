@@ -14,6 +14,7 @@ import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import type { AgentsProviderSettings } from "../../domain/settings/AgentsProvidersModel.ts";
 import { AgentsProvidersRequestError } from "../../services/settings/AgentsProvidersApi.ts";
 import {
+  CheckTextGenerator,
   ProviderAdvancedSettings,
   SaveServerSettings,
   TestTextGeneratorModel,
@@ -49,6 +50,7 @@ const environment: AgentsEnvironment = {
   secretProviders: [],
   secretSources: [],
   secretSourceCheck: false,
+  textGeneratorUpdates: true,
   enableAgentBrowserAccess: false,
   enableDeviceSupport: false,
   enableAgentDeviceAccess: false,
@@ -166,6 +168,48 @@ describe("TextGeneratorsSettings", () => {
         s.model.testResults.sourceControlWriterModelSelection?.error,
         "Invalid API key",
       );
+    }),
+  );
+
+  it.effect("toggles a generator as an update, so it can't bring back one removed meanwhile", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(TextGeneratorsSettings, { environmentId });
+      s.loaded("settings", withGenerator)
+        .loaded("environment", environment)
+        .keepPending("models")
+        .send({ _tag: "ToggledGenerator", id: generatorId, enabled: false })
+        .expectExact(SaveServerSettings);
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        patch: {
+          textGenerators: {
+            [generatorId]: {
+              update: {
+                kind: "openaiCompatible",
+                apiKey: "",
+                baseUrl: "https://api.openai.com/v1",
+                enabled: false,
+              },
+            },
+          },
+        },
+      });
+      s.resolve(SaveServerSettings, undefined);
+    }),
+  );
+
+  it.effect("won't save an edited generator that was removed during the check", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(TextGeneratorsSettings, { environmentId });
+      s.loaded("settings", withGenerator)
+        .loaded("environment", environment)
+        .keepPending("models")
+        .send({ _tag: "PressedEdit", id: generatorId })
+        .send({ _tag: "PressedConnect" });
+      assert.isTrue(s.model.draft?.checking);
+      s.loaded("settings", settingsWith({})).resolve(CheckTextGenerator, 3).expectNone();
+      assert.isFalse(s.model.draft?.checking);
+      assert.strictEqual(s.model.draft?.step, 0);
+      s.send({ _tag: "PressedConnect" }).expectNone();
     }),
   );
 

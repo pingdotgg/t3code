@@ -120,6 +120,8 @@ export const AgentsEnvironment = Schema.Struct({
   secretSources: Schema.Array(SecretSource),
   /** Whether the server can check that a secret reference resolves. */
   secretSourceCheck: Schema.Boolean,
+  /** Settings patches take `{ update }` text generator entries; older servers reject them. */
+  textGeneratorUpdates: Schema.Boolean,
   enableAgentBrowserAccess: Schema.Boolean,
   enableDeviceSupport: Schema.Boolean,
   enableAgentDeviceAccess: Schema.Boolean,

@@ -26,6 +26,7 @@ describe("buildProviderRows", () => {
       secretProviders: [],
       secretSources: [],
       secretSourceCheck: false,
+      textGeneratorUpdates: true,
       enableAgentBrowserAccess: false,
       enableDeviceSupport: false,
       enableAgentDeviceAccess: false,

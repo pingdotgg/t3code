@@ -353,6 +353,7 @@ export function projectAgentsEnvironment(config: ServerConfigValue): AgentsEnvir
     // apps/web's useSecretSources: none where the server cannot read references.
     secretSources: secretSourcesOf(config),
     secretSourceCheck: config.environment.capabilities.secretSourceCheck === true,
+    textGeneratorUpdates: config.environment.capabilities.textGeneratorUpdates === true,
     secretProviders: Record.collect(settings.secretProviders, (id, provider) => ({
       id,
       kind: provider.kind,

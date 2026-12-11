@@ -92,6 +92,7 @@ export const defaultAgentsMemoryEnvironment: AgentsEnvironment = {
   secretProviders: [],
   secretSources: [],
   secretSourceCheck: false,
+  textGeneratorUpdates: true,
   enableAgentBrowserAccess: true,
   enableDeviceSupport: false,
   enableAgentDeviceAccess: false,

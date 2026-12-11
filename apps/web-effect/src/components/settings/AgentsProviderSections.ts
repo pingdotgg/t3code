@@ -151,7 +151,7 @@ export class TestTextGeneratorModel extends Command.Service<TestTextGeneratorMod
 }
 
 /** Lists a generator's models with unsaved settings, which proves the endpoint and key first. */
-class CheckTextGenerator extends Command.Service<CheckTextGenerator>()(
+export class CheckTextGenerator extends Command.Service<CheckTextGenerator>()(
   "settings/AgentsProviderSections/CheckTextGenerator",
   {
     args: { id: ProviderInstanceId, config: Schema.Redacted(TextGeneratorConfig) },
@@ -658,6 +658,17 @@ type GeneratorMsg = typeof TextGeneratorsMessage.Type;
 const saveGenerators = saveWith((error) => TextGeneratorsMessage.CompletedSave({ error }));
 const decodeTextGenerator = Schema.decodeUnknownOption(TextGeneratorConfig);
 
+/** Another client or an agent removed the saved generator; saving would add it back. */
+const draftRemoved = (draft: GeneratorDraft, settings: ServerSettings) =>
+  draft.savedId !== null && !Object.hasOwn(settings.textGenerators, draft.savedId);
+
+/** Older servers reject `{ update }`; they keep the plain upsert they always took. */
+const generatorEntry = (
+  config: TextGeneratorConfig,
+  update: boolean,
+  environment: AgentsEnvironment | null,
+) => (update && environment?.textGeneratorUpdates === true ? { update: config } : config);
+
 /** apps/web's textGeneratorBrand, as the driver a ProviderIcon draws. */
 function textGeneratorBrand(config: Pick<TextGeneratorConfig, "kind" | "baseUrl">): string {
   if (config.kind === "anthropic") return "anthropic";
@@ -928,7 +939,13 @@ export const TextGeneratorsSettings = Html.component({
       const environment = AsyncResult.isSuccess($.queries.environment)
         ? $.queries.environment.value
         : null;
-      if (draft === null || draft.checking || settings === null || environment === null)
+      if (
+        draft === null ||
+        draft.checking ||
+        settings === null ||
+        environment === null ||
+        draftRemoved(draft, settings)
+      )
         return $.model;
       const existing =
         draft.editingId === null ? undefined : settings.textGenerators[draft.editingId];
@@ -957,16 +974,27 @@ export const TextGeneratorsSettings = Html.component({
       if (draft === null) return $.model;
       if (error !== null)
         return $.evolve({ draft: { ...draft, checking: false, checkError: error } });
+      // A removal can land during the check.
+      const settings = settingsOf($.queries.settings);
+      if (settings === null || draftRemoved(draft, settings))
+        return $.evolve({ draft: { ...draft, checking: false } });
+      const environment = AsyncResult.isSuccess($.queries.environment)
+        ? $.queries.environment.value
+        : null;
+      const entry = generatorEntry(Redacted.value(config), draft.savedId !== null, environment);
       return $.evolve({
         draft: { ...draft, checking: false, savedId: id, modelCount, step: 1 },
-      }).run(saveGenerators({ textGenerators: { [id]: Redacted.value(config) } }));
+      }).run(saveGenerators({ textGenerators: { [id]: entry } }));
     },
     ToggledGenerator: ($, { id, enabled }) => {
       const config = settingsOf($.queries.settings)?.textGenerators[id];
+      const environment = AsyncResult.isSuccess($.queries.environment)
+        ? $.queries.environment.value
+        : null;
       return config
         ? $.run(
             saveGenerators({
-              textGenerators: { [id]: { ...config, enabled } },
+              textGenerators: { [id]: generatorEntry({ ...config, enabled }, true, environment) },
             }),
           )
         : $.model;
@@ -1503,6 +1531,7 @@ const GeneratorWizard = (
       : !["openai", "anthropic", "openrouter"].includes(textGeneratorBrand(existing));
   const storedKey = typeof existing?.apiKey === "string" ? existing.apiKey : "";
   const name = config ? textGeneratorName(config, m) : m(preset.label);
+  const removed = draftRemoved(draft, settings);
   return Dialog.Root(h, {
     key: "text-generator-wizard",
     props: { open: true },
@@ -1630,6 +1659,12 @@ const GeneratorWizard = (
                           .class("text-sm text-destructive")
                           .children(draft.checkError)
                       : null,
+                    removed
+                      ? h.p
+                          .attr("role", "alert")
+                          .class("text-sm text-destructive")
+                          .children(m(msg("This text generator no longer exists.")))
+                      : null,
                     h.button.attr("type", "submit").attr("hidden", ""),
                   )
               : h.div.class("grid gap-4").children(
@@ -1666,7 +1701,7 @@ const GeneratorWizard = (
                     onPress: TextGeneratorsMessage.PressedCancelDraft(),
                   }).children(m(msg("Cancel"))),
                   Button(h, {
-                    disabled: config === null || !draft.keyValid || draft.checking,
+                    disabled: config === null || !draft.keyValid || draft.checking || removed,
                     onPress: TextGeneratorsMessage.PressedConnect(),
                   }).children(
                     draft.checking
