@@ -420,6 +420,7 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
         });
         const runtime = yield* flavor.makeRuntime({
           cwd: profileDirectory,
+          runtimePolicy: { runtimeMode: "approval-required" },
           mcpServers: [],
         } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
         const dispatched = yield* Deferred.make<void>();
@@ -580,6 +581,7 @@ describe("AntigravityAdapterV2 plugin MCP wait", () => {
       });
       const runtime = yield* flavor.makeRuntime({
         cwd: profileDirectory,
+        runtimePolicy: { runtimeMode: "approval-required" },
         mcpServers: [],
       } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
       const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }), {
