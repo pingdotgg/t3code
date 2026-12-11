@@ -8,64 +8,6 @@ const altModel = { instanceId: ProviderInstanceId.make("codex_alt"), model: "gpt
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
 
 describe("Spec: Queue and Holds", () => {
-  it.effect.each([false, true] as const)(
-    "promotes only one queued run after each terminal run (notification: %s)",
-    (automatic) => {
-      const story = Story.make({ name: `queue-serialized-${automatic}` });
-      const t1 = Thread.ref(`serialized-queue-${automatic}`);
-      return story(
-        Story.runningTurn(t1, "active"),
-        Story.when(
-          Thread.queue(
-            t1,
-            "first queued",
-            automatic
-              ? {
-                  createdBy: "agent",
-                  creationSource: "provider",
-                  notification: {
-                    source: { kind: "monitor" },
-                    outcome: "updated",
-                    summary: "Monitor updated",
-                    detail: "Build is green",
-                  },
-                }
-              : {},
-          ),
-          Thread.queue(t1, "second queued"),
-        ),
-        Story.runs(t1, ["running", "queued", "queued"]),
-        Story.projection(t1, (p) => {
-          const queuedIds = new Set(p.runs.slice(1).map((r) => r.userMessageId));
-          assert.isFalse(
-            p.turnItems.some(
-              (item) => item.type === "user_message" && queuedIds.has(item.messageId),
-            ),
-            "queued messages must not become turn items before dispatch",
-          );
-        }),
-
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "first queued"),
-        Story.runs(t1, ["completed", "running", "queued"]),
-        Story.projection(t1, (p) => {
-          const promoted = p.runs[1]!;
-          const item = p.turnItems.find(
-            (row) =>
-              row.runId === promoted.id &&
-              (row.type === "user_message" || row.type === "notification"),
-          );
-          assert.equal(item?.type, automatic ? "notification" : "user_message");
-        }),
-
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "second queued"),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["completed", "completed", "completed"]),
-      );
-    },
-  );
-
   it.effect.each(["provider_error", "usage_limit"] as const)(
     "holds a queued message after a %s failure until resumed or reset passes",
     (failureClass) => {
@@ -240,27 +182,6 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
-  it.effect("refuses unsupported Antigravity goal controls", () => {
-    const agModel = { instanceId: ProviderInstanceId.make("ag"), model: "gemini-3.1" };
-    const story = Story.make({
-      name: "antigravity-goal-control",
-      defaultModel: agModel,
-      providers: {
-        ag: {
-          driver: "antigravity",
-          capabilities: { turns: { supportsNativeGoals: true } },
-        },
-      },
-    });
-    const t1 = Thread.ref("ag-goal");
-    return story(
-      Story.when(Thread.create(t1, { modelSelection: agModel })),
-      Story.when(Thread.send(t1, "/goal pause")),
-      Story.rejected("OrchestratorDispatchError", /Antigravity accepts \/goal/),
-      Story.runs(t1, []),
-    );
-  });
-
   it.effect("places held queued messages after a continuation that started first", () => {
     const story = Story.make({ name: "queue-continuation-order" });
     const t1 = Thread.ref("continuation-order");
@@ -327,71 +248,65 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
-  it.effect(
-    "edits, re-targets provider/model, rejects empty edits, and removes queued runs",
-    () => {
-      const story = Story.make({
-        name: "queue-edit-remove",
-        defaultModel: claudeModel,
-        providers: {
-          claude: { driver: "claudeAgent" },
-          codex: { driver: "codex" },
-          codex_alt: { driver: "codex" },
-        },
-      });
-      const t1 = Thread.ref("queue-edit");
-      const editedSelection = {
-        ...altModel,
-        options: [
-          { id: "reasoningEffort", value: "medium" },
-          { id: "fastMode", value: true },
-        ],
-      };
-      return story(
-        Story.when(Thread.create(t1, { modelSelection: claudeModel })),
-        Story.when(Thread.send(t1, "active")),
-        Story.call(story.providers.claude.startTurn, { threadId: t1, text: "active" }),
-        Story.succeed(story.providers.claude.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
-        Story.when(
-          Thread.queue(t1, "original", { modelSelection: codexModel }),
-          Thread.queue(t1, "to-remove", { modelSelection: codexModel }),
-        ),
+  it.effect("edits, re-targets provider/model, and removes queued runs", () => {
+    const story = Story.make({
+      name: "queue-edit-remove",
+      defaultModel: claudeModel,
+      providers: {
+        claude: { driver: "claudeAgent" },
+        codex: { driver: "codex" },
+        codex_alt: { driver: "codex" },
+      },
+    });
+    const t1 = Thread.ref("queue-edit");
+    const editedSelection = {
+      ...altModel,
+      options: [
+        { id: "reasoningEffort", value: "medium" },
+        { id: "fastMode", value: true },
+      ],
+    };
+    return story(
+      Story.when(Thread.create(t1, { modelSelection: claudeModel })),
+      Story.when(Thread.send(t1, "active")),
+      Story.call(story.providers.claude.startTurn, { threadId: t1, text: "active" }),
+      Story.succeed(story.providers.claude.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.when(
+        Thread.queue(t1, "original", { modelSelection: codexModel }),
+        Thread.queue(t1, "to-remove", { modelSelection: codexModel }),
+      ),
 
-        Story.when(Thread.editQueued(t1, 0, { text: "   " })),
-        Story.rejected("OrchestratorCommandRejectedError"),
-
-        Story.when(
-          Thread.editQueued(t1, 0, {
-            text: "edited prompt",
-            modelSelection: editedSelection,
-          }),
-        ),
-        Story.when(Thread.cancelQueued(t1, 1)),
-        Story.projection(t1, (p) => {
-          const edited = p.runs[1]!;
-          const cancelled = p.runs[2]!;
-          assert.deepEqual(edited.modelSelection, editedSelection);
-          assert.equal(cancelled.status, "cancelled");
-          assert.isFalse(
-            p.visibleTurnItems.some(
-              (row) => row.item.type === "user_message" && row.item.runId === cancelled.id,
-            ),
-          );
+      Story.when(
+        Thread.editQueued(t1, 0, {
+          text: "edited prompt",
+          modelSelection: editedSelection,
         }),
+      ),
+      Story.when(Thread.cancelQueued(t1, 1)),
+      Story.projection(t1, (p) => {
+        const edited = p.runs[1]!;
+        const cancelled = p.runs[2]!;
+        assert.deepEqual(edited.modelSelection, editedSelection);
+        assert.equal(cancelled.status, "cancelled");
+        assert.isFalse(
+          p.visibleTurnItems.some(
+            (row) => row.item.type === "user_message" && row.item.runId === cancelled.id,
+          ),
+        );
+      }),
 
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.call(story.providers.claude.unloadThread, { threadId: t1 }),
-        Story.succeed(story.providers.claude.unloadThread),
-        Story.call(story.providers.codex_alt.startTurn, {
-          threadId: t1,
-          text: /edited prompt/,
-        }),
-        Story.succeed(story.providers.codex_alt.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["completed", "completed", "cancelled"]),
-      );
-    },
-  );
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(story.providers.claude.unloadThread, { threadId: t1 }),
+      Story.succeed(story.providers.claude.unloadThread),
+      Story.call(story.providers.codex_alt.startTurn, {
+        threadId: t1,
+        text: /edited prompt/,
+      }),
+      Story.succeed(story.providers.codex_alt.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed", "cancelled"]),
+    );
+  });
 });

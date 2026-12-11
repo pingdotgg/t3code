@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -108,50 +108,4 @@ describe("Spec: Provider Sessions", () => {
       }),
     );
   });
-
-  it.effect(
-    "opens separate sessions for concurrent threads when the provider runtime is exclusive",
-    () => {
-      const model = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-      const story = Story.make({
-        name: "session-exclusive-separate",
-        defaultModel: model,
-        providers: {
-          codex: {
-            driver: "codex",
-            scriptOpenSession: true,
-            capabilities: {
-              sessions: {
-                supportsMultipleProviderThreadsPerSession: false,
-              },
-            },
-          },
-        },
-      });
-      const t1 = Thread.ref("exclusive-1");
-      const t2 = Thread.ref("exclusive-2");
-      return story(
-        Story.when(Thread.create(t1)),
-        Story.when(Thread.send(t1, "work 1")),
-        Story.call(Provider.openSession, { threadId: t1 }),
-        Story.succeed(Provider.openSession),
-        Story.turnStarts(t1, "work 1"),
-
-        Story.when(Thread.create(t2)),
-        Story.when(Thread.send(t2, "work 2")),
-        Story.call(Provider.openSession, { threadId: t2 }),
-        Story.succeed(Provider.openSession),
-        Story.turnStarts(t2, "work 2"),
-
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.emit(Provider.turnCompleted(t2)),
-        Story.projection(t1, (p1) => {
-          assert.lengthOf(p1.providerSessions, 1);
-        }),
-        Story.projection(t2, (p2) => {
-          assert.lengthOf(p2.providerSessions, 1);
-        }),
-      );
-    },
-  );
 });

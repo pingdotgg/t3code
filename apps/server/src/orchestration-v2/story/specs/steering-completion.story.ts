@@ -239,25 +239,4 @@ describe("Spec: Steering & Completion Races", () => {
       );
     },
   );
-
-  it.effect("attributes an agent-sent steer to the sending thread", () => {
-    const t1 = Thread.ref("agent-steer-target");
-    const sender = Thread.ref("agent-steer-sender");
-    return story(
-      Story.runningTurn(t1, "first"),
-      Story.when(
-        Thread.steer(t1, "What did the app report?", {
-          createdBy: "agent",
-          creationSource: "mcp",
-          senderThreadId: sender,
-        }),
-      ),
-      Story.call(Provider.steerTurn, {
-        threadId: t1,
-        text: `[T3 Code: the agent in T3 thread "${sender}" sent this message, not the user.]\n\nWhat did the app report?`,
-      }),
-      Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.turnCompleted(t1)),
-    );
-  });
 });

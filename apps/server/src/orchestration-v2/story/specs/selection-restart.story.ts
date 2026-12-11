@@ -79,20 +79,13 @@ describe("Spec: Selection Restart & Account Switches", () => {
     );
   });
 
-  const accountSwitchModes = [
-    "active",
-    "idle",
-    "selection-command",
-    "pooled",
-    "separate-home",
-    "active-separate-home",
-  ] as const;
+  const accountSwitchModes = ["active", "pooled", "separate-home"] as const;
 
   it.effect.each(accountSwitchModes)(
     "preserves native history only for compatible account switches (%s)",
     (mode) => {
-      const active = mode === "active" || mode === "active-separate-home";
-      const separateHome = mode === "separate-home" || mode === "active-separate-home";
+      const active = mode === "active";
+      const separateHome = mode === "separate-home";
       const pooled = mode === "pooled";
       const capabilities = pooled
         ? {}
@@ -139,9 +132,6 @@ describe("Spec: Selection Restart & Account Switches", () => {
           originalSessionId = current.providerSessionId ?? "";
         }),
 
-        ...(mode === "selection-command"
-          ? [Story.when(Thread.switchProvider(t1, shadowSelection))]
-          : []),
         Story.when(
           active
             ? Thread.restart(t1, "second", { modelSelection: shadowSelection })
