@@ -289,7 +289,7 @@ describe("thread navigation helpers", () => {
   });
 });
 
-describe("bracket shortcuts on a Japanese (JIS) Mac keyboard", () => {
+describe("bracket shortcuts on Japanese (JIS) keyboards", () => {
   // Chromium on a JIS keyboard reports the "[" key as code BracketRight and "]" as Backslash.
   const options = { platform: "MacIntel", context: { isDesktop: true } };
 
@@ -306,6 +306,18 @@ describe("bracket shortcuts on a Japanese (JIS) Mac keyboard", () => {
     assert.strictEqual(
       resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, options),
       "navigation.back",
+    );
+  });
+
+  // With Shift held the same JIS keys report "{" and "}"; Brazilian ABNT2 uses these codes too.
+  it.each([
+    ["Win32", "{", "BracketRight", "thread.previous"],
+    ["Linux x86_64", "}", "Backslash", "thread.next"],
+  ] as const)("resolves %s Mod+Shift+%s at %s to %s", (platform, key, code, command) => {
+    const input = event({ key, code, ctrlKey: true, shiftKey: true });
+    assert.strictEqual(
+      resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, { ...options, platform }),
+      command,
     );
   });
 });
