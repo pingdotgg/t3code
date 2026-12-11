@@ -139,7 +139,8 @@ export function makeDevice(options: DeviceOptions) {
         Effect.flatMap(HttpClientResponse.schemaBodyJson(InspectorTargets)),
         Effect.provide(FetchHttpClient.layer),
         Effect.mapError(
-          () => new DeviceError({ message: `Metro at ${options.metro} did not answer.` }),
+          (cause) =>
+            new DeviceError({ message: `Metro at ${options.metro} did not answer.`, cause }),
         ),
       );
       // Pool simulators carry generated names; a run's own Metro then serves only its device.
