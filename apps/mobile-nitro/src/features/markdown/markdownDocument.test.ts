@@ -100,7 +100,10 @@ describe("markdownParts", () => {
       markdownWithHtmlImages(
         '| <img src="https://x.dev/a.png?a=1&amp;b=2" width="180"> | <img alt="B|C" src="/b.png"> |',
       ),
-    ).toBe("| ![](<https://x.dev/a.png?a=1\\&b=2>) | ![B\\|C](</b.png>) |");
+    ).toBe("| ![](<https://x.dev/a.png?a=1&b=2>) | ![B\\|C](</b.png>) |");
+    expect(
+      markdownParts(markdownWithHtmlImages('<img src="https://x.dev/a.png?a=1&amp;b=2">')),
+    ).toEqual([{ kind: "image", line: 0, image: { alt: "", url: "https://x.dev/a.png?a=1&b=2" } }]);
   });
 
   it("resolves reference-style images and preserves linked badges and mid-sentence inline images", () => {

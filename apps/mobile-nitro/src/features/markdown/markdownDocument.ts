@@ -723,12 +723,14 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
   return urls;
 }
 
-/** An HTML `<img>` as a Markdown image; `|` is escaped so it stays inside a table cell. */
+/**
+ * An HTML `<img>` as a Markdown image; `|` is escaped so it stays inside a table cell. The
+ * destination keeps `&` bare: parseMarkdownImageAt and the Android renderer read it verbatim.
+ */
 function htmlImageMarkdown(alt: string, url: string): string {
   const escapedAlt = alt.replace(/[\\[\]&|]/g, "\\$&");
   const destination = url
     .replace(/[\r\n]/g, "")
-    .replace(/&/g, "\\&")
     .replace(/</g, "%3C")
     .replace(/>/g, "%3E")
     .replace(/\|/g, "%7C");
