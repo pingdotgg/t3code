@@ -416,15 +416,16 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 
   func showToast(
-    message: String, actionTitle: String, onAction: any Callback<(), Void>,
+    message: String, actionTitle: String, inSidebar: Bool, onAction: any Callback<(), Void>,
     onDismiss: any Callback<(), Void>
   ) throws {
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
-        guard let host = topViewController()?.view else { return }
+        guard let top = topViewController(), let screen = top.view else { return }
+        let sidebar = inSidebar ? ToastView.sidebarScreenView(over: top) : nil
         ToastView.show(
-          in: host, message: message, actionTitle: actionTitle, onAction: onAction,
-          onDismiss: onDismiss)
+          in: sidebar ?? screen, clearingBottomSearch: sidebar != nil, message: message,
+          actionTitle: actionTitle, onAction: onAction, onDismiss: onDismiss)
       }
     }
   }
