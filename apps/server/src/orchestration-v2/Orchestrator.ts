@@ -110,7 +110,11 @@ import {
   type MonitorPullRequestStamp,
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
-import { pullRequestWaitRunId, releasesGoalWait } from "./pendingGoalWake.ts";
+import {
+  classifyGoalWaitInput,
+  pullRequestWaitRunId,
+  releasesGoalWait,
+} from "./pendingGoalWake.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -3349,6 +3353,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : "automatic-queue";
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
+        goalWaitInputKind: classifyGoalWaitInput(queuedMessage),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -7777,6 +7782,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       rootNodeId: nextRootNodeId,
       activeAttemptId: nextAttemptId,
       userMessageId: input.messageId,
+      goalWaitInputKind: classifyGoalWaitInput({ ...input, role: "user" }),
       status: "starting",
       contextHandoffId: restartHandoff?.id ?? targetRun.contextHandoffId,
     };
@@ -8737,6 +8743,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : delegatedCompletion === undefined
           ? command.text
           : delegatedCompletionWakeDetail(delegatedCompletion.taskIds, projection.subagents);
+    const inputKind = classifyGoalWaitInput({
+      role: "user",
+      text: dispatchText,
+      attachments: command.attachments,
+      creationSource: command.creationSource,
+      notification,
+      delegatedCompletion,
+    });
     const sourcePlanProjection =
       command.sourcePlanRef === undefined
         ? null
@@ -9542,6 +9556,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         userMessageId: command.messageId,
         rootNodeId,
         activeAttemptId: attemptId,
+        goalWaitInputKind: inputKind,
         status: dispatchMode.type === "defer_start" ? "preparing" : "starting",
         queuePosition: null,
         requestedAt: now,
@@ -10392,6 +10407,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       userMessageId: command.messageId,
       rootNodeId,
       activeAttemptId: attemptId,
+      goalWaitInputKind: inputKind,
       status: "starting",
       queuePosition: null,
       requestedAt: now,

@@ -922,6 +922,8 @@ export const OrchestrationV2Run = Schema.Struct({
   modelSelection: ModelSelection,
   providerThreadId: Schema.NullOr(ProviderThreadId),
   userMessageId: MessageId,
+  /** Classification of the input that started this run, for PR waits spanning multiple turns. */
+  goalWaitInputKind: Schema.optional(Schema.Literals(["task", "control", "wake"])),
   rootNodeId: Schema.NullOr(NodeId),
   activeAttemptId: Schema.NullOr(RunAttemptId),
   status: OrchestrationV2RunStatus,

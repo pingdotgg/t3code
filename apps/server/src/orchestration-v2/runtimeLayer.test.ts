@@ -5991,6 +5991,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const told = yield* wakes;
       assert.equal(told.length, 1, "one wake for a head with no checks");
       assert.equal(told[0]!.notification?.sourceRunId, watchOwner);
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      assert.equal(
+        runs.find((run) => run.userMessageId === told[0]!.id)?.goalWaitInputKind,
+        "wake",
+      );
       assert.match(
         told[0]!.text,
         alwaysReports ? /No checks have reported/ : /wait for checks.*ended/i,

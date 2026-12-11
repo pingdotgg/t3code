@@ -53,11 +53,27 @@ type RunStart = { time: number; ordinal: number };
 
 const compareStarts = (a: RunStart, b: RunStart) => a.time - b.time || a.ordinal - b.ordinal;
 
-function isWaitControl(input: OrchestrationV2ConversationMessage | undefined) {
-  if (!input || input.role !== "user") return false;
-  if (isCompactionCommandMessage(input)) return true;
-  const command = parseGoalCommand(input);
-  return command?.type === "show" || command?.type === "pause" || command?.type === "resume";
+type GoalWaitInput = Pick<
+  OrchestrationV2ConversationMessage,
+  "role" | "text" | "attachments" | "creationSource" | "notification" | "delegatedCompletion"
+>;
+
+export function classifyGoalWaitInput(
+  input: GoalWaitInput | undefined,
+): NonNullable<OrchestrationV2Run["goalWaitInputKind"]> {
+  if (input?.role === "user") {
+    const command = parseGoalCommand(input);
+    if (
+      isCompactionCommandMessage(input) ||
+      command?.type === "show" ||
+      command?.type === "pause" ||
+      command?.type === "resume"
+    )
+      return "control";
+  }
+  return input?.creationSource === "server" && (input.notification || input.delegatedCompletion)
+    ? "wake"
+    : "task";
 }
 
 function earlierStarts(
@@ -104,7 +120,8 @@ const taskBefore = Effect.fnUntraced(function* (
     );
     for (const { run, start } of batch) {
       const input = inputs.get(run.userMessageId);
-      if (adopters.has(run.id) || !isWaitControl(input)) return { run, input, until };
+      if (adopters.has(run.id) || classifyGoalWaitInput(input) !== "control")
+        return { run, input, until };
       until = start.time;
     }
   }
@@ -154,25 +171,34 @@ const interveningTask = Effect.fnUntraced(function* (
   adopters: ReadonlySet<RunId>,
   store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById">,
 ) {
-  const between = earlierStarts(before, runs, after).filter(
-    ({ run }) => !run.restartContinuationOfRunId,
-  );
-  if (!between.length) return undefined;
+  const unknown = [];
+  let latestKnown: OrchestrationV2Run | undefined;
+  for (const { run } of earlierStarts(before, runs, after)) {
+    if (adopters.has(run.id)) {
+      latestKnown = run;
+      break;
+    }
+    if (run.restartContinuationOfRunId) continue;
+    if (run.goalWaitInputKind === "task") {
+      latestKnown = run;
+      break;
+    }
+    if (run.goalWaitInputKind === undefined) unknown.push(run);
+  }
+  // Old runs lack the classification recorded at turn start.
+  if (!unknown.length) return latestKnown;
   const inputs = yield* store.getMessagesById(
     before.threadId,
-    between.map(({ run }) => run.userMessageId),
+    unknown.map((run) => run.userMessageId),
   );
-  return between.find(({ run }) => {
-    if (adopters.has(run.id)) return true;
-    const input = inputs.get(run.userMessageId);
-    if (input?.creationSource === "server" && (input.notification || input.delegatedCompletion))
-      return false;
-    return !isWaitControl(input);
-  })?.run;
+  return (
+    unknown.find((run) => classifyGoalWaitInput(inputs.get(run.userMessageId)) === "task") ??
+    latestKnown
+  );
 });
 
 /** Return the current run if it owns a wait, including one inherited through a server wake. */
-export const pullRequestWaitRunId = Effect.fnUntraced(function* (
+export const pullRequestWaitRunId = Effect.fn("PendingGoalWake.pullRequestWaitRunId")(function* (
   runs: ReadonlyArray<OrchestrationV2Run>,
   thread: OrchestrationV2AppThread,
   awaited: NonNullable<OrchestrationV2AppThread["pullRequests"]>,
@@ -189,7 +215,7 @@ export const pullRequestWaitRunId = Effect.fnUntraced(function* (
     // A resumed goal can start provider work and explicitly adopt its own watch.
     if (adopters.has(run.id)) return ownerId ?? run.id;
     let message = yield* store.getRunMessage(thread.id, run.id);
-    if (isWaitControl(message)) {
+    if (classifyGoalWaitInput(message) === "control") {
       const prior = yield* taskBefore(run, runs, adopters, store);
       if (!prior?.run.startedAt) return undefined;
       run = prior.run;
@@ -229,7 +255,8 @@ export const pullRequestWaitRunId = Effect.fnUntraced(function* (
         ? (message.notification?.sourceRunId ??
           (yield* legacyMonitorParent(runs, run, thread, stamps, store)))
         : undefined;
-    const parentId = message?.delegatedCompletion?.parentRunId ?? monitorParent;
+    const parentId =
+      run.restartContinuationOfRunId ?? message?.delegatedCompletion?.parentRunId ?? monitorParent;
     if (!parentId) return undefined;
     const sourceRun = runs.find((candidate) => candidate.id === parentId);
     if (
@@ -268,7 +295,7 @@ export const pullRequestWaitRunId = Effect.fnUntraced(function* (
 });
 
 /** A release without PR news needs a turn only if this goal has no other wake to wait for. */
-export const releasesGoalWait = Effect.fnUntraced(function* (
+export const releasesGoalWait = Effect.fn("PendingGoalWake.releasesGoalWait")(function* (
   store: ProjectionStore.ProjectionStoreV2Shape,
   thread: OrchestrationV2AppThread,
   released: ThreadPullRequestLink,

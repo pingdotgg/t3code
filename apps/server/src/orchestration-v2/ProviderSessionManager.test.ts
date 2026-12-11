@@ -2737,6 +2737,35 @@ it.effect(
             yield* updateWatch({ ...watch, adoptedByRunId: runId });
           }
         }
+        // A provider restart creates a new run with a system message and a durable source run.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: deliveryId,
+              occurredAt: deliveredAt,
+              payload: {
+                ...wakeMessage,
+                notification: {
+                  source: { kind: "system" },
+                  outcome: "updated",
+                  summary: "Provider restarted",
+                },
+              },
+            },
+          ],
+        });
+        const afterRestart = runs.map((run) =>
+          run.id === deliveryId ? { ...run, restartContinuationOfRunId: runId } : run,
+        );
+        const waiting = thread.pullRequests?.filter((pr) => pr.watch) ?? [];
+        assert.equal(
+          yield* pullRequestWaitRunId(afterRestart, thread, waiting, store),
+          deliveryId,
+          "restart inherits the PR wait",
+        );
         const nextGoalId = idAllocator.derive.run({ threadId, ordinal: 2 });
         const nextGoalMessageId = MessageId.make("replacement-goal");
         const queuedAt = DateTime.add(now, { seconds: 2 });
