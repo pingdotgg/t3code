@@ -56,6 +56,8 @@
 "Branch and worktree" = "分支和工作树";
 "Check the address and access level. Try again with a new pairing code." = "检查地址和访问级别，然后使用新的配对码重试。";
 "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "选择你信任的环境，以共享 PR 数据并使用彼此的版本控制访问权限。需在两个环境上都启用。仅对此客户端生效。";
+"Couldn’t list all files. Refresh Changes and try again." = "无法列出所有文件。请刷新“更改”后重试。";
+"Couldn’t verify this checkout. No copy was created. Restore the checkout or use Save to Files." = "无法验证此工作副本，未创建副本。请恢复原工作副本，或使用“存储到文件”。";
 "CPU overload" = "CPU 过载";
 "Cancel send" = "取消发送";
 "Changes in preview (%lld)" = "预览中的更改（%lld 处）";
@@ -100,6 +102,7 @@
 "Running subagents" = "运行中的子代理";
 "Same height" = "相同高度";
 "Share PR data with other enabled environments." = "与其他已启用的环境共享 PR 数据。";
+"Skills & MCP" = "技能与 MCP";
 "Skip code blocks" = "跳过代码块";
 "Skip compaction and send" = "跳过压缩并发送";
 "Spacer" = "间隔";
@@ -112,12 +115,14 @@
 "Stop reading" = "停止朗读";
 "Studio Mac" = "工作室 Mac";
 "System voices" = "系统语音";
+"The tool settings changed. Review them and try again." = "工具设置已更改。请检查后重试。";
 "This conversation cannot switch providers. Choose a model from the current provider." = "此对话无法切换提供商。请从当前提供商中选择模型。";
 "This model is unavailable. Choose another model." = "此模型不可用。请选择其他模型。";
 "This provider is off for this project. Choose another model." = "此项目已停用该提供商。请选择其他模型。";
 "Thread rows" = "线程行";
 "Thread title" = "线程标题";
 "Top" = "顶部";
+"Update the host to change tools." = "请更新主机以更改工具。";
 "Voices on your machines" = "设备上的语音";
 "Use this machine’s voice" = "使用此设备的语音";
 "To read a reply from this machine, T3 sends the text back to it." = "朗读来自此设备的回复时，T3 会将文本发回该设备。";
@@ -233,7 +238,7 @@
 "Append" = "追加";
 "Append to draft" = "追加到草稿";
 "Append to the existing draft?" = "追加到现有草稿末尾？";
-"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "适用于此工作副本中的所有聊天。保存前会先检查原文件。如果其他人也可能编辑此文件，请使用副本。修复时，在替换受损文件前始终会要求确认。";
+"Applies to all chats in this checkout on this device. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "适用于本设备上此工作副本中的所有聊天。保存前会先检查原文件。如果其他人也可能编辑此文件，请使用副本。修复时，在替换受损文件前始终会要求确认。";
 "Approval closed" = "审批已结束";
 "Approval from %@" = "来自 %@ 的审批";
 "Approval request" = "审批请求";
@@ -825,7 +830,6 @@
 "In T3 Code, open Sharing & access and create a pairing link." = "在 T3 Code 中打开“共享与访问”，创建配对链接。";
 "In use" = "使用中";
 "In use in another worktree" = "已在另一个工作树中检出";
-"Include all current changes in this repository." = "包含此仓库的所有当前更改。";
 "Include changes in the selected files (%lld)." = "包含所选文件（%lld 个）中的更改。";
 "Include conversation text" = "包含对话";
 "Include projects" = "包含的项目";

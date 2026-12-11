@@ -56,6 +56,8 @@
 "Branch and worktree" = "Gren och arbetsträd";
 "Check the address and access level. Try again with a new pairing code." = "Kontrollera adressen och åtkomstnivån. Försök igen med en ny parkopplingskod.";
 "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "Välj miljöer du litar på för att dela PR-data och använda varandras åtkomst till versionshantering. Aktivera båda miljöerna. Gäller bara den här klienten.";
+"Couldn’t list all files. Refresh Changes and try again." = "Det gick inte att lista alla filer. Uppdatera Ändringar och försök igen.";
+"Couldn’t verify this checkout. No copy was created. Restore the checkout or use Save to Files." = "Det gick inte att verifiera arbetskopian. Ingen kopia skapades. Återställ arbetskopian eller välj Spara i Filer.";
 "CPU overload" = "Överbelastad processor";
 "Cancel send" = "Avbryt sändning";
 "Changes in preview (%lld)" = "Ändringar i förhandsvisningen (%lld)";
@@ -100,6 +102,7 @@
 "Running subagents" = "Körande subagenter";
 "Same height" = "Samma höjd";
 "Share PR data with other enabled environments." = "Dela PR-data med andra aktiverade miljöer.";
+"Skills & MCP" = "Färdigheter och MCP";
 "Skip code blocks" = "Hoppa över kodblock";
 "Skip compaction and send" = "Hoppa över komprimering och skicka";
 "Spacer" = "Mellanrum";
@@ -112,12 +115,14 @@
 "Stop reading" = "Sluta läsa upp";
 "Studio Mac" = "Studio-Mac";
 "System voices" = "Systemröster";
+"The tool settings changed. Review them and try again." = "Verktygsinställningarna har ändrats. Granska dem och försök igen.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "Du kan inte byta leverantör i den här chatten. Välj en modell från den nuvarande leverantören.";
 "This model is unavailable. Choose another model." = "Modellen är inte tillgänglig. Välj en annan modell.";
 "This provider is off for this project. Choose another model." = "Leverantören är avstängd i det här projektet. Välj en annan modell.";
 "Thread rows" = "Trådrader";
 "Thread title" = "Trådtitel";
 "Top" = "Överst";
+"Update the host to change tools." = "Uppdatera värden för att ändra verktyg.";
 "Voices on your machines" = "Röster på dina datorer";
 "Use this machine’s voice" = "Använd den här datorns röst";
 "To read a reply from this machine, T3 sends the text back to it." = "För att läsa upp ett svar från den här datorn skickar T3 tillbaka texten till den.";
@@ -233,7 +238,7 @@
 "Append" = "Lägg till sist";
 "Append to draft" = "Lägg till sist i utkastet";
 "Append to the existing draft?" = "Lägg till sist i det befintliga utkastet?";
-"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Gäller alla chattar i den här arbetskopian. Originalet kontrolleras innan filen sparas. Använd kopior om andra kan redigera filen. Du får alltid bekräfta innan en skadad fil ersätts vid reparation.";
+"Applies to all chats in this checkout on this device. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Gäller alla chattar i den här arbetskopian på den här enheten. Originalet kontrolleras innan filen sparas. Använd kopior om andra kan redigera filen. Du får alltid bekräfta innan en skadad fil ersätts vid reparation.";
 "Approval closed" = "Godkännande avslutat";
 "Approval from %@" = "Godkännande från %@";
 "Approval request" = "Begäran om godkännande";
@@ -825,7 +830,6 @@
 "In T3 Code, open Sharing & access and create a pairing link." = "Öppna Delning och åtkomst i T3 Code och skapa en parkopplingslänk.";
 "In use" = "Används";
 "In use in another worktree" = "Utcheckad i en annan worktree";
-"Include all current changes in this repository." = "Ta med alla aktuella ändringar i arkivet.";
 "Include changes in the selected files (%lld)." = "Ta med ändringar i valda filer (%lld).";
 "Include conversation text" = "Ta med konversationen";
 "Include projects" = "Ta med projekt";

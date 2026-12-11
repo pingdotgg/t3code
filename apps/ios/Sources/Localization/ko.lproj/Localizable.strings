@@ -56,6 +56,8 @@
 "Branch and worktree" = "브랜치 및 워크트리";
 "Check the address and access level. Try again with a new pairing code." = "주소와 접근 권한을 확인한 후 새 페어링 코드로 다시 시도하세요.";
 "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "PR 데이터를 공유하고 서로의 소스 제어 액세스를 사용할 신뢰하는 환경을 선택하세요. 두 환경 모두에서 사용하도록 설정하세요. 이 클라이언트에만 적용됩니다.";
+"Couldn’t list all files. Refresh Changes and try again." = "모든 파일을 표시할 수 없습니다. 변경 사항을 새로 고친 후 다시 시도하세요.";
+"Couldn’t verify this checkout. No copy was created. Restore the checkout or use Save to Files." = "체크아웃을 확인할 수 없어 사본을 만들지 않았습니다. 원래 체크아웃으로 되돌리거나 파일에 저장을 사용하세요.";
 "CPU overload" = "CPU 과부하";
 "Cancel send" = "전송 취소";
 "Changes in preview (%lld)" = "미리보기의 변경 사항(%lld개)";
@@ -100,6 +102,7 @@
 "Running subagents" = "실행 중인 하위 에이전트";
 "Same height" = "같은 높이";
 "Share PR data with other enabled environments." = "사용하도록 설정된 다른 환경과 PR 데이터를 공유합니다.";
+"Skills & MCP" = "스킬 및 MCP";
 "Skip code blocks" = "코드 블록 건너뛰기";
 "Skip compaction and send" = "압축을 건너뛰고 보내기";
 "Spacer" = "간격";
@@ -112,12 +115,14 @@
 "Stop reading" = "읽기 중지";
 "Studio Mac" = "스튜디오 Mac";
 "System voices" = "시스템 음성";
+"The tool settings changed. Review them and try again." = "도구 설정이 변경되었습니다. 설정을 확인한 후 다시 시도하세요.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "이 대화에서는 제공업체를 바꿀 수 없습니다. 현재 제공업체의 모델을 선택하세요.";
 "This model is unavailable. Choose another model." = "이 모델은 사용할 수 없습니다. 다른 모델을 선택하세요.";
 "This provider is off for this project. Choose another model." = "이 프로젝트에서는 이 제공업체를 사용할 수 없습니다. 다른 모델을 선택하세요.";
 "Thread rows" = "스레드 행";
 "Thread title" = "스레드 제목";
 "Top" = "위";
+"Update the host to change tools." = "도구를 변경하려면 호스트를 업데이트하세요.";
 "Voices on your machines" = "내 컴퓨터의 음성";
 "Use this machine’s voice" = "이 컴퓨터의 음성 사용";
 "To read a reply from this machine, T3 sends the text back to it." = "이 컴퓨터에서 받은 답변을 읽을 때 T3가 해당 텍스트를 같은 컴퓨터로 다시 보냅니다.";
@@ -233,7 +238,7 @@
 "Append" = "끝에 추가";
 "Append to draft" = "초안 끝에 추가";
 "Append to the existing draft?" = "기존 초안 끝에 추가할까요?";
-"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "이 체크아웃의 모든 채팅에 적용됩니다. 저장하기 전에 원본을 확인합니다. 다른 사람도 파일을 편집할 수 있다면 사본을 사용하세요. 복구 시 손상된 파일을 교체하기 전에 항상 확인을 요청합니다.";
+"Applies to all chats in this checkout on this device. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "이 기기에서 이 체크아웃의 모든 채팅에 적용됩니다. 저장하기 전에 원본을 확인합니다. 다른 사람도 파일을 편집할 수 있다면 사본을 사용하세요. 복구 시 손상된 파일을 교체하기 전에 항상 확인을 요청합니다.";
 "Approval closed" = "승인 종료";
 "Approval from %@" = "%@의 승인 요청";
 "Approval request" = "승인 요청";
@@ -825,7 +830,6 @@
 "In T3 Code, open Sharing & access and create a pairing link." = "T3 Code에서 ‘공유 및 액세스’를 열고 페어링 링크를 만드세요.";
 "In use" = "사용 중";
 "In use in another worktree" = "다른 워크트리에서 체크아웃됨";
-"Include all current changes in this repository." = "이 저장소의 모든 현재 변경 사항을 포함합니다.";
 "Include changes in the selected files (%lld)." = "선택한 파일(%lld개)의 변경 사항을 포함합니다.";
 "Include conversation text" = "대화 포함";
 "Include projects" = "포함할 프로젝트";

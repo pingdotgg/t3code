@@ -56,6 +56,8 @@
 "Branch and worktree" = "Gałąź i worktree";
 "Check the address and access level. Try again with a new pairing code." = "Sprawdź adres i poziom dostępu. Spróbuj ponownie z nowym kodem parowania.";
 "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "Wybieraj środowiska, którym ufasz, aby udostępniać dane PR i korzystać z dostępu do kontroli wersji drugiej strony. Włącz oba środowiska. Dotyczy to tylko tego klienta.";
+"Couldn’t list all files. Refresh Changes and try again." = "Nie udało się wyświetlić wszystkich plików. Odśwież widok Zmiany i spróbuj ponownie.";
+"Couldn’t verify this checkout. No copy was created. Restore the checkout or use Save to Files." = "Nie udało się zweryfikować kopii roboczej. Nie utworzono kopii pliku. Przywróć kopię roboczą lub wybierz Zapisz w Plikach.";
 "CPU overload" = "Przeciążenie procesora";
 "Cancel send" = "Anuluj wysyłanie";
 "Changes in preview (%lld)" = "Zmiany w podglądzie (%lld)";
@@ -100,6 +102,7 @@
 "Running subagents" = "Działające podagenty";
 "Same height" = "Ta sama wysokość";
 "Share PR data with other enabled environments." = "Udostępniaj dane PR innym włączonym środowiskom.";
+"Skills & MCP" = "Umiejętności i MCP";
 "Skip code blocks" = "Pomijaj bloki kodu";
 "Skip compaction and send" = "Pomiń kompresję i wyślij";
 "Spacer" = "Odstęp";
@@ -112,12 +115,14 @@
 "Stop reading" = "Zatrzymaj czytanie";
 "Studio Mac" = "Studio Mac";
 "System voices" = "Głosy systemowe";
+"The tool settings changed. Review them and try again." = "Ustawienia narzędzi uległy zmianie. Sprawdź je i spróbuj ponownie.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "W tej rozmowie nie można zmienić dostawcy. Wybierz model obecnego dostawcy.";
 "This model is unavailable. Choose another model." = "Ten model jest niedostępny. Wybierz inny.";
 "This provider is off for this project. Choose another model." = "Ten dostawca jest wyłączony w tym projekcie. Wybierz inny model.";
 "Thread rows" = "Wiersze wątków";
 "Thread title" = "Tytuł wątku";
 "Top" = "Góra";
+"Update the host to change tools." = "Zaktualizuj hosta, aby zmienić narzędzia.";
 "Voices on your machines" = "Głosy na Twoich komputerach";
 "Use this machine’s voice" = "Użyj głosu z tego komputera";
 "To read a reply from this machine, T3 sends the text back to it." = "Aby odczytać odpowiedź z tego komputera, T3 odsyła do niego jej treść.";
@@ -233,7 +238,7 @@
 "Append" = "Dopisz";
 "Append to draft" = "Dopisz do wersji roboczej";
 "Append to the existing draft?" = "Dopisać do istniejącego szkicu?";
-"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Dotyczy wszystkich czatów w tej kopii roboczej. Przed zapisem aplikacja sprawdza oryginał. Używaj kopii, jeśli inne osoby mogą edytować plik. Naprawa zawsze wymaga potwierdzenia przed zastąpieniem uszkodzonego pliku.";
+"Applies to all chats in this checkout on this device. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Na tym urządzeniu dotyczy wszystkich czatów w tej kopii roboczej. Przed zapisem aplikacja sprawdza oryginał. Używaj kopii, jeśli inne osoby mogą edytować plik. Naprawa zawsze wymaga potwierdzenia przed zastąpieniem uszkodzonego pliku.";
 "Approval closed" = "Zamknięto prośbę o zgodę";
 "Approval from %@" = "Zatwierdzenie od %@";
 "Approval request" = "Prośba o zgodę";
@@ -825,7 +830,6 @@
 "In T3 Code, open Sharing & access and create a pairing link." = "W T3 Code otwórz „Udostępnianie i dostęp” i utwórz link parowania.";
 "In use" = "W użyciu";
 "In use in another worktree" = "Checkout w innym worktree";
-"Include all current changes in this repository." = "Uwzględnij wszystkie bieżące zmiany w repozytorium.";
 "Include changes in the selected files (%lld)." = "Uwzględnij zmiany w wybranych plikach (%lld).";
 "Include conversation text" = "Dołącz rozmowę";
 "Include projects" = "Uwzględnij projekty";

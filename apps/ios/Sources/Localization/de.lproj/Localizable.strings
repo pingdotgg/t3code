@@ -56,6 +56,8 @@
 "Branch and worktree" = "Branch und Worktree";
 "Check the address and access level. Try again with a new pairing code." = "Prüfe die Adresse und die Zugriffsrechte. Versuche es mit einem neuen Kopplungscode erneut.";
 "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "Wähle Umgebungen, denen du vertraust, um PR-Daten zu teilen und den Versionskontrollzugriff der jeweils anderen zu nutzen. Aktiviere es in beiden Umgebungen. Gilt nur für diesen Client.";
+"Couldn’t list all files. Refresh Changes and try again." = "Es konnten nicht alle Dateien aufgelistet werden. Aktualisiere „Änderungen“ und versuche es erneut.";
+"Couldn’t verify this checkout. No copy was created. Restore the checkout or use Save to Files." = "Der Checkout konnte nicht geprüft werden. Es wurde keine Kopie erstellt. Stelle den Checkout wieder her oder wähle „In Dateien sichern“.";
 "CPU overload" = "CPU überlastet";
 "Cancel send" = "Senden abbrechen";
 "Changes in preview (%lld)" = "Änderungen in der Vorschau (%lld)";
@@ -100,6 +102,7 @@
 "Running subagents" = "Laufende Subagenten";
 "Same height" = "Gleiche Höhe";
 "Share PR data with other enabled environments." = "PR-Daten mit anderen aktivierten Umgebungen teilen.";
+"Skills & MCP" = "Skills & MCP";
 "Skip code blocks" = "Codeblöcke überspringen";
 "Skip compaction and send" = "Kompaktierung überspringen und senden";
 "Spacer" = "Abstand";
@@ -112,12 +115,14 @@
 "Stop reading" = "Vorlesen beenden";
 "Studio Mac" = "Studio-Mac";
 "System voices" = "Systemstimmen";
+"The tool settings changed. Review them and try again." = "Die Werkzeugeinstellungen wurden geändert. Prüfe sie und versuche es erneut.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "In diesem Chat kannst du den Anbieter nicht wechseln. Wähle ein Modell des aktuellen Anbieters.";
 "This model is unavailable. Choose another model." = "Dieses Modell ist nicht verfügbar. Wähle ein anderes Modell.";
 "This provider is off for this project. Choose another model." = "Dieser Anbieter ist für dieses Projekt deaktiviert. Wähle ein anderes Modell.";
 "Thread rows" = "Thread-Zeilen";
 "Thread title" = "Thread-Titel";
 "Top" = "Oben";
+"Update the host to change tools." = "Aktualisiere den Host, um Werkzeuge zu ändern.";
 "Voices on your machines" = "Stimmen auf deinen Rechnern";
 "Use this machine’s voice" = "Stimme dieses Rechners verwenden";
 "To read a reply from this machine, T3 sends the text back to it." = "Um eine Antwort dieses Rechners vorzulesen, sendet T3 den Text an ihn zurück.";
@@ -233,7 +238,7 @@
 "Append" = "Anhängen";
 "Append to draft" = "An Entwurf anhängen";
 "Append to the existing draft?" = "An den vorhandenen Entwurf anhängen?";
-"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Gilt für alle Chats in diesem Checkout. Vor dem Speichern wird das Original geprüft. Verwende Kopien, wenn andere die Datei bearbeiten könnten. Vor dem Ersetzen einer beschädigten Datei fragt die Reparatur immer nach.";
+"Applies to all chats in this checkout on this device. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Gilt auf diesem Gerät für alle Chats in diesem Checkout. Vor dem Speichern wird das Original geprüft. Verwende Kopien, wenn andere die Datei bearbeiten könnten. Vor dem Ersetzen einer beschädigten Datei fragt die Reparatur immer nach.";
 "Approval closed" = "Freigabe abgeschlossen";
 "Approval from %@" = "Genehmigung von %@";
 "Approval request" = "Freigabeanfrage";
@@ -825,7 +830,6 @@
 "In T3 Code, open Sharing & access and create a pairing link." = "Öffne in T3 Code „Freigabe & Zugriff“ und erstelle einen Kopplungslink.";
 "In use" = "In Verwendung";
 "In use in another worktree" = "In einem anderen Worktree ausgecheckt";
-"Include all current changes in this repository." = "Alle aktuellen Änderungen in diesem Repository einbeziehen.";
 "Include changes in the selected files (%lld)." = "Änderungen der ausgewählten Dateien einbeziehen (%lld).";
 "Include conversation text" = "Unterhaltung mitsenden";
 "Include projects" = "Projekte einbeziehen";

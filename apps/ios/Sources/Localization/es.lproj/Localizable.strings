@@ -56,6 +56,8 @@
 "Branch and worktree" = "Rama y worktree";
 "Check the address and access level. Try again with a new pairing code." = "Comprueba la dirección y el nivel de acceso. Vuelve a intentarlo con un código de emparejamiento nuevo.";
 "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "Elige los entornos en los que confías para compartir datos de PR y usar el acceso al control de versiones de los demás. Activa ambos entornos. Solo se aplica a este cliente.";
+"Couldn’t list all files. Refresh Changes and try again." = "No se pudieron listar todos los archivos. Actualiza Cambios y vuelve a intentarlo.";
+"Couldn’t verify this checkout. No copy was created. Restore the checkout or use Save to Files." = "No se pudo verificar la copia de trabajo. No se creó ninguna copia. Restaura la copia de trabajo o usa Guardar en Archivos.";
 "CPU overload" = "CPU sobrecargada";
 "Cancel send" = "Cancelar envío";
 "Changes in preview (%lld)" = "Cambios en la vista previa (%lld)";
@@ -100,6 +102,7 @@
 "Running subagents" = "Subagentes en ejecución";
 "Same height" = "Misma altura";
 "Share PR data with other enabled environments." = "Comparte datos de PR con otros entornos habilitados.";
+"Skills & MCP" = "Skills y MCP";
 "Skip code blocks" = "Omitir bloques de código";
 "Skip compaction and send" = "Omitir la compactación y enviar";
 "Spacer" = "Espaciador";
@@ -112,12 +115,14 @@
 "Stop reading" = "Dejar de leer";
 "Studio Mac" = "Mac del estudio";
 "System voices" = "Voces del sistema";
+"The tool settings changed. Review them and try again." = "La configuración de las herramientas ha cambiado. Revísala y vuelve a intentarlo.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "No puedes cambiar de proveedor en esta conversación. Elige un modelo del proveedor actual.";
 "This model is unavailable. Choose another model." = "Este modelo no está disponible. Elige otro.";
 "This provider is off for this project. Choose another model." = "Este proveedor está desactivado en este proyecto. Elige otro modelo.";
 "Thread rows" = "Filas de hilos";
 "Thread title" = "Título del hilo";
 "Top" = "Arriba";
+"Update the host to change tools." = "Actualiza el host para cambiar las herramientas.";
 "Voices on your machines" = "Voces de tus equipos";
 "Use this machine’s voice" = "Usar la voz de este equipo";
 "To read a reply from this machine, T3 sends the text back to it." = "Para leer una respuesta de este equipo, T3 le envía el texto de vuelta.";
@@ -233,7 +238,7 @@
 "Append" = "Añadir al final";
 "Append to draft" = "Añadir al final del borrador";
 "Append to the existing draft?" = "¿Añadir al final del borrador actual?";
-"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Se aplica a todos los chats de esta copia de trabajo. Antes de guardar se comprueba el original. Usa copias si otras personas pueden editar el archivo. La reparación siempre pide confirmación antes de reemplazar un archivo dañado.";
+"Applies to all chats in this checkout on this device. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Se aplica a todos los chats de esta copia de trabajo en este dispositivo. Antes de guardar se comprueba el original. Usa copias si otras personas pueden editar el archivo. La reparación siempre pide confirmación antes de reemplazar un archivo dañado.";
 "Approval closed" = "Aprobación cerrada";
 "Approval from %@" = "Aprobación de %@";
 "Approval request" = "Solicitud de aprobación";
@@ -825,7 +830,6 @@
 "In T3 Code, open Sharing & access and create a pairing link." = "En T3 Code, abre «Compartir y acceso» y crea un enlace de emparejamiento.";
 "In use" = "En uso";
 "In use in another worktree" = "Con checkout en otro worktree";
-"Include all current changes in this repository." = "Incluir todos los cambios actuales del repositorio.";
 "Include changes in the selected files (%lld)." = "Incluir cambios de los archivos seleccionados (%lld).";
 "Include conversation text" = "Incluir la conversación";
 "Include projects" = "Incluir proyectos";

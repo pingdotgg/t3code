@@ -56,6 +56,8 @@
 "Branch and worktree" = "Ветка и рабочее дерево";
 "Check the address and access level. Try again with a new pairing code." = "Проверьте адрес и уровень доступа. Повторите попытку с новым кодом сопряжения.";
 "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client." = "Выберите доверенные окружения, которые делятся данными PR и используют доступ друг друга к контролю версий. Включите оба окружения. Действует только для этого клиента.";
+"Couldn’t list all files. Refresh Changes and try again." = "Не удалось получить список всех файлов. Обновите раздел «Изменения» и повторите попытку.";
+"Couldn’t verify this checkout. No copy was created. Restore the checkout or use Save to Files." = "Не удалось проверить рабочую копию. Копия файла не создана. Восстановите рабочую копию или выберите «Сохранить в Файлы».";
 "CPU overload" = "Процессор перегружен";
 "Cancel send" = "Отменить отправку";
 "Changes in preview (%lld)" = "Изменения в области просмотра (%lld)";
@@ -100,6 +102,7 @@
 "Running subagents" = "Работающие субагенты";
 "Same height" = "Одинаковая высота";
 "Share PR data with other enabled environments." = "Делиться данными PR с другими включёнными окружениями.";
+"Skills & MCP" = "Навыки и MCP";
 "Skip code blocks" = "Пропускать блоки кода";
 "Skip compaction and send" = "Пропустить сжатие и отправить";
 "Spacer" = "Разделитель";
@@ -112,12 +115,14 @@
 "Stop reading" = "Остановить чтение";
 "Studio Mac" = "Mac в студии";
 "System voices" = "Системные голоса";
+"The tool settings changed. Review them and try again." = "Настройки инструментов изменились. Проверьте их и повторите попытку.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "В этом чате нельзя сменить провайдера. Выберите модель текущего провайдера.";
 "This model is unavailable. Choose another model." = "Эта модель недоступна. Выберите другую.";
 "This provider is off for this project. Choose another model." = "Для этого проекта провайдер отключён. Выберите другую модель.";
 "Thread rows" = "Строки тредов";
 "Thread title" = "Название треда";
 "Top" = "Верх";
+"Update the host to change tools." = "Чтобы изменить инструменты, обновите хост.";
 "Voices on your machines" = "Голоса на ваших компьютерах";
 "Use this machine’s voice" = "Голос этого компьютера";
 "To read a reply from this machine, T3 sends the text back to it." = "Чтобы прочитать ответ с этого компьютера, T3 отправляет ему текст обратно.";
@@ -233,7 +238,7 @@
 "Append" = "Добавить в конец";
 "Append to draft" = "Дополнить черновик";
 "Append to the existing draft?" = "Добавить в конец текущего черновика?";
-"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Применяется ко всем чатам в этой рабочей копии. Перед сохранением приложение проверяет оригинал. Если файл могут редактировать другие, используйте копии. При восстановлении всегда требуется подтверждение замены повреждённого файла.";
+"Applies to all chats in this checkout on this device. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "На этом устройстве настройка применяется ко всем чатам в этой рабочей копии. Перед сохранением приложение проверяет оригинал. Если файл могут редактировать другие, используйте копии. При восстановлении всегда требуется подтверждение замены повреждённого файла.";
 "Approval closed" = "Запрос на одобрение закрыт";
 "Approval from %@" = "Подтверждение от %@";
 "Approval request" = "Запрос на одобрение";
@@ -825,7 +830,6 @@
 "In T3 Code, open Sharing & access and create a pairing link." = "В T3 Code откройте раздел «Общий доступ» и создайте ссылку для сопряжения.";
 "In use" = "Используется";
 "In use in another worktree" = "Выбрана в другом рабочем дереве";
-"Include all current changes in this repository." = "Включить все текущие изменения репозитория.";
 "Include changes in the selected files (%lld)." = "Включить изменения выбранных файлов (%lld).";
 "Include conversation text" = "Включить переписку";
 "Include projects" = "Включить проекты";
