@@ -211,7 +211,9 @@ function PendingSecretRequestForm(props: {
           </label>
         )}
         {item.reason.trim() ? (
-          <p className="text-sm wrap-anywhere text-muted-foreground">{item.reason}</p>
+          <p className="text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
+            {item.reason}
+          </p>
         ) : null}
       </div>
       {link !== null ? (
