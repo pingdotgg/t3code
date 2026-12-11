@@ -425,6 +425,8 @@ const AssistantMessageFields = {
    * and not while that run still answers. Absent counts as shown.
    */
   showMeta: Schema.optional(Schema.Boolean),
+  /** The footer moved to an `AssistantMeta` row below the run's trailing work. */
+  metaBelow: Schema.optional(Schema.Boolean),
 } as const;
 
 export const ThreadRow = UiSchema.TaggedEnum({
@@ -3805,6 +3807,10 @@ function withTrailingAssistantMeta(
           ? "tool"
           : "other";
       }
+      case "Divider": {
+        const item = itemByRowId.get(row.id);
+        return item?.runId === runId && item.type === "run_interrupt_result" ? "tool" : "none";
+      }
       case "ProviderError": {
         const item = itemByRowId.get(row.id);
         return item?.runId === runId && item.type === "error" && item.status === "failed"
@@ -3840,7 +3846,7 @@ function withTrailingAssistantMeta(
     const reply = movedAfter.get(index);
     const shown =
       row._tag === "AssistantMessage" && moved.has(row.id)
-        ? ThreadRow.AssistantMessage({ ...row, showMeta: false })
+        ? ThreadRow.AssistantMessage({ ...row, showMeta: false, metaBelow: true })
         : row;
     if (reply === undefined) return [shown];
     return [shown, ThreadRow.AssistantMeta({ id: `assistant-meta:${reply.id}`, reply })];

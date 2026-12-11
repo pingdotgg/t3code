@@ -1815,6 +1815,7 @@ function renderAssistantMessage(
         ),
       ),
       !meta &&
+        row.metaBelow !== true &&
         row.status === "interrupted" &&
         h.div.class("mt-1.5 flex").children(statusBadge(h, row.status)),
       meta && assistantMeta(h, m, row, props, model, locale, false),

@@ -548,6 +548,37 @@ it("moves a reply's footer below the tool work that followed it in its run, as a
   );
 });
 
+it("puts a stopped reply's footer below the interrupt line, with no second badge (#53138)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "interrupted", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, {
+        id: "answer-1",
+        type: "assistant_message",
+        status: "interrupted",
+        messageId: "msg-answer",
+        text: "Starting on it.",
+        streaming: false,
+      }),
+      item(2, { id: "stop-1", type: "run_interrupt_result", message: "Stopped by the user" }),
+    ],
+  }).rows;
+  assert.deepStrictEqual(
+    rows.flatMap((row) =>
+      row._tag === "AssistantMessage"
+        ? [`reply:${String(row.showMeta)}:${String(row.metaBelow)}`]
+        : row._tag === "Divider"
+          ? ["stop"]
+          : row._tag === "AssistantMeta"
+            ? [`meta:${row.reply.status}`]
+            : [],
+    ),
+    ["reply:false:true", "stop", "meta:interrupted"],
+  );
+});
+
 it("an async notification after the answer neither ends the turn nor takes its meta row (#48522)", () => {
   const rows = projectThreadSnapshot({
     ...projection,
