@@ -121,10 +121,10 @@ export const socketUrl = Effect.fn("Pairing.socketUrl")(function* (environment: 
   const issued = yield* issueRemoteDpopWebSocketTicket({
     httpBaseUrl,
     accessToken,
-    use: "media",
+    use: "browser-host",
     dpopProof: yield* proof({
       method: "POST",
-      url: environmentEndpointUrl(httpBaseUrl, "/api/auth/websocket-ticket/media"),
+      url: environmentEndpointUrl(httpBaseUrl, "/api/auth/websocket-ticket/browser-host"),
       accessToken,
     }),
   }).pipe(Effect.mapError(fromRequestError));

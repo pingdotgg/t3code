@@ -38,6 +38,8 @@ const REVOKED_CLOSE_CODE = 4401;
 const SILENCE_LIMIT = "25 seconds";
 // The environment drops a socket that sends a frame over 6 MiB; only a screenshot comes close.
 const MAX_FRAME_CHARS = 5_500_000;
+const MAX_STATE_URL_CHARS = 2_048;
+const MAX_STATE_TITLE_CHARS = 256;
 const REDIAL = Schedule.exponential("1 second").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.seconds(30))),
@@ -125,12 +127,20 @@ export const layer = Layer.effect(
         ),
       }));
 
+    // The environment drops a state frame over 256 KiB, and a `data:` URL alone can be larger.
     const stateFrame = (current: State, environmentId: EnvironmentId) =>
       encodeMessage({
         type: "state",
         paused: false,
-        tabs: tabSummaries(current, environmentId),
-        pendingApprovals: approvalSummaries(current, environmentId),
+        tabs: tabSummaries(current, environmentId).map((tab) => ({
+          ...tab,
+          url: tab.url === null ? null : tab.url.slice(0, MAX_STATE_URL_CHARS),
+          title: tab.title === null ? null : tab.title.slice(0, MAX_STATE_TITLE_CHARS),
+        })),
+        pendingApprovals: approvalSummaries(current, environmentId).map((approval) => ({
+          ...approval,
+          url: approval.url.slice(0, MAX_STATE_URL_CHARS),
+        })),
       });
 
     const saveToken = (environment: PairedEnvironment) =>
@@ -287,6 +297,7 @@ export const layer = Layer.effect(
     const run = (environmentId: EnvironmentId) =>
       dial(environmentId).pipe(
         Effect.tapError(() => setConnection(environmentId, "offline")),
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- connection supervisor: a paired browser redials with capped backoff until it is unpaired, disabled or revoked, which interrupts this fiber or ends the dial
         Effect.retry(REDIAL),
         Effect.tap((outcome) =>
           outcome === "revoked"

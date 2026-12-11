@@ -244,7 +244,7 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>) =>
           expires_in: 3600,
           scope: "browser-host:serve",
         });
-      case "/api/auth/websocket-ticket/media":
+      case "/api/auth/websocket-ticket/browser-host":
         return respond({ ticket: "ws-ticket-1", expiresAt: "2026-12-11T13:00:00.000Z" });
       default:
         return respond({ error: "not_found" }, 404);
