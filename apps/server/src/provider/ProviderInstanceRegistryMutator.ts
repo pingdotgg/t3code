@@ -12,14 +12,10 @@ export interface ProviderInstanceRegistryMutatorShape {
   /** Re-reads the secrets of every instance, or one, and rebuilds those whose secrets changed. */
   readonly reloadSecrets: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
   /**
-   * Retries failed unavailable instances (excluding `secretsUnreadable`-parked ones)
-   * without disrupting live instances or unrelated unavailable instances.
-   * Returns the instance ids that recovered to live.
+   * Builds every unavailable instance again, as a settings write does. Live instances and
+   * those parked on an unreadable secret are left as they are.
    */
-  readonly retryUnavailable: (
-    instanceId?: ProviderInstanceId,
-    options?: { readonly excludeSecretBacked?: boolean },
-  ) => Effect.Effect<ReadonlyArray<ProviderInstanceId>>;
+  readonly retryUnavailable: Effect.Effect<void>;
   /** Rebuilds these live instances from their current configuration and the host environment. */
   readonly rebuild: (instanceIds: ReadonlyArray<ProviderInstanceId>) => Effect.Effect<void>;
   /**

@@ -638,11 +638,10 @@ export const makeProviderInstanceRegistry = Effect.fn(
   yield* Effect.addFinalizer(() => PubSub.shutdown(changes));
 
   const state: RegistryState = { entries, unavailable, secretsUnreadable, changes };
-  const blockedReason = input.blockedReason ?? (() => undefined);
   const reconcileWithR = makeReconcile({
     state,
     driversById,
-    blockedReason,
+    blockedReason: input.blockedReason ?? (() => undefined),
     parentScope,
   });
   const configMapRef = yield* Ref.make(input.configMap);
@@ -730,106 +729,11 @@ export const makeProviderInstanceRegistry = Effect.fn(
         undefined,
       ).pipe(Effect.asVoid);
   const retryUnavailable: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["retryUnavailable"] =
-    Effect.fn("ProviderInstanceRegistry.retryUnavailable")(
-      function* (
-        instanceId?: ProviderInstanceId,
-        options?: { readonly excludeSecretBacked?: boolean },
-      ) {
-        const configMap = yield* Ref.get(configMapRef);
-        const previousEntries = yield* Ref.get(entries);
-        const previousUnavailable = yield* Ref.get(unavailable);
-        const previousSecretsUnreadable = yield* Ref.get(secretsUnreadable);
-
-        const targets: Array<readonly [string, ProviderInstanceId, ProviderInstanceConfig]> = [];
-        for (const [rawInstanceId, entry] of Object.entries(configMap)) {
-          const id = ProviderInstanceId.make(rawInstanceId);
-          if (instanceId !== undefined && id !== instanceId) continue;
-          if (!previousUnavailable.has(id) || previousSecretsUnreadable.has(id)) continue;
-          if (
-            options?.excludeSecretBacked === true &&
-            secretReferencesOf(driversById, entry).length > 0
-          ) {
-            continue;
-          }
-          targets.push([rawInstanceId, id, entry] as const);
-        }
-        if (targets.length === 0) return [];
-
-        const references = yield* Effect.forEach(targets, ([, , entry]) =>
-          blockedReason(entry.driver) !== undefined
-            ? Effect.succeed([])
-            : isEntryEnabled(driversById, entry).pipe(
-                Effect.map((enabled) => (enabled ? secretReferencesOf(driversById, entry) : [])),
-              ),
-        ).pipe(Effect.map((perEntry) => perEntry.flat()));
-        if (references.length > 0) {
-          yield* (yield* SecretResolver.SecretResolver).read(references);
-        }
-
-        const recoveredEntries = new Map<ProviderInstanceId, LiveEntry>();
-        const nextUnavailable = new Map(previousUnavailable);
-        const nextSecretsUnreadable = new Map(previousSecretsUnreadable);
-        let unavailableChanged = false;
-        let committed = false;
-
-        yield* Effect.onInterrupt(
-          Effect.gen(function* () {
-            for (const [rawInstanceId, id, entry] of targets) {
-              const result = yield* buildEntry({
-                driversById,
-                blockedReason,
-                parentScope,
-                instanceId: id,
-                rawInstanceId,
-                entry,
-                deferSecrets: false,
-                carriedSecrets: undefined,
-              });
-              if (result.kind === "live") {
-                recoveredEntries.set(id, result.live);
-                nextUnavailable.delete(id);
-                unavailableChanged = true;
-              } else {
-                const prev = previousUnavailable.get(id);
-                if (prev === undefined || !Equal.equals(prev, result.snapshot)) {
-                  unavailableChanged = true;
-                }
-                nextUnavailable.set(id, result.snapshot);
-                if (result.secretsUnreadable) nextSecretsUnreadable.set(id, entry);
-              }
-            }
-
-            if (recoveredEntries.size > 0) {
-              // Preserve configMap key order in entries, matching reconcileWithR.
-              const nextEntries = new Map<ProviderInstanceId, LiveEntry>();
-              for (const rawInstanceId of Object.keys(configMap)) {
-                const id = ProviderInstanceId.make(rawInstanceId);
-                const live = recoveredEntries.get(id) ?? previousEntries.get(id);
-                if (live !== undefined) nextEntries.set(id, live);
-              }
-              yield* Ref.set(entries, nextEntries);
-            }
-            yield* Ref.set(unavailable, nextUnavailable);
-            yield* Ref.set(secretsUnreadable, nextSecretsUnreadable);
-            committed = true;
-          }),
-          () =>
-            committed
-              ? Effect.void
-              : Effect.forEach(
-                  recoveredEntries.values(),
-                  (live) => Scope.close(live.scope, Exit.void).pipe(Effect.ignore),
-                  { discard: true },
-                ),
-        );
-
-        if (recoveredEntries.size > 0 || unavailableChanged) {
-          yield* PubSub.publish(changes, undefined);
-        }
-        return Array.from(recoveredEntries.keys());
-      },
-      (effect) => semaphore.withPermits(1)(effect),
-      Effect.provideContext(driverContext),
+    semaphore.withPermits(1)(
+      Ref.get(configMapRef).pipe(
+        Effect.flatMap((configMap) => reconcileWithR(configMap)),
+        Effect.provideContext(driverContext),
+      ),
     );
   const rebuild: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["rebuild"] = (
     instanceIds,
