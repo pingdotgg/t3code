@@ -940,6 +940,14 @@ export const layer: Layer.Layer<
                 return [];
               }
               const occurredAt = yield* DateTime.now;
+              // Turn-end confirmation only proves an earlier steer was absorbed. Using the
+              // confirmation time would make closeAfterRun treat it as a newer message.
+              const completedAt =
+                status === "pending"
+                  ? null
+                  : status === "completed" && !input.event.atPromptStart
+                    ? (item.startedAt ?? occurredAt)
+                    : occurredAt;
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
@@ -947,7 +955,7 @@ export const layer: Layer.Layer<
                   payload: {
                     ...item,
                     status,
-                    completedAt: status === "pending" ? null : occurredAt,
+                    completedAt,
                     updatedAt: occurredAt,
                   },
                   runId: item.runId,
