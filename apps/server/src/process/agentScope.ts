@@ -437,7 +437,7 @@ export const make = Effect.gen(function* () {
 
   const kill: AgentScopeShape["kill"] = Effect.fn("AgentScope.kill")(function* (threadId) {
     const tracked = scopeByThread.get(threadId);
-    if (tracked === undefined || tracked.shared) return false;
+    if (tracked === undefined || tracked.shared) return yield* killThreadProcesses(threadId);
     const scope = yield* systemd;
     if (scope === undefined) return false;
     const shown = yield* run(scope.systemctl, [
@@ -506,6 +506,82 @@ export const make = Effect.gen(function* () {
     } satisfies AgentControlGroups;
   });
 
+  const attributions = new Set<Parameters<AgentScopeShape["attribute"]>[0]>();
+  const attribute: AgentScopeShape["attribute"] = (input) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const entry = { ...input };
+        attributions.add(entry);
+        return entry;
+      }),
+      (entry) => Effect.sync(() => attributions.delete(entry)),
+    ).pipe(Effect.asVoid);
+
+  // Native session ids are only unique within one agent process, so an attribution
+  // answers only for the scope its own agent runs in.
+  const threadOfEnvironment = (
+    environ: string,
+    owners: ReadonlyArray<Parameters<AgentScopeShape["attribute"]>[0]>,
+  ) => {
+    for (const entry of environ.split("\0")) {
+      const index = entry.indexOf("=");
+      if (index <= 0) continue;
+      const name = entry.slice(0, index);
+      for (const owner of owners) {
+        if (owner.variable !== name) continue;
+        const threadId = owner.threadOf(entry.slice(index + 1));
+        if (threadId !== undefined) return threadId;
+      }
+    }
+    return undefined;
+  };
+
+  const threadProcesses: AgentScopeShape["threadProcesses"] = Effect.fn(
+    "agentScope.threadProcesses",
+  )(function* (controlGroup) {
+    const unit = path.basename(controlGroup);
+    const owners = [...attributions].filter((owner) => owner.unit() === unit);
+    if (owners.length === 0) return [];
+    const pids = (yield* readCgroupFile(controlGroup, "cgroup.procs"))
+      .split("\n")
+      .flatMap((line) => (/^\d+$/.test(line) ? [Number(line)] : []));
+    const owned = yield* Effect.forEach(pids, (pid) =>
+      fileSystem.readFileString(`/proc/${pid}/environ`).pipe(
+        Effect.map((environ) => {
+          const threadId = threadOfEnvironment(environ, owners);
+          return threadId === undefined ? [] : [{ pid, threadId }];
+        }),
+        Effect.orElseSucceed(() => []),
+      ),
+    );
+    return owned.flat();
+  });
+
+  // A shared scope serves other threads: only the processes attributed to this one die.
+  const killThreadProcesses = Effect.fn("agentScope.killThreadProcesses")(function* (
+    threadId: string,
+  ) {
+    const groups = yield* controlGroups;
+    if (groups === undefined) return false;
+    let killed = false;
+    for (const scope of groups.scopes) {
+      if (scope.threadId !== undefined) continue;
+      for (const owned of yield* threadProcesses(scope.path)) {
+        if (owned.threadId !== threadId) continue;
+        killed =
+          (yield* Effect.sync(() => {
+            try {
+              process.kill(owned.pid, "SIGKILL");
+              return true;
+            } catch {
+              return false;
+            }
+          })) || killed;
+      }
+    }
+    return killed;
+  });
+
   const clear: AgentScopeShape["clear"] = Effect.fn("agentScope.clear")(function* (threadId) {
     if (!scopeByThread.has(threadId)) return;
     const scope = yield* systemd;
@@ -560,6 +636,8 @@ export const make = Effect.gen(function* () {
     kill,
     controlGroups,
     clear,
+    attribute,
+    threadProcesses,
   } satisfies AgentScopeShape;
 });
 

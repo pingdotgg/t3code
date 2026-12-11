@@ -97,6 +97,8 @@ export interface OpenCodeServerProcess {
   readonly url: string;
   readonly serverPassword?: string;
   readonly version: string;
+  /** The systemd scope the server and its tool processes run in, when there is one. */
+  readonly unit?: string | undefined;
   readonly isRunning: Effect.Effect<boolean>;
   readonly exitCode: Effect.Effect<number, never>;
 }
@@ -816,6 +818,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       url,
       serverPassword,
       version,
+      unit: launch.unit,
       isRunning: child.isRunning.pipe(Effect.orElseSucceed(() => false)),
       exitCode: child.exitCode.pipe(
         Effect.map(Number),

@@ -1072,26 +1072,50 @@ const make = Effect.fn("makeHostResources")(function* () {
       rankBy === null || agents === undefined
         ? []
         : yield* Effect.forEach(agents.scopes, (scope) =>
-            readFile(`/sys/fs/cgroup${scope.path}/memory.current`).pipe(
-              Effect.map((text): HostPressureAgent => {
-                const usage = cpuUsage.get(scope.path);
-                const before = previousCpu?.usage.get(scope.path);
-                return {
-                  threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
+            Effect.gen(function* () {
+              const usage = cpuUsage.get(scope.path);
+              const before = previousCpu?.usage.get(scope.path);
+              const scopeRow: HostPressureAgent = {
+                threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
+                agent: scope.agent,
+                memoryBytes:
+                  Number((yield* readFile(`/sys/fs/cgroup${scope.path}/memory.current`)).trim()) ||
+                  0,
+                cpuCores:
+                  elapsedMicros === null ||
+                  elapsedMicros <= 0 ||
+                  usage === null ||
+                  usage === undefined ||
+                  before === undefined
+                    ? null
+                    : Math.max(0, usage - before) / elapsedMicros,
+              };
+              if (scope.threadId !== undefined) return [scopeRow];
+              // A shared agent's tool processes count for the thread that started them.
+              const memoryByThread = new Map<string, number>();
+              for (const { pid, threadId } of yield* agentScope.threadProcesses(scope.path)) {
+                const rssKib = cgroupNumber(
+                  yield* readFile(`/proc/${pid}/status`),
+                  /^VmRSS:\s+(\d+) kB$/m,
+                );
+                if (rssKib === null) continue;
+                memoryByThread.set(threadId, (memoryByThread.get(threadId) ?? 0) + rssKib * 1024);
+              }
+              const threadRows = [...memoryByThread].map(
+                ([threadId, memoryBytes]): HostPressureAgent => ({
+                  threadId: ThreadId.make(threadId),
                   agent: scope.agent,
-                  memoryBytes: Number(text.trim()) || 0,
-                  cpuCores:
-                    elapsedMicros === null ||
-                    elapsedMicros <= 0 ||
-                    usage === null ||
-                    usage === undefined ||
-                    before === undefined
-                      ? null
-                      : Math.max(0, usage - before) / elapsedMicros,
-                };
-              }),
-            ),
-          );
+                  memoryBytes,
+                  cpuCores: null,
+                }),
+              );
+              const attributed = threadRows.reduce((sum, row) => sum + row.memoryBytes, 0);
+              return [
+                { ...scopeRow, memoryBytes: Math.max(0, scopeRow.memoryBytes - attributed) },
+                ...threadRows,
+              ];
+            }),
+          ).pipe(Effect.map((rows) => rows.flat()));
     return {
       ...next,
       diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),

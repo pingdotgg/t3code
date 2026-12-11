@@ -1678,7 +1678,7 @@ const make = Effect.gen(function* () {
                 })).providerTurns.findLast(
                   (turn) => !isActiveRun(target) || turn.status === "running",
                 );
-          // Shared scopes are never tracked per thread, so this only kills the thread's own agent.
+          // Kills the thread's own agent, or only its tool processes in a shared agent's scope.
           const killed = yield* agentScope.kill(input.threadId);
           return { providerThreads: records.providerThreads, providerTurn, target, killed };
         }),
