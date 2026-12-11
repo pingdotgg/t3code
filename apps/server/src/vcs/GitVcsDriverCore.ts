@@ -8937,14 +8937,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? `t3-create-${yield* random.uuidV4()}`
         : undefined;
 
-    if (newRefName) {
-      // Kept apart from the checkout so the shared-config lock only covers the tracking write.
-      yield* createBranchAt(
-        "GitVcsDriver.createWorktree.createBranch",
-        { cwd: input.cwd, branch: newRefName, startPoint: input.refName },
-        "git branch failed",
-      );
-    }
     const checkoutRef = newRefName ?? input.refName;
     const progress = options?.progress;
     const onCheckoutProgress = progress?.onCheckoutProgress;
@@ -8977,12 +8969,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const fastCheckout =
       checkoutCache !== undefined && options?.fastCheckout === true && sparsePatterns === null;
     const cacheGeneration = fastCheckout ? yield* checkoutCache.currentGeneration : 0;
-    // Set inside the claim's uninterruptible region: a pending cancel still surfaces as it ends.
+    // Each is set inside the uninterruptible step it records: a pending cancel surfaces as it ends,
+    // so the cleanup below never deletes a branch this call did not create.
+    let createdBranch = false;
     let claimed = false;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
     const worktreePath = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
       Effect.gen(function* () {
+        if (newRefName) {
+          // Kept apart from the checkout so the shared-config lock only covers the tracking write.
+          yield* createBranchAt(
+            "GitVcsDriver.createWorktree.createBranch",
+            { cwd: input.cwd, branch: newRefName, startPoint: input.refName },
+            "git branch failed",
+          ).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                createdBranch = true;
+              }),
+            ),
+            Effect.uninterruptible,
+          );
+        }
         // Later steps run git inside the worktree, so resolve a relative path the way
         // worktree add does.
         let worktreePath = path.resolve(input.cwd, rawWorktreePath);
@@ -9089,7 +9098,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return worktreePath;
       }).pipe(
         Effect.onError((cause) =>
-          newRefName && !claimed
+          newRefName && createdBranch && !claimed
             ? // A failed hook keeps its worktree, as Git does; only a cancel abandons it.
               (Cause.hasInterrupts(cause)
                 ? lockReason
