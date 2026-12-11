@@ -232,7 +232,8 @@ export function usePullRequestActionRunner({
   resolveMergeMethod,
 }: {
   environmentId: EnvironmentId;
-  reference: PullRequestRef | null;
+  /** With the address of the pull request on screen, the action reaches no other web port. */
+  reference: (PullRequestRef & { readonly url: string | undefined }) | null;
   /** The head on screen, which a merge is pinned to. */
   headSha?: string | undefined;
   onFailure?: (action: PullRequestAction) => void;
@@ -257,6 +258,7 @@ export function usePullRequestActionRunner({
           reference.host ?? null,
           reference.repository,
           reference.number,
+          reference.url ?? null,
         ]);
   const pendingAction = actionKey === null ? null : (pendingActions.get(actionKey) ?? null);
   const actionPending = pendingAction !== null;
@@ -323,6 +325,7 @@ export function usePullRequestCloseBatch(
             host: entry.host,
             repository: entry.repository,
             number: entry.number,
+            url: entry.url,
             action: "close",
           },
         });

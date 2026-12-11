@@ -197,7 +197,7 @@ export function PullRequestActionsMenu({
     setMaintainerEditsSaving(true);
     const result = await updatePullRequest({
       environmentId,
-      input: { ...reference, maintainerCanModify: value },
+      input: { ...reference, url: detail.url, maintainerCanModify: value },
     });
     setMaintainerEditsSaving(false);
     if (result._tag === "Failure") {

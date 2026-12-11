@@ -7,6 +7,10 @@
       "types": "./src/shared/definition.ts",
       "import": "./src/shared/definition.ts"
     },
+    "./shared/portQualifiedPullRequest": {
+      "types": "./src/shared/portQualifiedPullRequest.ts",
+      "import": "./src/shared/portQualifiedPullRequest.ts"
+    },
     "./shared/threadPullRequests": {
       "types": "./src/shared/threadPullRequests.ts",
       "import": "./src/shared/threadPullRequests.ts"

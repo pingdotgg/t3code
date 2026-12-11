@@ -1,3 +1,4 @@
+import { siblingChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import type { PullRequestAction } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -69,7 +70,7 @@ function PullRequestRowLabels({ labels }: { labels: EnvironmentPullRequestEntry[
 export type PullRequestRowTarget = Pick<
   EnvironmentPullRequestEntry,
   "environmentId" | "projectId" | "host" | "repository" | "number"
->;
+> & { readonly url?: string };
 
 function PullRequestRowImpl({
   entry,
@@ -189,9 +190,15 @@ function PullRequestRowImpl({
                     number: entry.number,
                   }}
                   membership={entry.stack}
-                  onSelect={(target) =>
-                    onSelect({ ...target, host: entry.host, environmentId: entry.environmentId })
-                  }
+                  onSelect={(target) => {
+                    const url = siblingChangeRequestUrl(entry.url, target.number);
+                    onSelect({
+                      ...target,
+                      host: entry.host,
+                      environmentId: entry.environmentId,
+                      ...(url === undefined ? {} : { url }),
+                    });
+                  }}
                 />
               ) : null}
               <PullRequestChangeBreakdownStat

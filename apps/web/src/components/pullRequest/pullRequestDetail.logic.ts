@@ -47,6 +47,8 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import {
+  mayAnswerFor,
+  onSameWebPort,
   resolveThreadCurrentPullRequestLink,
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
@@ -189,7 +191,9 @@ export function editPullRequestThreadComment<
   return comments.map((comment) => (comment.id === commentId ? { ...comment, body } : comment));
 }
 
-type LegacyLinkedPullRequest = Pick<ThreadLinkedPullRequest, "repository" | "number">;
+type LegacyLinkedPullRequest = Pick<ThreadLinkedPullRequest, "repository" | "number"> & {
+  readonly url?: string | undefined;
+};
 
 /** Include every stack link and project identity; another checkout is a different branch. */
 export function pullRequestPanelContext(
@@ -204,9 +208,11 @@ export function pullRequestPanelContext(
     readonly host?: string | undefined;
     readonly repository: string;
     readonly number: number;
+    readonly url?: string | undefined;
   },
 ): "page" | "thread" {
   if (thread.projectId !== surface.projectId) return "page";
+  const { url } = surface;
   const repository = surface.repository.toLowerCase();
   const links = visibleThreadPullRequests(thread.pullRequests ?? []);
   if (links.length > 0) {
@@ -214,10 +220,12 @@ export function pullRequestPanelContext(
       surface.host === undefined
         ? null
         : { host: surface.host, repository: surface.repository, number: surface.number };
-    return links.some((link) =>
-      target !== null
-        ? threadPullRequestKeysEqual(link, target)
-        : link.number === surface.number && link.repository.toLowerCase() === repository,
+    return links.some(
+      (link) =>
+        (url === undefined || mayAnswerFor(link, url)) &&
+        (target !== null
+          ? threadPullRequestKeysEqual(link, target)
+          : link.number === surface.number && link.repository.toLowerCase() === repository),
     )
       ? "thread"
       : "page";
@@ -225,7 +233,8 @@ export function pullRequestPanelContext(
   const legacy = thread.linkedPullRequest ?? thread.branchPullRequest ?? null;
   return legacy !== null &&
     legacy.repository.toLowerCase() === repository &&
-    legacy.number === surface.number
+    legacy.number === surface.number &&
+    (url === undefined || legacy.url === undefined || onSameWebPort(legacy.url, url))
     ? "thread"
     : "page";
 }

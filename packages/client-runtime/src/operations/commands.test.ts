@@ -812,6 +812,7 @@ describe("V2 environment commands", () => {
           host: "github.com",
           repository: "pingdotgg/t3code",
           number: 7,
+          url: link.url,
           watching: false,
         },
       ]);

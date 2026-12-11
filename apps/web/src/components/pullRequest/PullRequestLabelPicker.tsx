@@ -26,10 +26,12 @@ import { pullRequestLabelColor } from "./pullRequestList.logic";
 export function PullRequestLabelPicker({
   environmentId,
   reference,
+  url,
   allowed,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
+  url: string;
   allowed: boolean;
 }) {
   const gt = useGT();
@@ -54,7 +56,7 @@ export function PullRequestLabelPicker({
     const names = labels.map((label) => label.name);
     const result = await setLabels({
       environmentId,
-      input: { ...reference, labels: names, applied },
+      input: { ...reference, url, labels: names, applied },
     });
     if (result._tag === "Success") return;
     toastManager.add({

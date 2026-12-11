@@ -18,14 +18,17 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import {
   resolveTarget,
+  resolveTargetLink,
   type PullRequestTarget,
   type PullRequestTargetError,
   type ResolvedTarget,
 } from "./pullRequestTarget.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { mayHoldAnotherPortsState, readPortQualifiedSummary } from "./portQualifiedPullRequest.ts";
 import {
-  threadPullRequestKeyOf,
-  threadPullRequestKeysEqual,
+  portQualifiedKey,
+  threadPullRequestLinkKeyOf,
+  threadPullRequestLinkKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
 
@@ -141,17 +144,19 @@ const make = Effect.gen(function* () {
     );
     // A link made before a repository rename keeps the old name, while its URL names the new one.
     const before =
-      visibleLinks.find((link) => threadPullRequestKeysEqual(link, target)) ??
+      (yield* resolveTargetLink(visibleLinks, input.target, target)) ??
       visibleLinks.find((link) => {
         const named = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
-        return named !== undefined && threadPullRequestKeysEqual(named, target);
+        return (
+          named !== undefined && threadPullRequestLinkKeysEqual({ ...named, url: link.url }, target)
+        );
       });
     const key = before ?? target;
-    const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(key)}`;
+    const callKey = `${thread.id}\u0000${threadPullRequestLinkKeyOf(key)}`;
     if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
     const watchedLink = (shell: OrchestrationV2ThreadShell) =>
       threadPullRequestsOf(shell).find(
-        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, key),
+        (link) => link.source !== "stack-dismissed" && threadPullRequestLinkKeysEqual(link, key),
       );
     if (watching && thread.lineage.relationshipToParent === "subagent") {
       return yield* new PullRequestWatchFromSubagentError();
@@ -165,29 +170,31 @@ const make = Effect.gen(function* () {
       state,
     });
     // A closed snapshot still gets a read below, since the PR may have reopened.
-    if (watching && before?.snapshot?.state === "merged") return alreadyEnded("merged");
+    if (watching && before?.snapshot?.state === "merged" && !mayHoldAnotherPortsState(before)) {
+      return alreadyEnded("merged");
+    }
     // A pending rollup has no failure yet, so any failure the first read finds is news.
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
     if (watching && !wasWatching) {
-      const read = yield* pullRequests
-        .summary(
-          {
-            projectId: thread.projectId,
-            host: target.host,
-            repository: target.repository,
-            number: target.number,
-            allowStale: false,
-          },
-          { recoverTransientFailure: false, bypassCache: true },
-        )
-        .pipe(
-          Effect.catchTags({
-            // Host and transport errors can recover while the watch is active.
-            // A failed read leaves the seed to the link's last sync.
-            PullRequestOperationError: () => Effect.undefined,
-          }),
-        );
+      const read = yield* readPortQualifiedSummary(
+        pullRequests,
+        {
+          projectId: thread.projectId,
+          host: portQualifiedKey(target, key.url).host,
+          repository: target.repository,
+          number: target.number,
+          allowStale: false,
+        },
+        { recoverTransientFailure: false, bypassCache: true },
+      ).pipe(
+        Effect.map(({ summary }) => summary),
+        Effect.catchTags({
+          // Host and transport errors can recover while the watch is active.
+          // A failed read leaves the seed to the link's last sync.
+          PullRequestOperationError: () => Effect.undefined,
+        }),
+      );
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
@@ -220,7 +227,7 @@ const make = Effect.gen(function* () {
         repository: key.repository,
         number: key.number,
         watching,
-        ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
+        link: { url: key.url, source: "agent" },
         ...(watching && input.until !== undefined && { until: input.until }),
         ...(watching && { expectedEndedWatch }),
         ...(watching && checksPendingAtStart !== undefined

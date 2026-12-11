@@ -925,13 +925,12 @@ const triage = workflow(
 const decodeIssue = Schema.decodeSync(Issue);
 const land = workflow(
   "land",
-  { version: 1, payload: Schema.Struct({ url: Schema.String }), returns: Schema.String },
+  { version: 1, payload: PullRequest, returns: Schema.String },
   Effect.fn(function* (payload) {
-    const standing = yield* pullRequests.wait(
-      "checks",
-      { project: PROJECT, url: payload.url },
-      { until: "checks", timeout: "1 hour" },
-    );
+    const standing = yield* pullRequests.wait("checks", payload, {
+      until: "checks",
+      timeout: "1 hour",
+    });
     return Option.match(standing, { onNone: () => "gave up", onSome: (at) => at.checks });
   }),
 );
@@ -991,6 +990,7 @@ const asTheServerReads = <A>(answer: () => A) =>
 const fakeForge = () => {
   const open: Array<Issue> = [];
   const openPullRequests: Array<PullRequest> = [];
+  const readAddresses: Array<Parameters<WorkflowForge["Service"]["pullRequests"]["read"]>[0]> = [];
   const asked: Array<Parameters<WorkflowForge["Service"]["issues"]["list"]>[0]> = [];
   const comments: Array<string> = [];
   const pullRequest = {
@@ -1002,6 +1002,7 @@ const fakeForge = () => {
   return {
     open,
     openPullRequests,
+    readAddresses,
     asked,
     comments,
     pullRequest,
@@ -1032,8 +1033,11 @@ const fakeForge = () => {
             };
           }),
         // Only what a wait looks at; the rest of a pull request is the host's business.
-        read: () =>
-          asTheServerReads(() => structuredClone(pullRequest)).pipe(
+        read: (address) =>
+          asTheServerReads(() => {
+            readAddresses.push(address);
+            return structuredClone(pullRequest);
+          }).pipe(
             Effect.tap((read) =>
               noteReference(
                 pullRequestReferenceOf(
@@ -2705,11 +2709,15 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        const { runId } = yield* workflows.start(
-          "land",
-          { url: forge.pullRequest.url },
-          { idempotencyKey: "pr-7" },
-        );
+        const host = "gitlab.example.test";
+        const url = `https://${host}:8443/me/app/-/merge_requests/7`;
+        forge.pullRequest.url = url;
+        const row = {
+          ...pullRequestAt(7, "1970-01-01T00:00:00Z", "1970-01-01T00:00:00Z"),
+          host,
+          url,
+        };
+        const { runId } = yield* workflows.start("land", row, { idempotencyKey: "pr-7" });
         yield* workflows.waitFor(runId, status("waiting"));
         yield* workflows.sweep;
         assert.equal((yield* workflows.waitFor(runId, () => true)).status, "waiting");
@@ -2720,6 +2728,16 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
         yield* workflows.sweep;
         const done = yield* workflows.waitFor(runId, status("completed"));
         assert.equal(done.result, "passing");
+        assert.isNotEmpty(forge.readAddresses);
+        for (const address of forge.readAddresses) {
+          assert.deepStrictEqual(address, {
+            projectId: row.projectId,
+            host,
+            repository: row.repository,
+            number: row.number,
+            url,
+          });
+        }
         // Each look kept it on the wait's step, and the replay after the wake added nothing.
         assert.deepStrictEqual(
           (yield* workflows.get(runId)).references.map(({ kind, steps, state }) => ({

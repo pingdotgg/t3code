@@ -1,4 +1,4 @@
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { threadPullRequestLinkKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
 import type {
   EnvironmentId,
@@ -389,7 +389,7 @@ export function useComposerCommandMenu({
 
     if (trigger.kind === "pull-request") {
       return pullRequestSearch.entries.map((entry) => ({
-        id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
+        id: `pr:${entry.projectId}:${threadPullRequestLinkKeyOf(entry)}`,
         type: "pull-request",
         pullRequest: {
           number: entry.number,

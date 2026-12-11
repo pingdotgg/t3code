@@ -9,6 +9,7 @@ import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { ToastProvider } from "../ui/toast";
+import { PullRequestSpeedActions, PullRequestSpeedModeContext } from "./PullRequestSpeedActions";
 import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
 
 const state = vi.hoisted(() => ({
@@ -49,7 +50,7 @@ function deferred<T>() {
 function MergeButton({ reference }: { reference: PullRequestRef }) {
   const { actionPending, pendingAction, perform } = usePullRequestActionRunner({
     environmentId: EnvironmentId.make("environment"),
-    reference,
+    reference: { ...reference, url: undefined },
     headSha: `head-${reference.number}`,
     terminology: sourceControlClients.get(undefined).changeRequest,
   });
@@ -118,6 +119,49 @@ it("keeps pending merges with their pull request when navigating between threads
     await secondResult.promise;
   });
   await expect.element(button).toHaveTextContent("Merge");
+});
+
+// regression: the action left out the row's address, so it could reach the twin on another port
+it("acts on the merge request at the row's address, apart from its twin on another port", async () => {
+  setup();
+  const onPort = (port: string) => ({
+    environmentId: EnvironmentId.make("environment"),
+    projectId: ProjectId.make("project"),
+    host: "git.example.test",
+    repository: "owner/repo",
+    number: 1,
+    url: `https://git.example.test${port}/owner/repo/-/merge_requests/1`,
+    state: "open" as const,
+    isDraft: false,
+  });
+  const actions = (port: string) => (
+    <PullRequestSpeedModeContext value={true}>
+      <PullRequestSpeedActions
+        entry={onPort(port)}
+        hostActions={new Set(["merge", "close"])}
+        terminology={sourceControlClients.get(undefined).changeRequest}
+      />
+    </PullRequestSpeedModeContext>
+  );
+  const result = deferred<{ _tag: "Success"; value: void }>();
+  state.runAction.mockReturnValue(result.promise);
+  await using screen = await render(actions(":8443"));
+  const merge = screen.getByRole("button", { name: "Merge #1" });
+  const close = screen.getByRole("button", { name: "Close #1" });
+
+  await userEvent.click(merge);
+  await expect.element(merge).toBeDisabled();
+  await screen.rerender(actions(""));
+  await expect.element(close).toBeEnabled();
+  await userEvent.click(close);
+  expect(state.runAction.mock.calls.map(([{ input }]) => [input.action, input.url])).toEqual([
+    ["merge", onPort(":8443").url],
+    ["close", onPort("").url],
+  ]);
+  await act(async () => {
+    result.resolve({ _tag: "Success", value: undefined });
+    await result.promise;
+  });
 });
 
 function FixChecksButton({ mode = "worktree" }: { mode?: "worktree" | "local" }) {

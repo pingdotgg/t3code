@@ -8,6 +8,8 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
   applyThreadPullRequestLinkUpdate,
+  isThreadPullRequestDismissed,
+  isThreadPullRequestLinked,
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuTitle,
   openFirstPullRequestListLines,
@@ -397,6 +399,24 @@ describe("selectInlineLinkedPullRequests", () => {
       expect(
         selectInlineLinkedPullRequests([suffixed], url, "open_pr").quickActionDuplicatesLinkedPr,
       ).toBe(false);
+    }
+  });
+});
+
+describe("isThreadPullRequestLinked", () => {
+  it("takes the same merge request on another web port for another one", () => {
+    const urlOn = (origin: string) => `${origin}/group/project/-/merge_requests/42`;
+    const linked = link(42, {
+      host: "git.example.test",
+      repository: "group/project",
+      url: urlOn("https://git.example.test"),
+    });
+    expect(isThreadPullRequestLinked([linked], `${linked.url}/diffs`)).toBe(true);
+    const dismissed = [{ ...linked, source: "stack-dismissed" as const }];
+    expect(isThreadPullRequestDismissed(dismissed, linked.url)).toBe(true);
+    for (const origin of ["https://git.example.test:8443", "http://git.example.test"]) {
+      expect(isThreadPullRequestLinked([linked], urlOn(origin))).toBe(false);
+      expect(isThreadPullRequestDismissed(dismissed, urlOn(origin))).toBe(false);
     }
   });
 });

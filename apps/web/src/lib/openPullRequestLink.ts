@@ -129,6 +129,7 @@ export function useOpenChangeRequestLink(
         ...(host === undefined ? {} : { selectedHost: host }),
         selectedProjectId: project.id,
         selectedEnvironmentId: project.environmentId,
+        selectedUrl: target.url,
       };
       if (resolvedPanelRef) {
         useRightPanelStore.getState().openPullRequest(resolvedPanelRef, {

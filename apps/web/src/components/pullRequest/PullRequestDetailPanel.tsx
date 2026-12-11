@@ -5,7 +5,11 @@ import {
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
-import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
+import { siblingChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
+import {
+  mayAnswerAt,
+  normalizeThreadPullRequestKey,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -389,6 +393,7 @@ export function PullRequestDetailPanel({
   getShortcutContext,
   threadRef = null,
   reference: requestedReference,
+  url: address,
   listEntry = null,
   refreshToken: forcedRefreshToken = 0,
   tabOnPage = false,
@@ -407,9 +412,14 @@ export function PullRequestDetailPanel({
   environmentId: EnvironmentId;
   shortcutsEnabled: boolean;
   getShortcutContext: () => ShortcutMatchContext;
-  onSelectPullRequest?: ((reference: PullRequestRef) => void) | undefined;
+  onSelectPullRequest?: ((reference: PullRequestRef, url: string | undefined) => void) | undefined;
   threadRef?: ScopedThreadRef | null;
   reference: PullRequestRef;
+  /**
+   * The address opened. `reference` leaves its web port out, so another server on the hostname can
+   * answer; the panel then shows and changes nothing.
+   */
+  url?: string | undefined;
   listEntry?: PullRequestListEntry | null;
   refreshToken?: number;
   /**
@@ -449,18 +459,22 @@ export function PullRequestDetailPanel({
   );
   const loadingCheckoutCommand = loadingPullRequestCheckoutCommand(reference, repositoryIdentity);
   const referenceHost = pullRequestReferenceHostTarget(reference, repositoryIdentity);
-  const unavailableHostUrl = referenceHost.url;
+  const unavailableHostUrl = address ?? referenceHost.url;
   const matchingListEntry =
     listEntry?.projectId === reference.projectId &&
     listEntry.repository.toLowerCase() === reference.repository.toLowerCase() &&
     (reference.host === undefined ||
       listEntry.host.toLowerCase() === reference.host.toLowerCase()) &&
-    listEntry.number === reference.number
+    listEntry.number === reference.number &&
+    mayAnswerAt(address, listEntry.url)
       ? listEntry
       : null;
-  const linkedReference = sourceControlClients.parseChangeRequestUrl(
-    matchingListEntry?.url ?? unavailableHostUrl ?? "",
-  )?.link;
+  const unavailableHost =
+    (unavailableHostUrl === null ? undefined : URL.parse(unavailableHostUrl)?.host) ??
+    reference.host ??
+    "";
+  const linkedUrl = matchingListEntry?.url ?? unavailableHostUrl ?? undefined;
+  const linkedReference = sourceControlClients.parseChangeRequestUrl(linkedUrl ?? "")?.link;
   useEnvironmentQuery(
     context === "page" &&
       supportsThreadPullRequests &&
@@ -469,7 +483,11 @@ export function PullRequestDetailPanel({
         reference.host.toLowerCase() === linkedReference.host.toLowerCase())
       ? pullRequestEnvironment.linkedThreads({
           environmentId,
-          input: { ...reference, ...normalizeThreadPullRequestKey(linkedReference) },
+          input: {
+            ...reference,
+            ...normalizeThreadPullRequestKey(linkedReference),
+            url: linkedUrl,
+          },
         })
       : null,
   );
@@ -516,7 +534,11 @@ export function PullRequestDetailPanel({
     coreDetail,
     detail,
     observedAt,
-  } = usePullRequestDetail(environmentId, reference, matchingListEntry, { loadActivity });
+    answeredElsewhere,
+  } = usePullRequestDetail(environmentId, reference, matchingListEntry, {
+    loadActivity,
+    url: address,
+  });
   const codeTabAvailable = detail === null || detail.capabilities.diff;
   const isTabAvailable = (value: PullRequestDetailTab) =>
     (value !== "code" || codeTabAvailable) && (value !== "guide" || reviewGuidesEnabled);
@@ -773,7 +795,7 @@ export function PullRequestDetailPanel({
     detail !== null &&
     isStackedPullRequestBase(detail.baseBranch, branchRefsQuery.data?.refs ?? []);
   const stackReference = pullRequestStackReference(detail, reference, supportsThreadPullRequests);
-  const nativeStackQuery = usePullRequestStack(environmentId, stackReference);
+  const nativeStackQuery = usePullRequestStack(environmentId, stackReference, detail?.url);
   const nativeStack = nativeStackQuery.data;
   const supportsStackActions =
     supportsThreadPullRequests &&
@@ -980,6 +1002,7 @@ export function PullRequestDetailPanel({
       environmentId,
       input: {
         ...reference,
+        url: address ?? detail?.url,
         action,
         ...mergeHeadPin(action, shownHeadSha),
         ...(method ? { mergeMethod: method } : {}),
@@ -1048,7 +1071,7 @@ export function PullRequestDetailPanel({
     setPendingAction(action);
     const commentResult = await postComment({
       environmentId,
-      input: { ...reference, body },
+      input: { ...reference, url: address ?? detail?.url, body },
     });
     if (commentResult._tag === "Failure") {
       setPendingAction(null);
@@ -1797,9 +1820,17 @@ export function PullRequestDetailPanel({
                   notice={nativeStackQuery.notice}
                   onRetry={nativeStackQuery.error ? nativeStackQuery.refresh : undefined}
                   reference={reference}
+                  url={detail.url}
                   environmentId={environmentId}
                   shownHeadSha={shownHeadSha}
-                  onSelect={onSelectPullRequest}
+                  onSelect={
+                    onSelectPullRequest &&
+                    ((target) =>
+                      onSelectPullRequest(
+                        target,
+                        siblingChangeRequestUrl(detail.url, target.number),
+                      ))
+                  }
                   mergeMethod={selectedMergeMethod}
                   stale={!nativeStackQuery.isFresh}
                   canMerge={supportsStackActions && can("merge") && allowedMergeMethods.length > 0}
@@ -2306,7 +2337,7 @@ export function PullRequestDetailPanel({
           setCondensedByTab(nextByTab);
         }}
       >
-        {detailQuery.error && !detail ? (
+        {(detailQuery.error || answeredElsewhere) && !detail ? (
           <PullRequestsUnavailableState
             {...(isPullRequestNotFound(detailQuery.failure)
               ? {
@@ -2327,7 +2358,11 @@ export function PullRequestDetailPanel({
                     },
                   )}, or this account can't see it.`,
                 }
-              : { error: detailQuery.error })}
+              : {
+                  error:
+                    detailQuery.error ??
+                    gt`No project in this environment can read ${{ host: unavailableHost }}/${{ repository: reference.repository }}.`,
+                })}
             refreshing={detailQuery.isPending}
             onRetry={refreshDetail}
             {...(unavailableHostUrl

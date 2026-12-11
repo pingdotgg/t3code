@@ -29,6 +29,7 @@ describe("thread pull request capability negotiation", () => {
         host: reference.host,
         repository: reference.repository,
         number: reference.number,
+        url: reference.url,
       },
     });
   });

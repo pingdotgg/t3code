@@ -101,6 +101,7 @@ export const pullRequests = {
                   host: pullRequest.host,
                   repository: pullRequest.repository,
                   number: pullRequest.number,
+                  ...(pullRequest.url === undefined ? {} : { url: pullRequest.url }),
                 },
         } satisfies PullRequestWatch,
       }),

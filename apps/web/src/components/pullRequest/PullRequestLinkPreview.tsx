@@ -85,6 +85,7 @@ export function PullRequestLinkPreview({
   const summary = useSharedPullRequestSummary(
     open ? target.environmentId : null,
     open ? target.input : null,
+    { url: originalUrl },
   );
   const readPreview = useAtomQueryRunner(pullRequestEnvironment.preview, {
     reportFailure: false,

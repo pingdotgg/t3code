@@ -5,6 +5,7 @@ import {
   ThreadId,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
   PullRequestOperationError,
+  PullRequestUnavailableError,
   type OrchestrationProjectShell,
   type PullRequestActionInput,
   type PullRequestDiffResult,
@@ -517,6 +518,76 @@ describe("pull request toolkit handlers", () => {
     }),
   );
 
+  // regression: the second link was dropped, so the first one's merge settled the thread
+  it.effect("links the same merge request on each web port of one hostname", () =>
+    Effect.gen(function* () {
+      const urlOn = (origin: string) => `${origin}/group/project/-/merge_requests/42`;
+      const [https, ported, http] = [
+        urlOn("https://git.example.test"),
+        urlOn("https://git.example.test:8443"),
+        urlOn("http://git.example.test"),
+      ] as const;
+      const linkTo = (url: string): ThreadPullRequestLink => ({
+        ...makeLink(42),
+        host: "git.example.test",
+        repository: "group/project",
+        url,
+      });
+      const urlsSent = (harness: {
+        readonly commands: Ref.Ref<ReadonlyArray<OrchestrationCommand>>;
+      }) =>
+        Effect.map(Ref.get(harness.commands), (commands) =>
+          commands.map((command) => ("url" in command ? command.url : null)),
+        );
+
+      const empty = yield* makeHarness();
+      expect(
+        yield* empty.call("link_pull_requests", { urls: [https, ported, http, ported] }),
+      ).toMatchObject({ linkedCount: 3 });
+      expect(yield* urlsSent(empty)).toEqual([https, ported, http]);
+
+      const linkedOnce = yield* makeHarness({ thread: makeThread([linkTo(https)]) });
+      yield* linkedOnce.call("link_pull_requests", { urls: [https, ported] });
+      yield* linkedOnce.call("link_pull_request", { url: http });
+      expect(yield* urlsSent(linkedOnce)).toEqual([ported, http]);
+
+      const linkedTwice = yield* makeHarness({
+        thread: makeThread([linkTo(https), linkTo(ported)]),
+      });
+      yield* linkedTwice.call("unlink_pull_request", { url: ported });
+      expect(yield* urlsSent(linkedTwice)).toEqual([ported]);
+      const ambiguous = yield* linkedTwice
+        .call("unlink_pull_request", {
+          host: "git.example.test",
+          repository: "group/project",
+          number: 42,
+        })
+        .pipe(Effect.flip);
+      expect(ambiguous).toMatchObject({
+        _tag: "PullRequestTargetAmbiguousError",
+        urls: [https, ported],
+      });
+      expect(yield* urlsSent(linkedTwice)).toEqual([ported]);
+
+      // The page ends between the twins, whose positions differ only in the port.
+      const paged = yield* makeHarness({
+        thread: makeThread([
+          ...Array.from({ length: 49 }, (_, index) => ({
+            ...linkTo(https),
+            number: index + 1 === 42 ? 50 : index + 1,
+            linkedAt: "2026-08-01T00:00:00.000Z",
+          })),
+          linkTo(https),
+          linkTo(ported),
+        ]),
+      });
+      const first = yield* paged.call("list_thread_pull_requests", {});
+      const second = yield* paged.call("list_thread_pull_requests", { cursor: first.nextCursor! });
+      expect(first.pullRequests.at(-1)?.url).toBe(https);
+      expect(second.pullRequests.map(({ url }) => url)).toEqual([ported]);
+    }),
+  );
+
   it.effect("unlinks every visible pull request in the given states in one call", () =>
     Effect.gen(function* () {
       const withState = (number: number, state: "open" | "closed" | "merged") => {
@@ -545,6 +616,37 @@ describe("pull request toolkit handlers", () => {
       });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         { type: "thread.pull-request.unlink", number: 1 },
+        { type: "thread.pull-request.unlink", number: 3 },
+      ]);
+    }),
+  );
+
+  // regression: a merged state read before ports were compared can be the twin's on another port
+  it.effect("leaves a link whose saved state may be another port's out of a bulk unlink", () =>
+    Effect.gen(function* () {
+      const merged = (number: number, origin: string, portChecked?: true) => {
+        const link = makeLink(number, { headBranch: `branch-${number}` });
+        return {
+          ...link,
+          host: "git.example.test",
+          url: `${origin}/t3tools/t3code/-/merge_requests/${number}`,
+          snapshot: {
+            ...link.snapshot!,
+            state: "merged" as const,
+            ...(portChecked === undefined ? {} : { portChecked }),
+          },
+        };
+      };
+      const harness = yield* makeHarness({
+        thread: makeThread([
+          merged(1, "https://git.example.test:8443"),
+          merged(2, "https://git.example.test"),
+          merged(3, "https://git.example.test:8443", true),
+        ]),
+      });
+      const result = yield* harness.call("unlink_pull_requests", { states: ["merged"] });
+      expect(result).toMatchObject({ unlinkedCount: 1, remaining: 2 });
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
         { type: "thread.pull-request.unlink", number: 3 },
       ]);
     }),
@@ -941,6 +1043,63 @@ describe("source control tools", () => {
         },
       ]);
     }),
+  );
+
+  // regression: the thread's own PR went by number, so a merge reached the twin on the port the
+  // project's remote names
+  it.effect.each([
+    { saved: ":8443", answering: ":8443", host: "git.example.test" },
+    { saved: ":8443", answering: "", host: null },
+    { saved: "", answering: ":8443", host: null },
+  ])(
+    "merges the thread's PR only on its own web port, with '$saved' saved and '$answering' answering",
+    (row) =>
+      Effect.gen(function* () {
+        const urlOn = (port: string) =>
+          `https://git.example.test${port}/acme/web/-/merge_requests/42`;
+        const actions: Array<PullRequestActionInput> = [];
+        const harness = yield* makeHarness({
+          project: makeProject({
+            canonicalKey: "git.example.test/acme/web",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "git@git.example.test:acme/web.git",
+            },
+            provider: SourceControlProviderKind.make("gitlab"),
+            displayName: "acme/web",
+            owner: "acme",
+            name: "web",
+          }),
+          thread: {
+            ...branchThread,
+            branchPullRequest: {
+              projectId: PROJECT_ID,
+              repository: "acme/web",
+              number: 42,
+              url: urlOn(row.saved),
+            },
+          },
+          pullRequests: {
+            runAction: (input) => Effect.sync(() => void actions.push(input)),
+            summary: ({ host }, options) =>
+              host === "git.example.test"
+                ? Effect.succeed({
+                    state: "merged",
+                    url: urlOn(options?.bypassCache ? row.answering : row.saved),
+                  } as never)
+                : Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" })),
+          },
+        });
+        const result = yield* harness
+          .call("pull_request_merge", { expectedHeadSha: "abc123", method: "squash" })
+          .pipe(Effect.result);
+        expect(result._tag).toBe(row.host === null ? "Failure" : "Success");
+        if (result._tag === "Success") expect(result.success.url).toBe(urlOn(row.saved));
+        expect(actions.map(({ host, url }) => ({ host, url }))).toEqual(
+          row.host === null ? [] : [{ host: row.host, url: urlOn(row.saved) }],
+        );
+      }),
   );
 
   it.effect("a stack merge pins every open layer up to the PR", () =>

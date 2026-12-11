@@ -1,3 +1,4 @@
+import { changeRequestSelectionUrl } from "@t3tools/client-runtime/change-request-links";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
@@ -63,6 +64,7 @@ export function pullRequestsSearchForRestore<S extends object>(
     number: selected.number,
     selectedProjectId: selected.projectId as ProjectId,
     ...(selected.host === undefined ? {} : { selectedHost: selected.host }),
+    selectedUrl: changeRequestSelectionUrl(selected.url),
     ...(selected.environmentId === undefined
       ? {}
       : { selectedEnvironmentId: selected.environmentId as EnvironmentId }),

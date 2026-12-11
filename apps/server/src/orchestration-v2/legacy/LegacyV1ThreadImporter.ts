@@ -1,5 +1,5 @@
 import {
-  threadPullRequestKeysEqual,
+  threadPullRequestLinkKeysEqual,
   threadPullRequestsOf,
 } from "../../sourceControl/threadPullRequests.ts";
 import {
@@ -211,7 +211,7 @@ function importedThread(row: LegacyThreadRow, importedAt: DateTime.Utc): Orchest
   const legacyLink = threadPullRequestsOf({ linkedPullRequest })[0];
   const importedPullRequests =
     legacyLink !== undefined &&
-    !pullRequests.some((link) => threadPullRequestKeysEqual(link, legacyLink))
+    !pullRequests.some((link) => threadPullRequestLinkKeysEqual(link, legacyLink))
       ? [...pullRequests, legacyLink]
       : pullRequests;
   return {

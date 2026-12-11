@@ -1,5 +1,7 @@
 import type { ThreadPullRequestLink } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { makePortQualifiedPullRequests } from "@t3tools/source-control-core/shared/portQualifiedPullRequest";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
@@ -14,17 +16,22 @@ export {
 } from "@t3tools/shared/threadPullRequests";
 export {
   pullRequestListLines,
+  threadPullRequestAddressOf,
   type PullRequestListLine,
   type ThreadCurrentPullRequest,
   type ThreadPullRequestBadge,
   type ThreadPullRequestChain,
 } from "@t3tools/source-control-core/shared/threadPullRequests";
 
+const threadPullRequests = makeThreadPullRequests(sourceControlClients);
+
 export const {
   normalizeThreadPullRequestKey,
   legacyThreadPullRequestKey,
   threadPullRequestKeysEqual,
   threadPullRequestKeyOf,
+  portQualifiedKey,
+  threadPullRequestLinkKeyOf,
   resolveThreadCurrentPullRequest,
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestChains,
@@ -32,7 +39,38 @@ export const {
   threadPullRequestsOf,
   isThreadPullRequestDismissed,
   applyThreadPullRequestLinkUpdate,
-} = makeThreadPullRequests(sourceControlClients);
+} = threadPullRequests;
+
+export const { onSameWebPort, portMatters, mayAnswerFor, checkoutsByPort, readPortQualified } =
+  makePortQualifiedPullRequests(sourceControlClients, threadPullRequests);
+
+/**
+ * Whether an answer served at `url` can be about the pull request opened at `address`. References
+ * leave the web port out, so one to it can be answered by another server on its hostname.
+ */
+export function mayAnswerAt(address: string | undefined, url: string): boolean {
+  const link =
+    address === undefined ? undefined : sourceControlClients.parseChangeRequestUrl(address)?.link;
+  return (
+    address === undefined ||
+    link === undefined ||
+    mayAnswerFor({ host: link.host, url: address }, url)
+  );
+}
+
+/** Whether the pull request at `url` is linked; one on another web port of its host is not it. */
+export function isThreadPullRequestLinked(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  url: string,
+): boolean {
+  const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
+  return (
+    parsed !== undefined &&
+    visibleThreadPullRequests(links).some((link) =>
+      threadPullRequests.threadPullRequestLinkKeysEqual(link, { ...parsed, url }),
+    )
+  );
+}
 
 const MAX_INLINE_LINKED_PULL_REQUESTS = 3;
 export const MAX_LINKED_PR_SUBTITLE_LENGTH = 44;

@@ -1,3 +1,4 @@
+import { changeRequestSelectionUrl } from "@t3tools/client-runtime/change-request-links";
 import {
   workflowReferenceIssue,
   workflowReferenceLabel,
@@ -141,6 +142,7 @@ export function useOpenReferencePage(
             repository: pullRequest.repository,
             number: pullRequest.number,
             ...(pullRequest.host === undefined ? {} : { selectedHost: pullRequest.host }),
+            selectedUrl: changeRequestSelectionUrl(reference.url ?? undefined),
             selectedProjectId: pullRequest.projectId,
             selectedEnvironmentId: environmentId,
           },
@@ -168,6 +170,7 @@ export function WorkflowReferencePanel({
       <PullRequestDetailPanel
         environmentId={environmentId}
         reference={pullRequest}
+        url={reference.url ?? undefined}
         shortcutsEnabled={false}
         getShortcutContext={shortcutContext}
       />

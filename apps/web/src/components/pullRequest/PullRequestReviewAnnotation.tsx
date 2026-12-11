@@ -233,6 +233,7 @@ export function ReviewThreadCard({
   canReact,
   environmentId,
   reference,
+  url,
   completionScope,
   pending,
   fixPending,
@@ -254,6 +255,7 @@ export function ReviewThreadCard({
   canReact: boolean;
   environmentId: EnvironmentId;
   reference: PullRequestRef;
+  url: string;
   completionScope: PullRequestCompletionScope | null;
   pending: boolean;
   fixPending?: boolean;
@@ -454,6 +456,7 @@ export function ReviewThreadCard({
                     subjectId={comment.id}
                     environmentId={environmentId}
                     reference={reference}
+                    url={url}
                     onRefresh={onReacted}
                   />
                 </div>

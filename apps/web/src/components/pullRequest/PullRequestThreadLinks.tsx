@@ -82,7 +82,7 @@ function EnabledPullRequestThreadLinks({
           input:
             parsed === null
               ? reference
-              : { ...reference, ...normalizeThreadPullRequestKey(parsed) },
+              : { ...reference, ...normalizeThreadPullRequestKey(parsed), url },
         })
       : null,
   );
@@ -134,7 +134,7 @@ function EnabledPullRequestThreadLinks({
       appAtomRegistry.refresh(
         pullRequestEnvironment.linkedThreads({
           environmentId,
-          input: { ...reference, ...normalizeThreadPullRequestKey(parsed) },
+          input: { ...reference, ...normalizeThreadPullRequestKey(parsed), url },
         }),
       );
     }

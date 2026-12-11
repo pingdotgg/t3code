@@ -112,6 +112,22 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("settles finished threads only after the user opts in", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      // A fresh install has no settings file, and an existing one lacks the key.
+      assert.isFalse(yield* fs.exists(config.settingsPath));
+      assert.isFalse((yield* service.getSettings).sidebarAutoSettleOnCompletion);
+      assert.isFalse((yield* decodeServerSettingsJson("{}")).sidebarAutoSettleOnCompletion);
+
+      yield* service.updateSettings({ sidebarAutoSettleOnCompletion: true });
+      const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
+      assert.isTrue(saved.sidebarAutoSettleOnCompletion);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {

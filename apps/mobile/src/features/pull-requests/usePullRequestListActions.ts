@@ -118,7 +118,7 @@ export function usePullRequestListActions(
             },
           )}.`,
         );
-      const result = await run({ ...target, input: { ...target.input, action } });
+      const result = await run({ ...target, input: { ...target.input, url: entry.url, action } });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       if (result.value !== undefined) return;
       onChanged(

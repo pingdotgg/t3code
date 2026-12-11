@@ -31,6 +31,8 @@ import {
 export interface FilesViewedTarget {
   readonly environmentId: EnvironmentId;
   readonly reference: PullRequestRef;
+  /** The address the files are shown for, which the server checks before it writes. */
+  readonly url: string;
 }
 
 type FilesViewedBatch = ReadonlyArray<{
@@ -201,7 +203,7 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
       const key = filesViewedScopeKey(target);
       const cached = handles.get(key);
       if (cached !== undefined) return cached;
-      const owned = { environmentId: target.environmentId, reference: { ...target.reference } };
+      const owned = { ...target, reference: { ...target.reference } };
       const handle: FilesViewedScopeHandle = {
         subscribe: (listener) => acquire(key, owned, handle, listener),
         getSnapshot: () => scopes.get(key)?.overlay ?? NO_OVERLAY,
@@ -219,7 +221,7 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
   };
 }
 
-function filesViewedScopeKey({ environmentId, reference }: FilesViewedTarget): string {
+function filesViewedScopeKey({ environmentId, reference, url }: FilesViewedTarget): string {
   return JSON.stringify([
     environmentId,
     reference.projectId,
@@ -228,6 +230,7 @@ function filesViewedScopeKey({ environmentId, reference }: FilesViewedTarget): s
     reference.allowStale ?? null,
     reference.repository,
     reference.number,
+    url,
   ]);
 }
 
@@ -238,11 +241,11 @@ const filesViewedStore = createFilesViewedStore({
   flushDelayMs: 400,
   subscribeAnswers: ({ environmentId, reference }, onAnswer) =>
     subscribePullRequestFilesViewedAnswers({ environmentId, input: reference }, onAnswer),
-  send: ({ environmentId, reference }, files) =>
+  send: ({ environmentId, reference, url }, files) =>
     runAtomCommand(
       appAtomRegistry,
       pullRequestEnvironment.setFilesViewed,
-      { environmentId, input: { ...reference, files } },
+      { environmentId, input: { ...reference, url, files } },
       { reportFailure: false },
     ),
   refresh: (target) => appAtomRegistry.refresh(filesViewedAtom(target)),

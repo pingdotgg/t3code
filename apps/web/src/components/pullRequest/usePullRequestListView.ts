@@ -1,3 +1,4 @@
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -171,7 +172,10 @@ export function usePullRequestScope(
           repository: search.repository,
           number: search.number,
           projectId: selectedProject.id,
-          ...(selectedUrl ? { url: selectedUrl, revealUrl: selectedUrl } : {}),
+          ...(selectedUrl ? { url: selectedUrl } : {}),
+          ...(selectedUrl && parsePullRequestAnchor(selectedUrl) !== null
+            ? { revealUrl: selectedUrl }
+            : {}),
           ...(selectedHost ? { host: selectedHost } : {}),
         }
       : null;

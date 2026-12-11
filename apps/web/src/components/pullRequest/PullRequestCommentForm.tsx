@@ -102,6 +102,7 @@ export function PullRequestCommentForm({
       environmentId,
       input: {
         ...reference,
+        url: detail.url,
         body: trimmed,
       },
     });

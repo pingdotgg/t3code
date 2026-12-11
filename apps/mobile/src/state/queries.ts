@@ -1,6 +1,6 @@
 import {
   legacyThreadPullRequestKey,
-  threadPullRequestKeyOf,
+  threadPullRequestLinkKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   composerPullRequestsFromLinks,
@@ -166,7 +166,7 @@ export function useComposerPullRequestSearch(input: {
     if (input.query === null || input.projectId === null || input.repository === null) return [];
     if (/^\d*$/.test(input.query)) {
       return filterComposerPullRequestMatches({
-        keyOf: threadPullRequestKeyOf,
+        keyOf: threadPullRequestLinkKeyOf,
         entries: ready ? [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])] : [],
         linked,
         projectId: input.projectId,
@@ -177,7 +177,7 @@ export function useComposerPullRequestSearch(input: {
     }
     if (!ready) {
       return withLinkedComposerPullRequestsFirst({
-        keyOf: threadPullRequestKeyOf,
+        keyOf: threadPullRequestLinkKeyOf,
         matches: [],
         linked,
         query: input.query,
@@ -199,11 +199,11 @@ export function useComposerPullRequestSearch(input: {
     );
     const unique = new Map<string, (typeof found)[number]>();
     for (const entry of found) {
-      const key = threadPullRequestKeyOf(entry);
+      const key = threadPullRequestLinkKeyOf(entry);
       if (!unique.has(key)) unique.set(key, entry);
     }
     return withLinkedComposerPullRequestsFirst({
-      keyOf: threadPullRequestKeyOf,
+      keyOf: threadPullRequestLinkKeyOf,
       matches: [...unique.values()].sort((left, right) =>
         right.updatedAt.localeCompare(left.updatedAt),
       ),

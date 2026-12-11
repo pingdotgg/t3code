@@ -67,6 +67,7 @@ export function PullRequestReviewForm({
   environmentId,
   active,
   reference,
+  url,
   headSha,
   completionScope,
   term,
@@ -82,6 +83,7 @@ export function PullRequestReviewForm({
   /** False while the form stays mounted but hidden; dictation is cancelled then. */
   active: boolean;
   reference: PullRequestRef;
+  url: string;
   /** The head on screen, which the review is pinned to. */
   headSha: string | undefined;
   completionScope: PullRequestCompletionScope | null;
@@ -134,6 +136,7 @@ export function PullRequestReviewForm({
       environmentId,
       input: {
         ...reference,
+        url,
         ...(headSha === undefined ? {} : { expectedHeadSha: headSha }),
         verdict: verdict.value,
         body: submittedBody,

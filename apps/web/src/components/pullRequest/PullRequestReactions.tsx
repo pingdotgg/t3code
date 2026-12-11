@@ -163,6 +163,7 @@ export function PullRequestReactionBar({
   subjectId,
   environmentId,
   reference,
+  url,
   onRefresh,
   className,
 }: {
@@ -172,6 +173,7 @@ export function PullRequestReactionBar({
   readonly subjectId?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly reference: PullRequestRef;
+  readonly url: string;
   readonly onRefresh: () => void;
   readonly className?: string | undefined;
 }) {
@@ -188,6 +190,7 @@ export function PullRequestReactionBar({
           environmentId,
           input: {
             ...reference,
+            url,
             ...(subjectId === undefined ? {} : { subjectId }),
             content,
             reacted,

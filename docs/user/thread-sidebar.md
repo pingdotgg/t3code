@@ -79,6 +79,7 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web, deskt
 ### Settlement rules and hooks
 
 - **Automatic settlement**: By default, environments settle threads after 7 days of inactivity or when their linked PR merges/closes (even while your apps are closed). Active work, pending questions/approvals, and waited-on background work block auto-settlement. Configure rules in **Settings → Threads** (per environment or **All environments**), including **Keep threads with a PR**.
+- **Auto-settle completed threads** (off by default): Settles a thread when the agent's last message says the work is finished and asks nothing of you. Messages that plainly leave something open, such as a question or a next step, keep their thread. Your text generation model (**Settings → Threads → Text generation model**) reads the rest once per turn and decides; if it is unsure or unavailable, or the message is longer than 16,000 characters, the thread stays open. An open PR, a snooze, or a command the agent left running also keeps the thread. It covers only turns that finish after you turn it on or the server starts.
 - **Per-thread override**: Open a thread's menu → **Auto-settle behavior → Never** to exempt a single thread.
 - **Drag-to-settle** (web/desktop): Press and drag down/up from a thread's **Settle**, **Un-settle**, or **Wake** button to act on a contiguous range (`Esc` cancels).
 - **Offline settle/snooze**: Queues locally (**Pending** / **Waiting to sync**) and syncs on reconnect; remote changes take precedence if the thread changed in the meantime.

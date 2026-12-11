@@ -788,7 +788,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       startDescriptionSave(draft, { url: detail.url, observedAt }, body),
     );
     descriptionSavesRunning.current += 1;
-    const result = await update({ environmentId, input: { ...reference, body } });
+    const result = await update({ environmentId, input: { ...reference, url: detail.url, body } });
     descriptionSavesRunning.current -= 1;
     const saved = result._tag === "Success";
     setDescriptionDraft((draft) => settleDescriptionSave(draft, key, saved));
@@ -824,7 +824,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       setCommentSaving(true);
       const result = await updateComment({
         environmentId,
-        input: { ...reference, commentId: comment.id, kind: comment.kind, body },
+        input: { ...reference, url: detail.url, commentId: comment.id, kind: comment.kind, body },
       });
       setCommentSaving(false);
       if (result._tag === "Failure") {
@@ -844,6 +844,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       subjectId={comment.id}
       environmentId={environmentId}
       reference={reference}
+      url={detail.url}
       onRefresh={onRefresh}
     />
   );
@@ -1060,6 +1061,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                   searchable={detail.capabilities.reviewers.searchCandidates === true}
                   environmentId={environmentId}
                   reference={reference}
+                  url={detail.url}
                   allowed={detail.viewerPermissions.requestReviewers}
                 />
               ) : null}
@@ -1087,6 +1089,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                   <PullRequestLabelPicker
                     environmentId={environmentId}
                     reference={reference}
+                    url={detail.url}
                     allowed={detail.viewerPermissions.labels !== false}
                   />
                 ) : null}

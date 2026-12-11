@@ -10,7 +10,8 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   pullRequestListLines,
   resolveThreadPullRequestChains,
-  threadPullRequestKeyOf,
+  threadPullRequestAddressOf,
+  threadPullRequestLinkKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useMessages } from "gt-react";
 import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
@@ -61,7 +62,7 @@ function ThreadDetailsPrLinkRow({
       ? null
       : (findProjectOnChangeRequestHost(
           projects.filter((candidate) => candidate.environmentId === environmentId),
-          parsed,
+          { ...parsed, url: link.url },
         ) ?? null);
   const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
@@ -106,9 +107,7 @@ function ThreadDetailsPrRows({
             environmentId: threadRef.environmentId,
             input: {
               threadId: threadRef.threadId,
-              host: link.host,
-              repository: link.repository,
-              number: link.number,
+              ...threadPullRequestAddressOf(link),
               watching: false,
             },
           });
@@ -118,7 +117,9 @@ function ThreadDetailsPrRows({
       ? []
       : pullRequestListLines(resolveThreadPullRequestChains(links))
           .map((line) => line.link)
-          .filter((link) => threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(currentLink));
+          .filter(
+            (link) => threadPullRequestLinkKeyOf(link) !== threadPullRequestLinkKeyOf(currentLink),
+          );
   if (rest.length === 0) return currentRow;
 
   return (
@@ -128,7 +129,7 @@ function ThreadDetailsPrRows({
         <div data-thread-details-pr-list className="flex flex-col">
           {rest.map((link) => (
             <ThreadDetailsPrLinkRow
-              key={threadPullRequestKeyOf(link)}
+              key={threadPullRequestLinkKeyOf(link)}
               environmentId={row.environmentId}
               projectId={projectId}
               link={link}
@@ -179,13 +180,19 @@ export function ThreadDetailsThreadPrRows({
     currentLink === null
       ? undefined
       : sourceControlClients.parseChangeRequestUrl(currentLink.url)?.link;
+  const linked =
+    parsed === undefined || currentLink === null ? null : { ...parsed, url: currentLink.url };
   // Merge settings belong to the project holding the linked repository, the thread's own first.
   const rowProject =
-    parsed === undefined || (project !== null && findProjectForChangeRequest([project], parsed))
+    linked === null
       ? project
       : (findProjectForChangeRequest(
-          projects.filter((candidate) => candidate.environmentId === threadRef.environmentId),
-          parsed,
+          projects
+            .filter((candidate) => candidate.environmentId === threadRef.environmentId)
+            .sort(
+              (left, right) => Number(right.id === project?.id) - Number(left.id === project?.id),
+            ),
+          linked,
         ) ?? project);
   if (number === undefined || url === undefined) return null;
   return (

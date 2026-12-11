@@ -279,6 +279,7 @@ import {
   PullRequestRoutingIdentityInput,
   PullRequestRoutingIdentityResult,
   PullRequestStack,
+  PullRequestLinkedThreadsInput,
   PullRequestLinkedThreadsResult,
   PullRequestSummary,
   PullRequestReviewerCandidateList,
@@ -1397,7 +1398,7 @@ const WsPullRequestsStackRpc = Rpc.make(WS_METHODS.pullRequestsStack, {
 });
 
 const WsPullRequestsLinkedThreadsRpc = Rpc.make(WS_METHODS.pullRequestsLinkedThreads, {
-  payload: PullRequestRef,
+  payload: PullRequestLinkedThreadsInput,
   success: PullRequestLinkedThreadsResult,
   error: PullRequestRpcError,
 });

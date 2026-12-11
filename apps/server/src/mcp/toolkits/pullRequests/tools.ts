@@ -41,6 +41,7 @@ import {
   PullRequestHostRequiredError,
   PullRequestUrlUnavailableError,
   PullRequestRepositoryInvalidError,
+  PullRequestTargetAmbiguousError,
 } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
@@ -200,6 +201,7 @@ export const PullRequestToolError = Schema.Union([
   PullRequestHostRequiredError,
   PullRequestUrlUnavailableError,
   PullRequestRepositoryInvalidError,
+  PullRequestTargetAmbiguousError,
   PullRequestThreadRequiredError,
   PullRequestLinkFailedError,
   PullRequestUnlinkFailedError,

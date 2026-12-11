@@ -91,6 +91,7 @@ describe("scopedServerSettings", () => {
         label: "Mac",
         serverConfig: makeConfig({
           sidebarAutoSettleOnMerge: true,
+          sidebarAutoSettleOnCompletion: true,
           sidebarAutoSettleAfterDays: 7,
         }),
       },
@@ -116,7 +117,11 @@ describe("scopedServerSettings", () => {
         settings: t.settings,
       })),
     );
-    expect(sync.patch).toEqual({ sidebarAutoSettleAfterDays: 7, sidebarAutoSettleOnMerge: true });
+    expect(sync.patch).toEqual({
+      sidebarAutoSettleAfterDays: 7,
+      sidebarAutoSettleOnMerge: true,
+      sidebarAutoSettleOnCompletion: true,
+    });
     expect(sync.mismatches.map((m) => m.label)).toEqual(["Linux"]);
   });
 

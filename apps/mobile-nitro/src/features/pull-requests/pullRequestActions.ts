@@ -98,6 +98,7 @@ export function usePullRequestAction(
   const [busy, setBusy] = useState(false);
   const term = changeRequestTerm(pr?.provider);
   const canWrite = permissions.canWrite;
+  const url = pr?.url;
   const available = useCallback(
     (action: PullRequestAction) =>
       pr !== null && !busy && canWrite && canPerformPullRequestAction(pr, action),
@@ -114,7 +115,7 @@ export function usePullRequestAction(
         pullRequests.runAction,
         {
           ...target,
-          input: { ...target.input, action, ...(updateMethod ? { updateMethod } : {}) },
+          input: { ...target.input, url, action, ...(updateMethod ? { updateMethod } : {}) },
         },
         { reportFailure: false },
       );
@@ -132,7 +133,7 @@ export function usePullRequestAction(
       }
       refreshPullRequest(params);
     },
-    [available, params, term],
+    [available, params, term, url],
   );
   const confirm = useCallback(
     (action: PullRequestAction, title: string, message: string) =>

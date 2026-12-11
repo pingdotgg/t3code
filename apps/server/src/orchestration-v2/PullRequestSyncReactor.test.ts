@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   PullRequestOperationError,
+  PullRequestUnavailableError,
   RunId,
   ThreadId,
   TurnItemId,
@@ -470,6 +471,7 @@ describe("PullRequestSyncReactor", () => {
               host: "github.com",
               repository: "owner/repository",
               number: 42,
+              readUrl: "https://github.com/owner/repository/pull/42",
               snapshot: {
                 state: "open",
                 title: "Ship it",
@@ -518,6 +520,141 @@ describe("PullRequestSyncReactor", () => {
             [ThreadId.make("two"), "Owner/Repository"],
           ],
         );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect.each([
+    { route: "pull", other: "https://git.example.test:8443", portedServer: "reachable" },
+    {
+      route: "-/merge_requests",
+      other: "https://git.example.test:8443",
+      portedServer: "reachable",
+    },
+    {
+      route: "-/merge_requests",
+      other: "https://git.example.test:8443",
+      portedServer: "known by hostname alone",
+    },
+    {
+      route: "-/merge_requests",
+      other: "http://git.example.test",
+      portedServer: "known by hostname alone",
+    },
+  ])(
+    "keeps a merge on the default port off the same $route path on $other, $portedServer",
+    ({ route, other, portedServer }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const urlOn = (origin: string) => `${origin}/owner/repository/${route}/42`;
+        const linkOn = (origin: string) =>
+          makeLink(42, { state: "open" }, { host: "git.example.test", url: urlOn(origin) });
+        const defaultOrigin = "https://git.example.test";
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([
+            makeThread("default", { pullRequests: [linkOn(defaultOrigin)] }),
+            makeThread("ported", { pullRequests: [linkOn(other)] }),
+          ]),
+          summary: (input) =>
+            input.host === "git.example.test"
+              ? Effect.succeed(
+                  makeSummary(input, {
+                    url: urlOn(defaultOrigin),
+                    state: "merged",
+                    mergedAt: NOW,
+                  }),
+                )
+              : portedServer === "reachable"
+                ? // A server's configured address can leave out the port it is reached on.
+                  Effect.succeed(makeSummary(input, { url: urlOn(defaultOrigin), title: "Ported" }))
+                : Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" })),
+        });
+
+        yield* Effect.gen(function* () {
+          yield* startAndSweep(fixture);
+
+          assert.deepStrictEqual(
+            (yield* Ref.get(fixture.syncCommands))
+              .map(({ threadId, snapshot, url }) => [threadId, snapshot.state, url].join(" "))
+              .sort(),
+            // An empty address keeps the link's own, whose port routes its next read.
+            portedServer === "reachable"
+              ? ["default merged ", "ported open "]
+              : ["default merged "],
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  // regression: older versions replaced a link's :8443 address with the default port's, and the
+  // re-read of that other server then vouched for it, which settled the thread
+  it.effect("never vouches for a link saved before ports were compared, even after a re-read", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const merged = { state: "merged", mergedAt: NOW } as const;
+      const onHost = (number: number, host: string) => ({
+        host: "git.example.test",
+        url: `https://${host}/owner/repository/pull/${number}`,
+      });
+      const invalidated = new Set<string | undefined>();
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([
+          makeThread("wrong-state", {
+            pullRequests: [makeLink(42, merged, onHost(42, "git.example.test:8443"))],
+          }),
+          makeThread("replaced-address", {
+            pullRequests: [
+              makeLink(42, merged, onHost(42, "git.example.test")),
+              // Derived from the address above, so it is in doubt too.
+              makeLink(43, null, { ...onHost(43, "git.example.test"), source: "stack" }),
+            ],
+          }),
+          makeThread("new", { pullRequests: [makeLink(44, null, onHost(44, "git.example.test"))] }),
+          makeThread("checked", {
+            pullRequests: [
+              makeLink(45, { ...merged, portChecked: true }, onHost(45, "git.example.test")),
+            ],
+          }),
+          makeThread("public", { pullRequests: [makeLink(46, merged)] }),
+        ]),
+        invalidate: ({ reference }) => Effect.sync(() => void invalidated.add(reference?.host)),
+        // Until it is invalidated, the service serves the merge it holds.
+        summary: (input) =>
+          Effect.sync(() =>
+            makeSummary(input, {
+              title: "Read again",
+              url: `https://${input.host}/owner/repository/pull/${input.number}`,
+              ...(input.host === "git.example.test:8443" && invalidated.has(input.host)
+                ? {}
+                : merged),
+            }),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+
+        assert.deepStrictEqual(
+          (yield* Ref.get(fixture.syncCommands))
+            .map(({ threadId, number, snapshot }) =>
+              [threadId, number, snapshot.state, snapshot.portChecked ?? "in doubt"].join(" "),
+            )
+            .sort(),
+          [
+            "new 44 merged true",
+            "replaced-address 42 merged in doubt",
+            "replaced-address 43 merged in doubt",
+            "wrong-state 42 open in doubt",
+          ],
+        );
+
+        // The doubt stays, so a finished one must not be read again on every slow sweep.
+        const readsOf42 = Ref.get(fixture.summaryCalls).pipe(
+          Effect.map((calls) => calls.filter(({ number }) => number === 42).length),
+        );
+        assert.strictEqual(yield* readsOf42, 2);
+        yield* sweepFor(fixture, reactor, 16);
+        assert.strictEqual(yield* readsOf42, 2);
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
@@ -1067,6 +1204,15 @@ describe("PullRequestSyncReactor", () => {
       linked: [3],
     },
     {
+      // regression: the second twin was dropped, so the first one's merge settled the thread
+      name: "the same merge request number on two web ports of one hostname",
+      input:
+        "git -C standard push && glab mr create --fill --yes && cd ../ported && glab mr create --fill --yes",
+      output:
+        "https://git.example.test/owner/repository/-/merge_requests/3\nhttps://git.example.test:8443/owner/repository/-/merge_requests/3\n",
+      linked: [3, 3],
+    },
+    {
       name: "a create whose quoted heredoc body has a lone quote and mentions a listing command",
       input:
         'gh pr create --title "x" --body "$(cat <<\'EOF\'\nA 5" margin; see gh pr status\nuses gh api\nEOF\n)"',
@@ -1139,6 +1285,9 @@ describe("PullRequestSyncReactor", () => {
           links.map((command) => [command.threadId, command.number, command.source]),
           linked.map((number) => [child, number, "created"]),
         );
+        // A shared command ID would drop the later link as a repeat.
+        assert.strictEqual(new Set(links.map(({ commandId }) => commandId)).size, linked.length);
+        assert.strictEqual(new Set(links.map(({ url }) => url)).size, linked.length);
       }).pipe(Effect.provide(fixture.layer));
     }),
   );

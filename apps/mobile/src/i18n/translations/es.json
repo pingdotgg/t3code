@@ -2827,6 +2827,8 @@
   "a2311e0445c5d648": "Pospone los hilos hasta que se restablezcan sus límites de uso. Activa la reanudación automática para que el agente continúe tras el restablecimiento.",
   "c3f360650bc87130": "Resolver automáticamente",
   "b30df6c651944a20": "Resolver automáticamente los hilos fusionados",
+  "f9ac2fb654ed80d2": "Resolver automáticamente los hilos completados",
+  "e0765eb87d72e131": "Resuelve un hilo cuando el último mensaje del agente dice que el trabajo está terminado y no te pide nada. Una pull request abierta lo mantiene.",
   "2cbe9321e5d8acd4": "Resolver automáticamente los hilos inactivos",
   "0aa9a814847ee5cd": "Inactive days",
   "330452831840724c": "Entre entornos",

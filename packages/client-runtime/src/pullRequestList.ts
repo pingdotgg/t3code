@@ -14,6 +14,7 @@ import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
+import { portQualifiedKey } from "./threadPullRequests.ts";
 
 /** A pull request list's saved filters, per environment scope. */
 export const PullRequestListControls = Schema.Struct({
@@ -87,9 +88,13 @@ export function pullRequestProjectChoices<
 }
 
 export function pullRequestListKey(
-  item: Pick<PullRequestListEntry, "host" | "repository" | "number">,
+  item: Pick<PullRequestListEntry, "host" | "repository" | "number"> & {
+    readonly url?: string | undefined;
+  },
 ) {
-  return `${item.host.toLowerCase()}:${item.repository.toLowerCase()}:${item.number}`;
+  // Rows name their host without its web port, so two servers on one host would share a key.
+  const { host } = item.url === undefined ? item : portQualifiedKey(item, item.url);
+  return `${host.toLowerCase()}:${item.repository.toLowerCase()}:${item.number}`;
 }
 
 const FILTER_CHOICE_LIMIT = 100;

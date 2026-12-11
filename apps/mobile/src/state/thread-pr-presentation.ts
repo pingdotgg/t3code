@@ -15,6 +15,7 @@ import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
+  onSameWebPort,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { msg, select, part, plural } from "gt-react-native";
@@ -397,7 +398,10 @@ export function rememberBounded<V>(
   return next;
 }
 
-/** The newest summary held for `pullRequest`, matched strictly by host, repository and number. */
+/**
+ * The newest summary held for `pullRequest`, matched strictly by host, repository and number. None
+ * when those name pull requests on two web ports of the host, as nothing here says which is meant.
+ */
 export function knownPullRequestSummary(
   pullRequest: ThreadPullRequestKey,
   threads: Iterable<Pick<EnvironmentThreadShell, "projectId" | "pullRequests">>,
@@ -407,9 +411,11 @@ export function knownPullRequestSummary(
   let newest:
     | { readonly summary: PullRequestSummary; readonly updatedAt: number; readonly readAt: number }
     | undefined;
+  let ambiguous = false;
   // Checks and reviews change without moving `updatedAt`, so equal versions prefer the later read.
   const consider = (summary: PullRequestSummary, readAt = Number.NEGATIVE_INFINITY) => {
     const updatedAt = Date.parse(summary.updatedAt);
+    ambiguous ||= newest !== undefined && !onSameWebPort(newest.summary.url, summary.url);
     if (
       newest === undefined ||
       updatedAt > newest.updatedAt ||
@@ -444,5 +450,5 @@ export function knownPullRequestSummary(
       );
     }
   }
-  return newest?.summary;
+  return ambiguous ? undefined : newest?.summary;
 }

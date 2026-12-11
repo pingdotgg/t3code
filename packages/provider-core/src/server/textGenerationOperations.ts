@@ -10,6 +10,7 @@ import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
+  buildCompletionVerdictPrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
   buildThreadTitlePrompt,
@@ -221,6 +222,18 @@ export function fromRunner(
       });
     });
 
+  const generateCompletionVerdict: ProviderTextGeneration["generateCompletionVerdict"] = Effect.fn(
+    `${name}.generateCompletionVerdict`,
+  )(function* (input) {
+    const generated = yield* run({
+      operation: "generateCompletionVerdict",
+      cwd: input.cwd,
+      modelSelection: input.modelSelection,
+      ...buildCompletionVerdictPrompt(input),
+    });
+    return { finished: generated.answer === "yes" };
+  });
+
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -240,5 +253,6 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateCompletionVerdict,
   } satisfies ProviderTextGeneration;
 }

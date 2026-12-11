@@ -46,6 +46,11 @@ export const ThreadPullRequestSnapshot = Schema.Struct({
   isDraft: Schema.Boolean,
   updatedAt: Schema.NullOr(IsoDateTime),
   syncedAt: IsoDateTime,
+  /**
+   * Set when the read compared web ports, on a hostname two servers can share. Absent there, the
+   * state and the link's address may be the other server's: older versions did not compare them.
+   */
+  portChecked: Schema.optional(Schema.Boolean),
   closedAt: Schema.optional(Schema.NullOr(Schema.String)),
   mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
   author: Schema.optional(Schema.NullOr(PullRequestActor)),

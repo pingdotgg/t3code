@@ -114,6 +114,8 @@ interface HarnessOptions {
   readonly project?: OrchestrationProjectShell | null;
   readonly readFailure?: PullRequestService.PullRequestError;
   readonly readState?: PullRequestSummary["state"];
+  /** Reads naming a port fail, as for projects known by hostname, where another server answers. */
+  readonly portUnknown?: boolean;
   readonly readChecksState?: PullRequestSummary["checksState"];
   /** Holds only the first project lookup, so a later call can finish first. */
   readonly holdProject?: {
@@ -173,19 +175,21 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
           Effect.andThen(() =>
             options.readFailure !== undefined
               ? Effect.fail(options.readFailure)
-              : Effect.succeed({
-                  ...input,
-                  provider: SourceControlProviderKind.make("github"),
-                  title: "Pull request",
-                  url: `https://github.com/${input.repository}/pull/${input.number}`,
-                  state: options.readState ?? "open",
-                  ...(options.readChecksState !== undefined && {
-                    checksState: options.readChecksState,
+              : options.portUnknown === true && input.host?.includes(":")
+                ? Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }))
+                : Effect.succeed({
+                    ...input,
+                    provider: SourceControlProviderKind.make("github"),
+                    title: "Pull request",
+                    url: `https://github.com/${input.repository}/pull/${input.number}`,
+                    state: options.readState ?? "open",
+                    ...(options.readChecksState !== undefined && {
+                      checksState: options.readChecksState,
+                    }),
+                    headBranch: "feature",
+                    baseBranch: "main",
+                    updatedAt: "2026-08-20T00:00:00.000Z",
                   }),
-                  headBranch: "feature",
-                  baseBranch: "main",
-                  updatedAt: "2026-08-20T00:00:00.000Z",
-                }),
           ),
         ),
     }),
@@ -292,6 +296,43 @@ describe("PullRequestWatchService", () => {
         { type: "thread.pull-request.watch", number: 3, watching: true },
         { type: "thread.pull-request.watch", number: 3, watching: false },
       ]);
+    }),
+  );
+
+  // regression: the read left out the port, so the default port's merged MR answered for this one
+  it.effect("watches an MR on :8443 whose twin on the default port is merged", () =>
+    Effect.gen(function* () {
+      const urlOn = (host: string) => `https://${host}/group/project/-/merge_requests/42`;
+      const linkTo = (host: string) =>
+        makeLink(42, {
+          host: "git.example.test",
+          repository: "group/project",
+          url: urlOn(host),
+          headBranch: "feature",
+        });
+      const ported = urlOn("git.example.test:8443");
+      const cases: ReadonlyArray<ReadonlyArray<ThreadPullRequestLink>> = [
+        [],
+        [linkTo("git.example.test"), linkTo("git.example.test:8443")],
+      ];
+      for (const links of cases) {
+        const harness = yield* makeHarness({
+          thread: makeThread(links),
+          readState: "merged",
+          portUnknown: true,
+        });
+        yield* harness.setWatching(true, { url: ported });
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.pull-request.watch", watching: true, link: { url: ported } },
+        ]);
+      }
+
+      const twins = yield* makeHarness({ thread: makeThread(cases[1]!) });
+      const ambiguous = yield* twins
+        .setWatching(false, { host: "git.example.test", repository: "group/project", number: 42 })
+        .pipe(Effect.flip);
+      expect(ambiguous).toMatchObject({ _tag: "PullRequestTargetAmbiguousError" });
+      expect(yield* Ref.get(twins.commands)).toEqual([]);
     }),
   );
 

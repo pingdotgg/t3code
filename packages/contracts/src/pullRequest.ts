@@ -462,6 +462,17 @@ export const PullRequestRef = Schema.Struct({
 });
 export type PullRequestRef = typeof PullRequestRef.Type;
 
+/**
+ * The pull request a write changes. `host` can leave its web port out, and another server can
+ * answer on that hostname, so a write with a `url` goes only where a fresh read answers on that
+ * URL's port. Older clients send none.
+ */
+export const PullRequestWriteRef = Schema.Struct({
+  ...PullRequestRef.fields,
+  url: Schema.optional(TrimmedNonEmptyString),
+});
+export type PullRequestWriteRef = typeof PullRequestWriteRef.Type;
+
 /** `query` asks the host for matches past the first page of candidates. */
 export const PullRequestReviewerCandidatesInput = Schema.Struct({
   ...PullRequestRef.fields,
@@ -491,6 +502,13 @@ export const PullRequestRoutingResult = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
 });
 export type PullRequestRoutingResult = typeof PullRequestRoutingResult.Type;
+
+export const PullRequestLinkedThreadsInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  /** The pull request's address: leaves out threads linking its twin on another port of the host. */
+  url: Schema.optional(TrimmedNonEmptyString),
+});
+export type PullRequestLinkedThreadsInput = typeof PullRequestLinkedThreadsInput.Type;
 
 export const PullRequestLinkedThreadsResult = Schema.Struct({
   threads: Schema.Array(
@@ -830,7 +848,7 @@ export type PullRequestChangeBreakdown = typeof PullRequestChangeBreakdown.Type;
 const MAX_FILES_VIEWED_PRESSES = 500;
 
 export const PullRequestSetFilesViewedInput = Schema.Struct({
-  ...PullRequestRef.fields,
+  ...PullRequestWriteRef.fields,
   files: Schema.Array(
     Schema.Struct({
       path: FilePath,
@@ -854,7 +872,7 @@ export const PullRequestActionInput = Schema.Struct({
   expectedStackHeads: Schema.optional(Schema.Array(PullRequestStackHead)),
   /** Merges refuse when the head commit is no longer this one. */
   expectedHeadSha: Schema.optional(TrimmedNonEmptyString),
-  ...PullRequestRef.fields,
+  ...PullRequestWriteRef.fields,
   action: PullRequestAction,
   mergeMethod: Schema.optional(PullRequestMergeMethod),
   updateMethod: Schema.optional(PullRequestUpdateMethod),
@@ -867,13 +885,13 @@ export type PullRequestActionInput = typeof PullRequestActionInput.Type;
 const CommentBody = Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(65_536));
 
 export const PullRequestCommentInput = Schema.Struct({
-  ...PullRequestRef.fields,
+  ...PullRequestWriteRef.fields,
   body: CommentBody,
 });
 export type PullRequestCommentInput = typeof PullRequestCommentInput.Type;
 
 export const PullRequestUpdateInput = Schema.Struct({
-  ...PullRequestRef.fields,
+  ...PullRequestWriteRef.fields,
   title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
   body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
   maintainerCanModify: Schema.optional(Schema.Boolean),
@@ -882,7 +900,7 @@ export type PullRequestUpdateInput = typeof PullRequestUpdateInput.Type;
 
 /** Comment kind selects the endpoint; GitHub uses separate mutations for conversation and line comments. */
 export const PullRequestCommentUpdateInput = Schema.Struct({
-  ...PullRequestRef.fields,
+  ...PullRequestWriteRef.fields,
   commentId: TrimmedNonEmptyString,
   kind: Schema.Literals(["issue-comment", "review-comment"]),
   body: CommentBody,
@@ -922,7 +940,7 @@ export const PullRequestReviewCommentDraft = Schema.Struct({
 export type PullRequestReviewCommentDraft = typeof PullRequestReviewCommentDraft.Type;
 
 export const PullRequestSubmitReviewInput = Schema.Struct({
-  ...PullRequestRef.fields,
+  ...PullRequestWriteRef.fields,
   /** Reviews refuse when the head commit is no longer this one. */
   expectedHeadSha: Schema.optional(TrimmedNonEmptyString),
   verdict: PullRequestReviewVerdict,
@@ -947,21 +965,21 @@ export const PullRequestThreadCommentsResult = Schema.Struct({
 export type PullRequestThreadCommentsResult = typeof PullRequestThreadCommentsResult.Type;
 
 export const PullRequestThreadReplyInput = Schema.Struct({
-  ...PullRequestRef.fields,
+  ...PullRequestWriteRef.fields,
   threadId: TrimmedNonEmptyString,
   body: CommentBody,
 });
 export type PullRequestThreadReplyInput = typeof PullRequestThreadReplyInput.Type;
 
 export const PullRequestThreadResolutionInput = Schema.Struct({
-  ...PullRequestRef.fields,
+  ...PullRequestWriteRef.fields,
   threadId: TrimmedNonEmptyString,
   resolved: Schema.Boolean,
 });
 export type PullRequestThreadResolutionInput = typeof PullRequestThreadResolutionInput.Type;
 
 export const PullRequestReactionInput = Schema.Struct({
-  ...PullRequestRef.fields,
+  ...PullRequestWriteRef.fields,
   subjectId: Schema.optional(TrimmedNonEmptyString),
   content: PullRequestReactionContent,
   reacted: Schema.Boolean,
@@ -972,7 +990,7 @@ export type PullRequestReactionInput = typeof PullRequestReactionInput.Type;
 export const PULL_REQUEST_CHANGE_BATCH_LIMIT = 25;
 
 export const PullRequestReviewerRequestInput = Schema.Struct({
-  ...PullRequestRef.fields,
+  ...PullRequestWriteRef.fields,
   reviewers: Schema.Array(
     Schema.Struct({ id: TrimmedNonEmptyString, kind: PullRequestReviewerKind }),
   ).check(Schema.isMinLength(1), Schema.isMaxLength(PULL_REQUEST_CHANGE_BATCH_LIMIT)),
@@ -981,7 +999,7 @@ export const PullRequestReviewerRequestInput = Schema.Struct({
 export type PullRequestReviewerRequestInput = typeof PullRequestReviewerRequestInput.Type;
 
 export const PullRequestLabelChangeInput = Schema.Struct({
-  ...PullRequestRef.fields,
+  ...PullRequestWriteRef.fields,
   labels: Schema.Array(TrimmedNonEmptyString).check(
     Schema.isMinLength(1),
     Schema.isMaxLength(PULL_REQUEST_CHANGE_BATCH_LIMIT),

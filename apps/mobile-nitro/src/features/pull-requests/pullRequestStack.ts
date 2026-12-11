@@ -33,6 +33,7 @@ export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDe
   const supported = linkMode === "multiple" && pr?.capabilities.stacks === true;
   const host =
     params.host ?? (pr ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link.host : undefined);
+  const url = pr?.url;
   const reference = useMemo(
     () => ({ ...pullRequestTarget(params).input, ...(host ? { host } : {}) }),
     [params, host],
@@ -49,7 +50,7 @@ export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDe
           threads
             .filter((thread) => thread.environmentId === params.environmentId)
             .flatMap((thread) => thread.pullRequests ?? []),
-          reference,
+          { ...reference, url },
         );
         if (next === null) return null;
         const serialized = JSON.stringify(next);
@@ -57,7 +58,7 @@ export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDe
         lastSavedRef.current = { key: serialized, value: next };
         return next;
       },
-      [params.environmentId, reference],
+      [params.environmentId, reference, url],
     ),
   );
   const stackAtom = useMemo(

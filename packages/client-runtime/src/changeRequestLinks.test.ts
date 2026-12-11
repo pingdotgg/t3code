@@ -35,8 +35,31 @@ describe("findProjectOnChangeRequestHost", () => {
         host: "github.com",
         repository: "acme/backend",
         number: 7,
+        url: "https://github.com/acme/backend/pull/7",
       }),
     ).toBe(backend);
+  });
+
+  it("prefers the checkout on the link's web port where two servers share a host", () => {
+    const at = (id: string, origin: string) =>
+      project(id, {
+        canonicalKey: "gitlab.example.com/acme/widgets",
+        provider: "gitlab",
+        owner: "acme",
+        name: "widgets",
+        locator: { remoteUrl: `${origin}/acme/widgets.git` },
+      });
+    const standard = at("standard", "https://gitlab.example.com");
+    const ported = at("ported", "https://gitlab.example.com:8443");
+    const find = (origin: string) =>
+      findProjectOnChangeRequestHost([standard, ported], {
+        host: "gitlab.example.com",
+        repository: "acme/widgets",
+        number: 7,
+        url: `${origin}/acme/widgets/-/merge_requests/7`,
+      });
+    expect(find("https://gitlab.example.com")).toBe(standard);
+    expect(find("https://gitlab.example.com:8443")).toBe(ported);
   });
 });
 
@@ -73,6 +96,30 @@ describe("resolveChangeRequestLinkTarget", () => {
         lendHostProject: true,
       }),
     ).toEqual({ project: sibling, host: "github.com", repository: "acme/app", number: 7 });
+  });
+
+  it("keeps all three selected MR addresses when one HTTPS checkout serves the panel", () => {
+    const host = "gitlab.example.test";
+    const checkout = project("only", local, `${host}/acme/app`);
+    const gitlab = {
+      ...checkout,
+      repositoryIdentity: {
+        ...checkout.repositoryIdentity,
+        provider: SourceControlProviderKind.make("gitlab"),
+      },
+    };
+    for (const origin of [`https://${host}`, `https://${host}:8443`, `http://${host}`]) {
+      const url = `${origin}/acme/app/-/merge_requests/7`;
+      expect(
+        resolveChangeRequestLinkTarget({
+          projects: [gitlab],
+          environmentId: local,
+          configLoaded: loaded,
+          url: `${url}#note_123`,
+          lendHostProject: true,
+        }),
+      ).toMatchObject({ project: gitlab, url });
+    }
   });
 
   it("finds the checked-out repository in any environment that reads change requests", () => {

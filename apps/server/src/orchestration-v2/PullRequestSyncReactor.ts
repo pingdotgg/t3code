@@ -15,7 +15,10 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   threadPullRequestKeyOf,
   normalizeThreadPullRequestKey,
+  portQualifiedLinkKey,
   threadPullRequestKeysEqual,
+  threadPullRequestLinkKeyOf,
+  threadPullRequestLinkKeysEqual,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -37,6 +40,13 @@ import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import {
+  keepsPort,
+  mayHoldAnotherPortsState,
+  portMatters,
+  portQualifiedRoutes,
+  readPortQualifiedSummary,
+} from "../pullRequest/portQualifiedPullRequest.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -308,15 +318,15 @@ export function changeRequestsCreatedBy(input: string, output: string) {
     const named = new RegExp(`(?:^|(?<=[\\s#/=("']))${link.number}(?=$|[\\s);&|/"'])`, "u");
     // Quoted text in the other commands counts, as in `printf '.../pull/12'`.
     if (named.test(otherScript)) continue;
-    const key = normalizeThreadPullRequestKey(link);
-    created.set(threadPullRequestKeyOf(key), { ...key, url });
+    const entry = { ...normalizeThreadPullRequestKey(link), url };
+    created.set(threadPullRequestLinkKeyOf(entry), entry);
   }
   return created.size > creates ? [] : [...created.values()];
 }
 
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 
-type SnapshotFields = Omit<ThreadPullRequestSnapshot, "syncedAt">;
+type SnapshotFields = Omit<ThreadPullRequestSnapshot, "syncedAt" | "portChecked">;
 
 interface LinkEntry {
   readonly thread: ProjectionStore.ProjectionThreadPullRequests;
@@ -325,10 +335,29 @@ interface LinkEntry {
 
 const referenceOf = ({ thread, link }: LinkEntry) => ({
   projectId: thread.projectId,
-  host: normalizeThreadPullRequestKey(link).host,
+  host: portQualifiedLinkKey(link).host,
   repository: link.repository,
   number: link.number,
 });
+
+/**
+ * Whether the link still has the address it was given, so a read of it can vouch for the port. A
+ * stack layer's address was derived from another link's, so it is only as good as that one.
+ */
+const hasGivenAddress = ({ thread, link }: LinkEntry) =>
+  !mayHoldAnotherPortsState(link) &&
+  (link.source !== "stack" ||
+    !(thread.pullRequests ?? []).some(
+      (other) =>
+        mayHoldAnotherPortsState(other) &&
+        threadPullRequestKeysEqual({ ...other, number: link.number }, link),
+    ));
+
+/** Reads depend on the project's checkout and credentials, including their failures. */
+const groupKeyOf = (
+  projectId: ProjectionStore.ProjectionThreadPullRequests["projectId"],
+  link: ThreadPullRequestLink,
+) => `${projectId}\0${threadPullRequestLinkKeyOf(link)}`;
 
 /** Pauses and batching both belong to a project's host. */
 const pauseKeyOf = (entry: LinkEntry) => {
@@ -353,7 +382,8 @@ function siblingChangeRequestUrl(url: string, number: number): string | null {
 /** The host's address for the pull request, when it differs from the one the link was given. */
 function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): string | null {
   const url = canonicalizeGitCafePullRequestUrl(summary.url);
-  if (url === link.url) return null;
+  // The port in a link's address decides which server its next read goes to.
+  if (url === link.url || !keepsPort(portQualifiedLinkKey(link).host, url)) return null;
   return sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number === link.number
     ? url
     : null;
@@ -455,7 +485,7 @@ function stacksEqual(
 
 /** Stack ids are unique only within a repository, e.g. GitHub's fallback to the stack number. */
 function nativeStackKeyOf(link: ThreadPullRequestLink, stack: ThreadPullRequestStack): string {
-  const key = normalizeThreadPullRequestKey(link);
+  const key = portQualifiedLinkKey(link);
   return `${key.host}/${key.repository}#stack:${stack.id}`;
 }
 
@@ -527,11 +557,15 @@ export const make = Effect.gen(function* () {
     if (missing.has(key)) return sinceLastMs >= SLOW_SYNC_INTERVAL_MS;
     if (retryStacks.has(key) || active.some((entry) => entry.link.snapshot === null)) return true;
     // Merged snapshots without mergedAt cannot settle threads; reread slowly until supplied.
-    const isFinal = ({ link: { snapshot } }: LinkEntry) =>
-      snapshot?.state === "merged"
+    const isFinal = ({ link }: LinkEntry) => {
+      const { snapshot } = link;
+      // Read once per server start, as the state may be another port's; that cannot clear the doubt.
+      if (last === undefined && mayHoldAnotherPortsState(link)) return false;
+      return snapshot?.state === "merged"
         ? snapshot.mergedAt != null
         : snapshot?.state === "closed" &&
-          nowMs - Date.parse(snapshot.closedAt ?? "") >= CLOSED_FINAL_AFTER_MS;
+            nowMs - Date.parse(snapshot.closedAt ?? "") >= CLOSED_FINAL_AFTER_MS;
+    };
     if (active.every(isFinal)) return false;
     const open = active.filter((entry) => entry.link.snapshot?.state === "open");
     if (open.length > 0) {
@@ -558,8 +592,7 @@ export const make = Effect.gen(function* () {
     const groups = new Map<string, Array<LinkEntry>>();
     for (const thread of threads) {
       for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
-        // Reads depend on the project's checkout and credentials, including their failures.
-        const key = `${thread.projectId}\0${threadPullRequestKeyOf(link)}`;
+        const key = groupKeyOf(thread.projectId, link);
         const entries = groups.get(key) ?? [];
         entries.push({ thread, link });
         groups.set(key, entries);
@@ -568,7 +601,14 @@ export const make = Effect.gen(function* () {
 
     // A host-level refresh reaches every project, each retaining its own pending retry.
     for (const [key, entries] of groups) {
-      if (!pendingRequests.has(threadPullRequestKeyOf(entries[0]!.link))) continue;
+      const { link } = entries[0]!;
+      // A request may or may not name the port, so it reaches the links either way.
+      if (
+        !pendingRequests.has(threadPullRequestKeyOf(link)) &&
+        !pendingRequests.has(threadPullRequestLinkKeyOf(link))
+      ) {
+        continue;
+      }
       requested.add(key);
       // A new request reads at once; a failure after it backs off further, not from the start.
       const failed = failedReads.get(key);
@@ -607,30 +647,30 @@ export const make = Effect.gen(function* () {
         !stacksEqual(link.stack, nextStack);
       // Persist siblings before terminal snapshots trigger settlement; settled threads get snapshots without new links.
       for (const layer of isUnsettled(thread) ? (fetchedStack?.stack?.layers ?? []) : []) {
-        const layerKey = {
+        const layerUrl = siblingChangeRequestUrl(url ?? link.url, layer.number);
+        if (layerUrl === null) continue;
+        const layerLink = {
           host: normalizeThreadPullRequestKey(link).host,
           repository: link.repository,
           number: layer.number,
+          url: layerUrl,
         };
-        const dedupeKey = `${thread.id}:${threadPullRequestKeyOf(layerKey)}`;
+        const dedupeKey = `${thread.id}:${threadPullRequestLinkKeyOf(layerLink)}`;
         if (linkedThisSweep.has(dedupeKey)) continue;
         // Tombstones count as present: a dismissed layer is never re-added.
         if (
           (thread.pullRequests ?? []).some((existing) =>
-            threadPullRequestKeysEqual(existing, layerKey),
+            threadPullRequestLinkKeysEqual(existing, layerLink),
           )
         ) {
           continue;
         }
-        const layerUrl = siblingChangeRequestUrl(url ?? link.url, layer.number);
-        if (layerUrl === null) continue;
         const uuid = yield* random.uuidV4();
         yield* engine.dispatch({
           type: "thread.pull-request.link",
           commandId: CommandId.make(`server:pr-stack-link:${thread.id}:${uuid}`),
           threadId: thread.id,
-          ...layerKey,
-          url: layerUrl,
+          ...layerLink,
           source: "stack",
         });
         linkedThisSweep.add(dedupeKey);
@@ -645,7 +685,12 @@ export const make = Effect.gen(function* () {
           repository: link.repository,
           number: link.number,
           ...(url !== null && { url }),
-          snapshot: { ...fields, syncedAt: nowIso },
+          readUrl: link.url,
+          snapshot: {
+            ...fields,
+            syncedAt: nowIso,
+            ...(portMatters(link) && hasGivenAddress(entry) && { portChecked: true }),
+          },
           stack: nextStack,
         });
       }
@@ -656,14 +701,23 @@ export const make = Effect.gen(function* () {
       const ref = referenceOf(first);
       const refreshRequested = requested.has(key);
       // A held merged summary is served without asking the host, so a snapshot still missing its
-      // merge time has to drop it or the slow-cadence re-read would hand back the same gap.
-      const missingMergedAt = entries.some(
-        (entry) => entry.link.snapshot?.state === "merged" && entry.link.snapshot.mergedAt == null,
+      // merge time, or read before ports were compared, has to drop it or the re-read would hand
+      // back the same gap.
+      const unsureMerge = entries.some(
+        ({ link }) =>
+          link.snapshot?.state === "merged" &&
+          (link.snapshot.mergedAt == null || mayHoldAnotherPortsState(link)),
       );
       // A stack retry reads past the cache, or it could get back the layer list it is retrying.
-      const invalidated = refreshRequested || missingMergedAt || retryStacks.has(key);
-      if (invalidated) yield* pullRequests.invalidate({ reference: ref });
-      const summary = yield* pullRequests.summary(ref, { recoverTransientFailure: false }).pipe(
+      const invalidated = refreshRequested || unsureMerge || retryStacks.has(key);
+      if (invalidated) {
+        for (const reference of portQualifiedRoutes(ref)) {
+          yield* pullRequests.invalidate({ reference });
+        }
+      }
+      const { summary, reference } = yield* readPortQualifiedSummary(pullRequests, ref, {
+        recoverTransientFailure: false,
+      }).pipe(
         Effect.tapError((error) =>
           error.reason === "not-found" || error._tag === "PullRequestUnavailableError"
             ? Effect.sync(() => {
@@ -695,7 +749,7 @@ export const make = Effect.gen(function* () {
         summary.stack === null && entries.every((entry) => entry.link.stack === null);
       // A sibling can flag this group while its summary read is in flight.
       if (!invalidated && retryStacks.has(key) && !knownUnstacked) {
-        yield* pullRequests.invalidate({ reference: ref });
+        yield* pullRequests.invalidate({ reference });
       }
       // The retry this read answers is consumed before the read, not after it: a sibling may
       // flag this group again while the read is in flight, and that flag must survive to the
@@ -705,7 +759,7 @@ export const make = Effect.gen(function* () {
         ? null
         : knownUnstacked
           ? { stack: null }
-          : yield* pullRequests.stack(ref, { includeDetails: false }).pipe(
+          : yield* pullRequests.stack(reference, { includeDetails: false }).pipe(
               Effect.map((stack) => ({
                 stack: stack === null ? null : ({ kind: "native", ...stack } as const),
               })),
@@ -891,10 +945,7 @@ export const make = Effect.gen(function* () {
       const [thread] =
         missing.size === 0 ? [] : yield* projections.getThreadsWithPullRequests(threadId);
       for (const link of unsynced) {
-        if (
-          thread !== undefined &&
-          missing.has(`${thread.projectId}\0${threadPullRequestKeyOf(link)}`)
-        ) {
+        if (thread !== undefined && missing.has(groupKeyOf(thread.projectId, link))) {
           continue;
         }
         yield* requestSync(link);
@@ -915,7 +966,7 @@ export const make = Effect.gen(function* () {
               type: "thread.pull-request.link",
               // Stable per command, so a repeated settlement cannot relink one the user unlinked.
               commandId: CommandId.make(
-                `server:pr-created-link:${threadId}:${item.id}:${threadPullRequestKeyOf(created)}`,
+                `server:pr-created-link:${threadId}:${item.id}:${threadPullRequestLinkKeyOf(created)}`,
               ),
               threadId,
               ...created,

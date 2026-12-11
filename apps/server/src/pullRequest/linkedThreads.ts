@@ -1,9 +1,10 @@
 import {
   normalizeThreadPullRequestKey,
-  threadPullRequestKeyOf,
+  threadPullRequestLinkKeyOf,
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import { mayAnswerFor } from "./portQualifiedPullRequest.ts";
 import {
   PullRequestLinkedThreadsResult,
   PullRequestOperationError,
@@ -22,7 +23,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 const decodeLinkedThreads = Schema.decodeUnknownEffect(PullRequestLinkedThreadsResult);
 
 export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThreads")(
-  function* (input: ThreadPullRequestKey) {
+  function* (input: ThreadPullRequestKey, url?: string) {
     const key = normalizeThreadPullRequestKey(input);
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{
@@ -60,7 +61,10 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
       ORDER BY "updatedAt" DESC, id ASC
     `.pipe(NodeSqliteClient.readOnly);
     const threads = rows
-      .filter((row) => threadPullRequestKeysEqual(row, key))
+      .filter(
+        (row) =>
+          threadPullRequestKeysEqual(row, key) && (url === undefined || mayAnswerFor(row, url)),
+      )
       .map(({ id, projectId, title, archivedAt, settled }) => ({
         id,
         projectId,
@@ -84,7 +88,7 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
 function linkedKeys(thread: OrchestrationV2AppThread): ReadonlyArray<string> {
   if (thread.deletedAt !== null || thread.lineage.sideChat === true) return [];
   return [
-    ...visibleThreadPullRequests(thread.pullRequests ?? []).map(threadPullRequestKeyOf),
+    ...visibleThreadPullRequests(thread.pullRequests ?? []).map(threadPullRequestLinkKeyOf),
     ...(thread.issues ?? []).map(threadIssueKeyOf),
   ].toSorted();
 }

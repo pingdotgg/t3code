@@ -3,7 +3,7 @@ import type { ThreadGroup } from "@t3tools/contracts";
 import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
-  threadPullRequestKeyOf,
+  threadPullRequestLinkKeyOf,
   visibleThreadPullRequests,
 } from "../threadPullRequests.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -64,12 +64,14 @@ function pullRequestIdentity(thread: GroupMember) {
   // Every shown link counts: a row with a second pull request shows a badge its sibling does not.
   if (thread.pullRequests && resolveThreadCurrentPullRequestLink(thread.pullRequests)) {
     return visibleThreadPullRequests(thread.pullRequests)
-      .map(threadPullRequestKeyOf)
+      .map(threadPullRequestLinkKeyOf)
       .sort()
       .join("\n");
   }
   const legacy = thread.linkedPullRequest ?? thread.branchPullRequest;
-  return legacy ? threadPullRequestKeyOf(legacyThreadPullRequestKey(legacy)) : null;
+  return legacy
+    ? threadPullRequestLinkKeyOf({ ...legacyThreadPullRequestKey(legacy), url: legacy.url })
+    : null;
 }
 
 /** The traits that differ between the members of a group. Rows show only these. */

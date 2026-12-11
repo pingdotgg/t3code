@@ -13,6 +13,7 @@ import { m } from "./i18n/messages";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { portQualifiedKey } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   decodeLinkedThreadSurface,
   linkedThreadSurface,
@@ -424,10 +425,18 @@ export function pullRequestSurfaceId(target: {
   host?: string;
   repository: string;
   number: number;
+  /** Tells apart pull requests of two servers that share `host` and differ in their web port. */
+  url?: string;
 }): PullRequestSurface["id"] {
   const scope =
     target.environmentId === undefined ? "" : `${encodeURIComponent(target.environmentId)}:`;
-  const host = target.host === undefined ? "" : `${encodeURIComponent(target.host.toLowerCase())}:`;
+  const { repository, number, url } = target;
+  const bareHost = target.host?.toLowerCase();
+  const named =
+    bareHost === undefined || typeof url !== "string"
+      ? bareHost
+      : portQualifiedKey({ host: bareHost, repository, number }, url).host;
+  const host = named === undefined ? "" : `${encodeURIComponent(named)}:`;
   return `pull-request:${scope}${encodeURIComponent(target.projectId)}:${host}${encodeURIComponent(target.repository)}:${target.number}`;
 }
 

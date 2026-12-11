@@ -35,8 +35,11 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import {
+  mayAnswerFor,
   resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,
+  threadPullRequestLinkKeyOf,
+  threadPullRequestAddressOf,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import * as Cause from "effect/Cause";
@@ -51,6 +54,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   UNDATED_PULL_REQUEST_UPDATED_AT,
   mergePullRequestLists,
+  pullRequestEntryKey,
   type EnvironmentPullRequestStat,
   type MergedPullRequestList,
 } from "../components/pullRequest/pullRequestList.logic";
@@ -431,7 +435,7 @@ export function restorePullRequestList(
   // Answers kept before the projects were reassigned between environments can overlap.
   const seen = new Set<string>();
   const entries = merged.entries.filter((entry) => {
-    const key = `${entry.host}:${entry.repository}#${entry.number}`;
+    const key = pullRequestEntryKey(entry);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -485,7 +489,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
         projectRepositoryIdentity((atom) => registry.get(atom), environmentId, input),
       );
       const saved = registry.get(
-        savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, reference)),
+        savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, reference, undefined)),
       );
       recordObservation(registry, pullRequestSummaryKey(environmentId, reference), (current) => {
         const summary = applyPullRequestSummaryEdits(
@@ -589,23 +593,38 @@ export function threadPullRequestLinkToSummary(
   };
 }
 
+/** With the pull request's URL, the key names its web port too. */
 function savedPullRequestKey(
   environmentId: EnvironmentId,
-  reference: Pick<PullRequestRef, "host" | "repository" | "number">,
+  { host, repository, number }: Pick<PullRequestRef, "host" | "repository" | "number">,
+  url: string | undefined,
 ): string {
-  return reference.host === undefined
-    ? ""
-    : `${environmentId}:${threadPullRequestKeyOf({ ...reference, host: reference.host })}`;
+  if (host === undefined) return "";
+  const key = { host, repository, number };
+  return url === undefined
+    ? `${environmentId}:${threadPullRequestKeyOf(key)}`
+    : `${environmentId}:url:${threadPullRequestLinkKeyOf({ ...key, url })}`;
 }
 
 const savedPullRequestSummariesAtom = Atom.make((get) => {
-  const summaries = new Map<string, PullRequestSummary>();
+  const summaries = new Map<string, PullRequestSummary | null>();
   for (const thread of get(environmentThreadShells.threadShellsAtom)) {
     for (const link of visibleThreadPullRequests(thread.pullRequests)) {
       const summary = threadPullRequestLinkToSummary(link, thread.projectId);
       if (summary === null) continue;
-      const key = savedPullRequestKey(thread.environmentId, link);
+      const key = savedPullRequestKey(thread.environmentId, link, link.url);
       summaries.set(key, newestPullRequestSummary(summaries.get(key) ?? null, summary) ?? summary);
+      // A lookup without the URL cannot pick between pull requests on two ports of one host.
+      const bareKey = savedPullRequestKey(thread.environmentId, link, undefined);
+      const other = summaries.get(bareKey);
+      summaries.set(
+        bareKey,
+        other === undefined
+          ? summary
+          : other === null || !mayAnswerFor(link, other.url)
+            ? null
+            : newestPullRequestSummary(other, summary),
+      );
     }
   }
   return summaries;
@@ -674,22 +693,40 @@ function restoreSharedPullRequestDetail(
 const emptyPullRequestSummaryAtom = Atom.make(null);
 
 const sharedPullRequestSummaries = Atom.family((key: string) => {
-  const [environmentId, reference, restoreDetail] = JSON.parse(key) as [
+  const [environmentId, reference, restoreDetail, url] = JSON.parse(key) as [
     EnvironmentId,
     PullRequestRef,
     boolean,
+    string?,
   ];
+  // References leave the web port out, so answers to them can be about another port's pull request.
+  const aboutUrl = (host: string | undefined, summary: PullRequestSummary | null) =>
+    summary === null ||
+    url === undefined ||
+    host === undefined ||
+    mayAnswerFor({ host, url }, summary.url)
+      ? summary
+      : null;
   return Atom.make((get) => {
     const identity = projectRepositoryIdentity(get, environmentId, reference);
     const observationReference = pullRequestObservationReference(reference, identity);
-    const observed = observedPullRequestSummary(
-      get(pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference))),
+    const { host } = observationReference;
+    const observed = aboutUrl(
+      host,
+      observedPullRequestSummary(
+        get(
+          pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference)),
+        ),
+      ),
     );
     const saved = get(
-      savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, observationReference)),
+      savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, observationReference, url)),
     );
     const cached = restoreDetail
-      ? restoreSharedPullRequestDetail(environmentId, reference, observationReference, identity)
+      ? aboutUrl(
+          host,
+          restoreSharedPullRequestDetail(environmentId, reference, observationReference, identity),
+        )
       : null;
     const remembered = newestPullRequestSummary(saved, cached);
     const summary = newestPullRequestSummary(remembered, observed);
@@ -705,42 +742,52 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
   }).pipe(Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)));
 });
 
-/** Reconciles list, detail, checks and linked-summary answers with the thread's saved link. */
+/**
+ * Reconciles list, detail, checks and linked-summary answers with the thread's saved link. With the
+ * pull request's `url`, answers about the same number on another web port of its host are left out.
+ */
 export function sharedPullRequestSummaryAtom(
   environmentId: EnvironmentId | null,
   reference: PullRequestRef | null,
   restoreDetail = false,
+  url?: string,
 ): Atom.Atom<PullRequestSummary | null> {
   if (environmentId === null || reference === null) return emptyPullRequestSummaryAtom;
   const { projectId, host, repository, number } = reference;
   return sharedPullRequestSummaries(
-    JSON.stringify([environmentId, { projectId, host, repository, number }, restoreDetail]),
+    JSON.stringify([
+      environmentId,
+      { projectId, host, repository, number },
+      restoreDetail,
+      ...(url === undefined ? [] : [url]),
+    ]),
   );
 }
 
 export function useSharedPullRequestSummary(
   environmentId: EnvironmentId | null,
   reference: PullRequestRef | null,
-  options: { readonly restoreDetail?: boolean } = {},
+  options: { readonly restoreDetail?: boolean; readonly url?: string | undefined } = {},
 ): PullRequestSummary | null {
   return useAtomValue(
-    sharedPullRequestSummaryAtom(environmentId, reference, options.restoreDetail),
+    sharedPullRequestSummaryAtom(environmentId, reference, options.restoreDetail, options.url),
   );
 }
-type LinkedPullRequestIdentity = Pick<ThreadPullRequestLink, "host" | "repository" | "number">;
+type LinkedPullRequestIdentity = ReturnType<typeof threadPullRequestAddressOf>;
 
 export function linkedThreadPullRequestReference(
   projects: ReadonlyArray<EnvironmentProject>,
   environmentId: EnvironmentId,
   threadProjectId: ProjectId | null,
-  { host, repository, number }: LinkedPullRequestIdentity,
+  { host, repository, number, url }: LinkedPullRequestIdentity,
 ): PullRequestRef | null {
   const link = { host, repository, number };
   const candidates = projects.filter((project) => project.environmentId === environmentId);
   const own = candidates.find((candidate) => candidate.id === threadProjectId);
   const ordered =
     own === undefined ? candidates : [own, ...candidates.filter((candidate) => candidate !== own)];
-  const projectId = findProjectOnChangeRequestHost(ordered, link)?.id ?? threadProjectId;
+  const projectId =
+    findProjectOnChangeRequestHost(ordered, { ...link, url })?.id ?? threadProjectId;
   return projectId === null ? null : { projectId, ...link };
 }
 
@@ -761,6 +808,7 @@ const linkedThreadPullRequestSummaries = Atom.family((key: string) => {
           link,
         ),
         true,
+        link.url,
       ),
     ),
   );
@@ -772,9 +820,8 @@ function linkedThreadPullRequestSummaryAtom(
   link: LinkedPullRequestIdentity | null,
 ) {
   if (environmentId === null || link === null) return emptyPullRequestSummaryAtom;
-  const { host, repository, number } = link;
   return linkedThreadPullRequestSummaries(
-    JSON.stringify([environmentId, projectId, { host, repository, number }]),
+    JSON.stringify([environmentId, projectId, threadPullRequestAddressOf(link)]),
   );
 }
 

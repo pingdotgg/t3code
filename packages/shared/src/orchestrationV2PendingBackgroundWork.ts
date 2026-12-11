@@ -11,6 +11,7 @@ import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
+import { parseUrl } from "./url.ts";
 
 const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "command_execution",
@@ -408,6 +409,13 @@ export function deriveRunningSubagentCount(input: {
   return count;
 }
 
+function watchedHost({ host, url }: PendingBackgroundWorkPullRequest): string {
+  const web = parseUrl(url);
+  return web === null || (web.port === "" && web.protocol === "https:") || host.includes(":")
+    ? host.toLowerCase()
+    : `${host.toLowerCase()}:${web.port || "80"}`;
+}
+
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
@@ -416,9 +424,9 @@ function pullRequestWatchTasks(
       ? []
       : [
           {
-            // Links store their normalized identity, and this id only has to be unique within the
-            // thread, so it reads those fields instead of parsing the URL.
-            taskId: `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`,
+            // Links store their normalized identity, which leaves out the web port on most hosts;
+            // the id has to be unique within the thread, so the URL tells two servers apart.
+            taskId: `${PULL_REQUEST_WATCH_TASK_ID}${watchedHost(link)}/${link.repository.toLowerCase()}#${link.number}`,
             description: `Watching pull request #${link.number}`,
             kind: "monitor" as const,
             // Once every check finished, a person moves the PR next: the watch stays on but holds

@@ -1,3 +1,4 @@
+import { changeRequestSelectionUrl } from "@t3tools/client-runtime/change-request-links";
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -113,6 +114,7 @@ import {
   PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanelSurface,
   selectSelectedRightPanelSurface,
+  pullRequestSurfaceId,
   selectThreadRightPanelState,
   useRightPanelStore,
   type PullRequestSurface,
@@ -286,6 +288,7 @@ export function PullRequestsPage() {
           ...(next.environmentId ? { environmentId: next.environmentId } : {}),
           ...(next.host ? { host: next.host } : {}),
           ...(next.selectedHost ? { selectedHost: next.selectedHost } : {}),
+          ...(next.selectedUrl ? { selectedUrl: next.selectedUrl } : {}),
           ...(next.selectedProjectId ? { selectedProjectId: next.selectedProjectId } : {}),
           ...(next.selectedEnvironmentId
             ? { selectedEnvironmentId: next.selectedEnvironmentId }
@@ -307,6 +310,7 @@ export function PullRequestsPage() {
     selectedProjectId: undefined,
     selectedEnvironmentId: undefined,
     selectedHost: undefined,
+    selectedUrl: undefined,
   };
   const updateListScope = (patch: PullRequestListPreferencePatch) => {
     const currentPreferences = pullRequestListPreferences({
@@ -1170,13 +1174,24 @@ export function PullRequestsPage() {
   };
   const onGuideShown = () => setMaximized(true);
   // updateSearch leaves selectedUrl out, so a reload does not reveal the link again.
-  const consumeLinkedUrl = useEffectEvent(() => updateSearch({}));
+  const consumeLinkedUrl = useEffectEvent(() =>
+    updateSearch({
+      selectedUrl:
+        linkedSelection === null ? undefined : changeRequestSelectionUrl(linkedSelection.url),
+    }),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the URL-linked pull request in the right panel store
   useEffect(() => {
     if (!pullRequestsSupported || rightPanelRef === null || linkedSelection === null) return;
+    // Already open, perhaps with a clicked link still to show, which opening it again would drop.
+    if (
+      linkedSelection.revealUrl === undefined &&
+      activePullRequestSurface?.id === pullRequestSurfaceId(linkedSelection)
+    )
+      return;
     useRightPanelStore.getState().openPullRequest(rightPanelRef, linkedSelection);
     if (linkedSelection.revealUrl !== undefined) consumeLinkedUrl();
-  }, [linkedSelection, pullRequestsSupported, rightPanelRef]);
+  }, [linkedSelection, pullRequestsSupported, rightPanelRef, activePullRequestSurface?.id]);
 
   const selected =
     rightPanelState.isOpen && activePullRequestSurface !== null
@@ -1205,6 +1220,7 @@ export function PullRequestsPage() {
             number: surface.number,
             selectedProjectId: surface.projectId as ProjectId,
             selectedHost: surface.host,
+            selectedUrl: changeRequestSelectionUrl(surface.url),
             ...(surface.environmentId === undefined
               ? {}
               : { selectedEnvironmentId: surface.environmentId as EnvironmentId }),
@@ -1245,6 +1261,7 @@ export function PullRequestsPage() {
       selectedProjectId: entry.projectId,
       selectedEnvironmentId: entry.environmentId,
       selectedHost: entry.host,
+      selectedUrl: changeRequestSelectionUrl(entry.url),
     });
   };
 
@@ -1677,19 +1694,21 @@ export function PullRequestsPage() {
               }}
               environmentId={panelEnvironmentId}
               onGuideShown={onGuideShown}
-              onSelectPullRequest={(reference) => {
+              onSelectPullRequest={(reference, url) => {
                 if (rightPanelRef === null) return;
                 useRightPanelStore.getState().openPullRequest(rightPanelRef, {
                   projectId: reference.projectId,
                   repository: reference.repository,
                   number: reference.number,
                   ...(reference.host ? { host: reference.host } : {}),
+                  ...(url === undefined ? {} : { url }),
                   environmentId: panelEnvironmentId,
                 });
                 updateSearch({
                   repository: reference.repository,
                   number: reference.number,
                   selectedHost: reference.host,
+                  selectedUrl: changeRequestSelectionUrl(url),
                   selectedProjectId: reference.projectId,
                   selectedEnvironmentId: panelEnvironmentId,
                 });
@@ -1698,6 +1717,7 @@ export function PullRequestsPage() {
                 ...renderedPullRequestSurface,
                 projectId: renderedPullRequestSurface.projectId as ProjectId,
               })}
+              url={renderedPullRequestSurface.url}
               listEntry={
                 listedPullRequestsBySurface.get(
                   pullRequestListEntryId(renderedPullRequestSurface),

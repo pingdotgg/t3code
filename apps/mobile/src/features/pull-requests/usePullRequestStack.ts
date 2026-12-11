@@ -34,9 +34,9 @@ export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDe
         threads
           .filter((thread) => thread.environmentId === target.environmentId)
           .flatMap((thread) => thread.pullRequests ?? []),
-        reference,
+        { ...reference, url: pr?.url },
       ),
-    [threads, target.environmentId, reference],
+    [threads, target.environmentId, reference, pr?.url],
   );
   const query = useEnvironmentQuery(
     supported ? pullRequestStackAtom({ ...target, input: reference }) : null,

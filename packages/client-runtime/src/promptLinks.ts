@@ -26,7 +26,7 @@ import {
 import { mFallback, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
-  threadPullRequestKeyOf,
+  threadPullRequestLinkKeyOf,
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "./threadPullRequests.ts";
@@ -160,7 +160,7 @@ export function findPromptLinkPullRequestThread<
     readonly lineage?: { readonly sideChat?: boolean | undefined } | undefined;
   },
 >(threads: ReadonlyArray<T>, pullRequest: PromptLinkPullRequest): T | undefined {
-  const key = threadPullRequestKeyOf({
+  const key = threadPullRequestLinkKeyOf({
     host: pullRequest.repository.host,
     repository: pullRequest.repository.path,
     number: pullRequest.number,
@@ -172,7 +172,7 @@ export function findPromptLinkPullRequestThread<
     // Side chats inherit their parent's links but stay hidden.
     if (thread.lineage?.sideChat === true) continue;
     const linked = visibleThreadPullRequests(threadPullRequestsOf(thread)).some(
-      (link) => threadPullRequestKeyOf(link) === key,
+      (link) => threadPullRequestLinkKeyOf(link) === key,
     );
     if (linked) latest = thread;
   }

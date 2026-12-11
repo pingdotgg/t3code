@@ -3791,7 +3791,7 @@ export const layerWsRpc = (
             Effect.flatMap((key) =>
               key === null
                 ? Effect.succeed({ threads: [] })
-                : listLinkedPullRequestThreads(key).pipe(
+                : listLinkedPullRequestThreads(key, input.url).pipe(
                     Effect.provideService(SqlClient.SqlClient, sql),
                   ),
             ),

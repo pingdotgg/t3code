@@ -666,6 +666,7 @@ function PullRequestCodeTab({
   const filesViewed = usePullRequestFilesViewed({
     environmentId,
     reference,
+    url: detail.url,
     enabled: viewedFilesStore !== undefined,
   });
   const {
@@ -1355,6 +1356,7 @@ function PullRequestCodeTab({
       canReact={detail.capabilities.reactions === true}
       environmentId={environmentId}
       reference={reference}
+      url={detail.url}
       completionScope={completionScope}
       pending={threadPending}
       fixPending={pendingFinding === pullRequestFindingKey({ kind: "thread", thread })}
@@ -1381,7 +1383,7 @@ function PullRequestCodeTab({
         runThreadCommand(m(msg("Reply could not be posted")), () =>
           replyToThread({
             environmentId,
-            input: { ...reference, threadId: thread.id, body },
+            input: { ...reference, url: detail.url, threadId: thread.id, body },
           }),
         )
       }
@@ -1396,7 +1398,7 @@ function PullRequestCodeTab({
         runThreadCommand(m(msg("The comment could not be saved")), () =>
           updateComment({
             environmentId,
-            input: { ...reference, commentId, kind: "review-comment", body },
+            input: { ...reference, url: detail.url, commentId, kind: "review-comment", body },
           }),
         )
       }
@@ -1404,7 +1406,12 @@ function PullRequestCodeTab({
         void runThreadCommand(m(msg("The conversation could not be updated")), () =>
           setThreadResolution({
             environmentId,
-            input: { ...reference, threadId: thread.id, resolved: !thread.isResolved },
+            input: {
+              ...reference,
+              url: detail.url,
+              threadId: thread.id,
+              resolved: !thread.isResolved,
+            },
           }),
         )
       }

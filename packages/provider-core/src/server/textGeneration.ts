@@ -121,7 +121,24 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface CompletionVerdictInput {
+  cwd: string;
+  /** The closing message of a finished run. */
+  message: string;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+}
+
+export interface CompletionVerdictResult {
+  /** The message reports finished work and leaves the user nothing to answer, approve or do. */
+  finished: boolean;
+}
+
 export interface ProviderTextGeneration {
+  readonly generateCompletionVerdict: (
+    input: CompletionVerdictInput,
+  ) => Effect.Effect<CompletionVerdictResult, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

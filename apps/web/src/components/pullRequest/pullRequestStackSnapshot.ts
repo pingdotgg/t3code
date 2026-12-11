@@ -1,4 +1,5 @@
 import type { PullRequestRef, PullRequestStack, ThreadPullRequestLink } from "@t3tools/contracts";
+import { mayAnswerFor } from "@t3tools/client-runtime/thread-pull-requests";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -7,11 +8,14 @@ import { m, type MessageResolver } from "~/i18n/messages";
 export function savedPullRequestStack(
   links: ReadonlyArray<ThreadPullRequestLink>,
   reference: PullRequestRef,
+  /** The pull request's address; without it, its twin on another web port of the host counts too. */
+  url?: string,
 ): PullRequestStack | null {
   const host = reference.host?.toLowerCase();
   if (!host) return null;
   const matching = links.filter(
     (link) =>
+      (url === undefined || mayAnswerFor(link, url)) &&
       link.host.toLowerCase() === host &&
       link.repository.toLowerCase() === reference.repository.toLowerCase(),
   );

@@ -54,6 +54,14 @@ it.effect(
           number: 7,
           source: "manual",
         },
+        ...["", ":8443"].map((port) => ({
+          id: `twin${port}`,
+          host: "git.example.test",
+          repository: "acme/web",
+          number: 7,
+          source: "manual",
+          url: `https://git.example.test${port}/acme/web/-/merge_requests/7`,
+        })),
         { id: "settled", host: "github.com", repository: "acme/web", number: 7, source: "manual" },
         {
           id: "auto-settled",
@@ -176,6 +184,17 @@ it.effect(
           number: 7,
         })).threads.map((thread) => thread.id),
       ).toEqual(["azure"]);
+      // Only the address tells one hostname's two servers apart.
+      const twin = { host: "git.example.test", repository: "acme/web", number: 7 };
+      for (const [url, threads] of [
+        [undefined, ["twin", "twin:8443"]],
+        ["https://git.example.test/acme/web/-/merge_requests/7", ["twin"]],
+        ["https://git.example.test:8443/acme/web/-/merge_requests/7", ["twin:8443"]],
+      ] as const) {
+        expect(
+          (yield* listLinkedPullRequestThreads(twin, url)).threads.map((thread) => thread.id),
+        ).toEqual(threads);
+      }
       const result = yield* listLinkedPullRequestThreads({
         host: "GitHub.Com",
         repository: "ACME/WEB",

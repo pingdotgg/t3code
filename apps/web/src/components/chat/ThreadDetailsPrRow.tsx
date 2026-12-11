@@ -8,7 +8,13 @@ import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestRef,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
+import { mayAnswerFor } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   ArrowUpRightIcon,
   EyeIcon,
@@ -102,7 +108,7 @@ export function ThreadDetailsPrRow({
   environmentId: EnvironmentId;
   pr: ThreadPr;
   number: number;
-  reference?: Pick<PullRequestRef, "host" | "repository" | "number"> | null;
+  reference?: Pick<ThreadPullRequestLink, "host" | "repository" | "number" | "url"> | null;
   status: PrStatusIndicator | null;
   project: EnvironmentProject | null;
   label: string;
@@ -120,7 +126,12 @@ export function ThreadDetailsPrRow({
   const reference: PullRequestRef | null =
     supportsPullRequests && project !== null
       ? linkedReference
-        ? { ...linkedReference, projectId: project.id as ProjectId }
+        ? {
+            projectId: project.id as ProjectId,
+            host: linkedReference.host,
+            repository: linkedReference.repository,
+            number: linkedReference.number,
+          }
         : repository !== null
           ? { projectId: project.id as ProjectId, repository, number }
           : null
@@ -133,7 +144,12 @@ export function ThreadDetailsPrRow({
           input: { ...reference, allowStale: false },
         });
   // Select query parts because polling rebuilds unchanged results.
-  const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
+  const answered = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
+  // The reference leaves the web port out, so the project can answer for another port's.
+  const detailData =
+    answered !== null && linkedReference && !mayAnswerFor(linkedReference, answered.url)
+      ? null
+      : answered;
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
   const supportsChecks =
     serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
@@ -170,7 +186,8 @@ export function ThreadDetailsPrRow({
   const [armedMergeHead, setArmedMergeHead] = useState<string>();
   const { actionPending, pendingAction, perform } = usePullRequestActionRunner({
     environmentId,
-    reference,
+    reference:
+      reference === null ? null : { ...reference, url: linkedReference?.url ?? detail?.url },
     // The row shows no diff, so a merge lands the head it had when the confirmation opened.
     headSha: armedMergeHead ?? detail?.headSha,
     terminology,

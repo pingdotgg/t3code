@@ -7,6 +7,8 @@ import {
   ProjectId,
   EventId,
   ProviderInstanceId,
+  PullRequestOperationError,
+  PullRequestUnavailableError,
   MessageId,
   RuntimeRequestId,
   RunId,
@@ -18,10 +20,13 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
   type PullRequestSummary,
   type ServerSettings as ContractServerSettings,
+  TextGenerationError,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
+import { buildCompletionVerdictPrompt } from "@t3tools/provider-core/server/textGenerationPrompts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -48,6 +53,8 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { COMPLETION_MESSAGE_MAX_CHARS } from "./completionAutoSettle.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -60,6 +67,12 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 function at(offsetMs: number): DateTime.Utc {
   return DateTime.makeUnsafe(NOW_MS + offsetMs);
 }
+
+type AssistantMessageItem = Extract<
+  OrchestrationV2TurnItem,
+  { readonly type: "assistant_message" }
+>;
+type SettlementPullRequestInput = ThreadSettlementService.SettlementPullRequest["state"] | null;
 
 type SettlementShell = OrchestrationV2ThreadShell &
   Pick<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">;
@@ -136,6 +149,7 @@ function persistedLink(
             isDraft: false,
             updatedAt: DateTime.formatIso(linkedAt),
             syncedAt: DateTime.formatIso(linkedAt),
+            portChecked: true,
           },
     stack: null,
   };
@@ -366,6 +380,93 @@ describe("resolveAutoSettlementAt", () => {
   });
 });
 
+// regression: older versions saved another port's merge, and a merged link was never read again
+it.each([
+  { host: "example.test", port: "", portChecked: false, settles: false },
+  { host: "example.test", port: ":8443", portChecked: false, settles: false },
+  { host: "example.test", port: ":8443", portChecked: true, settles: true },
+  { host: "github.com", port: "", portChecked: false, settles: true },
+])(
+  "a merge saved for $host $port, port checked: $portChecked, settles: $settles",
+  ({ host, port, portChecked, settles }) => {
+    const link = persistedLink("open", at(-DAY_MS));
+    const { portChecked: _checked, ...snapshot } = link.snapshot!;
+    const thread = shell({
+      status: "completed",
+      createdAt: at(-2 * DAY_MS),
+      latestRunCompletedAt: at(-30_000),
+      pullRequests: [
+        {
+          ...link,
+          host,
+          url: `https://${host}${port}/owner/repository/pull/42`,
+          snapshot: {
+            ...snapshot,
+            state: "merged",
+            mergedAt: DateTime.formatIso(at(-1)),
+            ...(portChecked && { portChecked }),
+          },
+        },
+      ],
+    });
+    const input = { thread, pullRequest: null, nowMs: NOW_MS };
+    const expected = settles ? at(-30_000) : null;
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        autoSettleAfterDays: null,
+        autoSettleOnMerge: true,
+      }),
+    ).toEqual(expected);
+    expect(
+      ThreadSettlementService.completionSettlementAt({ ...input, activeSinceMs: NOW_MS - 60_000 }),
+    ).toEqual(expected);
+  },
+);
+
+describe("completionSettlementAt", () => {
+  const completed = {
+    status: "completed",
+    latestRunId: RunId.make("run-1"),
+    latestUserMessageAt: at(-60_000),
+    latestRunCompletedAt: at(-30_000),
+  } satisfies Partial<SettlementShell>;
+
+  it.each<[string, Partial<SettlementShell>, SettlementPullRequestInput, boolean]>([
+    ["a completed run", {}, null, true],
+    ["a merged pull request", {}, "merged", true],
+    ["a failed run", { status: "failed" }, null, false],
+    ["an interrupted run", { status: "interrupted" }, null, false],
+    ["the per-thread opt-out", { autoSettleDisabledAt: at(-DAY_MS) }, null, false],
+    ["an open pull request", {}, "open", false],
+    ["an open link", { pullRequests: [persistedLink("open", at(-DAY_MS))] }, null, false],
+    ["an unread link", { pullRequests: [persistedLink(null, at(-DAY_MS))] }, null, false],
+    [
+      "a dev server left running",
+      { pendingBackgroundTasks: [{ taskId: "dev", kind: "command", description: "vp run dev" }] },
+      null,
+      false,
+    ],
+    ["a snoozed thread", { snoozedAt: at(-1), snoozedUntil: at(DAY_MS) }, null, false],
+    ["a thread woken after the run", { snoozedUntil: at(-1) }, null, false],
+    [
+      "a run that ended before the rule was on",
+      { latestUserMessageAt: at(-120_000), latestRunCompletedAt: at(-60_000) },
+      null,
+      false,
+    ],
+  ])("%s", (_name, overrides, state, settles) => {
+    expect(
+      ThreadSettlementService.completionSettlementAt({
+        thread: shell({ ...completed, ...overrides }),
+        pullRequest: state === null ? null : { state },
+        nowMs: NOW_MS,
+        activeSinceMs: NOW_MS - 60_000,
+      }),
+    ).toEqual(settles ? at(-30_000) : null);
+  });
+});
+
 const NOW = "2026-08-28T12:00:00.000Z";
 const PROJECT_ID = ProjectId.make("settlement-project");
 
@@ -482,6 +583,18 @@ interface HarnessOptions {
   readonly hasActiveSubprocess?: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
   readonly currentThreads?: ReadonlyArray<OrchestrationV2AppThread>;
   readonly projections?: ProjectionStore.ProjectionStoreV2Shape;
+  /** Web address the published merge names; example.test's pull request 42 by default. */
+  readonly mergeUrl?: string;
+  /** Host the published merge went to; example.test by default. */
+  readonly mergeHost?: string;
+  /** Assistant messages of each thread's latest run, in order; a string is a completed one. */
+  readonly lastMessages?: Readonly<
+    Record<string, string | ReadonlyArray<Partial<AssistantMessageItem>>>
+  >;
+  /** Threads whose proposed plan waits for the user. */
+  readonly activePlans?: ReadonlySet<ThreadId>;
+  /** The model's answer about a closing message; "finished" unless a test says otherwise. */
+  readonly completionVerdict?: TextGeneration.TextGeneration["Service"]["generateCompletionVerdict"];
 }
 
 const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options: HarnessOptions) {
@@ -496,12 +609,15 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
   const mergedPullRequests = yield* PubSub.unbounded<PullRequestService.PullRequestMergeEvent>();
   const pullRequestRefreshes = yield* PubSub.unbounded<number>();
   const commands = yield* Ref.make<ReadonlyArray<AutoSettleCommand>>([]);
+  const messageReads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+  const judgedMessages = yield* Ref.make<ReadonlyArray<string>>([]);
   const branchCalls = yield* Ref.make<
     ReadonlyArray<{ readonly cwd: string; readonly branch: string }>
   >([]);
   const summaryCalls = yield* Ref.make<
     ReadonlyArray<{
       readonly projectId: ProjectId;
+      readonly host?: string | undefined;
       readonly repository: string;
       readonly number: number;
     }>
@@ -598,6 +714,28 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
               .map((thread) => ({ ...thread, pullRequests: thread.pullRequests ?? [] })),
           ),
         ),
+      ...(options.lastMessages === undefined
+        ? {}
+        : {
+            getThreadRecords: (threadId, fields) =>
+              (fields?.some((field) => field === "turnItems")
+                ? Ref.update(messageReads, (reads) => [...reads, threadId])
+                : Effect.void
+              ).pipe(
+                Effect.as({
+                  thread: appThread(threadId, null),
+                  turnItems: [options.lastMessages![threadId]!].flat().map((message) => ({
+                    type: "assistant_message",
+                    status: "completed",
+                    streaming: false,
+                    ...(typeof message === "string" ? { text: message } : message),
+                  })),
+                  plans: options.activePlans?.has(threadId)
+                    ? [{ kind: "proposed_plan", status: "active" }]
+                    : [],
+                } as never),
+              ),
+          }),
       ...options.projections,
       getSettlementCandidates: (threadId) =>
         Ref.update(candidateReads, (reads) => [...reads, threadId]).pipe(
@@ -638,6 +776,12 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
         Queue.offer(scriptRuns, input).pipe(
           Effect.andThen(options.onScriptRun?.(input) ?? Effect.void),
           Effect.map((result) => result ?? ({ status: "no-script" } as const)),
+        ),
+    }),
+    Layer.mock(TextGeneration.TextGeneration)({
+      generateCompletionVerdict: (input) =>
+        Ref.update(judgedMessages, (messages) => [...messages, input.message]).pipe(
+          Effect.andThen(options.completionVerdict?.(input) ?? Effect.succeed({ finished: true })),
         ),
     }),
     Layer.mock(GitManager.GitManager)({
@@ -697,6 +841,8 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     settingsReadCount,
     snapshotReads,
     candidateReads,
+    messageReads,
+    judgedMessages,
     commands,
     branchCalls,
     summaryCalls,
@@ -710,8 +856,10 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     publishRefresh: PubSub.publish(pullRequestRefreshes, 1),
     publishMerge: PubSub.publish(mergedPullRequests, {
       projectId: PROJECT_ID,
+      host: options.mergeHost ?? "example.test",
       repository: "owner/repository",
       number: 42,
+      url: options.mergeUrl ?? "https://example.test/owner/repository/pull/42",
       mergedAt: NOW,
     }),
     layer: Layer.effect(
@@ -796,6 +944,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
               isDraft: false,
               updatedAt: NOW,
               syncedAt: NOW,
+              portChecked: true,
               mergedAt: NOW,
             },
             stack: null,
@@ -921,6 +1070,710 @@ describe("ThreadSettlementServiceV2 worker", () => {
         expect(commands.map((command) => command.threadId)).toEqual([thread.id]);
       }).pipe(Effect.provide(fixture.layer));
     }),
+  );
+
+  it.effect("settles finished threads by their last message with only that setting on", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW) - 120_000);
+      const completedThread = (id: string, overrides: Partial<SettlementShell> = {}) =>
+        makeThread(id, {
+          status: "completed",
+          latestRunId: RunId.make(`run:${id}`),
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-08-28T11:59:00.000Z"),
+          ...overrides,
+        });
+      const finished = completedThread("finished");
+      const asks = completedThread("asks");
+      const optedOut = completedThread("opted-out", {
+        autoSettleDisabledAt: DateTime.makeUnsafe(NOW),
+      });
+      const commentary = completedThread("commentary");
+      const asyncOnly = completedThread("async-only");
+      const beforeAsync = completedThread("before-async");
+      const planned = completedThread("planned");
+      const beforeStart = completedThread("before-start", {
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-08-28T11:57:00.000Z"),
+      });
+      const branchWithNewPr = completedThread("branch-new", { branch: "new" });
+      const branchWithoutPr = completedThread("branch-none", { branch: "none" });
+      const branchWithOpenPr = completedThread("branch-open", { branch: "open" });
+      const branchWithEarlierMerge = completedThread("branch-merged", { branch: "merged" });
+      const branchLookupFailed = completedThread("branch-failed", { branch: "failed" });
+      const projectOff = completedThread("project-off", {
+        projectId: ProjectId.make("project-off"),
+      });
+      const threads = [
+        finished,
+        asks,
+        optedOut,
+        commentary,
+        asyncOnly,
+        beforeAsync,
+        planned,
+        beforeStart,
+        branchWithNewPr,
+        branchWithoutPr,
+        branchWithOpenPr,
+        branchWithEarlierMerge,
+        branchLookupFailed,
+        projectOff,
+      ];
+      const activePlans = new Set([planned.id]);
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot(threads),
+        activePlans,
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: false,
+          sidebarAutoSettleOnCompletion: true,
+          projectSettingsOverrides: {
+            [ProjectId.make("project-off")]: { sidebarAutoSettleOnCompletion: false },
+          },
+        },
+        lastMessages: {
+          ...Object.fromEntries(threads.map((thread) => [thread.id, "Done. Nothing is open."])),
+          [asks.id]: "The key is in, all done. Want me to rotate the old one next?",
+          [commentary.id]: [
+            { text: "Done. Nothing is open.", phase: "final_answer" },
+            { text: "Done.", phase: "commentary" },
+          ],
+          [asyncOnly.id]: [{ text: "Done.", delivery: "async" }],
+          [beforeAsync.id]: [
+            { text: "Done. Nothing is open." },
+            { text: "The build started.", delivery: "async" },
+          ],
+        },
+        branchPullRequest: ({ branch, cwd }, lookupOptions) =>
+          branch === "new"
+            ? // The cache still says "none" although the run just opened one.
+              Effect.succeed(lookupOptions?.refresh === true ? makeBranchPullRequest("open") : null)
+            : branch === "failed"
+              ? Effect.fail(
+                  new GitManagerError({ operation: "branchPullRequest", cwd, detail: "failed" }),
+                )
+              : Effect.succeed(
+                  branch === "none"
+                    ? null
+                    : branch === "open"
+                      ? makeBranchPullRequest("open")
+                      : {
+                          ...makeBranchPullRequest("merged"),
+                          mergedAt: "2026-08-02T00:00:00.000Z",
+                        },
+                ),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        const commands = yield* Ref.get(fixture.commands);
+        expect(commands.map((command) => command.threadId).toSorted()).toEqual([
+          beforeAsync.id,
+          branchWithEarlierMerge.id,
+          branchWithoutPr.id,
+          finished.id,
+        ]);
+        expect(commands[0]?.settledAt).toEqual(finished.latestRunCompletedAt);
+
+        // A message that kept its thread open is not read again until another run completes, but a
+        // plan the user has answered since no longer holds its thread.
+        activePlans.delete(planned.id);
+        yield* TestClock.adjust("1 minute");
+        yield* Queue.take(fixture.snapshotReads);
+        yield* service.drain;
+        const reads = yield* Ref.get(fixture.messageReads);
+        expect(reads.filter((threadId) => threadId === asks.id)).toHaveLength(1);
+        const later = (yield* Ref.get(fixture.commands)).slice(commands.length);
+        expect(later.map((command) => command.threadId)).toContain(planned.id);
+        // The rules alone keep a message that asks something, so it never reaches the model.
+        expect((yield* Ref.get(fixture.judgedMessages)).some((text) => text.includes("?"))).toBe(
+          false,
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect.each<{
+    name: string;
+    verdict: ReturnType<TextGeneration.TextGeneration["Service"]["generateCompletionVerdict"]>;
+    settles: boolean;
+  }>([
+    { name: "says yes", verdict: Effect.succeed({ finished: true }), settles: true },
+    { name: "says no", verdict: Effect.succeed({ finished: false }), settles: false },
+    {
+      name: "fails",
+      verdict: Effect.fail(
+        new TextGenerationError({ operation: "generateCompletionVerdict", detail: "offline" }),
+      ),
+      settles: false,
+    },
+    { name: "never answers", verdict: Effect.never, settles: false },
+  ])("asks once about a finished run and settles only on yes: the model $name", (verdictCase) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW) - 120_000);
+      const finished = makeThread("finished", {
+        status: "completed",
+        latestRunId: RunId.make("run:finished"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-08-28T11:59:00.000Z"),
+      });
+      const asked = yield* Deferred.make<void>();
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([finished]),
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: false,
+          sidebarAutoSettleOnCompletion: true,
+        },
+        lastMessages: { finished: "Both bugs are fixed. The first came from a stale cache key." },
+        completionVerdict: () =>
+          Deferred.succeed(asked, undefined).pipe(Effect.andThen(verdictCase.verdict)),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* service.start();
+        yield* Deferred.succeed(fixture.activation, undefined);
+        yield* Deferred.await(asked);
+        // Two more sweeps, during the call that never answers and after its timeout.
+        yield* TestClock.adjust("1 minute");
+        yield* TestClock.adjust("2 minutes");
+        yield* service.drain;
+        expect(yield* Ref.get(fixture.judgedMessages)).toHaveLength(1);
+        expect((yield* Ref.get(fixture.commands)).length > 0).toBe(verdictCase.settles);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  // regression: the prompt kept only a report's last 4,000 characters, so both reports read alike
+  it.effect("judges a long report whole and keeps one that is too long to judge", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW) - 120_000);
+      const report = (opening: string, length: number) =>
+        `${opening}\n${"The table lists the payroll totals. ".repeat(length / 36)}`;
+      const reports = {
+        missing: report("The payroll export is missing.", 8_000),
+        included: report("The payroll export is included.", 8_000),
+        "too-long": report("The payroll export is included.", COMPLETION_MESSAGE_MAX_CHARS + 36),
+      };
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot(
+          Object.keys(reports).map((id) =>
+            makeThread(id, {
+              status: "completed",
+              latestRunId: RunId.make(`run:${id}`),
+              latestRunCompletedAt: DateTime.makeUnsafe("2026-08-28T11:59:00.000Z"),
+            }),
+          ),
+        ),
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: false,
+          sidebarAutoSettleOnCompletion: true,
+        },
+        lastMessages: reports,
+        // Answers from the prompt itself, so a cut report would lose its opening line here too.
+        completionVerdict: (input) =>
+          Effect.sync(() => ({
+            finished: buildCompletionVerdictPrompt(input).prompt.includes("export is included."),
+          })),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* TestClock.adjust("1 minute");
+        yield* service.drain;
+        expect((yield* Ref.get(fixture.judgedMessages)).toSorted()).toEqual(
+          [reports.included, reports.missing].toSorted(),
+        );
+        const settled = new Set(
+          (yield* Ref.get(fixture.commands)).map((command) => command.threadId),
+        );
+        expect([...settled]).toEqual(["included"]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("a late failure about an earlier run does not reopen a later run's answer", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW) - 120_000);
+      const runOf = (run: string, completedAtMs: number) =>
+        makeThread("thread", {
+          status: "completed",
+          latestRunId: RunId.make(`run:${run}`),
+          latestRunCompletedAt: DateTime.makeUnsafe(completedAtMs),
+        });
+      const failure = new TextGenerationError({
+        operation: "generateCompletionVerdict",
+        detail: "offline",
+      });
+      const asked = yield* Queue.unbounded<string>();
+      const answers = {
+        "Earlier run.": yield* Deferred.make<never, TextGenerationError>(),
+        "Later run.": yield* Deferred.make<never, TextGenerationError>(),
+      };
+      const lastMessages = { thread: "Earlier run." };
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([runOf("earlier", Date.parse(NOW) - 60_000)]),
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: false,
+          sidebarAutoSettleOnCompletion: true,
+        },
+        lastMessages,
+        completionVerdict: ({ message }) =>
+          Queue.offer(asked, message).pipe(
+            Effect.andThen(Deferred.await(answers[message as keyof typeof answers])),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* service.start();
+        yield* Deferred.succeed(fixture.activation, undefined);
+        expect(yield* Queue.take(asked)).toBe("Earlier run.");
+
+        lastMessages.thread = "Later run.";
+        yield* Ref.set(fixture.snapshots, makeSnapshot([runOf("later", Date.parse(NOW) - 30_000)]));
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(asked)).toBe("Later run.");
+        yield* Deferred.fail(answers["Later run."], failure);
+        yield* Effect.yieldNow;
+        yield* Deferred.fail(answers["Earlier run."], failure);
+
+        yield* TestClock.adjust("2 minutes");
+        yield* service.drain;
+        expect(yield* Ref.get(fixture.judgedMessages)).toEqual(["Earlier run.", "Later run."]);
+        expect(yield* Ref.get(fixture.commands)).toEqual([]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect(
+    "keeps a finished thread whose linked pull request opens during the branch lookup",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW) - 120_000);
+        const lookupStarted = yield* Deferred.make<void>();
+        const releaseLookup = yield* Deferred.make<void>();
+        const openLink = persistedLink("open", DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"));
+        const closedLink = {
+          ...openLink,
+          snapshot: {
+            ...openLink.snapshot!,
+            state: "closed" as const,
+            closedAt: "2026-08-02T00:00:00.000Z",
+          },
+        };
+        const finished = makeThread("finished", {
+          status: "completed",
+          branch: "other",
+          pullRequests: [closedLink],
+          latestRunId: RunId.make("run:finished"),
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-08-28T11:59:00.000Z"),
+        });
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([finished]),
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            sidebarAutoSettleAfterDays: null,
+            sidebarAutoSettleOnMerge: false,
+            sidebarAutoSettleOnCompletion: true,
+          },
+          lastMessages: { finished: "Done." },
+          pullRequestSummary: (ref) =>
+            Effect.succeed(makePullRequestSummary({ ...ref, state: "closed" })),
+          branchPullRequest: () =>
+            Deferred.succeed(lookupStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseLookup)),
+              Effect.as(null),
+            ),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* service.start();
+          yield* Deferred.succeed(fixture.activation, undefined);
+          yield* Deferred.await(lookupStarted);
+          // A sync changes the link and leaves the thread's updatedAt as it was.
+          yield* Ref.set(
+            fixture.snapshots,
+            makeSnapshot([{ ...finished, pullRequests: [openLink] }]),
+          );
+          yield* Deferred.succeed(releaseLookup, undefined);
+          yield* service.drain;
+          expect(yield* Ref.get(fixture.commands)).toEqual([]);
+
+          // Closed again: the same answer settles it, and the dispatch repeats the check.
+          yield* Ref.set(fixture.snapshots, makeSnapshot([finished]));
+          yield* TestClock.adjust("1 minute");
+          yield* service.drain;
+          expect((yield* Ref.get(fixture.commands))[0]).toMatchObject({
+            requireFinishedPullRequests: true,
+            requireNoActivePlan: true,
+          });
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  const closedLink = persistedLink("open", DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"));
+  const staleClosedLinks = {
+    pullRequests: [
+      {
+        ...closedLink,
+        snapshot: {
+          ...closedLink.snapshot!,
+          state: "closed" as const,
+          closedAt: "2026-08-02T00:00:00.000Z",
+        },
+      },
+    ],
+  };
+  it.effect.each<{ name: string; links: Partial<SettlementShell>; host: "open" | "unreadable" }>([
+    {
+      name: "reopened, on another branch",
+      links: { ...staleClosedLinks, branch: "other" },
+      host: "open",
+    },
+    { name: "reopened, without a thread branch", links: staleClosedLinks, host: "open" },
+    { name: "unreadable", links: staleClosedLinks, host: "unreadable" },
+    {
+      name: "reopened behind a cached legacy reference",
+      links: {
+        linkedPullRequest: {
+          projectId: PROJECT_ID,
+          repository: "owner/repository",
+          number: 42,
+          url: "https://example.test/owner/repository/pull/42",
+        },
+      },
+      host: "open",
+    },
+  ])("keeps a finished thread whose closed pull request is $name", ({ links, host }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW) - 120_000);
+      const hostState = yield* Ref.make<"open" | "closed" | "unreadable">(host);
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([
+          makeThread("finished", {
+            status: "completed",
+            latestRunId: RunId.make("run:finished"),
+            latestRunCompletedAt: DateTime.makeUnsafe("2026-08-28T11:59:00.000Z"),
+            ...links,
+          }),
+        ]),
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: false,
+          sidebarAutoSettleOnCompletion: true,
+        },
+        lastMessages: { finished: "Done." },
+        // Only a read past the cache reaches the host; the cache still says closed. So does the
+        // pull request with this path and number on another host, which a read without a host gets.
+        pullRequestSummary: (ref, readOptions) =>
+          Effect.gen(function* () {
+            const state =
+              readOptions?.bypassCache === true && ref.host === "example.test"
+                ? yield* Ref.get(hostState)
+                : "closed";
+            return state === "unreadable"
+              ? yield* new PullRequestOperationError({ operation: "summary", detail: "offline" })
+              : makePullRequestSummary({ ...ref, state });
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        expect(yield* Ref.get(fixture.judgedMessages)).toEqual(["Done."]);
+        expect(yield* Ref.get(fixture.commands)).toEqual([]);
+
+        yield* Ref.set(hostState, "closed");
+        yield* TestClock.adjust("6 minutes");
+        yield* service.drain;
+        expect((yield* Ref.get(fixture.commands))[0]?.threadId).toBe("finished");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect.each([
+    { otherHost: "other.test", route: "pull" },
+    { otherHost: "example.test:8443", route: "pull" },
+    { otherHost: "example.test:8443", route: "-/merge_requests" },
+  ])(
+    "keeps a finished thread apart from the same $route path on $otherHost",
+    ({ otherHost, route }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW) - 120_000);
+        const finishedOn = (id: string, host: string) =>
+          makeThread(id, {
+            status: "completed",
+            latestRunId: RunId.make(`run:${id}`),
+            latestRunCompletedAt: DateTime.makeUnsafe("2026-08-28T11:59:00.000Z"),
+            linkedPullRequest: {
+              projectId: PROJECT_ID,
+              repository: "owner/repository",
+              number: 42,
+              url: `https://${host}/owner/repository/${route}/42`,
+            },
+          });
+        const open = finishedOn("open", otherHost);
+        const closed = finishedOn("closed", "example.test");
+        const outcomes = yield* Queue.unbounded<"read" | "settled">();
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([open, closed]),
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            sidebarAutoSettleAfterDays: null,
+            sidebarAutoSettleOnMerge: true,
+            sidebarAutoSettleOnCompletion: true,
+          },
+          lastMessages: { open: "Done.", closed: "Done." },
+          mergeUrl: `https://example.test/owner/repository/${route}/42`,
+          // Like the real lookup, a read without a host gets whichever host matches first.
+          pullRequestSummary: (ref) =>
+            ref.host === otherHost
+              ? Queue.offer(outcomes, "read").pipe(
+                  Effect.as(makePullRequestSummary({ ...ref, state: "open" })),
+                )
+              : Effect.succeed(makePullRequestSummary({ ...ref, state: "closed" })),
+          onDispatch: (command) =>
+            command.threadId === open.id ? Queue.offer(outcomes, "settled") : Effect.void,
+        });
+        const settledThreads = Ref.get(fixture.commands).pipe(
+          Effect.map((commands) => [...new Set(commands.map((command) => command.threadId))]),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          expect(yield* settledThreads).toEqual([closed.id]);
+
+          // The other host's merge is no answer about this one: it is read again instead.
+          yield* Queue.clear(outcomes);
+          yield* fixture.publishMerge;
+          expect(yield* Queue.take(outcomes)).toBe("read");
+          yield* service.drain;
+          expect(yield* settledThreads).toEqual([closed.id]);
+          expect(new Set((yield* Ref.get(fixture.summaryCalls)).map((call) => call.host))).toEqual(
+            new Set([otherHost, "example.test"]),
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect.each([
+    { mergeHost: "example.test:8443", reported: "example.test", mergedOn: "example.test:8443" },
+    // A project known by hostname alone can have merged on either server.
+    { mergeHost: "example.test", reported: "example.test:8443", mergedOn: "example.test" },
+    { mergeHost: "example.test", reported: "example.test:8443", mergedOn: "example.test:8443" },
+  ])(
+    "a merge sent to $mergeHost and reported on $reported settles by a read of $mergedOn",
+    ({ mergeHost, reported, mergedOn }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const linkedOn = (host: string) =>
+          makeThread(host, {
+            linkedPullRequest: {
+              projectId: PROJECT_ID,
+              repository: "owner/repository",
+              number: 42,
+              url: `https://${host}/owner/repository/pull/42`,
+            },
+          });
+        const outcomes = yield* Queue.unbounded<string>();
+        const merged = yield* Ref.make(false);
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([linkedOn("example.test"), linkedOn("example.test:8443")]),
+          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+          mergeHost,
+          mergeUrl: `https://${reported}/owner/repository/pull/42`,
+          pullRequestSummary: (ref) =>
+            Queue.offer(outcomes, `read ${ref.host}`).pipe(
+              Effect.andThen(Ref.get(merged)),
+              Effect.map((isMerged) =>
+                isMerged && ref.host === mergedOn
+                  ? { ...makePullRequestSummary({ ...ref, state: "merged" }), mergedAt: NOW }
+                  : makePullRequestSummary({ ...ref, state: "open" }),
+              ),
+            ),
+          onDispatch: (command) => Queue.offer(outcomes, `settled ${command.threadId}`),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          yield* Queue.clear(outcomes);
+          yield* Ref.set(merged, true);
+          yield* fixture.publishMerge;
+          expect((yield* Queue.takeN(outcomes, 3)).toSorted()).toEqual([
+            "read example.test",
+            "read example.test:8443",
+            `settled ${mergedOn}`,
+          ]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect.each([
+    { linked: "https://example.test:8443", answeredBy: "https://example.test:8443", settles: true },
+    { linked: "https://example.test:8443", answeredBy: "https://example.test", settles: false },
+    { linked: "https://example.test:8443", answeredBy: "https://alias.test:8443", settles: true },
+    { linked: "https://example.test:8443", answeredBy: "https://alias.test", settles: false },
+    { linked: "https://example.test", answeredBy: "https://example.test:8443", settles: false },
+    { linked: "https://example.test", answeredBy: "https://alias.test", settles: true },
+    { linked: "https://example.test", answeredBy: "https://alias.test:8443", settles: false },
+    { linked: "https://example.test", answeredBy: "an unreadable address", settles: false },
+    // Neither URL spells its port, but plain HTTP is port 80 and HTTPS is 443.
+    { linked: "http://example.test", answeredBy: "https://example.test", settles: false },
+    { linked: "https://example.test", answeredBy: "http://example.test", settles: false },
+    { linked: "http://example.test", answeredBy: "http://alias.test", settles: true },
+    { linked: "http://example.test", answeredBy: "http://example.test:80", settles: true },
+    // A public host is one server, which sends plain HTTP on to HTTPS.
+    { linked: "http://gitlab.com", answeredBy: "https://gitlab.com", settles: true },
+  ])(
+    "a project known by hostname alone answers for $linked as $answeredBy",
+    ({ linked, answeredBy, settles }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const path = "owner/repository/-/merge_requests/42";
+        const { hostname } = new URL(linked);
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([
+            makeThread("ported", {
+              linkedPullRequest: {
+                projectId: PROJECT_ID,
+                repository: "owner/repository",
+                number: 42,
+                url: `${linked}/${path}`,
+              },
+            }),
+          ]),
+          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+          pullRequestSummary: (ref) =>
+            ref.host === hostname
+              ? Effect.succeed({
+                  ...makePullRequestSummary({ ...ref, state: "merged" }),
+                  url: `${answeredBy}/${path}`,
+                  mergedAt: NOW,
+                })
+              : Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" })),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          expect((yield* Ref.get(fixture.summaryCalls)).at(-1)?.host).toBe(hostname);
+          expect((yield* Ref.get(fixture.commands)).length).toBe(settles ? 1 : 0);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect("settles only runs that finish after completion settlement is turned on", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW) - 120_000);
+      const finishedAt = (id: string, completedAtMs: number) =>
+        makeThread(id, {
+          status: "completed",
+          latestRunId: RunId.make(`run:${id}`),
+          latestRunCompletedAt: DateTime.makeUnsafe(completedAtMs),
+        });
+      const earlier = finishedAt("earlier", Date.parse(NOW) - 60_000);
+      const projectId = ProjectId.make("project-off");
+      const later = finishedAt("later", Date.parse(NOW) + 30_000);
+      const whileProjectOff = { ...later, id: ThreadId.make("while-project-off"), projectId };
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([earlier]),
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: false,
+          sidebarAutoSettleOnCompletion: false,
+          projectSettingsOverrides: { [projectId]: { sidebarAutoSettleOnCompletion: false } },
+        },
+        lastMessages: { earlier: "Done.", "while-project-off": "Done.", later: "Done." },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* TestClock.setTime(Date.parse(NOW));
+        yield* Queue.take(fixture.snapshotReads);
+        yield* service.drain;
+        yield* fixture.updateSettings({ sidebarAutoSettleOnCompletion: true });
+        yield* Queue.take(fixture.snapshotReads);
+        yield* service.drain;
+        expect(yield* Ref.get(fixture.commands)).toEqual([]);
+
+        yield* Ref.set(fixture.snapshots, makeSnapshot([earlier, later, whileProjectOff]));
+        yield* TestClock.adjust("1 minute");
+        yield* Queue.take(fixture.snapshotReads);
+        yield* service.drain;
+        expect((yield* Ref.get(fixture.commands)).map((command) => command.threadId)).toEqual([
+          later.id,
+        ]);
+        // Dropping the project's own "off" turns the rule on there, but not for what it held back.
+        yield* fixture.updateSettings({ projectSettingsOverrides: { [projectId]: null } });
+        yield* Queue.take(fixture.snapshotReads);
+        yield* service.drain;
+        expect(
+          (yield* Ref.get(fixture.commands)).some(
+            (command) => command.threadId === whileProjectOff.id,
+          ),
+        ).toBe(false);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect.each([
+    { name: "off", patches: [{ sidebarAutoSettleOnCompletion: false }] },
+    {
+      name: "off for the project",
+      patches: [
+        { projectSettingsOverrides: { [PROJECT_ID]: { sidebarAutoSettleOnCompletion: false } } },
+      ],
+    },
+    {
+      name: "off and on again",
+      patches: [{ sidebarAutoSettleOnCompletion: false }, { sidebarAutoSettleOnCompletion: true }],
+    },
+  ] satisfies ReadonlyArray<{ name: string; patches: ReadonlyArray<ServerSettingsPatch> }>)(
+    "keeps a finished thread when its rule is switched $name during the branch lookup",
+    ({ patches }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW) - 120_000);
+        const lookupStarted = yield* Deferred.make<void>();
+        const releaseLookup = yield* Deferred.make<void>();
+        const finished = makeThread("finished", {
+          status: "completed",
+          branch: "none",
+          latestRunId: RunId.make("run:finished"),
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-08-28T11:59:00.000Z"),
+        });
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([finished]),
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            sidebarAutoSettleAfterDays: null,
+            sidebarAutoSettleOnMerge: false,
+            sidebarAutoSettleOnCompletion: true,
+          },
+          lastMessages: { finished: "Done." },
+          branchPullRequest: (_input, lookupOptions) =>
+            lookupOptions?.refresh === true
+              ? Deferred.succeed(lookupStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseLookup)),
+                  Effect.as(null),
+                )
+              : Effect.succeed(null),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* service.start();
+          yield* Deferred.succeed(fixture.activation, undefined);
+          yield* Deferred.await(lookupStarted);
+          yield* TestClock.setTime(Date.parse(NOW));
+          for (const patch of patches) yield* fixture.updateSettings(patch);
+          yield* Deferred.succeed(releaseLookup, undefined);
+          yield* service.drain;
+          expect(yield* Ref.get(fixture.commands)).toEqual([]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
   );
 
   it.effect(

@@ -19,10 +19,12 @@ export function selectedPullRequestKey(state: Pick<NavigationState, "routes" | "
       typeof params.repository === "string" &&
       typeof params.number === "number"
     ) {
+      const { initialSummary } = params as { readonly initialSummary?: { readonly url?: string } };
       return `${params.environmentId}:${pullRequestListKey({
         host: params.host,
         repository: params.repository,
         number: params.number,
+        url: initialSummary?.url,
       })}`;
     }
     if (route.name === "PullRequest") return null;

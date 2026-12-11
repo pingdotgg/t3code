@@ -79,13 +79,19 @@ export const issueReference = (
   state: seen?.state.category,
 });
 
-/** A pull request by its normalized host and repository, so every way of naming it is one. */
+/**
+ * A pull request by its normalized host and repository, so every way of naming it is one.
+ * `keyHost` also names the web port, which the address leaves out where projects do.
+ */
 export const pullRequestReference = (
-  ref: Pick<PullRequestRef, "projectId" | "repository" | "number"> & { readonly host: string },
+  ref: Pick<PullRequestRef, "projectId" | "repository" | "number"> & {
+    readonly host: string;
+    readonly keyHost: string;
+  },
   seen?: { readonly title?: string; readonly url?: string; readonly state?: string },
 ): ReferenceInput => ({
   kind: WorkflowReferenceKind.pullRequest,
-  key: JSON.stringify([ref.host, ref.repository, ref.number]),
+  key: JSON.stringify([ref.keyHost, ref.repository, ref.number]),
   address: {
     projectId: ref.projectId,
     host: ref.host,

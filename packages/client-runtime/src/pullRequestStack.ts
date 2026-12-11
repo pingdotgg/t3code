@@ -1,6 +1,8 @@
 import type { PullRequestRef, PullRequestStack, ThreadPullRequestLink } from "@t3tools/contracts";
 import { mFallback, msg, part, plural, type M } from "gt-i18n";
 
+import { mayAnswerFor } from "./threadPullRequests.ts";
+
 /** Why a stack cannot merge through a layer; each client words it. */
 export type PullRequestStackMergeBlocker =
   | "not-in-stack"
@@ -34,10 +36,12 @@ export function pullRequestStackMergeScope(stack: PullRequestStack, number: numb
 /** Saved membership supplies navigation while offline, never revisions for a merge. */
 export function savedPullRequestStack(
   links: readonly ThreadPullRequestLink[],
-  reference: PullRequestRef,
+  /** Without the pull request's URL, its twin on another web port of the host counts too. */
+  reference: PullRequestRef & { readonly url?: string | undefined },
 ): PullRequestStack | null {
   const matches = links.filter(
     (link) =>
+      (reference.url === undefined || mayAnswerFor(link, reference.url)) &&
       link.host.toLowerCase() === reference.host?.toLowerCase() &&
       link.repository.toLowerCase() === reference.repository.toLowerCase(),
   );

@@ -18,6 +18,7 @@ import {
   useThreadShells,
 } from "~/state/entities";
 import {
+  mayAnswerFor,
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
@@ -861,6 +862,7 @@ function resolvePullRequestTabLink(
   environmentId: EnvironmentId | null,
   host: string | null,
   reference: { repository: string; number: number },
+  url: string | undefined,
 ) {
   if (environmentId === null || host === null) return undefined;
   // Keys are cached per object, so one target normalizes once instead of once per link.
@@ -870,6 +872,7 @@ function resolvePullRequestTabLink(
     if (thread.environmentId !== environmentId) continue;
     for (const link of visibleThreadPullRequests(thread.pullRequests)) {
       if (!threadPullRequestKeysEqual(link, target)) continue;
+      if (url !== undefined && !mayAnswerFor(link, url)) continue;
       if (
         newest === undefined ||
         (link.snapshot?.syncedAt ?? "") > (newest.snapshot?.syncedAt ?? "")
@@ -954,6 +957,7 @@ function PullRequestSurfaceIcon({
     resolvedEnvironmentId,
     observationReference.host ?? null,
     observationReference,
+    surface.url,
   )?.snapshot;
   useEnvironmentQuery(
     resolvedEnvironmentId === null || capabilities === undefined || linkedSnapshot != null
@@ -966,7 +970,7 @@ function PullRequestSurfaceIcon({
   const summary = useSharedPullRequestSummary(
     resolvedEnvironmentId,
     capabilities === undefined ? null : reference,
-    { restoreDetail: true },
+    { restoreDetail: true, url: surface.url },
   );
   const status = summary ?? seed ?? null;
   if (status === null) {

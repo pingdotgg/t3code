@@ -18,7 +18,8 @@ import {
 import {
   openFirstPullRequestListLines,
   type PullRequestListLine,
-  threadPullRequestKeyOf,
+  threadPullRequestAddressOf,
+  threadPullRequestLinkKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   AuthOrchestrationOperateScope,
@@ -282,9 +283,7 @@ export function ThreadPullRequestsScreen() {
             environmentId: thread.environmentId,
             input: {
               threadId: thread.id,
-              host: link.host,
-              repository: link.repository,
-              number: link.number,
+              ...threadPullRequestAddressOf(link),
               watching: link.watch === undefined,
             },
           },
@@ -355,7 +354,7 @@ export function ThreadPullRequestsScreen() {
             </Text>
             {lines.map((line) => (
               <LinkedPullRequestRow
-                key={threadPullRequestKeyOf(line.link)}
+                key={threadPullRequestLinkKeyOf(line.link)}
                 line={line}
                 menu={menu(line.link)}
                 onOpen={open}

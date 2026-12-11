@@ -5,6 +5,7 @@ import {
   type PullRequestActivity,
   PullRequestListCursors,
   type PullRequestRef,
+  type PullRequestWriteRef,
   type PullRequestReviewCommentDraft,
   type PullRequestCheck,
   type PullRequestReviewThread,
@@ -32,7 +33,20 @@ import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
-import { resolveTarget, type ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
+import {
+  findTargetLink,
+  resolveTarget,
+  resolveTargetLink,
+  type ResolvedTarget,
+} from "../../../pullRequest/pullRequestTarget.ts";
+import {
+  checkoutsByPort,
+  mayHoldAnotherPortsState,
+  onSameWebPort,
+  portNeedsChecking,
+  portQualifiedRoutes,
+  readPortQualifiedSummary,
+} from "../../../pullRequest/portQualifiedPullRequest.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import { reviewPositionInPatch } from "../../../pullRequest/pullRequestReviewPosition.ts";
@@ -43,9 +57,12 @@ import {
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
+  portQualifiedKey,
+  portQualifiedLinkKey,
   resolveThreadPullRequestChains,
-  threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
+  threadPullRequestLinkKeyOf,
+  threadPullRequestLinkKeysEqual,
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "../../../sourceControl/threadPullRequests.ts";
@@ -189,11 +206,11 @@ function entryOf(
   link: ThreadPullRequestLink,
   chains: ReturnType<typeof resolveThreadPullRequestChains>,
 ): ThreadPullRequestEntry {
-  const key = threadPullRequestKeyOf(link);
+  const key = threadPullRequestLinkKeyOf(link);
   let stack: ThreadPullRequestEntry["stack"] = null;
   for (const chain of chains) {
     if (chain.layers.length < 2) continue;
-    const index = chain.layers.findIndex((layer) => threadPullRequestKeyOf(layer) === key);
+    const index = chain.layers.findIndex((layer) => threadPullRequestLinkKeyOf(layer) === key);
     if (index !== -1) {
       stack = { kind: chain.kind, position: chain.depths[index]! + 1, size: chain.layers.length };
       break;
@@ -218,11 +235,17 @@ function entryOf(
 const PULL_REQUEST_LIST_PAGE_SIZE = 50;
 
 // A total order that survives unlinking: the cursor names a position, not an index, so removing
-// PRs already returned cannot skip later ones. PRs linked in one call share `linkedAt`.
+// PRs already returned cannot skip later ones. PRs linked in one call share `linkedAt`, and one
+// on another web port of the same hostname shares the rest too.
 function pullRequestListPosition(link: ThreadPullRequestLink): string {
-  return [link.linkedAt, link.host, link.repository, String(link.number).padStart(10, "0")].join(
-    " ",
-  );
+  const { host } = portQualifiedLinkKey(link);
+  return [
+    link.linkedAt,
+    link.host,
+    link.repository,
+    String(link.number).padStart(10, "0"),
+    ...(host === normalizeThreadPullRequestKey(link).host ? [] : [host]),
+  ].join(" ");
 }
 
 function listThreadPullRequests(
@@ -243,12 +266,14 @@ function listThreadPullRequests(
     .filter(({ position }) => cursor === undefined || position > cursor)
     .toSorted((left, right) => (left.position < right.position ? -1 : 1));
   const page = after.slice(0, PULL_REQUEST_LIST_PAGE_SIZE);
-  const pageKeys = new Set(page.map(({ link }) => threadPullRequestKeyOf(link)));
+  const pageKeys = new Set(page.map(({ link }) => threadPullRequestLinkKeyOf(link)));
   return {
     pullRequests: page.map(({ link }) => entryOf(link, chains)),
     // Stacks with a pull request on this page, whole.
     chains: chains
-      .filter((chain) => chain.layers.some((layer) => pageKeys.has(threadPullRequestKeyOf(layer))))
+      .filter((chain) =>
+        chain.layers.some((layer) => pageKeys.has(threadPullRequestLinkKeyOf(layer))),
+      )
       .map((chain) => ({
         kind: chain.kind,
         numbers: chain.layers.map((layer) => layer.number),
@@ -259,7 +284,7 @@ function listThreadPullRequests(
 
 function projectForPullRequest(
   projects: ReadonlyArray<OrchestrationProjectShell>,
-  target: { readonly host: string; readonly repository: string },
+  target: { readonly host: string; readonly repository: string; readonly url?: string },
   preferred: OrchestrationProjectShell | undefined,
 ): OrchestrationProjectShell | undefined {
   // Match the guide service's host-level repository key, including Azure DevOps org/project/_git/repo.
@@ -275,8 +300,11 @@ function projectForPullRequest(
       )
     );
   };
-  if (preferred !== undefined && matches(preferred)) return preferred;
-  return projects.find(matches);
+  const candidates = preferred === undefined ? projects : [preferred, ...projects];
+  const { url } = target;
+  return (
+    url === undefined ? candidates : checkoutsByPort(candidates, { host: target.host, url })
+  ).find(matches);
 }
 
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
@@ -666,6 +694,62 @@ const make = Effect.gen(function* () {
     return comments.map((comment) => placed.get(comment)!);
   });
 
+  /**
+   * `own` with the address it is really served at. Two servers can share a hostname, and the URL
+   * built for an SSH remote only guesses the web port, so the host is asked before anything acts on
+   * it. `savedUrl` is the thread's own pull request, which nothing else may answer for; a bare
+   * number is the project's, unless the thread links that number on another server.
+   */
+  const atItsWebPort = Effect.fn("PullRequestsToolkit.atItsWebPort")(function* (
+    project: OrchestrationProjectShell,
+    own: ResolvedTarget,
+    savedUrl: string | undefined,
+    links: ReadonlyArray<ThreadPullRequestLink>,
+  ) {
+    const { host, repository, number } = own;
+    const key = { host, repository, number };
+    const named = savedUrl === undefined ? links.map(({ url }) => url) : [savedUrl];
+    if (![own.url, ...named].some((url) => portNeedsChecking({ host, repository, url }))) {
+      const ref: PullRequestWriteRef = { projectId: project.id, ...key };
+      return { target: own, ref };
+    }
+    if (savedUrl !== undefined) {
+      const { reference } = yield* readPortQualifiedSummary(
+        pullRequests,
+        { projectId: project.id, ...portQualifiedKey(key, savedUrl) },
+        { bypassCache: true },
+      ).pipe(Effect.mapError(forgeFailure));
+      const ref: PullRequestWriteRef = { ...reference, url: savedUrl };
+      return { target: { ...own, url: savedUrl }, ref };
+    }
+    const routes = portQualifiedRoutes({
+      projectId: project.id,
+      ...portQualifiedKey(key, own.url),
+    });
+    const [first, byHostname] = routes;
+    const answerFor = (reference: (typeof routes)[number]) =>
+      pullRequests
+        .summary(reference, { bypassCache: true })
+        .pipe(Effect.map((summary) => ({ reference, url: summary.url })));
+    const { reference, url } = yield* (
+      byHostname === undefined
+        ? answerFor(first!)
+        : pullRequests.summary(first!, { bypassCache: true }).pipe(
+            // This project names its port, which the host's own address can leave out.
+            Effect.as({ reference: first!, url: own.url }),
+            Effect.catchTags({ PullRequestUnavailableError: () => answerFor(byHostname) }),
+          )
+    ).pipe(Effect.mapError(forgeFailure));
+    const elsewhere = links.find((link) => !onSameWebPort(link.url, url));
+    if (elsewhere !== undefined) {
+      return yield* new PullRequestForgeError({
+        detail: `PR #${number} is ambiguous: this thread links ${elsewhere.url}, but this project's host answered with ${url}. Unlink the one you do not mean, or link the one you do by its url.`,
+      });
+    }
+    const ref: PullRequestWriteRef = { ...reference, url };
+    return { target: { ...own, url }, ref };
+  });
+
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
   const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: ThreadPullRequestInput) {
     const thread = yield* requireThread(PullRequestForgeError, undefined);
@@ -695,13 +779,15 @@ const make = Effect.gen(function* () {
           ? null
           : { number: branchPullRequest.number, repository: branchPullRequest.repository };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
-    const target = yield* resolveTarget(named, project);
-    const ref: PullRequestRef = {
-      projectId: project.id,
-      host: target.host,
-      repository: target.repository,
-      number: target.number,
-    };
+    const own = yield* resolveTarget(named, project);
+    const { target, ref } = yield* atItsWebPort(
+      project,
+      own,
+      input.number === undefined ? branchPullRequest?.url : undefined,
+      visibleThreadPullRequests(threadPullRequestsOf(thread)).filter((link) =>
+        threadPullRequestKeysEqual(link, own),
+      ),
+    );
     if (input.number === undefined && opened !== undefined && opened.snapshot === null) {
       // Not synced yet, so only the host knows which branch it was opened from.
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
@@ -860,7 +946,7 @@ const make = Effect.gen(function* () {
   ) {
     if (
       threadPullRequestsOf(thread).some(
-        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
+        (link) => link.source !== "stack-dismissed" && threadPullRequestLinkKeysEqual(link, target),
       )
     ) {
       return;
@@ -889,9 +975,7 @@ const make = Effect.gen(function* () {
             : {};
         const project = yield* projectOf(thread, PullRequestLinkFailedError);
         const target = yield* resolveTarget(input, project);
-        const existing = threadPullRequestsOf(thread).find((link) =>
-          threadPullRequestKeysEqual(link, target),
-        );
+        const existing = findTargetLink(threadPullRequestsOf(thread), input, target);
         if (existing && existing.source !== "stack-dismissed")
           return { ...target, alreadyLinked: true, ...next };
         const alreadyLinked = yield* engine
@@ -921,13 +1005,14 @@ const make = Effect.gen(function* () {
         for (const url of input.urls) {
           const target = yield* resolveTarget({ url }, undefined).pipe(Effect.option);
           if (Option.isNone(target)) invalidUrls.push(url);
-          else if (!targets.some((seen) => threadPullRequestKeysEqual(seen, target.value)))
+          else if (!targets.some((seen) => threadPullRequestLinkKeysEqual(seen, target.value)))
             targets.push(target.value);
         }
         const links = threadPullRequestsOf(thread);
         const isLinked = (target: ResolvedTarget) =>
           links.some(
-            (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
+            (link) =>
+              link.source !== "stack-dismissed" && threadPullRequestLinkKeysEqual(link, target),
           );
         const fresh = targets.filter((target) => !isLinked(target));
         const alreadyLinked = targets.filter(isLinked);
@@ -967,11 +1052,12 @@ const make = Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestUnlinkFailedError, input.threadId);
         const project = yield* projectOf(thread, PullRequestUnlinkFailedError);
         const target = yield* resolveTarget(input, project);
-        if (
-          !threadPullRequestsOf(thread).some(
-            (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
-          )
-        )
+        const linked = yield* resolveTargetLink(
+          visibleThreadPullRequests(threadPullRequestsOf(thread)),
+          input,
+          target,
+        );
+        if (linked === undefined)
           return {
             host: target.host,
             repository: target.repository,
@@ -986,6 +1072,7 @@ const make = Effect.gen(function* () {
             host: target.host,
             repository: target.repository,
             number: target.number,
+            url: linked.url,
           })
           .pipe(
             Effect.as(true),
@@ -1006,11 +1093,14 @@ const make = Effect.gen(function* () {
         const visible = visibleThreadPullRequests(threadPullRequestsOf(thread));
         const matching = visible.flatMap((link) => {
           const state = link.snapshot?.state;
-          return state !== undefined && input.states.includes(state)
-            ? [{ ...normalizeThreadPullRequestKey(link), state }]
+          // A state read before ports were compared may be another server's, so it picks nothing.
+          return state !== undefined &&
+            input.states.includes(state) &&
+            !mayHoldAnotherPortsState(link)
+            ? [{ ...normalizeThreadPullRequestKey(link), url: link.url, state }]
             : [];
         });
-        yield* Effect.forEach(matching, ({ host, repository, number }) =>
+        yield* Effect.forEach(matching, ({ host, repository, number, url }) =>
           Effect.gen(function* () {
             yield* engine.dispatch({
               type: "thread.pull-request.unlink",
@@ -1019,6 +1109,7 @@ const make = Effect.gen(function* () {
               host,
               repository,
               number,
+              url,
             });
           }).pipe(Effect.catchCause(dispatchFailure(PullRequestUnlinkFailedError))),
         );

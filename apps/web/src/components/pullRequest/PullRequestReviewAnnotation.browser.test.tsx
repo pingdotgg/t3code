@@ -34,6 +34,7 @@ it("leaves IME keys in a review reply to the composition", async () => {
       canResolve={false}
       canReact={false}
       environmentId={EnvironmentId.make("environment")}
+      url="https://github.com/owner/repo/pull/1"
       reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
       completionScope={null}
       pending={false}

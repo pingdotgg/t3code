@@ -36,7 +36,7 @@ export function usePullRequestAction(params: PullRequestParams, pr: PullRequestD
     setBusy(true);
     const response = await run({
       ...target,
-      input: { ...target.input, action, ...(updateMethod ? { updateMethod } : {}) },
+      input: { ...target.input, url: pr?.url, action, ...(updateMethod ? { updateMethod } : {}) },
     });
     pending.current = false;
     setBusy(false);

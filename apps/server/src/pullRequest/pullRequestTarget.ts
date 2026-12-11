@@ -1,10 +1,18 @@
-import type { OrchestrationProjectShell, SourceControlProviderKind } from "@t3tools/contracts";
+import type {
+  OrchestrationProjectShell,
+  SourceControlProviderKind,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-import { normalizeThreadPullRequestKey } from "../sourceControl/threadPullRequests.ts";
+import {
+  normalizeThreadPullRequestKey,
+  threadPullRequestKeysEqual,
+  threadPullRequestLinkKeysEqual,
+} from "../sourceControl/threadPullRequests.ts";
 import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 
 export interface PullRequestTarget {
@@ -59,12 +67,22 @@ export class PullRequestRepositoryInvalidError extends Schema.TaggedError<PullRe
   }
 }
 
+export class PullRequestTargetAmbiguousError extends Schema.TaggedError<PullRequestTargetAmbiguousError>()(
+  "PullRequestTargetAmbiguousError",
+  { urls: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    return `This thread links that pull request on more than one server. Pass the url of the one you mean: ${this.urls.join(" or ")}`;
+  }
+}
+
 export type PullRequestTargetError =
   | PullRequestUrlInvalidError
   | PullRequestTargetIncompleteError
   | PullRequestHostRequiredError
   | PullRequestUrlUnavailableError
-  | PullRequestRepositoryInvalidError;
+  | PullRequestRepositoryInvalidError
+  | PullRequestTargetAmbiguousError;
 
 export interface ResolvedTarget {
   readonly host: string;
@@ -171,4 +189,36 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     ...normalizeThreadPullRequestKey({ host, repository, number: input.number, url }),
     url: canonicalizeGitCafePullRequestUrl(url),
   } satisfies ResolvedTarget;
+});
+
+/**
+ * The link `target` names. Servers on two ports of one hostname are told apart by the URL in
+ * `input`; a target without one has a URL built for it, which only guesses the port.
+ */
+export function findTargetLink(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  input: PullRequestTarget,
+  target: ResolvedTarget,
+): ThreadPullRequestLink | undefined {
+  return (
+    links.find((link) => threadPullRequestLinkKeysEqual(link, target)) ??
+    (input.url === undefined
+      ? links.find((link) => threadPullRequestKeysEqual(link, target))
+      : undefined)
+  );
+}
+
+/** `findTargetLink` for a change to that link, which fails where the target fits several. */
+export const resolveTargetLink = Effect.fn("PullRequestsToolkit.resolveTargetLink")(function* (
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  input: PullRequestTarget,
+  target: ResolvedTarget,
+) {
+  if (input.url === undefined) {
+    const named = links.filter((link) => threadPullRequestKeysEqual(link, target));
+    if (named.some((link) => !threadPullRequestLinkKeysEqual(link, named[0]!))) {
+      return yield* new PullRequestTargetAmbiguousError({ urls: named.map(({ url }) => url) });
+    }
+  }
+  return findTargetLink(links, input, target);
 });

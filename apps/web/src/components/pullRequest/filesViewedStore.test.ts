@@ -23,8 +23,13 @@ const reference = (number: number): PullRequestRef => ({
 const first: FilesViewedTarget = {
   environmentId: EnvironmentId.make("files-viewed"),
   reference: reference(1),
+  url: "https://github.com/t3/code/pull/1",
 };
-const second: FilesViewedTarget = { ...first, reference: reference(2) };
+const second: FilesViewedTarget = {
+  ...first,
+  reference: reference(2),
+  url: "https://github.com/t3/code/pull/2",
+};
 
 const answer = (viewed: boolean): PullRequestFilesViewedResult => ({
   files: [{ path: "a.ts", state: viewed ? "viewed" : "unviewed" }],

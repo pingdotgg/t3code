@@ -61,7 +61,11 @@ import {
   queryPersistenceKey,
   type QueryAnswerHandler,
 } from "./runtime.ts";
-import { subscribeDynamicWithSession } from "../rpc/client.ts";
+import {
+  type EnvironmentRpcInput,
+  type EnvironmentUnaryRpcTag,
+  subscribeDynamicWithSession,
+} from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
 import { resendAfterSocketLoss } from "../operations/commands.ts";
@@ -70,6 +74,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
+import { portMatters, portQualifiedKey, readPortQualified } from "../threadPullRequests.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { sameData } from "./sameData.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
@@ -88,6 +93,14 @@ export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<E
 
 const LINKED_PULL_REQUEST_IDLE_TTL_MS = 5_000;
 export const PULL_REQUEST_ACTIVITY_STALE_TIME_MS = 60_000;
+
+/**
+ * A write with the address of the pull request on screen. `host` can leave its web port out, so the
+ * server writes only where a fresh read answers on that port. Required, so no caller forgets it.
+ */
+type PullRequestWrite<TTag extends EnvironmentUnaryRpcTag> = EnvironmentRpcInput<TTag> & {
+  readonly url: string | undefined;
+};
 
 function normalizePullRequestQuery<A>(
   query: (target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef }) => A,
@@ -1810,16 +1823,35 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   });
 
   const runAction = Effect.fn("PullRequests.runAction")(function* (
-    input: PullRequestActionInput & {
+    input: PullRequestWrite<typeof WS_METHODS.pullRequestsRunAction> & {
       readonly resolveMergeMethod?: (detail: PullRequestDetail) => PullRequestMergeMethod;
     },
   ) {
-    const { resolveMergeMethod, ...actionInput } = input;
+    const { resolveMergeMethod, url, ...requested } = input;
+    const readDetail = ({ projectId, host, repository, number }: PullRequestRef) =>
+      routedRequest(WS_METHODS.pullRequestsDetail, {
+        projectId,
+        host,
+        repository,
+        number,
+        allowStale: false,
+      });
+    const { host, repository, number } = requested;
+    // The server checks the port again as it writes; one that predates that needs this read.
+    const verified =
+      url !== undefined && host !== undefined && portMatters({ host, url })
+        ? yield* readPortQualified(
+            "runAction",
+            { ...requested, host: portQualifiedKey({ host, repository, number }, url).host },
+            readDetail,
+          )
+        : null;
+    const actionInput = verified?.reference ?? requested;
     let preparedInput = actionInput;
     if (actionInput.action === "merge" && resolveMergeMethod !== undefined) {
       const { projectId, host, repository, number } = actionInput;
       const reference = { projectId, host, repository, number, allowStale: false };
-      const detail = yield* routedRequest(WS_METHODS.pullRequestsDetail, reference);
+      const detail = verified?.result ?? (yield* readDetail(reference));
       if (
         detail.state !== "open" ||
         detail.isDraft ||
@@ -1859,6 +1891,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     }
     return yield* routedRequest(WS_METHODS.pullRequestsRunAction, {
       ...preparedInput,
+      ...(url === undefined ? {} : { url }),
       replyWithSummary: true,
     });
   });
@@ -2076,7 +2109,8 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     setFilesViewed: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:set-files-viewed",
       tag: WS_METHODS.pullRequestsSetFilesViewed,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsSetFilesViewed, input),
+      execute: (input: PullRequestWrite<typeof WS_METHODS.pullRequestsSetFilesViewed>) =>
+        routedRequest(WS_METHODS.pullRequestsSetFilesViewed, input),
       scheduler: commandScheduler,
       concurrency: {
         mode: "serial",
@@ -2130,7 +2164,8 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       createEnvironmentRpcCommand(runtime, {
         label: "environment-data:pull-requests:update",
         tag: WS_METHODS.pullRequestsUpdate,
-        execute: (input) => routedRequest(WS_METHODS.pullRequestsUpdate, input),
+        execute: (input: PullRequestWrite<typeof WS_METHODS.pullRequestsUpdate>) =>
+          routedRequest(WS_METHODS.pullRequestsUpdate, input),
         onSuccess: (target, registry) =>
           acceptEdit(registry, target.environmentId, updateEdit(target.input)),
         scheduler: commandScheduler,
@@ -2141,14 +2176,16 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     comment: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:comment",
       tag: WS_METHODS.pullRequestsComment,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsComment, input),
+      execute: (input: PullRequestWrite<typeof WS_METHODS.pullRequestsComment>) =>
+        routedRequest(WS_METHODS.pullRequestsComment, input),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
     }),
     updateComment: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:update-comment",
       tag: WS_METHODS.pullRequestsUpdateComment,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsUpdateComment, input),
+      execute: (input: PullRequestWrite<typeof WS_METHODS.pullRequestsUpdateComment>) =>
+        routedRequest(WS_METHODS.pullRequestsUpdateComment, input),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSuccess: ({ environmentId, input: { projectId, host, repository, number } }, registry) =>
@@ -2164,14 +2201,16 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     submitReview: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:submit-review",
       tag: WS_METHODS.pullRequestsSubmitReview,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsSubmitReview, input),
+      execute: (input: PullRequestWrite<typeof WS_METHODS.pullRequestsSubmitReview>) =>
+        routedRequest(WS_METHODS.pullRequestsSubmitReview, input),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
     }),
     replyToThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:reply-to-thread",
       tag: WS_METHODS.pullRequestsReplyToThread,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsReplyToThread, input),
+      execute: (input: PullRequestWrite<typeof WS_METHODS.pullRequestsReplyToThread>) =>
+        routedRequest(WS_METHODS.pullRequestsReplyToThread, input),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
     }),
@@ -2181,7 +2220,8 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     requestReviewers: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:request-reviewers",
       tag: WS_METHODS.pullRequestsRequestReviewers,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsRequestReviewers, input),
+      execute: (input: PullRequestWrite<typeof WS_METHODS.pullRequestsRequestReviewers>) =>
+        routedRequest(WS_METHODS.pullRequestsRequestReviewers, input),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSuccess: (target, registry) =>
@@ -2277,7 +2317,8 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       createEnvironmentRpcCommand(runtime, {
         label: "environment-data:pull-requests:set-labels",
         tag: WS_METHODS.pullRequestsSetLabels,
-        execute: (input) => routedRequest(WS_METHODS.pullRequestsSetLabels, input),
+        execute: (input: PullRequestWrite<typeof WS_METHODS.pullRequestsSetLabels>) =>
+          routedRequest(WS_METHODS.pullRequestsSetLabels, input),
         scheduler: commandScheduler,
         concurrency: serialPerEnvironment,
         onSuccess: (target, registry) =>
@@ -2293,14 +2334,16 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     setThreadResolution: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:set-thread-resolution",
       tag: WS_METHODS.pullRequestsSetThreadResolution,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsSetThreadResolution, input),
+      execute: (input: PullRequestWrite<typeof WS_METHODS.pullRequestsSetThreadResolution>) =>
+        routedRequest(WS_METHODS.pullRequestsSetThreadResolution, input),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
     }),
     setReaction: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:set-reaction",
       tag: WS_METHODS.pullRequestsSetReaction,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsSetReaction, input),
+      execute: (input: PullRequestWrite<typeof WS_METHODS.pullRequestsSetReaction>) =>
+        routedRequest(WS_METHODS.pullRequestsSetReaction, input),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
     }),

@@ -65,6 +65,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
     "responseStreamingMode",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
+    "sidebarAutoSettleOnCompletion",
     "sidebarAutoSettleAfterDays",
   ],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
@@ -746,6 +747,17 @@ export function ServerSettingsScreen() {
                   onChange={(value) => write({ sidebarAutoSettleOnMerge: value })}
                 />
                 <ToggleRow
+                  title={m(msg("Auto-settle completed threads"))}
+                  description={m(
+                    msg(
+                      "Settle a thread when the agent's last message says the work is finished and asks nothing of you. An open pull request keeps it.",
+                    ),
+                  )}
+                  value={autoSettleRef.settings.sidebarAutoSettleOnCompletion}
+                  disabled={disabledFor("sidebarAutoSettleOnCompletion")}
+                  onChange={(value) => write({ sidebarAutoSettleOnCompletion: value })}
+                />
+                <ToggleRow
                   title={m(msg("Auto-settle inactive threads"))}
                   value={afterDays !== null}
                   disabled={disabledFor("sidebarAutoSettleAfterDays")}
@@ -792,6 +804,7 @@ export function ServerSettingsScreen() {
                     tone="secondary"
                     disabled={
                       disabledFor("sidebarAutoSettleOnMerge") ||
+                      disabledFor("sidebarAutoSettleOnCompletion") ||
                       disabledFor("sidebarAutoSettleAfterDays")
                     }
                     onPress={() => write(autoSettleSync.patch)}

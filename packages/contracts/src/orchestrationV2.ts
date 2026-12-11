@@ -1589,6 +1589,8 @@ const PullRequestWakeSection = Schema.Struct({
 });
 const MonitorPullRequestStamp = Schema.Struct({
   ...ThreadPullRequestKey.fields,
+  /** The link's address, as another link can share its key. Absent on older stamps. */
+  url: Schema.optional(TrimmedNonEmptyString),
   watchStartedAt: IsoDateTime,
   /** Null when the wake is not about one head, so a newer push does not outdate it. */
   headSha: Schema.NullOr(TrimmedNonEmptyString),
@@ -3787,6 +3789,10 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     snapshotAt: Schema.DateTimeUtc,
+    /** Also rejects an open or unread linked pull request, whose sync leaves updatedAt as it was. */
+    requireFinishedPullRequests: Schema.optional(Schema.Boolean),
+    /** Also rejects a proposed plan waiting for the user, whose update leaves updatedAt as it was. */
+    requireNoActivePlan: Schema.optional(Schema.Boolean),
     settledAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
@@ -3907,6 +3913,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     ...ThreadPullRequestKey.fields,
+    /** Picks between links that share the key but are on different web ports of its host. */
+    url: Schema.optional(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-link.sync"),
@@ -3915,6 +3923,8 @@ export const OrchestrationV2Command = Schema.Union([
     ...ThreadPullRequestKey.fields,
     /** The host's own address for the pull request, when it differs from the link's. */
     url: Schema.optional(TrimmedNonEmptyString),
+    /** The link's address the snapshot was read for. A link now on another port ignores it. */
+    readUrl: Schema.optional(TrimmedNonEmptyString),
     snapshot: ThreadPullRequestSnapshot,
     stack: Schema.NullOr(ThreadPullRequestStack),
   }),
@@ -3940,6 +3950,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     ...ThreadPullRequestKey.fields,
+    /** Picks between links that share the key but are on different web ports of its host. */
+    url: Schema.optional(TrimmedNonEmptyString),
     watching: Schema.Boolean,
     /** With `watching`, sets how long the watch holds its thread; absent keeps the current one. */
     until: Schema.optional(PullRequestWatchUntil),
@@ -4310,6 +4322,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     ...ThreadPullRequestKey.fields,
+    /** The watched link's address, for the same reason as on `thread.pull-request.watch`. */
+    url: Schema.optional(TrimmedNonEmptyString),
     startedAt: IsoDateTime,
     watch: Schema.NullOr(ThreadPullRequestWatch),
     /**
@@ -4324,6 +4338,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
       Schema.Array(
         Schema.Struct({
           ...ThreadPullRequestKey.fields,
+          url: Schema.optional(TrimmedNonEmptyString),
           startedAt: IsoDateTime,
           watch: Schema.NullOr(ThreadPullRequestWatch),
           checksPendingBefore: Schema.optional(Schema.Boolean),

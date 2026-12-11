@@ -7,6 +7,7 @@ import {
   IssueTrackerKind,
   ProjectId,
   PullRequestOperationError,
+  PullRequestUnavailableError,
   SourceControlProviderKind,
   WS_METHODS,
   type AuthSessionState,
@@ -811,6 +812,7 @@ it.effect.each(["closed", "draft", "permission", "stack", "method"] as const)(
             ...target,
             input: {
               ...target.input,
+              url: undefined,
               action: "merge",
               resolveMergeMethod: () => {
                 if (reason === "method") throw new Error("No merge method is available.");
@@ -825,7 +827,7 @@ it.effect.each(["closed", "draft", "permission", "stack", "method"] as const)(
         Effect.exit(
           atoms.runAction.run(registry, {
             ...target,
-            input: { ...target.input, action: "close" },
+            input: { ...target.input, url: undefined, action: "close" },
           }),
         ),
         { startImmediately: true },
@@ -862,11 +864,53 @@ it.effect("pins a quick merge to the head it judged mergeable unless the caller 
     for (const shown of [{}, { expectedHeadSha: "shown-head" }]) {
       yield* atoms.runAction.run(registry, {
         environmentId: TARGET.environmentId,
-        input: { ...input, ...shown },
+        input: { ...input, url: undefined, ...shown },
       });
     }
     expect(pinned).toEqual(["checked-head", "shown-head"]);
   }),
+);
+
+// regression: links leave the web port out, so a row's Merge reached the twin on the default port
+it.effect.each([
+  { label: "projects known by port", knownByPort: true, answering: ":8443", acted: ":8443" },
+  { label: "the hostname alone answering", knownByPort: false, answering: ":8443", acted: "" },
+  { label: "only the twin answering", knownByPort: false, answering: "", acted: null },
+])(
+  "acts only on the merge request at the row's address, with $label",
+  ({ knownByPort, answering, acted }) =>
+    Effect.gen(function* () {
+      const hostname = "git.example.test";
+      const urlOn = (port: string) => `https://${hostname}${port}/acme/web/-/merge_requests/1`;
+      const hosts: Array<string | undefined> = [];
+      const client = {
+        [WS_METHODS.pullRequestsDetail]: ({ host }: { host?: string }) =>
+          host === hostname || knownByPort
+            ? Effect.succeed({ url: urlOn(answering), state: "open", headSha: "head" })
+            : Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" })),
+        [WS_METHODS.pullRequestsRunAction]: (input: { host?: string }) =>
+          Effect.sync(() => {
+            expect(input).not.toHaveProperty("url");
+            hosts.push(input.host);
+          }),
+      } as unknown as WsRpcProtocolClient;
+      const { atoms, registry } = yield* makeTestRuntime(client);
+      const result = yield* Effect.exit(
+        atoms.runAction.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: {
+            projectId: ProjectId.make("project-1"),
+            host: hostname,
+            repository: "acme/web",
+            number: 1,
+            url: urlOn(":8443"),
+            action: "merge",
+          },
+        }),
+      );
+      expect(result._tag).toBe(acted === null ? "Failure" : "Success");
+      expect(hosts).toEqual(acted === null ? [] : [`${hostname}${acted}`]);
+    }),
 );
 
 const actionReference = {
@@ -972,7 +1016,10 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
     reads.length = 0;
 
     const answer = yield* Effect.exit(
-      atoms.runAction.run(registry, { ...target, input: { ...target.input, action: "merge" } }),
+      atoms.runAction.run(registry, {
+        ...target,
+        input: { ...target.input, url: undefined, action: "merge" },
+      }),
     );
 
     expect(answer).toMatchObject({ _tag: "Success", value: actionReply });
@@ -1043,7 +1090,7 @@ it.effect("keeps an action's reply when a refresh started before the action answ
     yield* Effect.exit(
       atoms.runAction.run(registry, {
         ...target,
-        input: { ...actionReference, action: "merge" },
+        input: { ...actionReference, url: undefined, action: "merge" },
       }),
     );
     yield* Deferred.succeed(release, undefined);
@@ -1188,7 +1235,7 @@ it.effect("shares close, reopen, and merge with an untouched client's mounted PR
       const result = yield* Effect.exit(
         writer.atoms.runAction.run(writer.registry, {
           ...target,
-          input: { ...target.input, action },
+          input: { ...target.input, url: undefined, action },
         }),
       );
       expect(Exit.isSuccess(result)).toBe(true);
@@ -1349,7 +1396,10 @@ it.effect.each([
       reads = 0;
 
       const acting = yield* Effect.exit(
-        atoms.runAction.run(registry, { ...target, input: { ...actionReference, action } }),
+        atoms.runAction.run(registry, {
+          ...target,
+          input: { ...actionReference, url: undefined, action },
+        }),
       ).pipe(Effect.forkScoped);
       yield* Deferred.await(sent);
 
@@ -1417,7 +1467,7 @@ it.effect("puts readers back when the host refuses an action, and saves nothing 
       const acting = yield* Effect.exit(
         atoms.runAction.run(registry, {
           ...target,
-          input: { ...actionReference, action: "close" },
+          input: { ...actionReference, url: undefined, action: "close" },
         }),
       ).pipe(Effect.forkScoped);
       yield* Deferred.await(sent);
@@ -1530,7 +1580,10 @@ it.effect.each(["accepted", "refused"] as const)(
         ];
 
         const editing = yield* Effect.exit(
-          atoms.update.run(registry, { ...target, input: { ...actionReference, title: "Edited" } }),
+          atoms.update.run(registry, {
+            ...target,
+            input: { ...actionReference, url: actionReply.url, title: "Edited" },
+          }),
         ).pipe(Effect.forkScoped);
         yield* Deferred.await(sent);
         expect(titles()).toEqual(["Edited", "Edited", "Edited", "Edited"]);
@@ -1610,7 +1663,7 @@ it.effect.each(["accepted", "refused"] as const)(
         const labelling = yield* Effect.exit(
           atoms.setLabels.run(registry, {
             ...target,
-            input: { ...actionReference, labels: ["new"], applied: true },
+            input: { ...actionReference, url: actionReply.url, labels: ["new"], applied: true },
           }),
         ).pipe(Effect.forkScoped);
         yield* Deferred.await(sent);
@@ -1678,7 +1731,7 @@ it.effect.each(["accepted"] as const)(
         const acting = yield* Effect.exit(
           atoms.runAction.run(registry, {
             ...target,
-            input: { ...actionReference, action: "close" },
+            input: { ...actionReference, url: undefined, action: "close" },
           }),
         ).pipe(Effect.forkScoped);
         yield* Deferred.await(sent);

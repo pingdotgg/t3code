@@ -963,6 +963,7 @@ export function IssuesPage() {
                       ? { host: (renderedSurface as PullRequestSurface).host }
                       : {}),
                   }}
+                  url={(renderedSurface as PullRequestSurface).url}
                 />
               )}
             </PullRequestMarkdownPanelContext>

@@ -2820,6 +2820,8 @@
   "a2311e0445c5d648": "Adia as threads até os limites de uso delas serem redefinidos. Ative a retomada automática para continuar o agente após a redefinição.",
   "c3f360650bc87130": "Concluir automaticamente",
   "b30df6c651944a20": "Concluir automaticamente threads mescladas",
+  "f9ac2fb654ed80d2": "Concluir automaticamente threads finalizadas",
+  "e0765eb87d72e131": "Conclui uma thread quando a última mensagem do agente diz que o trabalho terminou e não pede nada a você. Um pull request aberto a mantém.",
   "2cbe9321e5d8acd4": "Concluir automaticamente threads inativas",
   "0aa9a814847ee5cd": "Inactive days",
   "330452831840724c": "Entre ambientes",

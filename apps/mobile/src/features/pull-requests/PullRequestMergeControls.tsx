@@ -193,6 +193,7 @@ export function PullRequestMergeControls(props: {
       ...target,
       input: {
         ...target.input,
+        url: pr.url,
         action,
         // A merge lands the head on screen and refuses one that moved; a stack pins its other layers.
         ...(action !== "disable-auto-merge" && shownHeadSha

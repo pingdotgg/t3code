@@ -23,7 +23,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type PullRequestSpeedActionEntry = Pick<
   EnvironmentPullRequestEntry,
-  "environmentId" | "projectId" | "host" | "repository" | "number" | "state" | "isDraft"
+  "environmentId" | "projectId" | "host" | "repository" | "number" | "url" | "state" | "isDraft"
 > & { readonly stack?: object | undefined };
 
 export interface PullRequestSpeedActionResult<Entry = EnvironmentPullRequestEntry> {
@@ -63,6 +63,7 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
     host: entry.host,
     repository: entry.repository,
     number: entry.number,
+    url: entry.url,
   };
   const { actionPending, perform } = usePullRequestActionRunner({
     environmentId: entry.environmentId,

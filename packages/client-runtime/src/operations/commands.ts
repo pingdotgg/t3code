@@ -55,6 +55,7 @@ import {
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
+import { threadPullRequestAddressOf } from "../threadPullRequests.ts";
 
 interface CommandMetadata {
   readonly commandId?: CommandId;
@@ -1085,9 +1086,7 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
           type: "thread.pull-request.watch",
           commandId: yield* allocateCommandId(result.sequence === 0 ? input : {}),
           threadId,
-          host: link.host,
-          repository: link.repository,
-          number: link.number,
+          ...threadPullRequestAddressOf(link),
           watching: false,
         });
       }
@@ -1340,11 +1339,12 @@ export type LinkThreadPullRequestInput = Omit<
   "type" | "commandId"
 > &
   CommandMetadata;
+/** The server takes commands without a URL from older clients only. */
 export type UnlinkThreadPullRequestInput = Omit<
   Extract<OrchestrationV2Command, { type: "thread.pull-request.unlink" }>,
   "type" | "commandId"
 > &
-  CommandMetadata;
+  CommandMetadata & { readonly url: string };
 export const linkThreadPullRequest = Effect.fn("EnvironmentCommands.linkThreadPullRequest")(
   function* (input: LinkThreadPullRequestInput) {
     return yield* dispatch({
@@ -1386,7 +1386,7 @@ export type WatchThreadPullRequestInput = Omit<
   Extract<OrchestrationV2Command, { type: "thread.pull-request.watch" }>,
   "type" | "commandId"
 > &
-  CommandMetadata;
+  CommandMetadata & { readonly url: string };
 export const watchThreadPullRequest = Effect.fn("EnvironmentCommands.watchThreadPullRequest")(
   function* (input: WatchThreadPullRequestInput) {
     return yield* dispatch({

@@ -290,6 +290,31 @@ describe("pull request list answers across a reload", () => {
     updatedAt: openMergeRequest.updatedAt,
   };
 
+  effectIt.effect("shows a row only answers from its own web port", () =>
+    Effect.gen(function* () {
+      const projectLookup = vi
+        .spyOn(environmentProjects, "projectAtom")
+        .mockReturnValue(Atom.make(null));
+      try {
+        const environmentId = EnvironmentId.make("twin-servers");
+        const reference = { ...checkout, host: "git.example.test", number: 8 };
+        const urlOn = (port: string) =>
+          `https://git.example.test${port}/pingdotgg/t3code/-/merge_requests/8`;
+        yield* observations.handlers!.detail!(
+          { environmentId, input: reference },
+          { ...mergedMergeRequest, ...reference, url: urlOn("") },
+          registry,
+        );
+        const stateAt = (port: string) =>
+          useSharedPullRequestSummary(environmentId, reference, { url: urlOn(port) })?.state;
+        expect(stateAt("")).toBe("merged");
+        expect(stateAt(":8443")).toBeUndefined();
+      } finally {
+        projectLookup.mockRestore();
+      }
+    }),
+  );
+
   effectIt.effect("shares live observations between GitLab checkout and hosted references", () =>
     Effect.gen(function* () {
       const projectLookup = vi

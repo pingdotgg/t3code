@@ -376,6 +376,24 @@ describe("derivePendingBackgroundWork kinds", () => {
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
     });
 
+    it("lists the watches of one merge request number on two web ports as two tasks", () => {
+      const onPort = (port: string) => ({
+        ...link(1, { state: "open" }),
+        host: "git.example.test",
+        url: `https://git.example.test${port}/acme/app/-/merge_requests/1`,
+      });
+      const tasks = derivePendingBackgroundWork({
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+        providerThreads: [],
+        turnItems: [],
+        pullRequests: [onPort(""), onPort(":8443")],
+      });
+      expect(tasks.map(({ taskId }) => taskId)).toEqual([
+        "pull-request-watch:git.example.test/acme/app#1",
+        "pull-request-watch:git.example.test:8443/acme/app#1",
+      ]);
+    });
+
     it("keeps watching after a rewind while dropping the rolled-back run's work", () => {
       const tasks = derivePendingBackgroundWork({
         latestRun: { id: "run-2" as never, ordinal: 2, status: "rolled_back" },

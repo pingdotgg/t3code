@@ -30,6 +30,7 @@ import {
   pullRequestListLines,
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestChains,
+  threadPullRequestLinkKeyOf,
   type ThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
@@ -127,7 +128,7 @@ export function useLinkedThreadPullRequestWithSupport(
       ? null
       : linkedPullRequestDetailAtom({ environmentId, input: reference }),
   );
-  const detail = useSharedPullRequestSummary(environmentId, reference);
+  const detail = useSharedPullRequestSummary(environmentId, reference, { url: fallback?.url });
   return currentStatus ?? (detail === null ? null : summaryStatus(detail));
 }
 
@@ -834,7 +835,7 @@ export function ThreadPullRequestsMiniList({
       <ul className="flex flex-col gap-1">
         {lines.slice(0, LINKED_ITEMS_PREVIEW_LIMIT).map((line) => (
           <LinkedPullRequestMiniListItem
-            key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
+            key={threadPullRequestLinkKeyOf(line.link)}
             environmentId={environmentId}
             projectId={projectId}
             line={line}

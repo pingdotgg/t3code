@@ -49,6 +49,7 @@ export function planThreadPullRequestMutation({
             input: {
               threadId,
               ...key,
+              url: reference.url,
             },
           };
     case "unsupported":

@@ -31,10 +31,11 @@ const environmentPullRequestLinksAtom = Atom.family((environmentId: EnvironmentI
 export function usePullRequestStack(
   environmentId: EnvironmentId,
   reference: PullRequestRef | null,
+  url?: string,
 ) {
   const resolve = useMessages();
   const links = useAtomValue(environmentPullRequestLinksAtom(environmentId));
-  const saved = reference === null ? null : savedPullRequestStack(links, reference);
+  const saved = reference === null ? null : savedPullRequestStack(links, reference, url);
   const query = useEnvironmentQuery(
     reference === null ? null : pullRequestStackAtom({ environmentId, input: reference }),
     resolve,

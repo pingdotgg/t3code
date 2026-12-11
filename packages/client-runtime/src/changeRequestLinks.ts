@@ -8,6 +8,7 @@ import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import type { ChangeRequestLink } from "@t3tools/source-control-core/shared/definition";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
+import { checkoutsByPort, portMatters } from "./threadPullRequests.ts";
 
 interface ChangeRequestProject {
   readonly id: ProjectId;
@@ -15,12 +16,17 @@ interface ChangeRequestProject {
   readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
 }
 
-/** The project whose own repository holds the change request, not just one on its host. */
+type AddressedChangeRequest = ChangeRequestLink & { readonly url: string };
+
+/**
+ * The project whose own repository holds the change request, not just one on its host. Links leave
+ * the web port out on most hosts, so the URL picks between checkouts of two servers on one.
+ */
 export function findProjectForChangeRequest<Project extends ChangeRequestProject>(
   projects: ReadonlyArray<Project>,
-  link: ChangeRequestLink,
+  link: AddressedChangeRequest,
 ): Project | undefined {
-  return projects.find((project) => {
+  return checkoutsByPort(projects, link).find((project) => {
     const identity = project.repositoryIdentity;
     return (
       identity?.provider !== undefined &&
@@ -32,17 +38,37 @@ export function findProjectForChangeRequest<Project extends ChangeRequestProject
 /** Prefers the project checked out from the link's repository, else lends any project on its host. */
 export function findProjectOnChangeRequestHost<Project extends ChangeRequestProject>(
   projects: ReadonlyArray<Project>,
-  link: ChangeRequestLink,
+  link: AddressedChangeRequest,
 ): Project | undefined {
   return (
     findProjectForChangeRequest(projects, link) ??
-    projects.find((project) => {
+    checkoutsByPort(projects, link).find((project) => {
       const identity = project.repositoryIdentity;
       return (
         identity?.provider !== undefined &&
         sourceControlClients.get(identity.provider).canReadChangeRequestOnHost(identity, link)
       );
     })
+  );
+}
+
+/** Keeps a self-hosted link's web port in page navigation, including the default HTTPS port. */
+export function changeRequestSelectionUrl(url: string | undefined): string | undefined {
+  if (url === undefined) return undefined;
+  const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
+  return link !== undefined && portMatters({ host: link.host, url })
+    ? siblingChangeRequestUrl(url, link.number)
+    : undefined;
+}
+
+/** The address of change request `number` in the repository of the one at `url`. */
+export function siblingChangeRequestUrl(url: string, number: number): string | undefined {
+  const parsed = sourceControlClients.parseChangeRequestUrl(url);
+  if (parsed === null) return undefined;
+  const { host, repository, repositoryUrl } = parsed.link;
+  return (
+    parsed.definition.changeRequestUrl({ host, repository, number, webUrl: repositoryUrl }) ??
+    undefined
   );
 }
 
@@ -74,9 +100,11 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
   readonly repository: string;
   readonly number: number;
   readonly host?: string;
+  readonly url?: string;
 } | null {
-  const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
-  if (link === undefined) return null;
+  const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
+  if (parsed === undefined) return null;
+  const link = { ...parsed, url };
   // Matching remotes do not make project ids usable outside the link's environment.
   const candidates = (
     environmentId === undefined
@@ -97,8 +125,10 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
         candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity))
       : undefined);
   if (project === undefined || !configLoaded(project.environmentId)) return null;
+  const selectionUrl = changeRequestSelectionUrl(url);
   return {
     project,
+    ...(selectionUrl === undefined ? {} : { url: selectionUrl }),
     repository: link.repository,
     number: link.number,
     host: link.authority ?? link.host,
@@ -123,7 +153,7 @@ export function resolvePullRequestPreviewTarget({
   if (parsed === undefined) return null;
   const candidates = projects.filter((candidate) => candidate.environmentId === environmentId);
   const project =
-    findProjectForChangeRequest(candidates, parsed) ??
+    findProjectForChangeRequest(candidates, { ...parsed, url }) ??
     candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity);
   if (project === undefined) return null;
   return {

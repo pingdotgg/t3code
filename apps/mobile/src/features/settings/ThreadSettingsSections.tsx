@@ -179,6 +179,14 @@ export function AutoSettleSettingsRows(props: {
           onValueChange={(value) => writeToAll({ sidebarAutoSettleOnMerge: value })}
         />
         <SettingsSwitchRow
+          icon="checkmark.circle"
+          label={gt`Auto-settle completed threads`}
+          subtitle={gt`Settle a thread when the agent's last message says the work is finished and asks nothing of you. An open pull request keeps it.`}
+          value={referenceSettings.sidebarAutoSettleOnCompletion}
+          disabled={disabledFor("sidebarAutoSettleOnCompletion")}
+          onValueChange={(value) => writeToAll({ sidebarAutoSettleOnCompletion: value })}
+        />
+        <SettingsSwitchRow
           icon="clock"
           label={gt`Auto-settle inactive threads`}
           value={afterDays !== null}
@@ -213,7 +221,11 @@ export function AutoSettleSettingsRows(props: {
             <Button
               label={gt`Apply auto-settle defaults`}
               tone="secondary"
-              disabled={disabledFor("sidebarAutoSettleOnMerge", "sidebarAutoSettleAfterDays")}
+              disabled={disabledFor(
+                "sidebarAutoSettleOnMerge",
+                "sidebarAutoSettleOnCompletion",
+                "sidebarAutoSettleAfterDays",
+              )}
               onPress={() => writeToAll(autoSettlePatch)}
             />
           </View>

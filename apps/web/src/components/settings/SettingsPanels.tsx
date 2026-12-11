@@ -573,6 +573,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarAutoSettleOnMerge !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge
       ? [gt`Auto-settle merged threads`]
       : []),
+    ...(settings.sidebarAutoSettleOnCompletion !==
+    DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnCompletion
+      ? [gt`Auto-settle completed threads`]
+      : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt`Resume after usage limits`]
       : []),
@@ -764,6 +768,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
+      sidebarAutoSettleOnCompletion: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnCompletion,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
@@ -2186,6 +2191,37 @@ export function ThreadsSettingsPanel() {
                   updateSettings({ sidebarAutoSettleOnMerge: Boolean(checked) })
                 }
                 aria-label={gt`Auto-settle merged threads`}
+              />
+            }
+          />
+
+          <SettingsRow
+            serverScoped
+            settingKeys={["sidebarAutoSettleOnCompletion"]}
+            {...setting("auto-settle-completed-threads")}
+            description={gt`Settle a thread when the agent's last message says the work is finished and asks nothing of you. An open pull request keeps it.`}
+            resetAction={
+              settings.sidebarAutoSettleOnCompletion !==
+              DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnCompletion ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset auto-settle on completion to default`}
+                  onClick={() =>
+                    updateSettings({
+                      sidebarAutoSettleOnCompletion:
+                        DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnCompletion,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <ScopedSwitch
+                settingKeys={["sidebarAutoSettleOnCompletion"]}
+                checked={settings.sidebarAutoSettleOnCompletion}
+                onCheckedChange={(checked) =>
+                  updateSettings({ sidebarAutoSettleOnCompletion: Boolean(checked) })
+                }
+                aria-label={gt`Auto-settle completed threads`}
               />
             }
           />

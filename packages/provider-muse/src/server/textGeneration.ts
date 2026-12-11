@@ -32,6 +32,7 @@ import {
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
+  buildCompletionVerdictPrompt,
   buildPrContentPrompt,
   buildThreadTitlePrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
@@ -395,6 +396,16 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generateCompletionVerdict: ProviderTextGeneration["generateCompletionVerdict"] = Effect.fn(
+    "MuseTextGeneration.generateCompletionVerdict",
+  )(function* (input) {
+    const generated = yield* runMuseJson({
+      operation: "generateCompletionVerdict",
+      ...buildCompletionVerdictPrompt(input),
+      modelSelection: input.modelSelection,
+    });
+    return { finished: generated.answer === "yes" };
+  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -404,5 +415,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateCompletionVerdict,
   } satisfies ProviderTextGeneration;
 });

@@ -6,6 +6,7 @@ import {
   type ThreadLinkedPullRequest,
   type VcsStatusResult,
 } from "@t3tools/contracts";
+import { onSameWebPort } from "@t3tools/client-runtime/thread-pull-requests";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -51,7 +52,8 @@ export function useThreadLinkedPullRequest(input: {
     projectRepository === null ||
     (persisted.projectId === projectId &&
       persisted.repository.toLowerCase() === projectRepository.toLowerCase() &&
-      persisted.number === detected.number)
+      persisted.number === detected.number &&
+      onSameWebPort(persisted.url, detected.url))
       ? null
       : { projectId, repository: projectRepository, number: detected.number, url: detected.url };
 
@@ -65,7 +67,7 @@ export function useThreadLinkedPullRequest(input: {
       relinkKeysRef.current.delete(threadKey);
       return;
     }
-    const relinkKey = `${replacement.projectId}:${replacement.repository}#${replacement.number}`;
+    const relinkKey = `${replacement.projectId}:${replacement.repository}#${replacement.number} ${replacement.url}`;
     if (relinkKeysRef.current.get(threadKey) === relinkKey) return;
     relinkKeysRef.current.set(threadKey, relinkKey);
     const openSurface = selectActiveRightPanelSurface(
@@ -77,7 +79,8 @@ export function useThreadLinkedPullRequest(input: {
       persisted !== null &&
       openSurface.projectId === persisted.projectId &&
       openSurface.repository.toLowerCase() === persisted.repository.toLowerCase() &&
-      openSurface.number === persisted.number
+      openSurface.number === persisted.number &&
+      (openSurface.url === undefined || onSameWebPort(openSurface.url, persisted.url))
     ) {
       useRightPanelStore
         .getState()

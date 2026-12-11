@@ -22,6 +22,7 @@ it("shows a reaction removed on the host after its toggle synced", async () => {
   const ui = (reactions: ReadonlyArray<PullRequestReaction>) => (
     <PullRequestReactionBar
       environmentId={EnvironmentId.make("test")}
+      url="https://github.com/owner/repo/pull/1"
       reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
       reactions={reactions}
       canReact={true}

@@ -150,7 +150,7 @@ async function act(
       await runAtomCommand(
         appAtomRegistry,
         pullRequests.runAction,
-        { ...target, input: { ...target.input, action } },
+        { ...target, input: { ...target.input, url: entry.url, action } },
         { reportFailure: false },
       ),
     );

@@ -15,6 +15,8 @@ import {
   type PullRequestListLine,
   pullRequestListLines,
   resolveThreadPullRequestChains,
+  threadPullRequestAddressOf,
+  threadPullRequestLinkKeyOf,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { canStartThreadPullRequestWatch } from "@t3tools/client-runtime/thread-pull-request-compatibility";
@@ -138,6 +140,7 @@ function LinkRowImpl({
   const snapshot = link.snapshot;
   const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
     restoreDetail: true,
+    url: link.url,
   });
   const status = summary ?? snapshot;
   const isDraft = status?.isDraft ?? snapshot?.isDraft ?? false;
@@ -152,7 +155,7 @@ function LinkRowImpl({
     reference !== null && status !== null && status.state !== "merged"
       ? {
           ...reference,
-          host: link.host,
+          ...threadPullRequestAddressOf(link),
           environmentId: threadRef.environmentId,
           state: status.state,
           isDraft,
@@ -419,8 +422,7 @@ function latestSyncedAt(links: ReadonlyArray<ThreadPullRequestLink>): string | n
   return latest;
 }
 
-const lineKey = (line: PullRequestListLine) =>
-  `${line.link.host}/${line.link.repository}#${line.link.number}`;
+const lineKey = (line: PullRequestListLine) => threadPullRequestLinkKeyOf(line.link);
 
 export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
@@ -439,14 +441,14 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
 const linkedOpenCountAtom = Atom.family((key: string) => {
   const [environmentId, entries] = JSON.parse(key) as [
     EnvironmentId,
-    ReadonlyArray<readonly [PullRequestRef | null, PullRequestSummary["state"]]>,
+    ReadonlyArray<readonly [PullRequestRef | null, string, PullRequestSummary["state"]]>,
   ];
   return Atom.make(
     (get) =>
       entries.filter(
-        ([reference, fallback]) =>
-          (get(sharedPullRequestSummaryAtom(environmentId, reference, true))?.state ?? fallback) ===
-          "open",
+        ([reference, url, fallback]) =>
+          (get(sharedPullRequestSummaryAtom(environmentId, reference, true, url))?.state ??
+            fallback) === "open",
       ).length,
   );
 });
@@ -486,7 +488,11 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     linkedOpenCountAtom(
       JSON.stringify([
         threadRef.environmentId,
-        links.map((link) => [references.get(link) ?? null, link.snapshot?.state ?? "open"]),
+        links.map((link) => [
+          references.get(link) ?? null,
+          link.url,
+          link.snapshot?.state ?? "open",
+        ]),
       ]),
     ),
   );
@@ -529,9 +535,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
-        host: link.host,
-        repository: link.repository,
-        number: link.number,
+        ...threadPullRequestAddressOf(link),
       },
     });
   };
@@ -540,9 +544,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
-        host: link.host,
-        repository: link.repository,
-        number: link.number,
+        ...threadPullRequestAddressOf(link),
         watching,
       },
     });

@@ -14,6 +14,7 @@ import {
   type PullRequestListState,
   type PullRequestMergeMethod,
   type PullRequestRef,
+  type PullRequestWriteRef,
   PositiveInt,
   ProjectId,
   TrimmedNonEmptyString,
@@ -27,10 +28,16 @@ import * as Schema from "effect/Schema";
 
 import * as IssueService from "../issue/IssueService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import {
+  portMatters,
+  readPortQualified,
+  readPortQualifiedSummary,
+} from "../pullRequest/portQualifiedPullRequest.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
+  portQualifiedKey,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
 import { issueReference, noteReference, pullRequestReference } from "./runReferences.ts";
@@ -61,10 +68,15 @@ export { IssueDetail };
 export type IssueAddress =
   | { readonly project: string; readonly url: string }
   | Pick<Issue, "projectId" | "tracker" | "host" | "scope" | "key">;
-/** A pull request by its web address, or as a trigger or a listing gave it. */
+/**
+ * A pull request by its web address, or as a trigger or a listing gave it. A row's `host` can leave
+ * out the web port, so its `url` says which server on that hostname is meant.
+ */
 export type PullRequestAddress =
   | { readonly project: string; readonly url: string }
-  | Pick<PullRequest, "projectId" | "host" | "repository" | "number">;
+  | (Pick<PullRequest, "projectId" | "host" | "repository" | "number"> & {
+      readonly url?: string;
+    });
 
 /** Where a pull request stands, as a wait on it gives it. */
 export const PullRequestStanding = Schema.Struct({
@@ -87,6 +99,8 @@ export interface PullRequestWatch {
         readonly host: string;
         readonly repository: string;
         readonly number: number;
+        /** Absent from waits older versions kept. */
+        readonly url?: string;
       };
 }
 
@@ -161,19 +175,16 @@ type PullRequestSeen = Parameters<typeof pullRequestReference>[1];
 export const pullRequestReferenceOf = (
   ref: Pick<PullRequestRef, "projectId" | "host" | "repository" | "number">,
   seen?: PullRequestSeen,
-) =>
-  pullRequestReference(
-    {
-      projectId: ref.projectId,
-      ...normalizeThreadPullRequestKey({
-        host: ref.host ?? "",
-        repository: ref.repository,
-        number: ref.number,
-        ...(seen?.url === undefined ? {} : { url: seen.url }),
-      }),
-    },
-    seen,
-  );
+) => {
+  const key = normalizeThreadPullRequestKey({
+    host: ref.host ?? "",
+    repository: ref.repository,
+    number: ref.number,
+    ...(seen?.url === undefined ? {} : { url: seen.url }),
+  });
+  const keyHost = seen?.url === undefined ? key.host : portQualifiedKey(key, seen.url).host;
+  return pullRequestReference({ projectId: ref.projectId, ...key, keyHost }, seen);
+};
 
 /** The pull requests linked to a thread from `sinceMillis` on, as references of its step. */
 export const linkedPullRequestReferences = (
@@ -407,30 +418,45 @@ export const layer = Layer.effect(
       } satisfies IssueRef;
     });
 
-    const pullRequestRef = Effect.fn("WorkflowForge.pullRequestRef")(function* (
+    /** The reference an address names, its host with the web port where that can matter. */
+    const addressed = Effect.fn("WorkflowForge.addressed")(function* (
       pullRequest: PullRequestAddress,
     ) {
       if (!("project" in pullRequest)) {
-        return {
-          projectId: pullRequest.projectId,
-          host: pullRequest.host,
-          repository: pullRequest.repository,
-          number: pullRequest.number,
-        } satisfies PullRequestRef;
+        const { projectId, host, repository, number, url } = pullRequest;
+        const ref = { projectId, host, repository, number };
+        return url === undefined || !portMatters({ host, url })
+          ? { ref, url: undefined }
+          : { ref: { ...ref, ...portQualifiedKey({ host, repository, number }, url) }, url };
       }
-      const parsed = sourceControlDefinitions.parseChangeRequestUrl(pullRequest.url)?.link;
+      const { url } = pullRequest;
+      const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
       if (parsed === undefined) {
-        return yield* new WorkflowForgeError({
-          reason: `${pullRequest.url} is not a pull request address.`,
-        });
+        return yield* new WorkflowForgeError({ reason: `${url} is not a pull request address.` });
       }
       const key = normalizeThreadPullRequestKey(parsed);
-      return {
-        projectId: yield* projectIdOf(pullRequest.project),
-        host: key.host,
-        repository: key.repository,
-        number: key.number,
-      } satisfies PullRequestRef;
+      const projectId = yield* projectIdOf(pullRequest.project);
+      return portMatters({ host: key.host, url })
+        ? { ref: { ...portQualifiedKey(key, url), projectId }, url }
+        : { ref: { ...key, projectId }, url: undefined };
+    });
+
+    /** What to write to: a server on another port of the hostname must not be acted on. */
+    const pullRequestRef = Effect.fn("WorkflowForge.pullRequestRef")(function* (
+      pullRequest: PullRequestAddress,
+    ) {
+      const { ref, url } = yield* addressed(pullRequest);
+      if (url === undefined) return ref satisfies PullRequestWriteRef;
+      const { reference } = yield* readPortQualifiedSummary(pullRequests, ref, {
+        bypassCache: true,
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkflowForgeError({ reason: `Could not find the pull request at ${url}`, cause }),
+        ),
+      );
+      // With the address, the write itself checks the port again without the cache.
+      return { ...reference, url } satisfies PullRequestWriteRef;
     });
 
     // An address that is a whole listing row already says what the item is called.
@@ -575,18 +601,24 @@ export const layer = Layer.effect(
         list: (query) => Effect.map(listPullRequestPage(query), (page) => page.entries),
         listPage: listPullRequestPage,
         read: Effect.fn("WorkflowForge.pullRequests.read")(function* (pullRequest) {
-          const ref = yield* pullRequestRef(pullRequest);
+          const { ref, url } = yield* addressed(pullRequest);
           // Fresh, not a held copy: checks that passed before a push must not end a wait after it.
-          const detail = yield* pullRequests
-            .detail({ ...ref, allowStale: false })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new WorkflowForgeError({ reason: "Could not read the pull request", cause }),
-              ),
-            );
-          yield* pullRequestTouched(ref, detail);
-          return detail;
+          const readAt = (reference: typeof ref) =>
+            pullRequests.detail({ ...reference, allowStale: false });
+          const detail = yield* (
+            url === undefined
+              ? readAt(ref)
+              : readPortQualified("read", ref, readAt).pipe(Effect.map(({ result }) => result))
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new WorkflowForgeError({ reason: "Could not read the pull request", cause }),
+            ),
+          );
+          // A port-qualified route can report its canonical URL without the port.
+          const selected = url === undefined || detail.url === url ? detail : { ...detail, url };
+          yield* pullRequestTouched(ref, selected);
+          return selected;
         }),
         comment: Effect.fn("WorkflowForge.pullRequests.comment")(function* (pullRequest, body) {
           const ref = yield* pullRequestRef(pullRequest);

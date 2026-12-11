@@ -1035,6 +1035,45 @@ it.effect("refuses a merge or review whose head moved past expectedHeadSha and p
   }),
 );
 
+it.effect(
+  "refuses Close when the cached MR is on the selected port and the provider now answers elsewhere",
+  () =>
+    Effect.gen(function* () {
+      const host = "gitlab.example.test";
+      const url = `https://${host}:8443/acme/web/-/merge_requests/1`;
+      const ref = { projectId: ProjectId.make("p1"), host, repository: "acme/web", number: 1 };
+      let answering = url;
+      let closed = false;
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "p1",
+            title: "web",
+            workspaceRoot: "/web",
+            host,
+            repository: ref.repository,
+            provider: "gitlab",
+          }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+            getChangeRequestSummary: () =>
+              Effect.succeed({ ...changeRequest(1, "2026-09-03T00:00:00Z"), url: answering }),
+            runAction: () =>
+              Effect.sync(() => {
+                closed = true;
+              }),
+          }),
+        ],
+      });
+      assert.equal((yield* service.summary(ref)).url, url);
+      answering = `https://${host}/acme/web/-/merge_requests/1`;
+      const failure = yield* Effect.flip(service.runAction({ ...ref, url, action: "close" }));
+      assert.include(failure.message, "another port");
+      assert.isFalse(closed);
+    }),
+);
+
 it.effect("publishes a merge for immediate settlement only after host confirmation", () =>
   Effect.gen(function* () {
     const mergedAt = "2026-09-03T02:00:00.000Z";
@@ -1042,14 +1081,24 @@ it.effect("publishes a merge for immediate settlement only after host confirmati
     let confirmationFails = false;
     const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
     const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/a",
+          repository: "acme/web",
+          provider: "forgejo",
+          host: "git.example.test",
+          remoteUrl: "https://git.example.test:8443/acme/web.git",
+        }),
+      ],
       providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+        fakePullRequestProvider(SourceControlProviderKind.make("forgejo"), {
           getChangeRequestSummary: () =>
             confirmationFails
               ? Effect.fail(
                   new PullRequestProviderError({
-                    provider: SourceControlProviderKind.make("github"),
+                    provider: SourceControlProviderKind.make("forgejo"),
                     operation: "getChangeRequestSummary",
                     reason: "failed",
                     detail: "HTTP 504",
@@ -1085,6 +1134,9 @@ it.effect("publishes a merge for immediate settlement only after host confirmati
 
     assert.deepStrictEqual(Option.getOrThrow(yield* Fiber.join(observedMerge)), {
       ...reference,
+      // The address the host reports leaves out the port the merge went to.
+      host: "git.example.test:8443",
+      url: "https://host/pull/1",
       mergedAt,
     });
   }),

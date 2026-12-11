@@ -10,6 +10,7 @@ import {
   CommandId,
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
+  type RunId,
   type ThreadId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
@@ -33,17 +34,29 @@ import * as Stream from "effect/Stream";
 import * as GitManager from "../git/GitManager.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import {
+  keepsPort,
+  mayHoldAnotherPortsState,
+  namesSamePort,
+  readPortQualifiedSummary,
+} from "../pullRequest/portQualifiedPullRequest.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   legacyThreadPullRequestKey,
+  normalizeThreadPullRequestKey,
+  portQualifiedKey,
+  portQualifiedLinkKey,
   threadPullRequestKeyOf,
+  threadPullRequestLinkKeyOf,
 } from "../sourceControl/threadPullRequests.ts";
+import { blocksCompletionAutoSettle } from "./completionAutoSettle.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
@@ -54,10 +67,13 @@ export interface SettlementPullRequest {
   readonly state: "open" | "closed" | "merged";
   readonly closedAt?: string | null;
   readonly mergedAt?: string | null;
+  /** Set when this is the host's answer about a thread's own reference: which pull request it is. */
+  readonly referenceKey?: string;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const SETTLE_SCRIPT_SLOT_TIMEOUT = "5 minutes";
+const COMPLETION_VERDICT_TIMEOUT = "2 minutes";
 
 function toMillis(value: DateTime.Utc | null | undefined): number | null {
   return value == null ? null : DateTime.toEpochMillis(value);
@@ -100,15 +116,41 @@ function pullRequestMatchesProject(
 function branchPullRequestKey(pullRequest: GitManager.GitBranchPullRequest): string | null {
   const parsed = sourceControlDefinitions.parseChangeRequestUrl(pullRequest.url)?.link;
   if (parsed !== undefined && parsed.number === pullRequest.number) {
-    return threadPullRequestKeyOf(parsed);
+    return threadPullRequestKeyOf(
+      portQualifiedKey(normalizeThreadPullRequestKey(parsed), pullRequest.url),
+    );
   }
   const separator = pullRequest.repositoryKey?.indexOf("/") ?? -1;
   if (pullRequest.repositoryKey == null || separator <= 0) return null;
-  return threadPullRequestKeyOf({
+  const key = normalizeThreadPullRequestKey({
     host: pullRequest.repositoryKey.slice(0, separator),
     repository: pullRequest.repositoryKey.slice(separator + 1),
     number: pullRequest.number,
   });
+  return threadPullRequestKeyOf(portQualifiedKey(key, pullRequest.url));
+}
+
+/**
+ * A legacy reference keeps its host only in the URL. A lookup without the host answers from any
+ * of the project's hosts, which can have another pull request under the same path and number.
+ */
+function hostQualifiedReference(
+  reference: NonNullable<ProjectionStore.ProjectionSettlementCandidate["linkedPullRequest"]>,
+) {
+  return {
+    projectId: reference.projectId,
+    ...portQualifiedKey(legacyThreadPullRequestKey(reference), reference.url),
+  };
+}
+
+/**
+ * The pull request a merge event names, or null when the merge's route and the address the host
+ * reports name different ports: either server can have merged it, so each link is read instead.
+ */
+function mergedReference(merged: PullRequestService.PullRequestMergeEvent) {
+  if (!namesSamePort(merged.host, merged.url)) return null;
+  const reference = hostQualifiedReference(merged);
+  return keepsPort(merged.host, merged.url) ? reference : { ...reference, host: merged.host };
 }
 
 type SettlementPullRequestLink = NonNullable<
@@ -123,12 +165,17 @@ function linkTerminalAtMs(link: SettlementPullRequestLink): number {
   return Number.isNaN(timestamp) ? Number.NEGATIVE_INFINITY : timestamp;
 }
 
+/** A state that may be another server's counts as open. */
+function linkMayBeOpen(link: SettlementPullRequestLink): boolean {
+  return link.snapshot?.state === "open" || mayHoldAnotherPortsState(link);
+}
+
 /** Exclude links added after merge or close; they record completed work rather than outcomes this thread awaits. */
 function settlementPullRequestLinks(
   links: ReadonlyArray<SettlementPullRequestLink>,
 ): ReadonlyArray<SettlementPullRequestLink> {
   return visibleThreadPullRequests(links).filter((link) => {
-    if (link.snapshot === null || link.snapshot.state === "open") return true;
+    if (link.snapshot === null || linkMayBeOpen(link)) return true;
     const linkedAtMs = Date.parse(link.linkedAt);
     return Number.isNaN(linkedAtMs) || linkTerminalAtMs(link) >= linkedAtMs;
   });
@@ -246,7 +293,7 @@ export function resolveAutoSettlementAt(input: {
   if (links.some((link) => link.snapshot === null)) return null;
   // An open link means the pull request has not finished, so only inactivity
   // can settle the thread, never a merged or closed lookup.
-  const hasOpenLink = links.some((link) => link.snapshot?.state === "open");
+  const hasOpenLink = links.some(linkMayBeOpen);
   if (hasOpenLink) {
     pullRequest = null;
   } else if (links.length > 0) {
@@ -286,6 +333,46 @@ export function resolveAutoSettlementAt(input: {
     : null;
 }
 
+/**
+ * When a thread may settle because its last run finished the work, or null while anything but the
+ * run's closing message rules that out. The caller reads that message only for a non-null answer.
+ */
+export function completionSettlementAt(input: {
+  readonly thread: ProjectionStore.ProjectionSettlementCandidate;
+  readonly pullRequest: SettlementPullRequest | null;
+  readonly nowMs: number;
+  /** Runs that ended before completion settlement was on never settle their thread. */
+  readonly activeSinceMs: number;
+}): DateTime.Utc | null {
+  const { thread } = input;
+  const completedAtMs = toMillis(thread.latestRunCompletedAt);
+  if (thread.status !== "completed" || completedAtMs === null) return null;
+  if (completedAtMs <= input.activeSinceMs) return null;
+  if (!isAutoSettlementCandidate(thread, input.nowMs)) return null;
+  // Settling ends the agent's session, and with it a dev server it just left running for the user.
+  if ((thread.pendingBackgroundTasks ?? []).length > 0) return null;
+  // A message, snooze or wake after the run ended means the user still wants this thread.
+  const userReturnedAtMs = latestMillis([
+    toMillis(thread.latestUserMessageAt),
+    toMillis(thread.snoozedUntil),
+    toMillis(thread.lastSnoozeWakeAt),
+  ]);
+  if (userReturnedAtMs !== null && userReturnedAtMs > completedAtMs) return null;
+  if (input.pullRequest?.state === "open") return null;
+  // A link without a snapshot may be open.
+  const links = settlementPullRequestLinks(thread.pullRequests ?? []);
+  if (links.some((link) => link.snapshot === null || linkMayBeOpen(link))) return null;
+  return DateTime.makeUnsafe(threadActivityAtMs(thread));
+}
+
+/** Whether the thread's pull request, if any, is known only from a branch or reference lookup. */
+function needsPullRequestLookup(thread: ProjectionStore.ProjectionSettlementCandidate): boolean {
+  return (
+    visibleThreadPullRequests(thread.pullRequests ?? []).length === 0 &&
+    (thread.branch !== null || thread.linkedPullRequest != null || thread.branchPullRequest != null)
+  );
+}
+
 export class ThreadSettlementServiceV2 extends Context.Service<
   ThreadSettlementServiceV2,
   {
@@ -295,25 +382,45 @@ export class ThreadSettlementServiceV2 extends Context.Service<
 >()("t3/orchestration-v2/ThreadSettlementService/ThreadSettlementServiceV2") {}
 
 function autoSettlementConfigured(settings: import("@t3tools/contracts").ServerSettings): boolean {
-  if (settings.sidebarAutoSettleOnMerge || settings.sidebarAutoSettleAfterDays !== null) {
+  if (
+    settings.sidebarAutoSettleOnMerge ||
+    settings.sidebarAutoSettleOnCompletion ||
+    settings.sidebarAutoSettleAfterDays !== null
+  ) {
     return true;
   }
   return Object.values(settings.projectSettingsOverrides).some(
     (entry) =>
       entry.sidebarAutoSettleOnMerge === true ||
+      entry.sidebarAutoSettleOnCompletion === true ||
       (entry.sidebarAutoSettleAfterDays !== undefined && entry.sidebarAutoSettleAfterDays !== null),
   );
+}
+
+function completionSettlementSettingsKey(
+  settings: import("@t3tools/contracts").ServerSettings,
+): string {
+  return JSON.stringify([
+    settings.sidebarAutoSettleOnCompletion,
+    Object.entries(settings.projectSettingsOverrides)
+      .flatMap(([projectId, { sidebarAutoSettleOnCompletion: value }]) =>
+        value === undefined ? [] : [[projectId, value] as const],
+      )
+      .sort(([left], [right]) => left.localeCompare(right)),
+  ]);
 }
 
 function autoSettlementSettingsKey(settings: import("@t3tools/contracts").ServerSettings): string {
   return JSON.stringify([
     settings.sidebarAutoSettleOnMerge,
+    settings.sidebarAutoSettleOnCompletion,
     settings.sidebarAutoSettleAfterDays,
     settings.sidebarAutoSettleKeepPullRequests,
     Object.entries(settings.projectSettingsOverrides)
       .filter(
         ([, entry]) =>
           entry.sidebarAutoSettleOnMerge !== undefined ||
+          entry.sidebarAutoSettleOnCompletion !== undefined ||
           entry.sidebarAutoSettleAfterDays !== undefined ||
           entry.sidebarAutoSettleKeepPullRequests !== undefined,
       )
@@ -321,6 +428,7 @@ function autoSettlementSettingsKey(settings: import("@t3tools/contracts").Server
       .map(([projectId, entry]) => [
         projectId,
         entry.sidebarAutoSettleOnMerge ?? "inherit",
+        entry.sidebarAutoSettleOnCompletion ?? "inherit",
         entry.sidebarAutoSettleAfterDays === undefined
           ? "inherit"
           : entry.sidebarAutoSettleAfterDays,
@@ -348,9 +456,17 @@ export const make = Effect.gen(function* () {
   const quietOpenReadAt = new Map<string, number>();
   const quietReadKey = (reference: {
     readonly projectId: string;
+    readonly host: string;
     readonly repository: string;
     readonly number: number;
-  }) => `${reference.projectId}\0${reference.repository.toLowerCase()}\0${reference.number}`;
+  }) => `${reference.projectId}\0${threadPullRequestKeyOf(reference)}`;
+  const readSummary = (
+    reference: ReturnType<typeof hostQualifiedReference>,
+    options: Parameters<typeof readPortQualifiedSummary>[2],
+  ) =>
+    readPortQualifiedSummary(pullRequests, reference, options).pipe(
+      Effect.map(({ summary }) => summary),
+    );
   // A host can finish a merge minutes after the app's merge action and its refresh, and Azure's
   // updatedAt never moves while open, so pull requests stay on the fast cadence for a while after.
   // Sweeps that started before the pause fail the same check, so their reads record nothing.
@@ -360,10 +476,177 @@ export const make = Effect.gen(function* () {
     quietOpenReadAt.clear();
   });
   const terminals = yield* TerminalManager.TerminalManager;
+  const textGeneration = yield* TextGeneration.TextGeneration;
   const projectScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   const settleActionRunAt = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  // What each run's closing text says, asked once. Kept by run, so a late answer about an earlier run
+  // never replaces a later run's. A failed or timed-out call counts as "open": retrying every sweep
+  // would keep paying for an outage. "finished" covers only the text: an open plan or pull request,
+  // or a running terminal, can still hold the thread until a later sweep.
+  const closingVerdicts = new Map<RunId, "judging" | "finished" | "open">();
+  const judgements = yield* FiberSet.make<void>();
+  // A verdict can start a provider CLI, so a burst of finished threads waits its turn.
+  const judgementSlots = yield* Semaphore.make(2);
+  // One activation time for all projects, kept in memory: a restart or any change to the setting
+  // starts over, which leaves earlier threads to the other rules instead of settling them in bulk.
+  let completionSettingsKey: string | null = null;
+  let completionActiveSinceMs = Number.POSITIVE_INFINITY;
+  const completionActiveSince = (
+    settings: import("@t3tools/contracts").ServerSettings,
+    nowMs: number,
+  ) => {
+    const key = completionSettlementSettingsKey(settings);
+    if (key !== completionSettingsKey) {
+      completionSettingsKey = key;
+      completionActiveSinceMs = nowMs;
+    }
+    return completionActiveSinceMs;
+  };
+
+  /** The message a completed run ended with, or null while there is none to judge. */
+  const closingMessage = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
+    // Only the turn item tells the closing message from commentary and mid-turn notifications.
+    const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      turnItemRunId: runId,
+      turnItemTypes: ["assistant_message"],
+    });
+    const closing = turnItems.findLast(
+      (item) => item.type === "assistant_message" && item.delivery !== "async",
+    );
+    return closing?.type !== "assistant_message" ||
+      closing.streaming ||
+      closing.status !== "completed" ||
+      (closing.phase !== undefined && closing.phase !== "final_answer")
+      ? null
+      : closing.text;
+  });
+
+  const hasActivePlan = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const { plans } = yield* projections.getThreadRecords(threadId, ["plans"]);
+    return plans.some((plan) => plan.kind === "proposed_plan" && plan.status === "active");
+  });
+
+  const modelCallsFinished = Effect.fn("ThreadSettlementServiceV2.modelCallsFinished")(function* (
+    thread: ProjectionStore.ProjectionSettlementCandidate,
+    message: string,
+  ) {
+    const { settings } = resolveProjectSettings(
+      yield* settingsService.getSettings,
+      thread.projectId,
+    );
+    // Switched off while this waited for a slot: the message no longer goes to a model.
+    if (!settings.sidebarAutoSettleOnCompletion) return false;
+    const project = Option.getOrUndefined(yield* projectStore.getShell(thread.projectId));
+    if (project === undefined) return false;
+    // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
+    const worktreeExists =
+      thread.worktreePath !== null &&
+      (yield* fileSystem.exists(thread.worktreePath).pipe(Effect.orElseSucceed(() => false)));
+    const verdict = yield* textGeneration.generateCompletionVerdict({
+      cwd: worktreeExists ? thread.worktreePath : project.workspaceRoot,
+      message,
+      modelSelection: settings.textGenerationModelSelection,
+      projectId: thread.projectId,
+    });
+    return verdict.finished;
+  }, Effect.timeout(COMPLETION_VERDICT_TIMEOUT));
+
+  /**
+   * Asks the model beside the sweeps, which must not wait for it. A "yes" queues a fresh sweep of
+   * the thread, so everything that may have changed during the call is checked again.
+   */
+  const judgeClosingMessage = (
+    thread: ProjectionStore.ProjectionSettlementCandidate,
+    runId: RunId,
+    message: string,
+  ): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      if (closingVerdicts.has(runId)) return Effect.void;
+      closingVerdicts.set(runId, "judging");
+      return modelCallsFinished(thread, message).pipe(
+        judgementSlots.withPermits(1),
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            Effect.logWarning("completion verdict failed; the thread stays open", {
+              threadId: thread.id,
+              cause: Cause.pretty(cause),
+            }).pipe(Effect.as(false)),
+        ),
+        Effect.flatMap((finished) => {
+          closingVerdicts.set(runId, finished ? "finished" : "open");
+          return finished ? enqueueThread(thread.id) : Effect.void;
+        }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (closingVerdicts.get(runId) === "judging") closingVerdicts.delete(runId);
+          }),
+        ),
+        FiberSet.run(judgements),
+        Effect.asVoid,
+      );
+    });
+
+  const closingMessageCompletes = Effect.fnUntraced(function* (
+    thread: ProjectionStore.ProjectionSettlementCandidate,
+  ) {
+    const runId = thread.latestRunId;
+    if (runId === null) return false;
+    const known = closingVerdicts.get(runId);
+    if (known !== undefined) return known === "finished" && !(yield* hasActivePlan(thread.id));
+    const message = yield* closingMessage(thread.id, runId);
+    if (message === null) return false;
+    if (blocksCompletionAutoSettle(message)) {
+      closingVerdicts.set(runId, "open");
+      return false;
+    }
+    if (!(yield* hasActivePlan(thread.id))) yield* judgeClosingMessage(thread, runId, message);
+    return false;
+  });
+
+  /** Reads settings afresh: the rule can be switched off, or off and on, during a host lookup. */
+  const completionRuleSettlesAt = Effect.fnUntraced(function* (
+    thread: ProjectionStore.ProjectionSettlementCandidate,
+    pullRequest: SettlementPullRequest | null,
+  ) {
+    const currentSettings = yield* settingsService.getSettings;
+    const { settings } = resolveProjectSettings(currentSettings, thread.projectId);
+    if (!settings.sidebarAutoSettleOnCompletion) return null;
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    return completionSettlementAt({
+      thread,
+      pullRequest,
+      nowMs,
+      activeSinceMs: completionActiveSince(currentSettings, nowMs),
+    });
+  });
+
+  const resolveSettlement = Effect.fnUntraced(function* (
+    thread: ProjectionStore.ProjectionSettlementCandidate,
+    pullRequest: SettlementPullRequest | null,
+    nowMs: number,
+  ) {
+    // thread.auto-settle does not recheck settings, so read them per decision; reads are cached.
+    const { settings } = resolveProjectSettings(
+      yield* settingsService.getSettings,
+      thread.projectId,
+    );
+    const settledAt = resolveAutoSettlementAt({
+      thread,
+      pullRequest,
+      nowMs,
+      autoSettleAfterDays: settings.sidebarAutoSettleAfterDays,
+      autoSettleOnMerge: settings.sidebarAutoSettleOnMerge,
+      autoSettleKeepPullRequests: settings.sidebarAutoSettleKeepPullRequests,
+    });
+    if (settledAt !== null) return { settledAt, byCompletion: false };
+    const completedAt = yield* completionRuleSettlesAt(thread, pullRequest);
+    return completedAt !== null && (yield* closingMessageCompletes(thread))
+      ? { settledAt: completedAt, byCompletion: true }
+      : null;
+  });
 
   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
     mergedPullRequest: PullRequestService.PullRequestMergeEvent | null,
@@ -374,6 +657,13 @@ export const make = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings;
     const automaticSettlementEnabled = autoSettlementConfigured(settings);
     const threads = yield* projections.getSettlementCandidates(threadId);
+    if (threadId === undefined) {
+      // Pruned before the host lookups, which a run that ends during them would otherwise miss.
+      const latestRuns = new Set(threads.map((thread) => thread.latestRunId));
+      for (const [runId, verdict] of closingVerdicts) {
+        if (verdict !== "judging" && !latestRuns.has(runId)) closingVerdicts.delete(runId);
+      }
+    }
     if (threads.length === 0) return;
     const projectShells = yield* projectStore.listShells();
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
@@ -387,6 +677,78 @@ export const make = Effect.gen(function* () {
         (automaticSettlementEnabled || isDelegatedAppThread(thread)) &&
         isAutoSettlementCandidate(thread, nowMs),
     );
+
+    const lookupCwd = Effect.fnUntraced(function* (thread: (typeof candidates)[number]) {
+      const project = projects.get(thread.projectId);
+      if (project === undefined || thread.branch === null) return undefined;
+      // A worktree folder can outlive its .git, and git there fails with not_a_repository.
+      // An unreadable .git keeps the worktree, so git fails there and the thread is skipped.
+      return thread.worktreePath !== null &&
+        (yield* fileSystem
+          .exists(path.join(thread.worktreePath, ".git"))
+          .pipe(Effect.orElseSucceed(() => true)))
+        ? thread.worktreePath
+        : project.workspaceRoot;
+    });
+
+    // Branch lookups cache "no open pull request" for minutes, and a run often opens one right
+    // before it ends, so a finished thread settles only after the host confirms there is none.
+    const branchMayHaveOpenPullRequest = Effect.fnUntraced(function* (
+      thread: (typeof candidates)[number],
+    ) {
+      if (thread.branch === null) return false;
+      const cwd = yield* lookupCwd(thread);
+      if (cwd === undefined) return true;
+      const readKey = `branch\0${cwd}\0${thread.branch}`;
+      if (quietOpenReadAt.has(readKey)) return true;
+      const current = yield* git.branchPullRequest(
+        { cwd, branch: thread.branch },
+        { refresh: true },
+      );
+      if (current?.state !== "open") return false;
+      quietOpenReadAt.set(readKey, nowMs);
+      return true;
+    });
+
+    // A linked pull request can belong to another branch, or the thread can have none, so the
+    // branch lookup misses one that reopened since its snapshot or cached summary. Merged is final.
+    // A failed read fails the settlement.
+    const linkedPullRequestMayBeOpen = Effect.fnUntraced(function* (
+      thread: (typeof candidates)[number],
+      pullRequest: SettlementPullRequest | null,
+    ) {
+      const links = visibleThreadPullRequests(thread.pullRequests ?? []);
+      const legacy = thread.linkedPullRequest ?? thread.branchPullRequest;
+      const reference = legacy == null ? null : hostQualifiedReference(legacy);
+      const unmerged =
+        links.length > 0
+          ? links
+              .filter((link) => link.snapshot?.state !== "merged")
+              .map((link) => ({
+                projectId: thread.projectId,
+                host: portQualifiedLinkKey(link).host,
+                repository: link.repository,
+                number: link.number,
+              }))
+          : reference === null ||
+              (pullRequest?.state === "merged" &&
+                pullRequest.referenceKey === threadPullRequestKeyOf(reference))
+            ? []
+            : [reference];
+      for (const ref of unmerged) {
+        const readKey = `confirm\0${quietReadKey(ref)}`;
+        if (quietOpenReadAt.has(readKey)) return true;
+        const keepQuiet = Effect.sync(() => quietOpenReadAt.set(readKey, nowMs));
+        const { state } = yield* readSummary(ref, {
+          recoverTransientFailure: false,
+          bypassCache: true,
+        }).pipe(Effect.tapError(() => keepQuiet));
+        if (state !== "open") continue;
+        yield* keepQuiet;
+        return true;
+      }
+      return false;
+    });
 
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
     const settleThread = Effect.fnUntraced(
@@ -406,30 +768,37 @@ export const make = Effect.gen(function* () {
           });
           return null;
         }
-        // thread.auto-settle does not recheck settings, so read them per decision; reads are cached.
-        const currentSettings = resolveProjectSettings(
-          yield* settingsService.getSettings,
-          thread.projectId,
-        ).settings;
         const decisionNow = yield* DateTime.now;
-        const settledAt = resolveAutoSettlementAt({
+        const settlement = yield* resolveSettlement(
           thread,
           pullRequest,
-          nowMs: DateTime.toEpochMillis(decisionNow),
-          autoSettleAfterDays: currentSettings.sidebarAutoSettleAfterDays,
-          autoSettleOnMerge: currentSettings.sidebarAutoSettleOnMerge,
-          autoSettleKeepPullRequests: currentSettings.sidebarAutoSettleKeepPullRequests,
-        });
-        if (settledAt === null) return thread;
+          DateTime.toEpochMillis(decisionNow),
+        );
+        if (settlement === null) return thread;
         // A terminal still running a program keeps its thread open; a later sweep settles it.
         if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+        if (settlement.byCompletion) {
+          if (yield* branchMayHaveOpenPullRequest(thread)) return null;
+          if (yield* linkedPullRequestMayBeOpen(thread, pullRequest)) return null;
+          // A pull request can reopen during the lookup without changing the thread's updatedAt.
+          const [current] = yield* projections.getSettlementCandidates(thread.id);
+          if (
+            current === undefined ||
+            (yield* completionRuleSettlesAt(current, pullRequest)) === null
+          ) {
+            return null;
+          }
+        }
         const uuid = yield* random.uuidV4();
         yield* orchestrator.dispatch({
           type: "thread.auto-settle",
           commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
           threadId: thread.id,
           snapshotAt: thread.updatedAt,
-          settledAt,
+          settledAt: settlement.settledAt,
+          ...(settlement.byCompletion
+            ? { requireFinishedPullRequests: true, requireNoActivePlan: true }
+            : {}),
         });
         return null;
       },
@@ -461,7 +830,12 @@ export const make = Effect.gen(function* () {
           autoSettleOnMerge: projectSettings.sidebarAutoSettleOnMerge,
           autoSettleKeepPullRequests: projectSettings.sidebarAutoSettleKeepPullRequests,
         });
-        if (settledAt === null) return Effect.succeed(thread);
+        if (settledAt === null) {
+          // An open pull request keeps a finished thread, so completion waits for any lookup.
+          return projectSettings.sidebarAutoSettleOnCompletion && !needsPullRequestLookup(thread)
+            ? settleThread(thread, null)
+            : Effect.succeed(thread);
+        }
         if (
           projectSettings.sidebarAutoSettleKeepPullRequests &&
           thread.branch !== null &&
@@ -476,31 +850,14 @@ export const make = Effect.gen(function* () {
       { concurrency: 8 },
     ))
       .filter((thread) => thread !== null)
-      .filter((thread) => visibleThreadPullRequests(thread.pullRequests ?? []).length === 0)
-      .filter(
-        (thread) =>
-          thread.branch !== null ||
-          thread.linkedPullRequest != null ||
-          thread.branchPullRequest != null,
-      );
+      .filter(needsPullRequestLookup);
     const lookupCwdByThreadId = new Map<string, string>();
     yield* Effect.forEach(
       lookupCandidates,
       (thread) =>
         Effect.gen(function* () {
-          const project = projects.get(thread.projectId);
-          if (project === undefined || thread.branch === null) return;
-          // A worktree folder can outlive its .git, and git there fails with not_a_repository.
-          // An unreadable .git keeps the worktree, so git fails there and the thread is skipped.
-          lookupCwdByThreadId.set(
-            thread.id,
-            thread.worktreePath !== null &&
-              (yield* fileSystem
-                .exists(path.join(thread.worktreePath, ".git"))
-                .pipe(Effect.orElseSucceed(() => true)))
-              ? thread.worktreePath
-              : project.workspaceRoot,
-          );
+          const cwd = yield* lookupCwd(thread);
+          if (cwd !== undefined) lookupCwdByThreadId.set(thread.id, cwd);
         }),
       { concurrency: 8, discard: true },
     );
@@ -518,8 +875,7 @@ export const make = Effect.gen(function* () {
         return JSON.stringify([
           thread.linkedPullRequest != null ? "linked" : "branch-reference",
           reference.projectId,
-          reference.repository,
-          reference.number,
+          threadPullRequestKeyOf(hostQualifiedReference(reference)),
           lookupCwdByThreadId.get(thread.id),
           thread.branch,
         ]);
@@ -539,9 +895,10 @@ export const make = Effect.gen(function* () {
         : (yield* projections.getThreadsWithPullRequests(undefined, {
             includeArchived: true,
           })).flatMap((thread) =>
-            visibleThreadPullRequests(thread.pullRequests ?? []).map(threadPullRequestKeyOf),
+            visibleThreadPullRequests(thread.pullRequests ?? []).map(threadPullRequestLinkKeyOf),
           ),
     );
+    const mergedRef = mergedPullRequest === null ? null : mergedReference(mergedPullRequest);
     const ownedByAnotherThread = (pullRequest: GitManager.GitBranchPullRequest | null) => {
       if (pullRequest === null || pullRequest.state === "open") return false;
       const key = branchPullRequestKey(pullRequest);
@@ -553,42 +910,30 @@ export const make = Effect.gen(function* () {
       group: ReadonlyArray<(typeof lookupCandidates)[number]>,
       pullRequest: SettlementPullRequest,
     ) {
-      const currentSettings = yield* settingsService.getSettings;
-      const decisionNow = yield* DateTime.now;
-      return group.some((thread) => {
-        const { settings } = resolveProjectSettings(currentSettings, thread.projectId);
-        return (
-          resolveAutoSettlementAt({
-            thread,
-            pullRequest,
-            nowMs: DateTime.toEpochMillis(decisionNow),
-            autoSettleAfterDays: settings.sidebarAutoSettleAfterDays,
-            autoSettleOnMerge: settings.sidebarAutoSettleOnMerge,
-            autoSettleKeepPullRequests: settings.sidebarAutoSettleKeepPullRequests,
-          }) !== null
-        );
-      });
+      const decisionNowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      for (const thread of group) {
+        if ((yield* resolveSettlement(thread, pullRequest, decisionNowMs)) !== null) return true;
+      }
+      return false;
     });
 
     const pullRequestFor = Effect.fnUntraced(function* (
       group: ReadonlyArray<(typeof lookupCandidates)[number]>,
     ) {
       const thread = group[0]!;
-      const reference = thread.linkedPullRequest ?? thread.branchPullRequest;
-      if (
-        thread.linkedPullRequest == null &&
-        reference != null &&
-        explicitlyLinked.has(threadPullRequestKeyOf(legacyThreadPullRequestKey(reference)))
-      ) {
-        return undefined;
-      }
-      if (reference != null) {
+      const legacy = thread.linkedPullRequest ?? thread.branchPullRequest;
+      if (legacy != null) {
+        const reference = hostQualifiedReference(legacy);
+        const referenceKey = threadPullRequestKeyOf(reference);
+        if (thread.linkedPullRequest == null && explicitlyLinked.has(referenceKey)) {
+          return undefined;
+        }
         // Only matching PR links settle from this merge event; unrelated links require fresh lookup.
         const matchesMerge =
           mergedPullRequest !== null &&
-          reference.projectId === mergedPullRequest.projectId &&
-          reference.repository.toLowerCase() === mergedPullRequest.repository.toLowerCase() &&
-          reference.number === mergedPullRequest.number;
+          mergedRef !== null &&
+          reference.projectId === mergedRef.projectId &&
+          referenceKey === threadPullRequestKeyOf(mergedRef);
         if (!matchesMerge && !projects.has(reference.projectId)) {
           return yield* Effect.die(new Error("linked pull request project not found"));
         }
@@ -605,14 +950,10 @@ export const make = Effect.gen(function* () {
               closedAt: null,
               mergedAt: mergedPullRequest.mergedAt,
             } satisfies SettlementPullRequest)
-          : yield* pullRequests.summary(
-              {
-                projectId: reference.projectId,
-                repository: reference.repository,
-                number: reference.number,
-              },
-              { recoverTransientFailure: false, bypassCache: shellClosed },
-            );
+          : yield* readSummary(reference, {
+              recoverTransientFailure: false,
+              bypassCache: shellClosed,
+            });
         if (
           "updatedAt" in summary &&
           summary.state === "open" &&
@@ -625,6 +966,7 @@ export const make = Effect.gen(function* () {
           state: summary.state,
           closedAt: summary.closedAt ?? null,
           mergedAt: summary.mergedAt ?? null,
+          referenceKey,
         } satisfies SettlementPullRequest;
         const cwd = lookupCwdByThreadId.get(thread.id);
         if (summary.state !== "open" && thread.branch !== null && cwd !== undefined) {
@@ -738,7 +1080,9 @@ export const make = Effect.gen(function* () {
         ),
       { concurrency: 8, discard: true },
     );
-    if (threadId === undefined) noPullRequestRechecks.retain(groups);
+    if (threadId === undefined) {
+      noPullRequestRechecks.retain(groups);
+    }
   });
 
   const runSweep = (
@@ -994,6 +1338,7 @@ export const make = Effect.gen(function* () {
     const events = orchestrator.streamDomainEvents;
     const initialSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
     let lastSettlementSettings = autoSettlementSettingsKey(initialSettings);
+    completionActiveSince(initialSettings, DateTime.toEpochMillis(yield* DateTime.now));
     // Settlements whose script had not started before the last stop.
     yield* forkParked(
       Effect.forEach(pendingSettleScripts.unstarted, (script) =>
@@ -1007,14 +1352,17 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.asVoid),
     );
     yield* forkParked(
-      Stream.runForEach(settingsChanges, (settings) => {
-        const key = autoSettlementSettingsKey(settings);
-        if (key === lastSettlementSettings) {
-          return Effect.void;
-        }
-        lastSettlementSettings = key;
-        return enqueueFullSweep();
-      }),
+      Stream.runForEach(
+        settingsChanges,
+        Effect.fnUntraced(function* (settings) {
+          // Seen here too, so switching it off and on between two sweeps still starts over.
+          completionActiveSince(settings, DateTime.toEpochMillis(yield* DateTime.now));
+          const key = autoSettlementSettingsKey(settings);
+          if (key === lastSettlementSettings) return;
+          lastSettlementSettings = key;
+          yield* enqueueFullSweep();
+        }),
+      ),
     );
     yield* forkParked(Stream.runForEach(mergedPullRequests, (event) => runSweep(event)));
     yield* forkParked(Stream.runForEach(pullRequests.subscribeRefreshes, pauseQuietReads));
@@ -1029,6 +1377,11 @@ export const make = Effect.gen(function* () {
 
   return {
     start,
-    drain: Effect.andThen(fullSweeps.drain, FiberSet.awaitEmpty(threadSweeps)),
+    // A sweep can start a verdict, and a verdict can queue another sweep of its thread.
+    drain: fullSweeps.drain.pipe(
+      Effect.andThen(FiberSet.awaitEmpty(threadSweeps)),
+      Effect.andThen(FiberSet.awaitEmpty(judgements)),
+      Effect.andThen(FiberSet.awaitEmpty(threadSweeps)),
+    ),
   } satisfies ThreadSettlementServiceV2["Service"];
 });

@@ -39,6 +39,7 @@ export function PullRequestStackMenu({
   terminology,
   stack,
   reference,
+  url,
   environmentId,
   shownHeadSha,
   stale,
@@ -60,6 +61,8 @@ export function PullRequestStackMenu({
   onRetry?: (() => void) | undefined;
   stack: PullRequestStack;
   reference: PullRequestRef;
+  /** The address of `reference`, so stack actions reach no other web port of its host. */
+  url: string;
   environmentId: EnvironmentId;
   /** The head of `reference` the reader was shown; the stack read can run ahead of it. */
   shownHeadSha: string | undefined;
@@ -138,6 +141,7 @@ export function PullRequestStackMenu({
       environmentId,
       input: {
         ...reference,
+        url,
         number: target.number,
         stackNumber: stack.number,
         expectedStackHeads: actionHeads,
@@ -197,7 +201,7 @@ export function PullRequestStackMenu({
     setPending(true);
     const result = await runAction({
       environmentId,
-      input: { ...reference, stackNumber: stack.number, action: "disable-auto-merge" },
+      input: { ...reference, url, stackNumber: stack.number, action: "disable-auto-merge" },
     });
     setPending(false);
     onActed();

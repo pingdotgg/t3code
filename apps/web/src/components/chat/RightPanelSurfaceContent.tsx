@@ -163,7 +163,7 @@ export function RightPanelSurfaceContent(props: {
             environmentId={
               (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
             }
-            onSelectPullRequest={(reference) => {
+            onSelectPullRequest={(reference, url) => {
               useRightPanelStore.getState().openPullRequest(threadRef, {
                 ...(surface.environmentId === undefined
                   ? {}
@@ -172,6 +172,7 @@ export function RightPanelSurfaceContent(props: {
                 repository: reference.repository,
                 number: reference.number,
                 ...(reference.host ? { host: reference.host } : {}),
+                ...(url === undefined ? {} : { url }),
               });
             }}
             threadRef={threadRef}
@@ -181,6 +182,7 @@ export function RightPanelSurfaceContent(props: {
               repository: surface.repository,
               number: surface.number,
             }}
+            url={surface.url}
             initialTab={surface.detailTab ?? "summary"}
             revealUrl={surface.revealUrl}
             onRevealSettled={(revealUrl) => {

@@ -7,10 +7,7 @@ import {
   planThreadPullRequestMutation,
   threadPullRequestLinkMode,
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
-import {
-  threadPullRequestKeysEqual,
-  visibleThreadPullRequests,
-} from "@t3tools/client-runtime/thread-pull-requests";
+import { isThreadPullRequestLinked } from "@t3tools/client-runtime/thread-pull-requests";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
@@ -42,16 +39,10 @@ export function usePullRequestLinking(environmentId: EnvironmentId | null | unde
   const isLinked = (
     thread: { readonly pullRequests?: readonly ThreadPullRequestLink[] } | null,
     url: string,
-  ) => {
-    if (thread === null || mode === "unsupported") return false;
-    const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
-    return (
-      parsed !== undefined &&
-      visibleThreadPullRequests(thread.pullRequests ?? []).some((entry) =>
-        threadPullRequestKeysEqual(entry, parsed),
-      )
-    );
-  };
+  ) =>
+    thread !== null &&
+    mode !== "unsupported" &&
+    isThreadPullRequestLinked(thread.pullRequests ?? [], url);
   const changeLink = async (threadRef: ScopedThreadRef, url: string, linked: boolean) => {
     const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
     if (

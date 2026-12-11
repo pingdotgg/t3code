@@ -4,7 +4,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import {
   openFirstPullRequestListLines,
-  threadPullRequestKeyOf,
+  threadPullRequestLinkKeyOf,
   type PullRequestListLine,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useGT, useMessages, select, part, plural } from "gt-react-native";
@@ -52,7 +52,7 @@ export function useLinkedPullRequestLines(
 }
 
 export function linkedPullRequestKey(line: PullRequestListLine) {
-  return threadPullRequestKeyOf(line.link);
+  return threadPullRequestLinkKeyOf(line.link);
 }
 
 export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {

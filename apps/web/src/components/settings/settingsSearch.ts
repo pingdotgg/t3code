@@ -800,6 +800,14 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
   },
   {
+    id: "auto-settle-completed-threads",
+    title: msg("Auto-settle completed threads"),
+    to: "/settings/threads",
+    searchTerms: [msg("agent finished done completion last message automatically sidebar")],
+    requiresThreadAutoSettlement: true,
+    scope: "project-defaults",
+  },
+  {
     id: "keep-threads-with-pull-requests",
     title: msg("Keep threads with a PR"),
     to: "/settings/threads",

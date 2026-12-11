@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { threadPullRequestLinkKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   formatComposerModelMention,
   rankComposerModelMentions,
@@ -526,7 +526,7 @@ function usePullRequestSearch(input: {
   if (/^\d*$/.test(input.query)) {
     return {
       entries: filterComposerPullRequestMatches({
-        keyOf: threadPullRequestKeyOf,
+        keyOf: threadPullRequestLinkKeyOf,
         entries: listed,
         linked,
         projectId: input.projectId,
@@ -547,13 +547,13 @@ function usePullRequestSearch(input: {
         `${entry.title} ${entry.headBranch} ${entry.baseBranch}`.toLowerCase().includes(word),
       )
     ) {
-      const key = threadPullRequestKeyOf(entry);
+      const key = threadPullRequestLinkKeyOf(entry);
       if (!unique.has(key)) unique.set(key, entry);
     }
   }
   return {
     entries: withLinkedComposerPullRequestsFirst({
-      keyOf: threadPullRequestKeyOf,
+      keyOf: threadPullRequestLinkKeyOf,
       matches: [...unique.values()].sort((left, right) =>
         right.updatedAt.localeCompare(left.updatedAt),
       ),
@@ -770,7 +770,7 @@ function MenuPopover(props: {
         ? skillItems(trigger, props.provider, props.cwd)
         : trigger.kind === "pull-request"
           ? pullRequestSearch.entries.map((entry): CommandItem => ({
-              id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
+              id: `pr:${entry.projectId}:${threadPullRequestLinkKeyOf(entry)}`,
               type: "pull-request",
               pullRequest: {
                 number: entry.number,

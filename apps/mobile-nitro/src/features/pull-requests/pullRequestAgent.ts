@@ -99,7 +99,10 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
     pr && supported
       ? pullRequests.linkedThreads({
           ...target,
-          input: { ...target.input, ...(parsed ? normalizeThreadPullRequestKey(parsed) : {}) },
+          input: {
+            ...target.input,
+            ...(parsed ? { ...normalizeThreadPullRequestKey(parsed), url: pr.url } : {}),
+          },
         })
       : NO_THREADS,
   );

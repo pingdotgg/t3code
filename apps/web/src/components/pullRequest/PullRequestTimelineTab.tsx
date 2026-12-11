@@ -91,6 +91,7 @@ interface ReactionSurface {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef | null;
   readonly reference: PullRequestRef;
+  readonly url: string;
   readonly completionScope: PullRequestCompletionScope | null;
   readonly onRefresh: () => void;
 }
@@ -279,7 +280,13 @@ function ConversationCard({
     setSaving(true);
     const result = await updateComment({
       environmentId: reactions.environmentId,
-      input: { ...reactions.reference, commentId: editable.id, kind: editable.kind, body },
+      input: {
+        ...reactions.reference,
+        url: reactions.url,
+        commentId: editable.id,
+        kind: editable.kind,
+        body,
+      },
     });
     setSaving(false);
     if (result._tag === "Failure") {
@@ -355,6 +362,7 @@ function ConversationCard({
               subjectId={event.id}
               environmentId={reactions.environmentId}
               reference={reactions.reference}
+              url={reactions.url}
               onRefresh={reactions.onRefresh}
             />
           ) : null}
@@ -861,6 +869,7 @@ function ReviewVerdictEvent({
             subjectId={event.id}
             environmentId={reactions.environmentId}
             reference={reactions.reference}
+            url={reactions.url}
             onRefresh={reactions.onRefresh}
           />
         ) : null}
@@ -941,6 +950,7 @@ export function PullRequestTimelineTab({
     environmentId,
     threadRef,
     reference,
+    url: detail.url,
     completionScope: pullRequestCompletionScope(detail, environmentId, reference),
     onRefresh,
   };

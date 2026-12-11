@@ -1,7 +1,7 @@
 import { useGT, useMessages } from "gt-react";
 import {
   legacyThreadPullRequestKey,
-  threadPullRequestKeyOf,
+  threadPullRequestLinkKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   matchComposerEnvironmentItems,
@@ -372,7 +372,7 @@ export function useComposerMenuItems({
           : [];
       const matches = /^\d*$/u.test(composerTrigger.query)
         ? filterComposerPullRequestMatches({
-            keyOf: threadPullRequestKeyOf,
+            keyOf: threadPullRequestLinkKeyOf,
             entries: [...exactPullRequest, ...(pullRequestLookup.data?.entries ?? [])],
             linked: linkedPullRequests,
             projectId: pullRequestProjectId,
@@ -381,7 +381,7 @@ export function useComposerMenuItems({
             limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
           })
         : withLinkedComposerPullRequestsFirst({
-            keyOf: threadPullRequestKeyOf,
+            keyOf: threadPullRequestLinkKeyOf,
             matches: rankPullRequestMatches(
               (pullRequestLookup.data?.entries ?? []).filter((entry) => {
                 if (
@@ -406,7 +406,7 @@ export function useComposerMenuItems({
             limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
           });
       return matches.map((pullRequest) => ({
-        id: `pull-request:${pullRequest.projectId}:${threadPullRequestKeyOf(pullRequest)}`,
+        id: `pull-request:${pullRequest.projectId}:${threadPullRequestLinkKeyOf(pullRequest)}`,
         type: "pull-request",
         pullRequest: {
           number: pullRequest.number,

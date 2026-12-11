@@ -528,6 +528,7 @@ export function openAppLink(link: AppLink): void {
         (route) =>
           route.name === "PullRequest" &&
           routeParams(route).environmentId === link.environmentId &&
+          routeParams(route).projectId === link.projectId &&
           routeParams(route).repository === link.repository &&
           routeParams(route).number === link.number,
       );

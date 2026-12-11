@@ -77,6 +77,7 @@ import {
   type PullRequestThreadCommentsInput,
   type PullRequestThreadCommentsResult,
   type PullRequestUpdateInput,
+  type PullRequestWriteRef,
   type SourceControlProviderInfo,
   SourceControlProviderKind,
   type ThreadPullRequestKey,
@@ -84,6 +85,7 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { portQualifiedKey } from "../sourceControl/threadPullRequests.ts";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -108,9 +110,14 @@ import {
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
+import { onSameWebPort, portNeedsChecking, readPortQualified } from "./portQualifiedPullRequest.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
 
 export interface PullRequestMergeEvent extends PullRequestRef {
+  /** The host the merge went to, with its port where the project names one. */
+  readonly host: string;
+  /** The host's own address for the pull request, which can leave out the port it is reached on. */
+  readonly url: string;
   readonly mergedAt: string;
 }
 
@@ -299,7 +306,7 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, PullRequestError>;
     /** Re-runs the failing checks, or only the named check. */
     readonly rerunChecks: (
-      input: PullRequestRef & { readonly check?: string },
+      input: PullRequestWriteRef & { readonly check?: string },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestError>;
     readonly update: (input: PullRequestUpdateInput) => Effect.Effect<void, PullRequestError>;
     readonly comment: (input: PullRequestCommentInput) => Effect.Effect<void, PullRequestError>;
@@ -4632,12 +4639,56 @@ export const make = Effect.gen(function* () {
     (revision) => revision + 1,
   );
 
+  /**
+   * The reference a write to `input` has to use. A host known by hostname alone can be answered by
+   * a server on another web port, so the host is read again first: a held read says where that
+   * hostname led before, not where the write will go.
+   */
+  const atItsAddress = <I extends PullRequestWriteRef>(
+    input: I,
+  ): Effect.Effect<I, PullRequestError> => {
+    const { host, url } = input;
+    if (url === undefined) return Effect.succeed(input);
+    const readFresh = (ref: PullRequestRef) =>
+      requireProject(ref).pipe(
+        Effect.flatMap(
+          ({ api, repository }) =>
+            api.forgetChangeRequestReads?.({ repository, number: ref.number }) ?? Effect.void,
+        ),
+        Effect.andThen(summaryUncached(ref)),
+      );
+    if (host === undefined) {
+      const hostname = URL.parse(url)?.hostname;
+      return hostname === undefined ||
+        !portNeedsChecking({ host: hostname, repository: input.repository, url })
+        ? Effect.succeed(input)
+        : readFresh(input).pipe(
+            Effect.filterOrFail(
+              (answer) => onSameWebPort(url, answer.url),
+              () =>
+                new PullRequestOperationError({
+                  operation: "verifyAddress",
+                  detail: "The host answered for a pull request on another port.",
+                }),
+            ),
+            Effect.as(input),
+          );
+    }
+    const { repository, number } = input;
+    if (!portNeedsChecking({ host, repository, url })) return Effect.succeed(input);
+    const qualified = portQualifiedKey({ host: host.toLowerCase(), repository, number }, url).host;
+    return readPortQualified("verifyAddress", { ...input, host: qualified }, readFresh).pipe(
+      Effect.map(({ reference }) => reference),
+    );
+  };
+
   const invalidatedByMutation =
-    <I extends PullRequestRef>(
+    <I extends PullRequestWriteRef>(
       method: (input: I) => Effect.Effect<void, PullRequestError>,
     ): ((input: I) => Effect.Effect<void, PullRequestError>) =>
-    (input) =>
+    (requested) =>
       Effect.gen(function* () {
+        const input = yield* atItsAddress(requested);
         const { project, ref } = yield* resolveCanonicalRef(input);
         yield* invalidateRefCache(ref).pipe(
           Effect.andThen(method(input)),
@@ -4726,7 +4777,8 @@ export const make = Effect.gen(function* () {
 
   const rerunChecks: PullRequestService["Service"]["rerunChecks"] = Effect.fn(
     "PullRequestService.rerunChecks",
-  )(function* (input) {
+  )(function* (requested) {
+    const input = yield* atItsAddress(requested);
     const project = yield* requireProject(input);
     const rerun = project.api.rerunChecks;
     if (rerun === undefined) {
@@ -4770,7 +4822,8 @@ export const make = Effect.gen(function* () {
 
   const runActionAndInvalidate: PullRequestService["Service"]["runAction"] = Effect.fn(
     "PullRequestService.runActionAndInvalidate",
-  )(function* (input) {
+  )(function* (requested) {
+    const input = yield* atItsAddress(requested);
     const { project, ref } = yield* resolveCanonicalRef(input);
     yield* invalidateRefCache(ref);
     // A refusal (e.g. a merge conflict) means readers hold stale state, so refresh them too.
@@ -4806,8 +4859,10 @@ export const make = Effect.gen(function* () {
       if (confirmed?.state === "merged") {
         yield* PubSub.publish(mergedPullRequests, {
           projectId: input.projectId,
+          host: project.host,
           repository,
           number: input.number,
+          url: confirmed.url,
           mergedAt: confirmed.mergedAt ?? DateTime.formatIso(yield* DateTime.now),
         });
       }
@@ -4981,7 +5036,9 @@ export const make = Effect.gen(function* () {
     diff: credentialCached(diff),
     diffFileContents,
     filesViewed: credentialCached(filesViewed),
-    setFilesViewed,
+    setFilesViewed: Effect.fn("PullRequestService.setFilesViewed")(function* (input) {
+      yield* setFilesViewed(yield* atItsAddress(input));
+    }),
     changeBreakdown: credentialCached((input) =>
       Cache.get(changeBreakdownCache, refCacheKey(input)),
     ),

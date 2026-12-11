@@ -57,11 +57,13 @@ const TRUNCATED_LABELS: Record<
 export function PullRequestReviewerPicker({
   environmentId,
   reference,
+  url,
   allowed,
   searchable,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
+  url: string;
   allowed: boolean;
   searchable: boolean;
 }) {
@@ -107,6 +109,7 @@ export function PullRequestReviewerPicker({
       environmentId,
       input: {
         ...reference,
+        url,
         reviewers: people.map(({ id, kind }) => ({ id, kind })),
         requested,
       },

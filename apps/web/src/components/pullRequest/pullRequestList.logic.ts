@@ -24,6 +24,7 @@ import type {
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { portQualifiedKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
@@ -381,7 +382,9 @@ export function groupPullRequestsByInvolvement<Entry extends ScopedEntry>(
 
 export function pullRequestEntryKey(entry: ScopedEntry): string {
   const scope = entry.environmentId === undefined ? "" : `${entry.environmentId}:`;
-  return `${scope}${entry.host}:${entry.repository}#${entry.number}`;
+  // Rows name their host without its web port, so two servers on one host would share a key.
+  const { host, repository, number } = portQualifiedKey(entry, entry.url);
+  return `${scope}${host}:${repository}#${number}`;
 }
 
 export interface PullRequestStatsTarget {

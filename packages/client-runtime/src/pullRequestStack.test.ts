@@ -161,6 +161,13 @@ describe("saved stack navigation", () => {
     expect(savedPullRequestStack([link], { ...reference, repository: "other/web" })).toBeNull();
     expect(savedPullRequestStack([link], { ...reference, host: undefined })).toBeNull();
   });
+  it("never borrows membership from the same number on another web port", () => {
+    const onPort = (port: string) => `https://git.example.test${port}/acme/web/-/merge_requests/2`;
+    const ported = { ...link, host: "git.example.test", url: onPort(":8443") };
+    const at = (url: string) => ({ ...reference, host: ported.host, url });
+    expect(savedPullRequestStack([ported], at(onPort(":8443")))?.number).toBe(10);
+    expect(savedPullRequestStack([ported], at(onPort("")))).toBeNull();
+  });
   it("honors a newer removal rather than reviving an old stack", () => {
     const removed = {
       ...link,

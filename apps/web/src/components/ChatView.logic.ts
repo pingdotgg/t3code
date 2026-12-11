@@ -13,6 +13,7 @@ import {
   deriveThreadRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { onSameWebPort } from "@t3tools/client-runtime/thread-pull-requests";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -264,10 +265,12 @@ export function shouldRetargetThreadPullRequestPanel(
   return (
     (previous.projectId !== current.projectId ||
       previousRepository !== current.repository.toLowerCase() ||
-      previous.number !== current.number) &&
+      previous.number !== current.number ||
+      !onSameWebPort(previous.url, current.url)) &&
     surface.projectId === previous.projectId &&
     surface.repository.toLowerCase() === previousRepository &&
-    surface.number === previous.number
+    surface.number === previous.number &&
+    (surface.url === undefined || onSameWebPort(surface.url, previous.url))
   );
 }
 

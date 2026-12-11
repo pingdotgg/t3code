@@ -32,7 +32,7 @@ import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
-  threadPullRequestKeysEqual,
+  threadPullRequestLinkKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -193,7 +193,9 @@ export const make = Effect.gen(function* () {
           // A link the user removed from a stack stays as a tombstone and is not added back.
           if (
             key === undefined ||
-            threadPullRequestsOf(thread).some((link) => threadPullRequestKeysEqual(link, key))
+            threadPullRequestsOf(thread).some((link) =>
+              threadPullRequestLinkKeysEqual(link, { ...key, url: detected.url }),
+            )
           ) {
             return;
           }

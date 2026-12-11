@@ -66,7 +66,7 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 import {
   normalizeThreadPullRequestKey,
-  threadPullRequestKeyOf,
+  threadPullRequestLinkKeyOf,
 } from "../sourceControl/threadPullRequests.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
@@ -1740,7 +1740,8 @@ export const make = Effect.gen(function* () {
       const parsed = sourceControlDefinitions.parseChangeRequestUrl(pr.url)?.link;
       if (parsed === undefined || parsed.number !== pr.number) return Effect.void;
       const key = normalizeThreadPullRequestKey(parsed);
-      const id = threadPullRequestKeyOf(key);
+      // The host's pull request on another web port shares the key, not the state.
+      const id = threadPullRequestLinkKeyOf({ ...key, url: pr.url });
       const previous = lookupStates.get(id);
       lookupStates.delete(id);
       if (lookupStates.size >= PR_LOOKUP_CACHE_CAPACITY) {
@@ -3551,7 +3552,13 @@ export const make = Effect.gen(function* () {
     const labelsAdded =
       key !== null &&
       (yield* pullRequests
-        .setLabels({ projectId: input.projectId, ...key, labels: input.labels, applied: true })
+        .setLabels({
+          projectId: input.projectId,
+          ...key,
+          url: result.url,
+          labels: input.labels,
+          applied: true,
+        })
         .pipe(
           Effect.as(true),
           Effect.catch((cause) =>
@@ -3582,7 +3589,9 @@ export const make = Effect.gen(function* () {
       const isDraft =
         result.status === "opened_existing" &&
         (yield* pullRequests.summary({ ...ref, allowStale: false })).isDraft;
-      if (!isDraft) yield* pullRequests.runAction({ ...ref, action: "draft" });
+      if (!isDraft) {
+        yield* pullRequests.runAction({ ...ref, url: result.url, action: "draft" });
+      }
       return undefined;
     },
     (effect) => effect.pipe(Effect.catch((cause) => Effect.succeed(cause.message))),

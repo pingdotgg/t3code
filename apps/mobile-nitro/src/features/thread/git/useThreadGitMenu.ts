@@ -10,7 +10,7 @@ import {
   linkedPullRequestMenuTitle,
   MAX_LINKED_PR_SUBTITLE_LENGTH,
   selectInlineLinkedPullRequests,
-  threadPullRequestKeyOf,
+  threadPullRequestLinkKeyOf,
   truncateEnd,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
@@ -291,7 +291,7 @@ export function useThreadGitMenu(input: {
     ...linkedPrPlan.inline.map((line) => {
       const { link } = line;
       return {
-        id: `git-linked-pr-${threadPullRequestKeyOf(link)}`,
+        id: `git-linked-pr-${threadPullRequestLinkKeyOf(link)}`,
         title: linkedPullRequestMenuTitle(link),
         icon: linkedPullRequestMenuIcon(link),
         subtitle:

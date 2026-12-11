@@ -11,8 +11,18 @@ import type { SourceControlDefinitionRegistry } from "./definition.ts";
 
 type ThreadPullRequestKeySource = ThreadPullRequestKey & {
   readonly authority?: string;
-  readonly url?: string;
+  readonly url?: string | undefined;
 };
+
+/** What a command has to say to name `link`: without the URL it can reach its twin on another port. */
+export function threadPullRequestAddressOf({
+  host,
+  repository,
+  number,
+  url,
+}: Pick<ThreadPullRequestLink, "host" | "repository" | "number" | "url">) {
+  return { host, repository, number, url };
+}
 
 function isOpen(link: ThreadPullRequestLink): boolean {
   return link.snapshot === null || link.snapshot.state === "open";
@@ -92,7 +102,7 @@ export type ThreadPullRequestBadge = {
 export function makeThreadPullRequests(
   registry: Pick<
     SourceControlDefinitionRegistry,
-    "parseChangeRequestUrl" | "canonicalRepositoryKey" | "findByRepositoryKey"
+    "parseChangeRequestUrl" | "canonicalRepositoryKey" | "findByRepositoryKey" | "findByPublicHost"
   >,
 ) {
   const parse = (url: string) => registry.parseChangeRequestUrl(url)?.link ?? null;
@@ -114,6 +124,58 @@ export function makeThreadPullRequests(
       repository: canonical.slice(separator + 1),
       number: key.number,
     };
+  }
+
+  /**
+   * The host `url` is served on, with its web port unless that is HTTPS's own. Plain HTTP is port
+   * 80, except on a public host, which is one server however the URL spells it.
+   */
+  function webHostOf(url: string): string | null {
+    let web: URL;
+    try {
+      web = new URL(url);
+    } catch {
+      return null;
+    }
+    const { protocol, host, hostname, port } = web;
+    return port === "" && protocol === "http:" && registry.findByPublicHost(hostname) === undefined
+      ? `${hostname}:80`
+      : host;
+  }
+
+  /**
+   * Keys leave the web port out on most hosts, as projects can be known by hostname alone. Two
+   * servers can share a hostname, though, so where taking one's pull request for the other's loses
+   * a link or settles a thread, the port `url` names counts.
+   */
+  function portQualifiedKey(key: ThreadPullRequestKey, url: string): ThreadPullRequestKey {
+    const host = webHostOf(url);
+    return host !== null && host.replace(/:\d+$/u, "") === key.host ? { ...key, host } : key;
+  }
+
+  function portQualifiedLinkKey(
+    link: ThreadPullRequestKey & { readonly url: string },
+  ): ThreadPullRequestKey {
+    let qualified = qualifiedKeys.get(link);
+    if (qualified === undefined) {
+      qualified = portQualifiedKey(normalizedKeyOf(link), link.url);
+      qualifiedKeys.set(link, qualified);
+    }
+    return qualified;
+  }
+
+  /** `threadPullRequestKeysEqual` for two addresses, which also have to name the same web port. */
+  function threadPullRequestLinkKeysEqual(
+    left: ThreadPullRequestKey & { readonly url: string },
+    right: ThreadPullRequestKey & { readonly url: string },
+  ): boolean {
+    return threadPullRequestLinkKeyOf(left) === threadPullRequestLinkKeyOf(right);
+  }
+
+  function threadPullRequestLinkKeyOf(
+    link: ThreadPullRequestKey & { readonly url: string },
+  ): string {
+    return threadPullRequestKeyOf(portQualifiedLinkKey(link));
   }
 
   function legacyThreadPullRequestKey(
@@ -154,6 +216,7 @@ export function makeThreadPullRequests(
   // Clients re-derive chains and badges on each render, and normalizing parses the
   // link's URL. Both links and their arrays keep identity until a link changes.
   const normalizedKeys = new WeakMap<ThreadPullRequestKeySource, ThreadPullRequestKey>();
+  const qualifiedKeys = new WeakMap<ThreadPullRequestKeySource, ThreadPullRequestKey>();
   const chainsByLinks = new WeakMap<
     ReadonlyArray<ThreadPullRequestLink>,
     ReadonlyArray<ThreadPullRequestChain>
@@ -256,7 +319,7 @@ export function makeThreadPullRequests(
     const nativeStacks = new Map<string, Array<ThreadPullRequestLink>>();
     for (const link of visible) {
       if (link.stack === null) continue;
-      const key = normalizedKeyOf(link);
+      const key = portQualifiedLinkKey(link);
       const stackKey = `${key.host}/${key.repository}#stack:${link.stack.id}`;
       const members = nativeStacks.get(stackKey) ?? [];
       members.push(link);
@@ -285,16 +348,16 @@ export function makeThreadPullRequests(
         (left, right) =>
           (order.get(left.number) ?? layers.length) - (order.get(right.number) ?? layers.length),
       );
-      for (const member of members) placed.add(threadPullRequestKeyOf(member));
+      for (const member of members) placed.add(threadPullRequestLinkKeyOf(member));
       chains.push({ kind: "native", layers: members, depths: members.map((_, index) => index) });
     }
 
     const remaining =
       placed.size === 0
         ? visible
-        : visible.filter((link) => !placed.has(threadPullRequestKeyOf(link)));
+        : visible.filter((link) => !placed.has(threadPullRequestLinkKeyOf(link)));
     const branchKey = (link: ThreadPullRequestLink, branch: string) => {
-      const key = normalizedKeyOf(link);
+      const key = portQualifiedLinkKey(link);
       return `${key.host}/${key.repository}:${branch}`;
     };
     const byHead = new Map<string, ThreadPullRequestLink | null>();
@@ -314,7 +377,7 @@ export function makeThreadPullRequests(
     for (const link of remaining) {
       const parent = parentOf(link);
       if (parent === undefined) continue;
-      const key = threadPullRequestKeyOf(parent);
+      const key = threadPullRequestLinkKeyOf(parent);
       const siblings = children.get(key) ?? [];
       siblings.push(link);
       children.set(key, siblings);
@@ -327,7 +390,7 @@ export function makeThreadPullRequests(
         { link: base, depth: 0 },
       ];
       for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-        const key = threadPullRequestKeyOf(next.link);
+        const key = threadPullRequestLinkKeyOf(next.link);
         // Two links with one identity would otherwise share a child list and expand forever.
         if (placed.has(key)) continue;
         placed.add(key);
@@ -341,7 +404,7 @@ export function makeThreadPullRequests(
       if (layers.length > 0) chains.push({ kind: "derived", layers, depths });
     }
     for (const link of remaining) {
-      if (!placed.has(threadPullRequestKeyOf(link))) {
+      if (!placed.has(threadPullRequestLinkKeyOf(link))) {
         chains.push({ kind: "derived", layers: [link], depths: [0] });
       }
     }
@@ -429,7 +492,7 @@ export function makeThreadPullRequests(
     return tombstones.some(
       (link) =>
         link.url.toLowerCase() === target ||
-        (parsed !== null && threadPullRequestKeysEqual(link, parsed)),
+        (parsed !== null && threadPullRequestLinkKeysEqual(link, { ...parsed, url })),
     );
   }
 
@@ -443,7 +506,7 @@ export function makeThreadPullRequests(
     return {
       ...thread,
       pullRequests: threadPullRequestsOf(thread).flatMap((link) => {
-        if (!threadPullRequestKeysEqual(link, updated)) return [link];
+        if (!threadPullRequestLinkKeysEqual(link, updated)) return [link];
         if (replaced) return [];
         replaced = true;
         return [updated];
@@ -456,6 +519,11 @@ export function makeThreadPullRequests(
     legacyThreadPullRequestKey,
     threadPullRequestKeysEqual,
     threadPullRequestKeyOf,
+    webHostOf,
+    portQualifiedKey,
+    portQualifiedLinkKey,
+    threadPullRequestLinkKeysEqual,
+    threadPullRequestLinkKeyOf,
     resolveThreadCurrentPullRequest,
     resolveThreadCurrentPullRequestLink,
     resolveThreadPullRequestChains,
@@ -475,7 +543,7 @@ export interface PullRequestListLine {
 
 function chainKeyOf(chain: ThreadPullRequestChain): string {
   const bottom = chain.layers[0]!;
-  return `${bottom.host}/${bottom.repository}#${bottom.number}`;
+  return `${bottom.host}/${bottom.repository}#${bottom.number} ${bottom.url}`;
 }
 
 const listLinesByChains = new WeakMap<

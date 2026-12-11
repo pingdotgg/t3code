@@ -44,6 +44,7 @@ it.each([{ label: "Merge stack", detail: HEAD_MOVED, description: HEAD_MOVED }])
             repository: "owner/repository",
             number: 2,
           }}
+          url="https://github.com/owner/repository/pull/2"
           hostLabel="GitHub"
           terminology={sourceControlClients.get("github").changeRequest}
           stack={{

@@ -5,7 +5,7 @@ import {
   type ObservedPullRequestStatus,
   reconcileThreadPullRequestSnapshots,
 } from "@t3tools/client-runtime/state/pull-requests";
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { threadPullRequestLinkKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import type { EnvironmentId, PullRequestSummary, ThreadPullRequestLink } from "@t3tools/contracts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { useCallback } from "react";
@@ -25,8 +25,8 @@ const pullRequestObservationsAtom = Atom.make<Observations>(new Map()).pipe(
 
 const observationKey = (
   environmentId: EnvironmentId,
-  link: Pick<ThreadPullRequestLink, "host" | "repository" | "number">,
-) => JSON.stringify([environmentId, threadPullRequestKeyOf(link)]);
+  link: Pick<ThreadPullRequestLink, "host" | "repository" | "number" | "url">,
+) => JSON.stringify([environmentId, threadPullRequestLinkKeyOf(link)]);
 
 /** Records a host answer so linked rows and badges show it over an older saved link. */
 export function observePullRequestSummary(
@@ -36,7 +36,7 @@ export function observePullRequestSummary(
 ): void {
   const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
   if (link === undefined) return;
-  const key = observationKey(environmentId, link);
+  const key = observationKey(environmentId, { ...link, url: summary.url });
   const { state, isDraft, title, updatedAt } = summary;
   registry.update(pullRequestObservationsAtom, (current) => {
     const previous = current.get(key);

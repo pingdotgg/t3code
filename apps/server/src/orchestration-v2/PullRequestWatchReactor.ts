@@ -19,7 +19,8 @@ import {
 } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
-  threadPullRequestKeyOf,
+  portQualifiedLinkKey,
+  threadPullRequestLinkKeyOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Cause from "effect/Cause";
@@ -41,6 +42,11 @@ import {
   type ProviderChangeRequestWatchFingerprint,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import {
+  mayHoldAnotherPortsState,
+  portQualifiedRoutes,
+  readPortQualified,
+} from "../pullRequest/portQualifiedPullRequest.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -149,7 +155,7 @@ interface WatchLife {
 }
 
 const lifeKeyOf = (threadId: string, link: ThreadPullRequestLink, watch: ThreadPullRequestWatch) =>
-  `${threadId} ${threadPullRequestKeyOf(link)} ${watch.startedAt}`;
+  `${threadId} ${threadPullRequestLinkKeyOf(link)} ${watch.startedAt}`;
 const lifeKey = ({ thread, link, watch }: WatchTarget) => lifeKeyOf(thread.id, link, watch);
 
 const minutes = (ms: number) => Math.max(0, Math.round(ms / 60_000));
@@ -258,7 +264,7 @@ export const make = Effect.gen(function* () {
     const startedAt = Date.parse(target.watch.startedAt);
     const life: WatchLife = {
       threadId: target.thread.id,
-      pullRequest: threadPullRequestKeyOf(target.link),
+      pullRequest: threadPullRequestLinkKeyOf(target.link),
       startedAt,
       headSha: target.watch.headSha,
       pushedAt: startedAt,
@@ -331,6 +337,7 @@ export const make = Effect.gen(function* () {
     host: normalizeThreadPullRequestKey(link).host,
     repository: link.repository,
     number: link.number,
+    url: link.url,
   });
 
   /**
@@ -607,7 +614,9 @@ export const make = Effect.gen(function* () {
 
   // A merged PR's watch holds its thread from settling, so it must not wait out the host.
   const endMergedSnapshots = (group: WatchGroup) => {
-    const merged = group.targets.filter((target) => target.link.snapshot?.state === "merged");
+    const merged = group.targets.filter(
+      ({ link }) => link.snapshot?.state === "merged" && !mayHoldAnotherPortsState(link),
+    );
     return eachTarget({ ...group, targets: merged }, (target) =>
       target.link.snapshot ? finished(group.key, target, target.link.snapshot) : Effect.void,
     ).pipe(
@@ -615,10 +624,24 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  const referenceOf = (group: WatchGroup) => {
-    const first = group.targets[0]!;
-    return { projectId: first.thread.projectId, ...identityOf(first.link) };
+  const addressOf = (group: WatchGroup) => {
+    const { thread, link } = group.targets[0]!;
+    return {
+      projectId: thread.projectId,
+      host: portQualifiedLinkKey(link).host,
+      repository: link.repository,
+      number: link.number,
+    };
   };
+  /** The reference that answered each group's last read, where its host is not known by port. */
+  const routes = new Map<string, ReturnType<typeof addressOf>>();
+  const referenceOf = (group: WatchGroup) => routes.get(group.key) ?? addressOf(group);
+  const invalidate = (group: WatchGroup, options?: Parameters<typeof pullRequests.invalidate>[1]) =>
+    Effect.forEach(
+      portQualifiedRoutes(addressOf(group)),
+      (reference) => pullRequests.invalidate({ reference }, options),
+      { discard: true },
+    );
 
   const fingerprintOf = (group: WatchGroup) =>
     pullRequests.watchFingerprint(referenceOf(group)).pipe(
@@ -651,20 +674,29 @@ export const make = Effect.gen(function* () {
       // A new watch or changed host remarks needs a fresh view of every tail.
       threadTails.delete(group.key);
     }
-    const reference = referenceOf(group);
+    const address = addressOf(group);
     // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
-    if (fingerprint !== null) yield* pullRequests.invalidate({ reference });
-    const [detailRead, activityRead] = yield* Effect.all(
-      [
-        Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
-        Effect.exit(
-          plan.activity
-            ? pullRequests.activity(reference).pipe(Effect.asSome)
-            : Effect.succeed(Option.none<PullRequestActivity>()),
-        ),
-      ],
-      { concurrency: 2 },
+    if (fingerprint !== null) yield* invalidate(group);
+    const readDetail = readPortQualified("detail", address, (reference) =>
+      pullRequests.detail({ ...reference, allowStale: false }),
+    ).pipe(
+      Effect.map(({ result, reference }) => {
+        routes.set(group.key, reference);
+        return result;
+      }),
+      Effect.tapCause(() => Effect.sync(() => routes.delete(group.key))),
+      Effect.exit,
     );
+    const readActivity = Effect.suspend(() =>
+      plan.activity
+        ? pullRequests.activity(referenceOf(group)).pipe(Effect.asSome)
+        : Effect.succeed(Option.none<PullRequestActivity>()),
+    ).pipe(Effect.exit);
+    const [detailRead, activityRead] = yield* Effect.all([readDetail, readActivity], {
+      // With two routes, only the detail's answer says which one reaches the link's server.
+      concurrency: portQualifiedRoutes(address).length === 1 ? 2 : 1,
+    });
+    const reference = referenceOf(group);
     if (Exit.isFailure(detailRead)) {
       if (Cause.hasInterruptsOnly(detailRead.cause))
         return yield* Effect.failCause(detailRead.cause);
@@ -788,7 +820,7 @@ export const make = Effect.gen(function* () {
     const targets = threads.flatMap((thread) =>
       visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
         link.watch === undefined ||
-        (changed !== undefined && threadPullRequestKeyOf(link) !== changed)
+        (changed !== undefined && threadPullRequestLinkKeyOf(link) !== changed)
           ? []
           : [{ thread, link, watch: link.watch }],
       ),
@@ -813,7 +845,7 @@ export const make = Effect.gen(function* () {
       // The watch must survive a failed handoff, but it cannot wake the source during the move.
       if (target.thread.handoff?.state === "departing") continue;
       // Group by project because checkout access differs; one failure must not end another project's watches.
-      const key = `${target.thread.projectId} ${threadPullRequestKeyOf(target.link)}`;
+      const key = `${target.thread.projectId} ${threadPullRequestLinkKeyOf(target.link)}`;
       byPullRequest.set(key, [...(byPullRequest.get(key) ?? []), target]);
     }
     const groups = [...byPullRequest].map(([key, members]): WatchGroup => ({
@@ -823,7 +855,7 @@ export const make = Effect.gen(function* () {
     }));
     if (changed === undefined) {
       currentGroups = groups;
-      for (const cache of [readFailures, lastReads, threadTails]) {
+      for (const cache of [readFailures, lastReads, threadTails, routes]) {
         for (const key of cache.keys()) if (!byPullRequest.has(key)) cache.delete(key);
       }
     }
@@ -835,7 +867,7 @@ export const make = Effect.gen(function* () {
           Effect.catchCause(
             logFailure("pull request watch stop failed", {
               threadId: target.thread.id,
-              pullRequest: threadPullRequestKeyOf(target.link),
+              pullRequest: threadPullRequestLinkKeyOf(target.link),
             }),
           ),
         ),
@@ -848,10 +880,7 @@ export const make = Effect.gen(function* () {
       groups,
       (group) =>
         // The host just reported a change, so a cached fingerprint may predate it.
-        (changed === undefined
-          ? Effect.void
-          : pullRequests.invalidate({ reference: referenceOf(group) })
-        ).pipe(
+        (changed === undefined ? Effect.void : invalidate(group)).pipe(
           Effect.andThen(fingerprintOf(group)),
           Effect.tap((fingerprint) => {
             const last = lastReads.get(group.key);
@@ -862,7 +891,7 @@ export const make = Effect.gen(function* () {
               (last === undefined ||
                 last.status !== fingerprint.status ||
                 last.remarks !== fingerprint.remarks)
-              ? pullRequests.invalidate({ reference: referenceOf(group) }, { notifyReaders: true })
+              ? invalidate(group, { notifyReaders: true })
               : Effect.void;
           }),
           Effect.flatMap((fingerprint) =>
@@ -887,7 +916,7 @@ export const make = Effect.gen(function* () {
     Effect.withSpan("PullRequestWatchReactor.sweep"),
   );
 
-  const pullRequestOf = (group: WatchGroup) => threadPullRequestKeyOf(group.targets[0]!.link);
+  const pullRequestOf = (group: WatchGroup) => threadPullRequestLinkKeyOf(group.targets[0]!.link);
 
   const readOnChange = (pullRequest: string) =>
     pass(pullRequest).pipe(
@@ -903,7 +932,7 @@ export const make = Effect.gen(function* () {
           threads.flatMap((thread) =>
             visibleThreadPullRequests(thread.pullRequests ?? [])
               .filter((link) => link.watch !== undefined)
-              .map((link) => [thread.projectId, threadPullRequestKeyOf(link)] as const),
+              .map((link) => [thread.projectId, threadPullRequestLinkKeyOf(link)] as const),
           ),
           ([projectId, pullRequest]) =>
             // After any pass in flight, which could record a read from before the merge.
@@ -993,7 +1022,7 @@ export const make = Effect.gen(function* () {
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
             ? []
-            : [threadPullRequestKeyOf(link)],
+            : [threadPullRequestLinkKeyOf(link)],
         );
         return Effect.forEach(new Set(unread), readOnChange, { discard: true });
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),

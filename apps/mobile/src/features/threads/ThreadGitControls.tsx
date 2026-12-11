@@ -20,7 +20,7 @@ import {
 import {
   linkedPullRequestMenuTitle,
   selectInlineLinkedPullRequests,
-  threadPullRequestKeyOf,
+  threadPullRequestLinkKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useNavigation } from "@react-navigation/native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -324,7 +324,7 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   );
   const linkedPrItems: AppBarMenuItem[] = [
     ...linkedPrPlan.inline.map((line) => ({
-      id: `git-linked-pr-${threadPullRequestKeyOf(line.link)}`,
+      id: `git-linked-pr-${threadPullRequestLinkKeyOf(line.link)}`,
       title: linkedPullRequestMenuTitle(line.link),
       icon: linkedPullRequestMenuIcon(line.link),
       subtitle: linkedPullRequestMenuSubtitle(line.link, messages),

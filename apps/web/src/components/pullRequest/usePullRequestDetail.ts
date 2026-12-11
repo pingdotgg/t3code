@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { mayAnswerAt } from "@t3tools/client-runtime/thread-pull-requests";
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { pullRequestPendingEditsFor } from "@t3tools/client-runtime/state/pull-requests";
 import {
@@ -78,14 +79,22 @@ export function usePullRequestDetail(
   environmentId: EnvironmentId,
   reference: PullRequestRef,
   listEntry: PullRequestListEntry | null,
-  options?: { readonly loadActivity?: boolean },
+  options?: {
+    readonly loadActivity?: boolean;
+    /** The address opened. Answers from another web port of its host are not shown. */
+    readonly url?: string | undefined;
+  },
 ) {
   const loadActivity = options?.loadActivity ?? true;
+  const address = options?.url;
   const scopeKey = `${environmentId}:${pullRequestRefKey(reference)}`;
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
   );
+  const answeredElsewhere =
+    detailQuery.data !== null && !mayAnswerAt(address, detailQuery.data.url);
+  const answered = answeredElsewhere ? null : detailQuery.data;
   const activityQuery = useEnvironmentQuery(
     loadActivity ? pullRequestEnvironment.activity({ environmentId, input: reference }) : null,
   );
@@ -93,12 +102,12 @@ export function usePullRequestDetail(
   const supportsChecks =
     serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
   const checksQuery = useEnvironmentQuery(
-    supportsChecks && detailQuery.data !== null
+    supportsChecks && answered !== null
       ? pullRequestEnvironment.checks({ environmentId, input: reference })
       : null,
   );
   const liveDetail = resolvePullRequestDetailChecks(
-    detailQuery.data,
+    answered,
     checksQuery.data,
     checksQuery.dataUpdatedAt >= detailQuery.dataUpdatedAt,
   );
@@ -136,6 +145,7 @@ export function usePullRequestDetail(
   }
   const observedSummary = useSharedPullRequestSummary(environmentId, reference, {
     restoreDetail: true,
+    url: address,
   });
   const pendingEdits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
   // Retain loaded activity for the same PR when reads defer (e.g. backgrounded thread) so open editors stay mounted.
@@ -152,12 +162,15 @@ export function usePullRequestDetail(
   const activity = activityQuery.data ?? currentRetainedActivity;
   const resolvedCoreDetail = resolveDisplayedPullRequestDetail({
     live: liveDetail,
-    cached: cachedDetail,
+    cached: cachedDetail !== null && mayAnswerAt(address, cachedDetail.url) ? cachedDetail : null,
     reference,
   });
   // Every hook runs above this line: a hook between the merge and the panel's plain readers of
   // `detail` would cost it its cache scope.
-  const listSummary = listEntry === null ? null : pullRequestListEntryToSummary(listEntry);
+  const listSummary =
+    listEntry === null || !mayAnswerAt(address, listEntry.url)
+      ? null
+      : pullRequestListEntryToSummary(listEntry);
   // The row can come from the page's stored snapshot, which no answer has published yet.
   const sharedSummary = newestDisplayedPullRequestSummary(
     resolvedCoreDetail,
@@ -254,6 +267,7 @@ export function usePullRequestDetail(
     sharedSummary,
     coreDetail,
     detail: stableDetail,
+    answeredElsewhere,
     observedAt: detail?.observedAt,
   };
 }

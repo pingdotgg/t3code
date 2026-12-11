@@ -26,6 +26,7 @@ import type { ReviewGuideStackLayer } from "@t3tools/provider-core/server/textGe
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { portQualifiedKey } from "../sourceControl/threadPullRequests.ts";
 
 import * as ServerConfig from "../config.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
@@ -92,7 +93,15 @@ const make = Effect.gen(function* () {
         detail: "Could not identify this pull request's host.",
       });
     }
-    return { key, workspaceRoot: project.workspaceRoot, identity: project.repositoryIdentity };
+    const identity = project.repositoryIdentity;
+    // Guides are kept per server: two on one hostname share the key, which leaves the port out.
+    const address = identity?.webUrl ?? identity?.locator.remoteUrl ?? "";
+    return {
+      key,
+      storeKey: /^https?:/iu.test(address) ? portQualifiedKey(key, address) : key,
+      workspaceRoot: project.workspaceRoot,
+      identity,
+    };
   });
 
   const requireOwnRepository = Effect.fn("PullRequestReviewGuideService.requireOwnRepository")(
@@ -128,14 +137,14 @@ const make = Effect.gen(function* () {
   const get: PullRequestReviewGuideService["Service"]["get"] = Effect.fn(
     "PullRequestReviewGuideService.get",
   )(function* (input) {
-    const { key } = yield* keyFor(input);
+    const { storeKey } = yield* keyFor(input);
     const [guide, detail, current] = yield* Effect.all(
-      [readStored(key), pullRequests.detail(input), Ref.get(runs)],
+      [readStored(storeKey), pullRequests.detail(input), Ref.get(runs)],
       { concurrency: "unbounded" },
     );
     return {
       guide,
-      run: current.get(keyString(key)) ?? null,
+      run: current.get(keyString(storeKey)) ?? null,
       currentHeadSha: detail.headSha ?? null,
     };
   });
@@ -457,11 +466,11 @@ const make = Effect.gen(function* () {
         detail: "Review guides are off. Turn them on in Settings → Source control & issues.",
       });
     }
-    const { key, workspaceRoot, identity } = yield* keyFor(input);
+    const { key, storeKey, workspaceRoot, identity } = yield* keyFor(input);
     const locator = yield* requireOwnRepository(key, identity);
-    const runKey = keyString(key);
+    const runKey = keyString(storeKey);
     yield* pullRequests.invalidate({ reference: input });
-    const [detail, stored] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
+    const [detail, stored] = yield* Effect.all([pullRequests.detail(input), readStored(storeKey)], {
       concurrency: "unbounded",
     });
     const currentHeadSha = detail.headSha ?? null;
@@ -510,7 +519,7 @@ const make = Effect.gen(function* () {
       });
     // Servers sharing this repository's refs (linked worktrees) must not name the same base ref.
     const runId = yield* random.uuidV4();
-    yield* write(input, key, workspaceRoot, locator, detail, currentHeadSha, runId, owns).pipe(
+    yield* write(input, storeKey, workspaceRoot, locator, detail, currentHeadSha, runId, owns).pipe(
       Effect.andThen(finish(null)),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)

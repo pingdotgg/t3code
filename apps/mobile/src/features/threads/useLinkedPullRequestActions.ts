@@ -16,6 +16,7 @@ import {
   canStartThreadPullRequestWatch,
   planThreadPullRequestMutation,
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import { threadPullRequestAddressOf } from "@t3tools/client-runtime/thread-pull-requests";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { AuthOrchestrationOperateScope, type ThreadPullRequestLink } from "@t3tools/contracts";
@@ -247,9 +248,7 @@ export function useLinkedPullRequestActions(input: {
           environmentId: thread.environmentId,
           input: {
             threadId: thread.id,
-            host: link.host,
-            repository: link.repository,
-            number: link.number,
+            ...threadPullRequestAddressOf(link),
             watching: link.watch === undefined,
           },
         }),

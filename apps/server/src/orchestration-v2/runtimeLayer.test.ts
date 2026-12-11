@@ -27,6 +27,7 @@ import {
   IssueTrackerKind,
   MessageId,
   NodeId,
+  PlanId,
   RuntimeRequestId,
   TurnItemId,
   type ModelSelection,
@@ -92,6 +93,10 @@ import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryServic
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { threadPullRequestAddressOf } from "@t3tools/source-control-core/shared/threadPullRequests";
+import * as GitManager from "../git/GitManager.ts";
+import * as ServerActivation from "../serverActivation.ts";
+import * as PullRequestSyncReactor from "./PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -4427,6 +4432,619 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("a link moved to another port takes no state read for the old one", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-port");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-port-create"),
+        threadId,
+        projectId: ProjectId.make("pr-port-project"),
+        title: "Two servers on one hostname",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = { host: "git.example.test", repository: "owner/repository", number: 42 };
+      const urlOn = (host: string) => `https://${host}/owner/repository/-/merge_requests/42`;
+      const linkOf = Effect.map(orchestrator.getThreadShell(threadId), (thread) =>
+        thread?.pullRequests?.at(-1),
+      );
+      const link = (host: string, source: "stack" | "manual") =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make(`pr-port-link:${host}:${source}`),
+          threadId,
+          ...key,
+          url: urlOn(host),
+          source,
+        });
+      const unlink = (id: string) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.unlink",
+          commandId: CommandId.make(id),
+          threadId,
+          ...key,
+        });
+      const syncRead = (id: string, host: string, portChecked?: true) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make(id),
+          threadId,
+          ...key,
+          readUrl: urlOn(host),
+          snapshot: {
+            state: "merged",
+            title: "Merged",
+            headBranch: "feature",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: null,
+            syncedAt: "2026-10-02T12:30:00.000Z",
+            mergedAt: "2026-10-02T12:30:00.000Z",
+            ...(portChecked && { portChecked }),
+          },
+          // A stack member leaves a tombstone when it is unlinked.
+          stack: {
+            kind: "native",
+            id: "stack",
+            number: 1,
+            url: urlOn(host),
+            base: "main",
+            layers: [],
+          },
+        });
+
+      yield* link("git.example.test", "stack");
+      yield* syncRead("pr-port-sync", "git.example.test");
+      assert.equal((yield* linkOf)?.snapshot?.state, "merged");
+      yield* unlink("pr-port-unlink");
+      assert.equal((yield* linkOf)?.source, "stack-dismissed");
+
+      // Read before ports were compared, so even the same address starts over.
+      yield* link("git.example.test", "manual");
+      assert.isNull((yield* linkOf)?.snapshot);
+      yield* syncRead("pr-port-checked-sync", "git.example.test", true);
+      yield* unlink("pr-port-checked-unlink");
+      assert.equal((yield* linkOf)?.source, "stack-dismissed");
+
+      yield* link("git.example.test:8443", "manual");
+      assert.equal((yield* linkOf)?.url, urlOn("git.example.test:8443"));
+      assert.isNull((yield* linkOf)?.snapshot);
+      yield* syncRead("pr-port-late-sync", "git.example.test");
+      assert.isNull((yield* linkOf)?.snapshot);
+      yield* syncRead("pr-port-own-sync", "git.example.test:8443");
+      assert.equal((yield* linkOf)?.snapshot?.state, "merged");
+    }),
+  );
+
+  // regression: the second link was dropped, or the first one's sync replaced it
+  it.effect.each(["https://git.example.test:8443", "http://git.example.test"])(
+    "a thread keeps the default port's link and its twin on %s apart",
+    (twinOrigin) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make(`runtime-pull-request-twins:${twinOrigin}`);
+        const commandId = (name: string) => CommandId.make(`${threadId}:${name}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: commandId("create"),
+          threadId,
+          projectId: ProjectId.make("pr-twins-project"),
+          title: "The same merge request on two servers",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const key = { host: "git.example.test", repository: "owner/repository", number: 42 };
+        const urlOn = (origin: string) => `${origin}/owner/repository/-/merge_requests/42`;
+        const urls = [urlOn("https://git.example.test"), urlOn(twinOrigin)] as const;
+        for (const url of urls) {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.link",
+            commandId: commandId(`link:${url}`),
+            threadId,
+            ...key,
+            url,
+            source: "agent",
+          });
+        }
+        const syncState = (url: string, state: "open" | "merged") =>
+          orchestrator.dispatch({
+            type: "thread.pull-request-link.sync",
+            commandId: commandId(`sync:${url}:${state}`),
+            threadId,
+            ...key,
+            readUrl: url,
+            snapshot: {
+              state,
+              title: state,
+              headBranch: "feature",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: null,
+              syncedAt: "2026-10-02T12:30:00.000Z",
+              mergedAt: state === "merged" ? "2026-10-02T12:30:00.000Z" : null,
+              portChecked: true,
+            },
+            stack: null,
+          });
+        const threadOf = Effect.map(orchestrator.getThreadShell(threadId), (thread) => thread!);
+        const statesOf = Effect.map(threadOf, (thread) =>
+          thread.pullRequests?.map(({ url, snapshot }) => [url, snapshot?.state ?? null]),
+        );
+        assert.deepStrictEqual(yield* statesOf, [
+          [urls[0], null],
+          [urls[1], null],
+        ]);
+
+        yield* syncState(urls[0], "merged");
+        yield* syncState(urls[1], "open");
+        assert.deepStrictEqual(yield* statesOf, [
+          [urls[0], "merged"],
+          [urls[1], "open"],
+        ]);
+        const settle = (name: string) =>
+          Effect.flatMap(threadOf, ({ updatedAt }) =>
+            orchestrator.dispatch({
+              type: "thread.auto-settle",
+              commandId: commandId(name),
+              threadId,
+              snapshotAt: updatedAt,
+              requireFinishedPullRequests: true,
+            }),
+          );
+        assert.equal(
+          (yield* settle("settle-early").pipe(Effect.flip))._tag,
+          "OrchestratorDispatchError",
+        );
+        assert.isNull((yield* threadOf).settledAt);
+
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.unlink",
+          commandId: commandId("unlink"),
+          threadId,
+          ...key,
+          url: urls[1],
+        });
+        assert.deepStrictEqual(yield* statesOf, [[urls[0], "merged"]]);
+        yield* settle("settle");
+        assert.isNotNull((yield* threadOf).settledAt);
+      }),
+  );
+
+  // regression: the panel's Unlink left out the URL, so the merged twin's row dropped the open
+  // link and the thread settled
+  it.effect.each(["https://git.example.test:8443", "http://git.example.test"])(
+    "unlinking the merged twin on %s by its row keeps the open link",
+    (twinOrigin) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make(`runtime-pull-request-twin-unlink:${twinOrigin}`);
+        const commandId = (name: string) => CommandId.make(`${threadId}:${name}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: commandId("create"),
+          threadId,
+          projectId: ProjectId.make("pr-twins-project"),
+          title: "The same merge request on two servers",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const key = { host: "git.example.test", repository: "owner/repository", number: 42 };
+        const urlOn = (origin: string) => `${origin}/owner/repository/-/merge_requests/42`;
+        const open = urlOn("https://git.example.test");
+        const merged = urlOn(twinOrigin);
+        for (const [url, state] of [
+          [open, "open"],
+          [merged, "merged"],
+        ] as const) {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.link",
+            commandId: commandId(`link:${state}`),
+            threadId,
+            ...key,
+            url,
+            source: "manual",
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request-link.sync",
+            commandId: commandId(`sync:${state}`),
+            threadId,
+            ...key,
+            readUrl: url,
+            snapshot: {
+              state,
+              title: state,
+              headBranch: "feature",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: null,
+              syncedAt: "2026-10-02T12:30:00.000Z",
+              mergedAt: state === "merged" ? "2026-10-02T12:30:00.000Z" : null,
+              portChecked: true,
+            },
+            stack: null,
+          });
+        }
+        const threadOf = Effect.map(orchestrator.getThreadShell(threadId), (thread) => thread!);
+        const urlsOf = Effect.map(threadOf, ({ pullRequests }) =>
+          pullRequests?.map(({ url }) => url),
+        );
+
+        // An older client does not say which, so nothing is unlinked.
+        const refused = yield* orchestrator
+          .dispatch({
+            type: "thread.pull-request.unlink",
+            commandId: commandId("unlink-without-url"),
+            threadId,
+            ...key,
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "OrchestratorDispatchError");
+        assert.deepEqual(yield* urlsOf, [open, merged]);
+
+        // What every client sends for the row its user picked.
+        const row = (yield* threadOf).pullRequests!.find(({ url }) => url === merged)!;
+        const unlinkRow = (name: string) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.unlink",
+            commandId: commandId(name),
+            threadId,
+            ...threadPullRequestAddressOf(row),
+          });
+        yield* unlinkRow("unlink");
+        assert.deepEqual(yield* urlsOf, [open]);
+        // A second click on the stale row finds nothing, and must not take the twin instead.
+        yield* unlinkRow("unlink-again");
+        assert.deepEqual(yield* urlsOf, [open]);
+
+        const { updatedAt } = yield* threadOf;
+        const unsettled = yield* orchestrator
+          .dispatch({
+            type: "thread.auto-settle",
+            commandId: commandId("settle"),
+            threadId,
+            snapshotAt: updatedAt,
+            requireFinishedPullRequests: true,
+          })
+          .pipe(Effect.flip);
+        assert.equal(unsettled._tag, "OrchestratorDispatchError");
+        assert.isNull((yield* threadOf).settledAt);
+      }),
+  );
+
+  // regression: a shell that created both twins had one linked, so its merge settled the thread
+  it.effect.each([
+    { label: "by port", knownByPort: true },
+    { label: "by hostname alone", knownByPort: false },
+  ])("links both twins a shell created and stays unsettled, projects known $label", (row) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make(`runtime-pull-request-twin-create:${row.knownByPort}`);
+      const projectId = ProjectId.make(`pr-twin-create-project:${row.knownByPort}`);
+      const commandId = (name: string) => CommandId.make(`${threadId}:${name}`);
+      yield* seedProject({
+        projectId,
+        title: "Two servers",
+        workspaceRoot: "/workspace/twin-create",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: commandId("create"),
+        threadId,
+        projectId,
+        title: "Two servers",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const hosts = ["git.example.test", "git.example.test:8443"] as const;
+      const urlOn = (host: string) => `https://${host}/owner/repository/-/merge_requests/42`;
+      const runId = RunId.make(`run:${threadId}:1`);
+      const at = DateTime.makeUnsafe("2026-10-02T12:00:00.000Z");
+      const created: OrchestrationV2DomainEvent = {
+        type: "turn-item.updated",
+        id: EventId.make(`event:${threadId}:create`),
+        threadId,
+        runId,
+        occurredAt: at,
+        payload: {
+          id: TurnItemId.make(`item:${threadId}:create`),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+          type: "command_execution",
+          input: "glab mr create --fill && cd ../ported && glab mr create --fill",
+          output: hosts.map(urlOn).join("\n"),
+        },
+      };
+      const linkedNow = yield* Queue.unbounded<void>();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const reactor = yield* PullRequestSyncReactor.make;
+          yield* reactor.start();
+          yield* Queue.takeN(linkedNow, hosts.length);
+          yield* reactor.requestSync({
+            host: hosts[0],
+            repository: "owner/repository",
+            number: 42,
+          });
+          yield* reactor.drain;
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeCrypto.layer,
+              Layer.succeed(Orchestrator.OrchestratorV2, {
+                ...orchestrator,
+                streamDomainEvents: Stream.make(created),
+                dispatch: (command) =>
+                  orchestrator
+                    .dispatch(command)
+                    .pipe(
+                      Effect.tap(() =>
+                        command.type === "thread.pull-request.link"
+                          ? Queue.offer(linkedNow, undefined)
+                          : Effect.void,
+                      ),
+                    ),
+              }),
+              Layer.succeed(ServerActivation.ServerActivation, Effect.void),
+              Layer.mock(GitManager.GitManager)({
+                subscribePullRequestStateChanges: Effect.succeed(Stream.empty),
+              }),
+              Layer.mock(PullRequestService.PullRequestService)({
+                withSharedProjectReads: (effect) => effect,
+                batchesReads: () => Effect.succeed(true),
+                invalidate: () => Effect.void,
+                subscribeStateChanges: Effect.succeed(Stream.empty),
+                stack: () => Effect.succeed(null),
+                summary: ({ host }) =>
+                  host === hosts[1] && !row.knownByPort
+                    ? Effect.fail(
+                        new PullRequestUnavailableError({ reason: "provider-unsupported" }),
+                      )
+                    : Effect.succeed({
+                        ...watchedPullRequestDetail({
+                          projectId,
+                          number: 42,
+                          at: "2026-10-02T12:00:00.000Z",
+                        }),
+                        url: urlOn(host!),
+                        state: host === hosts[1] ? ("open" as const) : ("merged" as const),
+                      }),
+              }),
+            ),
+          ),
+        ),
+      );
+      const thread = (yield* orchestrator.getThreadShell(threadId))!;
+      assert.deepEqual(
+        thread.pullRequests?.map(({ url, snapshot }) => [url, snapshot?.state ?? null]),
+        [
+          [urlOn(hosts[0]), "merged"],
+          [urlOn(hosts[1]), row.knownByPort ? "open" : null],
+        ],
+      );
+      const refused = yield* orchestrator
+        .dispatch({
+          type: "thread.auto-settle",
+          commandId: commandId("settle"),
+          threadId,
+          snapshotAt: thread.updatedAt,
+          requireFinishedPullRequests: true,
+        })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "OrchestratorDispatchError");
+      assert.isNull((yield* orchestrator.getThreadShell(threadId))?.settledAt);
+    }),
+  );
+
+  // regression: a link hides the branch's merge request, and its twin was taken for the same one
+  it.effect("a created twin keeps the branch's merge request on another web port", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-twin-branch");
+      const projectId = ProjectId.make("pr-twin-branch-project");
+      const workspaceRoot = "/workspace/twin-branch";
+      yield* seedProject({
+        projectId,
+        title: "Two servers",
+        workspaceRoot,
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      const key = { host: "git.example.test", repository: "owner/repository", number: 42 };
+      const urlOn = (host: string) => `https://${host}/owner/repository/-/merge_requests/42`;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-twin-branch-create"),
+        threadId,
+        projectId,
+        title: "Two servers",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feature/twin",
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.sync",
+        commandId: CommandId.make("pr-twin-branch-sync"),
+        threadId,
+        projectId,
+        snapshotSequence: (yield* orchestrator.getShellSnapshot()).snapshotSequence,
+        expected: {
+          workspaceRoot,
+          branch: "feature/twin",
+          worktreePath: null,
+          linkedPullRequest: null,
+          branchPullRequest: null,
+        },
+        branchPullRequest: {
+          projectId,
+          repository: key.repository,
+          number: key.number,
+          url: urlOn("git.example.test:8443"),
+        },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("pr-twin-branch-link"),
+        threadId,
+        ...key,
+        url: urlOn("git.example.test"),
+        source: "created",
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.map(({ url }) => url),
+        [urlOn("git.example.test:8443"), urlOn("git.example.test")],
+      );
+    }),
+  );
+
+  // regression: watches of one merge request on two web ports shared a read, so the merged one
+  // ended the open one's watch
+  it.effect.each([
+    { label: "by port", knownByPort: true },
+    { label: "by hostname alone", knownByPort: false },
+  ])("a merged twin leaves the watch on :8443 alone, projects known $label", ({ knownByPort }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make(`runtime-pull-request-twin-watch:${knownByPort}`);
+      const projectId = ProjectId.make(`pr-twin-watch-project:${knownByPort}`);
+      const commandId = (name: string) => CommandId.make(`${threadId}:${name}`);
+      yield* seedProject({
+        projectId,
+        title: "Two servers",
+        workspaceRoot: "/workspace/twin-watch",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: commandId("create"),
+        threadId,
+        projectId,
+        title: "Two servers",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = { host: "git.example.test", repository: "owner/repository", number: 42 };
+      const urlOn = (host: string) => `https://${host}/owner/repository/-/merge_requests/42`;
+      const hosts = ["git.example.test", "git.example.test:8443"] as const;
+      for (const host of hosts) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: commandId(`watch:${host}`),
+          threadId,
+          ...key,
+          watching: true,
+          link: { url: urlOn(host), source: "agent" },
+        });
+      }
+      const activityHosts: Array<string | undefined> = [];
+      const reactor = yield* PullRequestWatchReactor.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.mock(PullRequestService.PullRequestService)({
+              watchFingerprint: () => Effect.succeed(null),
+              detail: ({ host }) =>
+                host === hosts[1] && !knownByPort
+                  ? Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }))
+                  : Effect.succeed({
+                      ...watchedPullRequestDetail({
+                        projectId,
+                        number: 42,
+                        at: "2026-10-02T12:00:00.000Z",
+                      }),
+                      url: urlOn(host!),
+                      state: host === hosts[1] ? ("open" as const) : ("merged" as const),
+                    }),
+              activity: ({ host }) =>
+                Effect.sync(() => {
+                  activityHosts.push(host);
+                  return {
+                    comments: [],
+                    commentCount: 0,
+                    commentsTruncated: false,
+                    reviewThreads: [],
+                    commits: [],
+                  };
+                }),
+            }),
+          ),
+        ),
+      );
+      yield* reactor.sweep;
+      const links = (yield* orchestrator.getThreadShell(threadId))?.pullRequests;
+      assert.deepEqual(
+        links?.map(({ url, watch }) => [url, watch !== undefined]),
+        [
+          [urlOn(hosts[0]), false],
+          [urlOn(hosts[1]), true],
+        ],
+      );
+      // The read's answer lands on the link it was read for.
+      assert.equal(links?.[1]?.watch?.headSha, knownByPort ? "abc1234def" : null);
+      if (knownByPort) assert.include(activityHosts, hosts[1]);
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+      assert.deepEqual(
+        messages.flatMap((message) => message.notification?.summary ?? []),
+        ["#42: merged, stopped watching"],
+      );
+
+      // A client's row names the link whose watch it stops.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: commandId("stop"),
+        threadId,
+        ...threadPullRequestAddressOf(links![1]!),
+        watching: false,
+      });
+      assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[1]?.watch);
+    }),
+  );
+
   it.effect("keeps how long a watch holds across reads until the agent changes it", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4709,6 +5327,136 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const after = yield* orchestrator.getThreadProjection(threadId);
       assert.isNotNull(after.thread.settledAt);
       assert.equal(after.runs.find((run) => run.id === wakeRun.id)?.status, "cancelled");
+    }),
+  );
+
+  it.effect("completion settlement refuses a pull request that a sync reopened", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("completion-settle-reopened-pr");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("completion-settle-reopened-pr-create"),
+        threadId,
+        projectId: ProjectId.make("completion-settle-reopened-pr-project"),
+        title: "Reopened PR",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("completion-settle-reopened-pr-link"),
+        threadId,
+        ...key,
+        url: "https://github.com/pingdotgg/t3code/pull/7",
+        source: "agent",
+      });
+      const sync = (state: "open" | "closed", step: string) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make(`completion-settle-reopened-pr-${step}`),
+          threadId,
+          ...key,
+          snapshot: {
+            state,
+            title: "Reopened pull request",
+            headBranch: "feature",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: null,
+            syncedAt: "2026-10-02T12:30:00.000Z",
+          },
+          stack: null,
+        });
+      yield* sync("closed", "closed");
+      const swept = yield* orchestrator.getThreadShell(threadId);
+      assert.isNotNull(swept);
+      if (swept === null) return;
+      const settle = (step: string) =>
+        orchestrator.dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make(`completion-settle-reopened-pr-${step}`),
+          threadId,
+          snapshotAt: swept.updatedAt,
+          requireFinishedPullRequests: true,
+        });
+      yield* sync("open", "reopened");
+      // The sync alone does not move updatedAt, so the snapshot check cannot see it.
+      assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.updatedAt, swept.updatedAt);
+      assert.equal((yield* settle("refused").pipe(Effect.flip))._tag, "OrchestratorDispatchError");
+      yield* sync("closed", "closed-again");
+      yield* settle("settled");
+      assert.isNotNull((yield* orchestrator.getThreadShell(threadId))?.settledAt);
+    }),
+  );
+
+  it.effect("completion settlement refuses a plan proposed after the sweep read the thread", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("completion-settle-plan");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("completion-settle-plan-create"),
+        threadId,
+        projectId: ProjectId.make("completion-settle-plan-project"),
+        title: "Late plan",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const swept = yield* orchestrator.getThreadShell(threadId);
+      assert.isNotNull(swept);
+      if (swept === null) return;
+      const writePlan = Effect.fnUntraced(function* (status: "active" | "completed") {
+        const nodeId = NodeId.make("completion-settle-plan-node");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`completion-settle-plan-${status}`),
+              type: "plan.updated",
+              threadId,
+              nodeId,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                id: PlanId.make("completion-settle-plan"),
+                threadId,
+                runId: null,
+                nodeId,
+                kind: "proposed_plan",
+                status,
+                markdown: "Rotate the key.",
+              },
+            },
+          ],
+        });
+      });
+      const settle = (step: string) =>
+        orchestrator.dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make(`completion-settle-plan-${step}`),
+          threadId,
+          snapshotAt: swept.updatedAt,
+          requireNoActivePlan: true,
+        });
+      yield* writePlan("active");
+      // The plan alone does not move updatedAt, so the snapshot check cannot see it.
+      assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.updatedAt, swept.updatedAt);
+      assert.equal((yield* settle("refused").pipe(Effect.exit))._tag, "Failure");
+      assert.isNull((yield* orchestrator.getThreadShell(threadId))?.settledAt);
+      yield* writePlan("completed");
+      yield* settle("settled");
+      assert.isNotNull((yield* orchestrator.getThreadShell(threadId))?.settledAt);
     }),
   );
 

@@ -46,7 +46,7 @@ export function PullRequestResolveThreadButton({
     setPending(true);
     const result = await setThreadResolution({
       environmentId,
-      input: { ...reference, threadId: thread.id, resolved: !thread.isResolved },
+      input: { ...reference, url: detail.url, threadId: thread.id, resolved: !thread.isResolved },
     });
     setPending(false);
     if (result._tag === "Failure") {

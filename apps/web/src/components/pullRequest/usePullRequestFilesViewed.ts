@@ -35,16 +35,17 @@ const DISABLED_SCOPE = {
 export function usePullRequestFilesViewed(options: {
   readonly environmentId: EnvironmentId;
   readonly reference: PullRequestRef;
+  readonly url: string;
   readonly enabled: boolean;
 }): PullRequestFilesViewedView {
-  const { environmentId, reference, enabled } = options;
+  const { environmentId, reference, url, enabled } = options;
   const query = useEnvironmentQuery(
     enabled ? pullRequestEnvironment.filesViewed({ environmentId, input: reference }) : null,
     useMessages(),
   );
   const states = toFileViewedStates(query.data);
   // Stable per scope: `setViewed` is handed to every file header the viewer draws.
-  const scope = enabled ? filesViewedScope({ environmentId, reference }) : DISABLED_SCOPE;
+  const scope = enabled ? filesViewedScope({ environmentId, reference, url }) : DISABLED_SCOPE;
   const overlay = useSyncExternalStore(scope.subscribe, scope.getSnapshot);
 
   return {
