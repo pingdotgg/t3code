@@ -29,7 +29,7 @@ interface Client {
   readonly surface: WhatsNewSurface;
   readonly registry: AtomRegistry.AtomRegistry;
   readonly version: () => string;
-  readonly present: (request: WhatsNewRequest) => void;
+  readonly present: (request: WhatsNewRequest, onPresented: () => void) => void;
   readonly record: (entry: string | null) => void;
   readonly fetch?: typeof fetch;
   readonly cache?: { read(): string | null; write(text: string): void };
@@ -42,6 +42,7 @@ export function createWhatsNew(client: Client) {
   const mobile = surface === "mobile";
   const pendingAtom = Atom.make<WhatsNewRequest | null>(null).pipe(Atom.keepAlive);
   const shown = new Set<string>();
+  let checked = false;
   let newest: string | null = null;
   let cached: WhatsNewManifest | undefined;
   let loading: Promise<WhatsNewManifest | undefined> | undefined;
@@ -97,20 +98,29 @@ export function createWhatsNew(client: Client) {
     }
   }
 
+  function recordManualView() {
+    const version = Array.from(shown).at(-1);
+    if (version && (mobile || version === client.version())) client.record(version);
+  }
+
   async function check(stored: Launch, signal: AbortSignal) {
     const current = client.version();
     const last = stored.lastSeenAppVersion;
-    if (!url || signal.aborted || last === current) return;
+    if (!url || signal.aborted) return;
     const fresh = last === null && !stored.existingInstall;
     if (fresh && !mobile) return client.record(null);
-    if (!stored.enabled && !fresh) return;
+    if (last === current || (!stored.enabled && !fresh)) {
+      checked = true;
+      return recordManualView();
+    }
     const manifest = await load(false);
     // If both actions shared the fetch, let Settings present before notifying the queue.
     if (opening) await opening;
     if (signal.aborted) return;
+    checked = true;
     newest = manifest?.entries[0]?.version ?? null;
     if (fresh) return client.record(newest);
-    if (!manifest) return;
+    if (!manifest) return recordManualView();
     // Mobile versions run independently of the manifest. Without a baseline, show just
     // the latest mobile entry or the entry matching the running web/desktop version.
     const baseline = mobile ? stored.lastSeenEntry : last;
@@ -122,7 +132,7 @@ export function createWhatsNew(client: Client) {
           ? eligible.slice(0, 1)
           : eligible.filter((entry) => compareSemverVersions(entry.version, current) === 0);
     // Leave the update unacknowledged if its notes have not been published yet.
-    if (entries.length === 0) return;
+    if (entries.length === 0) return recordManualView();
     queue({
       entries: entries.slice(0, MAX_ENTRIES),
       truncated: entries.length > MAX_ENTRIES,
@@ -134,10 +144,16 @@ export function createWhatsNew(client: Client) {
     const manifest = await load(true);
     const entry = manifest?.entries[0];
     if (!manifest || !entry) return false;
-    client.present({ entries: [entry], truncated: false, releasesUrl: manifest.releasesUrl });
-    shown.add(entry.version);
-    const pending = registry.get(pendingAtom);
-    if (pending) queue(pending);
+    client.present(
+      { entries: [entry], truncated: false, releasesUrl: manifest.releasesUrl },
+      () => {
+        shown.add(entry.version);
+        const pending = registry.get(pendingAtom);
+        // Until startup finishes, an empty queue can still mean older notes are loading.
+        if (pending) queue(pending);
+        else if (checked) recordManualView();
+      },
+    );
     return true;
   }
 
@@ -146,8 +162,7 @@ export function createWhatsNew(client: Client) {
     if (!pending || (enabled && blocked)) return;
     registry.set(pendingAtom, null);
     if (!enabled) return;
-    client.present(pending);
-    client.record(newest);
+    client.present(pending, () => client.record(newest));
   }
 
   return {
@@ -162,7 +177,8 @@ export function createWhatsNew(client: Client) {
 }
 
 export function createMobileWhatsNew(
-  client: Omit<Client, "surface" | "cache"> & {
+  client: Omit<Client, "surface" | "cache" | "present"> & {
+    readonly present: (request: WhatsNewRequest) => void;
     readonly loadPreferences: () => Launch | Promise<Launch>;
     readonly enabled: () => boolean;
     readonly screen: () => { blocked: boolean; thread: ScopedThreadRef | null };
@@ -171,7 +187,14 @@ export function createMobileWhatsNew(
   },
 ) {
   const { registry } = client;
-  const notes = createWhatsNew({ ...client, surface: "mobile" });
+  const notes = createWhatsNew({
+    ...client,
+    surface: "mobile",
+    present(request, onPresented) {
+      client.present(request);
+      onPresented();
+    },
+  });
   let watched: Atom.Atom<EnvironmentThreadShell | null> | undefined;
   let stop: (() => void) | undefined;
 

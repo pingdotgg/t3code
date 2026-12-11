@@ -11,7 +11,10 @@ const WHATS_NEW_LAST_SEEN_KEY = "t3:whats-new:last-seen:v1";
 export const WHATS_NEW_AFTER_UPDATES_KEY = "t3:whats-new:after-updates:v1";
 const MANIFEST_CACHE_KEY = "t3:whats-new:manifest:v1";
 
-export type WhatsNewDialogRequest = WhatsNewRequest;
+export interface WhatsNewDialogRequest extends WhatsNewRequest {
+  readonly onPresented: () => void;
+}
+
 export const whatsNewDialogAtom = Atom.make<WhatsNewDialogRequest | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("whats-new:dialog"),
@@ -55,7 +58,8 @@ export const whatsNew = createWhatsNew({
   surface: isElectron ? "desktop" : "web",
   registry: appAtomRegistry,
   version: () => APP_VERSION,
-  present: (request) => appAtomRegistry.set(whatsNewDialogAtom, request),
+  present: (request, onPresented) =>
+    appAtomRegistry.set(whatsNewDialogAtom, { ...request, onPresented }),
   record: () => writeStorage(WHATS_NEW_LAST_SEEN_KEY, APP_VERSION),
   cache: {
     read: () => readStorage(MANIFEST_CACHE_KEY),

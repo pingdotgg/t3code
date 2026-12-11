@@ -114,6 +114,10 @@ function Highlights({ entry }: { entry: WhatsNewEntry }) {
 export function WhatsNewDialog({ request }: { request: WhatsNewDialogRequest }) {
   const gt = useGT();
   const [latest, ...older] = request.entries;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persist only after the lazy dialog has mounted
+  useEffect(() => {
+    if (latest) request.onPresented();
+  }, [latest, request]);
   if (!latest) return null;
   return (
     <Dialog
