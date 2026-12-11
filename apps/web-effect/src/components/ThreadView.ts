@@ -4320,35 +4320,40 @@ const ThreadViewBase = Html.component({
     },
   })
   .pipe(
-    Component.provide([CloseFloatingDevice.layer, ExpandFloatingDevice.layer]),
-    Component.provide(SendMessage.layer),
-    Component.provide(StopThread.layer),
-    Component.provide(RunProjectScript.layer),
     Component.provide([
+      CloseFloatingDevice.layer,
+      ExpandFloatingDevice.layer,
+      SendMessage.layer,
+      StopThread.layer,
+      RunProjectScript.layer,
       OpenPath.layer,
       StartNativeFileDrag.layer,
       OpenFileInPreview.layer,
       ResolveRelatedThread.layer,
-    ]),
-    Component.provide(RenameThread.layer),
-    Component.provide(SetThreadModel.layer),
-    Component.provide(SetThreadRuntimeMode.layer),
-    Component.provide(RespondApproval.layer),
-    Component.provide(RespondUserInput.layer),
-    Component.provide(DismissUserInput.layer),
-    Component.provide([
+      RenameThread.layer,
+      SetThreadModel.layer,
+      SetThreadRuntimeMode.layer,
+      RespondApproval.layer,
+      RespondUserInput.layer,
+      DismissUserInput.layer,
       ForkFromRun.layer,
       RetryWorkspacePreparation.layer,
       StartSideChatDraft.layer,
-    ]),
-    Component.provide([RewindThread.layer, CountRewindAttachments.layer, LoadQueuedEdit.layer]),
-    Component.provide([UpdateQueuedRun.layer, ResumeThread.layer]),
-    Component.provide(GuestShareAction.layer),
-    Component.provide([LoadEarlier.layer, LoadCitedPage.layer, RetryThreadStream.layer]),
-    Component.provide([SearchThreadFind.layer, RestoreThreadBranch.layer, RunHandoffAction.layer]),
-    Component.provide([LoadFoldWork.layer, RefreshCheckoutStatus.layer]),
-    Component.provide(RunThreadAction.layer),
-    Component.provide([
+      RewindThread.layer,
+      CountRewindAttachments.layer,
+      LoadQueuedEdit.layer,
+      UpdateQueuedRun.layer,
+      ResumeThread.layer,
+      GuestShareAction.layer,
+      LoadEarlier.layer,
+      LoadCitedPage.layer,
+      RetryThreadStream.layer,
+      SearchThreadFind.layer,
+      RestoreThreadBranch.layer,
+      RunHandoffAction.layer,
+      LoadFoldWork.layer,
+      RefreshCheckoutStatus.layer,
+      RunThreadAction.layer,
       RunThreadMenuOp.layer,
       ShowNativeMenu.layer,
       ResolveChangeRequestLink.layer,
@@ -4356,6 +4361,23 @@ const ThreadViewBase = Html.component({
       OpenUnavailableCommitLink.layer,
     ]),
   );
+
+/**
+ * ThreadView bound to the enclosing Env (used directly for primary-environment threads so every
+ * ThreadView and its children hit effect/ui's sharedLayer cache instead of rebuilding layers).
+ */
+export const ThreadViewInEnv = ThreadViewBase.pipe(
+  Component.provide([
+    LiveThreadSnapshot.layer,
+    LiveServerConfig.layer,
+    LiveClientSettings.layer,
+    LiveWorktreeSetup.layer,
+    LiveChildThreadInputs.layer,
+    LiveThreadSubagents.layer,
+    LiveVcsStatus.layer,
+    GetGitAccess.layer,
+  ]),
+);
 
 /**
  * Every Command and child below runs against the thread's environment. The queries name their

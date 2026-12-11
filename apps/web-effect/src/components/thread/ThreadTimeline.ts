@@ -20,8 +20,9 @@ import { ThreadRow } from "../../domain/thread/timeline.ts";
 import {
   assistantShowsMeta,
   formatTime,
-  TimelineRow,
+  TimelineRowCore,
   TimelineRowEvents,
+  TimelineRowLayers,
   timelineRowEventFields,
 } from "./TimelineRow.ts";
 
@@ -372,7 +373,7 @@ function row(
 ) {
   const layout = timelineLayout(props.rows);
   const continuesSteer = layout.continuesSteer.has(value.id);
-  return TimelineRow(h, {
+  return TimelineRowCore(h, {
     key: value.id,
     props: {
       row: value,
@@ -917,7 +918,7 @@ export const ThreadTimeline = Html.component({
       );
     },
   })
-  .pipe(Component.provide(LoadThreadFindText.layer));
+  .pipe(Component.provide([LoadThreadFindText.layer, ...TimelineRowLayers]));
 
 function historyDivider(
   h: H,

@@ -2374,18 +2374,19 @@ export const SidebarNoDeps = SidebarDef.make({
 });
 
 export const Sidebar = SidebarNoDeps.pipe(
-  Component.provide(ShowNativeSidebarMenu.layer),
-  Component.provide(ReturnToMainApp.layer),
-  Component.provide(RunSidebarOperations.layer),
-  Component.provide(DiscardDraft.layer),
-  Component.provide(RestoreDrafts.layer),
-  // The message search, from the root's services: the sidebar is under no environment provide.
-  Component.provide(SearchThreadMessages.layer),
-  Component.provide(LivePullRequestSummary.layer),
-  Component.provide(FinalPullRequestSummaries.layer),
-  Component.provide(LiveServerConfig.layer),
-  Component.provide(CreateGuestShare.layer),
-  Component.provide(LoadOlderSettled.layer),
-  Component.provide(AttachDroppedFiles.layer),
-  Component.provide(OpenDroppedFolders.layer),
+  Component.provide([
+    ShowNativeSidebarMenu.layer,
+    ReturnToMainApp.layer,
+    RunSidebarOperations.layer,
+    DiscardDraft.layer,
+    RestoreDrafts.layer,
+    SearchThreadMessages.layer,
+    LivePullRequestSummary.layer,
+    FinalPullRequestSummaries.layer,
+    LiveServerConfig.layer,
+    CreateGuestShare.layer,
+    LoadOlderSettled.layer,
+    AttachDroppedFiles.layer,
+    OpenDroppedFolders.layer,
+  ]),
 );

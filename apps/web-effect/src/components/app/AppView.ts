@@ -748,6 +748,7 @@ export function AppView(
                   shownThread !== null && !unreachable && loadFailure === null
                     ? threadKey(shownThread)
                     : null,
+                ...(primaryId !== null ? { primaryEnvironmentId: primaryId } : {}),
               },
               onEmit: ({ key, event }) => {
                 const ref = threadViewRefs.find((candidate) => threadKey(candidate) === key);

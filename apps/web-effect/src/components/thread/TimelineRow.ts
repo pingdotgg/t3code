@@ -4491,7 +4491,7 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
  * unchanged, and the projection keeps unchanged rows by identity, so a streamed token repaints
  * only the row it lands in. Its open sections, copy feedback and rewind prompt live here too.
  */
-export const TimelineRow = Html.component({
+export const TimelineRowCore = Html.component({
   name: "TimelineRow",
   props: TimelineRowProps,
   model: TimelineRowModel,
@@ -4630,433 +4630,427 @@ export const TimelineRow = Html.component({
       restore: false,
     },
   },
-})
-  .make({
-    init: () => ({
-      expanded: {},
-      toolIconLoads: {},
-      copiedId: null,
-      confirmingRewind: false,
-      planMenuOpen: false,
-      approvalMenuOpen: false,
-      savingPlan: false,
-      lastPlanPath: "",
-      imageUrls: {},
-      bodyTall: false,
-      chipPopover: null,
-    }),
-    update: {
-      ToggledItem: ($, { disclosure, open }) =>
-        $.evolve({ expanded: (map) => ({ ...map, [disclosure]: open }) }).emit(
-          TimelineRowEvents.ToggledDisclosure(),
-        ),
-      EmittedMarkdown: ($, { event }) => {
-        switch (event._tag) {
-          case "RequestedOpenFile":
-            return $.emit(TimelineRowEvents.RequestedOpenFile(event));
-          case "RequestedOpenInEditor":
-            return $.emit(TimelineRowEvents.RequestedOpenInEditor(event));
-          case "RequestedRevealFile":
-            return $.emit(TimelineRowEvents.RequestedRevealFile(event));
-          case "RequestedRunInTerminal":
-            return $.emit(TimelineRowEvents.RequestedRunInTerminal(event));
-          case "RequestedUseArtifactTemplate":
-            return $.emit(TimelineRowEvents.RequestedUseArtifactTemplate(event));
-          case "RequestedFileDrag":
-            return $.emit(TimelineRowEvents.RequestedFileDrag(event));
-          case "RequestedOpenChangeRequest":
-            return $.emit(TimelineRowEvents.RequestedOpenChangeRequest(event));
-          // Chat markdown doesn't turn on editable task lists.
-          case "ToggledTask":
-            return $;
-          case "RequestedOpenInBrowser":
-            return $.emit(TimelineRowEvents.RequestedOpenInBrowser(event));
-          case "PressedContextChip": {
-            const row = $.props.row;
-            const chip =
-              row._tag === "UserMessage"
-                ? row.context.find((candidate) => candidate.id === event.contextId)
-                : undefined;
-            if (row._tag !== "UserMessage" || chip === undefined) return $;
-            if (chip.kind === "preview-annotation" || reviewOf(chip) !== null) {
-              return $.evolve({
-                chipPopover: { contextId: event.contextId, anchorId: event.anchorId },
-              });
-            }
-            if (chip.kind === "thread" && chip.threadId !== null) {
-              return $.emit(TimelineRowEvents.RequestedOpenThread({ threadId: chip.threadId }));
-            }
-            const attachmentId = chip.attachmentId;
-            if (attachmentId === null) return $;
-            const index = row.images.findIndex((image) => image.attachmentId === attachmentId);
-            if (chip.kind === "image") {
-              return index < 0
-                ? $
-                : $.run(
-                    ExpandImages.make({
-                      images: row.images,
-                      index,
-                      guestShareId: $.props.guestShareId,
-                      ...attachToOf($.props),
-                    }),
-                  );
-            }
-            const file = row.attachments.find(
-              (candidate) => candidate.attachmentId === attachmentId,
-            );
-            if (file === undefined) return $;
-            return file.media === "video"
-              ? $.run(
+}).make({
+  init: () => ({
+    expanded: {},
+    toolIconLoads: {},
+    copiedId: null,
+    confirmingRewind: false,
+    planMenuOpen: false,
+    approvalMenuOpen: false,
+    savingPlan: false,
+    lastPlanPath: "",
+    imageUrls: {},
+    bodyTall: false,
+    chipPopover: null,
+  }),
+  update: {
+    ToggledItem: ($, { disclosure, open }) =>
+      $.evolve({ expanded: (map) => ({ ...map, [disclosure]: open }) }).emit(
+        TimelineRowEvents.ToggledDisclosure(),
+      ),
+    EmittedMarkdown: ($, { event }) => {
+      switch (event._tag) {
+        case "RequestedOpenFile":
+          return $.emit(TimelineRowEvents.RequestedOpenFile(event));
+        case "RequestedOpenInEditor":
+          return $.emit(TimelineRowEvents.RequestedOpenInEditor(event));
+        case "RequestedRevealFile":
+          return $.emit(TimelineRowEvents.RequestedRevealFile(event));
+        case "RequestedRunInTerminal":
+          return $.emit(TimelineRowEvents.RequestedRunInTerminal(event));
+        case "RequestedUseArtifactTemplate":
+          return $.emit(TimelineRowEvents.RequestedUseArtifactTemplate(event));
+        case "RequestedFileDrag":
+          return $.emit(TimelineRowEvents.RequestedFileDrag(event));
+        case "RequestedOpenChangeRequest":
+          return $.emit(TimelineRowEvents.RequestedOpenChangeRequest(event));
+        // Chat markdown doesn't turn on editable task lists.
+        case "ToggledTask":
+          return $;
+        case "RequestedOpenInBrowser":
+          return $.emit(TimelineRowEvents.RequestedOpenInBrowser(event));
+        case "PressedContextChip": {
+          const row = $.props.row;
+          const chip =
+            row._tag === "UserMessage"
+              ? row.context.find((candidate) => candidate.id === event.contextId)
+              : undefined;
+          if (row._tag !== "UserMessage" || chip === undefined) return $;
+          if (chip.kind === "preview-annotation" || reviewOf(chip) !== null) {
+            return $.evolve({
+              chipPopover: { contextId: event.contextId, anchorId: event.anchorId },
+            });
+          }
+          if (chip.kind === "thread" && chip.threadId !== null) {
+            return $.emit(TimelineRowEvents.RequestedOpenThread({ threadId: chip.threadId }));
+          }
+          const attachmentId = chip.attachmentId;
+          if (attachmentId === null) return $;
+          const index = row.images.findIndex((image) => image.attachmentId === attachmentId);
+          if (chip.kind === "image") {
+            return index < 0
+              ? $
+              : $.run(
                   ExpandImages.make({
-                    images: [{ attachmentId, name: file.name, sizeBytes: 0 }],
-                    index: 0,
-                    kind: "video",
+                    images: row.images,
+                    index,
                     guestShareId: $.props.guestShareId,
                     ...attachToOf($.props),
-                    ...videoAssetOf($.props, attachmentId, file.name),
                   }),
-                )
-              : // apps/web's onFileOpen: a sent file previews in the right panel; the guest page has none.
-                $.props.guestShareId === null
-                ? $.emit(
-                    TimelineRowEvents.RequestedOpenAttachment({
-                      attachment: {
-                        attachmentId,
-                        name: file.name,
-                        mimeType: file.mimeType,
-                        sizeBytes: file.sizeBytes,
-                      },
-                    }),
-                  )
-                : $.run(
-                    OpenAttachment.make({
+                );
+          }
+          const file = row.attachments.find((candidate) => candidate.attachmentId === attachmentId);
+          if (file === undefined) return $;
+          return file.media === "video"
+            ? $.run(
+                ExpandImages.make({
+                  images: [{ attachmentId, name: file.name, sizeBytes: 0 }],
+                  index: 0,
+                  kind: "video",
+                  guestShareId: $.props.guestShareId,
+                  ...attachToOf($.props),
+                  ...videoAssetOf($.props, attachmentId, file.name),
+                }),
+              )
+            : // apps/web's onFileOpen: a sent file previews in the right panel; the guest page has none.
+              $.props.guestShareId === null
+              ? $.emit(
+                  TimelineRowEvents.RequestedOpenAttachment({
+                    attachment: {
                       attachmentId,
                       name: file.name,
-                      download: false,
-                      guestShareId: $.props.guestShareId,
-                    }).pipe(
-                      Command.map((opened) =>
-                        TimelineRowMessage.SettledAttachment({
-                          name: file.name,
-                          download: false,
-                          opened,
-                        }),
-                      ),
+                      mimeType: file.mimeType,
+                      sizeBytes: file.sizeBytes,
+                    },
+                  }),
+                )
+              : $.run(
+                  OpenAttachment.make({
+                    attachmentId,
+                    name: file.name,
+                    download: false,
+                    guestShareId: $.props.guestShareId,
+                  }).pipe(
+                    Command.map((opened) =>
+                      TimelineRowMessage.SettledAttachment({
+                        name: file.name,
+                        download: false,
+                        opened,
+                      }),
                     ),
-                  );
-          }
+                  ),
+                );
         }
-      },
-      MeasuredMessageBody: ($, { tall }) =>
-        $.model.bodyTall === tall ? $ : $.evolve({ bodyTall: tall }),
-      ClosedChipPopover: ($) => $.evolve({ chipPopover: null }),
-      PressedOpenAutomation: ($, { taskId }) =>
-        $.emit(TimelineRowEvents.RequestedOpenAutomation({ taskId })),
-      EmittedMcpApp: ($, { event }) =>
-        event._tag === "RequestedSendMessage"
-          ? $.emit(TimelineRowEvents.RequestedSendAppMessage({ text: event.text }))
-          : $.emit(
-              TimelineRowEvents.ChangedAppFullscreen({
-                rowId: $.props.row.id,
-                fullscreen: event.fullscreen,
-              }),
-            ),
-      PressedViewedImage: ($, gallery) =>
-        $.run(ShowLightbox.make({ ...gallery, ...attachToOf($.props) })),
-      LoadedToolIcon: ($, { src }) =>
-        $.evolve({ toolIconLoads: (loads) => ({ ...loads, [src]: "loaded" as const }) }).run(
-          RememberToolIcon.make({ src, loaded: true }),
-        ),
-      FailedToolIcon: ($, { src }) =>
-        $.evolve({ toolIconLoads: (loads) => ({ ...loads, [src]: "failed" as const }) }).run(
-          RememberToolIcon.make({ src, loaded: false }),
-        ),
-      ChangedAppFullscreen: ($, { fullscreen }) =>
-        $.emit(TimelineRowEvents.ChangedAppFullscreen({ rowId: $.props.row.id, fullscreen })),
-      FailedReadAloud: ($, { id, error }) =>
-        $.send(Toast.Owner, readAloudJumpFailed(messagesFor($.reads.i18n.locale), id, error)),
-      PressedCopy: ($, { id, text, kind, renderDirectives }) => {
-        // apps/web's MessageCopyButton: a sent message's copy carries its records beside the text.
-        const row = $.props.row;
-        const fragment =
-          row._tag === "UserMessage" && id === row.id && row.records !== undefined
-            ? encodeComposerContextFragment({
-                version: 1,
-                source: {
-                  environmentId: $.props.environmentId ?? GUEST_ENVIRONMENT_ID,
-                  threadId: $.props.threadId,
-                  messageId: MessageId.make(row.messageId),
-                },
-                records: [...row.records],
-              })
-            : null;
-        return $.run(
-          CopyText.make({
-            id,
-            text,
-            kind,
-            ...(fragment === null ? {} : { fragment }),
-            ...(renderDirectives === true ? { renderDirectives: true } : {}),
-          }),
-        );
-      },
-      SucceededCopyText: ($, { id }) =>
-        $.evolve({ copiedId: id }).run(WaitBeforeCopyReset.make({ id })),
-      FailedCopyText: ($, { kind, message }) => {
-        const m = messagesFor($.reads.i18n.locale);
-        return $.send(
-          Toast.Owner,
-          Toast.add({
-            id: `copy:${$.props.row.id}`,
-            variant: "error",
-            title: kind === "plan" ? m(msg`Could not copy plan`) : m(msg("Failed to copy")),
-            description: message,
-          }),
-        );
-      },
-      ElapsedCopyFeedback: ($, { id }) =>
-        $.model.copiedId === id ? $.evolve({ copiedId: null }) : $,
-      PressedRewind: ($) => $.evolve({ confirmingRewind: true }),
-      CancelledRewind: ($) => $.evolve({ confirmingRewind: false }),
-      ConfirmedRewind: ($, { restoreFiles }) => {
-        const row = $.props.row;
-        if (row._tag !== "UserMessage" || row.rewind === null) return $;
-        return $.evolve({ confirmingRewind: false }).emit(
-          TimelineRowEvents.RequestedRewind({
-            checkpointId: row.rewind.checkpointId,
-            scopeId: row.rewind.scopeId,
-            restoreFiles,
-            text: row.text,
-            messageId: row.messageId,
-          }),
-        );
-      },
-      PressedFork: ($, { runId }) => $.emit(TimelineRowEvents.RequestedFork({ runId })),
-      PressedOpenToolDiff: ($, { itemId, path }) =>
-        $.emit(TimelineRowEvents.RequestedToolCallDiff({ itemId, path })),
-      PressedReply: ($) => {
-        const row = $.props.row;
-        const environmentId = $.props.environmentId;
-        const opening = row._tag === "AssistantMessage" ? responseOpening(row.text) : null;
-        if (row._tag !== "AssistantMessage" || environmentId === undefined || opening === null) {
-          return $;
-        }
-        return $.emit(
-          TimelineRowEvents.RequestedReply({
-            citation: {
+      }
+    },
+    MeasuredMessageBody: ($, { tall }) =>
+      $.model.bodyTall === tall ? $ : $.evolve({ bodyTall: tall }),
+    ClosedChipPopover: ($) => $.evolve({ chipPopover: null }),
+    PressedOpenAutomation: ($, { taskId }) =>
+      $.emit(TimelineRowEvents.RequestedOpenAutomation({ taskId })),
+    EmittedMcpApp: ($, { event }) =>
+      event._tag === "RequestedSendMessage"
+        ? $.emit(TimelineRowEvents.RequestedSendAppMessage({ text: event.text }))
+        : $.emit(
+            TimelineRowEvents.ChangedAppFullscreen({
+              rowId: $.props.row.id,
+              fullscreen: event.fullscreen,
+            }),
+          ),
+    PressedViewedImage: ($, gallery) =>
+      $.run(ShowLightbox.make({ ...gallery, ...attachToOf($.props) })),
+    LoadedToolIcon: ($, { src }) =>
+      $.evolve({ toolIconLoads: (loads) => ({ ...loads, [src]: "loaded" as const }) }).run(
+        RememberToolIcon.make({ src, loaded: true }),
+      ),
+    FailedToolIcon: ($, { src }) =>
+      $.evolve({ toolIconLoads: (loads) => ({ ...loads, [src]: "failed" as const }) }).run(
+        RememberToolIcon.make({ src, loaded: false }),
+      ),
+    ChangedAppFullscreen: ($, { fullscreen }) =>
+      $.emit(TimelineRowEvents.ChangedAppFullscreen({ rowId: $.props.row.id, fullscreen })),
+    FailedReadAloud: ($, { id, error }) =>
+      $.send(Toast.Owner, readAloudJumpFailed(messagesFor($.reads.i18n.locale), id, error)),
+    PressedCopy: ($, { id, text, kind, renderDirectives }) => {
+      // apps/web's MessageCopyButton: a sent message's copy carries its records beside the text.
+      const row = $.props.row;
+      const fragment =
+        row._tag === "UserMessage" && id === row.id && row.records !== undefined
+          ? encodeComposerContextFragment({
               version: 1,
-              environmentId,
-              threadId: $.props.threadId,
-              messageId: MessageId.make(row.messageId),
-              ...opening,
-            },
-            itemId: TurnItemId.make(row.id),
-            subagents: row.replySubagents ?? [],
-          }),
-        );
-      },
-      OpenedPlanMenu: ($) => $.evolve({ planMenuOpen: true }),
-      DismissedPlanMenu: ($) => $.evolve({ planMenuOpen: false }),
-      PickedPlanAction: ($, { action }) => {
-        const row = $.props.row;
-        const step = $.evolve({ planMenuOpen: false });
-        if (row._tag !== "ProposedPlan") return step;
-        switch (action) {
-          case "copy":
-            return step.run(
-              CopyText.make({ id: row.id, text: planExportMarkdown(row.markdown), kind: "plan" }),
-            );
-          case "download":
-            return step.run(DownloadPlan.make({ markdown: row.markdown }));
-          case "save":
-            return step.evolve({ savingPlan: true });
-          default:
-            return step;
-        }
-      },
-      ClosedSavePlan: ($, { lastPath }) => $.evolve({ savingPlan: false, lastPlanPath: lastPath }),
-      OpenedApprovalMenu: ($) => $.evolve({ approvalMenuOpen: true }),
-      DismissedApprovalMenu: ($) => $.evolve({ approvalMenuOpen: false }),
-      PressedApproval: ($, { requestId, decision }) =>
-        $.evolve({ approvalMenuOpen: false }).emit(
-          TimelineRowEvents.DecidedApproval({ requestId, decision }),
-        ),
-      PressedImage: ($, { attachmentId }) => {
-        const images = $.props.row._tag === "UserMessage" ? $.props.row.images : [];
-        const index = images.findIndex((image) => image.attachmentId === attachmentId);
-        return index < 0
-          ? $
-          : $.run(
-              ExpandImages.make({
-                images,
-                index,
-                guestShareId: $.props.guestShareId,
-                ...attachToOf($.props),
-              }),
-            );
-      },
-      ResolvedImageUrl: ($, { attachmentId, url }) =>
-        $.model.imageUrls[attachmentId] === url
-          ? $
-          : $.evolve({ imageUrls: (urls) => ({ ...urls, [attachmentId]: url }) }),
-      PressedVideo: ($, { attachmentId, name }) =>
-        $.run(
-          ExpandImages.make({
-            images: [{ attachmentId, name, sizeBytes: 0 }],
-            index: 0,
-            kind: "video",
-            guestShareId: $.props.guestShareId,
-            ...attachToOf($.props),
-            ...videoAssetOf($.props, attachmentId, name),
-          }),
-        ),
-      PressedAttachment: ($, { attachmentId, name, download }) => {
-        // apps/web previews a sent file in the right panel; the guest page has none.
-        const file =
-          $.props.row._tag === "UserMessage"
-            ? $.props.row.attachments.find((entry) => entry.attachmentId === attachmentId)
-            : undefined;
-        if (!download && $.props.guestShareId === null && file !== undefined) {
-          const { mimeType, sizeBytes } = file;
-          return $.emit(
-            TimelineRowEvents.RequestedOpenAttachment({
-              attachment: { attachmentId, name, mimeType, sizeBytes },
+              source: {
+                environmentId: $.props.environmentId ?? GUEST_ENVIRONMENT_ID,
+                threadId: $.props.threadId,
+                messageId: MessageId.make(row.messageId),
+              },
+              records: [...row.records],
+            })
+          : null;
+      return $.run(
+        CopyText.make({
+          id,
+          text,
+          kind,
+          ...(fragment === null ? {} : { fragment }),
+          ...(renderDirectives === true ? { renderDirectives: true } : {}),
+        }),
+      );
+    },
+    SucceededCopyText: ($, { id }) =>
+      $.evolve({ copiedId: id }).run(WaitBeforeCopyReset.make({ id })),
+    FailedCopyText: ($, { kind, message }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: `copy:${$.props.row.id}`,
+          variant: "error",
+          title: kind === "plan" ? m(msg`Could not copy plan`) : m(msg("Failed to copy")),
+          description: message,
+        }),
+      );
+    },
+    ElapsedCopyFeedback: ($, { id }) =>
+      $.model.copiedId === id ? $.evolve({ copiedId: null }) : $,
+    PressedRewind: ($) => $.evolve({ confirmingRewind: true }),
+    CancelledRewind: ($) => $.evolve({ confirmingRewind: false }),
+    ConfirmedRewind: ($, { restoreFiles }) => {
+      const row = $.props.row;
+      if (row._tag !== "UserMessage" || row.rewind === null) return $;
+      return $.evolve({ confirmingRewind: false }).emit(
+        TimelineRowEvents.RequestedRewind({
+          checkpointId: row.rewind.checkpointId,
+          scopeId: row.rewind.scopeId,
+          restoreFiles,
+          text: row.text,
+          messageId: row.messageId,
+        }),
+      );
+    },
+    PressedFork: ($, { runId }) => $.emit(TimelineRowEvents.RequestedFork({ runId })),
+    PressedOpenToolDiff: ($, { itemId, path }) =>
+      $.emit(TimelineRowEvents.RequestedToolCallDiff({ itemId, path })),
+    PressedReply: ($) => {
+      const row = $.props.row;
+      const environmentId = $.props.environmentId;
+      const opening = row._tag === "AssistantMessage" ? responseOpening(row.text) : null;
+      if (row._tag !== "AssistantMessage" || environmentId === undefined || opening === null) {
+        return $;
+      }
+      return $.emit(
+        TimelineRowEvents.RequestedReply({
+          citation: {
+            version: 1,
+            environmentId,
+            threadId: $.props.threadId,
+            messageId: MessageId.make(row.messageId),
+            ...opening,
+          },
+          itemId: TurnItemId.make(row.id),
+          subagents: row.replySubagents ?? [],
+        }),
+      );
+    },
+    OpenedPlanMenu: ($) => $.evolve({ planMenuOpen: true }),
+    DismissedPlanMenu: ($) => $.evolve({ planMenuOpen: false }),
+    PickedPlanAction: ($, { action }) => {
+      const row = $.props.row;
+      const step = $.evolve({ planMenuOpen: false });
+      if (row._tag !== "ProposedPlan") return step;
+      switch (action) {
+        case "copy":
+          return step.run(
+            CopyText.make({ id: row.id, text: planExportMarkdown(row.markdown), kind: "plan" }),
+          );
+        case "download":
+          return step.run(DownloadPlan.make({ markdown: row.markdown }));
+        case "save":
+          return step.evolve({ savingPlan: true });
+        default:
+          return step;
+      }
+    },
+    ClosedSavePlan: ($, { lastPath }) => $.evolve({ savingPlan: false, lastPlanPath: lastPath }),
+    OpenedApprovalMenu: ($) => $.evolve({ approvalMenuOpen: true }),
+    DismissedApprovalMenu: ($) => $.evolve({ approvalMenuOpen: false }),
+    PressedApproval: ($, { requestId, decision }) =>
+      $.evolve({ approvalMenuOpen: false }).emit(
+        TimelineRowEvents.DecidedApproval({ requestId, decision }),
+      ),
+    PressedImage: ($, { attachmentId }) => {
+      const images = $.props.row._tag === "UserMessage" ? $.props.row.images : [];
+      const index = images.findIndex((image) => image.attachmentId === attachmentId);
+      return index < 0
+        ? $
+        : $.run(
+            ExpandImages.make({
+              images,
+              index,
+              guestShareId: $.props.guestShareId,
+              ...attachToOf($.props),
             }),
           );
-        }
-        return $.run(
-          OpenAttachment.make({
-            attachmentId,
-            name,
-            download,
-            guestShareId: $.props.guestShareId,
-          }).pipe(
-            Command.map((opened) =>
-              TimelineRowMessage.SettledAttachment({ name, download, opened }),
-            ),
-          ),
-        );
-      },
-      SettledAttachment: ($, { name, download, opened }) => {
-        if (opened) return $;
-        const m = messagesFor($.reads.i18n.locale);
-        return $.send(
-          Toast.Owner,
-          Toast.add({
-            id: `attachment:${name}`,
-            variant: "error",
-            title: download
-              ? m(msg`Could not download ${{ name }}`)
-              : m(msg("The attachment is unavailable.")),
-            ...(download ? { description: m(msg("The attachment is unavailable.")) } : {}),
+    },
+    ResolvedImageUrl: ($, { attachmentId, url }) =>
+      $.model.imageUrls[attachmentId] === url
+        ? $
+        : $.evolve({ imageUrls: (urls) => ({ ...urls, [attachmentId]: url }) }),
+    PressedVideo: ($, { attachmentId, name }) =>
+      $.run(
+        ExpandImages.make({
+          images: [{ attachmentId, name, sizeBytes: 0 }],
+          index: 0,
+          kind: "video",
+          guestShareId: $.props.guestShareId,
+          ...attachToOf($.props),
+          ...videoAssetOf($.props, attachmentId, name),
+        }),
+      ),
+    PressedAttachment: ($, { attachmentId, name, download }) => {
+      // apps/web previews a sent file in the right panel; the guest page has none.
+      const file =
+        $.props.row._tag === "UserMessage"
+          ? $.props.row.attachments.find((entry) => entry.attachmentId === attachmentId)
+          : undefined;
+      if (!download && $.props.guestShareId === null && file !== undefined) {
+        const { mimeType, sizeBytes } = file;
+        return $.emit(
+          TimelineRowEvents.RequestedOpenAttachment({
+            attachment: { attachmentId, name, mimeType, sizeBytes },
           }),
         );
-      },
-      ToggledCitedPlan: ($, { open }) => $.emit(TimelineRowEvents.RequestedCitedPlanOpen({ open })),
-      PressedOpenThread: ($, { threadId }) =>
-        $.emit(TimelineRowEvents.RequestedOpenThread({ threadId })),
-      // apps/web useLinkedThreadOpener for a remote task: in place when this client is connected
-      // to that machine, else read-only over this environment's link.
-      PressedOpenSubagent: ($, { target, intent }) => {
-        const viaEnvironmentId = $.props.environmentId;
-        const remote = target.remote;
-        if (remote === null) {
-          return $.emit(
-            TimelineRowEvents.RequestedOpenThread({ threadId: target.threadId, intent }),
-          );
-        }
-        if (viaEnvironmentId === undefined) return $;
-        const open = linkedThreadOpenOf(
-          $.queries.remoteOpens,
-          viaEnvironmentId,
-          remote.environmentId,
-        );
-        return open.mode === "direct"
-          ? $.emit(
-              TimelineRowEvents.RequestedOpenRemoteThread({
+      }
+      return $.run(
+        OpenAttachment.make({
+          attachmentId,
+          name,
+          download,
+          guestShareId: $.props.guestShareId,
+        }).pipe(
+          Command.map((opened) => TimelineRowMessage.SettledAttachment({ name, download, opened })),
+        ),
+      );
+    },
+    SettledAttachment: ($, { name, download, opened }) => {
+      if (opened) return $;
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: `attachment:${name}`,
+          variant: "error",
+          title: download
+            ? m(msg`Could not download ${{ name }}`)
+            : m(msg("The attachment is unavailable.")),
+          ...(download ? { description: m(msg("The attachment is unavailable.")) } : {}),
+        }),
+      );
+    },
+    ToggledCitedPlan: ($, { open }) => $.emit(TimelineRowEvents.RequestedCitedPlanOpen({ open })),
+    PressedOpenThread: ($, { threadId }) =>
+      $.emit(TimelineRowEvents.RequestedOpenThread({ threadId })),
+    // apps/web useLinkedThreadOpener for a remote task: in place when this client is connected
+    // to that machine, else read-only over this environment's link.
+    PressedOpenSubagent: ($, { target, intent }) => {
+      const viaEnvironmentId = $.props.environmentId;
+      const remote = target.remote;
+      if (remote === null) {
+        return $.emit(TimelineRowEvents.RequestedOpenThread({ threadId: target.threadId, intent }));
+      }
+      if (viaEnvironmentId === undefined) return $;
+      const open = linkedThreadOpenOf(
+        $.queries.remoteOpens,
+        viaEnvironmentId,
+        remote.environmentId,
+      );
+      return open.mode === "direct"
+        ? $.emit(
+            TimelineRowEvents.RequestedOpenRemoteThread({
+              environmentId: remote.environmentId,
+              threadId: target.threadId,
+            }),
+          )
+        : $.emit(
+            TimelineRowEvents.RequestedOpenLinkedThread({
+              target: {
+                viaEnvironmentId,
                 environmentId: remote.environmentId,
                 threadId: target.threadId,
-              }),
-            )
-          : $.emit(
-              TimelineRowEvents.RequestedOpenLinkedThread({
-                target: {
-                  viaEnvironmentId,
-                  environmentId: remote.environmentId,
-                  threadId: target.threadId,
-                  label: open.label ?? remote.label,
-                  title: remote.title,
-                },
-                intent,
-              }),
-            );
-      },
-      // A task on a connected linked environment opens there, on the main screen only.
-      RightClickedSubagent: ($, { target, x, y }) => {
-        const viaEnvironmentId = $.props.environmentId;
-        const panel =
-          target.remote === null ||
-          (viaEnvironmentId !== undefined &&
-            linkedThreadOpenOf($.queries.remoteOpens, viaEnvironmentId, target.remote.environmentId)
-              .mode === "linked");
-        return $.run(
-          ...nativeMenu(
-            sideThreadMenuItems(messagesFor($.reads.i18n.locale), panel),
-            { x, y },
-            (picked) => {
-              const intent = pickedSideThreadPlace(picked);
-              return intent === null
-                ? Component.noop
-                : TimelineRowMessage.PressedOpenSubagent({ target, intent });
-            },
-          ),
-        );
-      },
-      PressedStatusAction: ($, { action }) =>
-        $.emit(TimelineRowEvents.RequestedStatusAction({ action })),
-      PressedRetryWorkspacePreparation: ($, { runId }) =>
-        $.emit(TimelineRowEvents.RequestedRetryWorkspacePreparation({ runId })),
-      RequestedOpenSetupTerminal: ($, { terminalId }) =>
-        $.emit(TimelineRowEvents.RequestedOpenSetupTerminal({ terminalId })),
+                label: open.label ?? remote.label,
+                title: remote.title,
+              },
+              intent,
+            }),
+          );
     },
-    view: (h, model) =>
-      renderRow(
-        h,
-        messagesFor(h.reads.i18n.locale),
-        h.props,
-        {
-          ...model,
-          details: entryDetails(h.props, model.expanded, h.queries.details),
-          taskTitle: taskTitleOf(h.props.row, h.queries.taskTitles),
-          taskFolderIsProject: AsyncResult.isSuccess(h.queries.taskFolder)
-            ? h.queries.taskFolder.value
-            : null,
-          threadTitles: threadTitlesOf(h.props, h.queries.threadTitles),
-          viewedImageUrls: viewedImageUrlsOf(h.props, h.queries.viewedImages),
-          subagentBrands: subagentBrandsOf(h.props, h.queries.subagentProviders),
-          mcpIcons: Option.getOrElse(AsyncResult.value(h.queries.mcpIcons), () => NO_MCP_ICONS),
-          nativeAppIconUrls: nativeAppIconUrlsOf(h.queries.nativeAppIcons),
-        },
-        h.reads.i18n.locale,
-      ) ?? h.div,
-  })
-  .pipe(
-    Component.provide([
-      GetEntryDetail.layer,
-      LiveScheduledTaskTitles.layer,
-      LiveMcpServerIcons.layer,
-      GetNativeAppIconUrl.layer,
-      GetTaskFolderProjectIsWorktree.layer,
-      LiveThreadTitle.layer,
-      LiveServerConfig.layer,
-      GetViewedImageUrl.layer,
-      ShowLightbox.layer,
-      ExpandImages.layer,
-      OpenAttachment.layer,
-      LiveLinkedThreadOpen.layer,
-      ShowNativeMenu.layer,
-    ]),
-  );
+    // A task on a connected linked environment opens there, on the main screen only.
+    RightClickedSubagent: ($, { target, x, y }) => {
+      const viaEnvironmentId = $.props.environmentId;
+      const panel =
+        target.remote === null ||
+        (viaEnvironmentId !== undefined &&
+          linkedThreadOpenOf($.queries.remoteOpens, viaEnvironmentId, target.remote.environmentId)
+            .mode === "linked");
+      return $.run(
+        ...nativeMenu(
+          sideThreadMenuItems(messagesFor($.reads.i18n.locale), panel),
+          { x, y },
+          (picked) => {
+            const intent = pickedSideThreadPlace(picked);
+            return intent === null
+              ? Component.noop
+              : TimelineRowMessage.PressedOpenSubagent({ target, intent });
+          },
+        ),
+      );
+    },
+    PressedStatusAction: ($, { action }) =>
+      $.emit(TimelineRowEvents.RequestedStatusAction({ action })),
+    PressedRetryWorkspacePreparation: ($, { runId }) =>
+      $.emit(TimelineRowEvents.RequestedRetryWorkspacePreparation({ runId })),
+    RequestedOpenSetupTerminal: ($, { terminalId }) =>
+      $.emit(TimelineRowEvents.RequestedOpenSetupTerminal({ terminalId })),
+  },
+  view: (h, model) =>
+    renderRow(
+      h,
+      messagesFor(h.reads.i18n.locale),
+      h.props,
+      {
+        ...model,
+        details: entryDetails(h.props, model.expanded, h.queries.details),
+        taskTitle: taskTitleOf(h.props.row, h.queries.taskTitles),
+        taskFolderIsProject: AsyncResult.isSuccess(h.queries.taskFolder)
+          ? h.queries.taskFolder.value
+          : null,
+        threadTitles: threadTitlesOf(h.props, h.queries.threadTitles),
+        viewedImageUrls: viewedImageUrlsOf(h.props, h.queries.viewedImages),
+        subagentBrands: subagentBrandsOf(h.props, h.queries.subagentProviders),
+        mcpIcons: Option.getOrElse(AsyncResult.value(h.queries.mcpIcons), () => NO_MCP_ICONS),
+        nativeAppIconUrls: nativeAppIconUrlsOf(h.queries.nativeAppIcons),
+      },
+      h.reads.i18n.locale,
+    ) ?? h.div,
+});
+
+export const TimelineRowLayers = [
+  GetEntryDetail.layer,
+  LiveScheduledTaskTitles.layer,
+  LiveMcpServerIcons.layer,
+  GetNativeAppIconUrl.layer,
+  GetTaskFolderProjectIsWorktree.layer,
+  LiveThreadTitle.layer,
+  LiveServerConfig.layer,
+  GetViewedImageUrl.layer,
+  ShowLightbox.layer,
+  ExpandImages.layer,
+  OpenAttachment.layer,
+  LiveLinkedThreadOpen.layer,
+  ShowNativeMenu.layer,
+] as const;
+
+export const TimelineRow = TimelineRowCore.pipe(Component.provide(TimelineRowLayers));
 
 /** The machines a subagent row's agents run on: this thread's, or a remote task's own. */
 function subagentProviderEnvironments(props: TimelineRowProps): ReadonlyArray<EnvironmentId> {
