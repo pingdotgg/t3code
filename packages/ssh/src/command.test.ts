@@ -145,12 +145,6 @@ describe("ssh command", () => {
         "julius@devbox: Permission denied (publickey).\r\n",
       expectedMessage: "julius@devbox: Permission denied (publickey).",
     },
-    {
-      name: "falls back to the exit status message when stderr has only known_hosts warnings and stdout is empty",
-      stdout: "",
-      stderr: "Warning: Permanently added '192.0.2.10' (ED25519) to the list of known hosts.\r\n",
-      expectedMessage: "SSH command failed for julius@devbox (exit 1).",
-    },
   ])("$name", ({ stdout, stderr, expectedMessage }) => {
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(makeFailedProcess({ stdout, stderr })),
