@@ -864,7 +864,14 @@ export function Composer(props: {
       // stored draft, so only that clears. Held until it answers, so a running upload finishes.
       clearComposerDraft(composerKey);
       setHandingOff(true);
-      const failure = await props.onSend(text, sending, context);
+      const failure = await props.onSend(text, sending, context).catch((error: unknown) => {
+        // A failed save may follow the chat's queueing, so the text is not restored as a draft.
+        setHandingOff(false);
+        release();
+        setError(error instanceof Error ? error.message : String(error));
+        return undefined;
+      });
+      if (failure === undefined) return;
       if (failure === null) {
         release();
         return;
@@ -1165,7 +1172,7 @@ export function Composer(props: {
           onPress={phase === "recording" ? dictation.stop : dictation.start}
           filled={false}
           large={usesLargeControls}
-          enabled={!dictation.sendQueued}
+          enabled={!dictation.sendQueued && !handingOff}
           busy={dictationBusy}
         />
       ) : null}
