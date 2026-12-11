@@ -469,7 +469,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   const isSubmissionLocked =
     props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
-  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, 0, messages);
+  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, messages);
   const isRecordingDictation = voiceInput.state.phase === "recording";
   // The bars stand in for an empty draft until the transcript lands, so stopping never flashes the
   // placeholder. A draft that already had text stays readable, and its level floats above instead.
