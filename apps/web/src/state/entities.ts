@@ -472,6 +472,57 @@ export function useThreadRelationshipShells(
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
 
+// Subagent children by parent id, held through streaming ticks so rows that
+// read them do not re-render on every token.
+const subagentChildrenByParentAtomFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const byParent = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
+    for (const thread of get(environmentThreadShells.environmentThreadsAtom(environmentId))) {
+      const parentId = thread.lineage.parentThreadId;
+      if (thread.lineage.relationshipToParent !== "subagent" || thread.lineage.sideChat === true) {
+        continue;
+      }
+      if (parentId === null || parentId === thread.id) continue;
+      const quiet =
+        get(environmentThreadShells.quietThreadShellAtom({ environmentId, threadId: thread.id }))
+          ?.source ?? thread;
+      const siblings = byParent.get(parentId);
+      if (siblings) siblings.push(quiet);
+      else byParent.set(parentId, [quiet]);
+    }
+    return byParent;
+  }).pipe(Atom.withLabel(`web-subagent-children:${environmentId}`)),
+);
+
+const descendantSubagentShellsAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  let previous: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+  return Atom.make((get) => {
+    const byParent = get(subagentChildrenByParentAtomFamily(ref.environmentId));
+    const seen = new Set<ThreadId>([ref.threadId]);
+    const queue: ThreadId[] = [ref.threadId];
+    const next: OrchestrationV2ThreadShell[] = [];
+    for (const parentId of queue) {
+      for (const child of byParent.get(parentId) ?? []) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        next.push(child);
+        queue.push(child.id);
+      }
+    }
+    if (arrayElementsEqual(previous, next)) return previous;
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel(`web-descendant-subagents:${key}`));
+});
+
+/** Every subagent below a thread, in breadth-first order. */
+export function useDescendantSubagentShells(
+  ref: ScopedThreadRef,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  return useAtomValue(descendantSubagentShellsAtomFamily(threadKey(ref)));
+}
+
 interface SubagentChild {
   readonly threadId: ThreadId;
   /** Set when the task ran on a linked environment, which holds its thread. */
