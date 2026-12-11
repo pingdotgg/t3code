@@ -481,6 +481,10 @@ export function ScheduledTasksSettings(target: {
     permittedEnvironments.find(
       (entry) => entry.environmentId === defaultEnvironment?.environmentId,
     ) ?? permittedEnvironments[0];
+  const openCreationTemplate = creationEnvironment
+    ? (template: Partial<DraftState>) =>
+        setEditor({ environmentId: creationEnvironment.environmentId, task: null, template })
+    : undefined;
   return (
     <SettingsPageContainer>
       <SettingsSection
@@ -525,6 +529,7 @@ export function ScheduledTasksSettings(target: {
               environmentId={linkedEnvironmentId}
               taskId={target.taskId}
               onEdit={openForEdit}
+              onUseTemplate={openCreationTemplate}
             />
           </div>
         ) : (
@@ -535,16 +540,7 @@ export function ScheduledTasksSettings(target: {
                 environment={entry}
                 taskId={linkedEnvironmentId === entry.environmentId ? target.taskId : undefined}
                 onEdit={openForEdit}
-                onUseTemplate={
-                  creationEnvironment
-                    ? (template) =>
-                        setEditor({
-                          environmentId: creationEnvironment.environmentId,
-                          task: null,
-                          template,
-                        })
-                    : undefined
-                }
+                onUseTemplate={openCreationTemplate}
               />
             ))}
           </div>
@@ -576,10 +572,12 @@ function ScheduledTaskEnvironmentList({
   environmentId,
   taskId,
   onEdit,
+  onUseTemplate,
 }: {
   readonly environmentId: EnvironmentId | undefined;
   readonly taskId: ScheduledTaskId | undefined;
   readonly onEdit: (environmentId: EnvironmentId, task: ScheduledTask) => void;
+  readonly onUseTemplate: ((template: Partial<DraftState>) => void) | undefined;
 }) {
   const messages = useMessages();
   const gt = useGT();
@@ -706,6 +704,7 @@ function ScheduledTaskEnvironmentList({
           );
         })}
       </SettingsGroup>
+      {empty && onUseTemplate ? <ScheduledTaskTemplates onUseTemplate={onUseTemplate} /> : null}
       {empty ? <ScheduledTaskRunTiles /> : null}
     </>
   );
@@ -741,7 +740,6 @@ function ScheduledTaskEnvironmentSection({
   readonly onUseTemplate: ((template: Partial<DraftState>) => void) | undefined;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const { scope } = useSettingsScope();
   const connected =
     environment.connection.phase === "connected" && environment.serverConfig !== null;
@@ -810,35 +808,47 @@ function ScheduledTaskEnvironmentSection({
         )}
       </SettingsSection>
       {connected && !tasksQuery.error && tasks?.length === 0 && onUseTemplate ? (
-        <PageEmptyTiles title={gt`Start from an example`} wide>
-          {TASK_TEMPLATES.map((template) => (
-            <PageEmptyTile
-              key={template.title}
-              icon={<template.icon />}
-              title={messages(template.title)}
-              description={messages(template.description)}
-              aside={<Badge variant="secondary">{messages(template.badge)}</Badge>}
-            >
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() =>
-                  onUseTemplate({
-                    ...template.draft,
-                    title: messages(template.title),
-                    prompt: template.description,
-                  })
-                }
-              >
-                <T>Use template</T>
-                <ArrowRightIcon />
-              </Button>
-            </PageEmptyTile>
-          ))}
-        </PageEmptyTiles>
+        <ScheduledTaskTemplates onUseTemplate={onUseTemplate} />
       ) : null}
       {connected && !tasksQuery.error && tasks?.length === 0 ? <ScheduledTaskRunTiles /> : null}
     </>
+  );
+}
+
+function ScheduledTaskTemplates({
+  onUseTemplate,
+}: {
+  readonly onUseTemplate: (template: Partial<DraftState>) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  return (
+    <PageEmptyTiles title={gt`Start from an example`} wide>
+      {TASK_TEMPLATES.map((template) => (
+        <PageEmptyTile
+          key={template.title}
+          icon={<template.icon />}
+          title={messages(template.title)}
+          description={messages(template.description)}
+          aside={<Badge variant="secondary">{messages(template.badge)}</Badge>}
+        >
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() =>
+              onUseTemplate({
+                ...template.draft,
+                title: messages(template.title),
+                prompt: template.description,
+              })
+            }
+          >
+            <T>Use template</T>
+            <ArrowRightIcon />
+          </Button>
+        </PageEmptyTile>
+      ))}
+    </PageEmptyTiles>
   );
 }
 
