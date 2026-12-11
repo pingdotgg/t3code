@@ -4,7 +4,11 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
+import {
+  PROJECT_TRACKED_FOLDERS_MAX,
+  ProjectId,
+  type ProjectTrackedFolder,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -321,6 +325,29 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           ["Outside", outside],
         ]);
       }).pipe(Effect.provide(layerFor({ workspaceRoot, trackedFolders })));
+    }),
+  );
+
+  it.effect("offers every repository for a worktree but bounds a project folder thread", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspaceRoot = yield* makeTempDir;
+      const count = PROJECT_TRACKED_FOLDERS_MAX + 1;
+      for (let index = 0; index < count; index++) {
+        yield* fileSystem.makeDirectory(
+          path.join(workspaceRoot, `repo-${String(index).padStart(3, "0")}`, ".git"),
+          { recursive: true },
+        );
+      }
+
+      yield* Effect.gen(function* () {
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        const { folders } = yield* workspaceFolders.list({ projectId });
+        assert.strictEqual(folders.length, count);
+        const thread = yield* workspaceFolders.forThread({ projectId, worktreePath: null });
+        assert.strictEqual(thread.folders.length, PROJECT_TRACKED_FOLDERS_MAX);
+      }).pipe(Effect.provide(layerFor({ workspaceRoot, trackedFolders: [] })));
     }),
   );
 

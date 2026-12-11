@@ -134,6 +134,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
               <MenuCheckboxItem
                 key={choice.repositoryPath}
                 checked={selected.has(choice.repositoryPath)}
+                disabled={!selection.canSelectMore && !selected.has(choice.repositoryPath)}
                 closeOnClick={false}
                 onCheckedChange={(next) =>
                   choose(
@@ -182,7 +183,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
           <MenuSeparator />
           <MenuItem
             closeOnClick={false}
-            disabled={selected.size === choices.length}
+            disabled={!selection.canSelectAll}
             onClick={() => choose(choices.map((choice) => choice.repositoryPath))}
           >
             <T>Select all</T>

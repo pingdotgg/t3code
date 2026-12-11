@@ -415,11 +415,12 @@ const make = Effect.gen(function* () {
       (yield* fileSystem.readDirectory(target).pipe(Effect.orElseSucceed(() => [""]))).length > 0
     );
   });
+  // Every repository the clients offer: a worktree takes only the ones chosen for it.
   const trackedFolders = (project: {
     readonly workspaceRoot: string;
     readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
   }) =>
-    projectFolders(project).pipe(
+    projectFolders(project, Number.POSITIVE_INFINITY).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
