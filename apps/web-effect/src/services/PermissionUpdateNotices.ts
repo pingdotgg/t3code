@@ -23,7 +23,10 @@ export type LegacyPermissionEnvironment = typeof LegacyPermissionEnvironment.Typ
 export const PermissionNoticeChoice = Schema.Literals(["dismiss", "open"]);
 export type PermissionNoticeChoice = typeof PermissionNoticeChoice.Type;
 
-/** What the notices act on: the registered environments, and the legacy ones not dismissed. */
+/**
+ * What the notices act on: the registered environments not yet known to have scoped permissions,
+ * whose shown notices stay (any other is withdrawn), and the legacy ones not dismissed.
+ */
 export interface PermissionEnvironments {
   readonly present: ReadonlyArray<EnvironmentId>;
   readonly legacy: ReadonlyArray<LegacyPermissionEnvironment>;
@@ -142,7 +145,9 @@ export const layer = Layer.effect(
                   }
                 }
                 return {
-                  present: entries.map((entry) => entry.environmentId),
+                  present: entries
+                    .filter((entry) => legacyById.get(entry.environmentId) !== false)
+                    .map((entry) => entry.environmentId),
                   legacy,
                 } satisfies PermissionEnvironments;
               }),

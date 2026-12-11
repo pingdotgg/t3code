@@ -31,6 +31,7 @@ const setUp = (initial: ReadonlyArray<Environments.EnvironmentEntry>) =>
     const entries = yield* SubscriptionRef.make(initial);
     const reads: Array<EnvironmentId> = [];
     const failing = new Set<EnvironmentId>();
+    const legacy = new Set([studio]);
     const base = yield* Effect.provide(
       Environments.Environments,
       EnvironmentsFixtures.makeMemory([]),
@@ -48,7 +49,7 @@ const setUp = (initial: ReadonlyArray<Environments.EnvironmentEntry>) =>
             : Effect.succeed({
                 authenticated: true,
                 scopes: [],
-                legacyPermissions: environmentId === studio,
+                legacyPermissions: legacy.has(environmentId),
               });
         }),
     });
@@ -61,7 +62,7 @@ const setUp = (initial: ReadonlyArray<Environments.EnvironmentEntry>) =>
       Stream.runForEach((next) => Effect.sync(() => void (latest = next))),
       Effect.forkScoped,
     );
-    return { entries, reads, failing, latest: () => latest };
+    return { entries, reads, failing, legacy, latest: () => latest };
   });
 
 const settle = Effect.repeat(Effect.yieldNow, { times: 20 });
@@ -96,6 +97,25 @@ describe("PermissionUpdateNotices", () => {
       });
       assert.deepStrictEqual(reads, [laptop, studio]);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "pairing again with scoped permissions withdraws the notice, as apps/web (#51693)",
+    () =>
+      Effect.gen(function* () {
+        const { entries, legacy, latest } = yield* setUp([entry(studio, "Studio", "connected")]);
+        yield* settle;
+        assert.deepStrictEqual(latest()?.present, [studio]);
+
+        // Pairing again reconnects; until the new session is read, the notice stays.
+        legacy.delete(studio);
+        yield* SubscriptionRef.set(entries, [entry(studio, "Studio", "connecting")]);
+        yield* settle;
+        assert.deepStrictEqual(latest()?.present, [studio]);
+        yield* SubscriptionRef.set(entries, [entry(studio, "Studio", "connected")]);
+        yield* settle;
+        assert.deepStrictEqual(latest(), { present: [], legacy: [] });
+      }).pipe(Effect.scoped),
   );
 
   it.effect("retries a failed read on client-runtime's backoff while the connection stays up", () =>
