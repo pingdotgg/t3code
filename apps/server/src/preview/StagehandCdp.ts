@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Adapts the managed Chrome pipe to the Stagehand WebSocket protocol.
+// oxlint-disable effecttsgo/node-builtin-import -- Adapts the managed Chrome pipe to the Stagehand WebSocket protocol.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

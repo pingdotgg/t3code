@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Resolves the packaged Chrome extension to its real on-disk path.
+// oxlint-disable effecttsgo/node-builtin-import -- Resolves the packaged Chrome extension to its real on-disk path.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
