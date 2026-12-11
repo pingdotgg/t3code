@@ -5098,7 +5098,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
           const args = [...(selection ? ["-c", "core.abbrev=no"] : []), "commit", "-m", subject];
-          const trimmedBody = body.trim();
+          const trimmedBody = body.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
           if (trimmedBody.length > 0) {
             args.push("-m", trimmedBody);
           }
