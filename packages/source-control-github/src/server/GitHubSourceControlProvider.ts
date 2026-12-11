@@ -844,6 +844,24 @@ export const make = Effect.gen(function* () {
     return decoded.success;
   });
 
+  // Project reads resolve hosts on every request; a rewrite changes only with git config.
+  const fetchedRemoteUrls = yield* Cache.makeWith(
+    (key: string) => {
+      const [cwd = "", remoteName = ""] = key.split("\u0000");
+      return git
+        .execute({
+          operation: "GitHubSourceControlProvider.fetchedRemoteUrl",
+          cwd,
+          args: ["remote", "get-url", "--", remoteName],
+        })
+        .pipe(
+          Effect.map((result) => result.stdout.split("\n")[0]?.trim() ?? ""),
+          Effect.orElseSucceed(() => ""),
+        );
+    },
+    { capacity: 256, timeToLive: () => Duration.minutes(1) },
+  );
+
   // GitHub serves a renamed repository under its old name too, with the same id.
   const repositoryIds = yield* Cache.makeWith(
     (key: string) => {
@@ -1104,9 +1122,18 @@ export const make = Effect.gen(function* () {
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("github"),
     refineRepositoryIdentity,
-    resolveRemoteWebHost: Effect.fn("GitHubSourceControlProvider.resolveRemoteWebHost")(
-      ({ context }) => Effect.succeed(gitHubApiHostForRemote(context.remoteUrl)),
-    ),
+    // The context keeps the remote's configured URL. Git fetches from its `url.<base>.insteadOf`
+    // rewrite, which can be a proxy holding the credential, so pull requests are read there.
+    resolveRemoteWebHost: Effect.fn("GitHubSourceControlProvider.resolveRemoteWebHost")(function* ({
+      cwd,
+      context,
+    }) {
+      const fetched = yield* Cache.get(fetchedRemoteUrls, `${cwd}\u0000${context.remoteName}`);
+      return (
+        (fetched === "" ? null : gitHubApiHostForRemote(fetched)) ??
+        gitHubApiHostForRemote(context.remoteUrl)
+      );
+    }),
     // GitHub matches bare heads; read a full page to disambiguate forks by owner. A default branch
     // collides with most forks, so its owner-qualified lookup has GitHub filter by owner instead.
     headBranchProbe: ({ headSelectors, ownerHeadSelector }) => ({

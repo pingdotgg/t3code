@@ -18,6 +18,7 @@ import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
 
 import {
   fakePullRequestProvider,
+  fakeDiscovery,
   fakeSourceControlProvider,
 } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import {
@@ -1326,6 +1327,64 @@ it.effect("routes a hosted reference to another repository through a project on 
     yield* read(11);
     assert.strictEqual(projectReads, readsPerReference * 2 + 2);
   }),
+);
+
+it.effect(
+  "reads a project whose remote is rewritten to a proxy through the proxy, by either host",
+  () =>
+    Effect.gen(function* () {
+      const seen: Array<{ cwd: string; host: string }> = [];
+      const service = yield* makeService({
+        sourceControlRegistrations: [
+          {
+            kind: SourceControlProviderKind.make("github"),
+            // Only /app's remote is rewritten to the proxy by `insteadOf`.
+            provider: fakeSourceControlProvider("github", {
+              resolveRemoteWebHost: ({ cwd }) =>
+                Effect.succeed(cwd === "/app" ? "github.proxy.example" : "github.com"),
+            }),
+            discovery: fakeDiscovery("github"),
+          },
+        ],
+        projects: [
+          project({ id: "app", title: "app", workspaceRoot: "/app", repository: "acme/app" }),
+          // Same host and transport, not rewritten: it must keep github.com.
+          project({ id: "lib", title: "lib", workspaceRoot: "/lib", repository: "acme/lib" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequestSummary: (input) =>
+              Effect.sync(() => {
+                seen.push({ cwd: input.cwd, host: input.host });
+                return changeRequest(input.number, "2026-07-02T00:00:00Z");
+              }),
+          }),
+        ],
+      });
+      const read = (projectId: string, repository: string, number: number, host?: string) =>
+        service.summary(
+          {
+            projectId: projectId as ProjectId,
+            ...(host === undefined ? {} : { host }),
+            repository,
+            number,
+          },
+          { recoverTransientFailure: false },
+        );
+
+      // GitHub's web URLs name github.com even when read through the proxy.
+      yield* read("app", "acme/app", 7, "github.com");
+      yield* read("app", "acme/app", 8, "github.proxy.example");
+      yield* read("app", "acme/app", 9);
+      yield* read("lib", "acme/lib", 10, "github.com");
+
+      assert.deepStrictEqual(seen, [
+        { cwd: "/app", host: "github.proxy.example" },
+        { cwd: "/app", host: "github.proxy.example" },
+        { cwd: "/app", host: "github.proxy.example" },
+        { cwd: "/lib", host: "github.com" },
+      ]);
+    }),
 );
 
 it.effect("routes Azure reads and writes through the requested organization's checkout", () =>

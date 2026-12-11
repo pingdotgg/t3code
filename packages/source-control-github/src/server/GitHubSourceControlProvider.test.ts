@@ -165,6 +165,8 @@ function harness(input: {
   readonly resolved?: string;
   readonly gitFailure?: unknown;
   readonly originUrls?: string;
+  /** What `git remote get-url` prints: the remote's URL after `url.<base>.insteadOf`. */
+  readonly fetchedUrl?: string;
 }) {
   const git: Array<readonly [string, unknown]> = [];
   const graphqlCalls: Array<GraphQlCall> = [];
@@ -180,7 +182,11 @@ function harness(input: {
       Effect.sync(() => {
         git.push(["execute", args.args]);
         return processOutput(
-          args.args[0] === "config" ? (input.originUrls ?? "git@github.com:acme/web.git\n") : "",
+          args.args[0] === "config"
+            ? (input.originUrls ?? "git@github.com:acme/web.git\n")
+            : args.args[0] === "remote" && args.args[1] === "get-url"
+              ? (input.fetchedUrl ?? "")
+              : "",
         );
       }),
     resolvePrimaryRemoteName: () => Effect.succeed("origin"),
@@ -360,6 +366,29 @@ describe("GitHubSourceControlProvider repository resolution", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+});
+
+describe("GitHubSourceControlProvider remote web host", () => {
+  it.effect("reads a remote rewritten by insteadOf through the host git fetches from", () => {
+    const remoteUrl = "https://github.com/acme/web.git";
+    const { layer } = harness({
+      remotes: remotesOutput(["origin", remoteUrl]),
+      fetchedUrl: "https://github.proxy.example/acme/web.git\n",
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const resolveWebHost = gh.resolveRemoteWebHost;
+      assert.ok(resolveWebHost);
+      assert.strictEqual(
+        yield* resolveWebHost({
+          cwd: "/repo",
+          context: { ...githubContext("github.com"), remoteUrl },
+          resolveContext: () => Effect.succeed(null),
+        }),
+        "github.proxy.example",
+      );
+    }).pipe(Effect.provide(layer));
+  });
 });
 
 describe("GitHubSourceControlProvider change request lookups by head", () => {
