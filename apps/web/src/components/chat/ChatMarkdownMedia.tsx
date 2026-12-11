@@ -17,6 +17,7 @@ import {
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
+import { DRIVE_COLON } from "../../markdown-clipboard";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -46,7 +47,9 @@ export function markdownImageCopy(alt: string, src: string, title: string | unde
     .replaceAll("<", "\\<")
     // Alt text is plain, so its emphasis and code marks were literal.
     .replace(/[*_`~]/g, "\\$&")
-    .replace(CHARACTER_REFERENCE, "\\&");
+    .replace(CHARACTER_REFERENCE, "\\&")
+    // Escapes after a bare drive colon would paste back literally; `C\:` opts out of that.
+    .replace(DRIVE_COLON, "$1$2\\:");
   const titleSuffix =
     title === undefined
       ? ""

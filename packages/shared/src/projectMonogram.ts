@@ -53,7 +53,9 @@ export function countProjectMonogramGraphemes(text: string, segmenter: Intl.Segm
       text
         .replace(taiThamStack, "$1")
         .replace(CONJUNCT_CLUSTER, "$1")
-        .replace(EXCLUDED_SPACING_MARKS, ""),
+        .replace(EXCLUDED_SPACING_MARKS, "")
+        // NFKC spells Thai ำ and Lao ຳ as nikhahit plus aa, still one vowel of the letter.
+        .replace(/(?<=[\u0E4D\u0ECD])[\u0E32\u0EB2]/gu, ""),
     ),
   ).length;
 }
@@ -63,7 +65,9 @@ function splitGlyphs(value: string) {
 }
 
 export function projectMonogram(projectName: string): string {
-  const words = projectName.normalize("NFKC").trim().match(WORD) ?? [];
+  // NFKC splits Thai ำ and Lao ຳ into a combining nikhahit plus aa (สำ → สํา), so leave them whole.
+  const normalized = projectName.replace(/[^\u0E33\u0EB3]+/gu, (part) => part.normalize("NFKC"));
+  const words = normalized.trim().match(WORD) ?? [];
   const firstWord = words[0];
   if (!firstWord) return "PR";
 
