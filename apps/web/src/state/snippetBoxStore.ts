@@ -4,11 +4,8 @@ import { withAssistantCitationComment } from "@t3tools/shared/assistantCitations
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import {
-  compactSnippetTitle,
-  snippetTitleSuggestion,
-  localSnippetHeadline,
-} from "../lib/snippetTitle";
+import { compactSnippetTitle, snippetTitleSuggestion } from "../lib/snippetTitle";
+import { generateSnippetHeadline } from "./snippetHeadline";
 import { resolveStorage } from "../lib/storage";
 
 export type SnippetSource = "chat" | "manual";
@@ -39,7 +36,7 @@ export interface UpdateSnippetInput {
 }
 
 interface SnippetBoxStoreState {
-  readonly naming: Readonly<Record<string, string | null>>;
+  readonly naming: Readonly<Record<string, true>>;
   readonly byThreadKey: Readonly<Record<string, ReadonlyArray<SessionSnippet>>>;
   addSnippet: (threadRef: ScopedThreadRef, input: AddSnippetInput) => SessionSnippet | null;
   updateSnippet: (threadRef: ScopedThreadRef, snippetId: string, input: UpdateSnippetInput) => void;
@@ -79,7 +76,7 @@ export const useSnippetBoxStore = create<SnippetBoxStoreState>()(
         )
           return null;
         const custom = compactSnippetTitle(input.title ?? "");
-        const naming = !custom && input.source === "chat" && "Summarizer" in globalThis;
+        const naming = !custom && input.source === "chat";
         const snippet: SessionSnippet = {
           id: createSnippetId(),
           text: input.messageId ? input.text : trimmed,
@@ -94,7 +91,7 @@ export const useSnippetBoxStore = create<SnippetBoxStoreState>()(
             ? {
                 naming: {
                   ...state.naming,
-                  [snippet.id]: input.heading ? compactSnippetTitle(input.heading) : null,
+                  [snippet.id]: true,
                 },
               }
             : {}),
@@ -104,7 +101,7 @@ export const useSnippetBoxStore = create<SnippetBoxStoreState>()(
           },
         }));
         if (naming)
-          void localSnippetHeadline(trimmed, input.heading)
+          void generateSnippetHeadline(threadRef, trimmed, input.heading)
             .catch(() => null)
             .then((title) => {
               set((state) => {

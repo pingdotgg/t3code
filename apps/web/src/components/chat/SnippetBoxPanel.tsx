@@ -339,11 +339,7 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
                         }
                       >
                         <SnippetTitleField
-                          title={
-                            snippet.id in naming
-                              ? (naming[snippet.id] ?? gt`Message`)
-                              : snippet.title
-                          }
+                          title={snippet.title}
                           pending={snippet.id in naming}
                           doubleClick
                           editing={editingTitle === snippet.id}

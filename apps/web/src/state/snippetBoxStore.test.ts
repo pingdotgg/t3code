@@ -1,7 +1,10 @@
 import { EnvironmentId, MessageId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { selectThreadSnippets, useSnippetBoxStore } from "./snippetBoxStore";
+
+import { generateSnippetHeadline } from "./snippetHeadline";
+vi.mock("./snippetHeadline", () => ({ generateSnippetHeadline: vi.fn(async () => null) }));
 
 const threadA: ScopedThreadRef = {
   environmentId: EnvironmentId.make("env-1"),
@@ -131,3 +134,44 @@ it("renames the heading without changing the saved passage", () => {
     { title: "Pre-push checks", text: "vp run check:changed" },
   );
 });
+
+it.each(["success", "failure", "manual rename"] as const)(
+  "settles server naming on %s without losing the saved passage",
+  async (outcome) => {
+    const response = Promise.withResolvers<string | null>();
+    vi.mocked(generateSnippetHeadline).mockReturnValueOnce(response.promise);
+    const store = useSnippetBoxStore.getState();
+    const saved = store.addSnippet(threadB, {
+      text: "Run the checks",
+      heading: "Review",
+      source: "chat",
+    })!;
+    expect(saved.title).toBe("Review");
+    expect(generateSnippetHeadline).toHaveBeenCalledWith(threadB, "Run the checks", "Review");
+
+    const settled = new Promise<void>((resolve) => {
+      const unsubscribe = useSnippetBoxStore.subscribe((state) => {
+        if (!(saved.id in state.naming)) {
+          unsubscribe();
+          resolve();
+        }
+      });
+    });
+    if (outcome === "manual rename")
+      store.updateSnippet(threadB, saved.id, { title: "My checklist" });
+    if (outcome === "failure") response.reject(new Error("Unavailable"));
+    else response.resolve("Pre-push checks");
+    await settled;
+    expect(
+      selectThreadSnippets(useSnippetBoxStore.getState().byThreadKey, threadB)[0],
+    ).toMatchObject({
+      title:
+        outcome === "failure"
+          ? "Review"
+          : outcome === "manual rename"
+            ? "My checklist"
+            : "Pre-push checks",
+      text: "Run the checks",
+    });
+  },
+);

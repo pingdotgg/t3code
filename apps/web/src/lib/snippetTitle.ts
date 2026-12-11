@@ -23,23 +23,3 @@ export function nearbySnippetHeading(source: HTMLElement, range: Range) {
     .at(-1)
     ?.textContent?.trim();
 }
-
-type LocalSummarizer = {
-  availability(options: { type: "headline" }): Promise<string>;
-  create(options: {
-    type: "headline";
-  }): Promise<{ summarize(input: string): Promise<string>; destroy(): void }>;
-};
-
-export async function localSnippetHeadline(text: string, heading?: string) {
-  const api = (globalThis as typeof globalThis & { Summarizer?: LocalSummarizer }).Summarizer;
-  if (!api || (await api.availability({ type: "headline" })) !== "available") return null;
-  const session = await api.create({ type: "headline" });
-  try {
-    return compactSnippetTitle(
-      await session.summarize([heading, text.slice(0, 4096)].filter(Boolean).join("\n")),
-    );
-  } finally {
-    session.destroy();
-  }
-}
