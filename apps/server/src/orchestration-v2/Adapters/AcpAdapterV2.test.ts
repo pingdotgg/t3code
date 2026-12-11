@@ -3282,6 +3282,18 @@ describe("AcpAdapterV2", () => {
         ["reasoning", "Thinking more"],
       ],
     },
+    {
+      label: "a published message is replaced with blank text",
+      steps: [
+        answer("answer", "Answer"),
+        thought("thought", "Thinking"),
+        agentMessage("answer", " "),
+      ],
+      expected: [
+        ["assistant_message", " "],
+        ["reasoning", "Thinking"],
+      ],
+    },
   ] satisfies ReadonlyArray<{
     readonly label: string;
     readonly steps: ReadonlyArray<ScriptedTextStep>;
