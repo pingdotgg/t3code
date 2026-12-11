@@ -1,6 +1,6 @@
 # Pi
 
-Run your existing [Pi](https://pi.dev) (**0.84.3+**, Node.js **22.19+**) installation in T3 Code while keeping Pi's models, auth, extensions, skills, and native session history.
+Run your existing [Pi](https://pi.dev) (**1.0.4+**, Node.js **22.19+**) installation in T3 Code while keeping Pi's models, auth, extensions, skills, and native session history.
 
 ## Set up Pi
 

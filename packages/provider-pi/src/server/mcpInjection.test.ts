@@ -135,6 +135,7 @@ describe("pi T3 MCP injection", () => {
       "--provider",
       "anthropic",
       "--offline",
+      "--no-mcp",
       "--no-extensions",
       "--no-tools",
     ]);
@@ -146,7 +147,13 @@ describe("pi T3 MCP injection", () => {
       ephemeral: true,
       shortLived: true,
     });
-    assert.deepEqual(alreadyOffline.args, ["--mode", "rpc", "--no-session", "--offline"]);
+    assert.deepEqual(alreadyOffline.args, [
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--offline",
+      "--no-mcp",
+    ]);
     assert.deepInclude(resolvePiLaunchArgs("--mode text"), {
       ok: false,
       message: "Pi launch argument '--mode' is controlled by T3 Code and cannot be overridden.",

@@ -107,7 +107,8 @@ export interface PiRpcConnection {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-const TERMINATION_GRACE = Duration.seconds(1);
+// Pi's SIGTERM handler waits up to 15s for an in-flight MCP OAuth refresh to save the rotated token.
+const TERMINATION_GRACE = Duration.seconds(20);
 const TERMINATION_POLL_INTERVAL = Duration.millis(20);
 
 interface PendingPiRequest {

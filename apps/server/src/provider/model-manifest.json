@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-06T09:00:00Z",
+  "updatedAt": "2026-12-11T19:00:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -95,11 +95,20 @@
     },
     {
       "driver": "pi",
-      "t3CodeRange": ">=0.0.46",
+      "t3CodeRange": ">=0.0.46 <0.1.15",
       "recommendedRange": ">=1.0.0",
       "ranges": [
         { "range": ">=0.84.3", "status": "supported" },
         { "range": "<0.84.3", "status": "broken" }
+      ]
+    },
+    {
+      "driver": "pi",
+      "t3CodeRange": ">=0.1.15",
+      "recommendedRange": ">=1.0.4",
+      "ranges": [
+        { "range": ">=1.0.4", "status": "supported" },
+        { "range": "<1.0.4", "status": "broken" }
       ]
     },
     {

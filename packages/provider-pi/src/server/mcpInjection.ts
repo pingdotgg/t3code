@@ -258,8 +258,8 @@ export function buildPiRpcLaunch(input: {
   readonly extensionPath: string | undefined;
   readonly sessionPath?: string | undefined;
   readonly ephemeral?: boolean;
-  // T3 stops these processes as soon as they answer. They run --offline because Pi's startup
-  // catalog refresh renews expired OAuth tokens, and a stop mid-request loses the rotated one.
+  // T3 stops these processes as soon as they answer. Pi's startup catalog refresh and built-in MCP
+  // renew expired OAuth tokens, and a stop mid-request loses the rotated one: --offline, --no-mcp.
   readonly shortLived?: boolean;
   readonly disableExtensions?: boolean;
   readonly disableTools?: boolean;
@@ -286,6 +286,7 @@ export function buildPiRpcLaunch(input: {
         : []),
     ...launchArgs,
     ...(input.shortLived === true && !launchArgs.includes("--offline") ? ["--offline"] : []),
+    ...(input.shortLived === true && !launchArgs.includes("--no-mcp") ? ["--no-mcp"] : []),
     // Restrictions must follow launch args so user flags cannot re-enable unattended tools/extensions.
     ...(input.disableExtensions === true ? ["--no-extensions"] : []),
     ...(input.disableTools === true ? ["--no-tools"] : []),
