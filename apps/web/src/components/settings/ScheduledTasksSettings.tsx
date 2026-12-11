@@ -850,7 +850,7 @@ function ScheduledTaskTemplates({
         <SettingsEmptyTile
           icon={<AlarmClockIcon />}
           title={gt`On schedule`}
-          description={gt`The task starts at its time, even if the window is closed.`}
+          description={gt`The task starts at its time as long as the environment is running.`}
         />
         <SettingsEmptyTile
           icon={<GitBranchIcon />}
@@ -860,7 +860,7 @@ function ScheduledTaskTemplates({
         <SettingsEmptyTile
           icon={<MessageSquareIcon />}
           title={gt`As a thread`}
-          description={gt`It lands in the sidebar marked Scheduled, like any other run.`}
+          description={gt`It lands in the sidebar as a thread, like any other run.`}
         />
       </SettingsEmptyTiles>
     </>
