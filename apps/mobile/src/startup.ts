@@ -21,6 +21,9 @@ const EARLY_STARTUP_CAP_MS = 25;
 // Brief yield after catalog hydration so supervisor fibers read credentials and dispatch their
 // first native HTTP request before App's module graph occupies the JS thread.
 const CONNECTION_KICKOFF_YIELD_MS = 4;
+// expo-splash-screen defaults Android's exit fade to 400 ms and ignores the fade boolean.
+// Launches with no enabled environments have no reconnecting cached rows, so a shorter fade works.
+const ANDROID_EMPTY_LAUNCH_SPLASH_FADE_DURATION_MS = 180;
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 prewarmDpopProofKeyPair();
@@ -115,10 +118,21 @@ export function waitForEarlyStartup(): Promise<void> {
       }
     };
 
-    const done = () => {
+    const done = (shortAndroidSplashFade = false) => {
       if (settled) return;
       settled = true;
       cleanup();
+      if (Platform.OS === "android") {
+        // SplashScreenManager keeps exitAnimationDuration process-wide, so non-empty launches
+        // restore Expo's default options after an earlier empty launch in the same process.
+        try {
+          SplashScreen.setOptions(
+            shortAndroidSplashFade
+              ? { duration: ANDROID_EMPTY_LAUNCH_SPLASH_FADE_DURATION_MS }
+              : {},
+          );
+        } catch {}
+      }
       resolve();
     };
 
@@ -136,13 +150,13 @@ export function waitForEarlyStartup(): Promise<void> {
         }
       }
       if (!hasEnabled) {
-        done();
+        done(true);
         return;
       }
-      yieldTimer = setTimeout(done, CONNECTION_KICKOFF_YIELD_MS);
+      yieldTimer = setTimeout(() => done(), CONNECTION_KICKOFF_YIELD_MS);
     };
 
-    capTimer = setTimeout(done, EARLY_STARTUP_CAP_MS);
+    capTimer = setTimeout(() => done(), EARLY_STARTUP_CAP_MS);
     unsubCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onCatalog);
     onCatalog();
   });
