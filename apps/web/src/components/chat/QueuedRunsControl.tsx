@@ -610,7 +610,12 @@ function QueuedMessage(props: {
           </span>
         ) : null}
         {presentation?.guestName === undefined ? null : (
-          <span className="max-w-1/2 shrink-0 truncate text-guest-foreground">
+          <span
+            className={cn(
+              "max-w-1/2 shrink-0 text-guest-foreground",
+              expanded ? "wrap-anywhere" : "truncate",
+            )}
+          >
             {presentation.guestName}
             <span className="sr-only">
               {" "}
