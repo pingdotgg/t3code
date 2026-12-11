@@ -2799,6 +2799,38 @@ describe("linked timeline resources", () => {
       "assistant-meta:final",
     ]);
   });
+
+  it("puts a stopped reply's footer below the run's interrupt line", () => {
+    const rows = deriveMessagesTimelineRows({
+      ...common,
+      timelineEntries: [
+        {
+          kind: "message" as const,
+          id: "stopped",
+          createdAt: "2026-09-08T10:00:00Z",
+          message: {
+            id: MessageId.make("stopped"),
+            role: "assistant" as const,
+            text: "Step 3",
+            runId,
+            streaming: false,
+            createdAt: "2026-09-08T10:00:00Z",
+            updatedAt: "2026-09-08T10:00:00Z",
+          },
+        },
+        {
+          id: "interrupt",
+          kind: "event" as const,
+          createdAt: "2026-09-08T10:00:02Z",
+          projectedItem: {
+            item: { id: "interrupt", type: "run_interrupt_result", runId, message: "user" },
+          } as OrchestrationV2ProjectedTurnItem,
+        },
+      ],
+    });
+    expect(rows.map((row) => row.id)).toEqual(["stopped", "interrupt", "assistant-meta:stopped"]);
+    expect(rows[0]).toMatchObject({ showAssistantMeta: false, assistantMetaBelow: true });
+  });
 });
 
 it.each([true])(
