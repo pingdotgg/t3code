@@ -382,6 +382,30 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const retryPendingReleases = Effect.fn("PullRequestWatchReactor.retryPendingReleases")(function* (
+    thread: Pick<ProjectionStore.ProjectionThreadPullRequests, "id" | "pullRequests">,
+  ) {
+    for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
+      if (!link.watch?.pendingGoalReleaseId) continue;
+      const uuid = yield* random.uuidV4();
+      yield* engine
+        .dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`server:retry-pr-release:${uuid}`),
+          threadId: thread.id,
+          ...identityOf(link),
+          startedAt: link.watch.startedAt,
+          watch: null,
+          retryGoalRelease: true,
+        })
+        .pipe(
+          Effect.catchCause(
+            logFailure("pull request release retry failed", { threadId: thread.id }),
+          ),
+        );
+    }
+  });
+
   const giveUp = (target: WatchTarget, cause: Cause.Cause<PullRequestService.PullRequestError>) => {
     const error = Option.getOrUndefined(Cause.findErrorOption(cause));
     // The message is the host's own setup instruction, never the subprocess output in `cause`.
@@ -1028,6 +1052,8 @@ export const make = Effect.gen(function* () {
     // sweep would otherwise be taken as old news and never wake the thread.
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
+        if (event.type === "thread.runtime-mode-updated")
+          return retryPendingReleases(event.payload);
         if (event.type !== "thread.pull-request-synced") return Effect.void;
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
@@ -1038,10 +1064,18 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
     );
     yield* forkParked(
-      sweep.pipe(
-        Effect.andThen(follow),
-        Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)),
-        Effect.asVoid,
+      projections.getThreadsWithPullRequests().pipe(
+        Effect.flatMap((threads) =>
+          Effect.forEach(threads, retryPendingReleases, { discard: true }),
+        ),
+        Effect.catchCause(logFailure("pull request release recovery failed", {})),
+        Effect.andThen(
+          sweep.pipe(
+            Effect.andThen(follow),
+            Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)),
+            Effect.asVoid,
+          ),
+        ),
       ),
     );
   });

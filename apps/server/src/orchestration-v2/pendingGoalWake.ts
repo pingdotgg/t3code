@@ -76,44 +76,48 @@ export function classifyGoalWaitInput(
     : "task";
 }
 
-function earlierStarts(
-  before: OrchestrationV2Run,
+function indexRunHistory(
   runs: ReadonlyArray<OrchestrationV2Run>,
-  after?: RunStart,
+  provider: OrchestrationV2Run["providerThreadId"],
 ) {
-  if (!before.startedAt) return [];
-  const end = { time: DateTime.toEpochMillis(before.startedAt), ordinal: before.ordinal };
-  return runs
+  const starts = runs
     .flatMap((run) => {
       if (
-        run.providerThreadId !== before.providerThreadId ||
+        run.providerThreadId !== provider ||
         !run.startedAt ||
         run.status === "rolled_back" ||
         run.status === "queued"
       )
         return [];
-      const start = { time: DateTime.toEpochMillis(run.startedAt), ordinal: run.ordinal };
-      return compareStarts(start, end) < 0 && (!after || compareStarts(start, after) > 0)
-        ? [{ run, start }]
-        : [];
+      return [
+        { run, start: { time: DateTime.toEpochMillis(run.startedAt), ordinal: run.ordinal } },
+      ];
     })
     .sort((a, b) => compareStarts(b.start, a.start));
+  return {
+    starts,
+    positions: new Map(starts.map(({ run }, i) => [run.id, i])),
+    byId: new Map(runs.map((run) => [run.id, run])),
+  };
 }
+
+type RunHistory = ReturnType<typeof indexRunHistory>;
 
 /** A monitor or a delegated completion can itself own more watches. Skip only controls. */
 const taskBefore = Effect.fnUntraced(function* (
   before: OrchestrationV2Run,
-  runs: ReadonlyArray<OrchestrationV2Run>,
+  history: RunHistory,
   adopters: ReadonlySet<RunId>,
   store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById">,
 ) {
   if (!before.startedAt) return undefined;
   let until = DateTime.toEpochMillis(before.startedAt);
-  const earlier = earlierStarts(before, runs);
+  const position = history.positions.get(before.id);
+  if (position === undefined) return undefined;
   // Read only the recent inputs needed to get past a sequence of controls.
   const batchSize = 8;
-  for (let offset = 0; offset < earlier.length; offset += batchSize) {
-    const batch = earlier.slice(offset, offset + batchSize);
+  for (let offset = position + 1; offset < history.starts.length; offset += batchSize) {
+    const batch = history.starts.slice(offset, offset + batchSize);
     const inputs = yield* store.getMessagesById(
       before.threadId,
       batch.map(({ run }) => run.userMessageId),
@@ -130,7 +134,7 @@ const taskBefore = Effect.fnUntraced(function* (
 
 /** Older wakes have no source run. A matching registration can still identify the previous run. */
 const legacyMonitorParent = Effect.fnUntraced(function* (
-  runs: ReadonlyArray<OrchestrationV2Run>,
+  history: RunHistory,
   run: OrchestrationV2Run,
   thread: OrchestrationV2AppThread,
   stamps: ReadonlyArray<MonitorPullRequestStamp>,
@@ -147,16 +151,13 @@ const legacyMonitorParent = Effect.fnUntraced(function* (
     }
   }
   if (!adopters.size) return undefined;
-  const prior = (yield* taskBefore(run, runs, adopters, store))?.run;
+  const prior = (yield* taskBefore(run, history, adopters, store))?.run;
   return prior && adopters.has(prior.id) ? prior.id : undefined;
 });
 
-function watchStart(
-  link: ThreadPullRequestLink,
-  runs: ReadonlyArray<OrchestrationV2Run>,
-): RunStart {
+function watchStart(link: ThreadPullRequestLink, history: RunHistory): RunStart {
   const watch = link.watch!;
-  const owner = watch.adoptedByRunId && runs.find((run) => run.id === watch.adoptedByRunId);
+  const owner = watch.adoptedByRunId && history.byId.get(watch.adoptedByRunId);
   return owner && owner.startedAt
     ? { time: DateTime.toEpochMillis(owner.startedAt), ordinal: owner.ordinal }
     : { time: Date.parse(watch.startedAt), ordinal: Number.MAX_SAFE_INTEGER };
@@ -167,13 +168,17 @@ function watchStart(
 const interveningTask = Effect.fnUntraced(function* (
   after: RunStart,
   before: OrchestrationV2Run,
-  runs: ReadonlyArray<OrchestrationV2Run>,
+  history: RunHistory,
   adopters: ReadonlySet<RunId>,
   store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById">,
 ) {
   const unknown = [];
   let latestKnown: OrchestrationV2Run | undefined;
-  for (const { run } of earlierStarts(before, runs, after)) {
+  const position = history.positions.get(before.id);
+  if (position === undefined) return undefined;
+  for (let i = position + 1; i < history.starts.length; i++) {
+    const { run, start } = history.starts[i]!;
+    if (compareStarts(start, after) <= 0) break;
     if (adopters.has(run.id)) {
       latestKnown = run;
       break;
@@ -208,6 +213,8 @@ export const pullRequestWaitRunId = Effect.fn("PendingGoalWake.pullRequestWaitRu
   const adopters = new Set(
     awaited.flatMap(({ watch }) => (watch?.adoptedByRunId ? [watch.adoptedByRunId] : [])),
   );
+  let index: RunHistory | undefined;
+  const history = () => (index ??= indexRunHistory(runs, thread.activeProviderThreadId));
   let run = latestStartedRun(runs, thread.activeProviderThreadId);
   let ownerId: RunId | undefined;
   let before = Infinity;
@@ -216,7 +223,7 @@ export const pullRequestWaitRunId = Effect.fn("PendingGoalWake.pullRequestWaitRu
     if (adopters.has(run.id)) return ownerId ?? run.id;
     let message = yield* store.getRunMessage(thread.id, run.id);
     if (classifyGoalWaitInput(message) === "control") {
-      const prior = yield* taskBefore(run, runs, adopters, store);
+      const prior = yield* taskBefore(run, history(), adopters, store);
       if (!prior?.run.startedAt) return undefined;
       run = prior.run;
       message = prior.input;
@@ -245,20 +252,25 @@ export const pullRequestWaitRunId = Effect.fn("PendingGoalWake.pullRequestWaitRu
     );
     if (stamped.length) {
       const newest = stamped
-        .map((link) => watchStart(link, runs))
+        .map((link) => watchStart(link, history()))
         .reduce((a, b) => (compareStarts(a, b) >= 0 ? a : b));
-      if (!(yield* interveningTask(newest, run, runs, adopters, store))) return ownerId;
+      if (!(yield* interveningTask(newest, run, history(), adopters, store))) return ownerId;
     }
 
-    const monitorParent =
-      stamps.length > 0 && message?.creationSource === "server" && message.createdBy === "agent"
-        ? (message.notification?.sourceRunId ??
-          (yield* legacyMonitorParent(runs, run, thread, stamps, store)))
+    const notification = message?.notification;
+    const wakeParent =
+      message?.creationSource === "server" && message.createdBy === "agent"
+        ? stamps.length > 0
+          ? (notification?.sourceRunId ??
+            (yield* legacyMonitorParent(history(), run, thread, stamps, store)))
+          : notification?.source.kind === "command"
+            ? notification.sourceRunId
+            : undefined
         : undefined;
     const parentId =
-      run.restartContinuationOfRunId ?? message?.delegatedCompletion?.parentRunId ?? monitorParent;
+      run.restartContinuationOfRunId ?? message?.delegatedCompletion?.parentRunId ?? wakeParent;
     if (!parentId) return undefined;
-    const sourceRun = runs.find((candidate) => candidate.id === parentId);
+    const sourceRun = history().byId.get(parentId);
     if (
       !sourceRun?.startedAt ||
       sourceRun.status === "rolled_back" ||
@@ -270,25 +282,12 @@ export const pullRequestWaitRunId = Effect.fn("PendingGoalWake.pullRequestWaitRu
       ordinal: sourceRun.ordinal,
     };
     if (compareStarts(origin, { time: start, ordinal: run.ordinal }) >= 0) return undefined;
-    const parent = (yield* interveningTask(origin, run, runs, adopters, store)) ?? sourceRun;
+    const parent = (yield* interveningTask(origin, run, history(), adopters, store)) ?? sourceRun;
     // A waiting parent can lack completedAt. Another run's watch must never
     // be attributed to it merely because the delivery arrived later.
-    const parentStart = {
-      time: DateTime.toEpochMillis(parent.startedAt!),
-      ordinal: parent.ordinal,
-    };
-    before = runs.reduce((bound, candidate) => {
-      if (
-        candidate.providerThreadId !== parent.providerThreadId ||
-        !candidate.startedAt ||
-        candidate.status === "rolled_back"
-      )
-        return bound;
-      const time = DateTime.toEpochMillis(candidate.startedAt);
-      return compareStarts({ time, ordinal: candidate.ordinal }, parentStart) > 0
-        ? Math.min(bound, time)
-        : bound;
-    }, start);
+    const position = history().positions.get(parent.id);
+    if (position === undefined) return undefined;
+    before = Math.min(start, history().starts[position - 1]?.start.time ?? Infinity);
     run = parent;
   }
   return undefined;

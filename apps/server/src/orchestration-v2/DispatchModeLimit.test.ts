@@ -274,6 +274,135 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
     }),
   );
 
+  it.effect.each(["policy", "reopened"] as const)(
+    "retains only an eligible quiet PR release (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`quiet-release-${scenario}`);
+        yield* createThread(threadId);
+        yield* engine.dispatch(sendMessage(threadId, `${threadId}:goal`));
+        const key = { threadId, host: "github.com", repository: "test/repo", number: 1 };
+        yield* engine.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}:watch`),
+          ...key,
+          watching: true,
+          checksPending: true,
+          link: { source: "agent", url: "https://github.com/test/repo/pull/1" },
+        });
+        const { thread, runs, providerThreads } = yield* engine.getThreadRecords(threadId, [
+          "runs",
+          "providerThreads",
+        ]);
+        const root = runs[0]!;
+        const watch = thread.pullRequests![0]!.watch!;
+        const now = yield* DateTime.now;
+        const updateRun = (status: "running" | "completed") =>
+          sink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:run:${status}`),
+                type: "run.updated",
+                threadId,
+                runId: root.id,
+                occurredAt: now,
+                payload: {
+                  ...root,
+                  status,
+                  startedAt: now,
+                  completedAt: status === "completed" ? now : null,
+                },
+              },
+            ],
+          });
+        yield* updateRun(scenario === "policy" ? "completed" : "running");
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:goal-state`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...providerThreads[0]!,
+                goal: { objective: "Wait for checks", status: "paused", resumeOnWake: true },
+                updatedAt: now,
+              },
+            },
+            ...(scenario === "policy"
+              ? [
+                  {
+                    id: EventId.make(`${threadId}:old-mode`),
+                    type: "thread.runtime-mode-updated" as const,
+                    threadId,
+                    occurredAt: now,
+                    payload: { ...thread, runtimeMode: "full-access" as const },
+                  },
+                ]
+              : []),
+          ],
+        });
+        const sync = (id: string, checksPending: boolean) =>
+          engine.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make(`${threadId}:${id}`),
+            ...key,
+            startedAt: watch.startedAt,
+            watch: { ...watch, headSha: "same-head", checksPending },
+          });
+        yield* sync("release", false);
+        const shell = yield* engine.getThreadShell(threadId);
+        assert.equal(shell?.pullRequests?.[0]?.watch?.checksPending, false);
+        const releaseRuns = engine
+          .getThreadRecords(threadId, ["runs"])
+          .pipe(Effect.map(({ runs }) => runs.filter((run) => run.id !== root.id)));
+        if (scenario === "policy") {
+          assert.lengthOf(yield* releaseRuns, 0);
+          assert.isDefined(shell?.pullRequests?.[0]?.watch?.pendingGoalReleaseId);
+          assert.isTrue(
+            shell?.pendingBackgroundTasks?.some((task) => task.kind === "monitor" && task.awaited),
+            "the thread stays unsettled until its deferred wake is handled",
+          );
+          yield* sync("repeat-blocked", false);
+          yield* engine.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make(`${threadId}:lower`),
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          const retry = (id: string) =>
+            engine.dispatch({
+              type: "thread.pull-request-watch.sync",
+              commandId: CommandId.make(`${threadId}:${id}`),
+              ...key,
+              startedAt: watch.startedAt,
+              watch: null,
+              retryGoalRelease: true,
+            });
+          yield* retry("mode-change");
+          yield* retry("recovery");
+          assert.deepEqual(
+            (yield* releaseRuns).map((r) => [r.status, r.userMessageId]),
+            [["starting", shell?.pullRequests?.[0]?.watch?.pendingGoalReleaseId]],
+          );
+        } else {
+          assert.deepEqual(
+            (yield* releaseRuns).map((r) => r.status),
+            ["queued"],
+          );
+          yield* sync("reopen", true);
+          yield* updateRun("completed");
+          yield* engine.resumeQueuedRuns;
+          assert.deepEqual(
+            (yield* releaseRuns).map((r) => r.status),
+            ["cancelled"],
+          );
+        }
+      }),
+  );
+
   it.effect("refuses turns on a thread above the ceiling until its mode is lowered", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

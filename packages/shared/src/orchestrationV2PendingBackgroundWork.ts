@@ -435,7 +435,9 @@ function pullRequestWatchTasks(
             // Once every check finished, a person moves the PR next: the watch stays on but holds
             // nothing, unless the agent said it acts on the PR itself. A merged PR's watch holds
             // until its read wakes the agent, so settling on merge waits.
-            ...(pullRequestWatchHoldsCompletion(link) ? { awaited: true as const } : {}),
+            ...(link.watch.pendingGoalReleaseId || pullRequestWatchHoldsCompletion(link)
+              ? { awaited: true as const }
+              : {}),
           },
         ],
   );

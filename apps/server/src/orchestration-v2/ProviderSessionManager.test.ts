@@ -2766,6 +2766,30 @@ it.effect(
           deliveryId,
           "restart inherits the PR wait",
         );
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: deliveryId,
+              occurredAt: deliveredAt,
+              payload: {
+                ...wakeMessage,
+                notification: {
+                  source: { kind: "command" },
+                  sourceRunId: runId,
+                  outcome: "completed",
+                  summary: "Command finished",
+                },
+              },
+            },
+          ],
+        });
+        assert.isTrue(
+          yield* captured!.hasPendingWake!,
+          "the background command wake keeps the PR wait",
+        );
         const nextGoalId = idAllocator.derive.run({ threadId, ordinal: 2 });
         const nextGoalMessageId = MessageId.make("replacement-goal");
         const queuedAt = DateTime.add(now, { seconds: 2 });
@@ -2798,6 +2822,7 @@ it.effect(
           "idle-compact",
           "replaced",
           "direct-replaced",
+          "command-replaced",
           "readopted",
         ] as const) {
           const monitor = origin !== "user";
@@ -2866,7 +2891,10 @@ it.effect(
                   ? {
                       ...wakeMessage,
                       notification: {
-                        source: { kind: "monitor", pullRequest: firstPr },
+                        source:
+                          origin === "command-replaced"
+                            ? { kind: "command" }
+                            : { kind: "monitor", pullRequest: firstPr },
                         ...(origin !== "legacy-monitor" && { sourceRunId: runId }),
                         outcome: "completed",
                         summary: "First PR checks finished",
@@ -2883,7 +2911,10 @@ it.effect(
           });
           assert.equal(
             yield* captured!.hasPendingWake!,
-            monitor && origin !== "replaced" && origin !== "direct-replaced",
+            monitor &&
+              origin !== "replaced" &&
+              origin !== "direct-replaced" &&
+              origin !== "command-replaced",
             `sibling wait after ${origin}`,
           );
         }

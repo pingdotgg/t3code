@@ -4313,6 +4313,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     ...ThreadPullRequestKey.fields,
     startedAt: IsoDateTime,
+    /** Retry only a stored release intent, using the current watch under the thread lock. */
+    retryGoalRelease: Schema.optional(Schema.Literal(true)),
     watch: Schema.NullOr(ThreadPullRequestWatch),
     /**
      * The watch's `checksPending` when this read started. A push that clears it during the read

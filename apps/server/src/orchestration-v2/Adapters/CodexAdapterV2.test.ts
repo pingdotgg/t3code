@@ -7248,15 +7248,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             : entry,
         ),
       });
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("attempt-command-completion-wake"),
-          text: BG_PROMPT,
-        }),
-      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("attempt-command-completion-wake"),
+        text: BG_PROMPT,
+      });
+      yield* harness.runtime.startTurn(turnInput);
       const commands = () =>
         harness.events.flatMap((event) =>
           event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
@@ -7266,6 +7265,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.until(
         () => harness.continuationRequests.length === 1 && commands().length === 2,
       );
+      assert.equal(harness.continuationRequests[0]?.notification?.sourceRunId, turnInput.runId);
       // Restart recovery reads this to keep the wake the restart cut.
       assert.deepEqual(commands(), [
         ["running", "always"],

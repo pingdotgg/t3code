@@ -6615,6 +6615,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                             exitCode: payload.item.exitCode ?? undefined,
                           },
                         ]),
+                        sourceRunId: context.input.runId,
                         detail: payload.item.command,
                       },
                     });
