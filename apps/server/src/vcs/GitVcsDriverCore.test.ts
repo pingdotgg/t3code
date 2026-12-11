@@ -197,6 +197,65 @@ it.effect("runs background Git in its own lane so user commands never queue behi
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("caps review diff Git spawns so interactive commands keep foreground slots", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>();
+    const starts = yield* Queue.unbounded<string>();
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        yield* Queue.offer(
+          starts,
+          ChildProcess.isStandardCommand(command) ? String(command.args[0]) : "",
+        );
+        return ChildProcessSpawner.makeHandle({
+          ...makeSuccessfulHandle("ok"),
+          exitCode: Deferred.await(gate).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+        });
+      }),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provide(layerServerConfig),
+    );
+    const diffReads = yield* Effect.forEach(
+      Array.from({ length: 10 }),
+      () =>
+        driver.execute({
+          operation: "GitVcsDriver.getReviewDiffPreview.patch",
+          cwd: "/repo",
+          args: ["diff"],
+        }),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkChild);
+    const interactive = yield* Effect.forEach(
+      Array.from({ length: 4 }),
+      () =>
+        driver.execute({
+          operation: "GitVcsDriver.statusDetails",
+          cwd: "/repo",
+          args: ["status"],
+        }),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkChild);
+
+    yield* TestClock.adjust("2 seconds");
+    const started = yield* Queue.takeAll(starts);
+    assert.deepStrictEqual([...started].toSorted(), [
+      "diff",
+      "diff",
+      "diff",
+      "diff",
+      "status",
+      "status",
+      "status",
+      "status",
+    ]);
+    yield* Deferred.succeed(gate, undefined);
+    assert.equal((yield* Fiber.join(diffReads)).length, 10);
+    assert.equal((yield* Fiber.join(interactive)).length, 4);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 describe("Git output collection", () => {
   // Git writes in arbitrary chunk sizes; one byte per chunk splits every
   // multibyte character across reads.
