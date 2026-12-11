@@ -13772,5 +13772,14 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "fdaf16d522232c8b": "Spróbuj zacytować zaznaczenie po rozwiązaniu problemu z połączeniem lub oczekującymi danymi.",
+  "dcb66ca96253d444": "Zacytuj zaznaczenie w kompozytorze",
+  "55103a7c2be608a1": "Zacytuj",
+  "2025b1aabd5bc8cd": "Styl cytowania zaznaczenia",
+  "7f1425c500b77520": "Cytat",
+  "8e94d923411f15f5": "Cytat Markdown",
+  "3d9cb11a2f8a0b27": "Wybierz, czy cytowanie zaznaczonego tekstu wiadomości wstawia etykietę cytatu, czy blok cytatu Markdown.",
+  "b54d35f290552c32": "Zresetuj styl cytowania zaznaczenia do domyślnego",
+  "5f66ea28a35bf90e": "cytuj cytat markdown blok cytatu zaznaczenie odpowiedź"
 }

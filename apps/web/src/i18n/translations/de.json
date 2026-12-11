@@ -13233,5 +13233,14 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
+  "fdaf16d522232c8b": "Versuche, die Auswahl zu zitieren, sobald die Verbindung oder ausstehende Eingabe geklärt ist.",
+  "dcb66ca96253d444": "Auswahl im Eingabefeld zitieren",
+  "55103a7c2be608a1": "Zitieren",
+  "2025b1aabd5bc8cd": "Zitatstil für Auswahl",
+  "7f1425c500b77520": "Zitat-Chip",
+  "8e94d923411f15f5": "Markdown-Zitat",
+  "3d9cb11a2f8a0b27": "Legt fest, ob beim Zitieren markierten Nachrichtentexts ein Zitat-Chip oder ein Markdown-Blockzitat eingefügt wird.",
+  "b54d35f290552c32": "Zitatstil für Auswahl auf Standard zurücksetzen",
+  "5f66ea28a35bf90e": "zitieren zitat markdown blockzitat auswahl antwort"
 }

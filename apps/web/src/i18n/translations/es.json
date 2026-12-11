@@ -12979,5 +12979,14 @@
   "bb1270b2126e33f3": ["En ", ["count"], " entornos"],
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
-  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
+  "fdaf16d522232c8b": "Prueba a citar la selección cuando se resuelva la conexión o la entrada pendiente.",
+  "dcb66ca96253d444": "Citar la selección en el cuadro de mensaje",
+  "55103a7c2be608a1": "Citar",
+  "2025b1aabd5bc8cd": "Estilo de cita de selección",
+  "7f1425c500b77520": "Cita",
+  "8e94d923411f15f5": "Cita de Markdown",
+  "3d9cb11a2f8a0b27": "Elige si al citar texto seleccionado de un mensaje se inserta un chip de cita o un bloque de cita en Markdown.",
+  "b54d35f290552c32": "Restablecer el estilo de cita de selección al valor predeterminado",
+  "5f66ea28a35bf90e": "citar cita markdown bloque de cita selección respuesta"
 }

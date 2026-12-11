@@ -13038,5 +13038,14 @@
   "bb1270b2126e33f3": ["Sur ", ["count"], " environnements"],
   "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
-  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."]
+  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
+  "fdaf16d522232c8b": "Réessayez de citer la sélection une fois la connexion ou la saisie en attente résolue.",
+  "dcb66ca96253d444": "Citer la sélection dans la zone de saisie",
+  "55103a7c2be608a1": "Citer",
+  "2025b1aabd5bc8cd": "Style de citation de sélection",
+  "7f1425c500b77520": "Citation",
+  "8e94d923411f15f5": "Citation Markdown",
+  "3d9cb11a2f8a0b27": "Choisissez si la citation du texte sélectionné insère une puce de citation ou une citation en bloc Markdown.",
+  "b54d35f290552c32": "Réinitialiser le style de citation de sélection à la valeur par défaut",
+  "5f66ea28a35bf90e": "citer citation markdown bloc de citation sélection réponse"
 }
