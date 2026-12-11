@@ -22,6 +22,7 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as ClientThreadHandoff from "./peer/handoff/ClientThreadHandoff.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
@@ -2199,6 +2200,7 @@ export const layerWsRpc = (
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+      const clientThreadHandoff = yield* ClientThreadHandoff.ClientThreadHandoff;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
@@ -3744,6 +3746,18 @@ export const layerWsRpc = (
             Effect.andThen(threadHandoff.cancel(input)),
             Effect.as({}),
           ),
+        [WS_METHODS.threadHandoffExport]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(clientThreadHandoff.exportThread(input)),
+          ),
+        [WS_METHODS.threadHandoffImport]: (input) =>
+          Effect.annotateCurrentSpan({
+            "orchestration_v2.thread_id": input.source.threadId,
+          }).pipe(Effect.andThen(clientThreadHandoff.importThread(input))),
+        [WS_METHODS.threadHandoffComplete]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(clientThreadHandoff.completeExport(input)),
+          ),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.map(serverSettings.getSettings, (settings) =>
             ServerSettings.redactServerSettingsForClient(settings, settingsClient),
@@ -4872,6 +4886,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const clientThreadHandoff = yield* ClientThreadHandoff.ClientThreadHandoff;
     const sandboxService = yield* SandboxService.SandboxService;
     const controlPlaneSignIn = yield* SandboxControlPlaneSignIn.SandboxControlPlaneSignIn;
     const sharedSessions = yield* Effect.serviceOption(SharedSessionStore.SharedSessionStore);
@@ -4964,7 +4979,12 @@ export const layer = Layer.unwrap(
           Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
           Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
           Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
-          Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+          Layer.provide(
+            Layer.merge(
+              Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
+              Layer.succeed(ClientThreadHandoff.ClientThreadHandoff, clientThreadHandoff),
+            ),
+          ),
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(SandboxService.SandboxService, sandboxService),

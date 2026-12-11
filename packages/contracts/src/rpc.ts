@@ -42,6 +42,14 @@ import {
   PeerLinkThreadReadError,
 } from "./peerLink.ts";
 import {
+  ThreadHandoffCompleteInput,
+  ThreadHandoffCompleteResult,
+  ThreadHandoffExportInput,
+  ThreadHandoffExportResult,
+  ThreadHandoffImportInput,
+  ThreadHandoffImportResult,
+} from "./threadHandoff.ts";
+import {
   ChatGptReconnectProfileInput,
   ChatGptReconnectProfile,
   ChatGptImportProfileInput,
@@ -672,6 +680,9 @@ export const WS_METHODS = {
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
+  threadHandoffExport: "threadHandoff.export",
+  threadHandoffImport: "threadHandoff.import",
+  threadHandoffComplete: "threadHandoff.complete",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -1126,6 +1137,24 @@ const WsThreadHandoffCancelRpc = Rpc.make(WS_METHODS.threadHandoffCancel, {
 const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({}),
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadHandoffExportRpc = Rpc.make(WS_METHODS.threadHandoffExport, {
+  payload: ThreadHandoffExportInput,
+  success: ThreadHandoffExportResult,
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadHandoffImportRpc = Rpc.make(WS_METHODS.threadHandoffImport, {
+  payload: ThreadHandoffImportInput,
+  success: ThreadHandoffImportResult,
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadHandoffCompleteRpc = Rpc.make(WS_METHODS.threadHandoffComplete, {
+  payload: ThreadHandoffCompleteInput,
+  success: ThreadHandoffCompleteResult,
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
@@ -2905,6 +2934,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
+  WsThreadHandoffExportRpc,
+  WsThreadHandoffImportRpc,
+  WsThreadHandoffCompleteRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,

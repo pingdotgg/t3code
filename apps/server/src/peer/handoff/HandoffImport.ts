@@ -35,8 +35,9 @@ export class HandoffImport extends Context.Service<
       readonly projectId: ProjectId;
       readonly repoRoot: string;
       readonly handoffId: string;
-      readonly uploadOwner: string;
+      readonly uploadOwner?: string | undefined;
       readonly fenced: boolean;
+      readonly branchConflict?: "refuse" | "fallback" | undefined;
       readonly bundle: NonNullable<OrchestratorMcpThreadImportInput["bundle"]>;
       readonly subagentBranches?: OrchestratorMcpThreadImportInput["subagentBranches"];
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
@@ -60,7 +61,10 @@ const make = Effect.gen(function* () {
         message: "The bundle must be a pending upload from t3_attachment_prepare_upload.",
       });
     }
-    if (!uploadOwners.owns(input.bundle.attachmentId, input.uploadOwner)) {
+    if (
+      input.uploadOwner !== undefined &&
+      !uploadOwners.owns(input.bundle.attachmentId, input.uploadOwner)
+    ) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
         message: "Only the caller that prepared a pending upload can import it.",
@@ -131,6 +135,7 @@ const make = Effect.gen(function* () {
           snapshot: input.bundle.snapshot,
           submodules,
           fenced: input.fenced,
+          ...(input.branchConflict === undefined ? {} : { branchConflict: input.branchConflict }),
           extras: input.subagentBranches,
         })
         .pipe(

@@ -272,7 +272,7 @@ export function useSandboxHostEnvironmentId(): EnvironmentId | null {
   return useAtomValue(sandboxHostEnvironmentIdAtom);
 }
 
-function readSandboxHostEnvironmentId(
+export function readSandboxHostEnvironmentId(
   excludeEnvironmentId?: EnvironmentId | null,
 ): EnvironmentId | null {
   if (excludeEnvironmentId === undefined || excludeEnvironmentId === null) {
@@ -619,6 +619,19 @@ export function useSandboxEnvironmentIds(
   localEnvironmentIdOverride?: EnvironmentId | null,
 ): ReadonlySet<EnvironmentId> {
   return useAtomValue(sandboxEnvironmentIdsAtomFamily(localEnvironmentIdOverride));
+}
+
+export function readCachedSandboxStatus(hostEnvironmentId: EnvironmentId | null) {
+  return hostEnvironmentId === null
+    ? null
+    : selectEnvironmentQueryData(
+        appAtomRegistry.get(
+          sandboxEnvironment.status({
+            environmentId: hostEnvironmentId,
+            input: EMPTY_SANDBOX_STATUS_INPUT,
+          }),
+        ),
+      );
 }
 
 export function readLastUsedNonSandboxEnvironmentId(): EnvironmentId | null {

@@ -71,11 +71,35 @@ describe("buildThreadActionMenuItems", () => {
       ...baseState,
       isRunning: true,
       canTurnIntoProject: true,
+      canMoveToNewSandbox: true,
+      canMoveToLocal: true,
+      moveToLocalLabel: "Move to Local",
       canContinueElsewhere: true,
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "move-to-new-sandbox")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "move-to-local")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+  });
+
+  it("includes enabled quick move actions when available and idle", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      canMoveToNewSandbox: true,
+      canMoveToLocal: true,
+      moveToLocalLabel: "Move to MacBook Pro",
+    });
+    expect(items.find((item) => item.id === "move-to-new-sandbox")).toMatchObject({
+      label: "Move to new sandbox",
+      icon: "box",
+      disabled: false,
+    });
+    expect(items.find((item) => item.id === "move-to-local")).toMatchObject({
+      label: "Move to MacBook Pro",
+      icon: "monitor-up",
+      disabled: false,
+    });
   });
 
   it("keeps archive (even while running) and delete enabled for deleted sandboxes without operate scope", () => {

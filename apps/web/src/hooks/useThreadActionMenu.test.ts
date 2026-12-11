@@ -145,6 +145,15 @@ vi.mock("./useSettings", () => ({
       timestampFormat: "12-hour",
     }),
 }));
+vi.mock("../state/threadMove", () => ({
+  readQuickThreadMoveActions: () => ({
+    canMoveToNewSandbox: false,
+    canMoveToLocal: false,
+    moveToLocalLabel: undefined,
+    moveToNewSandbox: () => recordEffect("move-to-new-sandbox"),
+    moveToLocal: () => recordEffect("move-to-local"),
+  }),
+}));
 vi.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,
   useThreadActions: () =>

@@ -84,6 +84,8 @@ export class ThreadImportService extends Context.Service<
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
+        readonly createdBy?: "user" | "agent" | undefined;
+        readonly creationSource?: OrchestrationV2AppThread["creationSource"] | undefined;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
       },
@@ -139,8 +141,8 @@ const make = Effect.gen(function* () {
           const workspace = input.workspace === undefined ? undefined : yield* input.workspace;
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
-            createdBy: "agent",
-            creationSource: "mcp",
+            createdBy: input.createdBy ?? "agent",
+            creationSource: input.creationSource ?? "mcp",
             id: threadId,
             projectId: input.projectId,
             title: input.title,

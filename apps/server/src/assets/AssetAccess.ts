@@ -643,6 +643,105 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
   },
 );
 
+const signAssetUrl = Effect.fn("AssetAccess.signAssetUrl")(function* (input: {
+  readonly resource: AssetResource;
+  readonly claims: AssetClaims;
+  readonly fileName: string;
+  readonly sourcePath?: string | undefined;
+  readonly imageDimensions?: ImageDimensions | null | undefined;
+  readonly fileRevision?: string | undefined;
+}) {
+  const encodedPayload = base64UrlEncode(encodeAssetClaims(input.claims));
+  const signer = yield* AssetSigner.AssetSigner;
+  const signature = yield* signer
+    .sign(encodedPayload)
+    .pipe(
+      Effect.mapError((cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause })),
+    );
+  const token = `${encodedPayload}.${signature}`;
+  const mcpAppDocumentProof =
+    input.claims.kind === "attachment" && input.claims.mcpAppDocumentId !== undefined
+      ? yield* signer
+          .sign(`mcp-app-document:${encodedPayload}`)
+          .pipe(
+            Effect.mapError(
+              (cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause }),
+            ),
+          )
+      : undefined;
+  return {
+    relativeUrl: `${ASSET_ROUTE_PREFIX}/${token}/${encodeURIComponent(input.fileName)}`,
+    expiresAt: input.claims.expiresAt,
+    ...(input.sourcePath !== undefined ? { sourcePath: input.sourcePath } : {}),
+    ...(input.imageDimensions != null ? { imageDimensions: input.imageDimensions } : {}),
+    ...(input.fileRevision !== undefined ? { fileRevision: input.fileRevision } : {}),
+    ...(mcpAppDocumentProof !== undefined ? { mcpAppDocumentProof } : {}),
+  };
+});
+
+/** Signs an attachment asset download URL without workspace/source-control dependencies. */
+export const issueAttachmentAssetUrl = Effect.fn("AssetAccess.issueAttachmentAssetUrl")(function* (
+  resource: Extract<AssetResource, { _tag: "attachment" }>,
+) {
+  const config = yield* ServerConfig.ServerConfig;
+  const attachmentPath = resolveAttachmentPathById({
+    attachmentsDir: config.attachmentsDir,
+    attachmentId: resource.attachmentId,
+  });
+  if (!attachmentPath) {
+    return yield* new AssetAttachmentNotFoundError({ resource });
+  }
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let expiresAt = (yield* Clock.currentTimeMillis) + ASSET_TOKEN_TTL_MS;
+  const extension = parseAttachmentFileExtension(resource.attachmentId);
+  const isGenericFile = extension !== null;
+  const videoMimeType = resource.mimeType?.split(";", 1)[0]?.trim() ?? "";
+  const isVideo = INLINE_VIDEO_MIME_TYPE_PATTERN.test(videoMimeType);
+  const inlinePreviewMimeType =
+    resource.disposition === "inline" && extension !== null
+      ? inlinePreviewMimeTypeForExtension(extension)
+      : undefined;
+  const imageDimensions = !isGenericFile
+    ? yield* fileSystem.realPath(attachmentPath).pipe(
+        Effect.flatMap(readImageDimensionsFromHeader),
+        Effect.orElseSucceed(() => null),
+      )
+    : null;
+  const download = isGenericFile && !isVideo && inlinePreviewMimeType === undefined;
+  // A client-named type is kept only where it cannot make the bytes render as a document.
+  const mimeType =
+    inlinePreviewMimeType ?? (isVideo ? videoMimeType : download ? resource.mimeType : undefined);
+  if (mimeType === "text/html") {
+    // Stable URLs let immutable HTML reloads hit the cache; image retries need fresh URLs.
+    expiresAt =
+      Math.ceil(expiresAt / HTML_ATTACHMENT_TOKEN_BUCKET_MS) * HTML_ATTACHMENT_TOKEN_BUCKET_MS;
+  }
+  const claims: AssetClaims = {
+    version: 1,
+    kind: "attachment",
+    attachmentId: resource.attachmentId,
+    ...(download ? { download: true } : {}),
+    ...(resource.fileName !== undefined ? { fileName: resource.fileName } : {}),
+    ...(mimeType !== undefined ? { mimeType } : {}),
+    ...(resource.renderIntent === "mcp-app" && inlinePreviewMimeType === "text/html"
+      ? {
+          renderIntent: "mcp-app" as const,
+          ...(resource.mcpAppDocumentId !== undefined
+            ? { mcpAppDocumentId: resource.mcpAppDocumentId }
+            : {}),
+        }
+      : {}),
+    expiresAt,
+  };
+  return yield* signAssetUrl({
+    resource,
+    claims,
+    fileName: resource.fileName ?? path.basename(attachmentPath),
+    imageDimensions,
+  });
+});
+
 export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (input: {
   readonly resource: AssetResource;
   readonly workspaceRoot?: string;
@@ -759,56 +858,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileRevision = finalized.fileRevision;
       break;
     }
-    case "attachment": {
-      const config = yield* ServerConfig.ServerConfig;
-      const attachmentPath = resolveAttachmentPathById({
-        attachmentsDir: config.attachmentsDir,
-        attachmentId: input.resource.attachmentId,
-      });
-      if (!attachmentPath) {
-        return yield* new AssetAttachmentNotFoundError({
-          resource: input.resource,
-        });
-      }
-      const extension = parseAttachmentFileExtension(input.resource.attachmentId);
-      const isGenericFile = extension !== null;
-      const videoMimeType = input.resource.mimeType?.split(";", 1)[0]?.trim() ?? "";
-      const isVideo = INLINE_VIDEO_MIME_TYPE_PATTERN.test(videoMimeType);
-      const inlinePreviewMimeType =
-        input.resource.disposition === "inline" && extension !== null
-          ? inlinePreviewMimeTypeForExtension(extension)
-          : undefined;
-      if (!isGenericFile) {
-        imageDimensions = yield* fileSystem.realPath(attachmentPath).pipe(
-          Effect.flatMap(readImageDimensionsFromHeader),
-          Effect.orElseSucceed(() => null),
-        );
-      }
-      const download = isGenericFile && !isVideo && inlinePreviewMimeType === undefined;
-      // A client-named type is kept only where it cannot make the bytes render as a document.
-      const mimeType =
-        inlinePreviewMimeType ??
-        (isVideo ? videoMimeType : download ? input.resource.mimeType : undefined);
-      claims = {
-        version: 1,
-        kind: "attachment",
-        attachmentId: input.resource.attachmentId,
-        ...(download ? { download: true } : {}),
-        ...(input.resource.fileName !== undefined ? { fileName: input.resource.fileName } : {}),
-        ...(mimeType !== undefined ? { mimeType } : {}),
-        ...(input.resource.renderIntent === "mcp-app" && inlinePreviewMimeType === "text/html"
-          ? {
-              renderIntent: "mcp-app" as const,
-              ...(input.resource.mcpAppDocumentId !== undefined
-                ? { mcpAppDocumentId: input.resource.mcpAppDocumentId }
-                : {}),
-            }
-          : {}),
-        expiresAt,
-      };
-      fileName = input.resource.fileName ?? path.basename(attachmentPath);
-      break;
-    }
+    case "attachment":
+      return yield* issueAttachmentAssetUrl(input.resource);
     case "project-favicon": {
       const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
         Effect.mapError(
@@ -993,38 +1044,14 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       PROJECT_FAVICON_TOKEN_BUCKET_MS;
     claims = { ...claims, expiresAt };
   }
-  if (claims.kind === "attachment" && claims.mimeType === "text/html") {
-    // Stable URLs let immutable HTML reloads hit the cache; image retries need fresh URLs.
-    expiresAt =
-      Math.ceil(expiresAt / HTML_ATTACHMENT_TOKEN_BUCKET_MS) * HTML_ATTACHMENT_TOKEN_BUCKET_MS;
-    claims = { ...claims, expiresAt };
-  }
-  const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
-  const signer = yield* AssetSigner.AssetSigner;
-  const signature = yield* signer
-    .sign(encodedPayload)
-    .pipe(
-      Effect.mapError((cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause })),
-    );
-  const token = `${encodedPayload}.${signature}`;
-  const mcpAppDocumentProof =
-    claims.kind === "attachment" && claims.mcpAppDocumentId !== undefined
-      ? yield* signer
-          .sign(`mcp-app-document:${encodedPayload}`)
-          .pipe(
-            Effect.mapError(
-              (cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause }),
-            ),
-          )
-      : undefined;
-  return {
-    relativeUrl: `${ASSET_ROUTE_PREFIX}/${token}/${encodeURIComponent(fileName)}`,
-    expiresAt,
-    ...(sourcePath !== undefined ? { sourcePath } : {}),
-    ...(imageDimensions !== null ? { imageDimensions } : {}),
-    ...(fileRevision !== undefined ? { fileRevision } : {}),
-    ...(mcpAppDocumentProof !== undefined ? { mcpAppDocumentProof } : {}),
-  };
+  return yield* signAssetUrl({
+    resource: input.resource,
+    claims,
+    fileName,
+    sourcePath,
+    imageDimensions,
+    fileRevision,
+  });
 });
 
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
