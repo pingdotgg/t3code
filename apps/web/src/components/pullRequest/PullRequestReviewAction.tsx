@@ -32,6 +32,7 @@ export function PullRequestReviewAction({
   headSha,
   term,
   viewerReview,
+  reviewsReadAt,
   emphasized,
   onFinishReview,
   onApproved,
@@ -42,6 +43,8 @@ export function PullRequestReviewAction({
   headSha: string | undefined;
   term: ChangeRequestTermKind;
   viewerReview: "approve" | "approved";
+  /** When the reviews behind `viewerReview` were read. */
+  reviewsReadAt: number;
   /** False when an available merge already owns the header's filled button. */
   emphasized: boolean;
   onFinishReview: () => void;
@@ -50,12 +53,15 @@ export function PullRequestReviewAction({
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const [pending, setPending] = useState(false);
-  // The head this viewer just approved, shown as approved until the refreshed reviews say so.
-  const [approvedHead, setApprovedHead] = useState<{ readonly sha: string | undefined } | null>(
-    null,
-  );
-  // Once the host confirms, or the head moves, the host's answer wins again.
-  if (approvedHead !== null && (viewerReview === "approved" || approvedHead.sha !== headSha)) {
+  // The head this viewer just approved, shown as approved until the next reviews read lands.
+  const [approvedHead, setApprovedHead] = useState<{
+    readonly sha: string | undefined;
+    readonly readAt: number;
+  } | null>(null);
+  if (
+    approvedHead !== null &&
+    (approvedHead.readAt !== reviewsReadAt || approvedHead.sha !== headSha)
+  ) {
     setApprovedHead(null);
   }
   const pendingComments = usePendingReviewComments(reference);
@@ -133,7 +139,7 @@ export function PullRequestReviewAction({
         ),
       });
     } else {
-      setApprovedHead({ sha: headSha });
+      setApprovedHead({ sha: headSha, readAt: reviewsReadAt });
       toastManager.add({ type: "success", title: reviewSubmittedTitle("approve", term) });
     }
     onApproved();
