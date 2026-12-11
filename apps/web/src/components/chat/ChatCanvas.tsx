@@ -173,6 +173,33 @@ export function ChatCanvas({
     detailsCardPlacement: model.detailsCardPlacement,
   };
   const { layout } = context;
+  const { insetStart, insetEnd } = layout.chat;
+  const laneBeforeRef = useRef<{ cardOpen: boolean; start: number; end: number } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the DOM lane when the details card opens or closes; resizes keep updating it directly
+  useLayoutEffect(() => {
+    const before = laneBeforeRef.current;
+    laneBeforeRef.current = { cardOpen: detailsCardInlineOpen, start: insetStart, end: insetEnd };
+    const element = elementRef.current;
+    if (
+      !element ||
+      !before ||
+      before.cardOpen === detailsCardInlineOpen ||
+      (before.start === insetStart && before.end === insetEnd) ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+    element.animate(
+      [
+        {
+          "--chat-lane-inset-start": `${before.start}px`,
+          "--chat-lane-inset-end": `${before.end}px`,
+        },
+        { "--chat-lane-inset-start": `${insetStart}px`, "--chat-lane-inset-end": `${insetEnd}px` },
+      ],
+      { duration: 200, easing: "ease-out" },
+    );
+  }, [detailsCardInlineOpen, insetStart, insetEnd]);
   const frame = layout.overlapsChat ? layout.frame : null;
   const height = model.container.height;
   // A floating preview over the lower half of the chat covers the timeline's last rows.

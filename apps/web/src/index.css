@@ -9,6 +9,19 @@
   initial-value: 0px;
 }
 
+/* Registered so the chat lane can glide when the thread details card opens or closes. */
+@property --chat-lane-inset-start {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --chat-lane-inset-end {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
