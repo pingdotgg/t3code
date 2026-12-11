@@ -39,10 +39,14 @@ const paintedFrames = (count: number) =>
         return Effect.sync(() => cancelAnimationFrame(handle));
       });
 
-/** What one popup needs to know of the shared one: another took it, or holds it on its way. */
+/**
+ * What one popup needs to know of the shared one: another took it, holds it on its way, or waits
+ * for it, so a popup closing now hands it straight on.
+ */
 export interface HoverGroupView {
   readonly replaced: boolean;
   readonly held: boolean;
+  readonly queued: boolean;
 }
 
 const make = () => {
@@ -51,6 +55,7 @@ const make = () => {
   let traveling = false;
   let lastClosedAt = Number.NEGATIVE_INFINITY;
   const leaving = new Map<string, Deferred.Deferred<void>>();
+  const waiting = new Set<string>();
   const listeners = new Set<() => void>();
   const changed = () => {
     for (const listener of listeners) listener();
@@ -58,6 +63,7 @@ const make = () => {
   const viewOf = (id: string): HoverGroupView => ({
     replaced: current !== null && current !== id,
     held: traveling && current !== null && current !== id,
+    queued: waiting.size > (waiting.has(id) ? 1 : 0),
   });
   const release = (id: string) =>
     Clock.currentTimeMillis.pipe(
@@ -125,19 +131,30 @@ const make = () => {
       traveling = next;
       changed();
     },
-    /** `id`'s own view of the shared popup, only when it changes. */
-    watch: (id: string) =>
+    /** `id`'s own view of the shared popup, only when it changes, while it shows or `waits`. */
+    watch: (id: string, waits: boolean) =>
       Stream.callback<HoverGroupView>((queue) =>
         Effect.acquireRelease(
           Effect.sync(() => {
             const listener = () => Queue.offerUnsafe(queue, viewOf(id));
             listeners.add(listener);
-            listener();
+            if (waits) {
+              waiting.add(id);
+              changed();
+            } else listener();
             return listener;
           }),
-          (listener) => Effect.sync(() => listeners.delete(listener)),
+          (listener) =>
+            Effect.sync(() => {
+              listeners.delete(listener);
+              if (waits && waiting.delete(id)) changed();
+            }),
         ),
-      ).pipe(Stream.changesWith((a, b) => a.replaced === b.replaced && a.held === b.held)),
+      ).pipe(
+        Stream.changesWith(
+          (a, b) => a.replaced === b.replaced && a.held === b.held && a.queued === b.queued,
+        ),
+      ),
   };
 };
 
@@ -186,9 +203,9 @@ export const watchHover = (id: string, showing: boolean) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const group = yield* HoverGroup;
-      if (!showing) return group.watch(id);
+      if (!showing) return group.watch(id, true);
       yield* group.show(id);
-      return group.watch(id).pipe(Stream.ensuring(group.release(id)));
+      return group.watch(id, false).pipe(Stream.ensuring(group.release(id)));
     }),
   );
 

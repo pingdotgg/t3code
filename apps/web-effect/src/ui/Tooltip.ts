@@ -141,7 +141,7 @@ const RootMessage = UiSchema.TaggedEnum({
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: {},
   Claimed: { opened: Schema.Boolean },
-  ChangedHover: { replaced: Schema.Boolean, held: Schema.Boolean },
+  ChangedHover: { replaced: Schema.Boolean, held: Schema.Boolean, queued: Schema.Boolean },
   DepartedTrigger: {},
   ReachedPopup: {},
   LeftSafePolygon: {},
@@ -179,12 +179,20 @@ export const Root = Html.component({
     hovered: Schema.Boolean,
     waiting: Schema.Boolean,
     replaced: Schema.Boolean,
+    queued: Schema.Boolean,
   }),
   message: RootMessage,
   events: TooltipEvents,
   restore: false,
 }).make({
-  init: () => ({ self: null, traveling: false, hovered: false, waiting: false, replaced: false }),
+  init: () => ({
+    self: null,
+    traveling: false,
+    hovered: false,
+    waiting: false,
+    replaced: false,
+    queued: false,
+  }),
   update: {
     RequestedOpenTooltip: ($, { id }) =>
       $.props.open || $.props.disabled === true
@@ -212,16 +220,16 @@ export const Root = Html.component({
           : $.evolve({ hovered, waiting: false }).run(Command.interrupt(ClaimHover)),
     // Another popup took over: this one closes, and waits for its turn while still hovered. A
     // waiting one opens once the shared popup is free.
-    ChangedHover: ($, { replaced, held }) =>
+    ChangedHover: ($, { replaced, held, queued }) =>
       $.props.open && replaced
-        ? $.evolve({ traveling: false, waiting: $.model.hovered, replaced: true }).emit(
+        ? $.evolve({ traveling: false, waiting: $.model.hovered, replaced: true, queued }).emit(
             TooltipEvents.RequestedClose(),
           )
         : $.model.waiting && !replaced && !held && $.model.self !== null
           ? $.model.hovered
-            ? $.run(claim($.model.self, 0))
-            : $.evolve({ waiting: false })
-          : $.model,
+            ? $.evolve({ queued }).run(claim($.model.self, 0))
+            : $.evolve({ waiting: false, queued })
+          : $.evolve({ queued }),
     DepartedTrigger: ($) =>
       !$.props.open
         ? $.model
@@ -255,8 +263,9 @@ export const Root = Html.component({
     const tripId = p.id("hover-intent");
     // A popup another one took over goes at once, as apps/web's one popup moves to the next. It
     // hides as soon as it learns, not when its parent closes it, so it never paints beside the next.
-    const handOff = p.part("div", (b, replaced: boolean) =>
-      replaced
+    // One that closes while another waits for the shared popup goes at once too.
+    const handOff = p.part("div", (b, hide: boolean) =>
+      hide
         ? b.forward((node) =>
             node.attr(
               "style",
@@ -306,7 +315,7 @@ export const Root = Html.component({
         popup: View.wrapPart(tooltip.popup, <B extends View.PartTarget<"div">>(builder: B) =>
           handOff(
             tooltip.open ? trackTrip(tooltip.popup(builder)) : tooltip.popup(builder),
-            model.replaced,
+            model.replaced || (!tooltip.open && model.queued),
           ),
         ),
       }),
@@ -316,7 +325,7 @@ export const Root = Html.component({
 
 const SelfMessage = UiSchema.TaggedEnum({
   Claimed: { opened: Schema.Boolean },
-  ChangedHover: { replaced: Schema.Boolean, held: Schema.Boolean },
+  ChangedHover: { replaced: Schema.Boolean, held: Schema.Boolean, queued: Schema.Boolean },
   DepartedTrigger: {},
   ReachedPopup: {},
   LeftSafePolygon: {},
@@ -450,6 +459,7 @@ export const Self = Html.component({
     inArea: Schema.optional(Schema.Boolean),
     waiting: Schema.optional(Schema.Boolean),
     replaced: Schema.optional(Schema.Boolean),
+    queued: Schema.optional(Schema.Boolean),
     instant: Schema.optional(Schema.NullOr(Schema.Literals(["focus", "delay", "dismiss"]))),
     placement: Schema.optional(Schema.NullOr(Positioning.Placement)),
   }),
@@ -523,7 +533,7 @@ export const Self = Html.component({
       $.model.focused !== true
         ? $.evolve({ open: false, traveling: false, instant: null })
         : $.model,
-    ChangedHover: ($, { replaced, held }) =>
+    ChangedHover: ($, { replaced, held, queued }) =>
       $.model.open && replaced
         ? $.evolve({
             open: false,
@@ -531,12 +541,13 @@ export const Self = Html.component({
             inArea: false,
             waiting: $.model.hovered === true,
             replaced: true,
+            queued,
           }).run(Command.interrupt(WaitBeforeClosingSelf))
         : $.model.waiting === true && !replaced && !held && $.model.self != null
           ? $.model.hovered === true
-            ? $.run(claimSelf($.model.self, 0))
-            : $.evolve({ waiting: false })
-          : $.model,
+            ? $.evolve({ queued }).run(claimSelf($.model.self, 0))
+            : $.evolve({ waiting: false, queued })
+          : $.evolve({ queued }),
     DepartedTrigger: ($) =>
       !$.model.open
         ? $.model
@@ -663,7 +674,8 @@ export const Self = Html.component({
           }).pipe(Mount.map(selfFromHoverIntent)),
         );
       }
-      return model.replaced === true
+      // One another took over, or that closes while another waits for its turn, goes at once.
+      return model.replaced === true || model.queued === true
         ? base.forward((node) =>
             node.attr("style", withStyle(node.elementAttrs.style, "transition:none")),
           )

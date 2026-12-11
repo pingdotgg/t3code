@@ -38,7 +38,7 @@ const RootMessage = UiSchema.TaggedEnum({
     triggerId: Schema.NullOr(Schema.String),
     reason: PreviewCardOpenReason,
   },
-  ChangedHover: { replaced: Schema.Boolean, held: Schema.Boolean },
+  ChangedHover: { replaced: Schema.Boolean, held: Schema.Boolean, queued: Schema.Boolean },
   FoundHovered: { triggerId: Schema.String, hovered: Schema.Boolean },
   DepartedTrigger: {},
   ReachedPopup: {},
@@ -90,12 +90,20 @@ export const Root = Html.component({
     traveling: Schema.Boolean,
     waiting: Schema.NullOr(Schema.String),
     replaced: Schema.Boolean,
+    queued: Schema.Boolean,
   }),
   message: RootMessage,
   events: PreviewCardEvents,
   restore: false,
 }).make({
-  init: () => ({ self: null, onTrigger: false, traveling: false, waiting: null, replaced: false }),
+  init: () => ({
+    self: null,
+    onTrigger: false,
+    traveling: false,
+    waiting: null,
+    replaced: false,
+    queued: false,
+  }),
   update: {
     // A hover that switches triggers arrives in the same pointer event that leaves the old one,
     // before the verdict on that leave: the verdict hands the card over instead. A verdict reached
@@ -141,23 +149,24 @@ export const Root = Html.component({
       ),
     // Another popup took over: the card closes, keeping its row's turn. Once the shared popup is
     // free, a row still under the pointer gets the card back, as apps/web's hovered ancestor does.
-    ChangedHover: ($, { replaced, held }) =>
+    ChangedHover: ($, { replaced, held, queued }) =>
       $.props.open && replaced
         ? $.evolve({
             onTrigger: false,
             traveling: false,
             waiting: $.props.triggerId ?? null,
             replaced: true,
+            queued,
           }).emit(PreviewCardEvents.RequestedClose({ reason: "trigger-hover" }))
         : $.model.waiting !== null && !replaced && !held
-          ? $.run(
+          ? $.evolve({ queued }).run(
               IsHovered.make({ id: $.model.waiting }).pipe(
                 Command.map((hovered) =>
                   RootMessage.FoundHovered({ triggerId: $.model.waiting ?? "", hovered }),
                 ),
               ),
             )
-          : $.model,
+          : $.evolve({ queued }),
     FoundHovered: ($, { triggerId, hovered }) =>
       $.model.waiting !== triggerId || $.props.open
         ? $.model
@@ -207,9 +216,10 @@ export const Root = Html.component({
     const hoverId = p.id("hover-intent");
     // A card another popup took over goes at once, as apps/web's one popup moves to the next. It
     // hides as soon as it learns, not when its parent closes it: the kit keeps a closed card opaque
-    // until its exit starts, a frame the next popup can already show in.
-    const handOff = p.part("div", (b, replaced: boolean) =>
-      replaced
+    // until its exit starts, a frame the next popup can already show in. One that closes while
+    // another waits for the shared popup goes at once too.
+    const handOff = p.part("div", (b, hide: boolean) =>
+      hide
         ? b.forward((node) =>
             node.attr(
               "style",
@@ -255,7 +265,7 @@ export const Root = Html.component({
               active === null
                 ? previewCard.popup(builder)
                 : trackTrip(previewCard.popup(builder), active),
-              model.replaced,
+              model.replaced || (active === null && model.queued),
             ),
           ),
         };
