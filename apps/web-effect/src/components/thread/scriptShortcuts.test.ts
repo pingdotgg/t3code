@@ -139,6 +139,7 @@ it("a thread runs a shortcut's script and remembers it for the scripts row", () 
   });
   s.shared(StoredLastInvokedScripts, { "project-1": "dev" })
     .keepPending("config")
+    .keepPending("serverOrigin")
     .keepPending("settings")
     .loaded("worktreeSetup", null)
     .loaded("childInputs", [])

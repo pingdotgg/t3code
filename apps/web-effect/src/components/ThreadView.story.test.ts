@@ -96,6 +96,7 @@ describe("ThreadView", () => {
       const s = yield* Story.make(ThreadView, props);
       s.given((model) => ({ ...model, findOpen: true }))
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
@@ -140,6 +141,7 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
@@ -159,6 +161,7 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
@@ -183,6 +186,7 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
+        .keepPending("serverOrigin")
         .loaded("childInputs", [])
         .loaded("childInputs", [])
         .keepPending("settings")
@@ -216,6 +220,7 @@ describe("ThreadView", () => {
         .loaded("childInputs", [])
         .keepPending("settings")
         .keepPending("config")
+        .keepPending("serverOrigin")
         .loaded("thread", resumable)
         .send(ThreadViewMessage.RequestedResumeComposer())
         .expectExact(
@@ -239,6 +244,7 @@ describe("ThreadView", () => {
           .loaded("childInputs", [])
           .keepPending("settings")
           .keepPending("config")
+          .keepPending("serverOrigin")
           .loaded("thread", snapshot([["m-1", "hello"]]))
           .send(
             ThreadViewMessage.ReceivedRequest({
@@ -273,6 +279,7 @@ describe("ThreadView", () => {
         .loaded("childInputs", [])
         .given((model) => ({ ...model, findOpen: true, findQuery: "hello" }))
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.ToggledFind());
@@ -285,6 +292,7 @@ describe("ThreadView", () => {
         .loaded("childInputs", [])
         .given((model) => ({ ...model, findOpen: true, findQuery: "hello" }))
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.PressedCloseFind());
@@ -301,6 +309,7 @@ describe("ThreadView", () => {
         .loaded("childInputs", [])
         .given((model) => ({ ...model, findOpen: true }))
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "a needle"]]))
         .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }));
@@ -328,6 +337,7 @@ describe("ThreadView", () => {
         s.loaded("worktreeSetup", null)
           .loaded("childInputs", [])
           .keepPending("config")
+          .keepPending("serverOrigin")
           .keepPending("settings")
           .loaded("thread", snapshot([["m-1", "hello"]]))
           // The first revision seen is the one the status was read under.
@@ -353,6 +363,7 @@ describe("ThreadView", () => {
         .loaded("childInputs", [])
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.PressedStartRename())
@@ -395,6 +406,7 @@ describe("ThreadView", () => {
         .loaded("childInputs", [])
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.ReceivedOperateAccess({ granted: false }))
@@ -411,6 +423,7 @@ describe("ThreadView", () => {
         .loaded("childInputs", [])
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadArchive: true })
         .send(ThreadViewMessage.PickedThreadAction({ value: "archive" }))
@@ -431,6 +444,7 @@ describe("ThreadView", () => {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("childInputs", [])
@@ -444,6 +458,7 @@ describe("ThreadView", () => {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("childInputs", [])
@@ -473,6 +488,7 @@ describe("ThreadView", () => {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("childInputs", [])
@@ -493,6 +509,7 @@ describe("ThreadView", () => {
       const s = yield* Story.make(ThreadView, props);
       s.given((model) => ({ ...model, findOpen: true }))
         .loaded("worktreeSetup", null)
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded(
           "thread",
@@ -519,6 +536,7 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded(
           "thread",
@@ -565,6 +583,7 @@ describe("ThreadView", () => {
           "cafe",
         );
         s.loaded("worktreeSetup", null)
+          .keepPending("serverOrigin")
           .keepPending("settings")
           .loaded(
             "thread",
@@ -601,6 +620,7 @@ describe("ThreadView", () => {
         s.loaded("worktreeSetup", null)
           .loaded("childInputs", [])
           .keepPending("config")
+          .keepPending("serverOrigin")
           .keepPending("settings")
           .loaded("thread", snapshot([["m-1", "hello"]]))
           .send(
@@ -636,6 +656,7 @@ describe("ThreadView", () => {
         s.loaded("worktreeSetup", null)
           .loaded("childInputs", [])
           .keepPending("config")
+          .keepPending("serverOrigin")
           .keepPending("settings")
           .loaded("thread", snapshot([["m-1", "hello"]]))
           .send(ThreadViewMessage.ObservedProactiveSubagents({ key: null, activeKey: null }))
@@ -678,6 +699,7 @@ describe("ThreadView", () => {
       s.loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.StartedSideChat({ threadId: sideChat }))
@@ -713,6 +735,7 @@ describe("ThreadView", () => {
           Effect.map(Story.make(ThreadView, props), (s) =>
             s
               .loaded("worktreeSetup", null)
+              .keepPending("serverOrigin")
               .loaded("childInputs", [])
               .keepPending("settings")
               .loaded("config", config)
@@ -758,6 +781,7 @@ describe("ThreadView", () => {
       s.loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", DEFAULT_CLIENT_SETTINGS)
         .send(ThreadViewMessage.PressedOpenSideThread({ threadId: child }))
@@ -769,6 +793,7 @@ describe("ThreadView", () => {
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, sideThreadOpenTarget: "main" })
         .send(ThreadViewMessage.PressedOpenSideThread({ threadId: child }))
@@ -784,6 +809,7 @@ describe("ThreadView", () => {
         Effect.map(Story.make(ThreadView, props), (s) =>
           s
             .loaded("worktreeSetup", null)
+            .keepPending("serverOrigin")
             .loaded("childInputs", [])
             .loaded("config", ServerConfigFixtures.serverConfig())
             .loaded("thread", snapshot([["m-1", "hello"]]))
@@ -821,6 +847,7 @@ describe("ThreadView", () => {
       const second = ThreadId.make("thread-child-2");
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
+        .keepPending("serverOrigin")
         .loaded("childInputs", [])
         .loaded("config", ServerConfigFixtures.serverConfig())
         .loaded("thread", snapshot([["m-1", "hello"]]))
@@ -845,6 +872,7 @@ describe("ThreadView", () => {
         s.loaded("worktreeSetup", null)
           .loaded("childInputs", [])
           .keepPending("config")
+          .keepPending("serverOrigin")
           .loaded("thread", snapshot([["m-1", "hello"]]))
           .loaded("settings", DEFAULT_CLIENT_SETTINGS)
           .send(ThreadViewMessage.ResolvedRelatedThread({ threadId: child, open: "gone" }))
@@ -874,6 +902,7 @@ describe("ThreadView", () => {
       s.loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", DEFAULT_CLIENT_SETTINGS)
         .send(ThreadViewMessage.PressedOpenSideThread({ threadId: child, intent: "alternate" }))
@@ -885,6 +914,7 @@ describe("ThreadView", () => {
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, sideThreadOpenTarget: "main" })
         .send(ThreadViewMessage.PressedOpenSideThread({ threadId: child, intent: "alternate" }))
@@ -920,6 +950,7 @@ describe("ThreadView", () => {
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", DEFAULT_CLIENT_SETTINGS)
         .send(ThreadViewMessage.PressedOpenLinkedThread({ target, intent: "primary" }))
@@ -936,6 +967,7 @@ describe("ThreadView", () => {
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, sideThreadOpenTarget: "main" })
         .send(ThreadViewMessage.PressedOpenLinkedThread({ target, intent: "alternate" }))
@@ -955,6 +987,7 @@ describe("ThreadView", () => {
         .loaded("childInputs", [])
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadDelete: false })
         .send(ThreadViewMessage.PickedThreadAction({ value: "delete" }))
@@ -967,6 +1000,7 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .keepPending("thread")
         .loaded("worktreeSetup", null)
@@ -997,6 +1031,7 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .keepPending("thread")
         .loaded("worktreeSetup", null)
@@ -1017,6 +1052,7 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .keepPending("thread")
         .loaded("worktreeSetup", null)
@@ -1042,6 +1078,7 @@ describe("ThreadView floating browser", () => {
       s
         .given((model) => ({ ...model, floatingPreviewTabId: "tab-1" }))
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
@@ -1089,6 +1126,7 @@ describe("ThreadView timeline follow", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .keepPending("worktreeSetup")
         .keepPending("childInputs")
@@ -1116,6 +1154,7 @@ describe("ThreadView timeline follow", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .keepPending("worktreeSetup")
         .keepPending("childInputs")
@@ -1130,6 +1169,7 @@ describe("ThreadView timeline follow", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .keepPending("worktreeSetup")
         .keepPending("childInputs")
@@ -1150,6 +1190,7 @@ describe("ThreadView timeline follow", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .keepPending("worktreeSetup")
         .keepPending("childInputs")
@@ -1177,6 +1218,7 @@ describe("ThreadView timeline follow", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .keepPending("worktreeSetup")
         .keepPending("childInputs")
@@ -1211,6 +1253,7 @@ describe("ThreadView citations", () => {
       };
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .keepPending("worktreeSetup")
         .keepPending("childInputs")
@@ -1272,6 +1315,7 @@ describe("ThreadView branch change", () => {
       s.loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", onBranch("feature"))
         .loaded("checkout", checkout("main", false))
@@ -1289,6 +1333,7 @@ describe("ThreadView branch change", () => {
       s.loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", onBranch("feature"))
         .loaded("checkout", checkout("main", true))
@@ -1321,6 +1366,7 @@ describe("ThreadView branch change", () => {
       s.loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", onBranch("feature"))
         .loaded("checkout", checkout("main", false))
@@ -1350,6 +1396,7 @@ describe("ThreadView branch change", () => {
       s.loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", onBranch("feature"))
         .loaded("checkout", checkout("main", false))
@@ -1385,6 +1432,7 @@ describe("ThreadView handoff", () => {
       s.loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.PressedHandoffAction({ action: "cancel" }))
@@ -1412,6 +1460,7 @@ describe("ThreadView handoff", () => {
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.DismissedHandoff({ handoffId: "handoff-1" }))
@@ -1430,6 +1479,7 @@ describe("ThreadView handoff", () => {
       s.loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.PressedHandoffAction({ action: "retry" }))
@@ -1456,6 +1506,7 @@ describe("ThreadView handoff", () => {
       s.loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("config")
+        .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.PressedHandoffAction({ action: "open" }))
@@ -1492,6 +1543,7 @@ describe("ThreadView progressive find", () => {
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("settings")
+        .keepPending("serverOrigin")
         .loaded(
           "config",
           ServerConfigFixtures.serverConfig({
@@ -1558,6 +1610,7 @@ describe("ThreadView progressive find", () => {
           .loaded("worktreeSetup", null)
           .loaded("childInputs", [])
           .keepPending("config")
+          .keepPending("serverOrigin")
           .keepPending("settings")
           .loaded("thread", snapshot([["m-1", "hello"]])),
       );
@@ -1613,6 +1666,7 @@ describe("ThreadView progressive find", () => {
             s.loaded("worktreeSetup", null)
               .loaded("childInputs", [])
               .keepPending("config")
+              .keepPending("serverOrigin")
               .keepPending("settings")
               .loaded(
                 "thread",

@@ -103,6 +103,7 @@ it.effect("a thread where Claude's resume compaction was refused saves it for it
       theme: "dark" as const,
     });
     s.keepPending("config")
+      .keepPending("serverOrigin")
       .keepPending("settings")
       .loaded("worktreeSetup", null)
       .loaded("childInputs", [])
