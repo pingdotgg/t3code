@@ -434,6 +434,8 @@ function makeOutcomeCheck(
   turnStartIndex = baseline.startIndex,
 ): PromptOutcomeCheck {
   let observed: PromptBaseline | undefined;
+  let checked = false;
+  let fileMismatched = false;
   const { root, identity, startIndex } = baseline;
   const check = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
@@ -456,6 +458,8 @@ function makeOutcomeCheck(
           Effect.orElseSucceed(() => undefined),
         )
       : undefined;
+    checked = true;
+    if (after !== undefined && !sameFile) fileMismatched = true;
     if (step !== undefined && after !== undefined) {
       observed = { ...baseline, identity: after.info, startIndex: step?.index ?? startIndex };
     }
@@ -471,7 +475,7 @@ function makeOutcomeCheck(
   });
   const withHandoff = Object.assign(check, {
     afterLastCheck: () =>
-      observed === undefined ? undefined : makeOutcomeCheck(observed, segments),
+      !checked || fileMismatched ? undefined : makeOutcomeCheck(observed ?? baseline, segments),
   });
   promptBaselines.set(withHandoff, baseline);
   return withHandoff;

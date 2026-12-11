@@ -2198,8 +2198,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const hasActiveBufferedWake = Effect.fn("Orchestrator.hasActiveBufferedWake")(function* (
     threadId: ThreadId,
   ) {
-    const run = yield* projectionStore.getLatestQuotaRelevantRun(threadId);
-    if (run === null || !isActiveRun(run)) return false;
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+      recentCommandRuns: { keepRunIds: [], omitOlderCompletedRuns: true },
+    });
+    const run = latestExecutedRun(runs);
+    if (run === null || (!isActiveRun(run) && !(yield* awaitsCheckpointCapture(run)))) {
+      return false;
+    }
     const messages = yield* projectionStore.getMessagesById(threadId, [run.userMessageId]);
     const message = messages.get(run.userMessageId);
     return message !== undefined && isBufferedProviderNotification(message);

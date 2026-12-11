@@ -6069,6 +6069,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND json_extract(wake.payload_json, '$.creationSource') = 'provider'
             AND json_type(wake.payload_json, '$.notification') IS NOT NULL
             AND json_type(wake.payload_json, '$.delegatedCompletion') IS NULL
+        ) AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages steer
+          WHERE steer.thread_id = latest.thread_id
+            AND steer.run_id = latest.run_id
+            AND json_extract(steer.payload_json, '$.createdBy') = 'user'
         ))
       ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
         latest.ordinal DESC, latest.run_id DESC

@@ -10745,22 +10745,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
           context.finalized = true;
-          if (
-            postSettleContinuationEnabled &&
-            flavor.watchPromptOutcome !== undefined &&
-            (settledStatus === "completed" || settledStatus === "failed") &&
-            threadDisposition === "reusable" &&
-            !(
-              detachedOutcome?.sessionId === context.nativeThreadId &&
-              (yield* Ref.get(continuationRequested))
-            )
-          ) {
-            // A wake can write to the log between the settling check and this handoff.
-            const check =
-              context.inactivityOutcomeCheck?.afterLastCheck?.() ??
-              (yield* flavor.watchPromptOutcome(context.nativeThreadId));
-            detachedOutcome = { sessionId: context.nativeThreadId, check };
-          }
+          const carriedDetachedCheck = context.inactivityOutcomeCheck?.afterLastCheck?.();
           yield* cancelUnsettledReplyVerification(context);
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
@@ -10956,6 +10941,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
           yield* Ref.set(activeTurn, null);
+          if (
+            postSettleContinuationEnabled &&
+            flavor.watchPromptOutcome !== undefined &&
+            (settledStatus === "completed" || settledStatus === "failed") &&
+            threadDisposition === "reusable" &&
+            !(
+              detachedOutcome?.sessionId === context.nativeThreadId &&
+              (yield* Ref.get(continuationRequested))
+            )
+          ) {
+            // Run any async baseline read after detaching activeTurn so wake chunks buffer instead of dropping.
+            const check =
+              carriedDetachedCheck ?? (yield* flavor.watchPromptOutcome(context.nativeThreadId));
+            detachedOutcome = { sessionId: context.nativeThreadId, check };
+          }
           yield* reportRuntimeGone;
           if (settledStatus === "completed" && !directStopQuarantine) {
             yield* detachBackgroundCommands(context);

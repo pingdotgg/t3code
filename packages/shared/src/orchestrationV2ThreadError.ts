@@ -129,10 +129,18 @@ export function usageLimitBlockedRun(
   let executed = latestExecutedRun(runs);
   if (executed?.status === "completed" && messages.length > 0) {
     const buffered = new Set(messages.filter(isBufferedProviderNotification).map(({ id }) => id));
-    if (buffered.has(executed.userMessageId)) {
+    const userSteeredRuns = new Set(
+      messages
+        .filter((message) => message.createdBy === "user" && message.runId !== null)
+        .map((message) => message.runId!),
+    );
+    if (buffered.has(executed.userMessageId) && !userSteeredRuns.has(executed.id)) {
       executed = latestExecutedRun(
         runs,
-        (run) => run.status !== "completed" || !buffered.has(run.userMessageId),
+        (run) =>
+          run.status !== "completed" ||
+          !buffered.has(run.userMessageId) ||
+          userSteeredRuns.has(run.id),
       );
     }
   }
