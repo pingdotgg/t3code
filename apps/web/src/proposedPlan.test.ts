@@ -49,8 +49,16 @@ describe("buildProposedPlanMarkdownFilename", () => {
     expect(buildProposedPlanMarkdownFilename(markdown)).toBe(filename);
   });
 
-  it("caps long titles without leaving half a surrogate pair", () => {
-    const filename = buildProposedPlanMarkdownFilename(`# ${"a".repeat(79)}𠀀 rest\n`);
-    expect(filename).toBe(`${"a".repeat(79)}.md`);
+  it("keeps long English titles whole", () => {
+    const title =
+      "Improve login security and account recovery with accessible screens and clear validation messages for everyone";
+    expect(buildProposedPlanMarkdownFilename(`# ${title}\n`)).toBe(
+      `${title.toLowerCase().replaceAll(" ", "-")}.md`,
+    );
+  });
+
+  it("caps long titles by UTF-8 bytes without splitting a character", () => {
+    const filename = buildProposedPlanMarkdownFilename(`# ${"a".repeat(237)}𠮷b\n`);
+    expect(filename).toBe(`${"a".repeat(237)}.md`);
   });
 });
