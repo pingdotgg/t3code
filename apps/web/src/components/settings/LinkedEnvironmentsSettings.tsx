@@ -372,9 +372,11 @@ export function LinkEnvironmentDialog({
   }
   if (stale.pasteChosen) setManualFor(null);
   const canMint = pairing.kind === "mint";
-  // Minting with this client's own session there comes first: it needs no third machine.
-  const throughCandidate =
-    prefilledThrough ?? (targetId === null || canMint ? null : (routes.get(targetId) ?? null));
+  // Minting with this client's own session there comes first: it needs no third machine. A pasted
+  // code wins over a route, even one that shows up after the paste.
+  const throughCandidate = pairingInput.pasted
+    ? null
+    : (prefilledThrough ?? (targetId === null || canMint ? null : (routes.get(targetId) ?? null)));
   const via = useEnvironment(throughCandidate?.viaEnvironmentId ?? null);
   // The environment holding the link refuses a level this client's session there does not hold.
   const mayPairThrough = useAtomValue(
