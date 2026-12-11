@@ -11523,7 +11523,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               | undefined;
             readonly compactSession: AcpAdapterV2Flavor["compactSession"];
-            /** A steer into a still-open prompt: if the agent refuses it, that prompt keeps the turn. */
+            /** Undoes a steer the agent refused, leaving the turn as the steer found it. */
             readonly onSteerRefused?: Effect.Effect<void> | undefined;
           },
         ): Effect.Effect<void> => {
@@ -11791,8 +11791,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 // never pending ones; any other failure means its process or pipe is gone.
                 const agentAnswered =
                   Result.isSuccess(error) && error.success._tag === "AcpRequestError";
-                // The agent refused a steer into a prompt it still runs. That prompt keeps the
-                // turn and settles it, now or with the outcome it already returned.
+                // The agent refused a steer. The prompt it steered keeps the turn and settles it,
+                // now with the outcome it already returned or once it returns.
                 if (settle.onSteerRefused !== undefined && agentAnswered && !context.interrupted) {
                   context.promptSequence = sequence - 1;
                   const steered = context.supersededPromptSettle;
@@ -12443,6 +12443,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const released = context.foregroundIdle;
                   context.foregroundIdle = yield* Deferred.make<void>();
                   const wasPromptSettled = context.promptSettled;
+                  const settledStatusBefore = context.promptSettledStatus;
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
                   context.backgroundFinalizeGeneration += 1;
@@ -12605,10 +12606,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       appContext: steerAppContext,
                       compactSession: undefined,
                       // Orchestration sends a steer still pending when the run ends as a follow-up.
-                      onSteerRefused:
-                        trackSteer && !previousPromptSettled && !wasPromptSettled
-                          ? returnSteerToPending
-                          : undefined,
+                      onSteerRefused: trackSteer
+                        ? Effect.gen(function* () {
+                            yield* returnSteerToPending;
+                            if (!previousPromptSettled && !wasPromptSettled) return;
+                            // The turn had settled and waits on background work: put that back.
+                            context.promptSettled = wasPromptSettled;
+                            context.promptSettledStatus = settledStatusBefore;
+                            if (previousPromptSettled) {
+                              yield* Deferred.succeed(context.promptWireSettled, undefined);
+                            }
+                            yield* scheduleDeferredFinalize(context);
+                          })
+                        : undefined,
                     },
                   ).pipe(Effect.forkIn(sessionScope));
                   yield* Deferred.succeed(released, undefined);
