@@ -142,9 +142,15 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
       const programFiles = path.join(tempDir, "Program Files");
       yield* fs.makeDirectory(path.join(programFiles, "ClaudeCode"), { recursive: true });
+      const companyPlugins = path.join(tempDir, "company-plugins");
+      yield* writeSkill(path.join(companyPlugins, "skills"), "lint", "# Lint");
       yield* fs.writeFileString(
         path.join(programFiles, "ClaudeCode", "managed-settings.json"),
-        '{"enabledPlugins":{"plugin@shop":false}}',
+        JSON.stringify({
+          enabledPlugins: { "plugin@shop": false },
+          // Claude reads env from every admin source, even when another source supplies the policy.
+          env: { CLAUDE_CODE_PLUGIN_DIRS: companyPlugins },
+        }),
       );
       const namesWithRemote = Effect.fn(function* (remoteSettings: string) {
         yield* fs.writeFileString(path.join(configDir, "remote-settings.json"), remoteSettings);
@@ -154,6 +160,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         return discovered.map((skill) => skill.name);
       });
       assert.deepEqual(yield* namesWithRemote('{"enabledPlugins":{"disabled@shop":true}}'), [
+        "company-plugins:lint",
         "disabled:hidden",
         "manifest-plugin:plain",
         "manifest-plugin:review-alias",
@@ -162,9 +169,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         yield* namesWithRemote(
           '{"enabledPlugins":{"disabled@shop":true},"managedSourcesBehavior":"merge"}',
         ),
-        ["disabled:hidden"],
+        ["company-plugins:lint", "disabled:hidden"],
       );
-      assert.deepEqual(yield* namesWithRemote("{}"), []);
+      assert.deepEqual(yield* namesWithRemote("{}"), ["company-plugins:lint"]);
     }),
   );
 
