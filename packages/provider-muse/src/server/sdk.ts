@@ -61,6 +61,7 @@ export interface MuseSdkHostOptions {
   readonly signal?: AbortSignal;
   readonly startupTimeoutMs?: number;
   readonly onProcessExit?: (exit: ProcessExit) => void;
+  readonly onProcessSpawn?: (pid: number) => void;
 }
 
 import { makeMuseEnvironment } from "./capabilities.ts";
@@ -169,6 +170,7 @@ export async function createMuseSdkHost(
     env: options.environment ?? makeMuseEnvironment(),
     shutdownTimeoutMs: 10_000,
     ...(options.onProcessExit ? { onProcessExit: options.onProcessExit } : {}),
+    ...(options.onProcessSpawn ? { onProcessSpawn: options.onProcessSpawn } : {}),
   });
   let closePromise: Promise<void> | undefined;
   const close = () => {

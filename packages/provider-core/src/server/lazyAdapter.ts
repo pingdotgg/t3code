@@ -73,7 +73,7 @@ export const makeLazyProviderAdapterV2 = Effect.fn("ProviderAdapter.makeLazy")(f
           failOnDefect,
           Scope.provide(scope),
           Effect.provide(services),
-          Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
+          Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
         );
         loaded = adapter;
         return adapter;
@@ -148,9 +148,7 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
             failOnDefect,
             Scope.provide(scope),
             Effect.provide(services),
-            Effect.onExit((exit) =>
-              Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit),
-            ),
+            Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
           );
         }),
       {
