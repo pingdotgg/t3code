@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type CSSProperties,
+} from "react";
 import { useStore } from "zustand";
 import { ChatCanvasContext, ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import type { ChatCanvasPreview } from "./chatCanvasLayout";
@@ -9,7 +16,10 @@ import {
 } from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+
+const LANE_GLIDE_FALLBACK_MS = 400;
 
 function panelWidthTransitions(element: HTMLElement) {
   const panels = element
@@ -173,33 +183,21 @@ export function ChatCanvas({
     detailsCardPlacement: model.detailsCardPlacement,
   };
   const { layout } = context;
-  const { insetStart, insetEnd } = layout.chat;
-  const laneBeforeRef = useRef<{ cardOpen: boolean; start: number; end: number } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the DOM lane when the details card opens or closes; resizes keep updating it directly
-  useLayoutEffect(() => {
-    const before = laneBeforeRef.current;
-    laneBeforeRef.current = { cardOpen: detailsCardInlineOpen, start: insetStart, end: insetEnd };
-    const element = elementRef.current;
-    if (
-      !element ||
-      !before ||
-      before.cardOpen === detailsCardInlineOpen ||
-      (before.start === insetStart && before.end === insetEnd) ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      return;
-    }
-    element.animate(
-      [
-        {
-          "--chat-lane-inset-start": `${before.start}px`,
-          "--chat-lane-inset-end": `${before.end}px`,
-        },
-        { "--chat-lane-inset-start": `${insetStart}px`, "--chat-lane-inset-end": `${insetEnd}px` },
-      ],
-      { duration: 200, easing: "ease-out" },
+  const toggle = useRightPanelStore((state) => state.threadPanelToggle);
+  const toggleRevision =
+    threadRef !== null && toggle?.threadKey === scopedThreadKey(threadRef) ? toggle.revision : null;
+  // Chat glides only for the user's own toggle of this thread's card; the revision at mount counts as settled.
+  const [settledRevision, setSettledRevision] = useState(toggleRevision);
+  const gliding = toggleRevision !== null && toggleRevision !== settledRevision;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the glide window when a toggle moves nothing, so later resizes stay instant
+  useEffect(() => {
+    if (!gliding) return;
+    const timer = window.setTimeout(
+      () => setSettledRevision(toggleRevision),
+      LANE_GLIDE_FALLBACK_MS,
     );
-  }, [detailsCardInlineOpen, insetStart, insetEnd]);
+    return () => window.clearTimeout(timer);
+  }, [gliding, toggleRevision]);
   const frame = layout.overlapsChat ? layout.frame : null;
   const height = model.container.height;
   // A floating preview over the lower half of the chat covers the timeline's last rows.
@@ -220,6 +218,11 @@ export function ChatCanvas({
         ref={elementRef}
         data-chat-canvas
         data-preview-overlaps-chat={layout.overlapsChat || undefined}
+        data-lane-glide={gliding ? (detailsCardInlineOpen ? "open" : "close") : undefined}
+        onTransitionEnd={(event) => {
+          if (event.target === event.currentTarget && event.propertyName.startsWith("--chat-lane"))
+            setSettledRevision(toggleRevision);
+        }}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         style={
           {
