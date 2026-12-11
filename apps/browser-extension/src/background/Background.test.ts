@@ -21,6 +21,9 @@ import { TestClock } from "effect/testing";
 
 import { PopupRpcs, type PopupSnapshot } from "../shared/PopupRpc.ts";
 import * as Background from "./Background.ts";
+import * as DpopKeyStore from "./DpopKeyStore.ts";
+import { privateNetworkRules } from "./PagePolicy.ts";
+import * as Storage from "./Storage.ts";
 import { WebExtension } from "./WebExtension.ts";
 
 const SERVER = "http://127.0.0.1:3773";
@@ -270,6 +273,8 @@ const startWorker = Effect.gen(function* () {
         Layer.mergeAll(
           Layer.succeed(WebExtension)(browser.api),
           KeyValueStore.layerMemory,
+          Storage.layerSessionMemory,
+          DpopKeyStore.layerMemory,
           Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests)),
           webSocketConstructor,
         ),
@@ -503,3 +508,10 @@ it.effect("a revoked session shows as revoked and stops dialing", () =>
     assert.strictEqual(connectionOf(after), "revoked");
   }),
 );
+
+it("blocks an agent tab's own navigation to the local network, not only what its page loads", () => {
+  // A rule that names no resource types leaves out `main_frame`.
+  for (const rule of privateNetworkRules(7)) {
+    assert.includeMembers([...rule.condition.resourceTypes], ["main_frame", "sub_frame"]);
+  }
+});
