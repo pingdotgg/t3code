@@ -2726,7 +2726,8 @@ function timelineRowIsWorkLog(row: MessagesTimelineRow | undefined): boolean {
     (row.kind === "work" ||
       row.kind === "work-toggle" ||
       row.kind === "work-live" ||
-      row.kind === "thinking")
+      row.kind === "thinking" ||
+      (row.kind === "event" && row.projectedItem.item.type === "run_interrupt_result"))
   );
 }
 
