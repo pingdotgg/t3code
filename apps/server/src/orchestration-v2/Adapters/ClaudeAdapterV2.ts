@@ -6140,6 +6140,8 @@ interface ActiveClaudeSubagent {
   readonly runToolUseId: string | null;
   // The turn that owns it. Its tool requests keep this policy and session after that turn settles.
   readonly launch: {
+    // Stays when a later turn only shows the task, where `providerTurnId` above moves.
+    readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
     // That turn's own root, which a request shows to name its launch; `rootNodeId` stays the first.
     readonly rootNodeId: OrchestrationV2ExecutionNode["id"];
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2TurnInput["runtimePolicy"];
@@ -6174,6 +6176,7 @@ const withoutEndedClaudeRun = ({ progress: _staleProgress, ...task }: Orchestrat
 const claudeSubagentLaunch = (
   context: ActiveClaudeTurnContext,
 ): ActiveClaudeSubagent["launch"] => ({
+  providerTurnId: context.providerTurnId,
   rootNodeId: context.input.rootNodeId,
   runtimePolicy: context.input.runtimePolicy,
   queryPolicy: context.queryPolicy,
@@ -7226,7 +7229,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
               // A reopened task, one a later turn launched again, or a restarted member is a new
               // run; requests of the old one close.
-              const run = `${subagent.providerTurnId}:${startedAt === null ? null : DateTime.toEpochMillis(startedAt)}`;
+              const run = `${subagent.launch.providerTurnId}:${startedAt === null ? null : DateTime.toEpochMillis(startedAt)}`;
               const members =
                 workflow === undefined
                   ? taskId === agentId && subagent.nativeTaskType !== CLAUDE_WORKFLOW_TASK_TYPE
@@ -9704,11 +9707,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const model = input.model ?? priorTask?.model ?? null;
           // A start repeated for a task that still runs is the same launch in any turn, so the
           // task keeps its run, turn and launch. One that ended, or that SendMessage launches
-          // again, moves to this turn.
+          // again, moves to this turn. One that started again with no turn running moves too, so
+          // that a run shows it, and keeps its launch: this turn only replays that start.
+          const relaunches = isReopen || resumeToolUseId !== null;
           const movesToCurrentRun =
-            isReopen ||
-            resumeToolUseId !== null ||
-            (input.reopen === true && existingSubagent?.awaitsTurn === true);
+            relaunches || (input.reopen === true && existingSubagent?.awaitsTurn === true);
           const task = {
             ...(priorTask ?? {
               id: nodeId,
@@ -9780,8 +9783,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             // it still holds.
             launch:
               existingSubagent === undefined ||
-              (movesToCurrentRun &&
-                (isReopen || existingSubagent.providerTurnId !== input.context.providerTurnId))
+              (relaunches &&
+                (isReopen ||
+                  existingSubagent.launch.providerTurnId !== input.context.providerTurnId))
                 ? claudeSubagentLaunch(input.context)
                 : existingSubagent.launch,
             childThread: existingSubagent?.childThread ?? null,
@@ -10839,7 +10843,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver: CLAUDE_PROVIDER,
             providerTurnId:
-              scope.context === null ? scope.child.providerTurnId : scope.context.providerTurnId,
+              scope.context === null
+                ? scope.child.launch.providerTurnId
+                : scope.context.providerTurnId,
             nativeRequestId: input.nativeRequestId,
           });
           const nodeId = idAllocator.derive.approvalNode({ requestId });
@@ -14623,9 +14629,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           ) {
             return deny("No running agent owns this tool request, so it was not approved.");
           }
-          // A subagent's request joins a turn only while the turn that owns the subagent runs.
+          // A subagent's request joins a turn only while the turn that launched the subagent runs.
           const context =
-            child === undefined || activeContext?.providerTurnId === child.subagent.providerTurnId
+            child === undefined ||
+            activeContext?.providerTurnId === child.subagent.launch.providerTurnId
               ? activeContext
               : null;
           const owner =

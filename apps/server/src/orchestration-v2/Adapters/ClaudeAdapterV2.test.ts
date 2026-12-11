@@ -5462,6 +5462,79 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     );
 
     it.effect.each([
+      { when: "keeps an open request", stopped: false },
+      { when: "still holds a Stop", stopped: true },
+    ])("$when when a turn shows a subagent that started again with none running", ({ stopped }) =>
+      Effect.gen(function* () {
+        const stopSent = yield* Deferred.make<void>();
+        const harness = yield* makeWakeHarnessWithOptions({
+          stopTask: () => Effect.andThen(Deferred.succeed(stopSent, undefined), Effect.never),
+        });
+        const launch = yield* startTurn(harness, 1);
+        yield* harness.offerAndWait(childStarted);
+        yield* harness.offerAndWait(
+          taskFrame("task_notification", 11, { status: "completed", summary: "Done" }),
+        );
+        yield* endLaunchTurn(harness);
+        const canUseTool = harness.getOpenedOptions()!.canUseTool;
+        yield* harness.offerAndWait(
+          taskFrame("task_started", 16, { is_backgrounded: true, run_id: "0002" }),
+        );
+        const open = yield* ask(harness, canUseTool, { agentID: CHILD_TASK_ID });
+        assert.isDefined(open.pending);
+        if (open.pending === undefined) return;
+        const requestId = open.pending.runtimeRequest.id;
+        if (stopped) {
+          yield* harness.runtime.stopSubagent!({
+            providerThread: harness.providerThread,
+            nativeTaskId: CHILD_TASK_ID,
+          }).pipe(Effect.exit, Effect.forkScoped);
+          yield* Deferred.await(stopSent);
+          assert.equal((yield* Fiber.join(open.answer))?.behavior, "deny");
+          const closed = (yield* Queue.take(harness.runtimeRequestReceipts)).runtimeRequest;
+          assert.deepEqual([closed.id, closed.status], [requestId, "cancelled"]);
+        }
+
+        // The turn that shows the subagent replays the start Claude already sent.
+        yield* Queue.take(harness.continuationReceipts);
+        const shown = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-child-approval-shown"),
+          text: "Background task completed.",
+          attachments: [],
+          runtimePolicy: askPolicy,
+          providerTurnOrdinal: 2,
+          messageCreatedBy: "agent",
+          messageCreationSource: "provider",
+        });
+        yield* harness.runtime.startTurn(shown);
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) => event.type === "subagent.updated" && event.subagent.runId === shown.runId,
+          ),
+        );
+
+        if (stopped) {
+          yield* denied(harness, canUseTool, { agentID: CHILD_TASK_ID });
+          return;
+        }
+        yield* harness.runtime.respondToRuntimeRequest({ requestId, decision: "accept" });
+        assert.equal((yield* Fiber.join(open.answer))?.behavior, "allow");
+        // Its next request still names the turn that launched it, not the one that shows it.
+        const next = yield* ask(harness, canUseTool, {
+          agentID: CHILD_TASK_ID,
+          toolUseID: "toolu-child-next",
+        });
+        assert.equal(
+          artifactsOf(harness, next.pending!.runtimeRequest.id).node?.rootNodeId,
+          launch.rootNodeId,
+        );
+      }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
+    );
+
+    it.effect.each([
       { when: "while its turn runs", idle: false, ended: "error" },
       { when: "with no turn running", idle: true, ended: "done" },
     ])(
