@@ -1382,8 +1382,9 @@ function matchReference(
     : null;
 }
 
-const ITEM_ROUTE = String.raw`\/(?:pulls?|pull-requests|issues?|merge_requests)\/(?:\d+|[a-z][a-z0-9]*-\d+)(?=[/?#]|$)`;
+const ITEM_ROUTE = String.raw`\/(?:pulls?|pull-requests|issues?|merge_requests)\/(?:\d+|[a-z][a-z0-9_]*-\d+)(?=[/?#]|$)`;
 const HAS_ITEM_ROUTE = new RegExp(ITEM_ROUTE);
+const LINK = /^(?:https?:\/\/[^\s/]+|[^\s/]+\.[^\s/]+)\/\S+$/;
 // The last item route wins, so an owner or repo named "issues" is not cut.
 const THROUGH_LAST_ITEM_ROUTE = new RegExp(`^.*${ITEM_ROUTE}`);
 
@@ -1417,12 +1418,13 @@ function parseLinkedItemQuery(normalizedQuery: string): LinkedItemQuery | null {
   const number = /^(?:(pr|pull request|pull|issue)\s*)?#?\s*(\d+)$/.exec(query);
   const parsed: LinkedItemQuery | null = number
     ? { ...(number[1] ? { kind: number[1] === "issue" ? "issue" : "pr" } : {}), key: number[2]! }
-    : /^[a-z][a-z0-9]*-\d+$/.test(query)
+    : /^[a-z][a-z0-9_]*-\d+$/.test(query)
       ? { kind: "issue", key: query }
       : // "host/owner/repo/issues/7#123" is a link with a fragment, not a scoped reference.
-        /^[\w.-]+(?:\/[\w.-]+)+#\d+$/.test(query) && !HAS_ITEM_ROUTE.test(query)
+        /^[\w.-]+(?:\/[\w.-]+)+#\d+$/.test(query) &&
+          !(LINK.test(query) && HAS_ITEM_ROUTE.test(query))
         ? { scoped: query }
-        : /^(?:https?:\/\/[^\s/]+|[^\s/]+\.[^\s/]+)\/\S+$/.test(query)
+        : LINK.test(query)
           ? { link: canonicalLink(query) }
           : null;
   lastLinkedItemQuery = { query: normalizedQuery, parsed };
