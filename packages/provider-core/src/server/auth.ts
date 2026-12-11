@@ -5,9 +5,37 @@ import type {
   ProviderAuthState,
   ProviderSetupError,
 } from "@t3tools/contracts";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
+
+import * as ProviderHost from "./ProviderHost.ts";
+
+const refreshersByHost = new WeakMap<
+  ProviderHost.ProviderHost["Service"],
+  Map<string, Set<Effect.Effect<void>>>
+>();
+
+// Invalidation stops sessions before a CLI changes credentials. Refresh peers after it writes.
+export const makeSharedCredentialRefresh = Effect.fn("ProviderAuth.makeSharedCredentialRefresh")(
+  function* (key: string, refresh: Effect.Effect<void>) {
+    const host = yield* ProviderHost.ProviderHost;
+    const byKey = refreshersByHost.get(host) ?? new Map<string, Set<Effect.Effect<void>>>();
+    refreshersByHost.set(host, byKey);
+    const peers = byKey.get(key) ?? new Set<Effect.Effect<void>>();
+    byKey.set(key, peers);
+    peers.add(refresh);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        peers.delete(refresh);
+        if (peers.size === 0) byKey.delete(key);
+      }),
+    );
+    return Effect.suspend(() =>
+      Effect.forEach([...peers], (run) => run, { concurrency: "unbounded", discard: true }),
+    );
+  },
+);
 
 export interface ProviderAuthController {
   readonly credentialBinding?: { readonly owner: "provider" | "t3"; readonly key: string };

@@ -51,13 +51,11 @@ export const piAuthAgentDir = Effect.fn("PiAuth.agentDir")(function* (
   launchArgs: string,
   environment: NodeJS.ProcessEnv,
 ) {
-  const args = resolvePiLaunchArgs(launchArgs);
+  const args = resolvePiLaunchArgs(launchArgs, environment);
   if (!args.ok) return;
   const path = yield* Path.Path;
   const home = piHome(environment, yield* HostProcess.HomeDirectory, yield* HostProcess.Platform);
-  const flag = args.args.lastIndexOf("--agent-dir");
-  const dir = flag < 0 ? environment.PI_CODING_AGENT_DIR || "~/.pi/agent" : args.args[flag + 1];
-  if (!dir) return;
+  const dir = args.environment.PI_CODING_AGENT_DIR || "~/.pi/agent";
   // Relative profiles follow each turn's workspace. Settings has no workspace to resolve them in.
   const expanded = expandHomePath(dir, home);
   return path.isAbsolute(expanded) ? path.resolve(expanded) : undefined;
@@ -98,10 +96,13 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
     })),
     isSignedIn: (provider) =>
       checkPiAuth(command, environment, provider).pipe(
-        Effect.map((result) => Option.exists(result, (check) => check.status === "ready")),
+        Effect.map((result) =>
+          Option.exists(result, (check) => check.status === "ready" && check.authType === "oauth"),
+        ),
       ),
     onChanged: options.onChanged,
-    logout: Effect.fn("PiAuth.logout")(function* (run) {
+    logoutCommands: Effect.fn("PiAuth.logoutCommands")(function* () {
+      const commands = [];
       const canLogout = yield* Effect.cached(hasShellLogin);
       for (const { id, name } of PI_ACCOUNT_LOGINS) {
         const result = yield* checkPiAuth(command, environment, id);
@@ -119,8 +120,12 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
             operation: "logout",
             detail: `This Pi version cannot sign out from T3 Code. Run /logout ${id} in Pi, or update Pi.`,
           });
-        yield* run(["auth", "logout", id], `Pi could not sign out of ${name}.`);
+        commands.push({
+          args: ["auth", "logout", id],
+          detail: `Pi could not sign out of ${name}.`,
+        });
       }
+      return commands;
     }),
   });
 });

@@ -154,9 +154,9 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
   it.effect("keeps each workspace's skills and commands separate from the machine catalog", () =>
     Effect.gen(function* () {
       const { spawner, launches } = yield* makePiSpawner();
-      const instance = yield* create({ launchArgs: '--approve --skill "extra skill"' }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
+      const instance = yield* create({
+        launchArgs: '--approve --skill "extra skill" --agent-dir="/other pi"',
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       yield* instance.snapshot.refresh;
       assert.isDefined(instance.snapshotForCwd);
       const [first, second] = yield* Effect.all(
@@ -195,7 +195,8 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
         [...workspaceLaunch!.args],
         ["--approve", "--skill", "extra skill", "--no-session"],
       );
-      assert.equal(workspaceLaunch!.options.env?.PI_CODING_AGENT_DIR, "/isolated-pi");
+      assert.equal(workspaceLaunch!.options.env?.PI_CODING_AGENT_DIR, "/other pi");
+      assert.notInclude(workspaceLaunch!.args, "--agent-dir");
       // Discovery processes are stopped as soon as they answer, so neither may start Pi's
       // network refresh at launch.
       assert.isFalse(launches.some((launch) => launch.options.cwd === "/machine"));
@@ -254,10 +255,11 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
   );
 
   it.effect.each([
+    JSON.stringify({ status: "ready", authType: "api_key" }),
     "not json",
     // What Pi prints when it cannot read auth.json or models.json.
     JSON.stringify({ status: "invalid", provider: "openai-codex", reason: "invalid_state" }),
-  ])("signs out of the profile --agent-dir selects and fails when Pi answers %s", (authCheck) =>
+  ])("keeps sessions running when the selected Pi profile reports %s", (authCheck) =>
     Effect.gen(function* () {
       const { spawner, launches } = yield* makePiSpawner({ authCheck });
       const instance = yield* create({ launchArgs: "--agent-dir /profile-b" }).pipe(
@@ -267,19 +269,19 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
         owner: "provider",
         key: "pi:/profile-b",
       });
-      const exit = yield* Effect.exit(instance.auth!.logout(Effect.void));
-      assert.isTrue(exit._tag === "Failure");
+      yield* Effect.flip(instance.auth!.logout(Effect.die("Unexpected session stop")));
       const checks = launches.filter((launch) => launch.args[0] === "auth");
-      assert.deepEqual(
-        checks.map((launch) => launch.args.slice(0, 2)),
-        [["auth", "check"]],
-      );
-      assert.equal(checks[0]!.options.env?.PI_CODING_AGENT_DIR, "/profile-b");
+      assert.isNotEmpty(checks);
+      for (const check of checks) {
+        assert.deepEqual(check.args.slice(0, 2), ["auth", "check"]);
+        assert.equal(check.options.env?.PI_CODING_AGENT_DIR, "/profile-b");
+      }
     }),
   );
 
   const fakePty = Effect.fnUntraced(function* () {
     const printer = yield* Deferred.make<(data: string) => void>();
+    const exit = yield* Deferred.make<(event: PtyAdapter.PtyExitEvent) => void>();
     const spawned: Array<ReadonlyArray<string>> = [];
     const pty: PtyAdapter.PtyAdapter["Service"] = {
       spawn: (input) =>
@@ -294,11 +296,14 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
               Deferred.doneUnsafe(printer, Effect.succeed(callback));
               return () => {};
             },
-            onExit: () => () => {},
+            onExit: (callback) => {
+              Deferred.doneUnsafe(exit, Effect.succeed(callback));
+              return () => {};
+            },
           };
         }),
     };
-    return { pty, spawned, print: Deferred.await(printer) };
+    return { pty, spawned, print: Deferred.await(printer), exit: Deferred.await(exit) };
   });
 
   it.effect("opens the authorization page, not the terms link Pi prints after it", () =>
@@ -325,10 +330,13 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
     }),
   );
 
-  it.effect("signs in through Pi's own /login terminal when Pi has no auth login", () =>
+  it.effect("keeps legacy Pi in the terminal and rejects /quit with only an API key", () =>
     Effect.gen(function* () {
-      const { spawner } = yield* makePiSpawner({ authHelp: CHECK_ONLY_HELP });
-      const { pty, spawned, print } = yield* fakePty();
+      const { spawner } = yield* makePiSpawner({
+        authHelp: CHECK_ONLY_HELP,
+        authCheck: JSON.stringify({ status: "ready", authType: "api_key" }),
+      });
+      const { pty, spawned, print, exit } = yield* fakePty();
       const instance = yield* create().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(PtyAdapter.PtyAdapter, pty),
@@ -351,6 +359,13 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       assert.include(terminal.output, "/quit");
       assert.equal(terminal.outputOffset, terminal.output.length);
       assert.deepEqual(spawned, [["--no-session"]]);
+      (yield* exit)({ exitCode: 0, signal: null });
+      const result = yield* instance.auth!.subscribe("owner").pipe(
+        Stream.filter((state) => state.phase === "failed" || state.phase === "succeeded"),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      assert.equal(result.phase, "failed");
     }),
   );
 

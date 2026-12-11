@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { makeSharedCredentialRefresh } from "@t3tools/provider-core/server/auth";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { loadStoredKiroCredentials, makeKiroAuth } from "./auth.ts";
 import {
@@ -45,11 +46,6 @@ const KIRO_STORE_ENV_KEYS = [
   "LOCALAPPDATA",
   "APPDATA",
 ] as const;
-
-const sharedNativeStoreRefreshersByHost = new WeakMap<
-  ProviderHost.ProviderHost["Service"],
-  Map<string, Set<Effect.Effect<void>>>
->();
 
 function readEnvValue(
   env: NodeJS.ProcessEnv,
@@ -221,31 +217,9 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       );
 
     const refreshAfterAuthChange = snapshot.refresh.pipe(Effect.ignore);
-    const { set: peers } = yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        let byBinding = sharedNativeStoreRefreshersByHost.get(host);
-        if (byBinding === undefined) {
-          byBinding = new Map();
-          sharedNativeStoreRefreshersByHost.set(host, byBinding);
-        }
-        let set = byBinding.get(credentialBinding.key);
-        if (set === undefined) {
-          set = new Set();
-          byBinding.set(credentialBinding.key, set);
-        }
-        set.add(refreshAfterAuthChange);
-        return { byBinding, set };
-      }),
-      ({ byBinding, set }) =>
-        Effect.sync(() => {
-          set.delete(refreshAfterAuthChange);
-          if (set.size === 0) {
-            byBinding.delete(credentialBinding.key);
-          }
-        }),
-    );
-    const refreshSharedAfterNativeAuthChange = Effect.suspend(() =>
-      Effect.forEach([...peers], (refresh) => refresh, { concurrency: "unbounded", discard: true }),
+    const refreshSharedAfterNativeAuthChange = yield* makeSharedCredentialRefresh(
+      credentialBinding.key,
+      refreshAfterAuthChange,
     );
     const kiroAuth = yield* makeKiroAuth({
       instanceId,

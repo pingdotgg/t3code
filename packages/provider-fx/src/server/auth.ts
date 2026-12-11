@@ -9,6 +9,9 @@ import type * as Scope from "effect/Scope";
 import type { FxSettings } from "../settings.ts";
 import { FX_BUILT_IN_BACKENDS, readFxBackendAuth } from "./status.ts";
 
+// Google logout also deletes a saved Gemini API key.
+const isAccount = (method: string) => method !== "missing" && !/key/i.test(method);
+
 export const makeFxAuth = Effect.fn("makeFxAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly settings: FxSettings;
@@ -37,11 +40,10 @@ export const makeFxAuth = Effect.fn("makeFxAuth")(function* (options: {
       login: Effect.succeed({ args: ["login", backend.account] }),
     })),
     isSignedIn: (backend, runtime) =>
-      backendAuth(backend, runtime).pipe(
-        Effect.map((auth) => Option.exists(auth, (method) => method !== "missing")),
-      ),
+      backendAuth(backend, runtime).pipe(Effect.map((auth) => Option.exists(auth, isAccount))),
     onChanged: options.onChanged,
-    logout: Effect.fn("FxAuth.logout")(function* (run, runtime) {
+    logoutCommands: Effect.fn("FxAuth.logoutCommands")(function* (runtime) {
+      const commands = [];
       for (const { id, name, account } of FX_BUILT_IN_BACKENDS) {
         const auth = yield* backendAuth(id, runtime);
         if (Option.isNone(auth))
@@ -50,10 +52,10 @@ export const makeFxAuth = Effect.fn("makeFxAuth")(function* (options: {
             operation: "logout",
             detail: `fx could not read whether ${name} is signed in, so it was not signed out.`,
           });
-        // Google logout also deletes a saved Gemini API key. Vercel logout preserves its key.
-        if (auth.value === "missing" || (id === "google" && /key/i.test(auth.value))) continue;
-        yield* run(["logout", account], `fx could not sign out of ${name}.`);
+        if (isAccount(auth.value))
+          commands.push({ args: ["logout", account], detail: `fx could not sign out of ${name}.` });
       }
+      return commands;
     }),
   });
 });

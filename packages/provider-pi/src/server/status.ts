@@ -298,13 +298,13 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
 
 export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
   function* (piSettings: PiSettings, environment: NodeJS.ProcessEnv, cwd: string) {
-    const launchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
+    const launchArgs = resolvePiLaunchArgs(piSettings.launchArgs, environment);
     if (!launchArgs.ok) {
       return yield* new PiRpcError({ operation: "launch", detail: launchArgs.message });
     }
     const connection = yield* makePiDiscoveryConnection(
       piSettings,
-      providerProbeEnvironment(environment),
+      providerProbeEnvironment(launchArgs.environment),
       launchArgs.args,
       cwd,
     );
@@ -441,7 +441,10 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     });
   }
 
-  const probeEnvironment = providerProbeEnvironment(environment);
+  const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs, environment);
+  const probeEnvironment = providerProbeEnvironment(
+    resolvedLaunchArgs.ok ? resolvedLaunchArgs.environment : environment,
+  );
   const versionResult = yield* runPiVersionCommand(piSettings, probeEnvironment).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("pi", VERSION_PROBE_TIMEOUT_MS, environment),
@@ -542,7 +545,6 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     });
   }
 
-  const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
   if (!resolvedLaunchArgs.ok) {
     return buildServerProvider({
       presentation: PI_PRESENTATION,

@@ -14,6 +14,7 @@ import type * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { makeSharedCredentialRefresh } from "./auth.ts";
 import * as ProviderAuthFlow from "./providerAuthFlow.ts";
 import { spawnAndCollect } from "./snapshotProbe.ts";
 
@@ -252,16 +253,17 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
     methodId: string,
     runtime: CliRuntime,
   ) => Effect.Effect<boolean, never, ChildProcessSpawner.ChildProcessSpawner>;
-  readonly logout: (
-    run: (
-      args: ReadonlyArray<string>,
-      detail: string,
-    ) => Effect.Effect<void, ProviderSetupError, ChildProcessSpawner.ChildProcessSpawner>,
+  readonly logoutCommands: (
     runtime: CliRuntime,
-  ) => Effect.Effect<void, ProviderSetupError, ChildProcessSpawner.ChildProcessSpawner>;
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly args: ReadonlyArray<string>; readonly detail: string }>,
+    ProviderSetupError,
+    ChildProcessSpawner.ChildProcessSpawner
+  >;
   readonly onChanged: Effect.Effect<void>;
 }) {
   const { instanceId } = options;
+  const refresh = yield* makeSharedCredentialRefresh(options.credentialKey, options.onChanged);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const withSpawner = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner);
   const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
@@ -309,7 +311,7 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
       yield* context.verifying;
       const signedIn = yield* options
         .isSignedIn(methodId, runtime)
-        .pipe(withSpawner, Effect.ensuring(options.onChanged));
+        .pipe(withSpawner, Effect.ensuring(refresh));
       if (!signedIn)
         return yield* new ProviderSetupError({
           instanceId,
@@ -318,19 +320,31 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
         });
     }),
     // Hold one managed runtime across all credential checks and logout commands.
-    logout: Effect.gen(function* () {
-      const runtime = yield* options.runtime;
-      return yield* options.logout(
-        (args, detail) =>
-          runCliCommand(runtime.binaryPath, args, runtime.environment).pipe(
-            Effect.filterOrFail(
-              (result) => Option.exists(result, (output) => output.code === 0),
-              () => new ProviderSetupError({ instanceId, operation: "logout", detail }),
+    logout: Effect.fn("CliLogin.logout")(
+      function* (stopSessions) {
+        const runtime = yield* options.runtime;
+        const commands = yield* options.logoutCommands(runtime);
+        if (commands.length === 0)
+          return yield* new ProviderSetupError({
+            instanceId,
+            operation: "logout",
+            detail: "No account to sign out of. Manage API keys and custom providers in the CLI.",
+          });
+        yield* stopSessions;
+        yield* Effect.forEach(
+          commands,
+          ({ args, detail }) =>
+            runCliCommand(runtime.binaryPath, args, runtime.environment).pipe(
+              Effect.filterOrFail(
+                (result) => Option.exists(result, (output) => output.code === 0),
+                () => new ProviderSetupError({ instanceId, operation: "logout", detail }),
+              ),
             ),
-            Effect.asVoid,
-          ),
-        runtime,
-      );
-    }).pipe(Effect.scoped, withSpawner, Effect.ensuring(options.onChanged)),
+          { discard: true },
+        ).pipe(Effect.ensuring(refresh));
+      },
+      Effect.scoped,
+      withSpawner,
+    ),
   });
 });

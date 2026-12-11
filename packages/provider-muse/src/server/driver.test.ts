@@ -152,10 +152,10 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         expect(keyedSnapshot.status).toBe("ready");
         expect(keyedSnapshot.setup?.canAuthenticate).toBe(false);
         expect(keyed.auth).toBeUndefined();
-        const instance = yield* MuseDriver.create({
-          ...options,
-          environment: [{ name: "MUSE_AUTH_PATH", value: "/missing/auth.json", sensitive: false }],
-        });
+        const environment = [
+          { name: "MUSE_AUTH_PATH", value: "/missing/auth.json", sensitive: false },
+        ];
+        const instance = yield* MuseDriver.create({ ...options, environment });
         yield* Stream.take(instance.snapshot.streamChanges, 1).pipe(Stream.runDrain);
         expect((yield* instance.snapshot.getSnapshot).setup?.canAuthenticate).toBe(true);
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
@@ -225,7 +225,12 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         const refreshed = yield* instance.snapshot.refresh;
         expect(refreshed.usageLimits).toEqual(latest.usageLimits);
         expect(refreshed.auth.label).toBe("tier-2");
-        yield* instance.auth!.invalidate!;
+        const peer = yield* MuseDriver.create({
+          ...options,
+          environment,
+          instanceId: ProviderInstanceId.make("muse-peer"),
+        });
+        yield* peer.auth!.logout(Effect.void);
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
         expect((yield* instance.snapshot.getSnapshot).auth.label).toBeUndefined();
         yield* publish(1, reading(1791447763610, 30, "tier-1"));
