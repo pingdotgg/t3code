@@ -741,6 +741,45 @@ describe("local placement worker", () => {
       });
     }),
   );
+
+  it.effect(
+    "moves a run whose model its provider could not route, and skips that entry a while",
+    () =>
+      Effect.gen(function* () {
+        const now = 1_000_000;
+        const { book, worker, dispatched } = yield* harness({
+          thread: profileThread({
+            status: "failed",
+            activityRunStatus: undefined,
+            activeRunId: null,
+            lastErrorClass: "provider_error",
+            lastErrorCode: "model_not_found",
+            latestRunCompletedAt: DateTime.makeUnsafe(now - 60_000),
+          }),
+          settings: codingSettings(),
+          nowMs: () => now,
+        });
+        yield* worker.sweep();
+        yield* worker.sweep();
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0]).toMatchObject({
+          type: "message.dispatch",
+          modelSelection: one,
+          expectedLatestRunId: "run-active",
+        });
+        expect(String(dispatched[0]!.text)).toContain(`could not route ${david.model}`);
+        // A new turn in the profile skips the entry too, until it is tried again.
+        const next = (at: number) =>
+          decideProfile(book, {
+            profileId: "coding",
+            settings: codingSettings(),
+            providers: [provider],
+            now: at,
+          })?.next;
+        expect(next(now)).toEqual(one);
+        expect(next(now + 10 * 60_000)).toEqual(david);
+      }),
+  );
 });
 
 describe("delegate auto-restart", () => {
@@ -790,6 +829,16 @@ describe("delegate auto-restart", () => {
         lastError: "HTTP 401 Unauthorized",
       }),
     ).toBeNull();
+    // Another account can run a model one provider could not route, though it reads as a bad request.
+    expect(
+      classifyRestartCause({
+        status: "failed",
+        lastErrorClass: "provider_error",
+        lastErrorCode: "model_not_found",
+        lastError:
+          'API Error: 400 {"error":{"type":"invalid_request_error","code":"model_not_found"}}',
+      }),
+    ).toBe("unroutable_model");
     expect(classifyRestartCause({ status: "failed", lastErrorClass: "permission_error" })).toBe(
       null,
     );

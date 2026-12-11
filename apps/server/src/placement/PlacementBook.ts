@@ -62,6 +62,8 @@ export interface PlacementBook {
   readonly guessedLimitAccounts: Set<string>;
   /** Accounts this server's usage readings show spent, until their reset; replaced every sweep. */
   spentUntilByAccount: Map<string, number>;
+  /** Entries whose provider could not route the model on a run here, until they are tried again. */
+  readonly unroutableUntilByEntry: Map<string, number>;
   /**
    * Accounts each linked environment last reported refused or spent, keyed by the link it came
    * over (`peerCooldownSource`). A report replaces that link's entry, so a cooldown the peer has
@@ -79,6 +81,7 @@ export function makePlacementBook(): PlacementBook {
     limitedUntilByAccount: new Map(),
     guessedLimitAccounts: new Set(),
     spentUntilByAccount: new Map(),
+    unroutableUntilByEntry: new Map(),
     peerCooldownsBySource: new Map(),
   };
 }
@@ -161,6 +164,21 @@ export function recordPlacementLimit(
   book.limitedUntilByAccount.set(key, until);
   if (reported) book.guessedLimitAccounts.delete(key);
   else book.guessedLimitAccounts.add(key);
+}
+
+/** An unroutable model is usually a disabled gateway account; this long, then one run tries it again. */
+const UNROUTABLE_RECHECK_MS = 10 * 60_000;
+
+export function recordUnroutableEntry(
+  book: PlacementBook,
+  selection: ModelSelection,
+  failedAt: number,
+) {
+  const key = placementEntryKey(selection);
+  const until = failedAt + UNROUTABLE_RECHECK_MS;
+  if (until > (book.unroutableUntilByEntry.get(key) ?? 0)) {
+    book.unroutableUntilByEntry.set(key, until);
+  }
 }
 
 export function placementLimitedUntil(book: PlacementBook, selection: ModelSelection, now: number) {
@@ -292,6 +310,14 @@ export function decideProfile(
   });
   const ranked = decision.ranked.map((entry) => {
     if (entry.state === "disabled" || entry.state === "unavailable") return entry;
+    if ((book.unroutableUntilByEntry.get(placementEntryKey(entry.selection)) ?? 0) > input.now) {
+      return {
+        selection: entry.selection,
+        runningThreads: entry.runningThreads,
+        state: "unavailable" as const,
+        reason: `Skipped: its provider could not route ${entry.selection.model} on the last run.`,
+      };
+    }
     const reset = placementLimitedUntil(book, entry.selection, input.now);
     if (reset !== null) {
       const guessed = book.guessedLimitAccounts.has(placementCooldownKey(entry.selection));

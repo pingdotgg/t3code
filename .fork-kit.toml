@@ -40,6 +40,8 @@ paths = [
   "apps/server/src/mcp/**",
   "apps/server/src/ws.ts",
   "apps/server/src/orchestration-v2/**",
+  "apps/server/src/provider/acp/AntigravityTurnOutcome*.ts",
+  "packages/provider-core/src/server/failure.ts",
   "packages/contracts/src/placement.ts",
   "packages/contracts/src/orchestratorMcp.ts",
   "packages/contracts/src/index.ts",
@@ -53,7 +55,11 @@ paths = [
   "docs/user/usage.md",
   "knip.jsonc",
 ]
-tests = ["apps/server/src/placement/placement.test.ts", "packages/shared/src/placement.test.ts"]
+tests = [
+  "apps/server/src/placement/placement.test.ts",
+  "packages/shared/src/placement.test.ts",
+  "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts",
+]
 
 [[patch]]
 id = "antigravity-hub-limits"
