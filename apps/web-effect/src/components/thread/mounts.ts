@@ -118,11 +118,12 @@ export const HighlightFindMatches = Mount.make(
           FIND_MATCH_VIEW_MARGIN,
           Math.max(0, (box.height - rect.height) / 2),
         );
+        // A match taller than the space keeps its top in view rather than its bottom.
         const delta =
           rect.top < box.top + margin
             ? rect.top - box.top - margin
             : rect.bottom > box.bottom - margin
-              ? rect.bottom - box.bottom + margin
+              ? Math.min(rect.bottom - box.bottom + margin, rect.top - box.top - margin)
               : 0;
         if (Math.abs(delta) >= 1) viewport.scrollTop += delta;
         return true;
