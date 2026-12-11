@@ -656,6 +656,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       state.phase === "recording" || state.phase === "transcribing" ? activity.preview : null,
     level: activity.level,
     recordingStartedAt: owns ? snapshot.recordingStartedAt : null,
+    draftHadText: owns && snapshot.draftHadText,
     preparing: state.phase === "preparing",
     busyElsewhere,
     blocksSubmission: voiceInputBlocksSubmission(state),

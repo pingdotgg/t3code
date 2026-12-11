@@ -217,14 +217,15 @@ it.effect.each([
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       Effect.result,
     );
-    const result = stalls
-      ? yield* Effect.gen(function* () {
-          const fiber = yield* Effect.forkChild(routed);
-          yield* Deferred.await(invalidationStalled);
-          yield* TestClock.adjust("1 second");
-          return yield* Fiber.join(fiber);
-        })
-      : yield* routed;
+    let result;
+    if (stalls) {
+      const fiber = yield* Effect.forkChild(routed);
+      yield* Deferred.await(invalidationStalled);
+      yield* TestClock.adjust("1 second");
+      result = yield* Fiber.join(fiber);
+    } else {
+      result = yield* routed;
+    }
 
     if (switchedAccount) {
       expect(result).toMatchObject({ _tag: "Failure", failure });
