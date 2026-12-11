@@ -1752,6 +1752,17 @@ export function getThemeColorVariable(role: ThemeColorRole): string {
   return APP_THEME_VARIABLES[role];
 }
 
+const OPAQUE_SURFACE_OVERLAY_VARIABLE = "--app-theme-surface-overlay-opaque";
+
+function applyOpaqueSurfaceOverlayVariable(root: HTMLElement, colors: ThemeColors): void {
+  const parsed = parseThemeColor(colors.surfaceOverlay);
+  if (parsed) {
+    root.style.setProperty(OPAQUE_SURFACE_OVERLAY_VARIABLE, formatOklchThemeColor(parsed.color, 1));
+    return;
+  }
+  root.style.removeProperty(OPAQUE_SURFACE_OVERLAY_VARIABLE);
+}
+
 export const THEME_PREVIEW_ID = "__preview";
 
 /** Callers must restore the stored theme with refreshTheme when the draft closes. */
@@ -1770,6 +1781,7 @@ export function applyThemeColorPreview(
   for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
     if (isThemeColor(value)) root.style.setProperty(APP_THEME_VARIABLES[role], value);
   }
+  applyOpaqueSurfaceOverlayVariable(root, colors);
   applyContextChipVariables(root, colors);
   applyThemeCss(css);
   // A draft has no published wallpaper, so the stored theme's must not show under it.
@@ -1797,6 +1809,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
     for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
+    applyOpaqueSurfaceOverlayVariable(root, colors);
     applyContextChipVariables(root, colors);
     return;
   }
@@ -1805,6 +1818,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   for (const variable of Object.values(APP_THEME_VARIABLES)) {
     root.style.removeProperty(variable);
   }
+  root.style.removeProperty(OPAQUE_SURFACE_OVERLAY_VARIABLE);
   applyContextChipVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
 }
 
