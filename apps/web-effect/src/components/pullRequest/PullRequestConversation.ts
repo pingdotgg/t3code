@@ -1171,6 +1171,7 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
               .children(
                 h.span.class(`shrink-0 font-mono ${MUTED}`).children(comment.label),
                 h.span
+                  .attr("dir", markdownProseDirection(comment.draft.body))
                   .class("min-w-0 flex-1 whitespace-pre-wrap text-foreground")
                   .children(comment.draft.body),
                 Button(h, {
