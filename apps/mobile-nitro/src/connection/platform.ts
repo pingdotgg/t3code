@@ -88,6 +88,8 @@ const applicationActiveChanges = Stream.callback<
     Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis;
       let backgroundedAtMs = currentAppState() === "background" ? nowMs : null;
+      // Only while the launch's own activation is still to come.
+      let launchedAtMs: number | null = currentAppState() === "active" ? null : nowMs;
       return onAppStateChange((state) => {
         if (state === "background") {
           backgroundedAtMs = Date.now();
@@ -98,8 +100,10 @@ const applicationActiveChanges = Stream.callback<
           nativeBackgroundDurationMs: lastBackgroundDurationMs(),
           fallbackBackgroundedAtMs: backgroundedAtMs,
           nowMs: Date.now(),
+          launchedAtMs,
         });
         backgroundedAtMs = null;
+        launchedAtMs = null;
         if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
       });
     }),
