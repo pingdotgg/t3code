@@ -1,10 +1,11 @@
 import { msg, T, useMessages } from "gt-react";
-import { useSyncExternalStore } from "react";
+import { useId, useRef, useSyncExternalStore } from "react";
 
 import {
   completeConfirmDialogClose,
   readConfirmDialogState,
   respondToConfirmDialog,
+  setConfirmDialogChecked,
   subscribeConfirmDialogHost,
 } from "../confirmDialog";
 import {
@@ -18,6 +19,8 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { cn } from "~/lib/utils";
 import type { MessageResolver } from "../i18n/messages";
 
 type ConfirmationCopy = {
@@ -63,10 +66,17 @@ export function ConfirmDialogHost() {
     readConfirmDialogState,
     readConfirmDialogState,
   );
+  const checkboxId = useId();
+  const checkboxDescriptionId = useId();
+  const popupRef = useRef<HTMLDivElement>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
 
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
-  const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
+  const confirmTakesFocus =
+    state.status !== "idle" && state.initialFocus === "confirm" && confirmVariant === "default";
+  const checkbox = state.status === "idle" ? undefined : state.checkbox;
+  const isMultilineDescription = Boolean(checkbox?.description?.includes("\n"));
   const onCancel = () => respondToConfirmDialog(false);
   const onConfirm = () => respondToConfirmDialog(true);
 
@@ -80,7 +90,16 @@ export function ConfirmDialogHost() {
         if (!open) completeConfirmDialogClose();
       }}
     >
-      <AlertDialogPopup>
+      <AlertDialogPopup
+        ref={popupRef}
+        // Base UI would otherwise focus the checkbox first. Touch opens keep focusing the popup.
+        {...(!confirmTakesFocus && checkbox !== undefined
+          ? {
+              initialFocus: (openType: string) =>
+                openType === "touch" ? popupRef.current : (cancelButtonRef.current ?? true),
+            }
+          : {})}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
           {copy.description ? (
@@ -88,12 +107,44 @@ export function ConfirmDialogHost() {
               {copy.description}
             </AlertDialogDescription>
           ) : null}
+          {checkbox ? (
+            <div className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 text-left">
+              <span className="mt-0.5 flex">
+                <Checkbox
+                  id={checkboxId}
+                  aria-describedby={checkbox.description ? checkboxDescriptionId : undefined}
+                  checked={state.status !== "idle" && state.checked}
+                  onCheckedChange={(checked) => setConfirmDialogChecked(checked === true)}
+                />
+              </span>
+              <label
+                htmlFor={checkboxId}
+                className="cursor-pointer text-sm font-medium wrap-anywhere text-foreground"
+              >
+                {checkbox.label}
+              </label>
+              {checkbox.description ? (
+                <p
+                  id={checkboxDescriptionId}
+                  // A long worktree list scrolls, so keyboard users need to reach it.
+                  tabIndex={isMultilineDescription ? 0 : undefined}
+                  className={cn(
+                    "col-start-2 text-xs whitespace-pre-line wrap-anywhere text-muted-foreground",
+                    isMultilineDescription &&
+                      "-mx-1.5 max-h-32 overflow-y-auto overscroll-contain rounded-sm px-1.5 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  )}
+                >
+                  {checkbox.description}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
+          <AlertDialogClose ref={cancelButtonRef} render={<Button variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
-          {focusConfirm && confirmVariant === "default" ? (
+          {confirmTakesFocus ? (
             <AlertDialogAction onClick={onConfirm}>
               <T>Confirm</T>
             </AlertDialogAction>

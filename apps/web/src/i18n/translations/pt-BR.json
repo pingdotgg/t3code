@@ -8932,9 +8932,20 @@
   "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "A thread sairá da seção de fixadas.",
   "705d2c620bd5c963": "Thread excluída, mas a navegação falhou",
+  "b6400464380c3b77": ["Excluir também o worktree \"", ["name"], "\""],
+  "486b57891bd94185": "Nenhuma outra thread o usa. As alterações não commitadas nele serão perdidas.",
+  "7ad15d36f48578fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluir também ", ["count"], " worktree"],
+        "other": ["Excluir também ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "7aa83b46fd959fdc": "Nenhuma outra thread os usa. As alterações não commitadas neles serão perdidas.",
   "e7948a6f2bea1555": "Falha ao desfazer o arquivamento",
-  "99a1e8b0fadf39c2": "Esta é a única thread vinculada a este worktree:",
-  "82c8341b89d7abbf": "Excluir o worktree também?",
   "0ee960d023f87dd9": "Esta conexão não pode mais remover worktrees.",
   "e0cbb5c79ac6b295": "Falha ao excluir o worktree",
   "3599d3336a5a308f": "Worktree excluído, mas a atualização do status do Git falhou",
@@ -19097,6 +19108,7 @@
   "9bbc5272ef9e9c14": "Confirmar ao desafixar threads",
   "3814b232dbd559e3": "Redefinir a confirmação ao arquivar para o padrão",
   "20d38004ec3b981e": "Confirmar ao arquivar threads",
+  "07735e0aa162e039": "Ainda pergunta se deve excluir worktrees sem uso, quando aplicável.",
   "1ab7dd271817a331": "Redefinir a confirmação ao excluir para o padrão",
   "70b4bb9938ab89c9": "Confirmar ao excluir threads",
   "86dc9a1220ae0f5a": "Redefinir a confirmação ao fechar terminais para o padrão",

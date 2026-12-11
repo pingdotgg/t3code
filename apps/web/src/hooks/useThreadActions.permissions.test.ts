@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useDiffPanelStore } from "../diffPanelStore";
@@ -21,8 +21,16 @@ import {
 } from "../threadDetailsExpandedStore";
 
 const state = vi.hoisted(() => ({
-  serverConfig: { shellThreadFamilies: false },
-  familyLookupFails: false,
+  serverConfig: {
+    shellThreadFamilies: false,
+    settings: {
+      projectSettingsOverrides: {},
+      worktreeCleanup: { mode: "custom", rules: { worktreeOnDelete: false } },
+    },
+  },
+  /** By `session:<environment>`, `worktree:<path>`, or `family`. */
+  lookupFailures: new Map<string, "fail" | "stall">(),
+  stalledSignals: [] as (AbortSignal | undefined)[],
   scopes: new Map<string, Set<string>>(),
   threads: [] as {
     environmentId: EnvironmentId;
@@ -48,12 +56,16 @@ const state = vi.hoisted(() => ({
     };
   }[],
   worktreeThreadIds: [] as ThreadId[],
+  projects: [] as { environmentId: EnvironmentId; workspaceRoot: string }[],
   requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
   localEffects: [] as string[],
-  confirm: vi.fn<(message: string) => Promise<boolean>>(),
-  toasts: [] as string[],
+  confirmThreadDelete: true,
+  confirm: vi.fn<typeof import("../confirmDialog").requestConfirmDialogChoice>(),
+  toasts: [] as { title?: string; description?: string }[],
   afterRequest: undefined as ((action: string) => void) | undefined,
-  sessionLookupFails: false,
+  failingDeleteIds: new Set<string>(),
+  routeThreadRef: null as ScopedThreadRef | null,
+  navigate: vi.fn(async () => {}),
 }));
 
 vi.mock("react", () => ({
@@ -65,7 +77,7 @@ vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({
     state: { location: { href: "/" }, matches: [] },
     history: { subscribe: () => () => {} },
-    navigate: async () => {},
+    navigate: state.navigate,
   }),
 }));
 vi.mock("../state/session", () => ({
@@ -85,25 +97,58 @@ vi.mock("../state/use-atom-command", () => ({
       if (!state.scopes.get(request.environmentId)?.has(scope)) {
         return AsyncResult.failure(Cause.fail(new Error("Server denied the request")));
       }
+      if (action === "delete") {
+        if (state.failingDeleteIds.has(request.input.threadId!)) {
+          return AsyncResult.failure(Cause.fail(new Error("Delete failed")));
+        }
+        // Like the server, the delete takes the thread's side chats and subagents with it.
+        const removed = new Set([request.input.threadId]);
+        for (const id of removed) {
+          for (const { id: childId, lineage } of [...state.threads, ...state.familyThreads]) {
+            if (
+              lineage.parentThreadId === id &&
+              (lineage.sideChat || lineage.relationshipToParent === "subagent")
+            ) {
+              removed.add(childId);
+            }
+          }
+        }
+        state.worktreeThreadIds = state.worktreeThreadIds.filter((id) => !removed.has(id));
+      }
       state.afterRequest?.(action);
       return AsyncResult.success(undefined);
     },
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
-  useAtomQueryRunner: (family: unknown) => async (environmentId: string) =>
-    family === "threadFamily"
-      ? state.familyLookupFails
-        ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
-        : AsyncResult.success({ threads: state.familyThreads })
-      : family === "worktreeThreadIds"
-        ? AsyncResult.success({ threadIds: state.worktreeThreadIds })
-        : state.sessionLookupFails
-          ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
-          : AsyncResult.success({
-              authenticated: true,
-              scopes: [...(state.scopes.get(environmentId) ?? [])],
-              auth: { serverUpdateScope: "environment:maintain" },
-            }),
+  useAtomQueryRunner:
+    (family: unknown) =>
+    async (
+      request: string | { input: { worktreePath?: string } },
+      call?: { signal?: AbortSignal },
+    ) => {
+      const key =
+        typeof request === "string"
+          ? `session:${request}`
+          : family === "threadFamily"
+            ? "family"
+            : `worktree:${request.input.worktreePath}`;
+      const failure = state.lookupFailures.get(key);
+      if (failure === "stall") {
+        state.stalledSignals.push(call?.signal);
+        return new Promise<never>(() => {});
+      }
+      if (failure === "fail") return AsyncResult.failure(Cause.fail(new Error(`${key} failed`)));
+      if (typeof request === "string") {
+        return AsyncResult.success({
+          authenticated: true,
+          scopes: [...(state.scopes.get(request) ?? [])],
+          auth: { serverUpdateScope: "environment:maintain" },
+        });
+      }
+      return family === "threadFamily"
+        ? AsyncResult.success({ threads: state.familyThreads })
+        : AsyncResult.success({ threadIds: state.worktreeThreadIds });
+    },
 }));
 vi.mock("../state/orchestration", () => ({
   orchestrationEnvironment: {
@@ -116,7 +161,12 @@ vi.mock("../state/server", async (importOriginal) => {
   const { Atom } = await import("effect/reactivity");
   return {
     ...actual,
-    environmentServerConfigsAtom: Atom.make(new Map([["secondary", state.serverConfig]])),
+    environmentServerConfigsAtom: Atom.make(
+      new Map([
+        ["primary", state.serverConfig],
+        ["secondary", state.serverConfig],
+      ]),
+    ),
   };
 });
 vi.mock("../state/threads", () => ({
@@ -151,10 +201,13 @@ vi.mock("../state/entities", () => ({
       .filter((thread) => thread.environmentId === environmentId)
       .map((thread) => ({ environmentId, threadId: thread.id })),
   readProject: () => ({ workspaceRoot: "/project" }),
-  readProjects: () => [],
+  readProjects: () => state.projects,
   readDelegatedUnderParent: () => new Set(),
 }));
-vi.mock("../components/Sidebar.logic", () => ({
+vi.mock("../components/Sidebar.logic", async (importOriginal) => ({
+  deleteSelectedThreadEntries: (
+    await importOriginal<typeof import("../components/Sidebar.logic")>()
+  ).deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete: () => null,
   pinOrderKeyBetween: () => "a",
 }));
@@ -185,19 +238,16 @@ vi.mock("../lib/composerDraftUploads", () => ({
   releaseComposerDraftUploads: (ref: ScopedThreadRef) =>
     state.localEffects.push(`release-uploads:${ref.threadId}`),
 }));
-vi.mock("../localApi", () => ({
-  readLocalApi: () => ({ dialogs: { confirm: state.confirm } }),
-}));
+vi.mock("../localApi", () => ({ readLocalApi: () => undefined }));
+vi.mock("../confirmDialog", () => ({ requestConfirmDialogChoice: state.confirm }));
 vi.mock("../threadRoutes", () => ({
-  resolveThreadRouteRef: () => null,
+  resolveThreadRouteRef: () => state.routeThreadRef,
   buildThreadRouteParams: (ref: ScopedThreadRef) => ref,
 }));
 vi.mock("../components/ui/toast", () => ({
   stackedThreadToast: (toast: unknown) => toast,
   toastManager: {
-    add: (toast: { title?: string }) => {
-      if (toast.title) state.toasts.push(toast.title);
-    },
+    add: (toast: { title?: string; description?: string }) => state.toasts.push(toast),
   },
 }));
 vi.mock("./useHandleNewThread", () => ({ useNewThreadHandler: () => async () => {} }));
@@ -205,12 +255,14 @@ vi.mock("./useSettings", () => ({
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
       sidebarThreadSortOrder: "createdAt",
-      confirmThreadDelete: true,
+      confirmThreadDelete: state.confirmThreadDelete,
       confirmThreadUnpin: true,
     }),
 }));
 
 import { useThreadActions } from "./useThreadActions";
+
+const shownCheckbox = () => state.confirm.mock.lastCall?.[1]?.checkbox;
 
 function seedThreadPanelState(ref: ScopedThreadRef) {
   useRightPanelStore.getState().show(ref);
@@ -282,11 +334,17 @@ const operations = [
   },
 ] as const;
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 beforeEach(() => {
   state.serverConfig.shellThreadFamilies = false;
-  state.familyLookupFails = false;
+  state.lookupFailures = new Map();
+  state.stalledSignals = [];
   state.familyThreads = [];
   state.worktreeThreadIds = [];
+  state.projects = [];
   state.scopes = new Map([
     [primary, new Set([AuthOrchestrationOperateScope])],
     [secondary, new Set<string>()],
@@ -305,10 +363,17 @@ beforeEach(() => {
   ];
   state.requests = [];
   state.localEffects = [];
-  state.confirm.mockReset().mockResolvedValue(true);
+  state.confirmThreadDelete = true;
+  // Confirms, checking the box whenever the dialog shows one.
+  state.confirm.mockReset().mockImplementation(async (_message, options) => ({
+    confirmed: true,
+    checked: options?.checkbox !== undefined,
+  }));
   state.toasts = [];
   state.afterRequest = undefined;
-  state.sessionLookupFails = false;
+  state.failingDeleteIds = new Set();
+  state.routeThreadRef = null;
+  state.navigate.mockClear();
   useRightPanelStore.setState(useRightPanelStore.getInitialState(), true);
   useDiffPanelStore.setState(useDiffPanelStore.getInitialState(), true);
   usePreviewMiniPlayerStore.setState(usePreviewMiniPlayerStore.getInitialState(), true);
@@ -340,7 +405,7 @@ describe("thread action permissions", () => {
   it("names an archived thread in its delete confirmation and preserves it on cancel", async () => {
     state.threads = [];
     state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
-    state.confirm.mockResolvedValue(false);
+    state.confirm.mockResolvedValue({ confirmed: false, checked: false });
     await useThreadActions().confirmAndDeleteThread(target, "Archived release notes");
     expect(state.confirm).toHaveBeenCalledWith(
       expect.stringContaining('Delete thread "Archived release notes"?'),
@@ -363,16 +428,17 @@ describe("thread action permissions", () => {
       },
     ];
     state.threads = [];
+    state.confirmThreadDelete = false;
     const sideChatRef = scopeThreadRef(secondary, ThreadId.make("side-chat"));
     seedThreadPanelState(target);
     setThreadDetailsExpanded(sideChatRef, "pullRequests", true);
     const actions = useThreadActions();
-    await actions.deleteThread(target);
+    await actions.confirmAndDeleteThread(target);
     expect(state.requests).toEqual([]);
     expect(threadPanelStatePresence(target)).toEqual(panelStateKept);
     expect(readThreadDetailsExpanded(sideChatRef, "pullRequests")).toBe(true);
     state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
-    expect((await actions.deleteThread(target))._tag).toBe("Success");
+    expect((await actions.confirmAndDeleteThread(target))._tag).toBe("Success");
     expect(state.requests).toEqual([
       expect.objectContaining({ action: "delete", environmentId: secondary }),
     ]);
@@ -381,39 +447,36 @@ describe("thread action permissions", () => {
     expect(state.localEffects).toEqual([
       "release-uploads:thread",
       "clear-draft:thread",
+      "clear-terminal-ui",
       "release-uploads:side-chat",
       "clear-draft:side-chat",
-      "refresh-archive",
       "clear-terminal-ui",
+      "refresh-archive",
     ]);
     expect(state.localEffects).not.toContain("clear-draft:fork");
     expect(state.localEffects).not.toContain("clear-draft:other-side-chat");
 
     // The family read only finds drafts to clear; it never blocks the delete.
-    state.familyLookupFails = true;
+    state.lookupFailures.set("family", "fail");
     state.requests = [];
     state.localEffects = [];
-    expect((await actions.deleteThread(target))._tag).toBe("Success");
+    expect((await actions.confirmAndDeleteThread(target))._tag).toBe("Success");
     expect(state.requests).toEqual([
       expect.objectContaining({ action: "delete", environmentId: secondary }),
     ]);
     expect(state.localEffects).toContain("clear-draft:thread");
   });
 
-  it.each([{ reason: "without source-control permission", sessionLookupFails: false }])(
-    "deletes a worktree thread and keeps its worktree $reason",
-    async ({ sessionLookupFails }) => {
-      state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
-      state.threads[0]!.worktreePath = "/worktrees/thread";
-      state.sessionLookupFails = sessionLookupFails;
-      seedThreadPanelState(target);
-      expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-      expect(state.confirm).not.toHaveBeenCalled();
-      expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
-      expect(state.localEffects).toContain("clear-terminal-ui");
-      expect(threadPanelStatePresence(target)).toEqual(panelStateCleared);
-    },
-  );
+  it("deletes a worktree thread and keeps its worktree without source-control permission", async () => {
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    state.threads[0]!.worktreePath = "/worktrees/thread";
+    seedThreadPanelState(target);
+    expect((await useThreadActions().confirmAndDeleteThread(target))._tag).toBe("Success");
+    expect(state.confirm.mock.lastCall?.[1]).toEqual({ variant: "destructive" });
+    expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
+    expect(state.localEffects).toContain("clear-terminal-ui");
+    expect(threadPanelStatePresence(target)).toEqual(panelStateCleared);
+  });
 
   function seedWorktreeThread(
     children: ReadonlyArray<{
@@ -442,10 +505,28 @@ describe("thread action permissions", () => {
     }
   }
 
+  function addRootThread(id: string, worktreePath: string, environmentId = secondary) {
+    const ref = scopeThreadRef(environmentId, ThreadId.make(id));
+    state.threads.push({
+      ...state.threads[0]!,
+      environmentId,
+      id: ref.threadId,
+      worktreePath,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: ref.threadId },
+    });
+    return ref;
+  }
+
+  const removedWorktreeEnvironments = () =>
+    state.requests.flatMap((request) =>
+      request.action === "removeWorktree" ? [request.environmentId] : [],
+    );
+
   async function expectWorktreeDelete(expected: "removed" | "kept") {
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect((await useThreadActions().confirmAndDeleteThread(target))._tag).toBe("Success");
+    expect(state.confirm).toHaveBeenCalledOnce();
     if (expected === "removed") {
-      expect(state.confirm).toHaveBeenCalledOnce();
+      expect(shownCheckbox()?.label).toBe('Also delete worktree "thread"');
       expect(state.requests.map((request) => request.action)).toEqual([
         "stopSession",
         "delete",
@@ -454,9 +535,170 @@ describe("thread action permissions", () => {
       ]);
       return;
     }
-    expect(state.confirm).not.toHaveBeenCalled();
+    expect(shownCheckbox()).toBeUndefined();
     expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
   }
+
+  const cancel = { confirmed: false, checked: true };
+  const deleted = ["stopSession", "delete"];
+  it.each([
+    [false, "Cancel", cancel, []],
+    [false, "Confirm unchecked", { confirmed: true, checked: false }, deleted],
+    [
+      false,
+      "Confirm checked",
+      { confirmed: true, checked: true },
+      [...deleted, "removeWorktree", "refreshStatus"],
+    ],
+    [false, "no dialog host", undefined, deleted],
+    [true, "Cancel", cancel, []],
+    [true, "no dialog host", undefined, []],
+  ] as const)(
+    "with delete confirmation %s, %s on the worktree dialog deletes only what it allows",
+    async (confirmThreadDelete, _answer, choice, actions) => {
+      state.confirmThreadDelete = confirmThreadDelete;
+      seedWorktreeThread();
+      state.confirm.mockReturnValue(choice && Promise.resolve(choice));
+      expect((await useThreadActions().confirmAndDeleteThread(target))._tag).toBe("Success");
+      expect(state.confirm).toHaveBeenCalledOnce();
+      expect(shownCheckbox()?.label).toBe('Also delete worktree "thread"');
+      expect(state.requests.map((request) => request.action)).toEqual(actions);
+    },
+  );
+
+  it.each([
+    {
+      case: "a selected grandchild on screen goes with its parent",
+      removed: [secondary],
+      select: (subagentId: ThreadId) => {
+        const grandchildRef = scopeThreadRef(secondary, ThreadId.make("grandchild"));
+        seedWorktreeThread([
+          { id: subagentId, relationship: "subagent" },
+          { id: grandchildRef.threadId, parentId: subagentId, relationship: "subagent" },
+        ]);
+        state.routeThreadRef = grandchildRef;
+        return [target, grandchildRef];
+      },
+    },
+    {
+      case: "the selected parent of an idle subagent fails",
+      removed: [],
+      select: (subagentId: ThreadId) => {
+        state.serverConfig.shellThreadFamilies = true;
+        seedWorktreeThread();
+        state.familyThreads = [
+          {
+            id: subagentId,
+            lineage: { parentThreadId: target.threadId, relationshipToParent: "subagent" },
+          },
+        ];
+        const siblingRef = addRootThread("sibling", "/worktrees/thread");
+        state.worktreeThreadIds = [siblingRef.threadId, subagentId];
+        state.threads[0]!.worktreePath = null;
+        state.failingDeleteIds.add(target.threadId);
+        return [target, siblingRef];
+      },
+    },
+    {
+      case: "the selected parent of a selected subagent fails",
+      removed: [secondary],
+      select: (subagentId: ThreadId) => {
+        seedWorktreeThread([{ id: subagentId, relationship: "subagent" }]);
+        state.threads[0]!.worktreePath = null;
+        state.failingDeleteIds.add(target.threadId);
+        return [target, scopeThreadRef(secondary, subagentId)];
+      },
+    },
+  ])(
+    "removes a worktree only once all its threads go when $case, without a toast",
+    async ({ select, removed }) => {
+      await useThreadActions().confirmThreadDeletion(select(ThreadId.make("subagent")), () => "?");
+      expect(shownCheckbox()?.label).toBe('Also delete worktree "thread"');
+      expect(removedWorktreeEnvironments()).toEqual(removed);
+      expect(state.toasts).toEqual([]);
+      expect(state.navigate).toHaveBeenCalledTimes(state.routeThreadRef ? 1 : 0);
+    },
+  );
+
+  it("keeps a worktree whose session lookup stalls or occupants lookup fails", async () => {
+    vi.useFakeTimers();
+    state.serverConfig.shellThreadFamilies = true;
+    seedWorktreeThread();
+    state.scopes.get(primary)!.add(AuthSourceControlWriteScope);
+    const refs = [
+      target,
+      addRootThread("b", "/worktrees/b"),
+      addRootThread("c", "/worktrees/c", primary),
+    ];
+    state.lookupFailures.set("session:primary", "stall").set("worktree:/worktrees/b", "fail");
+    const deletion = useThreadActions().confirmThreadDeletion(refs, () => "Delete?");
+    await vi.advanceTimersByTimeAsync(3_000);
+    await deletion;
+    expect(shownCheckbox()?.label).toBe('Also delete worktree "thread"');
+    expect(removedWorktreeEnvironments()).toEqual([secondary]);
+    expect(state.toasts).toEqual([]);
+    // The timeout aborts a stalled lookup instead of leaving it running.
+    expect(state.stalledSignals.map((signal) => signal?.aborted)).toEqual([true]);
+  });
+
+  it.each([
+    {
+      change: "the thread leaves the shell, not deleted, while another thread joins it",
+      apply: () => {
+        state.threads = [];
+        state.worktreeThreadIds.push(ThreadId.make("newcomer"));
+      },
+    },
+    {
+      change: "its occupants lookup stalls",
+      apply: () => state.lookupFailures.set("worktree:/worktrees/thread", "stall"),
+    },
+    {
+      change: "a project opens inside it",
+      apply: () =>
+        state.projects.push({ environmentId: secondary, workspaceRoot: "/worktrees/thread/app" }),
+    },
+  ])("keeps an approved worktree when $change during the dialog", async (row) => {
+    vi.useFakeTimers();
+    state.serverConfig.shellThreadFamilies = true;
+    seedWorktreeThread();
+    state.worktreeThreadIds = [target.threadId];
+    state.confirm.mockImplementation(async () => {
+      row.apply();
+      return { confirmed: true, checked: true };
+    });
+    const deletion = useThreadActions().confirmAndDeleteThread(target);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect((await deletion)._tag).toBe("Success");
+    expect(state.requests).toContainEqual(
+      expect.objectContaining({ action: "delete", input: { threadId: target.threadId } }),
+    );
+    expect(removedWorktreeEnvironments()).toEqual([]);
+    expect(state.toasts).toEqual([]);
+  });
+
+  it("ignores a duplicate delete and sends no second delete for a subagent its parent's delete took", async () => {
+    const subagentRef = scopeThreadRef(secondary, ThreadId.make("subagent"));
+    seedWorktreeThread([{ id: subagentRef.threadId, relationship: "subagent" }]);
+    const answers = new Map<string, (choice: { confirmed: boolean; checked: boolean }) => void>();
+    state.confirm.mockImplementation(
+      (message) =>
+        new Promise((resolve) => {
+          answers.set(message, resolve);
+          if (answers.size === 2) answers.get("Parent?")!({ confirmed: true, checked: false });
+        }),
+    );
+    const actions = useThreadActions();
+    const parentDeletion = actions.confirmThreadDeletion([target], () => "Parent?");
+    expect(await actions.confirmThreadDeletion([target], () => "Parent?")).toBeNull();
+    const subagentDeletion = actions.confirmThreadDeletion([subagentRef], () => "Subagent?");
+    await parentDeletion;
+    answers.get("Subagent?")!({ confirmed: true, checked: false });
+    expect((await subagentDeletion)?.firstFailure).toBeNull();
+    expect(
+      state.requests.flatMap(({ action, input }) => (action === "delete" ? [input.threadId] : [])),
+    ).toEqual([target.threadId]);
+  });
 
   it("offers to delete the worktree that only its side chats and subagents share", async () => {
     const sideChatId = ThreadId.make("side-chat");
@@ -474,6 +716,10 @@ describe("thread action permissions", () => {
     ]);
     const sideChatRef = scopeThreadRef(secondary, sideChatId);
     setThreadDetailsExpanded(sideChatRef, "issues", true);
+    // The middle subagent's shell can leave before its own subagent's does.
+    state.afterRequest = (action) => {
+      if (action === "delete") state.threads = state.threads.filter(({ id }) => id !== subagentId);
+    };
     await expectWorktreeDelete("removed");
     expect(readThreadDetailsExpanded(sideChatRef, "issues")).toBe(false);
   });
@@ -483,7 +729,8 @@ describe("thread action permissions", () => {
     seedWorktreeThread();
     const subagentId = ThreadId.make("idle-subagent");
     const nestedId = ThreadId.make("idle-nested-subagent");
-    state.worktreeThreadIds = [target.threadId, subagentId, nestedId];
+    const occupants = [target.threadId, subagentId, nestedId];
+    state.worktreeThreadIds = occupants;
     state.familyThreads = [
       {
         id: subagentId,
@@ -496,14 +743,59 @@ describe("thread action permissions", () => {
     ];
     await expectWorktreeDelete("removed");
 
-    state.familyLookupFails = true;
+    state.lookupFailures.set("family", "fail");
+    state.worktreeThreadIds = occupants;
     state.confirm.mockClear();
     state.requests = [];
     await expectWorktreeDelete("kept");
+    expect(state.toasts).toEqual([]);
   });
 
-  it("keeps the worktree when a regular fork child shares it", async () => {
+  it("keeps the worktree when a regular fork child shares it under another spelling", async () => {
     seedWorktreeThread([{ id: ThreadId.make("fork"), relationship: "fork" }]);
+    state.threads[0]!.worktreePath = "C:\\worktrees\\thread";
+    state.threads[1]!.worktreePath = "c:/worktrees/thread/";
     await expectWorktreeDelete("kept");
+  });
+
+  it.each([
+    { case: "another thread works in a checkout inside it", thread: "/worktrees/thread/nested" },
+    { case: "a project's root is the worktree", project: "/worktrees/thread/" },
+    { case: "a project's root is inside it", project: "/worktrees/thread/packages/app" },
+  ])("keeps the worktree when $case", async ({ thread, project }) => {
+    seedWorktreeThread();
+    if (thread) addRootThread("nested", thread);
+    if (project) state.projects.push({ environmentId: secondary, workspaceRoot: project });
+    await expectWorktreeDelete("kept");
+  });
+
+  it("keeps a worktree on non-family servers when a holding thread leaves the shell and fails to delete", async () => {
+    seedWorktreeThread();
+    const otherRef = addRootThread("other", "/worktrees/other");
+    state.failingDeleteIds.add(otherRef.threadId);
+    state.confirm.mockImplementation(async () => {
+      state.threads = state.threads.filter(({ id }) => id !== otherRef.threadId);
+      return { confirmed: true, checked: true };
+    });
+    await useThreadActions().confirmThreadDeletion([target, otherRef], () => "Delete?");
+    expect(
+      state.requests.flatMap(({ action, input }) =>
+        action === "removeWorktree" ? [(input as { path?: string }).path] : [],
+      ),
+    ).toEqual(["/worktrees/thread"]);
+  });
+
+  it("keeps a bulk-approved worktree that a thread joins while an earlier one is removed", async () => {
+    seedWorktreeThread();
+    const otherRef = addRootThread("other", "/worktrees/other");
+    state.afterRequest = (action) => {
+      if (action === "removeWorktree") addRootThread("newcomer", "/worktrees/other");
+    };
+    await useThreadActions().confirmThreadDeletion([target, otherRef], () => "Delete?");
+    expect(
+      state.requests.flatMap(({ action, input }) =>
+        action === "removeWorktree" ? [(input as { path?: string }).path] : [],
+      ),
+    ).toEqual(["/worktrees/thread"]);
   });
 });

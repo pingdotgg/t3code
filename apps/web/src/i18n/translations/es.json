@@ -8895,9 +8895,20 @@
   "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
   "6695b76e97426e7a": "Esto sacará el hilo de tu sección de fijados.",
   "705d2c620bd5c963": "Hilo eliminado, pero falló la navegación",
+  "b6400464380c3b77": ["Eliminar también el worktree \"", ["name"], "\""],
+  "486b57891bd94185": "Ningún otro hilo lo usa. Se perderán los cambios sin confirmar que contenga.",
+  "7ad15d36f48578fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Eliminar también ", ["count"], " worktree"],
+        "other": ["Eliminar también ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "7aa83b46fd959fdc": "Ningún otro hilo los usa. Se perderán los cambios sin confirmar que contengan.",
   "e7948a6f2bea1555": "No se pudo deshacer el archivado",
-  "99a1e8b0fadf39c2": "Este hilo es el único vinculado a este worktree:",
-  "82c8341b89d7abbf": "¿Eliminar también el worktree?",
   "0ee960d023f87dd9": "Esta conexión ya no puede quitar worktrees.",
   "e0cbb5c79ac6b295": "No se pudo eliminar el worktree",
   "3599d3336a5a308f": "Worktree eliminado, pero falló la actualización del estado de Git",
@@ -19067,6 +19078,7 @@
   "9bbc5272ef9e9c14": "Confirmar al desfijar hilos",
   "3814b232dbd559e3": "Restablecer la confirmación al archivar al valor predeterminado",
   "20d38004ec3b981e": "Confirmar al archivar hilos",
+  "07735e0aa162e039": "Sigue preguntando si eliminar los worktrees sin uso cuando corresponde.",
   "1ab7dd271817a331": "Restablecer la confirmación al eliminar al valor predeterminado",
   "70b4bb9938ab89c9": "Confirmar al eliminar hilos",
   "86dc9a1220ae0f5a": "Restablecer la confirmación al cerrar terminales al valor predeterminado",

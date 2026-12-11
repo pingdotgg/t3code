@@ -8951,9 +8951,20 @@
   "d76787f796274a3c": ["Désépingler le fil « ", ["title"], " » ?"],
   "6695b76e97426e7a": "Le fil sera retiré de votre section des épinglés.",
   "705d2c620bd5c963": "Fil supprimé, mais la navigation a échoué",
+  "b6400464380c3b77": ["Supprimer aussi le worktree « ", ["name"], " »"],
+  "486b57891bd94185": "Aucun autre fil ne l’utilise. Les modifications non commitées qu’il contient seront perdues.",
+  "7ad15d36f48578fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Supprimer aussi ", ["count"], " worktree"],
+        "other": ["Supprimer aussi ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "7aa83b46fd959fdc": "Aucun autre fil ne les utilise. Les modifications non commitées qu’ils contiennent seront perdues.",
   "e7948a6f2bea1555": "Échec de l’annulation de l’archivage",
-  "99a1e8b0fadf39c2": "Ce fil est le seul associé à ce worktree :",
-  "82c8341b89d7abbf": "Supprimer aussi le worktree ?",
   "0ee960d023f87dd9": "Cette connexion ne peut plus supprimer de worktrees.",
   "e0cbb5c79ac6b295": "Échec de la suppression du worktree",
   "3599d3336a5a308f": "Worktree supprimé, mais l’actualisation du statut Git a échoué",
@@ -19167,6 +19178,7 @@
   "9bbc5272ef9e9c14": "Confirmer avant de désépingler un fil",
   "3814b232dbd559e3": "Réinitialiser la confirmation de l’archivage à la valeur par défaut",
   "20d38004ec3b981e": "Confirmer l’archivage des fils",
+  "07735e0aa162e039": "Demande quand même s’il faut supprimer les worktrees inutilisés, le cas échéant.",
   "1ab7dd271817a331": "Réinitialiser la confirmation de suppression à la valeur par défaut",
   "70b4bb9938ab89c9": "Confirmer la suppression des fils",
   "86dc9a1220ae0f5a": "Rétablir la valeur par défaut de la confirmation de fermeture des terminaux",
