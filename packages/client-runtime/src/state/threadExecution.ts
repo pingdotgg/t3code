@@ -54,7 +54,6 @@ import {
   type ThreadStructureTurnItem,
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
-import { resolveProviderInstanceDisplayName } from "./providerInstanceDisplay.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
@@ -206,7 +205,7 @@ function providerStarting(
   return presentProviderStarting({
     instanceId: run.providerInstanceId,
     driver: session?.driver ?? provider?.driver,
-    displayName: provider === undefined ? undefined : resolveProviderInstanceDisplayName(provider),
+    displayName: provider?.displayName,
     phase,
   });
 }
