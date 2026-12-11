@@ -153,6 +153,19 @@ describe("wordsHast", () => {
   );
 
   it.each([
+    [
+      '<p align="center">\n<img src="https://x.dev/logo.png" width="120" / >\n</p>',
+      '<p align="center">\n<img src="https://x.dev/logo.png" width="120">\n</p>',
+    ],
+    [
+      '<p align="center"><img src="https://x.dev/logo.png"width="120"></p>',
+      '<p align="center"><img src="https://x.dev/logo.png" width="120"></p>',
+    ],
+  ])("reads the attributes of %j as an HTML parser does", (markdown, spaced) => {
+    expect(wordsHtml(markdown)).toBe(wordsHtml(spaced));
+  });
+
+  it.each([
     ["<h2>Install</h3>\n\nRun the script.", "<h2>Install</h2>\n\nRun the script."],
     [
       '<div><h1 align="center">Project</h2>\n<p>Fast notes.</p></div>',
