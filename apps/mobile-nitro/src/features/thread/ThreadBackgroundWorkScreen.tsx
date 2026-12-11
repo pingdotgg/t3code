@@ -20,6 +20,7 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -191,7 +192,8 @@ export function BackgroundWorkLine(props: {
   };
 
   return (
-    <View
+    <GlassSurface
+      cornerRadius={22}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -199,9 +201,7 @@ export function BackgroundWorkLine(props: {
         minHeight: 44,
         paddingLeft: 14,
         paddingRight: 6,
-        borderWidth: 1,
       }}
-      style={{ background: theme.glassFallback, cornerRadius: 22, borderColor: theme.border }}
     >
       <Pressable
         onPress={() => navigation.push("ThreadBackgroundWork", props.threadRef)}
@@ -217,6 +217,7 @@ export function BackgroundWorkLine(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {presentation.title}
@@ -235,6 +236,6 @@ export function BackgroundWorkLine(props: {
           {pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
         </Text>
       </Pressable>
-    </View>
+    </GlassSurface>
   );
 }
