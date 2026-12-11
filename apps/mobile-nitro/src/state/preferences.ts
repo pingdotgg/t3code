@@ -45,9 +45,8 @@ function systemLocales(): ReadonlyArray<string> {
   return locales;
 }
 
-let loaded: Promise<void> | undefined;
+let loaded = false;
 let writes: Promise<void> = Promise.resolve();
-let changedBeforeLoad = false;
 let foundSavedFile = false;
 
 /** Whether the first load found a preferences file, which a fresh install has not written yet. */
@@ -65,24 +64,28 @@ function applyAndroidNav(preference: Preferences["androidNavigationStyle"]): voi
   }
 }
 
-/** Reads the saved preferences and applies the theme. Call once at app start. */
-export function loadPreferences(): Promise<void> {
-  loaded ??= t3Platform()
-    .readCacheFile(PREFERENCES_FILE)
-    .catch(() => undefined)
-    .then((raw) => {
-      foundSavedFile = raw !== undefined;
-      if (!changedBeforeLoad) {
-        const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
-        if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
-        Appearance.setColorScheme(preferences.theme);
-        applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
-        applyAndroidNav(preferences.androidNavigationStyle);
-        void applyLanguage(preferences.language, systemLocales());
-      }
-      appAtomRegistry.set(preferencesLoadedAtom, true);
-    });
-  return loaded;
+/**
+ * Reads the saved preferences and applies the theme, once, before the app module loads. The
+ * file is small and read synchronously, so the first render already has the saved shelves,
+ * filters and theme, and nothing can save a preference before they are read.
+ */
+export function loadPreferences(): void {
+  if (loaded) return;
+  loaded = true;
+  let raw: string | undefined;
+  try {
+    raw = t3Platform().readCacheFileSync(PREFERENCES_FILE);
+  } catch {
+    raw = undefined;
+  }
+  foundSavedFile = raw !== undefined;
+  const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
+  if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
+  Appearance.setColorScheme(preferences.theme);
+  applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
+  applyAndroidNav(preferences.androidNavigationStyle);
+  void applyLanguage(preferences.language, systemLocales());
+  appAtomRegistry.set(preferencesLoadedAtom, true);
 }
 
 export function readPreferences(): Preferences {
@@ -91,7 +94,6 @@ export function readPreferences(): Preferences {
 
 /** Applies `patch` now and writes the file after any earlier save. */
 export function savePreferences(patch: Partial<Preferences>): Promise<void> {
-  changedBeforeLoad = true;
   const next = { ...readPreferences(), ...patch };
   appAtomRegistry.set(preferencesAtom, next);
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);

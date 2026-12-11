@@ -31,7 +31,7 @@ import {
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -43,9 +43,33 @@ import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
-export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
-  environmentThreads.stateAtom,
+
+/**
+ * New threads still in the outbox, by scoped key. The server has not created them, and a thread
+ * subscription retries "not found" every 250 ms, so their detail waits until delivery.
+ */
+const NO_UNDELIVERED_THREADS: ReadonlySet<string> = new Set<string>();
+export const undeliveredThreadKeysAtom = Atom.make(NO_UNDELIVERED_THREADS).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:undelivered-thread-keys"),
 );
+
+type ThreadStateResult = Atom.Type<ReturnType<typeof environmentThreads.stateAtom>>;
+const UNDELIVERED_THREAD_STATE: ThreadStateResult = AsyncResult.initial(true);
+const deliveredThreadStateAtom = Atom.family((key: string) => {
+  const ref = parseScopedThreadKey(key)!;
+  return Atom.make((get): ThreadStateResult =>
+    get(undeliveredThreadKeysAtom).has(key)
+      ? UNDELIVERED_THREAD_STATE
+      : get(environmentThreads.stateAtom(ref.environmentId, ref.threadId)),
+  );
+});
+
+/** `environmentThreads.stateAtom`, held back while the outbox has not delivered the thread. */
+export const threadStateAtom = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  deliveredThreadStateAtom(scopedThreadKey({ environmentId, threadId }));
+
+export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threadStateAtom);
 
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
@@ -385,5 +409,5 @@ export function warmThread(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }): () => void {
-  return appAtomRegistry.mount(environmentThreads.stateAtom(input.environmentId, input.threadId));
+  return appAtomRegistry.mount(threadStateAtom(input.environmentId, input.threadId));
 }
