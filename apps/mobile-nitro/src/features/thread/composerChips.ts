@@ -98,7 +98,8 @@ const readableAccents = new WeakMap<Theme, Map<string, string>>();
 
 /** apps/mobile's contextChipAccent: the accent at a readable contrast on the composer's surfaces. */
 function chipColor(theme: Theme, accent: string): string {
-  if (accent === "") return "";
+  // Android's Color.parseColor throws on an empty string, so "no accent" is the text's own color.
+  if (accent === "") return theme.foreground;
   let cache = readableAccents.get(theme);
   if (cache === undefined) {
     cache = new Map();
