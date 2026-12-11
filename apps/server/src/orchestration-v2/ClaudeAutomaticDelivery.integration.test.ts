@@ -140,7 +140,7 @@ it.effect.each(deliveries)(
       const sdkMessages = yield* Queue.unbounded<SDKMessage>();
       const offers: SDKUserMessage[] = [];
       const nativeQueue: SDKUserMessage[] = [];
-      // @effect-diagnostics-next-line abortControllerInEffect:off - The fake SDK interrupts its batch independently of the test fiber.
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The fake SDK interrupts its batch independently of the test fiber.
       const batchAbort = new AbortController();
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: modelSelection.instanceId,
@@ -759,7 +759,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
         ProviderReplayHarness.layerWithRegistry(
           { name: "claude-cancelled-continuation" },
           registry,
-          { runEffectWorker: false, runContinuationWorker: true },
+          { runEffectWorker: false },
         ),
       ),
     );
@@ -1334,7 +1334,7 @@ const exitWhileIdle = (options: {
           ProviderReplayHarness.layerWithRegistry(
             { name: "claude-idle-exit-awaited-task" },
             registry,
-            { runEffectWorker: false, runContinuationWorker: true },
+            { runEffectWorker: false },
           ),
         ),
       );
