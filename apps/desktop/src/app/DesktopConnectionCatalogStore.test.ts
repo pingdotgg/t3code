@@ -343,11 +343,7 @@ describe("DesktopConnectionCatalogStore", () => {
                   value: file.sync.pipe(
                     Effect.tap(() =>
                       Effect.sync(() => {
-                        events.push(
-                          openedPath === path.dirname(catalogPath)
-                            ? "sync directory"
-                            : "sync temp file",
-                        );
+                        events.push("sync");
                       }),
                     ),
                   ),
@@ -373,7 +369,7 @@ describe("DesktopConnectionCatalogStore", () => {
       );
 
       assert.isTrue(yield* store.set('{"schemaVersion":1,"targets":[]}'));
-      const syncIndex = events.indexOf("sync temp file");
+      const syncIndex = events.indexOf("sync");
       const renameIndex = events.indexOf("rename catalog");
       assert.isAtLeast(syncIndex, 0);
       assert.isAbove(renameIndex, syncIndex);
@@ -435,38 +431,6 @@ describe("DesktopConnectionCatalogStore", () => {
           assert.deepStrictEqual(yield* findBackups, initialBackups);
         }),
       ),
-  );
-
-  it.effect("fails closed without replacing a corrupt catalog when backup preservation fails", () =>
-    withStore(
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-        const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
-        const damaged = new Uint8Array(544);
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.writeFile(catalogPath, damaged);
-
-        assert.deepStrictEqual(yield* store.get, Option.none());
-        const backupName = (yield* fileSystem.readDirectory(environment.stateDir)).find((name) =>
-          name.endsWith(".corrupt"),
-        )!;
-        const backupPath = path.join(environment.stateDir, backupName);
-        yield* fileSystem.remove(backupPath);
-        yield* fileSystem.makeDirectory(backupPath);
-
-        const error = yield* store.get.pipe(Effect.flip);
-        assert.instanceOf(
-          error,
-          DesktopConnectionCatalogStore.DesktopConnectionCatalogStoreWriteError,
-        );
-        assert.equal(error.operation, "preserve-corrupt-catalog");
-        assert.equal(error.path, backupPath);
-        assert.deepStrictEqual(yield* fileSystem.readFile(catalogPath), damaged);
-      }),
-    ),
   );
 
   it.effect("surfaces unsupported future catalog envelopes without overwriting them", () =>

@@ -101,15 +101,15 @@ const writeContentsAtomically = (input: {
         );
       }
 
-      // Stop retrying if another save changes the target; read-only files and directories return permanent EPERM.
+      // Stop retrying if another save changes the target; read-only targets also return permanent EPERM.
       const targetVersion = fs.stat(targetPath).pipe(
         Effect.map((info) => ({
           id: `${Option.getOrUndefined(info.ino)}:${info.size}:${Option.getOrUndefined(info.mtime)?.getTime()}`,
-          unreplaceable: info.type === "Directory" || (info.mode & 0o200) === 0,
+          readOnly: (info.mode & 0o200) === 0,
         })),
         Effect.catchIf(
           (error) => error.reason._tag === "NotFound",
-          () => Effect.succeed({ id: "missing", unreplaceable: false }),
+          () => Effect.succeed({ id: "missing", readOnly: false }),
         ),
         Effect.option,
       );
@@ -117,7 +117,7 @@ const writeContentsAtomically = (input: {
       const firstAttempt = yield* Effect.result(fs.rename(tempPath, targetPath));
       if (Result.isSuccess(firstAttempt)) return;
       const lockError = firstAttempt.failure;
-      if (!isWindowsRenameLock(lockError) || Option.isNone(before) || before.value.unreplaceable) {
+      if (!isWindowsRenameLock(lockError) || Option.isNone(before) || before.value.readOnly) {
         return yield* lockError;
       }
       for (let retry = 0; retry < LOCKED_RENAME_RETRIES; retry += 1) {

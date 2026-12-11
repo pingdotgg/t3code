@@ -62,8 +62,6 @@ const decodeRuntimeConnectionCatalogDocumentJson = Schema.decodeEffect(
 const DesktopConnectionCatalogStoreWriteOperation = Schema.Literals([
   "create-temporary-file-name",
   "encode-document",
-  "create-directory",
-  "write-temporary-file",
   "replace-catalog-file",
   "preserve-corrupt-catalog",
   "preserve-undecryptable-catalog",
