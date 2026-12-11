@@ -33,6 +33,7 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { GoalWatchdogTool } from "../../../goalWatchdog/GoalWatchdogMcpTool.ts";
+import { ThreadTimerTool } from "../../../threadTimer/ThreadTimerMcpTool.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
@@ -287,4 +288,5 @@ export const ThreadToolkit = Toolkit.make(
   QueueTool,
   SubmitOutputTool,
   GoalWatchdogTool,
+  ThreadTimerTool,
 );

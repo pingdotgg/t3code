@@ -31,6 +31,7 @@ import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOr
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 import { handleGoalWatchdogTool } from "../../../goalWatchdog/GoalWatchdogMcpTool.ts";
+import { handleThreadTimerTool } from "../../../threadTimer/ThreadTimerMcpTool.ts";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const MARK = /^\p{M}/u;
@@ -517,4 +518,5 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     }),
   ),
   t3_goal_watchdog: writesThread((input) => handleGoalWatchdogTool(input)),
+  t3_timer: writesThread((input) => handleThreadTimerTool(input)),
 });

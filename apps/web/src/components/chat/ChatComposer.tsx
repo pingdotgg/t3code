@@ -136,6 +136,7 @@ import {
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { ComposerStashBadge } from "./ComposerStashBadge";
+import { useThreadTimerSetupStore } from "./threadTimerSetupStore";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
@@ -2424,6 +2425,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (applied) setComposerHighlightedItemId(null);
         return;
       }
+      if (item.command === "timer") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "/timer ", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+        });
+        if (applied) setComposerHighlightedItemId(null);
+        return;
+      }
       return;
     }
     if (item.type === "provider-slash-command") {
@@ -2736,6 +2744,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event?.preventDefault();
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
+      return true;
+    }
+    if (
+      activeThreadId &&
+      promptRef.current.trim() === "/timer" &&
+      submissionTarget === "provider-turn"
+    ) {
+      event?.preventDefault();
+      const cleared = applyPromptReplacement(0, promptRef.current.length, "", {
+        focusEditorAfterReplace: false,
+      });
+      if (cleared) {
+        useThreadTimerSetupStore.getState().setSetupOpen(activeThreadId, true);
+      }
       return true;
     }
     const submission = submitComposerDraft({
