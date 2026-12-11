@@ -11,7 +11,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@t2code/contracts";
+import type { EnvironmentId, ModelSelection, ThreadId } from "@t2code/contracts";
 import type {
   SpaceAgentAskAction,
   SpaceBlockId,
@@ -38,6 +38,7 @@ import {
   buildAskInput,
 } from "./agentActions";
 import { agentPreferences } from "./agentPreferences";
+import { SpacesAskModelSection } from "./SpacesAskModelSection";
 import { SpacesSessionTargetPicker } from "./SpacesSessionTargetPicker";
 
 function AskAgentSheet(props: {
@@ -56,6 +57,7 @@ function AskAgentSheet(props: {
   const projects = useProjects();
   const [remembered, setRemembered] = useState<SpaceAskTargetMemory | undefined>(undefined);
   const [choice, setChoice] = useState<SpaceAskTarget | null>(null);
+  const [model, setModel] = useState<ModelSelection | null>(null);
   const [action, setAction] = useState<SpaceAgentAskAction | undefined>(undefined);
   const [language, setLanguage] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -91,6 +93,7 @@ function AskAgentSheet(props: {
       language,
       mode,
       target,
+      modelSelection: model,
     });
   const ready = request("-") !== null;
   const send = async () => {
@@ -190,8 +193,20 @@ function AskAgentSheet(props: {
               shells={shells}
               projects={projects}
               target={target}
-              onChoose={setChoice}
+              onChoose={(next) => {
+                setChoice(next);
+                setModel(null);
+              }}
             />
+            {target?.kind === "new" ? (
+              <SpacesAskModelSection
+                environmentId={environmentId}
+                projectId={target.projectId}
+                value={model}
+                disabled={busy}
+                onChange={setModel}
+              />
+            ) : null}
             {error === null ? null : (
               <Text accessibilityLiveRegion="polite" className="text-sm text-danger-foreground">
                 {error}

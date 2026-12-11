@@ -1,12 +1,15 @@
 import type { SpaceAskTargetMemory } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId, ProjectId } from "@t2code/contracts";
+import type { EnvironmentId, ModelSelection, ProjectId } from "@t2code/contracts";
 import type { SpacePageId } from "@t2code/contracts/spaces";
 
 import { buildAskInput } from "./agentActions";
 
 interface DraftCapability {
   readonly version: number;
-  readonly features?: { readonly agentAsk?: boolean | undefined };
+  readonly features?: {
+    readonly agentAsk?: boolean | undefined;
+    readonly agentAskModel?: boolean | undefined;
+  };
 }
 
 interface DraftProject {
@@ -19,6 +22,10 @@ interface DraftProject {
 /** Older servers decode an ask strictly, so mobile hides drafting for them. */
 export const draftWithAgentAvailable = (capability: DraftCapability | undefined) =>
   capability?.version === 2 && capability.features?.agentAsk === true;
+
+/** Older servers ignore a chosen model, so the picker is hidden for them. */
+export const askModelPickerAvailable = (capability: DraftCapability | undefined) =>
+  draftWithAgentAvailable(capability) && capability?.features?.agentAskModel === true;
 
 /** Projects a draft session can start in: this environment's live, non-scratch projects. */
 export const draftProjects = <T extends DraftProject>(
@@ -50,6 +57,7 @@ export function draftAskInput(input: {
   readonly requestId: string;
   readonly prompt: string;
   readonly projectId: ProjectId | null;
+  readonly modelSelection?: ModelSelection | null | undefined;
 }) {
   if (input.prompt.trim() === "" || input.projectId === null) return null;
   return buildAskInput({
@@ -60,5 +68,6 @@ export function draftAskInput(input: {
     action: "draft",
     mode: "edit",
     target: { kind: "new", projectId: input.projectId },
+    modelSelection: input.modelSelection,
   });
 }

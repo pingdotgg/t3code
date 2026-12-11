@@ -1,5 +1,5 @@
 import type { SpaceAskTarget } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId, ModelSelection } from "@t2code/contracts";
 import type {
   SpaceAgentAskAction,
   SpaceAgentAskInput,
@@ -30,6 +30,8 @@ export function buildAskInput(input: {
   readonly language?: string | undefined;
   readonly mode: SpaceCommentDispatchMode;
   readonly target: SpaceAskTarget | null;
+  /** Only used when the target starts a new session. */
+  readonly modelSelection?: ModelSelection | null | undefined;
 }): SpaceAgentAskInput | null {
   const prompt = input.prompt.trim();
   const language = input.action === "translate" ? input.language?.trim() : undefined;
@@ -52,6 +54,9 @@ export function buildAskInput(input: {
         ? { kind: "thread", threadId: input.target.threadId }
         : { kind: "new", projectId: input.target.projectId },
     creationSource: "mobile",
+    ...(input.target.kind === "new" && input.modelSelection
+      ? { modelSelection: input.modelSelection }
+      : {}),
   };
 }
 

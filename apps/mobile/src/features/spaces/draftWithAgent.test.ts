@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t2code/contracts";
 import { SpaceAgentAskInput, SpacePageId } from "@t2code/contracts/spaces";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
@@ -6,6 +6,7 @@ import {
   draftAskInput,
   draftProjectChoice,
   draftProjects,
+  askModelPickerAvailable,
   draftWithAgentAvailable,
 } from "./draftWithAgent";
 
@@ -23,6 +24,10 @@ const project = (
 });
 
 it("offers drafting only when the server advertises agentAsk", () => {
+  expect(askModelPickerAvailable({ version: 2, features: { agentAsk: true } })).toBe(false);
+  expect(
+    askModelPickerAvailable({ version: 2, features: { agentAsk: true, agentAskModel: true } }),
+  ).toBe(true);
   expect(draftWithAgentAvailable(undefined)).toBe(false);
   expect(draftWithAgentAvailable({ version: 2 })).toBe(false);
   expect(draftWithAgentAvailable({ version: 1, features: { agentAsk: true } })).toBe(false);
@@ -84,4 +89,9 @@ it("builds a valid draft request, and none without a prompt or project", () => {
   expect(draftAskInput({ ...base, prompt: "   " })).toBeNull();
   expect(draftAskInput({ ...base, projectId: null })).toBeNull();
   expect(draftAskInput({ ...base, prompt: "x".repeat(2001) })).toBeNull();
+  const chosen = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+  const picked = draftAskInput({ ...base, modelSelection: chosen });
+  expect(picked).toMatchObject({ modelSelection: chosen });
+  expect(() => decodeAsk(picked)).not.toThrow();
+  expect(draftAskInput({ ...base, modelSelection: null })).not.toHaveProperty("modelSelection");
 });

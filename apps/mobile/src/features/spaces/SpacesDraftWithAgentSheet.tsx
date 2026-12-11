@@ -16,7 +16,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId } from "@t2code/contracts";
+import type { EnvironmentId, ModelSelection, ProjectId } from "@t2code/contracts";
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -38,6 +38,7 @@ import {
   draftProjects,
   draftWithAgentAvailable,
 } from "./draftWithAgent";
+import { SpacesAskModelSection } from "./SpacesAskModelSection";
 import { startDraft } from "./startDraft";
 
 function DraftWithAgentSheet(props: {
@@ -59,6 +60,7 @@ function DraftWithAgentSheet(props: {
   const [prompt, setPrompt] = useState("");
   const [remembered, setRemembered] = useState<SpaceAskTargetMemory | undefined>();
   const [chosen, setChosen] = useState<ProjectId | null>(null);
+  const [model, setModel] = useState<ModelSelection | null>(null);
   const [requestId] = useState(uuidv4);
   const [created, setCreated] = useState<SpacePageSummary | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,7 +77,14 @@ function DraftWithAgentSheet(props: {
   }, []);
   const projectId = chosen ?? draftProjectChoice({ remembered, projects, environmentId });
   const input = (page: SpacePageSummary) =>
-    draftAskInput({ environmentId, pageId: page.id, requestId, prompt, projectId });
+    draftAskInput({
+      environmentId,
+      pageId: page.id,
+      requestId,
+      prompt,
+      projectId,
+      modelSelection: model,
+    });
   const ready = !busy && prompt.trim() !== "" && projectId !== null;
   const send = async () => {
     if (projectId === null) return;
@@ -141,10 +150,20 @@ function DraftWithAgentSheet(props: {
               selected={projectId === project.id}
               separated={index > 0}
               disabled={busy}
-              onPress={() => setChosen(project.id)}
+              onPress={() => {
+                setChosen(project.id);
+                setModel(null);
+              }}
             />
           ))}
         </ListSection>
+        <SpacesAskModelSection
+          environmentId={environmentId}
+          projectId={projectId}
+          value={model}
+          disabled={busy || created !== null}
+          onChange={setModel}
+        />
         {error === null ? null : (
           <Text accessibilityLiveRegion="polite" className="text-sm text-danger-foreground">
             {created === null
