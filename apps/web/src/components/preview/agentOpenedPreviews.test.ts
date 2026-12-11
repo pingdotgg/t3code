@@ -28,6 +28,7 @@ import {
   dockFloatingPreviewInPanel,
   floatPanelSurfaceOnClose,
   followPreviewSessions,
+  panelBrowserTabId,
   resetDeviceSessionBaselinesForTests,
   revealServerTabs,
   shouldWatchEnvironmentDevices,
@@ -284,6 +285,25 @@ describe("followPreviewSessions", () => {
     followPreviewSessions(ref, previewState([snapshot("tab_b")]));
     expect(browserTabs()).toEqual(["browser:tab_b"]);
     expect(miniPlayerSource()).toBeUndefined();
+  });
+
+  it("opens the person's tab from the shortcut while an agent's hidden tab is active", () => {
+    const tabs = [snapshot("tab_a"), snapshot("tab_b"), snapshot("tab_agent", false)];
+    const pick = (
+      activeTabId: string,
+      panelTabId: string | null,
+      sessions = tabs,
+      closing: string[] = [],
+    ) =>
+      panelBrowserTabId(
+        { ...previewState(sessions), activeTabId, closingTabIds: new Set(closing) },
+        panelTabId,
+      );
+    expect(pick("tab_agent", "tab_a")).toBe("tab_a");
+    expect(pick("tab_agent", null)).toBe("tab_b");
+    expect(pick("tab_agent", null, tabs, ["tab_b"])).toBe("tab_a");
+    expect(pick("tab_agent", null, [snapshot("tab_agent", false)])).toBeNull();
+    expect(pick("tab_a", "tab_b")).toBe("tab_a");
   });
 });
 
