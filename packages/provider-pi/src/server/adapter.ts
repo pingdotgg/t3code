@@ -456,6 +456,8 @@ interface PiPromptSend {
 interface PiThreadState {
   providerThread: OrchestrationV2ProviderThread;
   activeTurn: ActivePiTurn | null;
+  /** The last turn to end; extension output that arrives after it ends lands here. */
+  settledTurn: ActivePiTurn | null;
   /** Files an extension moved this thread off (ctx.newSession); queued turns may still name them. */
   readonly supersededSessionFiles: Set<string>;
 }
@@ -765,6 +767,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // A just-released prompt has not started its run yet, so a settle probe
       // racing it would see Pi idle. Its ack re-arms the probe instead.
       let releasedPromptTurnId: OrchestrationV2ProviderTurn["id"] | null = null;
+      // Extensions can notify or send displayable messages after the turn that caused them settles.
+      const extensionOutputTurn = (state: PiThreadState | null) =>
+        state?.activeTurn ?? state?.settledTurn ?? null;
 
       const compactRpcRecord = (command: PiCompactCommand): PiRpcRecord =>
         command.customInstructions === undefined
@@ -1905,7 +1910,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (method === undefined) return;
         if (method === "notify") {
           const state = threadState;
-          const turn = state?.activeTurn ?? null;
+          const turn = extensionOutputTurn(state);
           const message = recordString(event, "message") ?? "";
           if (turn === null || message.length === 0) return;
           const notifyType = recordString(event, "notifyType");
@@ -2169,6 +2174,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const turn = state.activeTurn;
         if (turn === null) return;
         state.activeTurn = null;
+        state.settledTurn = turn;
         const interrupted = turn.interrupted || turn.nativeAborted;
         const completedAt = yield* DateTime.now;
         yield* completeOpenStreamItems(turn);
@@ -2497,8 +2503,23 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             return;
           }
           case "message_end": {
-            if (turn === null) return;
             const message = event["message"];
+            // pi.sendMessage({ display: true }) records, shown in Pi's own UI whenever they arrive.
+            if (
+              recordString(message, "role") === "custom" &&
+              recordField(message, "display") === true
+            ) {
+              const target = extensionOutputTurn(state);
+              const text = contentText(recordField(message, "content"));
+              if (target === null || text.length === 0) return;
+              yield* emitSystemNotice(
+                target,
+                `custom:${target.providerTurn.id}:${target.nextItemOrdinal}`,
+                text,
+              );
+              return;
+            }
+            if (turn === null) return;
             if (recordString(message, "role") !== "assistant") return;
             yield* completeOpenStreamItems(turn);
             const reportedProvider = recordString(message, "provider");
@@ -3394,7 +3415,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 "Cannot switch Pi threads while native work is awaiting a turn",
               );
             }
-            threadState = { providerThread, activeTurn: null, supersededSessionFiles: new Set() };
+            threadState = {
+              providerThread,
+              activeTurn: null,
+              settledTurn: null,
+              supersededSessionFiles: new Set(),
+            };
           }
           const baselineEntries = yield* request({ type: "get_entries" }).pipe(
             Effect.orElseSucceed(() => undefined),

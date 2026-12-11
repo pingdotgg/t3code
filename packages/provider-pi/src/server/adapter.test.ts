@@ -4260,23 +4260,28 @@ describe("PiAdapterV2", () => {
         notifyType: "warning",
       });
 
-      // A second turn bounds the wait: the notice must arrive before it ends.
-      yield* startTurn(runtime, providerThread, "default", [], "Second", undefined, 2);
-      yield* fake.takeRequest("prompt");
-      yield* fake.emit({ type: "agent_start" });
-      yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
-      yield* fake.emit({ type: "agent_settled" });
+      // Pi events are handled in order, so the notice must arrive before this status.
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "status-barrier",
+        method: "setStatus",
+        statusKey: "barrier",
+        statusText: "done",
+      });
       const next = yield* takeEvent(
         (event) =>
           (event.type === "turn_item.updated" && event.turnItem.type === "system_notice") ||
-          event.type === "turn.terminal",
+          (event.type === "provider_session.updated" &&
+            (event.providerSession.extensionStatuses ?? []).some(
+              (status) => status.key === "barrier",
+            )),
       );
       assert.isTrue(
         next.type === "turn_item.updated" &&
           next.turnItem.type === "system_notice" &&
           next.turnItem.message === "Late notice",
       );
-      // It belongs to the turn that emitted it, not whichever turn starts next.
+      // It belongs to the turn that emitted it.
       assert.isTrue(
         next.type === "turn_item.updated" && next.turnItem.providerTurnId === firstTurnId,
       );
