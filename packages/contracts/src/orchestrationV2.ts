@@ -3714,6 +3714,11 @@ export const OrchestrationV2Command = Schema.Union([
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Only the server sets this, for a thread that is a workflow run's agent step. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    /**
+     * Only the server sets this: the thread lives inside this one as a side chat that starts
+     * without its history, such as a cross-review reviewer working in the same checkout.
+     */
+    sideChatOf: Schema.optional(ThreadId),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({

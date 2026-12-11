@@ -46,6 +46,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   AuthOrchestrationOperateScope,
+  isListedThreadLineage,
   isProviderNativeSubagentThread,
   type RunId,
   type ScopedThreadRef,
@@ -148,6 +149,7 @@ import {
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLine } from "./ThreadBackgroundWorkScreen.tsx";
+import { ThreadCrossReviewBar, useActiveCrossReviewLoop } from "./ThreadCrossReviewBar.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
@@ -636,6 +638,24 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.availableEditors.includes("devin") === true,
   );
+  const canCrossReview = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.crossReview === true,
+  );
+  const activeCrossReview = useActiveCrossReviewLoop(threadRef, canCrossReview);
+  const startCrossReview = async () => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.startCrossReview,
+      { environmentId, input: { threadId } },
+      { reportFailure: false },
+    );
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    void showAlert(
+      m(msg("Could not start the cross-review")),
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")),
+    );
+  };
   const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
   // A thread bound for a worktree opens there or not at all, never in the project's own checkout.
   const requiresWorktreePath = useMemo(
@@ -707,6 +727,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               msg`${plural({ count: linkedPullRequests }, { other: part`${{ count: linkedPullRequests }} linked` })}`,
             ),
             onPress: () => navigation.push("ThreadPullRequests", threadRef),
+          },
+        ]
+      : []),
+    ...(canCrossReview &&
+    activeCrossReview === null &&
+    shell !== null &&
+    isListedThreadLineage(shell.lineage)
+      ? [
+          {
+            id: "thread-cross-review",
+            title: m(msg("Cross-review")),
+            icon: "magnifyingglass",
+            disabled: !canOperate,
+            onPress: () => void startCrossReview(),
           },
         ]
       : []),
@@ -1615,6 +1649,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   ) : null}
                   <ChildThreadApprovals threadRef={threadRef} />
                   <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
+                  <ThreadCrossReviewBar threadRef={threadRef} canOperateThread={canOperate} />
                   <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />
                   <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
                   <ThreadInlineWorkflowCards threadRef={threadRef} />

@@ -23282,5 +23282,186 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "304da55fa2e5ac44": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Sin hallazgos",
+        "one": [["count"], " hallazgo"],
+        "other": [["count"], " hallazgos"]
+      }
+    ]
+  ],
+  "1270bee17310001f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aceptado"],
+        "other": [["count"], " aceptados"]
+      }
+    ]
+  ],
+  "a0b4ec826be86817": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rechazado"],
+        "other": [["count"], " rechazados"]
+      }
+    ]
+  ],
+  "41f6c2d4bba60deb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aplazado"],
+        "other": [["count"], " aplazados"]
+      }
+    ]
+  ],
+  "93d6a58898b42276": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " sin enviar"]
+      }
+    ]
+  ],
+  "4af01dc2ef5e3b38": [["findings"], ": ", ["decisions"]],
+  "e82958d77f2274e4": ["Revisión cruzada, ronda ", ["round"]],
+  "a6e6da2b4987e129": ["Revisión cruzada, ronda ", ["round"], " de ", ["rounds"]],
+  "3f3c3b68921618f4": "Empieza cuando el agente termina su turno",
+  "168fc981c7776d0d": "Recopilando las revisiones",
+  "44880eb0782919ff": ["Revisando: ", ["reviewers"]],
+  "7c58f6981e457a15": ["Ya están las revisiones de la ronda ", ["round"]],
+  "060867f317a50242": [["findings"], " de ", ["reviewers"]],
+  "5d02bc61f5e26545": [["agent"], " está repasando los hallazgos"],
+  "e6a60a2762ac94cc": ["Ronda ", ["round"], " aplicada"],
+  "2d95fb6be39db1c8": "Revisión cruzada terminada: no hay cambios que revisar",
+  "b6915561436dc724": "Revisión cruzada terminada: nada ha cambiado desde la última ronda",
+  "b87cf575a025d7dc": "Revisión cruzada terminada: los revisores no encontraron nada nuevo",
+  "9fbee05885505961": ["Revisión cruzada terminada: ", ["agent"], " no cambió nada"],
+  "b967409cb7a2448f": [
+    "Revisión cruzada terminada tras ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " ronda"],
+        "other": [["rounds"], " rondas"]
+      }
+    ]
+  ],
+  "4e734f939d33b29d": "Revisión cruzada detenida",
+  "d4f40f6c265db567": "Revisión cruzada detenida: no llegó ninguna revisión",
+  "7589e17b18daef3e": "La revisión cruzada falló",
+  "2c58159dcfacddca": "Revisión cruzada terminada",
+  "8745eb49c229b058": "Revisión cruzada…",
+  "e9d3530ee617dcc3": "No se pudo iniciar la revisión cruzada",
+  "b1589f7faa730c0d": "No se pudo actualizar la revisión cruzada",
+  "0c8ce837097695ac": "Enviar todo",
+  "6ff5f9c02b1af3e8": "Revisar de nuevo",
+  "a2da847ada696979": "No se pudo detener la revisión cruzada",
+  "15c063e534807355": "Elegir hallazgos",
+  "abde43611554ae7a": "Bloqueante",
+  "8725de5b0a1978c2": "Mayor",
+  "a3110803a571ee21": "Menor",
+  "b0db0937e89201d1": "Detalle",
+  "69967c8482f28d4b": "Aceptado",
+  "1768373f7cd64fe5": "Rechazado",
+  "2a1528e467dbe467": "Aplazado",
+  "016835fa3f0b4409": "Otros agentes revisan lo que cambió este hilo. Después, el agente del hilo sopesa sus hallazgos y corrige los que le parecen acertados.",
+  "f1cf9ebf8d735139": [
+    "Otros agentes revisan lo que cambió este hilo. Después, ",
+    ["agent"],
+    " sopesa sus hallazgos y corrige los que le parecen acertados."
+  ],
+  "b72464c6c8c43fba": ["Última vez: ", ["status"]],
+  "13d752bf13892d75": "Ningún proveedor está listo para revisar. Activa uno en los ajustes.",
+  "b7d33dc649dc2872": "Añade un revisor, o deja que el modelo de este hilo revise su propio trabajo más abajo.",
+  "ab440e5592b4782d": "Quitar revisor",
+  "00c6e3a403db5fac": "Revisar también con el modelo de este hilo",
+  "b1fd4763a66a73ea": ["Revisar también con ", ["model"]],
+  "3f9a6905fc9ca029": "Preguntar antes de cada paso",
+  "0beb8f35803532ec": "Revisión cruzada",
+  "69774e5884f720cd": "Esta revisión cruzada ya no está disponible.",
+  "753f9c0caac3e1cf": ["Nota para ", ["agent"]],
+  "e1f79bbf5c120573": "Opcional. Por ejemplo: omite los hallazgos de estilo, las pruebas llegarán en un cambio posterior.",
+  "1d6d1bc6b624d711": "Copiar como Markdown",
+  "796283770705b9dd": ["Enviar todo a ", ["agent"]],
+  "175165f321559d8a": ["Enviar ", ["count"], " de ", ["total"], " a ", ["agent"]],
+  "c0632754a7f9a225": ["Ronda ", ["round"]],
+  "7040d919bfb818ab": ["Enviar ", ["finding"], " al agente"],
+  "d37c9ed51e2fa434": "Sin enviar",
+  "833f666b26f40e1c": "Hasta que los revisores no encuentren nada nuevo",
+  "fd5643f413f3e4ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ronda"],
+        "other": [["count"], " rondas"]
+      }
+    ]
+  ],
+  "9db30902441e85e6": "Revisando",
+  "b18e3e588eda37c4": "Aprobado",
+  "6037e636ce8cbb91": "Revisión cruzada",
+  "00513a3b28638818": "Ver",
+  "b24d1c564aecea08": "Elegir",
+  "913291e4422c96ee": "Añadir revisor",
+  "17a752d2e2905ac3": "Elegir automáticamente",
+  "58922b2b1f09e8c4": "En un hilo propio, para que lea el cambio sin su razonamiento anterior.",
+  "00f1e845fab7d725": "Rondas",
+  "fdd893ec0a7a9d62": "Preguntar antes de cada paso",
+  "7ae39c4a221e6594": "Elige qué hallazgos llegan al agente y si se revisa de nuevo.",
+  "c0a0599701d14dd9": "K2 Code recuerda estas opciones para la próxima vez y para /cross-review.",
+  "4adabe40163afd92": "Iniciar revisión",
+  "f6108edf33ab9122": "Finalizar",
+  "88a4b504f76971e1": "Revisar de nuevo",
+  "f05d252ca25cb47d": "Tu nota:",
+  "1a7decbe6a776ba1": "Abrir el hilo de revisión",
+  "08cf46fead4627ac": "Los archivos del espacio de trabajo cambiaron mientras este revisor trabajaba.",
+  "7f40e6cba3acf4f6": "Sugerencia:",
+  "760b730fc08fee93": ["Ronda ", ["round"], ": se volvió a pedir al agente sus decisiones"],
+  "7e5a7b6c56c42d1f": ["Ronda ", ["round"], ": hallazgos para que el agente los sopese"],
+  "d4b140d541a6fb76": "Abrir revisión cruzada",
+  "b447a79a18ee0532": "Pedir a otros agentes que revisen los cambios de este hilo",
+  "9d0b4fc88b00d724": "No guardar",
+  "adc0c7690577b5e1": "Mantener fuera de git",
+  "2c09861ae9aaa91f": "Hacer commit con el proyecto",
+  "0a6c25bb219d4244": "Las revisiones se quedan en K2 Code.",
+  "7510bd8fa454bd34": "Cada revisión se guarda como Markdown en el proyecto. Git la ignora en este equipo.",
+  "cb60b180a2a06cc8": "Cada revisión se guarda como Markdown en el proyecto, para que git la siga.",
+  "181c8cebf0d66392": "Revisar también con el modelo del hilo",
+  "8ce4d7324530da28": "Restablecer las rondas de revisión cruzada al valor predeterminado",
+  "db1906934d29cbe0": "Rondas",
+  "9c4dc28d328fca4d": "Restablecer los archivos de revisión al valor predeterminado",
+  "c06689520944338f": "Archivos de revisión",
+  "acf14ad390b09a14": "Una ruta dentro del proyecto. Cada revisión cruzada tiene aquí su propia carpeta.",
+  "c62525ee95f4669b": "Usa una ruta dentro del proyecto, como docs/reviews.",
+  "069559ce5243c5cf": "Restablecer la carpeta de revisión al valor predeterminado",
+  "a7f8266b5ef7b9a4": "Carpeta de revisión",
+  "daae32f12c038998": "El propio modelo del hilo también revisa, en un hilo propio, para que lea el cambio sin su razonamiento anterior.",
+  "4691ffb0a6c69056": "Cuántas veces vuelven a mirar los revisores después de que el agente aplique sus hallazgos. Una revisión cruzada también termina cuando no encuentran nada nuevo.",
+  "96d960b8dae230b7": "Hace una pausa cuando llegan las revisiones y después de cada ronda, para que elijas qué hallazgos llegan al agente y si se revisa de nuevo.",
+  "030155b5e5c9a927": "Revisores de la revisión cruzada",
+  "0b546b169dacc991": "revisión cruzada mismo modelo autorrevisión propio proveedor",
+  "31bea6c520622090": "Rondas de revisión cruzada",
+  "d3784a7e31838223": "revisión cruzada rondas repetir otra vez hasta limpio sin hallazgos nuevos",
+  "f4158270cf9f6e06": "Preguntar antes de cada paso de la revisión cruzada",
+  "ad800833253e3657": "revisión cruzada hallazgos aprobar elegir pausa confirmar automático",
+  "c00aefecb6418ef7": "revisión cruzada markdown archivos git ignorar commit guardar revisiones",
+  "41383a76271d61f8": "revisión cruzada carpeta ruta docs reviews markdown",
+  "5468ca501984706c": "Ningún otro proveedor está listo para revisar.",
+  "5ebd63ad07546ef6": "Revisar con el modelo predeterminado de cada proveedor",
+  "2886a9694868c80a": "El modelo y el esfuerzo con los que revisa cada proveedor. El proveedor del propio hilo no revisa, salvo que el siguiente ajuste esté activado.",
+  "de30793fcde6fe18": "Ningún proveedor está listo para revisar. Activa uno en Proveedores.",
+  "3de7f8914c985917": "revisión cruzada cross-review segunda opinión revisor agentes proveedores modelo esfuerzo razonamiento codex claude antigravity"
 }

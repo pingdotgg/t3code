@@ -14117,5 +14117,91 @@
       "v": "v"
     },
     "% a estas alturas"
-  ]
+  ],
+  "b1589f7faa730c0d": "No se pudo actualizar la revisión cruzada",
+  "a2da847ada696979": "No se pudo detener la revisión cruzada",
+  "0c8ce837097695ac": "Enviar todo",
+  "6ff5f9c02b1af3e8": "Revisar de nuevo",
+  "d7d74ac6a9f96f6a": "Detener",
+  "e9d3530ee617dcc3": "No se pudo iniciar la revisión cruzada",
+  "0beb8f35803532ec": "Revisión cruzada",
+  "304da55fa2e5ac44": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Sin hallazgos",
+        "one": [["count"], " hallazgo"],
+        "other": [["count"], " hallazgos"]
+      }
+    ]
+  ],
+  "1270bee17310001f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aceptado"],
+        "other": [["count"], " aceptados"]
+      }
+    ]
+  ],
+  "a0b4ec826be86817": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rechazado"],
+        "other": [["count"], " rechazados"]
+      }
+    ]
+  ],
+  "41f6c2d4bba60deb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aplazado"],
+        "other": [["count"], " aplazados"]
+      }
+    ]
+  ],
+  "93d6a58898b42276": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " sin enviar"]
+      }
+    ]
+  ],
+  "4af01dc2ef5e3b38": [["findings"], ": ", ["decisions"]],
+  "e82958d77f2274e4": ["Revisión cruzada, ronda ", ["round"]],
+  "a6e6da2b4987e129": ["Revisión cruzada, ronda ", ["round"], " de ", ["rounds"]],
+  "3f3c3b68921618f4": "Empieza cuando el agente termina su turno",
+  "168fc981c7776d0d": "Recopilando las revisiones",
+  "44880eb0782919ff": ["Revisando: ", ["reviewers"]],
+  "7c58f6981e457a15": ["Ya están las revisiones de la ronda ", ["round"]],
+  "060867f317a50242": [["findings"], " de ", ["reviewers"]],
+  "5d02bc61f5e26545": [["agent"], " está repasando los hallazgos"],
+  "e6a60a2762ac94cc": ["Ronda ", ["round"], " aplicada"],
+  "2d95fb6be39db1c8": "Revisión cruzada terminada: no hay cambios que revisar",
+  "b6915561436dc724": "Revisión cruzada terminada: nada ha cambiado desde la última ronda",
+  "b87cf575a025d7dc": "Revisión cruzada terminada: los revisores no encontraron nada nuevo",
+  "9fbee05885505961": ["Revisión cruzada terminada: ", ["agent"], " no cambió nada"],
+  "b967409cb7a2448f": [
+    "Revisión cruzada terminada tras ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " ronda"],
+        "other": [["rounds"], " rondas"]
+      }
+    ]
+  ],
+  "4e734f939d33b29d": "Revisión cruzada detenida",
+  "d4f40f6c265db567": "Revisión cruzada detenida: no llegó ninguna revisión",
+  "7589e17b18daef3e": "La revisión cruzada falló",
+  "2c58159dcfacddca": "Revisión cruzada terminada"
 }

@@ -23353,5 +23353,188 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "304da55fa2e5ac44": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Keine Befunde",
+        "one": [["count"], " Befund"],
+        "other": [["count"], " Befunde"]
+      }
+    ]
+  ],
+  "1270bee17310001f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " akzeptiert"]
+      }
+    ]
+  ],
+  "a0b4ec826be86817": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " abgelehnt"]
+      }
+    ]
+  ],
+  "41f6c2d4bba60deb": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " zurückgestellt"]
+      }
+    ]
+  ],
+  "93d6a58898b42276": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " nicht gesendet"]
+      }
+    ]
+  ],
+  "4af01dc2ef5e3b38": [["findings"], ": ", ["decisions"]],
+  "e82958d77f2274e4": ["Cross-Review, Runde ", ["round"]],
+  "a6e6da2b4987e129": ["Cross-Review, Runde ", ["round"], " von ", ["rounds"]],
+  "3f3c3b68921618f4": "Startet, sobald der Agent seinen Zug beendet hat",
+  "168fc981c7776d0d": "Reviews werden gesammelt",
+  "44880eb0782919ff": [["reviewers"], " prüft"],
+  "7c58f6981e457a15": ["Die Reviews der Runde ", ["round"], " sind da"],
+  "060867f317a50242": [["findings"], " von ", ["reviewers"]],
+  "5d02bc61f5e26545": [["agent"], " arbeitet die Befunde durch"],
+  "e6a60a2762ac94cc": ["Runde ", ["round"], " angewendet"],
+  "2d95fb6be39db1c8": "Cross-Review abgeschlossen: keine Änderungen zu prüfen",
+  "b6915561436dc724": "Cross-Review abgeschlossen: seit der letzten Runde hat sich nichts geändert",
+  "b87cf575a025d7dc": "Cross-Review abgeschlossen: die Reviewer haben nichts Neues gefunden",
+  "9fbee05885505961": ["Cross-Review abgeschlossen: ", ["agent"], " hat nichts geändert"],
+  "b967409cb7a2448f": [
+    "Cross-Review nach ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " Runde"],
+        "other": [["rounds"], " Runden"]
+      }
+    ],
+    " abgeschlossen"
+  ],
+  "4e734f939d33b29d": "Cross-Review gestoppt",
+  "d4f40f6c265db567": "Cross-Review gestoppt: Es kam kein Review zurück",
+  "7589e17b18daef3e": "Cross-Review fehlgeschlagen",
+  "2c58159dcfacddca": "Cross-Review abgeschlossen",
+  "8745eb49c229b058": "Cross-Review…",
+  "e9d3530ee617dcc3": "Das Cross-Review konnte nicht gestartet werden",
+  "b1589f7faa730c0d": "Das Cross-Review konnte nicht aktualisiert werden",
+  "0c8ce837097695ac": "Alle senden",
+  "6ff5f9c02b1af3e8": "Erneut prüfen",
+  "a2da847ada696979": "Das Cross-Review konnte nicht gestoppt werden",
+  "15c063e534807355": "Befunde auswählen",
+  "abde43611554ae7a": "Blocker",
+  "8725de5b0a1978c2": "Schwerwiegend",
+  "a3110803a571ee21": "Gering",
+  "b0db0937e89201d1": "Kleinigkeit",
+  "69967c8482f28d4b": "Akzeptiert",
+  "1768373f7cd64fe5": "Abgelehnt",
+  "2a1528e467dbe467": "Zurückgestellt",
+  "016835fa3f0b4409": "Andere Agenten prüfen, was dieser Thread geändert hat. Der Agent des Threads wägt dann ihre Befunde ab und behebt die, denen er zustimmt.",
+  "f1cf9ebf8d735139": [
+    "Andere Agenten prüfen, was dieser Thread geändert hat. ",
+    ["agent"],
+    " wägt dann ihre Befunde ab und behebt die, denen er zustimmt."
+  ],
+  "b72464c6c8c43fba": ["Letztes Mal: ", ["status"]],
+  "13d752bf13892d75": "Kein Anbieter ist bereit für ein Review. Aktiviere einen in den Einstellungen.",
+  "b7d33dc649dc2872": "Füge einen Reviewer hinzu oder lass das Modell dieses Threads unten seine eigene Arbeit prüfen.",
+  "ab440e5592b4782d": "Reviewer entfernen",
+  "00c6e3a403db5fac": "Auch mit dem Modell dieses Threads prüfen",
+  "b1fd4763a66a73ea": ["Auch mit ", ["model"], " prüfen"],
+  "3f9a6905fc9ca029": "Vor jedem Schritt nachfragen",
+  "0beb8f35803532ec": "Cross-Review",
+  "69774e5884f720cd": "Dieses Cross-Review ist nicht mehr verfügbar.",
+  "753f9c0caac3e1cf": ["Notiz für ", ["agent"]],
+  "e1f79bbf5c120573": "Optional. Zum Beispiel: Stil-Befunde überspringen, die Tests kommen in einer späteren Änderung.",
+  "1d6d1bc6b624d711": "Als Markdown kopieren",
+  "796283770705b9dd": ["Alle an ", ["agent"], " senden"],
+  "175165f321559d8a": [["count"], " von ", ["total"], " an ", ["agent"], " senden"],
+  "c0632754a7f9a225": ["Runde ", ["round"]],
+  "7040d919bfb818ab": [["finding"], " an den Agenten senden"],
+  "d37c9ed51e2fa434": "Nicht gesendet",
+  "833f666b26f40e1c": "Bis die Reviewer nichts Neues finden",
+  "fd5643f413f3e4ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Runde"],
+        "other": [["count"], " Runden"]
+      }
+    ]
+  ],
+  "9db30902441e85e6": "Im Review",
+  "b18e3e588eda37c4": "Genehmigt",
+  "6037e636ce8cbb91": "Cross-Review",
+  "00513a3b28638818": "Ansehen",
+  "b24d1c564aecea08": "Auswählen",
+  "913291e4422c96ee": "Reviewer hinzufügen",
+  "17a752d2e2905ac3": "Automatisch auswählen",
+  "58922b2b1f09e8c4": "In einem eigenen Thread, damit es die Änderung ohne seine früheren Überlegungen liest.",
+  "00f1e845fab7d725": "Runden",
+  "fdd893ec0a7a9d62": "Vor jedem Schritt nachfragen",
+  "7ae39c4a221e6594": "Wähle, welche Befunde den Agenten erreichen und ob erneut geprüft wird.",
+  "c0a0599701d14dd9": "K2 Code merkt sich diese Auswahl für das nächste Mal und für /cross-review.",
+  "4adabe40163afd92": "Review starten",
+  "f6108edf33ab9122": "Fertigstellen",
+  "88a4b504f76971e1": "Erneut prüfen",
+  "f05d252ca25cb47d": "Deine Notiz:",
+  "1a7decbe6a776ba1": "Review-Thread öffnen",
+  "08cf46fead4627ac": "Dateien im Arbeitsbereich haben sich geändert, während dieser Reviewer gearbeitet hat.",
+  "7f40e6cba3acf4f6": "Vorschlag:",
+  "760b730fc08fee93": [
+    "Runde ",
+    ["round"],
+    ": den Agenten erneut nach seinen Entscheidungen gefragt"
+  ],
+  "7e5a7b6c56c42d1f": ["Runde ", ["round"], ": Befunde, die der Agent abwägen soll"],
+  "d4b140d541a6fb76": "Cross-Review öffnen",
+  "b447a79a18ee0532": "Andere Agenten die Änderungen dieses Threads prüfen lassen",
+  "9d0b4fc88b00d724": "Nicht speichern",
+  "adc0c7690577b5e1": "Aus Git heraushalten",
+  "2c09861ae9aaa91f": "Mit dem Projekt committen",
+  "0a6c25bb219d4244": "Reviews bleiben in K2 Code.",
+  "7510bd8fa454bd34": "Jedes Review wird als Markdown im Projekt gespeichert. Git ignoriert es auf diesem Rechner.",
+  "cb60b180a2a06cc8": "Jedes Review wird als Markdown im Projekt gespeichert, damit Git es verfolgt.",
+  "181c8cebf0d66392": "Auch mit dem Modell des Threads prüfen",
+  "8ce4d7324530da28": "Cross-Review-Runden auf Standard zurücksetzen",
+  "db1906934d29cbe0": "Runden",
+  "9c4dc28d328fca4d": "Review-Dateien auf Standard zurücksetzen",
+  "c06689520944338f": "Review-Dateien",
+  "acf14ad390b09a14": "Ein Pfad innerhalb des Projekts. Jedes Cross-Review erhält hier einen eigenen Ordner.",
+  "c62525ee95f4669b": "Verwende einen Pfad innerhalb des Projekts, zum Beispiel docs/reviews.",
+  "069559ce5243c5cf": "Review-Ordner auf Standard zurücksetzen",
+  "a7f8266b5ef7b9a4": "Review-Ordner",
+  "daae32f12c038998": "Das eigene Modell des Threads prüft ebenfalls, in einem eigenen Thread, damit es die Änderung ohne seine früheren Überlegungen liest.",
+  "4691ffb0a6c69056": "Wie oft die Reviewer erneut prüfen, nachdem der Agent ihre Befunde angewendet hat. Ein Cross-Review endet auch, wenn sie nichts Neues finden.",
+  "96d960b8dae230b7": "Pausiert, wenn Reviews eintreffen und nach jeder Runde, damit du wählst, welche Befunde den Agenten erreichen und ob erneut geprüft wird.",
+  "030155b5e5c9a927": "Cross-Review-Reviewer",
+  "0b546b169dacc991": "cross review gleiches modell selbstreview eigener anbieter",
+  "31bea6c520622090": "Cross-Review-Runden",
+  "d3784a7e31838223": "cross review runden wiederholen erneut bis sauber keine neuen befunde",
+  "f4158270cf9f6e06": "Vor jedem Cross-Review-Schritt nachfragen",
+  "ad800833253e3657": "cross review befunde genehmigen auswählen pausieren bestätigen automatisch",
+  "c00aefecb6418ef7": "cross review markdown dateien git ignorieren committen speichern reviews",
+  "41383a76271d61f8": "cross review ordner pfad docs reviews markdown",
+  "5468ca501984706c": "Kein anderer Anbieter ist bereit für ein Review.",
+  "5ebd63ad07546ef6": "Mit dem Standardmodell jedes Anbieters prüfen",
+  "2886a9694868c80a": "Das Modell und der Aufwand, mit denen jeder Anbieter prüft. Der eigene Anbieter eines Threads setzt aus, außer die nächste Einstellung ist aktiv.",
+  "de30793fcde6fe18": "Kein Anbieter ist bereit für ein Review. Aktiviere einen unter Anbieter.",
+  "3de7f8914c985917": "cross review cross-review zweitmeinung reviewer agenten anbieter modell aufwand denkaufwand codex claude antigravity"
 }

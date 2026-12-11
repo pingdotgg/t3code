@@ -135,6 +135,8 @@ export interface ThreadLaunchInput {
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
+  /** The thread this one opens inside as a side chat, without its history. */
+  readonly sideChatOf?: ThreadId;
 }
 
 type PreparationInput = Pick<
@@ -1639,6 +1641,7 @@ const make = Effect.gen(function* () {
                   ? {}
                   : { delegatedFrom: input.delegatedFrom }),
                 ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
+                ...(input.sideChatOf === undefined ? {} : { sideChatOf: input.sideChatOf }),
                 createdBy: input.createdBy,
                 creationSource: input.creationSource,
                 ...(initialMessage === undefined

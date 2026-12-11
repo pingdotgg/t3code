@@ -76,6 +76,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  crossReviewAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
   selectedProviderSkills,
@@ -96,6 +97,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly crossReviewAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
@@ -299,6 +301,17 @@ export function useComposerMenuItems({
                 command: "clear",
                 label: "/clear",
                 description: gt`Start a fresh session; earlier messages stay visible`,
+              },
+            ] as const)
+          : []),
+        ...(crossReviewAvailable
+          ? ([
+              {
+                id: "slash:cross-review",
+                type: "slash-command",
+                command: "cross-review",
+                label: "/cross-review",
+                description: gt`Have other agents review this thread's changes`,
               },
             ] as const)
           : []),

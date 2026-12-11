@@ -8,6 +8,7 @@ import {
   type EnvironmentId,
   isThreadMoveMessage,
   type MessageId,
+  parseCrossReviewMessageId,
   type ScheduledTaskId,
   type ServerProviderSkill,
   ThreadId,
@@ -15,6 +16,7 @@ import {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
+import { openCrossReviewDialog } from "../../state/crossReview";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -46,6 +48,7 @@ import {
   Redo2Icon,
   PencilIcon,
   LinkIcon,
+  ScanSearchIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -352,10 +355,15 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
   const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
+  const crossReview = parseCrossReviewMessageId(row.message.id);
+  const taskTitle = useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId);
+  const label = crossReview === null ? gt`Automation` : gt`Cross-review`;
   const summary =
-    useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
-    text.trim().split(/\r?\n/, 1)[0] ??
-    "";
+    crossReview !== null
+      ? crossReview.correction
+        ? gt`Round ${{ round: crossReview.round }}: asked the agent again for its decisions`
+        : gt`Round ${{ round: crossReview.round }}: findings for the agent to weigh`
+      : (taskTitle ?? text.trim().split(/\r?\n/, 1)[0] ?? "");
 
   const revertTurnCount = row.revertTurnCount;
   const promptLink = promptLinkFor(text);
@@ -379,10 +387,10 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
         )}
         data-user-message-bubble=""
       >
-        <MessageAuthorHeading>{gt`Automation`}</MessageAuthorHeading>
+        <MessageAuthorHeading>{label}</MessageAuthorHeading>
         <FoldedMessageHeader
-          icon={CalendarClockIcon}
-          label={gt`Automation`}
+          icon={crossReview === null ? CalendarClockIcon : ScanSearchIcon}
+          label={label}
           fitLabel
           summary={summary}
           expanded={expanded}
@@ -404,6 +412,21 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
       {expanded ? (
         <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
           <div className="flex shrink-0 items-center gap-2">
+            {crossReview !== null && ctx.threadRef ? (
+              <InlineButton
+                tone="muted"
+                onClick={() =>
+                  ctx.threadRef &&
+                  openCrossReviewDialog({
+                    view: "details",
+                    threadRef: ctx.threadRef,
+                    loopId: crossReview.loopId,
+                  })
+                }
+              >
+                <T>Open cross-review</T>
+              </InlineButton>
+            ) : null}
             {scheduledTaskId ? (
               <Link
                 to="/settings/scheduled-tasks"

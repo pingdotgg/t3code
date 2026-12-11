@@ -14162,5 +14162,92 @@
       "v": "v"
     },
     " % utilisé à ce stade"
-  ]
+  ],
+  "b1589f7faa730c0d": "Impossible de mettre à jour la revue croisée",
+  "a2da847ada696979": "Impossible d’arrêter la revue croisée",
+  "0c8ce837097695ac": "Tout envoyer",
+  "6ff5f9c02b1af3e8": "Relancer la revue",
+  "d7d74ac6a9f96f6a": "Arrêter",
+  "e9d3530ee617dcc3": "Impossible de démarrer la revue croisée",
+  "0beb8f35803532ec": "Revue croisée",
+  "304da55fa2e5ac44": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Aucune remarque",
+        "one": [["count"], " remarque"],
+        "other": [["count"], " remarques"]
+      }
+    ]
+  ],
+  "1270bee17310001f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " acceptée"],
+        "other": [["count"], " acceptées"]
+      }
+    ]
+  ],
+  "a0b4ec826be86817": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rejetée"],
+        "other": [["count"], " rejetées"]
+      }
+    ]
+  ],
+  "41f6c2d4bba60deb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " reportée"],
+        "other": [["count"], " reportées"]
+      }
+    ]
+  ],
+  "93d6a58898b42276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " non envoyée"],
+        "other": [["count"], " non envoyées"]
+      }
+    ]
+  ],
+  "4af01dc2ef5e3b38": [["findings"], " : ", ["decisions"]],
+  "e82958d77f2274e4": ["Revue croisée, tour ", ["round"]],
+  "a6e6da2b4987e129": ["Revue croisée, tour ", ["round"], " sur ", ["rounds"]],
+  "3f3c3b68921618f4": "Démarre quand l’agent termine son tour",
+  "168fc981c7776d0d": "Collecte des revues",
+  "44880eb0782919ff": ["Revue en cours : ", ["reviewers"]],
+  "7c58f6981e457a15": ["Les revues du tour ", ["round"], " sont arrivées"],
+  "060867f317a50242": [["findings"], " de ", ["reviewers"]],
+  "5d02bc61f5e26545": [["agent"], " traite les remarques"],
+  "e6a60a2762ac94cc": ["Tour ", ["round"], " appliqué"],
+  "2d95fb6be39db1c8": "Revue croisée terminée : aucune modification à examiner",
+  "b6915561436dc724": "Revue croisée terminée : rien n’a changé depuis le dernier tour",
+  "b87cf575a025d7dc": "Revue croisée terminée : les relecteurs n’ont rien trouvé de nouveau",
+  "9fbee05885505961": ["Revue croisée terminée : ", ["agent"], " n’a rien modifié"],
+  "b967409cb7a2448f": [
+    "Revue croisée terminée après ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " tour"],
+        "other": [["rounds"], " tours"]
+      }
+    ]
+  ],
+  "4e734f939d33b29d": "Revue croisée arrêtée",
+  "d4f40f6c265db567": "Revue croisée arrêtée : aucune revue n’est revenue",
+  "7589e17b18daef3e": "Échec de la revue croisée",
+  "2c58159dcfacddca": "Revue croisée terminée"
 }

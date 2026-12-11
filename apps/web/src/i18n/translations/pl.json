@@ -24917,5 +24917,189 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "304da55fa2e5ac44": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Brak uwag",
+        "one": [["count"], " uwaga"],
+        "few": [["count"], " uwagi"],
+        "many": [["count"], " uwag"],
+        "other": [["count"], " uwagi"]
+      }
+    ]
+  ],
+  "1270bee17310001f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " zaakceptowano"]
+      }
+    ]
+  ],
+  "a0b4ec826be86817": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " odrzucono"]
+      }
+    ]
+  ],
+  "41f6c2d4bba60deb": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " odłożono"]
+      }
+    ]
+  ],
+  "93d6a58898b42276": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " nie wysłano"]
+      }
+    ]
+  ],
+  "4af01dc2ef5e3b38": [["findings"], ": ", ["decisions"]],
+  "e82958d77f2274e4": ["Przegląd krzyżowy, runda ", ["round"]],
+  "a6e6da2b4987e129": ["Przegląd krzyżowy, runda ", ["round"], " z ", ["rounds"]],
+  "3f3c3b68921618f4": "Rozpoczyna się, gdy agent skończy swoją turę",
+  "168fc981c7776d0d": "Zbieranie przeglądów",
+  "44880eb0782919ff": ["Recenzenci: ", ["reviewers"]],
+  "7c58f6981e457a15": ["Przeglądy z rundy ", ["round"], " są gotowe"],
+  "060867f317a50242": [["findings"], " od: ", ["reviewers"]],
+  "5d02bc61f5e26545": [["agent"], " przechodzi przez uwagi"],
+  "e6a60a2762ac94cc": ["Runda ", ["round"], " zastosowana"],
+  "2d95fb6be39db1c8": "Przegląd krzyżowy zakończony: brak zmian do przejrzenia",
+  "b6915561436dc724": "Przegląd krzyżowy zakończony: nic się nie zmieniło od ostatniej rundy",
+  "b87cf575a025d7dc": "Przegląd krzyżowy zakończony: recenzenci nie znaleźli nic nowego",
+  "9fbee05885505961": ["Przegląd krzyżowy zakończony: ", ["agent"], " nic nie zmienił"],
+  "b967409cb7a2448f": [
+    "Przegląd krzyżowy zakończony po ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " rundzie"],
+        "few": [["rounds"], " rundach"],
+        "many": [["rounds"], " rundach"],
+        "other": [["rounds"], " rundach"]
+      }
+    ]
+  ],
+  "4e734f939d33b29d": "Przegląd krzyżowy zatrzymany",
+  "d4f40f6c265db567": "Przegląd krzyżowy zatrzymany: nie nadszedł żaden przegląd",
+  "7589e17b18daef3e": "Przegląd krzyżowy nie powiódł się",
+  "2c58159dcfacddca": "Przegląd krzyżowy zakończony",
+  "8745eb49c229b058": "Przegląd krzyżowy…",
+  "e9d3530ee617dcc3": "Nie udało się rozpocząć przeglądu krzyżowego",
+  "b1589f7faa730c0d": "Nie udało się zaktualizować przeglądu krzyżowego",
+  "0c8ce837097695ac": "Wyślij wszystkie",
+  "6ff5f9c02b1af3e8": "Przejrzyj ponownie",
+  "a2da847ada696979": "Nie udało się zatrzymać przeglądu krzyżowego",
+  "15c063e534807355": "Wybierz uwagi",
+  "abde43611554ae7a": "Blokujące",
+  "8725de5b0a1978c2": "Poważne",
+  "a3110803a571ee21": "Drobne",
+  "b0db0937e89201d1": "Szczegół",
+  "69967c8482f28d4b": "Zaakceptowano",
+  "1768373f7cd64fe5": "Odrzucono",
+  "2a1528e467dbe467": "Odłożono",
+  "016835fa3f0b4409": "Inni agenci przeglądają zmiany wprowadzone w tym wątku. Agent wątku następnie rozważa ich uwagi i poprawia te, z którymi się zgadza.",
+  "f1cf9ebf8d735139": [
+    "Inni agenci przeglądają zmiany wprowadzone w tym wątku. ",
+    ["agent"],
+    " następnie rozważa ich uwagi i poprawia te, z którymi się zgadza."
+  ],
+  "b72464c6c8c43fba": ["Ostatnio: ", ["status"]],
+  "13d752bf13892d75": "Żaden dostawca nie jest gotowy do przeglądu. Włącz jednego w Ustawieniach.",
+  "b7d33dc649dc2872": "Dodaj recenzenta albo pozwól, aby model tego wątku przejrzał własną pracę poniżej.",
+  "ab440e5592b4782d": "Usuń recenzenta",
+  "00c6e3a403db5fac": "Przejrzyj też modelem tego wątku",
+  "b1fd4763a66a73ea": ["Przejrzyj też modelem ", ["model"]],
+  "3f9a6905fc9ca029": "Pytaj przed każdym krokiem",
+  "0beb8f35803532ec": "Przegląd krzyżowy",
+  "69774e5884f720cd": "Ten przegląd krzyżowy nie jest już dostępny.",
+  "753f9c0caac3e1cf": ["Notatka dla: ", ["agent"]],
+  "e1f79bbf5c120573": "Opcjonalnie. Na przykład: pomiń uwagi o stylu, testy pojawią się w późniejszej zmianie.",
+  "1d6d1bc6b624d711": "Kopiuj jako Markdown",
+  "796283770705b9dd": ["Wyślij wszystkie do: ", ["agent"]],
+  "175165f321559d8a": ["Wyślij ", ["count"], " z ", ["total"], " do: ", ["agent"]],
+  "c0632754a7f9a225": ["Runda ", ["round"]],
+  "7040d919bfb818ab": ["Wyślij ", ["finding"], " do agenta"],
+  "d37c9ed51e2fa434": "Nie wysłano",
+  "833f666b26f40e1c": "Aż recenzenci nie znajdą nic nowego",
+  "fd5643f413f3e4ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " runda"],
+        "few": [["count"], " rundy"],
+        "many": [["count"], " rund"],
+        "other": [["count"], " rundy"]
+      }
+    ]
+  ],
+  "9db30902441e85e6": "Przegląd",
+  "b18e3e588eda37c4": "Zatwierdzono",
+  "6037e636ce8cbb91": "Przegląd krzyżowy",
+  "00513a3b28638818": "Pokaż",
+  "b24d1c564aecea08": "Wybierz",
+  "913291e4422c96ee": "Dodaj recenzenta",
+  "17a752d2e2905ac3": "Wybierz automatycznie",
+  "58922b2b1f09e8c4": "We własnym wątku, aby czytał zmianę bez wcześniejszego toku rozumowania.",
+  "00f1e845fab7d725": "Rundy",
+  "fdd893ec0a7a9d62": "Pytaj przed każdym krokiem",
+  "7ae39c4a221e6594": "Wybierz, które uwagi trafią do agenta i czy przejrzeć ponownie.",
+  "c0a0599701d14dd9": "K2 Code zapamiętuje te wybory na przyszłość i dla /cross-review.",
+  "4adabe40163afd92": "Rozpocznij przegląd",
+  "f6108edf33ab9122": "Zakończ",
+  "88a4b504f76971e1": "Przejrzyj ponownie",
+  "f05d252ca25cb47d": "Twoja notatka:",
+  "1a7decbe6a776ba1": "Otwórz wątek przeglądu",
+  "08cf46fead4627ac": "Pliki w workspace zmieniły się, gdy recenzent pracował.",
+  "7f40e6cba3acf4f6": "Sugestia:",
+  "760b730fc08fee93": ["Runda ", ["round"], ": ponownie poproszono agenta o decyzje"],
+  "7e5a7b6c56c42d1f": ["Runda ", ["round"], ": uwagi do rozważenia przez agenta"],
+  "d4b140d541a6fb76": "Otwórz przegląd krzyżowy",
+  "b447a79a18ee0532": "Niech inni agenci przejrzą zmiany z tego wątku",
+  "9d0b4fc88b00d724": "Nie zapisuj",
+  "adc0c7690577b5e1": "Poza gitem",
+  "2c09861ae9aaa91f": "Commituj razem z projektem",
+  "0a6c25bb219d4244": "Przeglądy zostają w K2 Code.",
+  "7510bd8fa454bd34": "Każdy przegląd jest zapisywany w projekcie jako Markdown. Git ignoruje go na tym komputerze.",
+  "cb60b180a2a06cc8": "Każdy przegląd jest zapisywany w projekcie jako Markdown, aby git go śledził.",
+  "181c8cebf0d66392": "Przejrzyj też modelem wątku",
+  "8ce4d7324530da28": "Przywróć domyślną liczbę rund przeglądu krzyżowego",
+  "db1906934d29cbe0": "Rundy",
+  "9c4dc28d328fca4d": "Przywróć domyślne pliki przeglądów",
+  "c06689520944338f": "Pliki przeglądów",
+  "acf14ad390b09a14": "Ścieżka wewnątrz projektu. Każdy przegląd krzyżowy dostaje tu własny folder.",
+  "c62525ee95f4669b": "Użyj ścieżki wewnątrz projektu, na przykład docs/reviews.",
+  "069559ce5243c5cf": "Przywróć domyślny folder przeglądów",
+  "a7f8266b5ef7b9a4": "Folder przeglądów",
+  "daae32f12c038998": "Model samego wątku też przegląda, we własnym wątku, aby czytał zmianę bez wcześniejszego toku rozumowania.",
+  "4691ffb0a6c69056": "Ile razy recenzenci patrzą ponownie po zastosowaniu ich uwag przez agenta. Przegląd krzyżowy kończy się też, gdy nie znajdą nic nowego.",
+  "96d960b8dae230b7": "Wstrzymaj po nadejściu przeglądów i po każdej rundzie, aby wybrać, które uwagi trafią do agenta i czy przejrzeć ponownie.",
+  "030155b5e5c9a927": "Recenzenci przeglądu krzyżowego",
+  "0b546b169dacc991": "przegląd krzyżowy cross review ten sam model samoprzegląd własny dostawca",
+  "31bea6c520622090": "Rundy przeglądu krzyżowego",
+  "d3784a7e31838223": "przegląd krzyżowy cross review rundy powtarzaj ponownie aż do czysto brak nowych uwag",
+  "f4158270cf9f6e06": "Pytaj przed każdym krokiem przeglądu krzyżowego",
+  "ad800833253e3657": "przegląd krzyżowy cross review uwagi zatwierdź wybierz wstrzymaj potwierdź automatycznie",
+  "c00aefecb6418ef7": "przegląd krzyżowy cross review markdown pliki git ignoruj commit zapisz przeglądy",
+  "41383a76271d61f8": "przegląd krzyżowy cross review folder ścieżka docs reviews markdown",
+  "5468ca501984706c": "Żaden inny dostawca nie jest gotowy do przeglądu.",
+  "5ebd63ad07546ef6": "Przeglądaj domyślnym modelem każdego dostawcy",
+  "2886a9694868c80a": "Model i wysiłek, z jakimi przegląda każdy dostawca. Dostawca samego wątku nie przegląda, chyba że następne ustawienie jest włączone.",
+  "de30793fcde6fe18": "Żaden dostawca nie jest gotowy do przeglądu. Włącz jednego w sekcji Dostawcy.",
+  "3de7f8914c985917": "przegląd krzyżowy cross review druga opinia recenzent agenci dostawcy model wysiłek rozumowanie codex claude antigravity"
 }

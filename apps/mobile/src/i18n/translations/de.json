@@ -14155,5 +14155,89 @@
       "v": "v"
     },
     " % sollten jetzt verbraucht sein"
-  ]
+  ],
+  "b1589f7faa730c0d": "Das Cross-Review konnte nicht aktualisiert werden",
+  "a2da847ada696979": "Das Cross-Review konnte nicht gestoppt werden",
+  "0c8ce837097695ac": "Alle senden",
+  "6ff5f9c02b1af3e8": "Erneut prüfen",
+  "d7d74ac6a9f96f6a": "Stoppen",
+  "e9d3530ee617dcc3": "Das Cross-Review konnte nicht gestartet werden",
+  "0beb8f35803532ec": "Cross-Review",
+  "304da55fa2e5ac44": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Keine Befunde",
+        "one": [["count"], " Befund"],
+        "other": [["count"], " Befunde"]
+      }
+    ]
+  ],
+  "1270bee17310001f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " akzeptiert"]
+      }
+    ]
+  ],
+  "a0b4ec826be86817": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " abgelehnt"]
+      }
+    ]
+  ],
+  "41f6c2d4bba60deb": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " zurückgestellt"]
+      }
+    ]
+  ],
+  "93d6a58898b42276": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " nicht gesendet"]
+      }
+    ]
+  ],
+  "4af01dc2ef5e3b38": [["findings"], ": ", ["decisions"]],
+  "e82958d77f2274e4": ["Cross-Review, Runde ", ["round"]],
+  "a6e6da2b4987e129": ["Cross-Review, Runde ", ["round"], " von ", ["rounds"]],
+  "3f3c3b68921618f4": "Startet, sobald der Agent seinen Zug beendet hat",
+  "168fc981c7776d0d": "Reviews werden gesammelt",
+  "44880eb0782919ff": [["reviewers"], " prüft"],
+  "7c58f6981e457a15": ["Die Reviews der Runde ", ["round"], " sind da"],
+  "060867f317a50242": [["findings"], " von ", ["reviewers"]],
+  "5d02bc61f5e26545": [["agent"], " arbeitet die Befunde durch"],
+  "e6a60a2762ac94cc": ["Runde ", ["round"], " angewendet"],
+  "2d95fb6be39db1c8": "Cross-Review abgeschlossen: keine Änderungen zu prüfen",
+  "b6915561436dc724": "Cross-Review abgeschlossen: seit der letzten Runde hat sich nichts geändert",
+  "b87cf575a025d7dc": "Cross-Review abgeschlossen: die Reviewer haben nichts Neues gefunden",
+  "9fbee05885505961": ["Cross-Review abgeschlossen: ", ["agent"], " hat nichts geändert"],
+  "b967409cb7a2448f": [
+    "Cross-Review nach ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " Runde"],
+        "other": [["rounds"], " Runden"]
+      }
+    ],
+    " abgeschlossen"
+  ],
+  "4e734f939d33b29d": "Cross-Review gestoppt",
+  "d4f40f6c265db567": "Cross-Review gestoppt: Es kam kein Review zurück",
+  "7589e17b18daef3e": "Cross-Review fehlgeschlagen",
+  "2c58159dcfacddca": "Cross-Review abgeschlossen"
 }

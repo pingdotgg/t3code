@@ -245,6 +245,8 @@ import {
   threadHandoffSendBlockReason,
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
+import { useCrossReviewBannerItem } from "./chat/CrossReviewBanner";
+import { canCrossReviewAtom, crossReviewable, startCrossReview } from "../state/crossReview";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
@@ -2908,6 +2910,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const freshSessionAvailable =
     activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
+  const canCrossReviewHere = useAtomValue(canCrossReviewAtom(environmentId));
   const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
   const freshSessionPending = freshSessionAvailable && freshSessionArmed;
   const pendingHandoffSelection =
@@ -2984,6 +2987,17 @@ export default function ChatView(props: ChatViewProps) {
     activePendingApproval === null &&
     pendingUserInputs.length === 0 &&
     !queuedRunEdit.isEditing;
+  const crossReviewCommandAvailable =
+    canCrossReviewHere &&
+    isServerThread &&
+    activeThreadShell != null &&
+    crossReviewable(activeThreadShell) &&
+    activePendingApproval === null &&
+    pendingUserInputs.length === 0 &&
+    !queuedRunEdit.isEditing;
+  const startCrossReviewStable = useStableCallback(() => {
+    if (activeThreadRef !== null) void startCrossReview(activeThreadRef);
+  });
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
   const cancelHeldSendStable = useStableCallback(() => {
@@ -3044,8 +3058,10 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const crossReviewBannerItem = useCrossReviewBannerItem(isServerThread ? activeThreadRef : null);
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
+    const crossReviewItems = crossReviewBannerItem === null ? [] : [crossReviewBannerItem];
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??
@@ -3126,6 +3142,7 @@ export default function ChatView(props: ChatViewProps) {
         ...heldSendItems,
         ...systemComposerBannerItems,
         ...handoffItems,
+        ...crossReviewItems,
       ];
     }
     return [
@@ -3139,6 +3156,7 @@ export default function ChatView(props: ChatViewProps) {
       ...heldSendItems,
       ...systemComposerBannerItems,
       ...handoffItems,
+      ...crossReviewItems,
       branchMismatchBannerItem(
         {
           mismatchKey: activeBranchMismatchKey,
@@ -3481,6 +3499,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
+    onCrossReview: crossReviewCommandAvailable ? startCrossReviewStable : undefined,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -4342,6 +4361,9 @@ export default function ChatView(props: ChatViewProps) {
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
+                                }
+                                onCrossReview={
+                                  crossReviewCommandAvailable ? startCrossReviewStable : undefined
                                 }
                                 onUsageLimitsCommand={
                                   usageLimitsOffered &&

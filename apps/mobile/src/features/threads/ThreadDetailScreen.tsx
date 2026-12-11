@@ -238,6 +238,7 @@ import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
+import { ThreadCrossReviewBar } from "./ThreadCrossReviewBar";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
@@ -1925,6 +1926,11 @@ function ThreadDetailBody(
                     />
                     <ThreadGuestShareBar
                       threadRef={props.selectedThreadDetailRef}
+                      canOperateThread={props.canOperateThread}
+                    />
+                    <ThreadCrossReviewBar
+                      threadRef={props.draftMode ? null : props.selectedThreadDetailRef}
+                      available={props.serverConfig?.environment.capabilities.crossReview === true}
                       canOperateThread={props.canOperateThread}
                     />
                     {props.draftMode ? null : (

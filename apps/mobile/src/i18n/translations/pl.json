@@ -15204,5 +15204,92 @@
       "v": "v"
     },
     "% wykorzystano do tej pory"
-  ]
+  ],
+  "b1589f7faa730c0d": "Nie udało się zaktualizować przeglądu krzyżowego",
+  "a2da847ada696979": "Nie udało się zatrzymać przeglądu krzyżowego",
+  "0c8ce837097695ac": "Wyślij wszystkie",
+  "6ff5f9c02b1af3e8": "Przejrzyj ponownie",
+  "d7d74ac6a9f96f6a": "Zatrzymaj",
+  "e9d3530ee617dcc3": "Nie udało się rozpocząć przeglądu krzyżowego",
+  "0beb8f35803532ec": "Przegląd krzyżowy",
+  "304da55fa2e5ac44": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Brak uwag",
+        "one": [["count"], " uwaga"],
+        "few": [["count"], " uwagi"],
+        "many": [["count"], " uwag"],
+        "other": [["count"], " uwagi"]
+      }
+    ]
+  ],
+  "1270bee17310001f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " zaakceptowano"]
+      }
+    ]
+  ],
+  "a0b4ec826be86817": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " odrzucono"]
+      }
+    ]
+  ],
+  "41f6c2d4bba60deb": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " odłożono"]
+      }
+    ]
+  ],
+  "93d6a58898b42276": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " nie wysłano"]
+      }
+    ]
+  ],
+  "4af01dc2ef5e3b38": [["findings"], ": ", ["decisions"]],
+  "e82958d77f2274e4": ["Przegląd krzyżowy, runda ", ["round"]],
+  "a6e6da2b4987e129": ["Przegląd krzyżowy, runda ", ["round"], " z ", ["rounds"]],
+  "3f3c3b68921618f4": "Rozpoczyna się, gdy agent skończy swoją turę",
+  "168fc981c7776d0d": "Zbieranie przeglądów",
+  "44880eb0782919ff": ["Recenzenci: ", ["reviewers"]],
+  "7c58f6981e457a15": ["Przeglądy z rundy ", ["round"], " są gotowe"],
+  "060867f317a50242": [["findings"], " od: ", ["reviewers"]],
+  "5d02bc61f5e26545": [["agent"], " przechodzi przez uwagi"],
+  "e6a60a2762ac94cc": ["Runda ", ["round"], " zastosowana"],
+  "2d95fb6be39db1c8": "Przegląd krzyżowy zakończony: brak zmian do przejrzenia",
+  "b6915561436dc724": "Przegląd krzyżowy zakończony: nic się nie zmieniło od ostatniej rundy",
+  "b87cf575a025d7dc": "Przegląd krzyżowy zakończony: recenzenci nie znaleźli nic nowego",
+  "9fbee05885505961": ["Przegląd krzyżowy zakończony: ", ["agent"], " nic nie zmienił"],
+  "b967409cb7a2448f": [
+    "Przegląd krzyżowy zakończony po ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " rundzie"],
+        "few": [["rounds"], " rundach"],
+        "many": [["rounds"], " rundach"],
+        "other": [["rounds"], " rundach"]
+      }
+    ]
+  ],
+  "4e734f939d33b29d": "Przegląd krzyżowy zatrzymany",
+  "d4f40f6c265db567": "Przegląd krzyżowy zatrzymany: nie nadszedł żaden przegląd",
+  "7589e17b18daef3e": "Przegląd krzyżowy nie powiódł się",
+  "2c58159dcfacddca": "Przegląd krzyżowy zakończony"
 }

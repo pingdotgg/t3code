@@ -22982,5 +22982,183 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "304da55fa2e5ac44": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "No findings",
+        "one": [["count"], " finding"],
+        "other": [["count"], " findings"]
+      }
+    ]
+  ],
+  "1270bee17310001f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " accepted"]
+      }
+    ]
+  ],
+  "a0b4ec826be86817": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " rejected"]
+      }
+    ]
+  ],
+  "41f6c2d4bba60deb": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " deferred"]
+      }
+    ]
+  ],
+  "93d6a58898b42276": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " not sent"]
+      }
+    ]
+  ],
+  "4af01dc2ef5e3b38": [["findings"], ": ", ["decisions"]],
+  "e82958d77f2274e4": ["Cross-review, round ", ["round"]],
+  "a6e6da2b4987e129": ["Cross-review, round ", ["round"], " of ", ["rounds"]],
+  "3f3c3b68921618f4": "Starts when the agent finishes its turn",
+  "168fc981c7776d0d": "Collecting the reviews",
+  "44880eb0782919ff": [["reviewers"], " reviewing"],
+  "7c58f6981e457a15": ["Round ", ["round"], " reviews are in"],
+  "060867f317a50242": [["findings"], " from ", ["reviewers"]],
+  "5d02bc61f5e26545": [["agent"], " is working through the findings"],
+  "e6a60a2762ac94cc": ["Round ", ["round"], " applied"],
+  "2d95fb6be39db1c8": "Cross-review done: no changes to review",
+  "b6915561436dc724": "Cross-review done: nothing changed since the last round",
+  "b87cf575a025d7dc": "Cross-review done: reviewers found nothing new",
+  "9fbee05885505961": ["Cross-review done: ", ["agent"], " changed nothing"],
+  "b967409cb7a2448f": [
+    "Cross-review done after ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " round"],
+        "other": [["rounds"], " rounds"]
+      }
+    ]
+  ],
+  "4e734f939d33b29d": "Cross-review stopped",
+  "d4f40f6c265db567": "Cross-review stopped: no review came back",
+  "7589e17b18daef3e": "Cross-review failed",
+  "2c58159dcfacddca": "Cross-review done",
+  "8745eb49c229b058": "Cross-review…",
+  "e9d3530ee617dcc3": "Could not start the cross-review",
+  "b1589f7faa730c0d": "Could not update the cross-review",
+  "0c8ce837097695ac": "Send all",
+  "6ff5f9c02b1af3e8": "Review again",
+  "a2da847ada696979": "Could not stop the cross-review",
+  "15c063e534807355": "Choose findings",
+  "abde43611554ae7a": "Blocker",
+  "8725de5b0a1978c2": "Major",
+  "a3110803a571ee21": "Minor",
+  "b0db0937e89201d1": "Nit",
+  "69967c8482f28d4b": "Accepted",
+  "1768373f7cd64fe5": "Rejected",
+  "2a1528e467dbe467": "Deferred",
+  "016835fa3f0b4409": "Other agents review what this thread changed. The thread's agent then weighs their findings and fixes the ones it agrees with.",
+  "f1cf9ebf8d735139": [
+    "Other agents review what this thread changed. ",
+    ["agent"],
+    " then weighs their findings and fixes the ones it agrees with."
+  ],
+  "b72464c6c8c43fba": ["Last time: ", ["status"]],
+  "13d752bf13892d75": "No provider is ready to review. Turn one on in Settings.",
+  "b7d33dc649dc2872": "Add a reviewer, or let this thread's model review its own work below.",
+  "ab440e5592b4782d": "Remove reviewer",
+  "00c6e3a403db5fac": "Also review with this thread's model",
+  "b1fd4763a66a73ea": ["Also review with ", ["model"]],
+  "3f9a6905fc9ca029": "Ask before each step",
+  "0beb8f35803532ec": "Cross-review",
+  "69774e5884f720cd": "This cross-review is no longer available.",
+  "753f9c0caac3e1cf": ["Note for ", ["agent"]],
+  "e1f79bbf5c120573": "Optional. For example: skip the style findings, the tests come in a later change.",
+  "1d6d1bc6b624d711": "Copy as Markdown",
+  "796283770705b9dd": ["Send all to ", ["agent"]],
+  "175165f321559d8a": ["Send ", ["count"], " of ", ["total"], " to ", ["agent"]],
+  "c0632754a7f9a225": ["Round ", ["round"]],
+  "7040d919bfb818ab": ["Send ", ["finding"], " to the agent"],
+  "d37c9ed51e2fa434": "Not sent",
+  "833f666b26f40e1c": "Until reviewers find nothing new",
+  "fd5643f413f3e4ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " round"],
+        "other": [["count"], " rounds"]
+      }
+    ]
+  ],
+  "9db30902441e85e6": "Reviewing",
+  "b18e3e588eda37c4": "Approved",
+  "6037e636ce8cbb91": "Cross-review",
+  "00513a3b28638818": "View",
+  "b24d1c564aecea08": "Choose",
+  "913291e4422c96ee": "Add reviewer",
+  "17a752d2e2905ac3": "Pick automatically",
+  "58922b2b1f09e8c4": "In a thread of its own, so it reads the change without its earlier reasoning.",
+  "00f1e845fab7d725": "Rounds",
+  "fdd893ec0a7a9d62": "Ask before each step",
+  "7ae39c4a221e6594": "Choose which findings reach the agent, and whether to review again.",
+  "c0a0599701d14dd9": "K2 Code remembers these choices for next time and for /cross-review.",
+  "4adabe40163afd92": "Start review",
+  "f6108edf33ab9122": "Finish",
+  "88a4b504f76971e1": "Review again",
+  "f05d252ca25cb47d": "Your note:",
+  "1a7decbe6a776ba1": "Open review thread",
+  "08cf46fead4627ac": "Files in the workspace changed while this reviewer worked.",
+  "7f40e6cba3acf4f6": "Suggestion:",
+  "760b730fc08fee93": ["Round ", ["round"], ": asked the agent again for its decisions"],
+  "7e5a7b6c56c42d1f": ["Round ", ["round"], ": findings for the agent to weigh"],
+  "d4b140d541a6fb76": "Open cross-review",
+  "b447a79a18ee0532": "Have other agents review this thread's changes",
+  "9d0b4fc88b00d724": "Don't save",
+  "adc0c7690577b5e1": "Keep out of git",
+  "2c09861ae9aaa91f": "Commit with the project",
+  "0a6c25bb219d4244": "Reviews stay in K2 Code.",
+  "7510bd8fa454bd34": "Each review is saved as Markdown in the project. Git ignores it on this machine.",
+  "cb60b180a2a06cc8": "Each review is saved as Markdown in the project, for git to track.",
+  "181c8cebf0d66392": "Also review with the thread's model",
+  "8ce4d7324530da28": "Reset cross-review rounds to default",
+  "db1906934d29cbe0": "Rounds",
+  "9c4dc28d328fca4d": "Reset review files to default",
+  "c06689520944338f": "Review files",
+  "acf14ad390b09a14": "A path inside the project. Each cross-review gets a folder of its own here.",
+  "c62525ee95f4669b": "Use a path inside the project, such as docs/reviews.",
+  "069559ce5243c5cf": "Reset review folder to default",
+  "a7f8266b5ef7b9a4": "Review folder",
+  "daae32f12c038998": "The thread's own model also reviews, in a thread of its own, so it reads the change without its earlier reasoning.",
+  "4691ffb0a6c69056": "How many times reviewers look again after the agent applies their findings. A cross-review also ends when they find nothing new.",
+  "96d960b8dae230b7": "Pause when reviews come in and after each round, so you choose which findings reach the agent and whether to review again.",
+  "030155b5e5c9a927": "Cross-review reviewers",
+  "0b546b169dacc991": "cross review same model self review own provider",
+  "31bea6c520622090": "Cross-review rounds",
+  "d3784a7e31838223": "cross review rounds repeat again until clean no new findings",
+  "f4158270cf9f6e06": "Ask before each cross-review step",
+  "ad800833253e3657": "cross review findings approve choose pause confirm automatic",
+  "c00aefecb6418ef7": "cross review markdown files git ignore commit save reviews",
+  "41383a76271d61f8": "cross review folder path docs reviews markdown",
+  "5468ca501984706c": "No other provider is ready to review.",
+  "5ebd63ad07546ef6": "Review with each provider's default model",
+  "2886a9694868c80a": "The model and effort each provider reviews with. A thread's own provider sits out unless the next setting is on.",
+  "de30793fcde6fe18": "No provider is ready to review. Turn one on in Providers.",
+  "3de7f8914c985917": "cross review second opinion reviewer agents providers model effort reasoning codex claude antigravity"
 }

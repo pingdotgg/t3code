@@ -1,6 +1,11 @@
 import { useGT, useMessages } from "gt-react-native";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -18,6 +23,7 @@ import {
 } from "../layout/AdaptiveWorkspaceLayout";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
+import { useActiveCrossReviewLoop } from "./ThreadCrossReviewBar";
 import {
   threadTerminalMenu,
   useThreadGitMenuDefinition,
@@ -37,6 +43,8 @@ export function ThreadHeader(props: {
   readonly onOpenFilesInspector: () => void;
   readonly hasSubagents?: boolean;
   readonly onOpenAgentsInspector?: () => void;
+  /** Set for a thread that can be cross-reviewed: a server thread that is not a side chat. */
+  readonly crossReviewThreadRef?: ScopedThreadRef | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -49,6 +57,12 @@ export function ThreadHeader(props: {
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const startCrossReview = useAtomCommand(serverEnvironment.startCrossReview, {
+    reportFailure: false,
+  });
+  const crossReviewThreadRef = props.crossReviewThreadRef ?? null;
+  const crossReviewAvailable = serverConfig?.environment.capabilities.crossReview === true;
+  const activeCrossReview = useActiveCrossReviewLoop(crossReviewThreadRef, crossReviewAvailable);
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const agentsVisible = props.inspectorMode === "agents" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
@@ -87,6 +101,26 @@ export function ThreadHeader(props: {
         });
         if (AsyncResult.isFailure(result)) {
           Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
+        }
+      },
+    });
+  }
+  if (crossReviewThreadRef !== null && crossReviewAvailable && activeCrossReview === null) {
+    actions.push({
+      accessibilityLabel: gt`Cross-review`,
+      icon: "magnifyingglass",
+      overflowOnly: true,
+      disabled: !canOperate,
+      onPress: async () => {
+        const result = await startCrossReview({
+          environmentId,
+          input: { threadId: crossReviewThreadRef.threadId },
+        });
+        if (AsyncResult.isFailure(result) && !Cause.hasInterruptsOnly(result.cause)) {
+          Dialog.alert(
+            gt`Could not start the cross-review`,
+            errorDisplayMessage(Cause.squash(result.cause), m) ?? gt`Try again.`,
+          );
         }
       },
     });

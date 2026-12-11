@@ -486,6 +486,15 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  CrossReviewError,
+  CrossReviewLoop,
+  CrossReviewRespondInput,
+  CrossReviewStartInput,
+  CrossReviewStopInput,
+  CrossReviewThreadEvent,
+  CrossReviewThreadInput,
+} from "./crossReview.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -691,6 +700,11 @@ export const WS_METHODS = {
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
+
+  crossReviewSubscribeThread: "crossReview.subscribeThread",
+  crossReviewStart: "crossReview.start",
+  crossReviewStop: "crossReview.stop",
+  crossReviewRespond: "crossReview.respond",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2602,6 +2616,31 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const WsCrossReviewSubscribeThreadRpc = Rpc.make(WS_METHODS.crossReviewSubscribeThread, {
+  payload: CrossReviewThreadInput,
+  success: CrossReviewThreadEvent,
+  error: Schema.Union([CrossReviewError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsCrossReviewStartRpc = Rpc.make(WS_METHODS.crossReviewStart, {
+  payload: CrossReviewStartInput,
+  success: CrossReviewLoop,
+  error: Schema.Union([CrossReviewError, EnvironmentAuthorizationError]),
+});
+
+const WsCrossReviewStopRpc = Rpc.make(WS_METHODS.crossReviewStop, {
+  payload: CrossReviewStopInput,
+  success: CrossReviewLoop,
+  error: Schema.Union([CrossReviewError, EnvironmentAuthorizationError]),
+});
+
+const WsCrossReviewRespondRpc = Rpc.make(WS_METHODS.crossReviewRespond, {
+  payload: CrossReviewRespondInput,
+  success: CrossReviewLoop,
+  error: Schema.Union([CrossReviewError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2794,6 +2833,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsCrossReviewSubscribeThreadRpc,
+  WsCrossReviewStartRpc,
+  WsCrossReviewStopRpc,
+  WsCrossReviewRespondRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

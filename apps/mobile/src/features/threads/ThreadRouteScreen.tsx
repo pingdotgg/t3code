@@ -34,6 +34,7 @@ import {
   AuthTerminalReadScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  isListedThreadLineage,
   isProviderNativeSubagentThread,
   MessageId,
   type RunId,
@@ -1517,6 +1518,9 @@ function ThreadRouteContent(
               hasSubagents={hasSubagents}
               onOpenAgentsInspector={handleOpenAgentsInspector}
               onReturnToThread={props.onReturnToThread}
+              crossReviewThreadRef={
+                isListedThreadLineage(selectedThread.lineage) ? selectedThreadDetailRef : null
+              }
             />
           )
         }

@@ -7,6 +7,7 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2UserMessageInputIntent,
+  isCrossReviewMessageId,
   ScheduledTaskId,
 } from "@t3tools/contracts";
 import {
@@ -93,6 +94,10 @@ export function resolveUserMessagePresentation(message: {
       attribution: "automation",
       scheduledTaskId: message.scheduledTaskId,
     };
+  }
+  // A cross-review's own prompts: diffs and findings it hands an agent, not words the user typed.
+  if (message.createdBy === "system" && isCrossReviewMessageId(message.id ?? "")) {
+    return { text: message.text, attribution: "automation", scheduledTaskId: undefined };
   }
   const legacyPrefix = LEGACY_AUTOMATION_PREFIX.exec(message.text);
   const legacyTaskId = legacyPrefix

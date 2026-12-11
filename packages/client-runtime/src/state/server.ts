@@ -22,6 +22,8 @@ import {
   ServerSelfUpdateError,
   type ServerSelfUpdateOutcome,
   applyWorkflowRunsUpdate,
+  applyCrossReviewThreadEvent,
+  type CrossReviewLoop,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
   resolveProviderInstanceEnabled,
@@ -1916,6 +1918,11 @@ export function createServerEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: EnvironmentId; input: { runId: string } }) =>
       JSON.stringify([environmentId, input.runId]),
   };
+  const crossReviewLoopConcurrency = {
+    mode: "singleFlight" as const,
+    key: ({ environmentId, input }: { environmentId: EnvironmentId; input: { loopId: string } }) =>
+      JSON.stringify([environmentId, input.loopId]),
+  };
   const workflowDefinitionScheduler = createAtomCommandScheduler();
   const workflowDefinitionConcurrency = {
     mode: "serial" as const,
@@ -2188,6 +2195,21 @@ export function createServerEnvironmentAtoms<R, E>(
         const snapshot = liveWorkflowSnapshot(environmentId);
         return Atom.make((get) => snapshot(get)?.definition?.revision);
       },
+    }),
+    // A thread's cross-review loops, newest last: the list, then each loop as it changes.
+    crossReviewLoops: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:cross-review:loops",
+      tag: WS_METHODS.crossReviewSubscribeThread,
+      transform: (stream) =>
+        stream.pipe(
+          Stream.mapAccum(
+            (): ReadonlyArray<CrossReviewLoop> => [],
+            (loops, event) => {
+              const next = applyCrossReviewThreadEvent(loops, event);
+              return [next, [next]] as const;
+            },
+          ),
+        ),
     }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
@@ -2583,6 +2605,24 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:workflows:resume",
       tag: WS_METHODS.workflowsResume,
       concurrency: workflowRunConcurrency,
+    }),
+    startCrossReview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cross-review:start",
+      tag: WS_METHODS.crossReviewStart,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.threadId]),
+      },
+    }),
+    stopCrossReview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cross-review:stop",
+      tag: WS_METHODS.crossReviewStop,
+      concurrency: crossReviewLoopConcurrency,
+    }),
+    respondToCrossReview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cross-review:respond",
+      tag: WS_METHODS.crossReviewRespond,
+      concurrency: crossReviewLoopConcurrency,
     }),
     cancelWorkflowRun: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:cancel",

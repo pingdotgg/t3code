@@ -788,6 +788,10 @@
       "types": "./src/providerInstanceIds.ts",
       "default": "./src/providerInstanceIds.ts"
     },
+    "./cross-review": {
+      "types": "./src/crossReview.ts",
+      "default": "./src/crossReview.ts"
+    },
     "./provider-accounts": {
       "types": "./src/providerAccounts.ts",
       "default": "./src/providerAccounts.ts"

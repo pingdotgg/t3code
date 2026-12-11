@@ -4396,6 +4396,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
+    const sideChatParent =
+      command.sideChatOf === undefined ? null : yield* findThread(command.sideChatOf);
+    if (command.sideChatOf !== undefined && sideChatParent?.deletedAt !== null) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.sideChatOf} no longer exists, so no side chat can open in it.`,
+      });
+    }
+
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
@@ -4427,12 +4437,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { delegatedFrom: command.delegatedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
-      lineage: {
-        parentThreadId: null,
-        relationshipToParent: null,
-        rootThreadId: command.threadId,
-        ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
-      },
+      lineage:
+        sideChatParent === null
+          ? {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: command.threadId,
+              ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
+            }
+          : {
+              parentThreadId: sideChatParent.id,
+              relationshipToParent: null,
+              rootThreadId: sideChatParent.lineage.rootThreadId,
+              sideChat: true,
+            },
       forkedFrom: null,
       createdAt: now,
       updatedAt: now,

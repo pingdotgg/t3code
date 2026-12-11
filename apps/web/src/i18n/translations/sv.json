@@ -23123,5 +23123,187 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "304da55fa2e5ac44": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Inga anmärkningar",
+        "one": [["count"], " anmärkning"],
+        "other": [["count"], " anmärkningar"]
+      }
+    ]
+  ],
+  "1270bee17310001f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " accepterad"],
+        "other": [["count"], " accepterade"]
+      }
+    ]
+  ],
+  "a0b4ec826be86817": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " avvisad"],
+        "other": [["count"], " avvisade"]
+      }
+    ]
+  ],
+  "41f6c2d4bba60deb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " uppskjuten"],
+        "other": [["count"], " uppskjutna"]
+      }
+    ]
+  ],
+  "93d6a58898b42276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ej skickad"],
+        "other": [["count"], " ej skickade"]
+      }
+    ]
+  ],
+  "4af01dc2ef5e3b38": [["findings"], ": ", ["decisions"]],
+  "e82958d77f2274e4": ["Korsgranskning, omgång ", ["round"]],
+  "a6e6da2b4987e129": ["Korsgranskning, omgång ", ["round"], " av ", ["rounds"]],
+  "3f3c3b68921618f4": "Startar när agenten har avslutat sin tur",
+  "168fc981c7776d0d": "Samlar in granskningarna",
+  "44880eb0782919ff": [["reviewers"], " granskar"],
+  "7c58f6981e457a15": ["Granskningarna för omgång ", ["round"], " har kommit"],
+  "060867f317a50242": [["findings"], " från ", ["reviewers"]],
+  "5d02bc61f5e26545": [["agent"], " går igenom anmärkningarna"],
+  "e6a60a2762ac94cc": ["Omgång ", ["round"], " tillämpad"],
+  "2d95fb6be39db1c8": "Korsgranskning klar: inga ändringar att granska",
+  "b6915561436dc724": "Korsgranskning klar: inget har ändrats sedan förra omgången",
+  "b87cf575a025d7dc": "Korsgranskning klar: granskarna hittade inget nytt",
+  "9fbee05885505961": ["Korsgranskning klar: ", ["agent"], " ändrade ingenting"],
+  "b967409cb7a2448f": [
+    "Korsgranskning klar efter ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " omgång"],
+        "other": [["rounds"], " omgångar"]
+      }
+    ]
+  ],
+  "4e734f939d33b29d": "Korsgranskning stoppad",
+  "d4f40f6c265db567": "Korsgranskning stoppad: ingen granskning kom tillbaka",
+  "7589e17b18daef3e": "Korsgranskningen misslyckades",
+  "2c58159dcfacddca": "Korsgranskning klar",
+  "8745eb49c229b058": "Korsgranskning…",
+  "e9d3530ee617dcc3": "Det gick inte att starta korsgranskningen",
+  "b1589f7faa730c0d": "Det gick inte att uppdatera korsgranskningen",
+  "0c8ce837097695ac": "Skicka alla",
+  "6ff5f9c02b1af3e8": "Granska igen",
+  "a2da847ada696979": "Det gick inte att stoppa korsgranskningen",
+  "15c063e534807355": "Välj anmärkningar",
+  "abde43611554ae7a": "Blockerare",
+  "8725de5b0a1978c2": "Större",
+  "a3110803a571ee21": "Mindre",
+  "b0db0937e89201d1": "Petitess",
+  "69967c8482f28d4b": "Accepterad",
+  "1768373f7cd64fe5": "Avvisad",
+  "2a1528e467dbe467": "Uppskjuten",
+  "016835fa3f0b4409": "Andra agenter granskar vad den här tråden har ändrat. Trådens agent väger sedan deras anmärkningar och åtgärdar de den håller med om.",
+  "f1cf9ebf8d735139": [
+    "Andra agenter granskar vad den här tråden har ändrat. ",
+    ["agent"],
+    " väger sedan deras anmärkningar och åtgärdar de den håller med om."
+  ],
+  "b72464c6c8c43fba": ["Senast: ", ["status"]],
+  "13d752bf13892d75": "Ingen leverantör är redo att granska. Aktivera en i Inställningar.",
+  "b7d33dc649dc2872": "Lägg till en granskare, eller låt den här trådens modell granska sitt eget arbete nedan.",
+  "ab440e5592b4782d": "Ta bort granskare",
+  "00c6e3a403db5fac": "Granska även med den här trådens modell",
+  "b1fd4763a66a73ea": ["Granska även med ", ["model"]],
+  "3f9a6905fc9ca029": "Fråga före varje steg",
+  "0beb8f35803532ec": "Korsgranskning",
+  "69774e5884f720cd": "Den här korsgranskningen är inte längre tillgänglig.",
+  "753f9c0caac3e1cf": ["Anteckning till ", ["agent"]],
+  "e1f79bbf5c120573": "Valfritt. Till exempel: hoppa över stilanmärkningarna, testerna kommer i en senare ändring.",
+  "1d6d1bc6b624d711": "Kopiera som Markdown",
+  "796283770705b9dd": ["Skicka alla till ", ["agent"]],
+  "175165f321559d8a": ["Skicka ", ["count"], " av ", ["total"], " till ", ["agent"]],
+  "c0632754a7f9a225": ["Omgång ", ["round"]],
+  "7040d919bfb818ab": ["Skicka ", ["finding"], " till agenten"],
+  "d37c9ed51e2fa434": "Ej skickad",
+  "833f666b26f40e1c": "Tills granskarna inte hittar något nytt",
+  "fd5643f413f3e4ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " omgång"],
+        "other": [["count"], " omgångar"]
+      }
+    ]
+  ],
+  "9db30902441e85e6": "Granskar",
+  "b18e3e588eda37c4": "Godkänd",
+  "6037e636ce8cbb91": "Korsgranskning",
+  "00513a3b28638818": "Visa",
+  "b24d1c564aecea08": "Välj",
+  "913291e4422c96ee": "Lägg till granskare",
+  "17a752d2e2905ac3": "Välj automatiskt",
+  "58922b2b1f09e8c4": "I en egen tråd, så att den läser ändringen utan sina tidigare resonemang.",
+  "00f1e845fab7d725": "Omgångar",
+  "fdd893ec0a7a9d62": "Fråga före varje steg",
+  "7ae39c4a221e6594": "Välj vilka anmärkningar som når agenten och om du vill granska igen.",
+  "c0a0599701d14dd9": "K2 Code kommer ihåg de här valen till nästa gång och för /cross-review.",
+  "4adabe40163afd92": "Starta granskning",
+  "f6108edf33ab9122": "Slutför",
+  "88a4b504f76971e1": "Granska igen",
+  "f05d252ca25cb47d": "Din anteckning:",
+  "1a7decbe6a776ba1": "Öppna granskningstråd",
+  "08cf46fead4627ac": "Filer i arbetsytan ändrades medan granskaren arbetade.",
+  "7f40e6cba3acf4f6": "Förslag:",
+  "760b730fc08fee93": ["Omgång ", ["round"], ": bad agenten om sina beslut igen"],
+  "7e5a7b6c56c42d1f": ["Omgång ", ["round"], ": anmärkningar för agenten att väga"],
+  "d4b140d541a6fb76": "Öppna korsgranskning",
+  "b447a79a18ee0532": "Låt andra agenter granska den här trådens ändringar",
+  "9d0b4fc88b00d724": "Spara inte",
+  "adc0c7690577b5e1": "Håll utanför git",
+  "2c09861ae9aaa91f": "Committa med projektet",
+  "0a6c25bb219d4244": "Granskningar stannar i K2 Code.",
+  "7510bd8fa454bd34": "Varje granskning sparas som Markdown i projektet. Git ignorerar den på den här datorn.",
+  "cb60b180a2a06cc8": "Varje granskning sparas som Markdown i projektet, så att git spårar den.",
+  "181c8cebf0d66392": "Granska även med trådens modell",
+  "8ce4d7324530da28": "Återställ korsgranskningens omgångar till standard",
+  "db1906934d29cbe0": "Omgångar",
+  "9c4dc28d328fca4d": "Återställ granskningsfiler till standard",
+  "c06689520944338f": "Granskningsfiler",
+  "acf14ad390b09a14": "En sökväg i projektet. Varje korsgranskning får en egen mapp här.",
+  "c62525ee95f4669b": "Använd en sökväg i projektet, till exempel docs/reviews.",
+  "069559ce5243c5cf": "Återställ granskningsmappen till standard",
+  "a7f8266b5ef7b9a4": "Granskningsmapp",
+  "daae32f12c038998": "Trådens egen modell granskar också, i en egen tråd, så att den läser ändringen utan sina tidigare resonemang.",
+  "4691ffb0a6c69056": "Hur många gånger granskarna tittar igen efter att agenten har tillämpat deras anmärkningar. En korsgranskning slutar också när de inte hittar något nytt.",
+  "96d960b8dae230b7": "Pausa när granskningar kommer in och efter varje omgång, så att du väljer vilka anmärkningar som når agenten och om du vill granska igen.",
+  "030155b5e5c9a927": "Granskare för korsgranskning",
+  "0b546b169dacc991": "korsgranskning cross review samma modell självgranskning egen leverantör",
+  "31bea6c520622090": "Omgångar för korsgranskning",
+  "d3784a7e31838223": "korsgranskning cross review omgångar upprepa igen tills rent inga nya anmärkningar",
+  "f4158270cf9f6e06": "Fråga före varje steg i korsgranskningen",
+  "ad800833253e3657": "korsgranskning cross review anmärkningar godkänn välj pausa bekräfta automatiskt",
+  "c00aefecb6418ef7": "korsgranskning cross review markdown filer git ignorera commit spara granskningar",
+  "41383a76271d61f8": "korsgranskning cross review mapp sökväg docs reviews markdown",
+  "5468ca501984706c": "Ingen annan leverantör är redo att granska.",
+  "5ebd63ad07546ef6": "Granska med varje leverantörs standardmodell",
+  "2886a9694868c80a": "Modellen och ansträngningen som varje leverantör granskar med. Trådens egen leverantör står över om inte nästa inställning är på.",
+  "de30793fcde6fe18": "Ingen leverantör är redo att granska. Aktivera en under Leverantörer.",
+  "3de7f8914c985917": "korsgranskning cross review andra åsikt granskare agenter leverantörer modell ansträngning resonemang codex claude antigravity"
 }

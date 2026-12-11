@@ -76,6 +76,7 @@ export interface SettingsSearchItem {
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
+  readonly crossReviewOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
@@ -93,6 +94,7 @@ export interface SettingsSearchAvailability {
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
+  readonly hasCrossReviewEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
@@ -934,6 +936,58 @@ const SETTINGS_SEARCH_ITEMS = [
         "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
       ),
     ],
+  },
+  {
+    id: "cross-review-reviewers",
+    title: msg("Cross-review reviewers"),
+    to: "/settings/chat",
+    scope: "environment-defaults",
+    crossReviewOnly: true,
+    searchTerms: [
+      msg(
+        "cross review second opinion reviewer agents providers model effort reasoning codex claude antigravity",
+      ),
+    ],
+  },
+  {
+    id: "cross-review-include-implementer",
+    title: msg("Also review with the thread's model"),
+    to: "/settings/chat",
+    scope: "environment-defaults",
+    crossReviewOnly: true,
+    searchTerms: [msg("cross review same model self review own provider")],
+  },
+  {
+    id: "cross-review-rounds",
+    title: msg("Cross-review rounds"),
+    to: "/settings/chat",
+    scope: "environment-defaults",
+    crossReviewOnly: true,
+    searchTerms: [msg("cross review rounds repeat again until clean no new findings")],
+  },
+  {
+    id: "cross-review-ask-each-step",
+    title: msg("Ask before each cross-review step"),
+    to: "/settings/chat",
+    scope: "environment-defaults",
+    crossReviewOnly: true,
+    searchTerms: [msg("cross review findings approve choose pause confirm automatic")],
+  },
+  {
+    id: "cross-review-files",
+    title: msg("Review files"),
+    to: "/settings/chat",
+    scope: "environment-defaults",
+    crossReviewOnly: true,
+    searchTerms: [msg("cross review markdown files git ignore commit save reviews")],
+  },
+  {
+    id: "cross-review-folder",
+    title: msg("Review folder"),
+    to: "/settings/chat",
+    scope: "environment-defaults",
+    crossReviewOnly: true,
+    searchTerms: [msg("cross review folder path docs reviews markdown")],
   },
   {
     id: "provider-update-checks",
@@ -1811,6 +1865,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
+      (!item.crossReviewOnly || availability.hasCrossReviewEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
       (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),

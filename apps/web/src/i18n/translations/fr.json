@@ -23389,5 +23389,187 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "304da55fa2e5ac44": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Aucune remarque",
+        "one": [["count"], " remarque"],
+        "other": [["count"], " remarques"]
+      }
+    ]
+  ],
+  "1270bee17310001f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " acceptée"],
+        "other": [["count"], " acceptées"]
+      }
+    ]
+  ],
+  "a0b4ec826be86817": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rejetée"],
+        "other": [["count"], " rejetées"]
+      }
+    ]
+  ],
+  "41f6c2d4bba60deb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " reportée"],
+        "other": [["count"], " reportées"]
+      }
+    ]
+  ],
+  "93d6a58898b42276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " non envoyée"],
+        "other": [["count"], " non envoyées"]
+      }
+    ]
+  ],
+  "4af01dc2ef5e3b38": [["findings"], " : ", ["decisions"]],
+  "e82958d77f2274e4": ["Revue croisée, tour ", ["round"]],
+  "a6e6da2b4987e129": ["Revue croisée, tour ", ["round"], " sur ", ["rounds"]],
+  "3f3c3b68921618f4": "Démarre quand l’agent termine son tour",
+  "168fc981c7776d0d": "Collecte des revues",
+  "44880eb0782919ff": ["Revue en cours : ", ["reviewers"]],
+  "7c58f6981e457a15": ["Les revues du tour ", ["round"], " sont arrivées"],
+  "060867f317a50242": [["findings"], " de ", ["reviewers"]],
+  "5d02bc61f5e26545": [["agent"], " traite les remarques"],
+  "e6a60a2762ac94cc": ["Tour ", ["round"], " appliqué"],
+  "2d95fb6be39db1c8": "Revue croisée terminée : aucune modification à examiner",
+  "b6915561436dc724": "Revue croisée terminée : rien n’a changé depuis le dernier tour",
+  "b87cf575a025d7dc": "Revue croisée terminée : les relecteurs n’ont rien trouvé de nouveau",
+  "9fbee05885505961": ["Revue croisée terminée : ", ["agent"], " n’a rien modifié"],
+  "b967409cb7a2448f": [
+    "Revue croisée terminée après ",
+    [
+      "rounds",
+      "plural",
+      {
+        "one": [["rounds"], " tour"],
+        "other": [["rounds"], " tours"]
+      }
+    ]
+  ],
+  "4e734f939d33b29d": "Revue croisée arrêtée",
+  "d4f40f6c265db567": "Revue croisée arrêtée : aucune revue n’est revenue",
+  "7589e17b18daef3e": "Échec de la revue croisée",
+  "2c58159dcfacddca": "Revue croisée terminée",
+  "8745eb49c229b058": "Revue croisée…",
+  "e9d3530ee617dcc3": "Impossible de démarrer la revue croisée",
+  "b1589f7faa730c0d": "Impossible de mettre à jour la revue croisée",
+  "0c8ce837097695ac": "Tout envoyer",
+  "6ff5f9c02b1af3e8": "Relancer la revue",
+  "a2da847ada696979": "Impossible d’arrêter la revue croisée",
+  "15c063e534807355": "Choisir les remarques",
+  "abde43611554ae7a": "Bloquant",
+  "8725de5b0a1978c2": "Majeur",
+  "a3110803a571ee21": "Mineur",
+  "b0db0937e89201d1": "Détail",
+  "69967c8482f28d4b": "Acceptée",
+  "1768373f7cd64fe5": "Rejetée",
+  "2a1528e467dbe467": "Reportée",
+  "016835fa3f0b4409": "D’autres agents examinent ce que ce fil a modifié. L’agent du fil évalue ensuite leurs remarques et corrige celles qu’il approuve.",
+  "f1cf9ebf8d735139": [
+    "D’autres agents examinent ce que ce fil a modifié. ",
+    ["agent"],
+    " évalue ensuite leurs remarques et corrige celles qu’il approuve."
+  ],
+  "b72464c6c8c43fba": ["Dernière fois : ", ["status"]],
+  "13d752bf13892d75": "Aucun fournisseur n’est prêt pour une revue. Activez-en un dans les paramètres.",
+  "b7d33dc649dc2872": "Ajoutez un relecteur, ou laissez le modèle de ce fil relire son propre travail ci-dessous.",
+  "ab440e5592b4782d": "Retirer le relecteur",
+  "00c6e3a403db5fac": "Relire aussi avec le modèle de ce fil",
+  "b1fd4763a66a73ea": ["Relire aussi avec ", ["model"]],
+  "3f9a6905fc9ca029": "Demander avant chaque étape",
+  "0beb8f35803532ec": "Revue croisée",
+  "69774e5884f720cd": "Cette revue croisée n’est plus disponible.",
+  "753f9c0caac3e1cf": ["Note pour ", ["agent"]],
+  "e1f79bbf5c120573": "Facultatif. Par exemple : ignorer les remarques de style, les tests viendront dans une modification ultérieure.",
+  "1d6d1bc6b624d711": "Copier en Markdown",
+  "796283770705b9dd": ["Tout envoyer à ", ["agent"]],
+  "175165f321559d8a": ["Envoyer ", ["count"], " sur ", ["total"], " à ", ["agent"]],
+  "c0632754a7f9a225": ["Tour ", ["round"]],
+  "7040d919bfb818ab": ["Envoyer ", ["finding"], " à l’agent"],
+  "d37c9ed51e2fa434": "Non envoyée",
+  "833f666b26f40e1c": "Jusqu’à ce que les relecteurs ne trouvent rien de nouveau",
+  "fd5643f413f3e4ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tour"],
+        "other": [["count"], " tours"]
+      }
+    ]
+  ],
+  "9db30902441e85e6": "En revue",
+  "b18e3e588eda37c4": "Approuvée",
+  "6037e636ce8cbb91": "Revue croisée",
+  "00513a3b28638818": "Afficher",
+  "b24d1c564aecea08": "Choisir",
+  "913291e4422c96ee": "Ajouter un relecteur",
+  "17a752d2e2905ac3": "Choisir automatiquement",
+  "58922b2b1f09e8c4": "Dans un fil à part, pour qu’il lise la modification sans son raisonnement précédent.",
+  "00f1e845fab7d725": "Tours",
+  "fdd893ec0a7a9d62": "Demander avant chaque étape",
+  "7ae39c4a221e6594": "Choisissez quelles remarques parviennent à l’agent, et s’il faut relancer une revue.",
+  "c0a0599701d14dd9": "K2 Code mémorise ces choix pour la prochaine fois et pour /cross-review.",
+  "4adabe40163afd92": "Lancer la revue",
+  "f6108edf33ab9122": "Terminer",
+  "88a4b504f76971e1": "Relancer la revue",
+  "f05d252ca25cb47d": "Votre note :",
+  "1a7decbe6a776ba1": "Ouvrir le fil de revue",
+  "08cf46fead4627ac": "Des fichiers de l’espace de travail ont changé pendant que ce relecteur travaillait.",
+  "7f40e6cba3acf4f6": "Suggestion :",
+  "760b730fc08fee93": ["Tour ", ["round"], " : décisions demandées de nouveau à l’agent"],
+  "7e5a7b6c56c42d1f": ["Tour ", ["round"], " : remarques à évaluer par l’agent"],
+  "d4b140d541a6fb76": "Ouvrir la revue croisée",
+  "b447a79a18ee0532": "Faire relire les modifications de ce fil par d’autres agents",
+  "9d0b4fc88b00d724": "Ne pas enregistrer",
+  "adc0c7690577b5e1": "Exclure de git",
+  "2c09861ae9aaa91f": "Commiter avec le projet",
+  "0a6c25bb219d4244": "Les revues restent dans K2 Code.",
+  "7510bd8fa454bd34": "Chaque revue est enregistrée en Markdown dans le projet. Git l’ignore sur cette machine.",
+  "cb60b180a2a06cc8": "Chaque revue est enregistrée en Markdown dans le projet, pour que git la suive.",
+  "181c8cebf0d66392": "Relire aussi avec le modèle du fil",
+  "8ce4d7324530da28": "Rétablir la valeur par défaut des tours de revue croisée",
+  "db1906934d29cbe0": "Tours",
+  "9c4dc28d328fca4d": "Rétablir la valeur par défaut des fichiers de revue",
+  "c06689520944338f": "Fichiers de revue",
+  "acf14ad390b09a14": "Un chemin dans le projet. Chaque revue croisée y a son propre dossier.",
+  "c62525ee95f4669b": "Utilisez un chemin dans le projet, par exemple docs/reviews.",
+  "069559ce5243c5cf": "Rétablir la valeur par défaut du dossier de revue",
+  "a7f8266b5ef7b9a4": "Dossier de revue",
+  "daae32f12c038998": "Le modèle propre au fil relit aussi, dans un fil à part, pour qu’il lise la modification sans son raisonnement précédent.",
+  "4691ffb0a6c69056": "Combien de fois les relecteurs relisent après que l’agent a appliqué leurs remarques. Une revue croisée se termine aussi quand ils ne trouvent rien de nouveau.",
+  "96d960b8dae230b7": "Fait une pause à l’arrivée des revues et après chaque tour, pour que vous choisissiez quelles remarques parviennent à l’agent et s’il faut relancer une revue.",
+  "030155b5e5c9a927": "Relecteurs de la revue croisée",
+  "0b546b169dacc991": "revue croisée même modèle auto-revue propre fournisseur",
+  "31bea6c520622090": "Tours de revue croisée",
+  "d3784a7e31838223": "revue croisée tours répéter encore jusqu’à propre aucune nouvelle remarque",
+  "f4158270cf9f6e06": "Demander avant chaque étape de la revue croisée",
+  "ad800833253e3657": "revue croisée remarques approuver choisir pause confirmer automatique",
+  "c00aefecb6418ef7": "revue croisée markdown fichiers git ignorer commit enregistrer revues",
+  "41383a76271d61f8": "revue croisée dossier chemin docs reviews markdown",
+  "5468ca501984706c": "Aucun autre fournisseur n’est prêt pour une revue.",
+  "5ebd63ad07546ef6": "Relire avec le modèle par défaut de chaque fournisseur",
+  "2886a9694868c80a": "Le modèle et l’effort avec lesquels chaque fournisseur relit. Le fournisseur du fil ne relit pas, sauf si le réglage suivant est activé.",
+  "de30793fcde6fe18": "Aucun fournisseur n’est prêt pour une revue. Activez-en un dans Fournisseurs.",
+  "3de7f8914c985917": "revue croisée cross-review deuxième avis relecteur agents fournisseurs modèle effort raisonnement codex claude antigravity"
 }
