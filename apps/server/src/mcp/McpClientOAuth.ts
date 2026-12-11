@@ -106,6 +106,11 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
  */
 const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
 const REQUEST_TIMEOUT = "15 seconds";
+/**
+ * A 401 challenge comes back at once; a GET still without headers past this was let in, and an
+ * MCP endpoint may hold it open as an event stream. Keeps the status check inside its wait.
+ */
+const CHALLENGE_TIMEOUT = "3 seconds";
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -327,7 +332,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.timeout(CHALLENGE_TIMEOUT),
       Effect.map((response) => {
         const challenge = response.headers["www-authenticate"] ?? "";
         const named = /resource_metadata="([^"]+)"/i.exec(challenge)?.[1];
