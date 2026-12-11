@@ -183,7 +183,7 @@ export const Row = <M, C extends View.Children<M> = [], K extends View.Children<
               h.div
                 .class("flex min-h-5 items-center gap-1.5")
                 .children(
-                  h.h3.class("text-sm font-medium text-foreground").children(options.title),
+                  h.h3.class("min-w-0 text-sm font-medium text-foreground").children(options.title),
                   present(options.badge) ? options.badge : null,
                   h.span
                     .class("inline-flex size-5 shrink-0 items-center justify-center")
