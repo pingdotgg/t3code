@@ -391,7 +391,7 @@ const LEVEL_PILL_BAR_HEIGHT = 20;
 /** The level for a draft that already had text when dictation began, floated above the composer. */
 function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
   return (
-    <View isUserInteractionEnabled={false} layout={{ alignItems: "flex-end" }}>
+    <View isUserInteractionEnabled={false} layout={{ alignItems: "center" }}>
       <ComposerSurface radius={LEVEL_PILL_HEIGHT / 2}>
         <View
           layout={{

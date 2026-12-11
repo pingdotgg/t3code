@@ -331,7 +331,7 @@ export function ComposerDictationLevelPill(props: {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       pointerEvents="none"
-      className="items-end"
+      className="items-center"
     >
       <ComposerSurface
         animateLayout={false}

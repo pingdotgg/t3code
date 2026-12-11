@@ -4477,7 +4477,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <div className="relative">
           <div
             data-chat-composer-dictation-pill="true"
-            className="pointer-events-none absolute end-2 bottom-full z-20 mb-2"
+            className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-2 flex justify-center"
           >
             <ComposerDictationLevelPill
               ownerKey={dictationOwnerKey}
