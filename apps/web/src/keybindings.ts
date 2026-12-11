@@ -23,7 +23,6 @@ import {
   type ShortcutKeyboardLayoutMap,
   shiftedBracketKey,
   shortcutKeyFromEvent as sharedShortcutKeyFromEvent,
-  US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
 import { isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
@@ -146,12 +145,6 @@ export function shortcutForContext(
   return resolveShortcutForComposerModifier(binding, Boolean(context.composerRequiresModifier));
 }
 
-// Dispatch matches a shifted glyph and its base key as one physical key, so labels must too.
-const physicalShortcutKey = (shortcut: KeybindingShortcut) =>
-  shortcut.shiftKey
-    ? (US_SHIFTED_TO_UNSHIFTED_KEYS.get(shortcut.key) ?? shortcut.key)
-    : shortcut.key;
-
 export function effectiveShortcutsForCommand(
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand,
@@ -165,7 +158,7 @@ export function effectiveShortcutsForCommand(
     const binding = keybindings[index];
     if (!binding || binding.command !== command) continue;
     if (firstCommandIndex === -1) firstCommandIndex = index;
-    const key = physicalShortcutKey(binding.shortcut);
+    const key = binding.shortcut.key;
     if (singleKey === null) {
       singleKey = key;
     } else if (singleKey !== key) {
@@ -183,15 +176,12 @@ export function effectiveShortcutsForCommand(
   for (let index = keybindings.length - 1; index >= firstCommandIndex; index -= 1) {
     const binding = keybindings[index];
     if (!binding) continue;
-    const key = physicalShortcutKey(binding.shortcut);
+    const key = binding.shortcut.key;
     if (boundKeys === null ? key !== singleKey : !boundKeys.has(key)) continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
 
     const shortcut = shortcutForContext(binding, context);
-    const conflictKey = shortcutConflictKey(
-      { ...shortcut, key: physicalShortcutKey(shortcut) },
-      platform,
-    );
+    const conflictKey = shortcutConflictKey(shortcut, platform);
     if (claimedShortcuts.has(conflictKey)) {
       continue;
     }
