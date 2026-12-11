@@ -787,6 +787,7 @@ describe("relay environment unlink", () => {
                   tunnelReleasedAt: null,
                   origin: null,
                   updatedAt: "2026-07-28T00:00:00.000Z",
+                  createdAt: "2026-07-28T00:00:00.000Z",
                   generation: 1,
                 }),
               clearInbox: (input) =>
@@ -830,8 +831,12 @@ describe("relay environment unlink", () => {
     Effect.gen(function* () {
       const { db, layer } = yield* makePgliteRelayDb;
       yield* TestClock.setTime(Date.parse("2026-07-01T01:00:00.000Z"));
-      // `updatedAt` is the allocation's last provisioning write.
-      const target = (generation: number, updatedAt = "2026-06-30T00:00:00.000Z") =>
+      // `createdAt` is new only for a row reserved after the last was deleted.
+      const target = (
+        generation: number,
+        createdAt = "2026-06-30T00:00:00.000Z",
+        updatedAt = createdAt,
+      ) =>
         ({
           userId: "user-1",
           environmentId: "env-1",
@@ -843,6 +848,7 @@ describe("relay environment unlink", () => {
           tunnelReleasedAt: null,
           origin: null,
           updatedAt,
+          createdAt,
           generation,
         }) satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;
       const setLink = (createdAt: string, revokedAt: string | null) =>
@@ -870,6 +876,7 @@ describe("relay environment unlink", () => {
         readonly relinkDuringPrepare?: boolean;
         readonly provisionedBeforeLinkSaved?: boolean;
         readonly claimLostToRelink?: boolean;
+        readonly refusedRefreshTouchedAllocation?: boolean;
       }) => {
         const calls: Array<string> = [];
         let prepared = 0;
@@ -909,7 +916,9 @@ describe("relay environment unlink", () => {
                           Effect.as(
                             options.provisionedBeforeLinkSaved
                               ? target(3, "2026-07-02T00:00:00.000Z")
-                              : target(1),
+                              : options.refusedRefreshTouchedAllocation
+                                ? target(1, undefined, "2026-07-02T00:00:00.000Z")
+                                : target(1),
                           ),
                         ),
                 deprovision: (input) =>
@@ -951,6 +960,11 @@ describe("relay environment unlink", () => {
         calls: ["prepare"],
       });
       yield* setLink("2026-07-01T00:00:00.000Z", "2026-07-01T01:00:00.000Z");
+      // A refused refresh re-reserved the old allocation after the revocation; it still goes.
+      expect(yield* unlink({ refusedRefreshTouchedAllocation: true })).toEqual({
+        ok: true,
+        calls: ["prepare", "deprovision tunnel-1"],
+      });
       expect(yield* unlink({})).toEqual({ ok: true, calls: ["prepare", "deprovision tunnel-1"] });
       // A relink takes the allocation after the revocation; its tunnel is not torn down.
       yield* setLink("2026-07-01T00:00:00.000Z", null);
@@ -973,6 +987,7 @@ describe("relay environment unlink", () => {
       readyAt: "2026-07-28T00:00:00.000Z",
       origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
       updatedAt: "generation-before-unlink",
+      createdAt: "generation-before-unlink",
       generation: 1,
       tunnelReleasedAt: null,
     } satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;

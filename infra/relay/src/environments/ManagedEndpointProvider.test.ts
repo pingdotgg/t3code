@@ -255,6 +255,7 @@ function makeAllocations(calls: AllocationCall[] = []) {
           readyAt: null,
           origin: null,
           updatedAt: `generation-${++generation}`,
+          createdAt: `generation-${++generation}`,
           generation: 0,
           tunnelReleasedAt: null,
         };

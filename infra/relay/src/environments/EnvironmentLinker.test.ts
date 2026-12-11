@@ -370,6 +370,7 @@ describe("EnvironmentLinker", () => {
                 readyAt: null,
                 origin: null,
                 updatedAt: "2026-01-01T00:00:00.000Z",
+                createdAt: "2026-01-01T00:00:00.000Z",
                 generation: 1,
                 tunnelReleasedAt: null,
               }),

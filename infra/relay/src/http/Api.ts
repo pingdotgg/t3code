@@ -534,8 +534,8 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     const forceDisconnect = input.forceDisconnect === true;
     if (link?.revokedAt !== undefined) {
       // A retry: the revocation and the inbox clear already ran, so only the teardown is left. An
-      // allocation provisioned after the revocation belongs to a relink whose link is not saved yet.
-      if (deprovisionTarget !== null && deprovisionTarget.updatedAt > link.revokedAt) return false;
+      // allocation created after the revocation belongs to a relink whose link is not saved yet.
+      if (deprovisionTarget !== null && deprovisionTarget.createdAt > link.revokedAt) return false;
       return yield* managedEndpointProvider.deprovision({
         userId: input.userId,
         environmentId: input.environmentId,
