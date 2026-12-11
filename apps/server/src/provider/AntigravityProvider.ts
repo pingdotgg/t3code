@@ -370,9 +370,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ),
   );
   let lastUsageReadAt: number | undefined;
+  // Session starts whose account change has not yet published its cleared limits. A read that
+  // fails before then would keep the previous account's windows, so reads wait for it.
+  let pendingAccountClears = 0;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     if (!options.probeUsage || (yield* PublishingUsage)) return;
     if (!(yield* usageAccess)) return yield* denyUsage;
+    if (pendingAccountClears > 0) return;
     const now = yield* Clock.currentTimeMillis;
     if (
       throttled &&
@@ -633,12 +637,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       // Only a health check publishes limits. Publish the cleared ones, as a sign-in does, and
       // only then read the new account's, so a failed read cannot leave the previous account's
       // windows under this address. Forked: a health check can take 90 seconds and the session
-      // has already started.
+      // has already started. Other reads wait for it too, and a sign-out meanwhile cancels the read.
+      pendingAccountClears += 1;
       yield* Deferred.await(republish).pipe(
         Effect.flatten,
         Effect.provideService(PublishingUsage, true),
         Effect.ignoreCause({ log: true }),
-        Effect.andThen(refreshUsage()),
+        Effect.ensuring(Effect.sync(() => void (pendingAccountClears -= 1))),
+        Effect.andThen(SubscriptionRef.get(metadata)),
+        Effect.flatMap((state) =>
+          state.draft.auth.status === "unauthenticated" ? Effect.void : refreshUsage(),
+        ),
         Effect.forkIn(scope),
       );
     } else if (!before.draft.usageLimits || before.draft.usageLimits.unavailable) {
