@@ -91,6 +91,20 @@ it("scheduled tasks: a new task runs on weekdays and names what is missing as ap
     type: "fixed_time",
     timeOfDay: "09:00",
   });
+
+  // The gate script goes only to an environment that saves it; a blank one clears it.
+  const gated = {
+    ...draft,
+    title: "Triage",
+    prompt: "Look at new issues",
+    gateScript: " test -f x ",
+  };
+  const offered = draftToUpsert(gated, false, undefined, true);
+  assert.strictEqual("input" in offered ? offered.input.gateScript : undefined, "test -f x");
+  const older = draftToUpsert(gated, false);
+  assert.isFalse("input" in older && "gateScript" in older.input);
+  const cleared = draftToUpsert({ ...gated, gateScript: "  " }, false, undefined, true);
+  assert.isNull("input" in cleared ? cleared.input.gateScript : undefined);
 });
 
 it.effect(

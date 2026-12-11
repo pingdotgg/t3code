@@ -88,10 +88,18 @@ const make = Effect.gen(function* () {
           () => new Map<EnvironmentId, SettingsDataApi.DataScheduledTasks>(),
           (latest, { environmentId, value }) => {
             const next = new Map(latest).set(environmentId, value);
-            const tasks = [...next.values()].flatMap((answer) => answer.tasks);
+            const answers = [...next.values()];
             return [
               next,
-              [{ tasks, timeZone: next.get(primaryId)?.timeZone ?? value.timeZone }],
+              [
+                {
+                  tasks: answers.flatMap((answer) => answer.tasks),
+                  timeZone: next.get(primaryId)?.timeZone ?? value.timeZone,
+                  gateScriptEnvironments: answers.flatMap(
+                    (answer) => answer.gateScriptEnvironments,
+                  ),
+                },
+              ],
             ] as const;
           },
         ),

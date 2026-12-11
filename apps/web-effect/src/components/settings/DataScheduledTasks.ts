@@ -107,6 +107,7 @@ export const TaskDraft = Schema.Struct({
   coalesceWindowSeconds: Schema.String,
   filters: Schema.Array(FilterDraft),
   savedFilters: Schema.Array(FilterDraft),
+  gateScript: Schema.String,
 });
 export type TaskDraft = typeof TaskDraft.Type;
 
@@ -163,6 +164,7 @@ export function newTaskDraft(project: ProjectItem | undefined): TaskDraft {
     coalesceWindowSeconds: "",
     filters: [],
     savedFilters: [],
+    gateScript: "",
   };
 }
 
@@ -216,6 +218,7 @@ export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
       dedupe?.coalesceWindowSeconds === undefined ? "" : String(dedupe.coalesceWindowSeconds),
     filters,
     savedFilters: filters,
+    gateScript: task.gateScript ?? "",
   };
 }
 
@@ -334,6 +337,8 @@ export function draftToUpsert(
   draft: TaskDraft,
   hasSecretDraft: boolean,
   resolve: M = mFallback,
+  /** Only where the task's environment saves gate scripts, as apps/web sends it. */
+  gateScripts = false,
 ):
   | { readonly input: Omit<ScheduledTaskUpsertInput, "commandId"> }
   | { readonly problems: ReadonlyArray<DraftProblem> } {
@@ -410,6 +415,7 @@ export function draftToUpsert(
       modelSelection,
       runtimeMode: draft.runtimeMode,
       interactionMode: draft.interactionMode,
+      ...(gateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: "web",
     },
   };

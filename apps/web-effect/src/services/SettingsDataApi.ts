@@ -180,6 +180,8 @@ export type ScopedTaskRef = typeof ScopedTaskRef.Type;
 export const DataScheduledTasks = Schema.Struct({
   tasks: Schema.Array(DataScheduledTask),
   timeZone: Schema.NullOr(Schema.String),
+  /** Environments whose server saves and runs a task's gate script; older servers ignore it. */
+  gateScriptEnvironments: Schema.Array(EnvironmentId),
 });
 export type DataScheduledTasks = typeof DataScheduledTasks.Type;
 
@@ -1026,12 +1028,18 @@ const make = Effect.gen(function* () {
   });
 
   const scheduledTasks: Stream.Stream<DataScheduledTasks, DataError> = Stream.unwrap(
-    Effect.all([getClient, rpc.environmentId]).pipe(
-      Effect.map(([client, environmentId]) =>
+    Effect.all([getClient, rpc.environmentId, Stream.runHead(configState)]).pipe(
+      Effect.map(([client, environmentId, config]) =>
         client[WS_METHODS.scheduledTasksSubscribe]({}).pipe(
           Stream.map((result) => ({
             tasks: result.tasks.map((task) => ({ ...task, environmentId })),
             timeZone: result.timeZone ?? null,
+            gateScriptEnvironments: Option.exists(
+              config,
+              (value) => value.environment.capabilities.scheduledTaskGateScripts === true,
+            )
+              ? [environmentId]
+              : [],
           })),
           Stream.mapError(
             (cause) => new SettingsDataRequestError({ operation: "scheduledTasks", cause }),

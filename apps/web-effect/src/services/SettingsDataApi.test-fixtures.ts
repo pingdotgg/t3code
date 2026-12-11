@@ -124,6 +124,7 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
       const tasksRef = yield* SubscriptionRef.make<DataScheduledTasks>({
         tasks: (seed?.scheduledTasks ?? []).map((task) => ({ ...task, environmentId })),
         timeZone: "UTC",
+        gateScriptEnvironments: [environmentId],
       });
       const reportRef = yield* SubscriptionRef.make<DataStorageReport>(
         seed?.storageCleanupReport ?? null,

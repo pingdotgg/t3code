@@ -91,6 +91,7 @@ const DraftTextField = Schema.Literals([
   "replayKey",
   "coalesceKey",
   "coalesceWindowSeconds",
+  "gateScript",
 ]);
 type DraftTextField = typeof DraftTextField.Type;
 
@@ -695,10 +696,15 @@ export const ScheduledTasksSettings = Html.component({
       PressedSaveTask: ($) => {
         const draft = $.model.draft;
         if (draft === null || $.model.saving) return $.model;
+        const draftEnvironment = $.props.projects.find(
+          (candidate) => candidate.id === draft.projectId,
+        )?.environmentId;
         const result = draftToUpsert(
           withShownModel(draft, $.model.models),
           $.model.secret !== null,
           messagesFor($.reads.i18n.locale),
+          draftEnvironment !== undefined &&
+            ($.model.tasks?.gateScriptEnvironments.includes(draftEnvironment) ?? false),
         );
         // apps/web reports each problem as an error toast and keeps the form as it is.
         if ("problems" in result) {
@@ -1724,6 +1730,33 @@ export const ScheduledTasksSettings = Html.component({
                         ),
                         scheduleFields,
                       ),
+                      draftEnvironment !== null &&
+                        (tasks?.gateScriptEnvironments.includes(draftEnvironment) ?? false) &&
+                        draft.scheduleMode !== "webhook"
+                        ? h.div.class("space-y-2").children(
+                            FormField(
+                              h,
+                              m(msg("Gate script")),
+                              [
+                                field("gateScript", m(msg("Gate script")), {
+                                  hint: m(msg("optional")),
+                                  // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
+                                  placeholder: 'test -n "$(git status --porcelain)"',
+                                }),
+                              ],
+                              m(msg("optional")),
+                            ),
+                            h.p
+                              .class("text-xs text-muted-foreground")
+                              .children(
+                                m(
+                                  msg(
+                                    "Runs before each scheduled run. The agent starts only if it exits 0.",
+                                  ),
+                                ),
+                              ),
+                          )
+                        : null,
                       switchRow(
                         m(msg("Enabled")),
                         m(msg("Disabled tasks stay saved but do not run.")),
