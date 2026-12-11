@@ -5,13 +5,14 @@ import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
   commandResult: undefined as unknown,
   commandCalls: 0,
+  commandInputs: [] as unknown[],
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -62,8 +63,9 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => {
+  useAtomCommand: (() => async (input: unknown) => {
     state.commandCalls += 1;
+    state.commandInputs.push(input);
     return state.commandResult;
   }) as never,
 }));
@@ -89,6 +91,7 @@ function setup() {
   state.workflow = null;
   state.commandResult = undefined;
   state.commandCalls = 0;
+  state.commandInputs = [];
 }
 
 const baseProps = {
@@ -301,4 +304,49 @@ it("keeps a queued message open when the server acknowledges it", async () => {
 
   await expect.element(page.getByRole("listitem")).toHaveLength(1);
   await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
+});
+
+it("moves a queued message with the arrow keys on its grip, and not while it is saving", async () => {
+  setup();
+  const queuedRun = (id: string, text: string) => ({
+    run: { id: RunId.make(id), userMessageId: `message:${id}` },
+    text,
+    attachments: [],
+    stopBlocksPromotion: false,
+  });
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      queuedRun("run:first", "First"),
+      queuedRun("run:second", "Second"),
+      queuedRun("run:third", "Third"),
+    ],
+  };
+  const pending = {
+    id: "message:pending" as never,
+    inputIntent: "queued_turn" as const,
+    text: "Fourth",
+    attachments: [],
+  };
+  await using _screen = await renderQueue({ optimisticMessages: [pending] });
+  await page.getByRole("button", { name: /^Show all 4 queued/ }).click();
+  const reorderInput = (runId: string, beforeRunId: string | null) => ({
+    environmentId: baseProps.environmentId,
+    input: { threadId: baseProps.threadId, runId, beforeRunId },
+  });
+
+  const second = page.getByRole("button", { name: "Reorder queued message 2" });
+  second.element().focus();
+  await userEvent.keyboard("{ArrowUp}");
+  expect(state.commandInputs).toEqual([reorderInput("run:second", "run:first")]);
+
+  const first = page.getByRole("button", { name: "Reorder queued message 1" });
+  first.element().focus();
+  await userEvent.keyboard("{ArrowDown}");
+  expect(state.commandInputs.at(-1)).toEqual(reorderInput("run:first", "run:third"));
+
+  await expect
+    .element(page.getByRole("button", { name: "Reorder queued message 4" }))
+    .toBeDisabled();
 });

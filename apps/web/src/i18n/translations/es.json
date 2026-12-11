@@ -10303,6 +10303,7 @@
     ]
   ],
   "6b837ae5c11a4055": ["Mensaje en cola ", ["position"], " de ", ["total"], ", sin enviar"],
+  "1edad5312c6b1b63": ["Reordenar el mensaje en cola ", ["position"]],
   "6c0182b471cc57c5": ["Iniciar un turno con este mensaje (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Omitir la compactación y enviar este mensaje (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Mover este comando al principio de la cola (", ["shortcut"], ")"],

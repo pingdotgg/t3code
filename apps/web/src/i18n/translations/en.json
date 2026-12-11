@@ -10146,6 +10146,7 @@
     ]
   ],
   "6b837ae5c11a4055": ["Queued message ", ["position"], " of ", ["total"], ", not sent"],
+  "1edad5312c6b1b63": ["Reorder queued message ", ["position"]],
   "6c0182b471cc57c5": ["Start a turn with this message (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Skip compaction and send this message (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Move this command to the front of the queue (", ["shortcut"], ")"],

@@ -10380,6 +10380,7 @@
     ["total"],
     ", non envoyé"
   ],
+  "1edad5312c6b1b63": ["Réordonner le message en file d’attente ", ["position"]],
   "6c0182b471cc57c5": ["Démarrer un tour avec ce message (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Passer le compactage et envoyer ce message (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Placer cette commande en tête de la file d’attente (", ["shortcut"], ")"],

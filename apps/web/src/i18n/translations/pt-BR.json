@@ -10344,6 +10344,7 @@
     ]
   ],
   "6b837ae5c11a4055": ["Mensagem ", ["position"], " de ", ["total"], " na fila, não enviada"],
+  "1edad5312c6b1b63": ["Reordenar mensagem na fila ", ["position"]],
   "6c0182b471cc57c5": ["Iniciar um turno com esta mensagem (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Pular a compactação e enviar esta mensagem (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Mover este comando para o início da fila (", ["shortcut"], ")"],

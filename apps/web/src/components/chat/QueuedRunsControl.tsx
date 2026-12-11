@@ -30,6 +30,7 @@ import {
   CalendarClockIcon,
   ChevronDownIcon,
   Clock3Icon,
+  GripVerticalIcon,
   MessagesSquareIcon,
   PencilIcon,
   SquareArrowOutUpRightIcon,
@@ -38,7 +39,15 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
@@ -123,8 +132,14 @@ export function QueuedRunsControl({
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun);
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun);
+  // The row being dragged and the row it would land before (null: the end).
+  const [drag, setDrag] = useState<{ runId: RunId; beforeRunId: RunId | null } | null>(null);
+  const draggedRunId = drag?.runId ?? null;
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
+  const queueListRef = useRef<HTMLOListElement>(null);
+  const previousRowTops = useRef(new Map<string, number>());
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const steerInFlightRef = useRef(false);
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
@@ -269,6 +284,26 @@ export function QueuedRunsControl({
     },
   }));
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates queue rows from their previous layout after a drag preview or persisted reorder
+  useLayoutEffect(() => {
+    const nextTops = new Map<string, number>();
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    for (const row of queueListRef.current?.querySelectorAll<HTMLElement>("[data-queue-key]") ??
+      []) {
+      const key = row.dataset.queueKey!;
+      const nextTop = row.offsetTop;
+      const previousTop = previousRowTops.current.get(key);
+      nextTops.set(key, nextTop);
+      if (!reducedMotion && previousTop !== undefined && previousTop !== nextTop) {
+        row.animate(
+          [{ transform: `translateY(${previousTop - nextTop}px)` }, { transform: "translateY(0)" }],
+          { duration: 160, easing: "ease-out" },
+        );
+      }
+    }
+    previousRowTops.current = nextTops;
+  });
+
   if (items.length === 0) return null;
 
   const remove = async (runId: RunId) => {
@@ -280,8 +315,16 @@ export function QueuedRunsControl({
     setBusyRunId(null);
   };
 
+  const previewItems = [...items];
+  const draggedIndex = previewItems.findIndex((item) => item.runId === draggedRunId);
+  if (draggedRunId !== null && draggedIndex >= 0) {
+    const [dragged] = previewItems.splice(draggedIndex, 1);
+    const beforeIndex = previewItems.findIndex((item) => item.runId === drag?.beforeRunId);
+    previewItems.splice(beforeIndex < 0 ? previewItems.length : beforeIndex, 0, dragged!);
+  }
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
-  const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
+  const visibleItems =
+    collapsible && !showAll ? previewItems.slice(0, QUEUE_VISIBLE_ROWS - 1) : previewItems;
 
   return (
     <section
@@ -295,6 +338,26 @@ export function QueuedRunsControl({
       data-thread-queue="true"
       // Anchors the sr-only live region; unanchored, it escapes the scroller and makes the chat column scroll.
       className="relative flex min-h-0 w-full min-w-0 flex-col px-1 text-xs"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          setDrag(null);
+        }
+      }}
+      onDragOver={(event) => {
+        if (draggedRunId) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+        }
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        if (drag && drag.runId !== drag.beforeRunId)
+          void reorder({
+            environmentId: props.environmentId,
+            input: { threadId: props.threadId, runId: drag.runId, beforeRunId: drag.beforeRunId },
+          });
+        setDrag(null);
+      }}
     >
       <span className="sr-only" aria-live="polite">
         {gt`${plural(
@@ -305,7 +368,11 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
-      <ol className="flex max-h-[min(24rem,40dvh)] flex-col overflow-y-auto" id={queueListId}>
+      <ol
+        ref={queueListRef}
+        className="flex max-h-[min(24rem,40dvh)] flex-col overflow-y-auto"
+        id={queueListId}
+      >
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
@@ -321,12 +388,65 @@ export function QueuedRunsControl({
           return (
             <li
               key={item.key}
+              data-queue-key={item.key}
               aria-label={gt`Queued message ${{ position: position + 1 }} of ${{ total: items.length }}, not sent`}
               aria-posinset={position + 1}
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
-              className="group/queued grid min-h-7 w-full min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 rounded-md ps-2 text-muted-foreground hover:bg-foreground/5"
+              className={cn(
+                "group/queued grid min-h-7 w-full min-w-0 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 rounded-md ps-1 text-muted-foreground hover:bg-foreground/5",
+                draggedRunId !== null && draggedRunId === item.runId && "bg-foreground/8 shadow-md",
+              )}
+              onDragOver={(event) => {
+                if (drag && item.runId !== drag.runId) {
+                  event.preventDefault();
+                  const bounds = event.currentTarget.getBoundingClientRect();
+                  setDrag({
+                    runId: drag.runId,
+                    beforeRunId:
+                      event.clientY < bounds.top + bounds.height / 2
+                        ? item.runId
+                        : (previewItems
+                            .slice(position + 1)
+                            .find((next) => next.runId !== drag.runId)?.runId ?? null),
+                  });
+                }
+              }}
             >
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                // Puts the grip's ink, not its padding, on the composer's text line.
+                className="-ms-2 sm:-ms-1.5"
+                aria-label={gt`Reorder queued message ${{ position: position + 1 }}`}
+                disabled={item.runId === null || busyRunId !== null}
+                draggable={item.runId !== null}
+                onDragStart={(event) => {
+                  if (!item.runId) return;
+                  event.dataTransfer.setData("text/plain", item.runId);
+                  event.dataTransfer.effectAllowed = "move";
+                  setShowAll(true);
+                  setDrag({ runId: item.runId, beforeRunId: items[position + 1]?.runId ?? null });
+                }}
+                onDragEnd={() => setDrag(null)}
+                onKeyDown={(event) => {
+                  if (!item.runId || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+                  event.preventDefault();
+                  const next = position + (event.key === "ArrowUp" ? -1 : 2);
+                  if (next < 0 || (position === items.length - 1 && event.key === "ArrowDown"))
+                    return;
+                  void reorder({
+                    environmentId: props.environmentId,
+                    input: {
+                      threadId: props.threadId,
+                      runId: item.runId,
+                      beforeRunId: items[next]?.runId ?? null,
+                    },
+                  });
+                }}
+              >
+                <GripVerticalIcon />
+              </Button>
               <QueuedMessage
                 environmentId={props.environmentId}
                 message={item.message}
@@ -599,7 +719,7 @@ function QueuedMessage(props: {
     <>
       <div
         className={cn(
-          "flex min-w-0 gap-1.5 py-1",
+          "col-start-2 flex min-w-0 gap-1.5 py-1",
           expanded ? "items-start" : "items-center",
           props.isEditing ? "text-foreground" : "text-foreground/85",
         )}
@@ -682,7 +802,7 @@ function QueuedMessage(props: {
           />
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
+      <div className="col-start-3 flex shrink-0 items-center gap-0.5 text-muted-foreground">
         {props.previewText ? (
           <SharedTooltipTrigger
             render={
