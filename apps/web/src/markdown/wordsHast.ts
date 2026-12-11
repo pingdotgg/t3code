@@ -78,10 +78,11 @@ const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-tem
 const RAW_HEADING = /<h[12][\s/>]/i;
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 
+// Unlike CommonMark, an HTML parser keeps `=` in an unquoted attribute value (`src=a.png?size=2`).
 const TAG =
-  /<(\/?)([a-zA-Z][\w:-]*)((?:[\t\n\f\r ]+[^\t\n\f\r "'>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'=<>`]+))?)*)[\t\n\f\r ]*(\/?)>|<!--(?:-?>|[\s\S]*?-->)|<![^>]*>|<\?[\s\S]*?\?>/g;
+  /<(\/?)([a-zA-Z][\w:-]*)((?:[\t\n\f\r ]+[^\t\n\f\r "'>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'<>`]+))?)*)[\t\n\f\r ]*(\/?)>|<!--(?:-?>|[\s\S]*?-->)|<![^>]*>|<\?[\s\S]*?\?>/g;
 const ATTRIBUTE =
-  /([^\t\n\f\r "'>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'=<>`]+)))?/g;
+  /([^\t\n\f\r "'>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'<>`]+)))?/g;
 
 // Start tags an HTML parser closes an open `<p>` for, and the elements that scope that search.
 const CLOSES_PARAGRAPH = new Set(
@@ -106,6 +107,9 @@ const LIST_ITEM_SCOPE = new Set(
     " ",
   ),
 );
+
+// Where implicit cell and row closing stops, so a table inside a cell keeps its own.
+const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 
@@ -241,6 +245,17 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
           break;
         }
         if (LIST_ITEM_SCOPE.has(openTag)) break;
+      }
+    }
+    // A new cell closes the open cell and a new row the open row, as an HTML parser does.
+    if (!inSvg && (tagName === "td" || tagName === "th" || tagName === "tr")) {
+      for (let index = stack.length - 1; index > 0; index--) {
+        const openTag = (stack[index] as Element).tagName;
+        if (tagName === "tr" ? openTag === "tr" : openTag === "td" || openTag === "th") {
+          stack.length = index;
+          break;
+        }
+        if (TABLE_SCOPE.has(openTag)) break;
       }
     }
     if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {

@@ -269,7 +269,11 @@ function markdownThreadFindText(
       node.tagName === "li" &&
       !recoveredListItems.has(node) &&
       !String(node.properties?.id ?? "").startsWith("user-content-fn-");
-    const childBreak = userMessage && node.tagName === "p" ? "p" : rawBreak && !block ? "p" : false;
+    const childBreak =
+      (userMessage && (node.tagName === "p" || node.tagName === "h1" || node.tagName === "h2")) ||
+      (rawBreak && !block)
+        ? "p"
+        : false;
     node.children?.forEach((child, i, children) => {
       const [prev, next] = [children[i - 1], children[i + 1]];
       if (isLi && child.type === "text" && child.value === "\n" && isInline(prev) && isInline(next))
