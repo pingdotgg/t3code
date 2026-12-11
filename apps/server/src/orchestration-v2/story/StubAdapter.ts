@@ -1,4 +1,5 @@
 import {
+  type ModelSelection,
   type NodeId,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderThread,
@@ -32,6 +33,7 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly canResumeTurnAfterUsageLimit?: (modelSelection: ModelSelection) => boolean;
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
 }
 
@@ -173,6 +175,9 @@ export const make = (input: {
           lastError: null,
         },
         events: Stream.fromQueue(events),
+        ...(input.config.canResumeTurnAfterUsageLimit === undefined
+          ? {}
+          : { canResumeTurnAfterUsageLimit: input.config.canResumeTurnAfterUsageLimit }),
         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {
@@ -189,7 +194,10 @@ export const make = (input: {
                 turn: ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
               ) {
                 const startedAt = yield* DateTime.now;
-                yield* calls.suspend("resumeTurn", threadOf(turn.providerThread));
+                yield* calls.suspend("resumeTurn", {
+                  ...threadOf(turn.providerThread),
+                  agentFeedback: turn.agentFeedback,
+                });
                 rememberTurn(turn, startedAt);
               }),
             }

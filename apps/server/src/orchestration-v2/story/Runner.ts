@@ -49,7 +49,7 @@ const QUIET_TURNS = 16;
 
 export interface StoryOptions extends Pick<
   ProviderReplayHarness.ProviderReplayLayerOptions,
-  "threadGroupsEnabled" | "continueThreadsAfterServerUpdate" | "responseStreamingMode"
+  "threadGroupsEnabled" | "continueThreadsAfterServerUpdate" | "responseStreamingMode" | "settings"
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
@@ -103,6 +103,7 @@ const run = Effect.fn("Story.run")(function* (
           databaseLayer: layerDatabase,
           runEffectWorker: false,
           settings: {
+            ...harnessOptions.settings,
             providerInstances: Object.fromEntries(
               adapters.map(({ instanceId, driver }) => [instanceId, { driver, enabled: true }]),
             ),
