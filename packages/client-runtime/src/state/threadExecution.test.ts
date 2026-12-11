@@ -5,6 +5,7 @@ import {
   ProviderThreadId,
   ProviderSessionId,
   ProviderDriverKind,
+  ProviderInstanceId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
@@ -24,6 +25,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   isBackgroundWorkStopPending,
+  presentProviderStarting,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
@@ -370,6 +372,49 @@ describe("thread execution presentation", () => {
       activeRunId: null,
     });
     expect(threadRuntimeHasInterruptibleRun(runtime)).toBe(false);
+  });
+
+  it("names a starting provider by its instance display name instead of the generic driver label", () => {
+    const instanceId = ProviderInstanceId.make("acp-local-omp");
+    const driver = ProviderDriverKind.make("acpRegistry");
+    const startingRun = { ...run("run-starting", 1, "starting"), providerInstanceId: instanceId };
+    const projection = { ...v2Projection, runs: [startingRun], updatedAt: now };
+
+    expect(
+      deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: "OMP" }]),
+    ).toMatchObject({
+      providerStartingLabel: "Starting OMP",
+      providerStarting: { instanceId, driver },
+    });
+
+    const resuming = {
+      ...projection,
+      providerSessions: [
+        {
+          id: ProviderSessionId.make("omp-session"),
+          driver,
+          providerInstanceId: instanceId,
+          status: "starting" as const,
+          startupPhase: "resume",
+          cwd: "/repo",
+          model: null,
+          capabilities: {} as never,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      ],
+    };
+    expect(
+      deriveThreadActivityRun(resuming, [{ instanceId, driver, displayName: "OMP" }])
+        ?.providerStartingLabel,
+    ).toBe("Resuming OMP session");
+    expect(deriveThreadActivityRun(resuming)?.providerStartingLabel).toBe(
+      "Resuming ACP Registry session",
+    );
+    expect(
+      presentProviderStarting({ instanceId, driver, displayName: "   " }).providerStartingLabel,
+    ).toBe("Starting ACP Registry");
   });
 });
 

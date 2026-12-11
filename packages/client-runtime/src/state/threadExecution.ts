@@ -54,6 +54,7 @@ import {
   type ThreadStructureTurnItem,
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
+import { resolveProviderInstanceDisplayName } from "./providerInstanceDisplay.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
@@ -154,18 +155,23 @@ function providerStartingPhase(phase: string | undefined, provider: string) {
 }
 
 /** The instances a client knows, so a run names its provider before the provider session exists. */
-export type ProviderDrivers = ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver">>;
+export type ProviderDrivers = ReadonlyArray<
+  Pick<ServerProvider, "instanceId" | "driver" | "displayName">
+>;
 
 /** A provider that has not produced output yet: its logo, and the step it reports. */
 export function presentProviderStarting(input: {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind | undefined;
+  readonly displayName?: string | undefined;
   readonly phase?: string | undefined;
 }): Pick<
   ThreadRunSummary,
   "providerStartingLabel" | "providerStartingLabelMsg" | "providerStarting"
 > {
-  const name = input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver];
+  const name =
+    input.displayName?.trim() ||
+    (input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver]);
   const label =
     name === undefined
       ? msg({ context: "a provider is launching" })`Starting`
@@ -196,11 +202,11 @@ function providerStarting(
   phase: string | undefined,
   providers: ProviderDrivers | undefined,
 ) {
+  const provider = providers?.find((candidate) => candidate.instanceId === run.providerInstanceId);
   return presentProviderStarting({
     instanceId: run.providerInstanceId,
-    driver:
-      session?.driver ??
-      providers?.find((provider) => provider.instanceId === run.providerInstanceId)?.driver,
+    driver: session?.driver ?? provider?.driver,
+    displayName: provider === undefined ? undefined : resolveProviderInstanceDisplayName(provider),
     phase,
   });
 }
