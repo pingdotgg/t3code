@@ -861,30 +861,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         Layer.provide(layerServerSettings),
       ),
       CodexInstallation.CodexInstallation.layer,
-      // The fx driver only needs to resolve and lease the managed binary.
-      Layer.effect(
-        FxManagedInstallation,
-        Effect.gen(function* () {
-          const fx = yield* FxInstallation.FxInstallation;
-          const isManaged = (exec: FxInstallation.FxExecutable) => exec.source === "managed";
-          return FxManagedInstallation.of({
-            fxHome: fx.fxHome,
-            supported: fx.supported,
-            resolve: Effect.fn("FxManagedInstallation.resolve")(() =>
-              fx.resolve().pipe(
-                Effect.option,
-                Effect.map((exec) => Option.filter(exec, isManaged)),
-              ),
-            ),
-            acquire: Effect.fn("FxManagedInstallation.acquire")(() =>
-              fx.acquire().pipe(
-                Effect.option,
-                Effect.map((exec) => Option.filter(exec, isManaged)),
-              ),
-            ),
-          });
-        }),
-      ).pipe(Layer.provideMerge(FxInstallation.FxInstallation.layer)),
+      Layer.effect(FxManagedInstallation, FxInstallation.FxInstallation).pipe(
+        Layer.provideMerge(
+          FxInstallation.FxInstallation.layer.pipe(Layer.provide(layerServerSettings)),
+        ),
+      ),
       VendorCliInstallation.layer,
     ),
   ),

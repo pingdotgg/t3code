@@ -575,10 +575,7 @@ export function useSettingsControlLock({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnvironment = usePrimaryEnvironment();
   const primaryCanWrite = useEnvironmentScope(primaryEnvironmentId, requiredScope);
-  const writableIds = useEnvironmentsWithScope(
-    context?.connectedEnvironments ?? [],
-    requiredScope,
-  );
+  const writableIds = useEnvironmentsWithScope(context?.connectedEnvironments ?? [], requiredScope);
   const canWriteSettings = context
     ? context.connectedEnvironments.length > 0 &&
       context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))

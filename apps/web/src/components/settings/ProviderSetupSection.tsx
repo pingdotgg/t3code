@@ -1,3 +1,7 @@
+import {
+  isProviderInstallActive,
+  providerInstallAction,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -148,10 +152,8 @@ function ProviderSetupActions({
   const [error, setError] = useState<string | null>(null);
   const authActive =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
+  const installActive = isProviderInstallActive(installation);
+  const action = providerInstallAction(provider, installation);
   const usesCustomBinary = Boolean(binaryPath?.trim());
   const installed =
     provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
@@ -276,7 +278,7 @@ function ProviderSetupActions({
             ) : null}
             <div className="grid min-h-7 grid-cols-[1.75rem_minmax(0,1fr)] gap-2">
               <div className="col-start-2 row-start-1 grid">
-                {installActive && installation.operationId ? (
+                {action === "cancel" && installation?.operationId ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -291,16 +293,9 @@ function ProviderSetupActions({
                   >
                     <T>Cancel installation</T>
                   </Button>
-                ) : !installActive &&
-                  provider.setup?.canInstall &&
+                ) : action &&
                   !usesCustomBinary &&
-                  (managedRuntime ||
-                    !installed ||
-                    // The vendor scripts (Claude Code, and Codex outside ChatGPT account mode)
-                    // stop at an installed CLI, so they cannot reinstall it.
-                    (installation?.installedVersion &&
-                      provider.driver !== "claudeAgent" &&
-                      provider.driver !== "codex")) ? (
+                  (managedRuntime || action !== "install" || !installed) ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -309,16 +304,15 @@ function ProviderSetupActions({
                       void runCommand(gt`Starting installation`, () => startInstall(target))
                     }
                   >
-                    {installation?.installedVersion
-                      ? installation.version &&
-                        installation.version !== installation.installedVersion
-                        ? gt`Update ${{ name }}`
-                        : gt`Reinstall ${{ name }}`
-                      : installation?.phase === "failed" || installation?.phase === "cancelled"
-                        ? gt`Retry installation`
-                        : installed
-                          ? gt`Install managed runtime`
-                          : gt`Install ${{ name }}`}
+                    {action === "update"
+                      ? gt`Update ${{ name }}`
+                      : action === "reinstall"
+                        ? gt`Reinstall ${{ name }}`
+                        : action === "retry"
+                          ? gt`Retry installation`
+                          : installed
+                            ? gt`Install managed runtime`
+                            : gt`Install ${{ name }}`}
                   </Button>
                 ) : null}
               </div>

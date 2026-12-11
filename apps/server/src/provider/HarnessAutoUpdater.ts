@@ -1,4 +1,5 @@
 import { isManagedDriverAllowed, type ProviderDriverKind } from "@t3tools/contracts";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -26,14 +27,19 @@ export const layer = Layer.effectDiscard(
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
 
-    // The only "is it safe now" decision: no live session of this driver. Unreadable state defers.
+    const updatesEnabled = settings.getSettings.pipe(
+      Effect.map(
+        (current) => current.enableProviderUpdateChecks && current.autoUpdateManagedHarnesses,
+      ),
+      Effect.orElseSucceed(() => false),
+    );
     const isSafeToUpdate = Effect.fn("HarnessAutoUpdater.isSafeToUpdate")(
       function* (driver: ProviderDriverKind) {
-        const ids = new Set(
-          (yield* instances.listInstances)
-            .filter((instance) => instance.driverKind === driver)
-            .map((instance) => instance.instanceId),
+        const matching = (yield* instances.listInstances).filter(
+          (instance) => instance.driverKind === driver,
         );
+        if (!matching.some((instance) => instance.enabled)) return false;
+        const ids = new Set(matching.map((instance) => instance.instanceId));
         for (const threadId of yield* projections.getRecoveryThreadIds("runtime")) {
           const { providerSessions } = yield* projections.getThreadRecords(threadId, [
             "providerSessions",
@@ -57,22 +63,24 @@ export const layer = Layer.effectDiscard(
     const updateIfNewer = Effect.fn("HarnessAutoUpdater.updateIfNewer")(function* (
       installer: (typeof installers)[number],
     ) {
+      const { driver, source } = yield* installer.state;
+      if (source !== "managed" || !isManagedDriverAllowed(settings.managedPolicy, driver)) return;
+      const enabled = (yield* instances.listInstances).some(
+        (instance) => instance.driverKind === driver && instance.enabled,
+      );
+      if (!enabled || !(yield* updatesEnabled)) return;
       yield* installer.checkForUpdate;
       const state = yield* installer.state;
-      const enabled = (yield* instances.listInstances).some(
-        (instance) => instance.driverKind === state.driver && instance.enabled,
-      );
       if (
-        !enabled ||
         state.source !== "managed" ||
         state.phase === "downloading" ||
         state.phase === "extracting" ||
         state.phase === "verifying" ||
         state.installedVersion === null ||
         state.version === null ||
-        state.version === state.installedVersion ||
-        !isManagedDriverAllowed(settings.managedPolicy, state.driver) ||
-        !(yield* isSafeToUpdate(state.driver))
+        compareSemverVersions(state.version, state.installedVersion) <= 0 ||
+        !(yield* isSafeToUpdate(state.driver)) ||
+        !(yield* updatesEnabled)
       ) {
         return;
       }
@@ -84,15 +92,10 @@ export const layer = Layer.effectDiscard(
       yield* installer.start;
     });
 
-    const runOnce = settings.getSettings.pipe(
-      Effect.flatMap((current) =>
-        current.enableProviderUpdateChecks && current.autoUpdateManagedHarnesses
-          ? Effect.forEach(installers, (installer) =>
-              updateIfNewer(installer).pipe(Effect.ignore({ log: true })),
-            )
-          : Effect.void,
-      ),
-      Effect.ignore,
+    const runOnce = Effect.forEach(
+      installers,
+      (installer) => updateIfNewer(installer).pipe(Effect.ignore({ log: true })),
+      { discard: true },
     );
 
     yield* Effect.sleep(STARTUP_DELAY).pipe(
