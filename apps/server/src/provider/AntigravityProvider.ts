@@ -630,12 +630,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     });
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
     if (accountChanged) {
-      // Only a health check publishes limits. Publish the cleared ones first, as a sign-in does,
-      // so a failed read cannot leave the previous account's windows under this address.
+      // Only a health check publishes limits. Publish the cleared ones, as a sign-in does, so a
+      // failed read cannot leave the previous account's windows under this address. Forked: a
+      // health check can take 90 seconds and the session has already started.
       yield* Deferred.await(republish).pipe(
         Effect.flatten,
         Effect.provideService(PublishingUsage, true),
         Effect.ignoreCause({ log: true }),
+        Effect.forkIn(scope),
       );
     }
     if (!before.draft.usageLimits || before.draft.usageLimits.unavailable || accountChanged) {
