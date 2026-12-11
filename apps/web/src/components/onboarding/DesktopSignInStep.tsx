@@ -182,29 +182,42 @@ function SignInPage({
       clerk.openSignIn(signInModalProps());
       return;
     }
-    // Backing out of the browser sends no callback, and the SDK waits minutes for one. Coming
-    // back to this window frees the buttons; the browser has opened, so nothing can race it.
-    // A listener left by an older attempt does nothing.
+    // Backing out of the browser sends no callback, and the SDK waits minutes for one, so focus
+    // frees the buttons once the browser has opened. The transport opens it in the same task
+    // that this attempt's new sign-in gets its redirect URL, so a fresh id with a URL means the
+    // browser is open. Before then the buttons stay disabled, whatever focus does.
+    const previousId = signIn.id;
+    const listener = new AbortController();
     window.addEventListener(
-      "blur",
-      () => window.addEventListener("focus", () => isCurrent() && setBusy(false), { once: true }),
-      { once: true },
+      "focus",
+      () => {
+        if (!isCurrent()) listener.abort();
+        else if (
+          signIn.id !== previousId &&
+          signIn.firstFactorVerification.externalVerificationRedirectURL
+        ) {
+          setBusy(false);
+        }
+      },
+      { signal: listener.signal },
     );
     // The transport opens the system browser and replaces both URLs with its own callback.
-    await signIn.authenticateWithRedirect({
-      strategy,
-      redirectUrl: window.location.href,
-      redirectUrlComplete: window.location.href,
-      __internal_callbackParams: {
-        // Stay here once signed in: Connect setup opens over agent setup.
-        __internal_navigateOnSetActive: async () => {},
-        // A second factor or missing sign-up fields need Clerk's own screens, unless the
-        // person has since skipped or started another method.
-        __internal_navigate: async () => {
-          if (isCurrent()) clerk.openSignIn(signInModalProps());
+    await signIn
+      .authenticateWithRedirect({
+        strategy,
+        redirectUrl: window.location.href,
+        redirectUrlComplete: window.location.href,
+        __internal_callbackParams: {
+          // Stay here once signed in: Connect setup opens over agent setup.
+          __internal_navigateOnSetActive: async () => {},
+          // A second factor or missing sign-up fields need Clerk's own screens, unless the
+          // person has since skipped or started another method.
+          __internal_navigate: async () => {
+            if (isCurrent()) clerk.openSignIn(signInModalProps());
+          },
         },
-      },
-    });
+      })
+      .finally(() => listener.abort());
   };
 
   const signInWithPasskey = async (isCurrent: () => boolean) => {
