@@ -528,6 +528,24 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "user",
             "See [\\_first\\_ `one](https://example.test/firsthidden).\r\rSee [\\_secondparagraph\\_ `two](https://example.test/secondhidden).",
           ),
+          message(
+            escaped,
+            "heron-nested-tails",
+            "user",
+            String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [paren-guide](https://example.test/Foo_(bar_\(1\))) and [close-guide](https://example.test/Foo_(bar\)_baz)) now`,
+          ),
+          message(
+            escaped,
+            "heron-titles-and-spaces",
+            "user",
+            String.raw`See [quoted-plan](https://example.test/double-hidden "say \"v2\""), [apostrophe-plan](https://example.test/single-hidden 'Bob\'s'), [spaced-plan]( https://example.test/spaced-hidden ), and [empty-angle](<> "say \"angle-hidden\"")`,
+          ),
+          message(
+            escaped,
+            "heron-malformed-tails",
+            "user",
+            "Keep [a](<unclosed-angle), [b](<>trailing-angle), and [c](https://x.dev/multi-kept\n)",
+          ),
         ],
         projections.apply,
         { discard: true },
@@ -562,6 +580,11 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["_caption_", "_caption_"],
         ["literalneedle", "[sample](literalneedle)"],
         ["_secondparagraph_", "_secondparagraph_"],
+        ["__nested__.py", "Inspect __nested__.py and paren-guide and close-guide now"],
+        ["quoted-plan", "See quoted-plan, apostrophe-plan, spaced-plan, and empty-angle"],
+        ["unclosed-angle", "[a](<unclosed-angle)"],
+        ["trailing-angle", "[b](<>trailing-angle)"],
+        ["multi-kept", "[c](https://x.dev/multi-kept )"],
       ] as const) {
         const hits = (yield* search.search({ query })).matches;
         assert.deepEqual(
@@ -584,6 +607,12 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         "outerneedle",
         "firsthidden",
         "secondhidden",
+        "bar_(baz)",
+        "bar_\\(1\\)",
+        "double-hidden",
+        "single-hidden",
+        "spaced-hidden",
+        "angle-hidden",
       ]) {
         assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
       }
