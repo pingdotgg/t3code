@@ -335,7 +335,10 @@ export const layerQueryRunner: Layer.Layer<
 
     const cache = yield* Cache.makeWith(
       (_key: "runner") =>
-        Effect.promise(() => import("./ClaudeAdapterV2.ts")).pipe(
+        Effect.tryPromise({
+          try: () => import("./ClaudeAdapterV2.ts"),
+          catch: (cause) => new ClaudeAgentSdkQueryRunnerError({ cause, method: "load" }),
+        }).pipe(
           Effect.flatMap(({ makeClaudeQueryRunner }) =>
             makeClaudeQueryRunner.pipe(Effect.provide(services)),
           ),
