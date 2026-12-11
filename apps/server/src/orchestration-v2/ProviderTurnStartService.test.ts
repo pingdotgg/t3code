@@ -30,6 +30,7 @@ import {
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -2958,6 +2959,32 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
         },
       },
     ]);
+  }),
+);
+
+effectIt.effect("says why the session failed to open when the agent rejects authenticate", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: new ProviderAdapter.ProviderAdapterOpenSessionError({
+        driver: ProviderDriverKind.make("antigravity"),
+        providerSessionId: ProviderSessionId.make("new-provider-session"),
+        cause: new EffectAcpErrors.AcpRequestError({
+          code: -32603,
+          method: "authenticate",
+          errorMessage:
+            'Couldn\'t sign in: failed to acquire token from Application Default Credentials: oauth2: "invalid_grant" "reauth related error (invalid_rapt)". Sign in once with the Antigravity CLI on this machine (agy), or configure GEMINI_API_KEY or Application Default Credentials, then try again.',
+        }),
+      }),
+    });
+
+    yield* harness.start;
+
+    const failure = harness.projection().turnItems.find((item) => item.type === "error");
+    expect(failure).toMatchObject({ type: "error", title: "Provider session failed to open" });
+    const message = failure?.type === "error" ? failure.failure.message : "";
+    expect(message).not.toContain("new-provider-session");
+    expect(message).toContain("Application Default Credentials");
   }),
 );
 
