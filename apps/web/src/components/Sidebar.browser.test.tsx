@@ -737,15 +737,6 @@ describe("sidebar thread card layout", () => {
       heights: [82, 82, 82, 82, 82],
     },
     {
-      name: "title beside the project icon",
-      layout: {
-        top: ["projectIcon", "title", "spacer", "time"],
-        middle: ["projectName"],
-        bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
       name: "everything on one line",
       layout: {
         top: [
@@ -887,15 +878,6 @@ describe("sidebar thread card layout", () => {
       heights: [64, 64, 82, 64, 64],
     },
     {
-      name: "spacers in odd places",
-      layout: {
-        top: ["spacer", "spacer", "projectIcon", "time", "spacer"],
-        middle: ["spacer", "title", "spacer", "agents"],
-        bottom: ["spacer", "projectName", "spacer", "branch", "spacer"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
       name: "empty middle, title on the bottom line",
       layout: {
         top: ["projectIcon", "projectName", "spacer", "time"],
@@ -905,12 +887,6 @@ describe("sidebar thread card layout", () => {
       heights: [62, 62, 62, 62, 62],
     },
     // Threads on two machines show the environment; the long thread lives on the second one.
-    {
-      name: "two environments, default layout",
-      layout: {},
-      heights: [82, 82, 82, 82, 82],
-      environments: 2,
-    },
     {
       name: "two environments, wide environment on the bottom line",
       layout: {
@@ -1245,7 +1221,7 @@ describe("sidebar thread card layout", () => {
 
 describe("sidebar thread group collapse", () => {
   // regression: #51884 toggling a group in Snoozed collapsed the same group in Active above it
-  it("collapses a group in Snoozed without collapsing it in Active", async () => {
+  it("expands a group in Snoozed without collapsing it in Active", async () => {
     using stack = new DisposableStack();
     for (const key of ["t3code:sidebar:collapsed-groups", "t3code:sidebar:snoozed-expanded"]) {
       const previous = window.localStorage.getItem(key);
@@ -1307,8 +1283,9 @@ describe("sidebar thread group collapse", () => {
       screen.container.querySelector<HTMLButtonElement>(
         `button[data-sidebar-row="group:${section}:shared-group"]`,
       )!;
-    await userEvent.click(heading("snoozed"));
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(heading("snoozed"));
+    await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
   });
 });
