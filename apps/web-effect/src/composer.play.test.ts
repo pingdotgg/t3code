@@ -952,7 +952,10 @@ it.effect("composer banners follow the environment's connection and server updat
       connection: null,
       serverUpdate: null,
     });
-    const offline = (phase: "reconnecting" | "offline", headline: string | null = null) =>
+    const offline = (
+      phase: "reconnecting" | "connecting" | "offline",
+      headline: string | null = null,
+    ) =>
       SubscriptionRef.set(notices, {
         connection: {
           environmentId: EnvironmentId.make("local"),
@@ -988,6 +991,9 @@ it.effect("composer banners follow the environment's connection and server updat
       yield* play.expect(Locator.text("Local is reconnecting")).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Retry now" }));
       assert.deepStrictEqual(retried, ["local"]);
+      // An attempt in flight keeps the button in place, disabled, rather than removing it.
+      yield* offline("connecting");
+      yield* play.expect(HtmlLocator.role("button", { name: "Retry now" })).toBeDisabled();
 
       yield* offline("offline", "Local did not answer in time");
       yield* play.expect(HtmlLocator.role("alert")).toHaveText(/Local is offline/);

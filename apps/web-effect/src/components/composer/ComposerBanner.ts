@@ -978,16 +978,18 @@ export const composerBannerItems = (
           : connection.headline === null
             ? null
             : m(connection.headline),
+        // Actions are right-aligned, so the retry button stays last and stays mounted: Disconnect
+        // appearing later or an attempt starting must never slide Disconnect under the cursor.
         actions: [
-          connection.phase !== "connecting" &&
-            BannerAction(
-              h,
-              reconnecting ? m(msg("Retry now")) : m(msg("Reconnect")),
-              ComposerMessage.PressedRetryConnection({
-                environmentId: connection.environmentId,
-              }),
-            ),
           disconnectAction,
+          Button(h, {
+            size: "xs",
+            variant: "ghost",
+            disabled: connection.phase === "connecting",
+            onPress: ComposerMessage.PressedRetryConnection({
+              environmentId: connection.environmentId,
+            }),
+          }).children(reconnecting ? m(msg("Retry now")) : m(msg("Reconnect"))),
         ],
       });
     }
