@@ -663,8 +663,9 @@ const editingCommand = (key: string, modifiers: number) => {
 };
 
 const TITLE_WORLD = "t3-preview-title";
+const TITLE_BINDING = "__t3PreviewTitleChanged";
 // Observe root replacement without subscribing to body subtree mutations.
-const titleChange = (reported: string) => `new Promise((resolve) => {
+const titleChange = (reported: string) => `void new Promise((resolve) => {
   const truncate = (title) => {
     const cut = title.slice(0, ${PREVIEW_TITLE_MAX_LENGTH}).replace(/[\\uD800-\\uDBFF]$/u, '');
     const indicators = /\\p{RI}+$/u.exec(cut)?.[0].length ?? 0;
@@ -699,7 +700,7 @@ const titleChange = (reported: string) => `new Promise((resolve) => {
     }
   };
   observe();
-})`;
+}).then(() => ${TITLE_BINDING}(""))`;
 
 const CLIPBOARD_TEXT_LIMIT = 1024 * 1024;
 const CLIPBOARD_WORLD = "t3-preview-clipboard";
@@ -1032,7 +1033,8 @@ const make = Effect.gen(function* () {
     void watchTitle(tab, title);
   };
 
-  // A title change fires no page event, so one watch per document reports the next one.
+  // A title change fires no page event, so one watch per document reports the next one. It
+  // answers through a binding: a desktop guest stays painted while any command is unanswered.
   const watchTitle = async (tab: ServerTab, title: string) => {
     // Chromium keeps one world per name and document, so a new document gets a new context.
     const world = await tab.cdp
@@ -1048,20 +1050,20 @@ const make = Effect.gen(function* () {
     const watch = { contextId: world.executionContextId, title };
     if (tab.titleWatch?.contextId === watch.contextId && tab.titleWatch.title === title) return;
     tab.titleWatch = watch;
-    const changed = await tab.cdp
-      .send("Runtime.evaluate", {
-        contextId: watch.contextId,
-        expression: titleChange(title),
-        awaitPromise: true,
-      })
+    const watching = await tab.cdp
+      .send("Runtime.evaluate", { contextId: watch.contextId, expression: titleChange(title) })
       .then(
         ({ exceptionDetails }) => exceptionDetails === undefined,
         () => false,
       );
-    if (tab.titleWatch !== watch) return;
+    if (!watching && tab.titleWatch === watch) tab.titleWatch = null;
+  };
+
+  const titleChanged = async (tab: ServerTab, contextId: number) => {
+    if (tab.titleWatch?.contextId !== contextId) return;
     tab.titleWatch = null;
     // A dropped tab's page can still change its title while it unloads.
-    if (changed && !tab.closing && !tab.loadError) await reportLoaded(tab);
+    if (!tab.closing && !tab.loadError) await reportLoaded(tab);
   };
 
   const reportLiveTabs = () => {
@@ -1489,6 +1491,13 @@ const make = Effect.gen(function* () {
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await presentAsChrome(cdp, host);
     if (!desktop) await recordCopies(cdp);
+    cdp.on("Runtime.bindingCalled", ({ name, executionContextId }) => {
+      if (name === TITLE_BINDING) return titleChanged(tab, executionContextId);
+    });
+    await cdp.send("Runtime.addBinding", {
+      name: TITLE_BINDING,
+      executionContextName: TITLE_WORLD,
+    });
     if (!desktop) {
       await page.setViewportSize(fixedViewportSize(tab.setting) ?? UNATTACHED_FILL_VIEWPORT);
     }
