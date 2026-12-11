@@ -68,8 +68,11 @@ final class ShimmerHostView: UIView {
     super.layoutSubviews()
     if maskedView !== subviews.last {
       maskedView?.layer.mask = nil
+      maskedView?.accessibilityElementsHidden = false
       maskedView = subviews.last
       maskedView?.layer.mask = band
+      // The highlight duplicates the base copy, so VoiceOver reads the label once.
+      maskedView?.accessibilityElementsHidden = true
     }
     placeBand()
   }

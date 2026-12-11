@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Shader
+import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -87,14 +88,35 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
       )
   }
 
+  private val animatorScaleObserver =
+    object : ContentObserver(handler) {
+      override fun onChange(selfChange: Boolean) = updateRunning()
+    }
+
+  // The highlight duplicates the base copy, so TalkBack reads the label once.
+  override fun onViewAdded(child: View) {
+    super.onViewAdded(child)
+    for (index in 0 until childCount) {
+      getChildAt(index).importantForAccessibility =
+        if (index == childCount - 1) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+  }
+
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     attached = true
+    context.contentResolver.registerContentObserver(
+      Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+      false,
+      animatorScaleObserver,
+    )
     updateRunning()
   }
 
   override fun onDetachedFromWindow() {
     attached = false
+    context.contentResolver.unregisterContentObserver(animatorScaleObserver)
     updateRunning()
     super.onDetachedFromWindow()
   }
