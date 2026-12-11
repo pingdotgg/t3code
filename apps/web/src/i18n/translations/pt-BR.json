@@ -23310,5 +23310,22 @@
   "906ff163a619191c": "Usar um código de pareamento em vez disso",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de verificação",
-  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0."
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "35f634873b4eb5dc": "O host recusou a revisão.",
+  "8f7ea3c09713225a": "Concluir revisão",
+  "426f849d433d4eda": "Enviar a revisão que você começou",
+  "f398801cdffd7c63": "Você aprovou",
+  "24e2e2c9ce520eb0": "Você aprovou os commits mais recentes",
+  "7f0493715f389e9b": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Aprovar esta solicitação de alteração",
+        "mr": "Aprovar este merge request",
+        "other": "Aprovar este pull request"
+      }
+    ]
+  ],
+  "8709699744da46c5": "Você aprovou"
 }

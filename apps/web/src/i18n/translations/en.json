@@ -23002,5 +23002,23 @@
   "906ff163a619191c": "Use a pairing code instead",
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate script",
-  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0."
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
+  "35f634873b4eb5dc": "The host refused the review.",
+  "8f7ea3c09713225a": "Finish review",
+  "426f849d433d4eda": "Submit the review you started",
+  "f398801cdffd7c63": "You approved",
+  "24e2e2c9ce520eb0": "You approved the newest commits",
+  "7f0493715f389e9b": [
+    "Approve this ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
+  "8709699744da46c5": "You approved"
 }

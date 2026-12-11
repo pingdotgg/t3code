@@ -127,6 +127,7 @@ import { openOnHostLabel } from "./pullRequestLinkContextMenu";
 import { PullRequestMarkdownContext } from "./PullRequestMarkdown";
 import { pullRequestMarkdownExtensions } from "./pullRequestMarkdown.logic";
 import { PullRequestComposer } from "./PullRequestComposer";
+import { PullRequestReviewAction } from "./PullRequestReviewAction";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import {
@@ -157,6 +158,7 @@ import {
   pullRequestReferenceHostTarget,
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
+  resolvePullRequestViewerReview,
   allowedPullRequestMergeMethods,
   allowsSinglePullRequestMerge,
   canDeletePullRequestBranch,
@@ -1620,6 +1622,21 @@ export function PullRequestDetailPanel({
         canEnableAutoMerge: !stackOwnsMerge && can("enable-auto-merge"),
       })
     : null;
+  // Without activity there is no review history, and an existing approval would read as missing.
+  const viewerReview =
+    detail && activity !== null
+      ? resolvePullRequestViewerReview({
+          viewer: detail.viewer,
+          author: detail.author,
+          state: detail.state,
+          isDraft: detail.isDraft,
+          canApprove:
+            detail.capabilities.review.verdicts.includes("approve") &&
+            detail.viewerPermissions.verdicts.includes("approve"),
+          comments: detail.comments,
+          commits: detail.commits,
+        })
+      : null;
   const showsDraftToggle =
     detail?.state === "open" &&
     can(detail.isDraft ? "ready" : "draft") &&
@@ -1814,6 +1831,24 @@ export function PullRequestDetailPanel({
                     refreshDetail();
                     onActed?.();
                   }}
+                />
+              ) : null}
+              {viewerReview !== null ? (
+                <PullRequestReviewAction
+                  key={pullRequestKey}
+                  environmentId={environmentId}
+                  reference={reference}
+                  pullRequestKey={pullRequestKey}
+                  headSha={shownHeadSha}
+                  term={changeRequestTermKind(terminology)}
+                  viewerReview={viewerReview}
+                  emphasized={
+                    !stackOwnsMerge &&
+                    primaryAction !== "merge" &&
+                    primaryAction !== "enable-auto-merge"
+                  }
+                  onFinishReview={() => setOpenReviewRequest((count) => count + 1)}
+                  onApproved={refreshDetail}
                 />
               ) : null}
               <PullRequestPrimaryAction
@@ -2496,6 +2531,7 @@ export function PullRequestDetailPanel({
             onCommented={refreshDetail}
             onReviewSubmitted={refreshDetail}
             openReviewRequest={openReviewRequest}
+            preferApprove={viewerReview === "approve"}
           />
         </div>
       ) : null}

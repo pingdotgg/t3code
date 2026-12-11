@@ -23302,5 +23302,22 @@
   "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de control",
-  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "35f634873b4eb5dc": "El host rechazó la revisión.",
+  "8f7ea3c09713225a": "Terminar revisión",
+  "426f849d433d4eda": "Enviar la revisión que empezaste",
+  "f398801cdffd7c63": "Aprobaste",
+  "24e2e2c9ce520eb0": "Aprobaste los commits más recientes",
+  "7f0493715f389e9b": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Aprobar esta solicitud de cambios",
+        "mr": "Aprobar esta merge request",
+        "other": "Aprobar esta pull request"
+      }
+    ]
+  ],
+  "8709699744da46c5": "Aprobaste"
 }

@@ -23143,5 +23143,22 @@
   "906ff163a619191c": "Använd en parkopplingskod i stället",
   "fd57ce952a2aa416": "valfritt",
   "22061727f95c9104": "Kontrollskript",
-  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "35f634873b4eb5dc": "Värden nekade granskningen.",
+  "8f7ea3c09713225a": "Slutför granskningen",
+  "426f849d433d4eda": "Skicka granskningen du påbörjade",
+  "f398801cdffd7c63": "Du godkände",
+  "24e2e2c9ce520eb0": "Du godkände de senaste commitsen",
+  "7f0493715f389e9b": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Godkänn den här ändringsbegäran",
+        "mr": "Godkänn den här merge requesten",
+        "other": "Godkänn den här pull requesten"
+      }
+    ]
+  ],
+  "8709699744da46c5": "Du godkände"
 }
