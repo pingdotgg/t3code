@@ -191,6 +191,8 @@ jobs:
       rust_target: x86_64-unknown-linux-gnu
       resource_key: linux-x64
       launch_check: true
+      # The `t3` CLI archive: `t3 service install`, `t3 update` and remote server updates install it.
+      cli_archive: true
 
   desktop_linux_arm64:
     name: Desktop Linux arm64
@@ -212,6 +214,7 @@ jobs:
       arch: arm64
       rust_target: aarch64-unknown-linux-gnu
       resource_key: linux-arm64
+      cli_archive: true
 
   sign_mac:
     name: Sign macOS build
@@ -370,6 +373,27 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Download Linux CLI archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-linux-*
+          path: release-assets
+          merge-multiple: true
+
+      # The CLI installer refuses an archive it cannot check against this file.
+      - name: Write CLI archive checksums
+        run: |
+          set -euo pipefail
+          cd release-assets
+          shopt -s nullglob
+          archives=(t3-*.tar.gz)
+          if [[ ${#archives[@]} -eq 0 ]]; then
+            echo "No CLI archives were produced." >&2
+            exit 1
+          fi
+          sha256sum "${archives[@]}" > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Download signed macOS build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -425,6 +449,7 @@ jobs:
           ### Install
           - **macOS (Apple Silicon):** download the \`-arm64.zip\`, unzip it, and move J4 Code into Applications. The app is not notarized by Apple, so the first launch is blocked: open **System Settings → Privacy & Security** and click **Open Anyway** (or run \`xattr -dr com.apple.quarantine "/Applications/J4 Code.app"\`). This is needed only once.
           - **Linux:** download the \`.AppImage\` for your architecture, \`chmod +x\` it, and run it.
+          - **Headless server (Linux):** download the \`t3-…-linux-<arch>.tar.gz\`, unpack it, and run \`./t3 service install\`. Update it later from a connected J4 Code app, or with \`t3 update\`.
           - **Android:** install the \`-android-arm64.apk\` (allow installs from your browser when asked). For updates, add \`https://github.com/${GITHUB_REPOSITORY}\` in [Obtainium](https://obtainium.imranr.dev).
           - **iPhone / iPad:** install [SideStore](https://sidestore.io), then add the source \`https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/sidestore-source.json\` and install J4 Code from it. SideStore signs it with your Apple ID and renews it every 7 days.
 
