@@ -11,7 +11,6 @@ import {
 } from "@t3tools/contracts";
 import { detectOpenCodeDatabaseGeneration } from "@t3tools/provider-opencode/server";
 import { OpenCodeSettings } from "@t3tools/provider-opencode/settings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
@@ -92,7 +91,6 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const homeDirectory = yield* HostProcess.HomeDirectory;
   const scope = yield* Effect.scope;
 
   const readEntries = Effect.fn("ProviderInstallation.readEntries")(function* (
@@ -271,10 +269,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       if (operation === "install") {
         for (const candidate of Object.values(entries)) {
           if (candidate.driver !== OPENCODE) continue;
-          const generation = yield* detectOpenCodeDatabaseGeneration(
-            yield* mergeProviderInstanceEnvironment(candidate.environment),
-            homeDirectory,
-          ).pipe(
+          const generation = yield* detectOpenCodeDatabaseGeneration(candidate.environment).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, path),
           );

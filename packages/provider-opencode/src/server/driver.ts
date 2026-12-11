@@ -33,6 +33,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as OpenCodeAdapterV2 from "./adapter.ts";
+import { openCodeDatabasePath } from "./database.ts";
 import * as OpenCode2AdapterV2 from "./v2/adapter.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
@@ -428,15 +429,11 @@ export const OpenCodeDriver: ProviderDriver<
     const onChanged: Effect.Effect<void> = Effect.suspend(() => snapshot.refresh).pipe(
       Effect.ignore,
     );
+    const credentialStore =
+      effectiveConfig.serverUrl.trim() || (yield* openCodeDatabasePath(processEnv)) || instanceId;
     const { controller: auth, readSignIn } = yield* OpenCode2Auth.make({
       instanceId,
-      // Instances on one OpenCode server, or one OpenCode data folder, share its saved sign-in.
-      credentialKey: `opencode:${
-        effectiveConfig.serverUrl.trim() ||
-        processEnv.XDG_DATA_HOME?.trim() ||
-        ((yield* HostProcess.isWindows) ? processEnv.USERPROFILE : processEnv.HOME)?.trim() ||
-        homeDirectory
-      }`,
+      credentialKey: `opencode:${credentialStore}`,
       locationOf: (connection) => (connection.external ? undefined : { directory: host.paths.cwd }),
       onChanged,
     }).pipe(Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server));

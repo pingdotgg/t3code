@@ -1,23 +1,43 @@
 import * as NodeSqlite from "node:sqlite";
 
+import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-/** Which OpenCode wrote the database an OpenCode started with `environment` would open. */
+export const openCodeDatabasePath = Effect.fn("openCodeDatabasePath")(function* (
+  environment: NodeJS.ProcessEnv,
+) {
+  const file = environment.OPENCODE_DB || "opencode.db";
+  if (file === ":memory:") return null;
+  const path = yield* Path.Path;
+  const home = (yield* HostProcess.isWindows) ? environment.USERPROFILE : environment.HOME;
+  const dataHome =
+    environment.XDG_DATA_HOME ||
+    path.join(home || (yield* HostProcess.HomeDirectory), ".local", "share");
+  // OpenCode's SQLite runtime trims the resolved path, preserving spaces inside it.
+  const database = path.resolve(dataHome, "opencode", file).trimEnd();
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.realPath(database).pipe(Effect.orElseSucceed(() => database));
+});
+
 export const detectOpenCodeDatabaseGeneration = Effect.fn("detectOpenCodeDatabaseGeneration")(
-  function* (environment: NodeJS.ProcessEnv, homeDirectory: string) {
+  function* (environment: ProviderInstanceEnvironment | undefined) {
+    // The installer has no resolved secrets. Merging first would silently drop a database override.
+    const windows = yield* HostProcess.isWindows;
+    const pathVariables = ["OPENCODE_DB", "XDG_DATA_HOME", windows ? "USERPROFILE" : "HOME"];
+    const unresolved = environment?.some(
+      ({ name, value }) =>
+        typeof value !== "string" && pathVariables.includes(windows ? name.toUpperCase() : name),
+    );
+    if (unresolved) return "unknown" as const;
+    const database = yield* openCodeDatabasePath(
+      yield* mergeProviderInstanceEnvironment(environment),
+    );
     const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const file = environment.OPENCODE_DB?.trim() || "opencode.db";
-    if (file === ":memory:") return "absent" as const;
-    const home = (yield* HostProcess.isWindows) ? environment.USERPROFILE : environment.HOME;
-    const dataHome =
-      environment.XDG_DATA_HOME?.trim() ||
-      path.join(home?.trim() || homeDirectory, ".local", "share");
-    const database = path.resolve(dataHome, "opencode", file);
-    if (!(yield* fileSystem.exists(database))) {
+    if (database === null || !(yield* fileSystem.exists(database))) {
       return "absent" as const;
     }
     return yield* Effect.try({

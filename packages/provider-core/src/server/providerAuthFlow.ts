@@ -311,6 +311,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
               ...(callbackMode ? { callbackMode } : {}),
               setInstructions: (message, url) =>
                 publish(flow, {
+                  phase: "starting",
                   message,
                   authorizationUrl: url ?? null,
                   interaction: url ? { type: "browser", id, url, requiresConsent: false } : null,

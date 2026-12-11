@@ -26,6 +26,8 @@ type Field = Form.Fields[number];
 const RPC_TIMEOUT = "30 seconds";
 const POLL_INTERVAL = "1500 millis";
 const isSetupError = Schema.is(ProviderSetupError);
+const plainInstructions = (message: string) =>
+  NodeUtil.stripVTControlCharacters(message.slice(-16_384)).trim();
 // The "Popular" group `opencode auth login` shows first; OpenCode lists the rest by name.
 const POPULAR = [
   "opencode",
@@ -291,10 +293,20 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
                     "This sign-in needs a browser on the OpenCode server. Choose a device code or API key instead.",
                 });
               }
-              const userCode = /\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.exec(attempt.instructions)?.[0];
-              yield* context.setInteraction(
-                userCode ? { type: "deviceCode", id: attemptID, url: url.href, userCode } : browser,
-              );
+              const instructions = plainInstructions(attempt.instructions);
+              const userCode = /\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.exec(instructions)?.[0];
+              if (userCode) {
+                yield* context.setInteraction({
+                  type: "deviceCode",
+                  id: attemptID,
+                  url: url.href,
+                  userCode,
+                });
+              } else if (instructions) {
+                yield* context.setInstructions(instructions, url.href);
+              } else {
+                yield* context.setInteraction(browser);
+              }
             }
           }
           let lastMessage: string | undefined;
@@ -308,7 +320,7 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
                 typeof data.message !== "string"
               )
                 return Effect.void;
-              const message = NodeUtil.stripVTControlCharacters(data.message.slice(-16_384)).trim();
+              const message = plainInstructions(data.message);
               if (!message || message === lastMessage) return Effect.void;
               lastMessage = message;
               // Commands give us free text, including device codes in provider-specific formats.
