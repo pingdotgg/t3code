@@ -1,13 +1,21 @@
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { assert, describe, it, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Component, Router } from "effect/ui";
 
+import type { ThreadItem } from "../model.ts";
 import { AppRoute } from "../routes.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
+import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import * as ThreadApiFixtures from "../services/ThreadApi.test-fixtures.ts";
-import { ResolveRelatedThread, RestoreThreadBranch, ThreadViewMessage } from "./ThreadView.ts";
+import {
+  ResolveRelatedThread,
+  RestoreThreadBranch,
+  ThreadViewMessage,
+  unstartedThreadModel,
+} from "./ThreadView.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -60,4 +68,83 @@ describe("ResolveRelatedThread", () => {
       );
     }),
   );
+});
+
+describe("unstartedThreadModel", () => {
+  type ProviderEncoded = ServerConfigFixtures.ServerConfigOverrides["providers"];
+  const codex = ProviderInstanceId.make("codex");
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const provider = (
+    instanceId: string,
+    slug: string,
+    fields: Partial<NonNullable<ProviderEncoded>[number]>,
+  ): NonNullable<ProviderEncoded>[number] => ({
+    instanceId,
+    driver: instanceId,
+    displayName: instanceId,
+    enabled: true,
+    installed: true,
+    status: "ready",
+    auth: { status: "authenticated" },
+    version: "1.0.0",
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [{ slug, name: "Default", isDefault: true, isCustom: false, capabilities: null }],
+    ...fields,
+  });
+  const configWithCodex = (
+    codexFields: Partial<NonNullable<ProviderEncoded>[number]>,
+    settings?: ServerConfigFixtures.ServerConfigOverrides["settings"],
+  ) =>
+    AsyncResult.success(
+      ServerConfigFixtures.serverConfig({
+        ...(settings === undefined ? {} : { settings }),
+        providers: [
+          provider(codex, "gpt-5.4", codexFields),
+          provider(claude, "claude-opus-4-6", {}),
+        ],
+      }),
+    );
+  const thread: ThreadItem = {
+    id: threadId,
+    environmentId: EnvironmentId.make("local"),
+    projectId: ProjectId.make("project-1"),
+    title: "New thread",
+    status: "idle",
+    provider: codex,
+    model: "gpt-5.4",
+    interactionMode: "default",
+    runtimeMode: "full-access",
+    branch: null,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    latestMessagePreview: null,
+    hasPendingApproval: false,
+    lastError: null,
+  };
+  const installedClaude = { provider: claude, model: "claude-opus-4-6", options: [] };
+
+  it("an unstarted thread whose agent is not installed uses an installed one, as apps/web (#51386)", () => {
+    const missing = configWithCodex({
+      installed: false,
+      status: "error",
+      auth: { status: "unknown" },
+      version: null,
+    });
+    assert.deepStrictEqual(unstartedThreadModel(null, thread, missing), installedClaude);
+    assert.isNull(unstartedThreadModel(null, { ...thread, latestMessagePreview: "Hi" }, missing));
+    const checking = configWithCodex({
+      installed: false,
+      status: "warning",
+      auth: { status: "unknown" },
+      version: null,
+    });
+    assert.isNull(unstartedThreadModel(null, thread, checking));
+  });
+
+  it("an unstarted thread whose agent is disabled uses another one, as apps/web (#52113)", () => {
+    const disabled = configWithCodex(
+      { enabled: false, status: "disabled" },
+      { providerInstances: { [codex]: { driver: "codex", enabled: false } } },
+    );
+    assert.deepStrictEqual(unstartedThreadModel(null, thread, disabled), installedClaude);
+  });
 });

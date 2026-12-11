@@ -236,6 +236,8 @@ import {
 } from "./composer/draftPicks.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { projectDefaultProviderSelection } from "../lib/projectDefaultModel.ts";
+import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
 import { LiveThreadSubagents } from "../queries/LiveThreadSubagents.ts";
 import { resolveWorkflowOpening } from "../domain/thread/workflowOpening.ts";
@@ -1591,9 +1593,56 @@ const appliedHeldModel = (
   fallback: ThreadItem | null | undefined,
 ) => (held?.seeded === true && threadStarted(snapshot, fallback) ? null : held);
 
+/**
+ * apps/web's resolveUnstartedThreadModelSelection: an unstarted thread's model is only a seed, such
+ * as the Codex default of the thread `t3` makes at startup, which gives way to the project's
+ * default while its agent is known not to be installed. Null keeps the thread's own.
+ */
+export const unstartedThreadModel = (
+  snapshot: ThreadSnapshot | null,
+  fallback: ThreadItem | null | undefined,
+  config: AsyncResult.AsyncResult<ServerConfig, unknown>,
+) => {
+  const instanceId = snapshot?.detail.provider ?? fallback?.provider;
+  const model = snapshot?.detail.model ?? fallback?.model;
+  const projectId = fallback?.projectId;
+  const server = Option.getOrNull(AsyncResult.value(config));
+  if (
+    instanceId === undefined ||
+    model === undefined ||
+    projectId === undefined ||
+    server === null ||
+    threadStarted(snapshot, fallback)
+  ) {
+    return null;
+  }
+  const selection = { instanceId, model };
+  const resolved = resolveUnstartedThreadModelSelection(
+    { modelSelection: selection, latestRun: null, itemCount: 0, runtime: null },
+    server.providers,
+    () =>
+      projectDefaultProviderSelection(
+        server.providers.filter((provider) => provider.installed),
+        server.settings,
+        projectId,
+      ),
+  );
+  return resolved === selection
+    ? null
+    : { provider: resolved.instanceId, model: resolved.model, options: resolved.options ?? [] };
+};
+
 /** Where a send goes: the draft's held model, else the thread's. */
-const heldOrThreadModel = (held: DraftModelPick | null, snapshot: ThreadSnapshot | null) =>
-  held === null ? sendTarget(snapshot) : { provider: held.provider, model: held.model };
+const heldOrThreadModel = (
+  held: DraftModelPick | null,
+  snapshot: ThreadSnapshot | null,
+  unstarted: ReturnType<typeof unstartedThreadModel>,
+) =>
+  held !== null
+    ? { provider: held.provider, model: held.model }
+    : unstarted !== null
+      ? { provider: unstarted.provider, model: unstarted.model }
+      : sendTarget(snapshot);
 
 /** The draft's key for the thread, as its composer keeps the draft under. */
 const draftKeyOf = (props: Pick<ThreadViewProps, "environmentId" | "threadId">) =>
@@ -2546,6 +2595,11 @@ const ThreadViewBase = Html.component({
                 $.props.fallbackThread,
               ),
               snapshotOf($.queries.thread),
+              unstartedThreadModel(
+                snapshotOf($.queries.thread),
+                $.props.fallbackThread,
+                $.queries.config,
+              ),
             ),
             ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
           }),
@@ -2578,8 +2632,11 @@ const ThreadViewBase = Html.component({
         const step = $.evolve({ actionError: null, heldModel: pick }).run(
           SaveDraftPick.make({ key: draftKeyOf($.props), model: pick }),
         );
+        const snapshot = snapshotOf($.queries.thread);
         const threadProvider =
-          snapshotOf($.queries.thread)?.detail.provider ?? $.props.fallbackThread?.provider;
+          unstartedThreadModel(snapshot, $.props.fallbackThread, $.queries.config)?.provider ??
+          snapshot?.detail.provider ??
+          $.props.fallbackThread?.provider;
         return provider === threadProvider
           ? step.run(SetThreadModel.make({ threadId: $.props.threadId, provider, model }))
           : step;
@@ -3338,6 +3395,11 @@ const ThreadViewBase = Html.component({
       );
       const detail = snapshot?.detail ?? null;
       const heldModel = appliedHeldModel(model.heldModel, snapshot, h.props.fallbackThread);
+      const unstartedModel = unstartedThreadModel(
+        snapshot,
+        h.props.fallbackThread,
+        h.queries.config,
+      );
       const composerTitle = detail?.title ?? h.props.fallbackThread?.title ?? "";
       const meta = snapshot?.meta ?? null;
       const isRunning = detail !== null && isThreadActiveStatus(detail.status);
@@ -3992,11 +4054,13 @@ const ThreadViewBase = Html.component({
                             runtimeMode: detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
                             provider:
                               heldModel?.provider ??
+                              unstartedModel?.provider ??
                               detail?.provider ??
                               h.props.fallbackThread?.provider ??
                               FALLBACK_PROVIDER,
                             model:
                               heldModel?.model ??
+                              unstartedModel?.model ??
                               detail?.model ??
                               h.props.fallbackThread?.model ??
                               "showcase",
@@ -4010,6 +4074,9 @@ const ThreadViewBase = Html.component({
                             // model starts without the thread's.
                             modelSelectionOptions:
                               heldModel?.options ??
+                              (heldModel === null && unstartedModel !== null
+                                ? unstartedModel.options
+                                : undefined) ??
                               (heldModel === null ||
                               (heldModel.provider === detail?.provider &&
                                 heldModel.model === detail.model)
@@ -4057,7 +4124,9 @@ const ThreadViewBase = Html.component({
                               !h.isRunning(ResumeThread),
                             runtimeModeDenials: runtimeModeDenialsOf(
                               h.queries.config,
-                              detail?.provider ?? h.props.fallbackThread?.provider,
+                              unstartedModel?.provider ??
+                                detail?.provider ??
+                                h.props.fallbackThread?.provider,
                               m,
                             ),
                             checkoutBranch:
