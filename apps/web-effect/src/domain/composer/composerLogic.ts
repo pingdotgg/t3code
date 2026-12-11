@@ -4,6 +4,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  providerSkillSearchText,
   type ProviderSkillSourceKind,
   resolveProviderSkillSourceKind,
 } from "@t3tools/client-runtime/providerSkills";
@@ -177,13 +178,14 @@ const dirname = (path: string) => {
 
 const asServerSkill = (skill: ComposerSkill) => skill as unknown as ServerProviderSkill;
 
-function scoreSkill(skill: ComposerSkill, query: string): number | null {
+function scoreSkill(skill: ComposerSkill, rawQuery: string): number | null {
+  const query = providerSkillSearchText(rawQuery);
   const fields: ReadonlyArray<readonly [string, number, number | undefined]> = [
-    [skill.name.toLowerCase(), 0, 100],
-    [formatProviderSkillDisplayName(skill).toLowerCase(), 1, 110],
-    [skill.shortDescription?.toLowerCase() ?? "", 20, undefined],
-    [skill.description?.toLowerCase() ?? "", 30, undefined],
-    [skill.scope?.toLowerCase() ?? "", 40, undefined],
+    [providerSkillSearchText(skill.name), 0, 100],
+    [providerSkillSearchText(formatProviderSkillDisplayName(skill)), 1, 110],
+    [providerSkillSearchText(skill.shortDescription), 20, undefined],
+    [providerSkillSearchText(skill.description), 30, undefined],
+    [providerSkillSearchText(skill.scope), 40, undefined],
   ];
   const scores = fields
     .map(([value, base, fuzzyBase]) =>

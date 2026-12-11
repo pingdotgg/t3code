@@ -86,6 +86,54 @@ it("matches slash command descriptions whose accents are decomposed, as apps/web
   );
 });
 
+it("matches skill names across decomposed and composed spellings, as apps/web (#51972)", () => {
+  const menuFor = (text: string) =>
+    buildMenuItems(activeTrigger(text, text.length, null), {
+      fileResults: [],
+      threadResults: [],
+      projectResults: [],
+      environmentResults: [],
+      pullRequestResults: [],
+      modelOptions: [],
+      currentThreadId: undefined,
+      sideChatAvailable: false,
+      sideChatDisabledReason: null,
+      provider: {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: "codex",
+        displayName: "Codex",
+        supportedRuntimeModes: [],
+        showInteractionModeToggle: false,
+        models: [],
+        skills: [
+          {
+            name: "hangul-review",
+            displayName: "\ud55c\uae00 \ub9ac\ubdf0".normalize("NFD"),
+            path: "/skills/hangul-review/SKILL.md",
+            enabled: true,
+          },
+          {
+            name: "notes",
+            description: "R\u00e9sum\u00e9 du caf\u00e9".normalize("NFD"),
+            path: "/skills/notes/SKILL.md",
+            enabled: true,
+          },
+        ],
+        slashCommands: [],
+        enabled: true,
+        pickerReady: true,
+        offersSetup: false,
+        statusMessage: "",
+      },
+      settings: DEFAULT_COMPOSER_SETTINGS,
+      freshContextAvailable: false,
+      compactAvailable: false,
+    }).map((item) => item.id);
+  assert.deepStrictEqual(menuFor("$\ud55c\uae00"), ["skill:hangul-review"]);
+  assert.deepStrictEqual(menuFor("$caf\u00e9"), ["skill:notes"]);
+  assert.deepStrictEqual(menuFor("$caf\u00e9".normalize("NFD")), ["skill:notes"]);
+});
+
 it("hides Claude's skill commands when skills are hidden from /, as apps/web", () => {
   const menu = buildMenuItems(activeTrigger("/", 1, null), {
     fileResults: [],
