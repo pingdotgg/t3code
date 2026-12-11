@@ -402,6 +402,49 @@ export const removeEnvironmentSpeechModel = (prepared: PreparedConnection, model
     run: ({ client, headers }) => client.removeModel({ headers, payload: { modelId } }),
   });
 
+const prepareEnvironmentSpeechModel = (prepared: PreparedConnection) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    timeoutMs: 2 * 60_000,
+    path: (urls) => urls.prepareModel(),
+    run: ({ client, headers }) => client.prepareModel({ headers }),
+  });
+
+// An exclusive preparation would reject a recording started while the model loads.
+// A missing model returns false so the next attempt can check again.
+const prewarmEnvironmentSpeechModel = (prepared: PreparedConnection) =>
+  getEnvironmentSpeechStatus(prepared).pipe(
+    Effect.flatMap((status) => {
+      if (!status.supported || !status.supportsConcurrentPreparation) return Effect.succeed(true);
+      if (status.state === "missing-model") return Effect.succeed(false);
+      return Effect.as(prepareEnvironmentSpeechModel(prepared), true);
+    }),
+  );
+
+// The shortest unload timeout a person can pick; the environment keeps a prewarmed model longer.
+const PREWARM_INTERVAL_MS = 2 * 60_000;
+const prewarmedAt = new WeakMap<PreparedConnection, number>();
+
+/** Loads the destination's model before a recording, at most once per interval. Never throws. */
+export function prewarmEnvironmentSpeech(
+  prepared: PreparedConnection,
+  run: (effect: ReturnType<typeof prewarmEnvironmentSpeechModel>) => Promise<unknown>,
+) {
+  const now = performance.now();
+  if (now - (prewarmedAt.get(prepared) ?? -Infinity) < PREWARM_INTERVAL_MS) return;
+  prewarmedAt.set(prepared, now);
+  void run(prewarmEnvironmentSpeechModel(prepared))
+    .then(
+      (settled) => settled === true,
+      () => false,
+    )
+    .then((settled) => {
+      if (!settled && prewarmedAt.get(prepared) === now) prewarmedAt.delete(prepared);
+    });
+}
+
 export const unloadEnvironmentSpeechModel = (prepared: PreparedConnection) =>
   request({
     group: "voice",

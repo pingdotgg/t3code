@@ -226,7 +226,7 @@ const make = Effect.gen(function* () {
   let activeOperation: Promise<unknown> | undefined;
   let closing = false;
   // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Cached native workers must also stop on service shutdown.
-  const lifetime = new AbortController();
+  let lifetime = new AbortController();
   let unloadTimeout: SpeechModelUnloadTimeout = "min_15";
 
   // Deadlines are absolute: the consumer fiber registers its sleep a few scheduler
@@ -252,6 +252,11 @@ const make = Effect.gen(function* () {
     if (!target) return;
     forgetModel(target);
     await target.dispose();
+  };
+  const unloadModel = () => {
+    lifetime.abort();
+    lifetime = new AbortController();
+    return disposeModel();
   };
   // Stops the isolated process without waiting for native work to settle.
   const dropModel = (target: LoadedModel) => {
@@ -384,20 +389,34 @@ const make = Effect.gen(function* () {
     definition: SpeechModel,
     signal = lifetime.signal,
     requestedAcceleration = "auto",
+    vadPath?: string,
+    prewarm = false,
   ) => {
     const acceleration =
       requestedAcceleration === "auto" && autoCpuModel === definition.id
         ? "cpu"
         : requestedAcceleration;
+    const scheduleAfterLoad = () =>
+      scheduleUnload(
+        prewarm && !activeOperation && !activeTranscriptions ? PREPARED_MODEL_IDLE_MS : 0,
+      );
+    // A prewarm may be loading another model or acceleration; wait for it, then check again.
+    for (let pending = loading; pending; pending = loading) await pending.catch(() => undefined);
+    signal.throwIfAborted();
     if (model && loadedModelId === definition.id && loadedAcceleration === acceleration) {
-      scheduleUnload();
+      scheduleAfterLoad();
       return model;
     }
-    if (loading) return loading;
-    await disposeModel();
-    signal.throwIfAborted();
-    const pending = loadNativeSpeechModel(modelPath, signal, undefined, acceleration).then(
-      async (loaded) => {
+    // A prewarm holds no busy slot, so it must not replace the worker a recording is using.
+    if (prewarm && (closing || activeOperation))
+      throw new SpeechBusyError({ operation: "model preparation" });
+    // No await before `loading = pending`: a caller that arrives during disposal joins this load.
+    const pending = disposeModel()
+      .then(() => {
+        signal.throwIfAborted();
+        return loadNativeSpeechModel(modelPath, signal, undefined, acceleration, vadPath);
+      })
+      .then(async (loaded) => {
         if (closing || signal.aborted) {
           await loaded.dispose();
           signal.throwIfAborted();
@@ -406,10 +425,9 @@ const make = Effect.gen(function* () {
         model = loaded;
         loadedModelId = definition.id;
         loadedAcceleration = acceleration;
-        scheduleUnload();
+        scheduleAfterLoad();
         return loaded;
-      },
-    );
+      });
     const release = () => {
       if (loading === pending) loading = undefined;
     };
@@ -446,7 +464,7 @@ const make = Effect.gen(function* () {
           Effect.ensuring(
             Effect.sync(() => {
               if (activeOperation === gate.promise) activeOperation = undefined;
-              scheduleUnload(operation === "model preparation" ? PREPARED_MODEL_IDLE_MS : 0);
+              scheduleUnload();
               gate.resolve();
             }),
           ),
@@ -500,6 +518,7 @@ const make = Effect.gen(function* () {
       supportsBufferedStreaming: true,
       supportsModelLinking: true,
       supportsStreamPcm16: true,
+      supportsConcurrentPreparation: true,
       supportsTranslation: definition.supportsTranslation,
       languages: definition.languages,
       supportsLanguageDetection: definition.supportsLanguageDetection,
@@ -510,7 +529,7 @@ const make = Effect.gen(function* () {
           ? "cpu"
           : "accelerated",
       modelUnloadTimeout: settings.speechModelUnloadTimeout,
-      modelLoadState: activeOperation ? "busy" : model ? "loaded" : "unloaded",
+      modelLoadState: activeOperation || loading ? "busy" : model ? "loaded" : "unloaded",
       gpuDevices,
     };
   });
@@ -583,33 +602,55 @@ const make = Effect.gen(function* () {
     ).trim();
   };
 
-  const prepareModel = readSettings("model preparation").pipe(
-    Effect.flatMap((settings) =>
-      exclusive(
-        "model preparation",
-        requireSupported.pipe(
-          Effect.andThen(installedModelPath(selectedModel(settings))),
-          Effect.flatMap((modelPath) =>
-            attempt("model preparation", (signal) =>
-              loadModel(
-                modelPath,
-                selectedModel(settings),
-                AbortSignal.any([signal, lifetime.signal]),
-                settings.speechAcceleration,
+  // Prewarm: loads the selected model and Silero when installed. It holds no busy slot, so a
+  // recording that starts meanwhile joins the same load instead of failing or loading twice.
+  const prepareModel = Effect.gen(function* () {
+    // Selection invalidates the old load before it saves the new model id.
+    if (activeOperation) return yield* new SpeechBusyError({ operation: "model preparation" });
+    const { signal } = lifetime;
+    const settings = yield* readSettings("model preparation");
+    yield* requireSupported;
+    const definition = selectedModel(settings);
+    if (closing || downloading?.modelId === definition.id) return;
+    const modelPath = yield* installedModelPath(definition);
+    const vadPath = yield* store.installedPath(SILERO_VAD);
+    // The load and its deadline run in the service scope: a client that leaves must not abort a
+    // load a recording may be waiting on, and a stalled load must still end.
+    // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The load outlives the request fiber by design.
+    const stall = new AbortController();
+    const load = yield* attempt("model preparation", () =>
+      loadModel(
+        modelPath,
+        definition,
+        AbortSignal.any([stall.signal, signal]),
+        settings.speechAcceleration,
+        vadPath,
+        true,
+      ),
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: "2 minutes",
+        orElse: () =>
+          Effect.sync(() => stall.abort()).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new SpeechOperationError({
+                  operation: "model preparation",
+                  cause: new Cause.TimeoutError(),
+                }),
               ),
-            ).pipe(
-              Effect.timeout("2 minutes"),
-              Effect.catchTags({
-                TimeoutError: (cause) =>
-                  Effect.fail(new SpeechOperationError({ operation: "model preparation", cause })),
-              }),
             ),
           ),
-        ),
-        () => downloading?.modelId === selectedModel(settings).id,
+      }),
+      Effect.forkIn(scope),
+    );
+    yield* Fiber.join(load).pipe(
+      Effect.catchIf(
+        () => signal.aborted,
+        () => Effect.void,
       ),
-    ),
-  );
+    );
+  }).pipe(Effect.withSpan("SpeechService.prepareModel"));
 
   const silenceModelPath = Effect.fn("SpeechService.silenceModelPath")(function* (
     loaded: LoadedModel,
@@ -765,9 +806,7 @@ const make = Effect.gen(function* () {
         closed = true;
         if (!finished) {
           const dispose = Effect.promise(async () => {
-            const pending = loading;
             controller.abort();
-            await pending?.catch(() => undefined);
             if (loaded) {
               forgetModel(loaded);
               await loaded.dispose();
@@ -793,8 +832,9 @@ const make = Effect.gen(function* () {
     const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
     let correct = makeSpeechTextCorrector(customWords, dictionary);
     const modelPath = yield* installedModelPath(definition);
+    const installedVadPath = yield* store.installedPath(SILERO_VAD);
     let streamModel = yield* attempt(operation, () =>
-      loadModel(modelPath, definition, signal, settings.speechAcceleration),
+      loadModel(modelPath, definition, signal, settings.speechAcceleration, installedVadPath),
     );
     loaded = streamModel;
     const vadPath = yield* silenceModelPath(streamModel, options, streamModel.supportsStreaming);
@@ -927,7 +967,7 @@ const make = Effect.gen(function* () {
       exclusive(
         "model unload",
         requireSupported.pipe(
-          Effect.andThen(attempt("model unload", disposeModel)),
+          Effect.andThen(attempt("model unload", unloadModel)),
           Effect.uninterruptible,
         ),
         () => false,
@@ -959,7 +999,7 @@ const make = Effect.gen(function* () {
           const definition = getSpeechModel(modelId);
           if (!definition || !(yield* store.isReady(definition)))
             return yield* new SpeechModelNotFoundError({ modelId });
-          yield* attempt("model selection", () => disposeModel());
+          yield* attempt("model selection", unloadModel);
           yield* writeSettings("model selection", { speechModelId: modelId });
         }),
         () => downloading?.modelId === modelId,
