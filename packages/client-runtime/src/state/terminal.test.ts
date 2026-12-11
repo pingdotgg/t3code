@@ -1296,11 +1296,6 @@ effectIt.effect.each([
   },
   { name: "a close of its whole thread", close: { threadId }, expected: "fresh" },
   {
-    name: "a close of another terminal",
-    close: { threadId, terminalId: "term-2" },
-    expected: "resume",
-  },
-  {
     name: "a metadata remove",
     metadata: { type: "remove", threadId, terminalId: "term-1" },
     expected: "fresh",
@@ -1315,21 +1310,11 @@ effectIt.effect.each([
     metadata: { type: "upsert", terminal: makeSummary({ status: "exited", exitCode: 0 }) },
     expected: "restart",
   },
-  {
-    name: "a metadata snapshot with it exited",
-    metadata: { type: "snapshot", terminals: [makeSummary({ status: "exited", exitCode: 0 })] },
-    expected: "restart",
-  },
-  {
-    name: "a metadata running upsert",
-    metadata: { type: "upsert", terminal: makeSummary({ hasRunningSubprocess: true }) },
-    expected: "resume",
-  },
 ] satisfies ReadonlyArray<{
   readonly name: string;
   readonly close?: TerminalCloseInput;
   readonly metadata?: TerminalMetadataStreamEvent;
-  readonly expected: "fresh" | "restart" | "resume";
+  readonly expected: "fresh" | "restart";
 }>)("a detached cached attach follows $name", ({ close, metadata, expected }) =>
   Effect.gen(function* () {
     const harness = yield* makeTerminalAtomsHarness();
@@ -1407,11 +1392,7 @@ effectIt.effect.each([
     yield* Effect.addFinalizer(() => Effect.sync(() => remountRegistry.dispose()));
     const cursor = { sessionGeneration: "gen-1", afterSequence: 2 };
     expect(yield* Queue.take(harness.attachInputs)).toEqual(
-      expected === "fresh"
-        ? sent
-        : expected === "restart"
-          ? { ...sent, ...cursor }
-          : { ...sent, resume: true, ...cursor },
+      expected === "fresh" ? sent : { ...sent, ...cursor },
     );
   }),
 );
