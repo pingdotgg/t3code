@@ -643,6 +643,10 @@ export const ComposerModel = Schema.Struct({
       overCard: Schema.Boolean,
     }),
   ),
+  /** apps/web's ThreadContextChip card: the prompt's thread chip whose card shows. */
+  threadCard: Schema.optional(
+    Schema.NullOr(Schema.Struct({ contextId: Schema.String, anchorId: Schema.String })),
+  ),
   panel: ComposerPanel,
   modelQuery: Schema.String,
   /** The model picker's tab: "favorites" or a provider instance. */
@@ -1034,6 +1038,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   LeftPullRequestCard: {},
   ElapsedPullRequestCardClose: {},
   ClosedPullRequestCard: {},
+  HoveredThreadChip: { contextId: Schema.String, anchorId: Schema.String },
+  LeftThreadChip: {},
   HighlightedStash: { id: Schema.String },
   MovedStashHighlight: { delta: Schema.Number },
   /** A stash key held down: its repeats do nothing, as apps/web's suppressHeldKey. */

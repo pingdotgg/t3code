@@ -340,6 +340,7 @@ import {
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
 import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.ts";
+import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
 import { appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import {
   contextDetailsLabel,
@@ -1708,6 +1709,13 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       });
     case "LeftPullRequest":
       return ComposerMessage.LeftPullRequestChip();
+    case "HoveredThread":
+      return ComposerMessage.HoveredThreadChip({
+        contextId: event.contextId,
+        anchorId: event.anchorId,
+      });
+    case "LeftThread":
+      return ComposerMessage.LeftThreadChip();
     case "AnchoredCitation":
       return ComposerMessage.AnchoredCitation({ start: event.start });
     case "SubmitRequested":
@@ -2149,6 +2157,35 @@ const reviewDetails = (
   // A pull request named as a whole draws as its own chip, not these details.
   isPullRequestSummaryContext(comment) ? null : { _tag: "ReviewComment", label, comment };
 
+/**
+ * apps/web's ComposerThreadContextChip: each thread chip's card, which warns when the thread is
+ * on a machine this one isn't linked to.
+ */
+const threadMentionRecords = (
+  mentions: ReadonlyArray<ThreadMention>,
+  environmentId: EnvironmentId,
+  known: MentionableEnvironments | null,
+) =>
+  mentions.map((mention) => {
+    const threadEnvironmentId = mention.environmentId ?? environmentId;
+    return {
+      contextId: threadContextRecord(
+        { environmentId: threadEnvironmentId, threadId: mention.threadId },
+        mention.title,
+      ).contextId,
+      title: null,
+      previewUrl: null,
+      thread: {
+        environmentId: threadEnvironmentId,
+        threadId: mention.threadId,
+        title: mention.title,
+        unreadable:
+          threadEnvironmentId !== environmentId &&
+          !(known?.linked ?? []).some((entry) => entry.environmentId === threadEnvironmentId),
+      },
+    };
+  });
+
 /** The pull request chip whose card shows, with what its record carries of the pull request. */
 const pullRequestCardOf = (
   card: ComposerView["pullRequestCard"],
@@ -2338,6 +2375,7 @@ const promptEditorArgs = (
   records: [
     // Listed first, so a machine's chip finds its own details.
     ...environmentChipRecords(model.annotations, environments, m),
+    ...threadMentionRecords(model.threadMentions, props.environmentId, environments),
     ...promptEditorRecords(model, locale),
     // apps/web's ReviewCommentContextChip details: the lines, then the comment.
     ...reviewComments.map((comment) => {
@@ -8885,6 +8923,9 @@ export const ComposerNoDeps = ComposerDef.make({
         ? $
         : $.evolve({ pullRequestCard: null }),
     ClosedPullRequestCard: ($) => $.evolve({ pullRequestCard: null }),
+    HoveredThreadChip: ($, { contextId, anchorId }) =>
+      $.evolve({ threadCard: { contextId, anchorId } }),
+    LeftThreadChip: ($) => $.evolve({ threadCard: null }),
     PressedAttachmentChip: ($, { contextId }) => {
       // A rewound message's file, still uploading or failed, opens from its staged copy.
       const staged = $.model.pending.find((entry) => entry.replaces.includes(contextId));
@@ -10525,6 +10566,14 @@ export const ComposerNoDeps = ComposerDef.make({
     );
     const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
     const pullRequestCard = pullRequestCardOf(model.pullRequestCard, h.reads.reviewComments);
+    const threadCard =
+      model.threadCard == null
+        ? null
+        : (threadMentionRecords(
+            model.threadMentions,
+            props.environmentId,
+            Option.getOrNull(AsyncResult.value(h.queries.environments)),
+          ).find((record) => record.contextId === model.threadCard?.contextId) ?? null);
     const contextDetails =
       model.contextDetails === null
         ? null
@@ -10932,6 +10981,19 @@ export const ComposerNoDeps = ComposerDef.make({
                             composerTheme(props),
                           ),
                         ),
+                    threadCard !== null &&
+                      model.threadCard != null &&
+                      LazyThreadChipCard(h, {
+                        key: `thread-card:${model.threadCard.anchorId}`,
+                        props: {
+                          environmentId: threadCard.thread.environmentId,
+                          threadId: threadCard.thread.threadId,
+                          title: threadCard.thread.title,
+                          anchorId: model.threadCard.anchorId,
+                          unreadable: threadCard.thread.unreadable,
+                        },
+                        onEmit: () => ComposerMessage.LeftThreadChip(),
+                      }),
                     pullRequestCard !== null &&
                       LazyPullRequestLinkCard(h, {
                         key: `pull-request-card:${pullRequestCard.anchorId}`,

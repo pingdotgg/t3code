@@ -1352,8 +1352,10 @@ function renderUserMessage(
         pressable: true,
       };
     }
-    if (chip.kind === "thread" && chip.threadId !== null && !props.readOnly) {
-      return { ...plain, title: chip.detail, pressable: true };
+    if (chip.kind === "thread" && chip.threadId !== null) {
+      // apps/web's ThreadContextChip: a rest shows the thread's card, in place of a title.
+      const thread = { environmentId: chip.threadEnvironmentId ?? "", threadId: chip.threadId };
+      return { ...plain, thread, pressable: !props.readOnly };
     }
     if (chip.kind === "preview-annotation") {
       return {

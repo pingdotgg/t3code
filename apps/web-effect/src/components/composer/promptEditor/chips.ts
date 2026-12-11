@@ -76,6 +76,16 @@ export interface PromptEditorRecord {
   readonly details?: string | undefined;
   /** apps/web's PullRequestChip: the pull request a press opens and a rest shows the card of. */
   readonly pullRequest?: PullRequestContextMetadata | undefined;
+  /** apps/web's ThreadContextChip: the thread a rest shows the card of. */
+  readonly thread?: PromptEditorThread | undefined;
+}
+
+export interface PromptEditorThread {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly title: string;
+  /** On another machine, so this machine's agent can't read it. */
+  readonly unreadable: boolean;
 }
 
 interface ChipState {
@@ -101,7 +111,12 @@ export type ChipEvent =
       readonly contextId: string;
       readonly anchorId: string;
     }
-  | { readonly _tag: "LeftPullRequest" };
+  | { readonly _tag: "LeftPullRequest" }
+  | { readonly _tag: "HoveredThread"; readonly contextId: string; readonly anchorId: string }
+  | { readonly _tag: "LeftThread" };
+
+// apps/web's shared tooltip delay, which its thread chip card opens after.
+const THREAD_CARD_DELAY_MS = 600;
 
 // apps/web's PullRequestLinkPreview trigger delay.
 const PULL_REQUEST_CARD_DELAY_MS = 350;
@@ -367,11 +382,15 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     if (opens) return drawAttachment(record, kind, contextId, label, size, m);
     const chip = chipShell("span", record ? kind : "unresolved");
     if (!record) chip.dataset.state = "unresolved";
-    chip.title =
-      record?.title ??
-      (record
-        ? label
-        : m(msg("This context is no longer available. Remove it or attach it again.")));
+    if (record?.thread !== undefined) {
+      hoverThread(chip, contextId, record.thread.unreadable);
+    } else {
+      chip.title =
+        record?.title ??
+        (record
+          ? label
+          : m(msg("This context is no longer available. Remove it or attach it again.")));
+    }
     const glyph =
       record?.machine !== undefined && kind === "environment"
         ? machineIcon(record.machine)
@@ -389,6 +408,29 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     chip.append(glyph, text);
     removableWhileReadOnly(chip);
     return chip;
+  }
+
+  // apps/web's ThreadContextChip: a rest shows the thread's card instead of a title.
+  function hoverThread(chip: HTMLElement, contextId: string, unreadable: boolean) {
+    const anchorId = `composer-thread-${contextId.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+    chip.id = anchorId;
+    if (unreadable) chip.dataset.state = "invalid";
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const enter = () => {
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => context.emit({ _tag: "HoveredThread", contextId, anchorId }),
+        THREAD_CARD_DELAY_MS,
+      );
+    };
+    const leave = () => {
+      clearTimeout(timer);
+      context.emit({ _tag: "LeftThread" });
+    };
+    chip.addEventListener("pointerenter", enter);
+    chip.addEventListener("pointerleave", leave);
+    chip.addEventListener("focus", enter);
+    chip.addEventListener("blur", leave);
   }
 
   // Paste and drop still add chips while dictation makes the editor read-only; a focused chip

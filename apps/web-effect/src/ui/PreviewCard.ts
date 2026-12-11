@@ -20,7 +20,7 @@ import {
 } from "./HoverGroup.ts";
 import { HoverIntent, TrackHoverIntent, attrSelector } from "./hoverIntent.ts";
 import { ANCHOR_HIDDEN, POSITIONER_SLOT, mergeClasses, withStyle } from "./internal.ts";
-import { popupClass } from "./Tooltip.ts";
+import { popupClass, type TooltipVariant } from "./Tooltip.ts";
 
 // apps/web's preview-card.tsx look over ui-kit's `PreviewCard`, which opens on hover or focus of
 // its trigger link. Draw the link with `previewCard.trigger({ element: h.a... })`.
@@ -321,7 +321,12 @@ export const Content = <M, C extends View.Children<M>>(
 export const TooltipContent = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   previewCard: Pick<PreviewCardParts, "portal" | "positioner" | "popup">,
-  options: { readonly children: C },
+  options: {
+    readonly children: C;
+    readonly variant?: TooltipVariant | undefined;
+    /** Layout only, such as a width. */
+    readonly popupClass?: string | undefined;
+  },
 ) =>
   previewCard
     .portal(h.div)
@@ -336,7 +341,13 @@ export const TooltipContent = <M, C extends View.Children<M>>(
         )
         .children(
           previewCard
-            .popup(h.div.attr("data-slot", "tooltip-popup").class(popupClass("default")))
+            .popup(
+              h.div
+                .attr("data-slot", "tooltip-popup")
+                .class(
+                  mergeClasses(popupClass(options.variant ?? "default"), options.popupClass ?? ""),
+                ),
+            )
             .children(
               h.div
                 .attr("data-slot", "tooltip-viewport")

@@ -44,6 +44,8 @@ export const MarkdownContextChip = Schema.Struct({
   hidden: Schema.Boolean,
   /** apps/web's PullRequestChip: the pull request a press opens and a rest shows the card of. */
   pullRequest: Schema.optional(PullRequestContextMetadata),
+  /** apps/web's ThreadContextChip: the thread a rest shows the card of. */
+  thread: Schema.optional(Schema.Struct({ environmentId: Schema.String, threadId: Schema.String })),
 });
 export type MarkdownContextChip = typeof MarkdownContextChip.Type;
 
@@ -81,6 +83,15 @@ function chipIcon(chip: MarkdownContextChip): Element {
   return createElement(node, { width: "14", height: "14", "aria-hidden": "true" });
 }
 
+/** A thread chip or link whose rest shows the thread's card; an empty machine is the message's. */
+export function markThreadChip(
+  element: HTMLElement,
+  thread: { readonly environmentId: string; readonly threadId: string },
+) {
+  element.dataset.threadChip = thread.threadId;
+  element.dataset.threadChipEnvironment = thread.environmentId;
+}
+
 /** Each `t3-context:` link in `node` becomes its chip; a link with no chip stays a link. */
 export function drawContextChips(node: ParentNode, chips: ReadonlyArray<MarkdownContextChip>) {
   if (chips.length === 0) return;
@@ -109,6 +120,7 @@ export function drawContextChips(node: ParentNode, chips: ReadonlyArray<Markdown
     element.dataset.markdownCopy = `${image ? "!" : ""}[${label}](${href})`;
     if (chip.pressable) element.dataset.contextChip = chip.contextId;
     if (chip.pullRequest !== undefined) element.dataset.pullRequestChip = chip.contextId;
+    if (chip.thread !== undefined) markThreadChip(element, chip.thread);
     if (chip.title !== null) element.title = chip.title;
     if (chip.ariaLabel !== null) element.setAttribute("aria-label", chip.ariaLabel);
     const text = document.createElement("span");

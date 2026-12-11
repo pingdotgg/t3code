@@ -200,3 +200,50 @@ it.live("without an environment, a pull request chip's details show as its toolt
     }),
   ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
 );
+
+const threadChip: MarkdownContextChip = {
+  contextId: "thread-ref",
+  kind: "thread",
+  icon: "thread",
+  fileIcon: null,
+  title: null,
+  ariaLabel: null,
+  pressable: true,
+  hidden: false,
+  thread: { environmentId: "", threadId: "thread-1" },
+};
+
+it.live("resting on a thread chip shows the thread's card, as apps/web's ThreadChipHoverCard", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (container) => Effect.sync(() => container.remove()),
+      );
+      yield* Layer.build(
+        BrowserHost.mount(
+          Host,
+          {
+            markdown: "Continue [Try Effect UI](t3-context://v1/thread/thread-ref).",
+            chips: [threadChip],
+          },
+          container,
+        ),
+      );
+      const chip = () => container.querySelector<HTMLElement>("[data-thread-chip]");
+      yield* Effect.promise(() => expect.poll(chip, { timeout: 20_000 }).not.toBeNull());
+      expect(chip()?.title).toBe("");
+
+      yield* Effect.promise(() => userEvent.hover(chip() ?? container));
+      const card = () => document.querySelector("[data-thread-chip-card]")?.textContent ?? null;
+      yield* Effect.promise(() =>
+        expect.poll(card, { timeout: 20_000 }).toContain("codething-mvp"),
+      );
+      expect(card()).toContain("Try Effect UI");
+      expect(card()).toContain("main");
+
+      yield* Effect.promise(() => userEvent.hover(container.querySelector("p") ?? container));
+      yield* Effect.promise(() => expect.poll(card, { timeout: 5_000 }).toBeNull());
+    }),
+  ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+);

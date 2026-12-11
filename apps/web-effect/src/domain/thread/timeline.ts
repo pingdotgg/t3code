@@ -340,6 +340,8 @@ export const ContextChip = Schema.Struct({
   label: Schema.String,
   detail: Schema.String,
   threadId: Schema.NullOr(ThreadId),
+  /** A thread record's machine, whose shell its hover card reads. */
+  threadEnvironmentId: Schema.optional(EnvironmentId),
   /** An image or file record's attachment, which its chip opens. */
   attachmentId: Schema.NullOr(Schema.String),
   /** The screenshot a preview annotation names, which its details show. */
@@ -2264,7 +2266,10 @@ function contextChips(
       case "mention":
         return chip(record.path);
       case "thread":
-        return chip(record.title, record.threadId);
+        return {
+          ...chip(record.title, record.threadId),
+          threadEnvironmentId: record.environmentId,
+        };
       case "response":
         return chip(record.citation.text);
       default:

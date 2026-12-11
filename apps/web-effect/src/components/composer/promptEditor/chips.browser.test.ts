@@ -142,3 +142,53 @@ it.live("a pull request chip opens its pull request and asks for its card, as ap
     assert.strictEqual(events.at(-1), "LeftPullRequest");
   }),
 );
+
+it.live(
+  "a thread chip asks for its card instead of a title, and an unreadable one is invalid",
+  () =>
+    Effect.gen(function* () {
+      const events: Array<string> = [];
+      const context: ChipContext = {
+        state: () => ({
+          skills: [],
+          models: [],
+          records: [
+            {
+              contextId: "thread-ref",
+              title: null,
+              previewUrl: null,
+              thread: {
+                environmentId: "build-box",
+                threadId: "thread-1",
+                title: "Try Effect UI",
+                unreadable: true,
+              },
+            },
+          ],
+          locale: undefined,
+        }),
+        emit: (event) => events.push(event._tag),
+        citationStart: () => null,
+        removeChip: () => undefined,
+        isEditable: () => true,
+        views: new Set(),
+      };
+      const node = {
+        type: { name: "composer-context-reference" },
+        attrs: { kind: "thread", contextId: "thread-ref", label: "Try Effect UI" },
+        nodeSize: 1,
+      };
+      const props = { node, getPos: () => 0 } as unknown as NodeViewRendererProps;
+      const dom = chipView(props, context).dom;
+      const chip = dom instanceof HTMLElement ? dom.querySelector<HTMLElement>("[id]") : null;
+      if (chip === null) throw new Error("thread chip without an anchor");
+      assert.strictEqual(chip.title, "");
+      assert.strictEqual(chip.dataset.state, "invalid");
+      chip.dispatchEvent(new PointerEvent("pointerenter"));
+      yield* Effect.promise(() =>
+        expect.poll(() => events.at(-1), { timeout: 5_000 }).toBe("HoveredThread"),
+      );
+      chip.dispatchEvent(new PointerEvent("pointerleave"));
+      assert.strictEqual(events.at(-1), "LeftThread");
+    }),
+);

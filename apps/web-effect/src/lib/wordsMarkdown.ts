@@ -106,9 +106,15 @@ import {
   drawArtifactTemplates,
 } from "./markdown/codexDirectives.ts";
 import { groupChipPunctuation } from "./markdown/chipPunctuation.ts";
-import { breakSoftLines, drawContextChips, MarkdownContextChip } from "./markdown/contextChips.ts";
+import {
+  breakSoftLines,
+  drawContextChips,
+  MarkdownContextChip,
+  markThreadChip,
+} from "./markdown/contextChips.ts";
 import { LinkUrlTooltip } from "./markdown/linkUrlTooltip.ts";
 import { LazyPullRequestLinkCard } from "../components/pullRequest/lazyPullRequestLinkCard.ts";
+import { LazyThreadChipCard } from "../components/thread/lazyThreadChipCard.ts";
 import {
   drawMentionChips,
   MarkdownMentionCatalog,
@@ -1273,6 +1279,8 @@ function decorateThreadLink(
   anchor.setAttribute("aria-label", resolve(msg`Thread, ${{ title }}`));
   if (machine !== undefined) {
     anchor.title = resolve(msg`Read the thread on ${{ label: machine }}`);
+  } else {
+    markThreadChip(anchor, { environmentId: link.environmentId ?? "", threadId: link.threadId });
   }
   const icon = createElement(MessagesSquare, {
     width: "1em",
@@ -1759,6 +1767,7 @@ type DrawEvent =
       readonly pullRequest: boolean;
       /** A pull request chip's context, whose details stand in when no preview shows. */
       readonly contextId: string | null;
+      readonly thread: HoveredThread | null;
     }
   | { readonly _tag: "linkLeave" };
 
@@ -1769,9 +1778,32 @@ const LINK_TOOLTIP_OPEN_DELAY_MS = 600;
 const LINK_CARD_CLOSE_DELAY = "120 millis";
 let linkCardAnchorSeq = 0;
 
+const HoveredThread = Schema.Struct({
+  /** Empty for the message's own machine. */
+  environmentId: Schema.String,
+  threadId: Schema.String,
+  title: Schema.String,
+});
+type HoveredThread = typeof HoveredThread.Type;
+
 /** An external link, and whether its card shows a pull request; reference autolinks name it by `#123`. */
 const externalLinkOf = (target: EventTarget | null) => {
   if (!(target instanceof Element)) return null;
+  const threadChip = target.closest<HTMLElement>("[data-thread-chip]");
+  if (threadChip !== null) {
+    const label = threadChip.querySelector("[data-slot='context-chip-label'], span:last-child");
+    return {
+      link: threadChip,
+      url: "",
+      pullRequest: false,
+      contextId: null,
+      thread: {
+        environmentId: threadChip.dataset.threadChipEnvironment ?? "",
+        threadId: threadChip.dataset.threadChip ?? "",
+        title: (label?.textContent ?? threadChip.textContent ?? "").trim(),
+      },
+    };
+  }
   const chip = target.closest<HTMLElement>("[data-pull-request-chip]");
   if (chip !== null) {
     return {
@@ -1779,6 +1811,7 @@ const externalLinkOf = (target: EventTarget | null) => {
       url: "",
       pullRequest: true,
       contextId: chip.dataset.pullRequestChip ?? "",
+      thread: null,
     };
   }
   const link = target.closest<HTMLAnchorElement>("a[target='_blank'][href]");
@@ -1788,8 +1821,8 @@ const externalLinkOf = (target: EventTarget | null) => {
       ? sourceControlClients.changeRequestUrlFromReferenceAutolink(link.href)
       : link.href;
   return url !== null && sourceControlClients.parseChangeRequestUrl(url) !== null
-    ? { link, url, pullRequest: true, contextId: null }
-    : { link, url: link.href, pullRequest: false, contextId: null };
+    ? { link, url, pullRequest: true, contextId: null, thread: null }
+    : { link, url: link.href, pullRequest: false, contextId: null, thread: null };
 };
 
 /** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
@@ -1997,10 +2030,10 @@ const DrawChatMarkdown = Mount.makeStream(
           hoveredLink = found.link;
           if (found.link.id === "") found.link.id = `t3-markdown-link-${++linkCardAnchorSeq}`;
           const anchorId = found.link.id;
-          const { url, pullRequest, contextId } = found;
+          const { url, pullRequest, contextId, thread } = found;
           clearTimeout(openTimer);
           openTimer = setTimeout(
-            () => offer({ _tag: "linkHover", url, anchorId, pullRequest, contextId }),
+            () => offer({ _tag: "linkHover", url, anchorId, pullRequest, contextId, thread }),
             pullRequest ? LINK_CARD_OPEN_DELAY_MS : LINK_TOOLTIP_OPEN_DELAY_MS,
           );
         };
@@ -2137,6 +2170,7 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
     anchorId: Schema.String,
     pullRequest: Schema.Boolean,
     contextId: Schema.NullOr(Schema.String),
+    thread: Schema.NullOr(HoveredThread),
   },
   LeftLink: {},
   EnteredLinkCard: {},
@@ -2510,6 +2544,10 @@ export const ChatMarkdown = Html.component({
         pullRequest: Schema.Boolean,
         /** A pull request chip's details, shown when its preview can't be. */
         details: Schema.NullOr(PullRequestContextMetadata),
+        /** A thread chip or link, whose card shows its thread. */
+        thread: Schema.optional(
+          Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, title: Schema.String }),
+        ),
       }),
     ),
     overLink: Schema.Boolean,
@@ -2534,7 +2572,28 @@ export const ChatMarkdown = Html.component({
       overLinkCard: false,
     }),
     update: {
-      HoveredLink: ($, { url, anchorId, pullRequest, contextId }) => {
+      HoveredLink: ($, { url, anchorId, pullRequest, contextId, thread }) => {
+        if (thread !== null) {
+          const environmentId =
+            thread.environmentId === ""
+              ? $.props.environmentId
+              : EnvironmentId.make(thread.environmentId);
+          if (environmentId === undefined || thread.threadId === "") return $;
+          return $.evolve({
+            linkCard: () => ({
+              url: "",
+              anchorId,
+              pullRequest: false,
+              details: null,
+              thread: {
+                environmentId,
+                threadId: ThreadId.make(thread.threadId),
+                title: thread.title,
+              },
+            }),
+            overLink: () => true,
+          });
+        }
         const details =
           contextId === null
             ? null
@@ -2838,6 +2897,7 @@ export const ChatMarkdown = Html.component({
                     anchorId: event.anchorId,
                     pullRequest: event.pullRequest,
                     contextId: event.contextId,
+                    thread: event.thread,
                   });
                 case "linkLeave":
                   return ChatMarkdownMessage.LeftLink();
@@ -2866,7 +2926,20 @@ export const ChatMarkdown = Html.component({
       const linkCard = model.linkCard;
       return h.div.class("contents").children(
         body,
+        linkCard?.thread !== undefined &&
+          LazyThreadChipCard(h, {
+            key: `thread-card:${linkCard.anchorId}`,
+            props: {
+              environmentId: linkCard.thread.environmentId,
+              threadId: linkCard.thread.threadId,
+              title: linkCard.thread.title,
+              anchorId: linkCard.anchorId,
+              unreadable: false,
+            },
+            onEmit: () => ChatMarkdownMessage.ClosedLinkCard(),
+          }),
         linkCard !== null &&
+          linkCard.thread === undefined &&
           !linkCard.pullRequest &&
           LinkUrlTooltip(h, {
             url: linkCard.url,

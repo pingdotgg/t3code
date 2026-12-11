@@ -56,6 +56,14 @@ const PromptEditorArgs = {
       ariaLabel: Schema.optional(Schema.String),
       machine: Schema.optional(EnvironmentMachineKind),
       details: Schema.optional(Schema.String),
+      thread: Schema.optional(
+        Schema.Struct({
+          environmentId: Schema.String,
+          threadId: Schema.String,
+          title: Schema.String,
+          unreadable: Schema.Boolean,
+        }),
+      ),
     }),
   ),
   openCitationStart: Schema.NullOr(Schema.Number),
