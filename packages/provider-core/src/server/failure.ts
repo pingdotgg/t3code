@@ -43,6 +43,14 @@ const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;
 
 const DEFAULT_PROVIDER_FAILURE_MESSAGE = "Provider turn failed.";
 
+/**
+ * The failure code of a run whose provider could not route its model, such as a gateway
+ * account that was disabled. Placement moves such a run to another account.
+ */
+export const MODEL_NOT_FOUND_FAILURE_CODE = "model_not_found";
+// CLIProxyAPI and OpenAI-compatible gateways name an unroutable model in their JSON error body.
+const GATEWAY_MODEL_NOT_FOUND = /"code"\s*:\s*"model_not_found"/u;
+
 // Gateways answer an oversized body with a 413 page; resending the same history fails identically.
 const REQUEST_TOO_LARGE_STATUS = /^\s*(?:(?:API Error|Error|HTTP|status)(?:\s*:)?\s*)?413\b/iu;
 const REQUEST_TOO_LARGE_REASON = /\b(?:Request Entity|Payload|Content) Too Large\b/u;
@@ -343,7 +351,10 @@ export function makeProviderFailure(input: {
     ? REQUEST_TOO_LARGE_MESSAGE
     : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-  const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
+  const rawCode =
+    input.message !== undefined && GATEWAY_MODEL_NOT_FOUND.test(input.message)
+      ? MODEL_NOT_FOUND_FAILURE_CODE
+      : (input.code ?? stringField(input.cause, "code") ?? null);
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
