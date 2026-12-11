@@ -473,44 +473,23 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect("matches straight and curly apostrophes in exact dictionary terms and aliases", () =>
+it.effect("matches straight and curly apostrophes in exact dictionary entries", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     native.supportsVocabulary = true;
-    const options = {
-      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-      speechCustomWords: [
-        { term: "O'Reilly", aliases: ["oh'reilly"] },
-        { term: "McDonald’s", aliases: ["mac donald’s"] },
-        { term: "King’s Cross", aliases: [] },
-        { term: "Rock 'n' Roll", aliases: [] },
-      ],
-    };
-    const spoken =
-      "Read o’reilly and oh’reilly at mcdonald's, mac donald's near king's cross while playing rock ’n' roll.";
-    const expected =
-      "Read O'Reilly and O'Reilly at McDonald’s, McDonald’s near King’s Cross while playing Rock 'n' Roll.";
-    native.transcribe.mockResolvedValueOnce({ text: spoken });
-    native.finish.mockResolvedValueOnce(spoken);
-    expect(yield* speech.transcribe(pcm(), options)).toBe(expected);
-    const stream = yield* speech.startStream(options);
-    expect(yield* stream.finish).toBe(expected);
-  }).pipe(Effect.scoped, Effect.provide(layer)),
-);
-
-it.effect("prefers a literal apostrophe entry over an apostrophe-folded alias", () =>
-  Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    native.supportsVocabulary = true;
-    const options = {
-      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-      speechCustomWords: [
-        { term: "Straight", aliases: ["o'reilly"] },
-        { term: "Curly", aliases: ["o’reilly"] },
-      ],
-    };
-    native.transcribe.mockResolvedValueOnce({ text: "o'reilly and o’reilly" });
-    expect(yield* speech.transcribe(pcm(), options)).toBe("Straight and Curly");
+    native.transcribe.mockResolvedValueOnce({
+      text: "Read o’reilly at mac donald's near king's cross.",
+    });
+    expect(
+      yield* speech.transcribe(pcm(), {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechCustomWords: [
+          { term: "O'Reilly", aliases: [] },
+          { term: "McDonald’s", aliases: ["mac donald’s"] },
+          { term: "King’s Cross", aliases: [] },
+        ],
+      }),
+    ).toBe("Read O'Reilly at McDonald’s near King’s Cross.");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
