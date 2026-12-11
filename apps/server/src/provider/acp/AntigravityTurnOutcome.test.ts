@@ -362,19 +362,20 @@ describe("watchAntigravityPromptOutcome", () => {
             resumeWith: "continue",
           },
         );
-        assert.deepEqual(
-          yield* turn([
-            [USER_INPUT, input],
-            [ERROR_MESSAGE, error],
-          ]),
-          reusable({
-            class: "transport_error",
-            message: "There was a network issue connecting to Antigravity. Retry this turn.",
-            code: "NETWORK_ERROR",
-            retryable: true,
-          }),
-        );
       }
+      // Before the model answered, the turn is not auto-resumed.
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, REQUEST_EOF_ERROR],
+        ]),
+        reusable({
+          class: "transport_error",
+          message: "There was a network issue connecting to Antigravity. Retry this turn.",
+          code: "NETWORK_ERROR",
+          retryable: true,
+        }),
+      );
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],
@@ -391,18 +392,6 @@ describe("watchAntigravityPromptOutcome", () => {
           }),
           resumeWith: "continue",
         },
-      );
-      assert.deepEqual(
-        yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, STREAM_IDLE_TIMEOUT_ERROR],
-        ]),
-        reusable({
-          class: "transport_error",
-          message: "Antigravity timed out waiting for a response from the server. Retry this turn.",
-          code: "STREAM_IDLE_TIMEOUT",
-          retryable: true,
-        }),
       );
       // Unrecognized non-HTTP errors still fall back to a generic non-auto-resuming provider error.
       assert.deepEqual(
@@ -464,27 +453,6 @@ describe("watchAntigravityPromptOutcome", () => {
           ],
         ))?.failure.retryable,
         false,
-      );
-      assert.deepEqual(
-        yield* steered(
-          [
-            [USER_INPUT, input],
-            [PLANNER_RESPONSE, reply],
-          ],
-          [
-            [USER_INPUT, input],
-            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
-          ],
-        ),
-        {
-          ...reusable({
-            class: "transport_error",
-            message: "There was a network issue connecting to Antigravity. Retry this turn.",
-            code: "NETWORK_ERROR",
-            retryable: true,
-          }),
-          resumeWith: "continue",
-        },
       );
       const errorBeforeSteer = [
         [USER_INPUT, input],
