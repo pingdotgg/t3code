@@ -3121,6 +3121,33 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.orElseSucceed(() => false),
     );
 
+  // The status fetch does not prune, so the tracking ref outlives a branch deleted elsewhere.
+  // Only the remote saying the branch is missing counts: an unreachable remote proves nothing.
+  const remoteBranchGone = Effect.fn("GitVcsDriver.pushCurrentBranch.remoteBranchGone")(
+    function* (cwd: string, remoteName: string, branchName: string) {
+      const result = yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.pushCurrentBranch.remoteBranchGone",
+        cwd,
+        [
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          "--",
+          remoteName,
+          `+refs/heads/${branchName}:refs/remotes/${remoteName}/${branchName}`,
+        ],
+        { timeoutMs: FETCH_REMOTE_TIMEOUT_MS, allowNonZeroExit: true },
+      );
+      return (
+        result.exitCode !== 0 &&
+        result.stderr
+          .split(/\r?\n/)
+          .includes(`fatal: couldn't find remote ref refs/heads/${branchName}`)
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   // A fetch reads only the remote's first url, while a push writes every push URL (pushurl, else
   // each url). A fetched ref is evidence of the push destination only when those are the same one.
   const pushesOnlyToFetchUrl = Effect.fn("GitVcsDriver.pushesOnlyToFetchUrl")(
@@ -5460,7 +5487,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (
           !destination ||
           (destination.upstream?.remoteName !== "." &&
-            (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)))
+            (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
+            !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName)))
         ) {
           return {
             status: "skipped_up_to_date" as const,
