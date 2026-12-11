@@ -1937,6 +1937,8 @@ export interface PullRequestDeploymentCommentsRepositoryPullRequestCommentsNodes
 
 /** The connection type for IssueComment. */
 export const PullRequestDeploymentCommentsRepositoryPullRequestCommentsIssueCommentConnection = Schema.Struct({
+  /** Information to aid in pagination. */
+  pageInfo: ContextsPageInfoPageInfo,
   /** A list of nodes. */
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestDeploymentCommentsRepositoryPullRequestCommentsNodesIssueComment)))
 })
@@ -1964,17 +1966,19 @@ export const PullRequestDeploymentComments = GraphQL.query("PullRequestDeploymen
     variables: [
       { name: "owner", body: "String!" },
       { name: "name", body: "String!" },
-      { name: "number", body: "Int!" }
+      { name: "number", body: "Int!" },
+      { name: "after", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){headRefOid comments(last:100){nodes{author{__typename login}body updatedAt isMinimized}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){headRefOid comments(first:100 after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{author{__typename login}body updatedAt isMinimized}}}}"] }
     ],
     fragments: []
   },
   variables: {
     owner: Schema.String,
     name: Schema.String,
-    number: Shared.Int
+    number: Shared.Int,
+    after: Schema.optional(Schema.NullOr(Schema.String))
   },
   result: Schema.Struct({
     /** Lookup a given repository by the owner and repository name. */

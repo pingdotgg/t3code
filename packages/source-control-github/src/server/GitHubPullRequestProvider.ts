@@ -334,8 +334,11 @@ export const make = Effect.gen(function* () {
       cause: error,
     });
 
-  const readChecks = (input: ProviderRepositoryRef & { readonly number: number }) =>
-    cli.getPullRequestDetail(input).pipe(
+  const readChecks = (
+    input: ProviderRepositoryRef & { readonly number: number },
+    includeDeploymentComments = false,
+  ) =>
+    cli.getPullRequestDetail({ ...input, includeDeploymentComments }).pipe(
       Effect.flatMap((pullRequest) =>
         (pullRequest.state !== "open"
           ? Effect.succeed({
@@ -514,7 +517,7 @@ export const make = Effect.gen(function* () {
       ),
 
     getChangeRequest: (input) =>
-      readChecks(input).pipe(
+      readChecks(input, true).pipe(
         Effect.map((pullRequest): ProviderChangeRequestDetail => ({
           ...pullRequest,
           author: withAvatar(pullRequest.author, new Map<string, string>(), input.host),

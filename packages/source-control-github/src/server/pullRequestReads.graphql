@@ -692,11 +692,20 @@ query PullRequestSourceBranch($repositoryId: ID!, $ref: String!) {
   }
 }
 
-query PullRequestDeploymentComments($owner: String!, $name: String!, $number: Int!) {
+query PullRequestDeploymentComments(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $after: String
+) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       headRefOid
-      comments(last: 100) {
+      comments(first: 100, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
         nodes {
           author {
             __typename

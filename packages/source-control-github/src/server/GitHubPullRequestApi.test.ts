@@ -2824,14 +2824,102 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("reads Cloudflare comment previews only when native deployment URLs are absent", () =>
+  it.effect("keeps PR details and checks when only deployment fields are refused", () =>
     Effect.gen(function* () {
-      const head = "92c910f55241e4da884825391c21e18ca754f9cb";
-      const commits = (deployments: ReadonlyArray<Record<string, unknown>>) => ({
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const answer = coreResponse({
+        baseRef: { compare: null },
+        commits: {
+          nodes: [
+            {
+              commit: {
+                deployments: null,
+                statusCheckRollup: {
+                  contexts: {
+                    nodes: [
+                      checkRun({ name: "build", status: "COMPLETED", conclusion: "SUCCESS" }),
+                    ],
+                    pageInfo: lastPage,
+                  },
+                },
+              },
+            },
+          ],
+        },
+      });
+      for (const type of ["FORBIDDEN", "NOT_FOUND"]) {
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              encodeJson({
+                ...answer,
+                errors: [
+                  unresolvedPullRef,
+                  {
+                    type,
+                    message: "Deployment unavailable",
+                    path: [
+                      "repository",
+                      "pullRequest",
+                      "commits",
+                      "nodes",
+                      0,
+                      "commit",
+                      "deployments",
+                    ],
+                  },
+                ],
+              }),
+            ),
+          ),
+        );
+        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(detail.number).toBe(7);
+        expect(detail.deployments).toEqual([]);
+        expect(detail.checks[0]?.status).toBe("success");
+      }
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson({
+              ...answer,
+              errors: [
+                {
+                  type: "FORBIDDEN",
+                  message: "Core field unavailable",
+                  path: ["repository", "pullRequest", "body"],
+                },
+              ],
+            }),
+          ),
+        ),
+      );
+      const refused = yield* cli.getPullRequestDetail(pullRequestInput).pipe(Effect.result);
+      expect(Result.isFailure(refused)).toBe(true);
+    }),
+  );
+
+  const deploymentHead = "92c910f55241e4da884825391c21e18ca754f9cb";
+  const deploymentCore = () =>
+    coreResponse({
+      headRefOid: deploymentHead,
+      commits: {
         nodes: [
           {
             commit: {
-              deployments: { nodes: deployments },
+              deployments: {
+                nodes: [
+                  {
+                    environment: "Preview",
+                    createdAt: "2026-12-11T12:00:00Z",
+                    latestStatus: {
+                      state: "SUCCESS",
+                      environmentUrl: "https://native.example.com",
+                      logUrl: null,
+                    },
+                  },
+                ],
+              },
               statusCheckRollup: {
                 contexts: {
                   nodes: [
@@ -2847,76 +2935,124 @@ layer("GitHubPullRequestApi.layer", (it) => {
             },
           },
         ],
-      });
-      const body = `[cloudflare-bot-data]: #${Buffer.from(JSON.stringify({ version: 2, worker_name: "werkstack", rows: [{ commit_hash: head, status: "Deployed", deployment_urls: ["https://preview.example.com"] }] })).toString("base64")}`;
-      const commentsResponse = (headRefOid: string) =>
-        encodeJson({
-          data: {
-            repository: {
-              pullRequest: {
-                headRefOid,
-                comments: {
-                  nodes: [
-                    {
-                      author: { __typename: "Bot", login: "cloudflare-workers-and-pages" },
-                      body,
-                      updatedAt: "2026-12-11T12:00:00Z",
-                      isMinimized: false,
-                    },
-                  ],
-                },
-              },
-            },
+      },
+    });
+  const deploymentComment = {
+    author: { __typename: "Bot", login: "cloudflare-workers-and-pages" },
+    body: `[cloudflare-bot-data]: #${Buffer.from(JSON.stringify({ version: 2, worker_name: "werkstack", rows: [{ commit_hash: deploymentHead, status: "Deployed", deployment_urls: ["https://preview.example.com"] }] })).toString("base64")}`,
+    updatedAt: "2026-12-11T12:00:00Z",
+    isMinimized: false,
+  };
+  const deploymentCommentsPage = (
+    nodes: ReadonlyArray<Record<string, unknown>>,
+    endCursor: string | null = null,
+    headRefOid = deploymentHead,
+  ) =>
+    encodeJson({
+      data: {
+        repository: {
+          pullRequest: {
+            headRefOid,
+            comments: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } },
           },
-        });
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      for (const observedHead of [head, "a".repeat(40)]) {
+        },
+      },
+    });
+
+  it.effect(
+    "keeps early Cloudflare previews on busy mixed-hosting PRs and scopes their short cache",
+    () =>
+      Effect.gen(function* () {
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const input = { ...pullRequestInput, includeDeploymentComments: true };
+        const other = {
+          ...deploymentComment,
+          author: { __typename: "User", login: "someone" },
+          body: "Discussion",
+        };
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(deploymentCore()))));
         mockedExecute.mockReturnValueOnce(
           Effect.succeed(
-            output(encodeJson(coreResponse({ headRefOid: head, commits: commits([]) }))),
-          ),
-        );
-        mockedExecute.mockReturnValueOnce(Effect.succeed(output(commentsResponse(observedHead))));
-        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
-        expect(detail.deployments).toEqual(
-          observedHead === head
-            ? [
-                {
-                  environment: "Preview – werkstack",
-                  state: "success",
-                  url: "https://preview.example.com/",
-                  logUrl: null,
-                },
-              ]
-            : [],
-        );
-      }
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(
-          output(
-            encodeJson(
-              coreResponse({
-                headRefOid: head,
-                commits: commits([
-                  {
-                    environment: "Preview",
-                    createdAt: "2026-12-11T12:00:00Z",
-                    latestStatus: {
-                      state: "SUCCESS",
-                      environmentUrl: "https://native.example.com",
-                      logUrl: null,
-                    },
-                  },
-                ]),
-              }),
+            output(
+              deploymentCommentsPage(
+                [deploymentComment, ...Array.from({ length: 99 }, () => other)],
+                "after-first",
+              ),
             ),
           ),
-        ),
-      );
-      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
-      expect(detail.deployments[0]?.url).toBe("https://native.example.com");
-      expect(variablesOf("PullRequestDeploymentComments")).toHaveLength(2);
-    }),
+        );
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(output(deploymentCommentsPage(Array.from({ length: 20 }, () => other)))),
+        );
+        const detail = yield* cli.getPullRequestDetail(input);
+        expect(detail.deployments.map(({ environment, url }) => [environment, url])).toEqual([
+          ["Preview – werkstack", "https://preview.example.com/"],
+          ["Preview", "https://native.example.com"],
+        ]);
+        expect(
+          variablesOf("PullRequestDeploymentComments").map((variables) => variables["after"]),
+        ).toEqual([null, "after-first"]);
+
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(deploymentCore()))));
+        expect((yield* cli.getPullRequestDetail(input)).deployments).toEqual(detail.deployments);
+        expect(variablesOf("PullRequestDeploymentComments")).toHaveLength(2);
+
+        mockedCredential.mockReturnValue(
+          Effect.succeed({ token: Redacted.make("other-token"), fingerprint: "other-credential" }),
+        );
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(deploymentCore()))));
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(deploymentCommentsPage([]))));
+        expect(
+          (yield* cli.getPullRequestDetail(input)).deployments.map(
+            (deployment) => deployment.environment,
+          ),
+        ).toEqual(["Preview"]);
+        expect(variablesOf("PullRequestDeploymentComments")).toHaveLength(3);
+
+        yield* TestClock.adjust("31 seconds");
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(deploymentCore()))));
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(output(deploymentCommentsPage([deploymentComment], null, "a".repeat(40)))),
+        );
+        expect(
+          (yield* cli.getPullRequestDetail(input)).deployments.map(
+            (deployment) => deployment.environment,
+          ),
+        ).toEqual(["Preview"]);
+        expect(variablesOf("PullRequestDeploymentComments")).toHaveLength(4);
+
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(deploymentCore()))));
+        yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(variablesOf("PullRequestDeploymentComments")).toHaveLength(4);
+      }),
+  );
+
+  it.effect(
+    "keeps a successful detail read when optional deployment comments exhaust the quota",
+    () =>
+      Effect.gen(function* () {
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(deploymentCore()))));
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              '{"message":"API rate limit exceeded"}',
+              false,
+              false,
+              { "retry-after": "60" },
+              429,
+            ),
+          ),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const detail = yield* cli.getPullRequestDetail({
+          ...pullRequestInput,
+          host: "deployments-rate.test",
+          includeDeploymentComments: true,
+        });
+        expect(detail.number).toBe(7);
+        expect(detail.checks[0]?.status).toBe("success");
+        expect(detail.deployments[0]?.url).toBe("https://native.example.com");
+      }),
   );
 
   const unresolvedCore = {
