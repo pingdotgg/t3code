@@ -467,7 +467,9 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     }
     const accessible =
       kind === "image"
-        ? m(msg`Image attachment, ${{ name: label }}, ${{ size }}`)
+        ? suffix === null
+          ? m(msg`Image attachment, ${{ name: label }}, ${{ size }}`)
+          : m(msg`Image attachment, ${{ name: label }}, ${{ size }}, ${{ status: suffix }}`)
         : retries
           ? m(msg`Retry upload for ${{ name: label }}`)
           : record.video === true

@@ -51,7 +51,10 @@ it("a machine chip draws its machine kind's glyph, as apps/web's EnvironmentMach
   assert.strictEqual(drawn("mac-mini")?.getAttribute("stroke-width"), "1.75");
 });
 
-const drawnFile = (file: Omit<PromptEditorRecord, "contextId" | "title" | "previewUrl">) => {
+const drawnFile = (
+  file: Omit<PromptEditorRecord, "contextId" | "title" | "previewUrl">,
+  kind = "file",
+) => {
   const events: Array<ChipEvent> = [];
   const context: ChipContext = {
     state: () => ({
@@ -68,7 +71,7 @@ const drawnFile = (file: Omit<PromptEditorRecord, "contextId" | "title" | "previ
   };
   const node = {
     type: { name: "composer-context-reference" },
-    attrs: { kind: "file", contextId: "file-1", label: "logo.svg" },
+    attrs: { kind, contextId: "file-1", label: "logo.svg" },
     nodeSize: 1,
   };
   const props = { node, getPos: () => 0 } as unknown as NodeViewRendererProps;
@@ -91,6 +94,14 @@ it("a failed file chip offers the retry and keeps its upload status", () => {
   const { chip } = drawnFile({ size: "1 KB", upload: "failed", uploadError: "offline" });
   assert.strictEqual(chip.getAttribute("aria-label"), "Retry upload for logo.svg, upload failed");
   assert.strictEqual(chip.dataset.state, "invalid");
+});
+
+it("a failed image chip keeps its upload status in its accessible label, as apps/web (#53713)", () => {
+  const { chip } = drawnFile({ size: "1 KB", upload: "failed" }, "image");
+  assert.strictEqual(
+    chip.getAttribute("aria-label"),
+    "Image attachment, logo.svg, 1 KB, upload failed",
+  );
 });
 
 it.live("a pull request chip opens its pull request and asks for its card, as apps/web", () =>
