@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
+
 import { act, render, type Screen } from "../../test/render";
 import type { PullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { PULL_REQUEST_SAVED_VIEWS } from "./pullRequest/pullRequestSavedViews";
@@ -118,5 +120,27 @@ describe("SavedViewsMenu", () => {
     await openMenu(screen);
     await choose("Delete view");
     expect(storedViews().map((view) => view.id)).toEqual(["authored"]);
+  });
+
+  it("lays a right-to-left view name out right to left, so the cut trigger keeps its opening words", async () => {
+    using fixture = setup();
+    const name = "مراجعة طلبات الدمج المفتوحة للفريق";
+    localStorage.setItem(
+      PULL_REQUEST_SAVED_VIEWS_KEY,
+      JSON.stringify([{ id: "arabic", name, preferences: reviewing }]),
+    );
+    await using screen = await render(fixture.menu());
+    const label = [...screen.container.querySelectorAll<HTMLElement>("button span.truncate")].find(
+      (element) => element.textContent === name,
+    )!;
+    expect(label).toBeDefined();
+    expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+    const range = document.createRange();
+    range.setStart(label.firstChild!, 0);
+    range.setEnd(label.firstChild!, "مراجعة".length);
+    const word = range.getBoundingClientRect();
+    const box = label.getBoundingClientRect();
+    expect(word.left).toBeGreaterThanOrEqual(box.left - 0.5);
+    expect(word.right).toBeLessThanOrEqual(box.right + 0.5);
   });
 });
