@@ -64,7 +64,7 @@ import {
 } from "./workflows/fileTitleMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { OpenFileInEditor, workspaceHostPath } from "./files/fileActions.ts";
-import { CopyText } from "./panel/clipboard.ts";
+import { CopyTextReportingFailure } from "./panel/clipboard.ts";
 import { RowContextMenu } from "./pullRequest/listShared.ts";
 import * as FilesApi from "../services/FilesApi.ts";
 import { WorkflowFilterSelect } from "./workflows/WorkflowFilterSelect.ts";
@@ -1454,10 +1454,21 @@ const WorkflowsViewBase = Html.component({
       const actions = fileTitleMenuActions(configOf($.queries, $.props.environmentId));
       const action = fileTitleMenuAction(value, actions);
       if (action === null) return step;
-      if (action._tag === "copy") {
-        return step.run(CopyText.make({ text: workspaceHostPath(menu.directory, file) }));
-      }
       const m = messagesFor($.reads.i18n.locale);
+      if (action._tag === "copy") {
+        return step.run(
+          CopyTextReportingFailure.make({ text: workspaceHostPath(menu.directory, file) }).pipe(
+            Command.map((failure) =>
+              failure === null
+                ? Component.noop
+                : WorkflowsMessage.FailedFileTitleMenuAction({
+                    title: m(msg("Failed to copy path")),
+                    message: m(failure),
+                  }),
+            ),
+          ),
+        );
+      }
       const title =
         value === "open"
           ? m(msg("Could not open file"))

@@ -17,6 +17,7 @@ import { parseUrl } from "@t3tools/shared/url";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { writeClipboardText } from "../../../lib/clipboardText.ts";
 import type { Renderer, RendererCallbacks } from "./pages.ts";
 import {
   contains,
@@ -997,7 +998,7 @@ function mountGrid(
       .call("copy", { sheet, range: cells }, { signal: controller.signal })
       .then((text) => {
         if (text === undefined) throw new Error("No cells");
-        return navigator.clipboard.writeText(text);
+        return writeClipboardText(text);
       })
       .catch(() => {
         if (!controller.signal.aborted)

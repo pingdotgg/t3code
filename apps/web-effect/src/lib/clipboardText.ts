@@ -1,13 +1,21 @@
+import * as Schema from "effect/Schema";
+
 /**
  * apps/web's writeTextToClipboard: the async clipboard, or on plain http (a LAN or tailnet origin,
  * which has none) a copy command on a hidden textarea.
  */
+/** The page has neither the async clipboard nor a working copy command. */
+export class ClipboardUnavailableError extends Schema.TaggedError<ClipboardUnavailableError>()(
+  "ClipboardUnavailableError",
+  {},
+) {}
+
 export const writeClipboardText = (text: string): Promise<void> => {
   const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
   if (typeof clipboard?.writeText === "function") return clipboard.writeText(text);
   return copyWithCommand(text)
     ? Promise.resolve()
-    : Promise.reject(new Error("Clipboard API unavailable."));
+    : Promise.reject(new ClipboardUnavailableError());
 };
 
 const copyWithCommand = (text: string): boolean => {

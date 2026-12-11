@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 
-import { writeClipboardText } from "./clipboardText.ts";
+import { ClipboardUnavailableError, writeClipboardText } from "./clipboardText.ts";
 
 it("copies over plain http, which has no async clipboard, as apps/web (#52314, #52413)", async () => {
   const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard");
@@ -22,6 +22,18 @@ it("copies over plain http, which has no async clipboard, as apps/web (#52314, #
     expect(document.querySelector("textarea")).toBeNull();
   } finally {
     focused.remove();
+    Reflect.deleteProperty(navigator, "clipboard");
+    if (original) Object.defineProperty(Navigator.prototype, "clipboard", original);
+  }
+});
+
+it("rejects as unavailable when plain http also refuses the copy command, as apps/web (#52360)", async () => {
+  const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+  using _execCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
+  try {
+    await expect(writeClipboardText("text")).rejects.toBeInstanceOf(ClipboardUnavailableError);
+  } finally {
     Reflect.deleteProperty(navigator, "clipboard");
     if (original) Object.defineProperty(Navigator.prototype, "clipboard", original);
   }
