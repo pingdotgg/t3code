@@ -23384,5 +23384,17 @@
       }
     ],
     ")"
+  ],
+  "6cf5b9dbed4c9ccb": "Nenhum chat novo para importar",
+  "4e7908fd2b66ba13": "Histórico de chats",
+  "37a2e1be2dcc287f": "Importar histórico de chats",
+  "5621c5830ae8b71c": [
+    "Importe os chats do ",
+    ["claude"],
+    ", ",
+    ["codex"],
+    " e ",
+    ["pi"],
+    " deste projeto dos últimos 30 dias."
   ]
 }

@@ -55,6 +55,7 @@ import {
   ProjectFaviconPickerDialog,
 } from "./ProjectFaviconPickerDialog";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
+import { ProjectChatImportRow } from "./ProjectChatImportRow";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
@@ -647,6 +648,7 @@ function ProjectDetail({
               </div>
             }
           />
+          <ProjectChatImportRow members={group.memberProjects} disabled={!canEditGroup} />
           {canOrganize ? (
             <>
               <SettingsRow

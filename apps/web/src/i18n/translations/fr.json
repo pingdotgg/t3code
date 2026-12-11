@@ -23483,5 +23483,17 @@
       }
     ],
     ")"
+  ],
+  "6cf5b9dbed4c9ccb": "Aucune nouvelle conversation à importer",
+  "4e7908fd2b66ba13": "Historique des conversations",
+  "37a2e1be2dcc287f": "Importer l'historique",
+  "5621c5830ae8b71c": [
+    "Importez les conversations ",
+    ["claude"],
+    ", ",
+    ["codex"],
+    " et ",
+    ["pi"],
+    " de ce projet des 30 derniers jours."
   ]
 }

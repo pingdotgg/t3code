@@ -25018,5 +25018,17 @@
       }
     ],
     ")"
+  ],
+  "6cf5b9dbed4c9ccb": "Brak nowych czatów do zaimportowania",
+  "4e7908fd2b66ba13": "Historia czatów",
+  "37a2e1be2dcc287f": "Importuj historię czatów",
+  "5621c5830ae8b71c": [
+    "Zaimportuj czaty ",
+    ["claude"],
+    ", ",
+    ["codex"],
+    " i ",
+    ["pi"],
+    " tego projektu z ostatnich 30 dni."
   ]
 }
