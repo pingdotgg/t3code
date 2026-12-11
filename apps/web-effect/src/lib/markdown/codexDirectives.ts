@@ -185,16 +185,26 @@ export const artifactTemplateOf = (target: EventTarget | null): CodexArtifactTem
  * apps/web CodexArtifactTemplateCard: the template's kind, name and kind label, with "Use template"
  * when the thread can take the prompt.
  */
+const templateOfBlock = ({ dataset }: HTMLElement) =>
+  resolveCodexArtifactTemplate({
+    artifact_kind: dataset.artifactKind,
+    display_name: dataset.displayName,
+    gallery_kind: dataset.galleryKind,
+    skill_directory: dataset.skillDirectory,
+    skill_name: dataset.skillName,
+  });
+
+/** An undrawn template block as the text its card shows, as apps/web's copy of it. */
+export function artifactTemplateBlockText(block: HTMLElement, resolve: M): string {
+  const template = templateOfBlock(block);
+  return template === null
+    ? ""
+    : `${template.displayName} (${codexArtifactTemplatePresentationLabel(template.artifactKind, resolve)})`;
+}
+
 export function drawArtifactTemplates(root: ParentNode, resolve: M, usable: boolean) {
   for (const block of root.querySelectorAll<HTMLElement>("div[data-codex-artifact-template]")) {
-    const { dataset } = block;
-    const template = resolveCodexArtifactTemplate({
-      artifact_kind: dataset.artifactKind,
-      display_name: dataset.displayName,
-      gallery_kind: dataset.galleryKind,
-      skill_directory: dataset.skillDirectory,
-      skill_name: dataset.skillName,
-    });
+    const template = templateOfBlock(block);
     if (template === null) {
       block.remove();
       continue;

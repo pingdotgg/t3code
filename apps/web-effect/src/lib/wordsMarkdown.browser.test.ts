@@ -8,7 +8,7 @@ import { expect as expectElement } from "vite-plus/test";
 
 import { I18n } from "../i18n/I18n.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
-import { WordsMarkdown } from "./wordsMarkdown.ts";
+import { markdownPlainText, WordsMarkdown } from "./wordsMarkdown.ts";
 
 const Host = Html.component({
   name: "WordsMarkdownHost",
@@ -80,3 +80,18 @@ it.live("keeps the punctuation after a file chip on the chip's line, as apps/web
     ).toEqual([".", ","]);
   }),
 );
+
+it("reads inline HTML text run together and a Codex template as its card, as apps/web's minimap", () => {
+  expect(
+    markdownPlainText(
+      "Press <kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd>, then <b>`vp test`.</b>",
+      false,
+    ),
+  ).toBe("Press Ctrl+C, then vp test.");
+  expect(
+    markdownPlainText(
+      'See :codex-file-citation{path="/repo/src/app.ts" line_range_start="12"} and :codex-followup[**run** `vp test`]{prompt="Run the tests"}.\n\n::artifact-template{skill_name="artifact-template-hello-world" skill_directory="/skills/hello" display_name="Hello World" artifact_kind="document"}',
+      false,
+    ),
+  ).toBe("See app.ts and run vp test. Hello World (Document template)");
+});

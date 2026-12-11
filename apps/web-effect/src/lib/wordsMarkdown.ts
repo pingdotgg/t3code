@@ -95,6 +95,7 @@ import {
 import { replaceWithCitationCard } from "./markdown/citations.ts";
 import {
   ArtifactTemplate,
+  artifactTemplateBlockText,
   artifactTemplateOf,
   CODEX_DIRECTIVE_CANDIDATE,
   CODEX_DIRECTIVES,
@@ -393,6 +394,17 @@ const INLINE_PARENTS = new Set([
   "SPAN",
   "SUP",
   "SUB",
+  // Inline raw HTML the chat keeps.
+  "B",
+  "I",
+  "S",
+  "STRIKE",
+  "INS",
+  "KBD",
+  "Q",
+  "SAMP",
+  "TT",
+  "VAR",
 ]);
 
 function renderedText(node: Node): string {
@@ -404,6 +416,9 @@ function renderedText(node: Node): string {
   if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
   // Footnote markers and the footnote list are not part of the message's prose.
   if (node.hasAttribute("data-footnotes") || node.hasAttribute("data-footnote-ref")) return "";
+  if (node instanceof HTMLElement && node.hasAttribute("data-codex-artifact-template")) {
+    return artifactTemplateBlockText(node, mFallback);
+  }
   const text = [...node.childNodes]
     .map(renderedText)
     .join(INLINE_PARENTS.has(node.tagName) ? "" : " ");
