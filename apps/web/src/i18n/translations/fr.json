@@ -3657,7 +3657,6 @@
   "2623428ac6566efa": [["count"], " h"],
   "0494da6b334ce1dc": [["count"], " j"],
   "99176868269d7231": "Plus",
-  "d45dc451f6f567a2": "Organiser",
   "768276567a03861e": "Clore",
   "9d8419ae066f8832": "Réordonner",
   "a0e3354bdf2fe7d5": "Épingler",
@@ -23120,6 +23119,13 @@
     ["host"],
     " n’a pas accepté la connexion de cet appareil. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
   ],
+  "8342e3be5bb4c806": "Terminez la connexion dans le terminal.",
+  "d7a1456937180eea": "Saisissez vos identifiants pour continuer.",
+  "bee84fa7c1f543ec": ["Connecter ", ["provider"]],
+  "0f76020eb2fe072e": ["Se connecter à ", ["provider"]],
+  "879a3c0a70f2aa5e": "Méthode de connexion",
+  "22942b9942375098": "Continuer la connexion",
+  "ba58f96850068f18": "Annuler la connexion",
   "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
   "4e35f20768655e8d": "La session de l’environnement a expiré.",
   "3db2fe8775c0c11c": "La session de l’environnement a été révoquée.",
@@ -23448,13 +23454,6 @@
   "1d0c0c1419decff5": "Épingler",
   "aefb74928bd5de6a": "Clore",
   "4412f47232ce48f8": "Transférer",
-  "8342e3be5bb4c806": "Terminez la connexion dans le terminal.",
-  "d7a1456937180eea": "Saisissez vos identifiants pour continuer.",
-  "bee84fa7c1f543ec": ["Connecter ", ["provider"]],
-  "0f76020eb2fe072e": ["Se connecter à ", ["provider"]],
-  "879a3c0a70f2aa5e": "Méthode de connexion",
-  "22942b9942375098": "Continuer la connexion",
-  "ba58f96850068f18": "Annuler la connexion",
   "079c938b15263152": [
     [
       "count",
@@ -23464,5 +23463,7 @@
         "other": [["shown"], " fils avec une pull request"]
       }
     ]
-  ]
+  ],
+  "41c31c6ea26aba37": "Organiser",
+  "cdba86ce40c29852": "Transférer"
 }

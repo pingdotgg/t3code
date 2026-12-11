@@ -3669,7 +3669,6 @@
   "2623428ac6566efa": [["count"], " Std."],
   "0494da6b334ce1dc": [["count"], " T."],
   "99176868269d7231": "Mehr",
-  "d45dc451f6f567a2": "Anordnen",
   "768276567a03861e": "Erledigen",
   "9d8419ae066f8832": "Neu anordnen",
   "a0e3354bdf2fe7d5": "Anheften",
@@ -23083,6 +23082,13 @@
     ["host"],
     " hat die Anmeldung dieses Geräts nicht akzeptiert. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
   ],
+  "8342e3be5bb4c806": "Schließe die Anmeldung im Terminal ab.",
+  "d7a1456937180eea": "Gib deine Anmeldedaten ein, um fortzufahren.",
+  "bee84fa7c1f543ec": [["provider"], " verbinden"],
+  "0f76020eb2fe072e": ["Bei ", ["provider"], " anmelden"],
+  "879a3c0a70f2aa5e": "Anmeldemethode",
+  "22942b9942375098": "Anmeldung fortsetzen",
+  "ba58f96850068f18": "Anmeldung abbrechen",
   "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
   "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
   "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
@@ -23411,13 +23417,6 @@
   "1d0c0c1419decff5": "Anheften",
   "aefb74928bd5de6a": "Erledigen",
   "4412f47232ce48f8": "Übergeben",
-  "8342e3be5bb4c806": "Schließe die Anmeldung im Terminal ab.",
-  "d7a1456937180eea": "Gib deine Anmeldedaten ein, um fortzufahren.",
-  "bee84fa7c1f543ec": [["provider"], " verbinden"],
-  "0f76020eb2fe072e": ["Bei ", ["provider"], " anmelden"],
-  "879a3c0a70f2aa5e": "Anmeldemethode",
-  "22942b9942375098": "Anmeldung fortsetzen",
-  "ba58f96850068f18": "Anmeldung abbrechen",
   "079c938b15263152": [
     [
       "count",
@@ -23427,5 +23426,7 @@
         "other": [["shown"], " Threads mit Pull Request"]
       }
     ]
-  ]
+  ],
+  "41c31c6ea26aba37": "Organisieren",
+  "cdba86ce40c29852": "Übergeben"
 }
