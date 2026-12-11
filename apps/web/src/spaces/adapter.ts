@@ -19,6 +19,7 @@ import {
   isKnownSpaceBlock,
   isSpaceDatabaseBlock,
   isSpaceListItem,
+  isSpaceTableBlock,
   spaceBlockHoldsChildren,
   isSafeSpaceLink,
   joinSpaceTextBlocks,
@@ -910,6 +911,18 @@ export class SpaceEditorAdapter {
   }
   setCodeLanguage(id: SpaceBlockId, language: string): Command {
     return this.#attributeOf(id, "code", "language", language);
+  }
+  setTableHeaderRow(id: SpaceBlockId, headerRow: boolean): Command {
+    return (state, dispatch) => {
+      const entry = this.#selectedEntry(state, id);
+      if (!entry || !isSpaceTableBlock(entry.block) || entry.block.content.headerRow === headerRow)
+        return false;
+      const content = { ...entry.block.content, headerRow };
+      return this.#dispatch(
+        state.tr.setNodeMarkup(entry.pos, undefined, { block: { ...entry.block, content } }),
+        dispatch,
+      );
+    };
   }
 
   linkSelection(state: EditorState) {

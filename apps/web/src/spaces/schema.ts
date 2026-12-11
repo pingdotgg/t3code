@@ -3,7 +3,7 @@ import { m } from "~/i18n/messages";
 import { getSchema, Mark, Node, type Extensions } from "@tiptap/core";
 
 import type { SpaceBlock, SpaceKnownMark } from "@t2code/contracts/spaces";
-import { isKnownSpaceBlock } from "@t2code/client-runtime/spaces";
+import { isKnownSpaceBlock, isSpaceTableBlock } from "@t2code/client-runtime/spaces";
 
 const blockAttributes = () => ({ block: { default: null, rendered: false } });
 const listTypes = new Set(["bulleted_item", "numbered_item", "todo_item", "toggle"]);
@@ -156,6 +156,50 @@ export const spaceSchemaExtensions: Extensions = [
       "figure",
       { "data-space-block": (node.attrs.block as SpaceBlock).id },
       ["figcaption", {}, 0],
+    ],
+  }),
+  Node.create({
+    name: "spaceTable",
+    group: "spaceBlock",
+    content: "spaceTableRow+",
+    defining: true,
+    isolating: true,
+    addAttributes: blockAttributes,
+    renderHTML: ({ node }) => {
+      const block = node.attrs.block as SpaceBlock;
+      return [
+        "div",
+        {
+          "data-space-block": block.id,
+          "data-space-type": "table",
+          "data-header-row": String(isSpaceTableBlock(block) && block.content.headerRow),
+        },
+        ["table", {}, ["tbody", {}, 0]],
+      ];
+    },
+  }),
+  Node.create({ name: "spaceTableRow", content: "spaceTableCell+", renderHTML: () => ["tr", 0] }),
+  Node.create({
+    name: "spaceTableCell",
+    content: "inline*",
+    isolating: true,
+    whitespace: "pre",
+    renderHTML: () => ["td", { style: "white-space: pre-wrap" }, 0],
+  }),
+  Node.create({
+    name: "spaceToc",
+    group: "spaceBlock",
+    atom: true,
+    selectable: true,
+    isolating: true,
+    addAttributes: blockAttributes,
+    renderHTML: ({ node }) => [
+      "div",
+      {
+        "data-space-block": (node.attrs.block as SpaceBlock).id,
+        "data-space-type": "table_of_contents",
+        contenteditable: "false",
+      },
     ],
   }),
   Node.create({

@@ -116,6 +116,33 @@ describe("Markdown paste", () => {
     await expect.element(page.getByRole("heading", { name: "Plan" })).toBeVisible();
   });
 
+  it("pastes a Markdown table as a table block where the server stores tables, else as code", async () => {
+    const table = "| Name | Role |\n| --- | --- |\n| Ada | Maker |";
+    const on = vi.fn();
+    await using screen = await render(
+      <SpaceEditor
+        adapter={adapter([paragraph("first", "")])}
+        blockFeatures={{ tables: true }}
+        onBatch={on}
+      />,
+      { router: false },
+    );
+    await pasteInto(screen, { "text/plain": table });
+    await expect.element(page.getByRole("cell", { name: "Ada" })).toBeVisible();
+    expect(types(on)).toContain("table");
+    const off = vi.fn();
+    await using plain = await render(
+      <SpaceEditor adapter={adapter([paragraph("first", "")])} onBatch={off} />,
+      { router: false },
+    );
+    await pasteInto(plain, { "text/plain": table });
+    await expect
+      .element(plain.getByRole("combobox", { name: "Code language: Markdown" }))
+      .toBeVisible();
+    expect(types(off)).toEqual(expect.arrayContaining(["code"]));
+    expect(types(off)).not.toContain("table");
+  });
+
   it("pastes plain text for a single line", async () => {
     const onBatch = vi.fn();
     await using screen = await render(

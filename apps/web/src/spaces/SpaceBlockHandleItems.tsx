@@ -23,6 +23,7 @@ import { copyBlocksAsMarkdown } from "./spaceMarkdownLoader";
 import { askAgentAboutBlock, useCanAskAgent } from "./SpaceEditorAskAgent";
 import { TURN_INTO, canTurnInto, runTurnInto } from "./spaceEditorSupport";
 import { SyncedHandleItems } from "./synced/SyncedHandleItems";
+import { TableHandleItems } from "./tables/TableHandleItems";
 
 /** The block handle menu for every block that is not a database. New block items go here. */
 export function SpaceBlockHandleItems({
@@ -93,7 +94,10 @@ export function SpaceBlockHandleItems({
           <MenuSeparator />
         </>
       ) : null}
-      {convertible ? (
+      {blockType === "table" ? (
+        <TableHandleItems editor={editor} adapter={adapter} blockId={blockId} can={can} run={run} />
+      ) : null}
+      {convertible && blockType !== "table" && blockType !== "table_of_contents" ? (
         <MenuSub>
           <MenuSubTrigger>
             <T>Turn into</T>

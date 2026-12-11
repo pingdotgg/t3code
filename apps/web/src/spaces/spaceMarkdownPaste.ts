@@ -28,7 +28,12 @@ function pasteAnchor(state: EditorState): SpaceBlockId | null {
  * including a refused placement or a converter still loading, falls through to the adapter's own
  * paste handling as text.
  */
-function pasteMarkdown(adapter: SpaceEditorAdapter, view: EditorView, event: ClipboardEvent) {
+function pasteMarkdown(
+  adapter: SpaceEditorAdapter,
+  view: EditorView,
+  event: ClipboardEvent,
+  tables: boolean,
+) {
   const markdown = loadedSpaceMarkdown();
   const data = event.clipboardData;
   if (!markdown || !data || data.getData(clipboardType) || data.files.length > 0) return false;
@@ -40,7 +45,7 @@ function pasteMarkdown(adapter: SpaceEditorAdapter, view: EditorView, event: Cli
     text.length > MAX_MARKDOWN_CHARS ||
     !markdown.looksLikeMarkdown(text) ||
     !(selection.empty || selection instanceof NodeSelection) ||
-    selection.$from.parent.type.name === "code"
+    ["code", "spaceTableCell"].includes(selection.$from.parent.type.name)
   )
     return false;
   const capacity = adapter.blockCapacity(state);
@@ -48,6 +53,7 @@ function pasteMarkdown(adapter: SpaceEditorAdapter, view: EditorView, event: Cli
   const { blocks, truncated } = markdown.spaceBlocksFromMarkdown(text, {
     mintId: () => adapter.newBlockId(),
     maxBlocks: capacity,
+    tables,
   });
   if (!adapter.insertBlocksAfter(blocks, pasteAnchor(state))(state, view.dispatch)) return false;
   if (truncated)
@@ -59,7 +65,10 @@ function pasteMarkdown(adapter: SpaceEditorAdapter, view: EditorView, event: Cli
 }
 
 /** Registered ahead of the adapter's own paste handling, like the media and synced paste. */
-export function spaceMarkdownPasteExtension(adapter: SpaceEditorAdapter) {
+export function spaceMarkdownPasteExtension(
+  adapter: SpaceEditorAdapter,
+  { tables }: { readonly tables: boolean },
+) {
   return Extension.create({
     name: "spaceMarkdownPaste",
     priority: 1000,
@@ -70,7 +79,7 @@ export function spaceMarkdownPasteExtension(adapter: SpaceEditorAdapter) {
           return {};
         },
         props: {
-          handlePaste: (view, event) => pasteMarkdown(adapter, view, event),
+          handlePaste: (view, event) => pasteMarkdown(adapter, view, event, tables),
           handleDOMEvents: {
             focus: (view) => {
               if (view.editable) void loadSpaceMarkdown();

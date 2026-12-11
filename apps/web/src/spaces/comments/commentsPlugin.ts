@@ -122,7 +122,12 @@ export function spaceCommentTarget(
   const { $from, $to, empty } = state.selection;
   const blockId = blockAtSelection(state);
   if (blockId === null) return null;
-  if (!empty && $from.sameParent($to) && $from.parent.isTextblock) {
+  if (
+    !empty &&
+    $from.sameParent($to) &&
+    $from.parent.isTextblock &&
+    $from.parent.type.name !== "spaceTableCell"
+  ) {
     const anchor = captureSpaceCommentRange(
       $from.parent.textContent,
       $from.parentOffset,

@@ -15,6 +15,7 @@ import { SpaceCodeBlockView } from "./SpaceCodeBlockView";
 import { SpaceTabsView } from "./tabs/SpaceTabsView";
 import { SyncedBlockView } from "./synced/SyncedBlockView";
 import { SyncedRefView } from "./synced/SyncedRefView";
+import { SpaceTocView } from "./toc/SpaceTocView";
 
 /** Node views that write to the page (callout icon, code language) reach the adapter here. */
 export const SpaceEditorAdapterContext = createContext<SpaceEditorAdapter | null>(null);
@@ -72,6 +73,14 @@ export function withSpaceNodeViews(extensions: Extensions): Extensions {
         return extension.extend({
           addNodeView: () =>
             ReactNodeViewRenderer(SyncedRefView, {
+              stopEvent: () => true,
+              ignoreMutation: () => true,
+            }),
+        });
+      case "spaceToc":
+        return extension.extend({
+          addNodeView: () =>
+            ReactNodeViewRenderer(SpaceTocView, {
               stopEvent: () => true,
               ignoreMutation: () => true,
             }),

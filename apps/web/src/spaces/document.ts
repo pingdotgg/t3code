@@ -5,6 +5,7 @@ import {
   isSpaceListItem,
   isSpaceSyncedBlock,
   isSpaceSyncedRef,
+  isSpaceTableOfContentsBlock,
   isSpaceTabPaneBlock,
   isSpaceTabsBlock,
   spaceBlockHoldsChildren,
@@ -21,6 +22,7 @@ import type {
 } from "@t2code/contracts/spaces";
 
 import { spaceSchema } from "./schema";
+import { isEditableSpaceTable, spaceTableContent, spaceTableNode } from "./tables/tableDocument";
 
 export interface SpaceEditorWindow extends SpaceBlockWindow {
   readonly committedIds?: readonly SpaceBlockId[];
@@ -68,6 +70,7 @@ export function spaceEditorRuns(block: SpaceBlock): SpaceRichText | null {
   return spaceBlockRuns(block);
 }
 export function canEditSpaceEditorBlock(block: SpaceBlock) {
+  if (block.type === "table") return isEditableSpaceTable(block);
   const runs = spaceEditorRuns(block);
   return (
     canEditSpaceBlock(block) &&
@@ -128,6 +131,8 @@ export function spaceBlockNode(
   if (!readOnly && isSpaceSyncedBlock(block))
     return schema.nodes.syncedBlock!.create(attrs, children);
   if (!readOnly && isSpaceSyncedRef(block)) return schema.nodes.syncedRef!.create(attrs);
+  if (!readOnly && isSpaceTableOfContentsBlock(block)) return schema.nodes.spaceToc!.create(attrs);
+  if (!readOnly && isEditableSpaceTable(block)) return spaceTableNode(block, schema);
   if (!readOnly && canEditSpaceEditorBlock(block) && mediaAssetId(block))
     return schema.nodes.spaceMedia!.create(attrs, richTextNodes(spaceEditorRuns(block)!, schema));
   if (!readOnly && canEditSpaceEditorBlock(block) && runs) {
@@ -214,6 +219,8 @@ function nodeRuns(node: ProseMirrorNode): SpaceRichText {
   return runs;
 }
 
+const LEAF_NODES = ["spaceAtom", "syncedRef", "spaceToc"];
+
 export function spaceDocumentBlocks(doc: ProseMirrorNode): readonly SpaceBlock[] {
   const result: SpaceBlock[] = [];
   const walk = (node: ProseMirrorNode, parentId: SpaceBlockId | null) => {
@@ -221,8 +228,10 @@ export function spaceDocumentBlocks(doc: ProseMirrorNode): readonly SpaceBlock[]
     if (!original?.id) throw new Error("Missing canonical block identity");
     let block = { ...original, parentId };
     const container = ["tabs", "tabPane", "syncedBlock"].includes(node.type.name);
-    if (node.type.name !== "spaceAtom" && node.type.name !== "syncedRef" && !container) {
-      if (node.type.name === "code") {
+    if (!LEAF_NODES.includes(node.type.name) && !container) {
+      if (node.type.name === "spaceTable") {
+        block = { ...block, content: spaceTableContent(node) };
+      } else if (node.type.name === "code") {
         const content = {
           text: node.textContent,
           language:

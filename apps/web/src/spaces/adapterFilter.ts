@@ -7,6 +7,7 @@ import {
   isSpaceDatabaseBlock,
   isSpaceSyncedBlock,
   isSpaceSyncedRef,
+  isSpaceTableBlock,
   isSpaceTabPaneBlock,
   isSpaceTabsBlock,
   mediaAssetId,
@@ -133,6 +134,7 @@ export function allowSpaceTransaction(tr: Transaction, ctx: SpaceTransactionCont
       isSpaceTabPaneBlock(mutation.block) ||
       isSpaceSyncedBlock(mutation.block) ||
       isSpaceSyncedRef(mutation.block) ||
+      isSpaceTableBlock(mutation.block) ||
       (isSpaceDatabaseBlock(mutation.block) &&
         isSameSpaceDatabaseBlock(
           mutation.block,

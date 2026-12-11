@@ -23,9 +23,12 @@ import { SpaceEditorAdapter } from "./adapter";
 import { spaceDocumentBlocks } from "./document";
 import type { SpaceEditorBridge } from "./editorBridge";
 
+const NO_SLASH_PARENTS = ["code", "spaceTableCell"];
+
 export function slashMatch(state: EditorState) {
   const { $from, empty } = state.selection;
-  if (!empty || !$from.parent.isTextblock || $from.parent.type.name === "code") return null;
+  if (!empty || !$from.parent.isTextblock || NO_SLASH_PARENTS.includes($from.parent.type.name))
+    return null;
   const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
   const match = /(?:^|\s)\/([^\s/]*)$/.exec(before);
   return match ? { from: $from.pos - match[1]!.length - 1, query: match[1]! } : null;

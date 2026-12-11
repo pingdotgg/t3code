@@ -335,3 +335,25 @@ html.dark {
   background-color: color-mix(in srgb, var(--primary) 8%, transparent);
   border-radius: 0.25rem;
 }
+
+[data-space-editor] [data-space-type="table"] {
+  overflow-x: auto;
+}
+[data-space-editor] [data-space-type="table"] table {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+[data-space-editor] [data-space-type="table"] td {
+  min-width: 8rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+[data-space-editor] [data-space-type="table"][data-header-row="true"] tr:first-child td {
+  font-weight: 600;
+  background: var(--muted);
+}
+[data-space-editor] [data-space-type="table_of_contents"].ProseMirror-selectednode nav {
+  outline: 2px solid var(--ring);
+}

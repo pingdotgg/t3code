@@ -419,7 +419,14 @@ function DocumentContent({
               images={spaceImages(registry)}
               current={canReadSource}
               renderChild={renderChild}
-              blockFeatures={{ tabs: capability?.features?.tabs === true, synced: syncedEnabled }}
+              blockFeatures={{
+                tabs: capability?.features?.tabs === true,
+                synced: syncedEnabled,
+                tableOfContents: capability?.features?.tableOfContents === true,
+                tables: capability?.features?.tables === true,
+                columns: capability?.features?.columns === true,
+                bookmarks: capability?.features?.bookmarks === true,
+              }}
               onCreatePage={
                 capability?.version === 2 && createPermission && !snapshot.metadata?.page.row
                   ? (blockId) => void createPage(blockId)

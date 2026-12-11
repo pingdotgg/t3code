@@ -24,17 +24,14 @@ import { SpaceDocumentSkeleton } from "./SpaceSkeletons";
 import { EditorSurface, EmbeddedSurface } from "./SpaceEditorSurface";
 import { syncedPasteExtension } from "./synced/syncedPaste";
 import { spaceMarkdownPasteExtension } from "./spaceMarkdownPaste";
+import { spaceTableKeymap } from "./tables/tableKeymap";
 import { setAgentHighlights, spaceAgentHighlightsExtension } from "./agentHighlights";
 import { AskAgentHint } from "./SpaceEditorAskAgent";
 import { SpaceEditorAdapterContext, withSpaceNodeViews } from "./spaceNodeViews";
 import { spaceCodeHighlight } from "./spaceCodeHighlight";
 import { editorCapabilities, type SpaceEditorParts } from "./spaceEditorSupport";
-import {
-  BubbleLayer,
-  SlashLayer,
-  type SlashDatabaseCreate,
-  type SpaceBlockFeatures,
-} from "./SpaceEditorLayers";
+import { BubbleLayer, SlashLayer } from "./SpaceEditorLayers";
+import type { SlashDatabaseCreate, SpaceBlockFeatures } from "./spaceSlashItems";
 import { SpaceMentionLayer } from "./SpaceMentionLayer";
 import { SpaceMediaIntake } from "./spaceMediaIntake";
 import { spaceMediaDropExtension } from "./spaceMediaDrop";
@@ -226,7 +223,10 @@ export function SpaceEditor({
       extensions: [
         ...(intake ? [spaceMediaDropExtension(intake)] : []),
         ...(!embedded && blockFeatures?.synced ? [syncedPasteExtension(adapter)] : []),
-        ...(embedded ? [] : [spaceMarkdownPasteExtension(adapter)]),
+        ...(embedded
+          ? []
+          : [spaceMarkdownPasteExtension(adapter, { tables: blockFeatures?.tables === true })]),
+        spaceTableKeymap,
         spaceAgentHighlightsExtension(),
         ...withSpaceNodeViews(adapter.extensions()),
         spacePlaceholder,

@@ -11,38 +11,15 @@ import {
   BoldIcon,
   ChevronDownIcon,
   CodeIcon,
-  Heading1Icon,
-  Heading2Icon,
-  Heading3Icon,
-  FileIcon,
-  FileTextIcon,
-  ImageIcon,
   ItalicIcon,
   LinkIcon,
-  ListIcon,
-  ListOrderedIcon,
-  ListCollapseIcon,
-  ListTodoIcon,
-  MessageSquareIcon,
   MessageSquarePlusIcon,
-  MinusIcon,
-  PanelTopIcon,
-  PilcrowIcon,
-  QuoteIcon,
-  RefreshCcwIcon,
-  SquareCodeIcon,
   PaletteIcon,
   StrikethroughIcon,
-  TableIcon,
   UnderlineIcon,
-  VideoIcon,
 } from "lucide-react";
 import { NodeSelection, type Command } from "@tiptap/pm/state";
-import {
-  SPACE_TEXT_COLORS,
-  type SpaceBlockId,
-  type SpaceDatabaseBlock,
-} from "@t2code/contracts/spaces";
+import { SPACE_TEXT_COLORS, type SpaceBlockId } from "@t2code/contracts/spaces";
 import { Input } from "~/components/ui/input";
 import { Button } from "~/components/ui/button";
 import {
@@ -58,7 +35,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { SpaceEditorAdapter } from "./adapter";
 import {
   slashMatch,
-  SlashItem,
   TURN_INTO,
   canTurnInto,
   runTurnInto,
@@ -68,27 +44,18 @@ import {
   runCommand,
   placeAt,
   fromNestedEditor,
+  type SlashItem,
   type SpaceEditorParts,
 } from "./spaceEditorSupport";
 import type { SpaceCommentsController } from "./comments/commentsController";
 import { spaceCommentBlockElement, spaceCommentTarget } from "./comments/commentsPlugin";
-import { insertTabs } from "./tabs/tabsCommands";
-import { insertSynced } from "./synced/syncedCommands";
-import { rootBlockIdAt } from "./spaceMediaDrop";
 import { AskAgentBubbleButton } from "./SpaceEditorAskAgent";
-import type { SpaceMediaChoice, SpaceMediaIntake } from "./spaceMediaIntake";
-
-/** Block kinds the connected environment can store; the slash menu offers only these. */
-export interface SpaceBlockFeatures {
-  readonly tabs?: boolean;
-  readonly synced?: boolean;
-}
-
-/** Asks the host to create a database, then to place its block with `place`. */
-export type SlashDatabaseCreate = (
-  place: (content: SpaceDatabaseBlock["content"]) => boolean,
-  kind?: "new" | "linked",
-) => void;
+import type { SpaceMediaIntake } from "./spaceMediaIntake";
+import {
+  spaceSlashItems,
+  type SlashDatabaseCreate,
+  type SpaceBlockFeatures,
+} from "./spaceSlashItems";
 
 export function BubbleLayer({
   editor,
@@ -349,164 +316,16 @@ export function SlashLayer({
     },
   });
   const run = (command: Command) => runCommand(editor, editable, command);
-  const convertTo =
-    (type: Parameters<SpaceEditorAdapter["convert"]>[1]) => (id: SpaceBlockId | null) => {
-      if (id && selectedBlock(editor.state)?.type !== type) run(adapter.convert(id, type));
-    };
-  const headingTo = (level: 1 | 2 | 3) => (id: SpaceBlockId | null) => {
-    const entry = TURN_INTO.find((item) => item.level === level);
-    if (id && entry) runTurnInto(editor, editable, adapter, id, entry);
-  };
-  const pickMedia = (choice: SpaceMediaChoice) => (id: SpaceBlockId | null) => {
-    const { selection, doc } = editor.state;
-    const anchorId = rootBlockIdAt(doc, selection.from);
-    const holder = selectedBlock(editor.state);
-    media?.pick(choice, {
-      anchorId,
-      emptyId:
-        holder?.type === "paragraph" &&
-        holder.id === id &&
-        holder.id === anchorId &&
-        selection.$from.parent.content.size === 0
-          ? holder.id
-          : null,
-    });
-  };
-  const allSlashItems: readonly SlashItem[] = [
-    {
-      label: gt`Text`,
-      icon: PilcrowIcon,
-      keywords: "paragraph plain",
-      apply: convertTo("paragraph"),
-    },
-    { label: gt`Heading 1`, icon: Heading1Icon, keywords: "h1 title", apply: headingTo(1) },
-    { label: gt`Heading 2`, icon: Heading2Icon, keywords: "h2 subtitle", apply: headingTo(2) },
-    { label: gt`Heading 3`, icon: Heading3Icon, keywords: "h3", apply: headingTo(3) },
-    {
-      label: gt`Bulleted list`,
-      icon: ListIcon,
-      keywords: "bullet ul",
-      apply: convertTo("bulleted_item"),
-    },
-    {
-      label: gt`Numbered list`,
-      icon: ListOrderedIcon,
-      keywords: "ordered ol",
-      apply: convertTo("numbered_item"),
-    },
-    {
-      label: gt`To-do`,
-      icon: ListTodoIcon,
-      keywords: "task checkbox todo",
-      apply: convertTo("todo_item"),
-    },
-    {
-      label: gt`Toggle list`,
-      icon: ListCollapseIcon,
-      keywords: "toggle collapse expand disclosure",
-      apply: convertTo("toggle"),
-    },
-    { label: gt`Quote`, icon: QuoteIcon, keywords: "blockquote", apply: convertTo("quote") },
-    {
-      label: gt`Callout`,
-      icon: MessageSquareIcon,
-      keywords: "note",
-      apply: convertTo("callout"),
-    },
-    {
-      label: gt`Code`,
-      icon: SquareCodeIcon,
-      keywords: "snippet",
-      apply: () => run(adapter.placeBlock("code")),
-    },
-    {
-      label: gt`Divider`,
-      icon: MinusIcon,
-      keywords: "separator hr line",
-      apply: () => run(adapter.placeBlock("divider")),
-    },
-    ...(media
-      ? [
-          {
-            label: gt`Image`,
-            icon: ImageIcon,
-            keywords: "picture photo screenshot",
-            apply: pickMedia("image"),
-          },
-          {
-            label: gt`PDF`,
-            icon: FileIcon,
-            keywords: "pdf document",
-            apply: pickMedia("pdf"),
-          },
-          {
-            label: gt`Video`,
-            icon: VideoIcon,
-            keywords: "video movie clip",
-            apply: pickMedia("video"),
-          },
-        ]
-      : []),
-    ...(blockFeatures?.tabs
-      ? [
-          {
-            label: gt`Tabs`,
-            icon: PanelTopIcon,
-            keywords: "tabs tab sections",
-            apply: (id: SpaceBlockId | null) => run(insertTabs(adapter, id)),
-          },
-        ]
-      : []),
-    ...(blockFeatures?.synced
-      ? [
-          {
-            label: gt`Synced block`,
-            icon: RefreshCcwIcon,
-            keywords: "synced sync mirror",
-            apply: (id: SpaceBlockId | null) => run(insertSynced(adapter, id)),
-          },
-        ]
-      : []),
-    ...(onCreatePage
-      ? [
-          {
-            label: gt`Page`,
-            icon: FileTextIcon,
-            keywords: "subpage new child",
-            apply: onCreatePage,
-          },
-        ]
-      : []),
-    ...(onCreateDatabase
-      ? [
-          {
-            label: gt`Database`,
-            icon: TableIcon,
-            keywords: "table board grid kanban",
-            apply: (id: SpaceBlockId | null) =>
-              onCreateDatabase(
-                (content) =>
-                  editable &&
-                  !editor.isDestroyed &&
-                  adapter.placeDatabase(id, content)(editor.state, editor.view.dispatch),
-              ),
-          },
-          {
-            label: gt`Linked view of database`,
-            icon: LinkIcon,
-            keywords: "database link view existing table board",
-            apply: (id: SpaceBlockId | null) =>
-              onCreateDatabase(
-                (content) =>
-                  editable &&
-                  !editor.isDestroyed &&
-                  adapter.placeDatabase(id, content)(editor.state, editor.view.dispatch),
-                "linked",
-              ),
-          },
-        ]
-      : []),
-  ];
+  const allSlashItems = spaceSlashItems(gt, {
+    editor,
+    adapter,
+    editable,
+    run,
+    onCreatePage,
+    onCreateDatabase,
+    blockFeatures,
+    media,
+  });
   const slashItems = slash
     ? allSlashItems.filter((item) =>
         `${item.label} ${item.keywords}`.toLowerCase().includes(slash.query.toLowerCase()),
