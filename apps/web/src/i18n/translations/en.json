@@ -21617,6 +21617,16 @@
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread with a pull request"],
+        "other": [["shown"], " threads with a pull request"]
+      }
+    ]
+  ],
   "0d3c18666db35887": ["Group actions for ", ["name"]],
   "fff4e0dabbb7668d": "New thread in group",
   "e63f39d2dec63ede": "Unpin group",

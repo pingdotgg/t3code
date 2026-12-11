@@ -21767,6 +21767,16 @@
   "a39800db88f2d5c6": ["Projektinställningar för ", ["project"]],
   "e2d530b6975f1016": "Stäng meddelandet om leverantörsuppdatering",
   "3cef7762c22f5fb1": "Stäng tills leverantörsstatusen ändras",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd med pull request"],
+        "other": [["shown"], " trådar med pull request"]
+      }
+    ]
+  ],
   "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
   "fff4e0dabbb7668d": "Ny tråd i gruppen",
   "e63f39d2dec63ede": "Lossa grupp",

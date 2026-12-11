@@ -21963,6 +21963,16 @@
   "a39800db88f2d5c6": ["Projekteinstellungen für ", ["project"]],
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " Thread mit Pull Request"],
+        "other": [["shown"], " Threads mit Pull Request"]
+      }
+    ]
+  ],
   "0d3c18666db35887": ["Gruppenaktionen für ", ["name"]],
   "fff4e0dabbb7668d": "Neuer Thread in Gruppe",
   "e63f39d2dec63ede": "Gruppe loslösen",
