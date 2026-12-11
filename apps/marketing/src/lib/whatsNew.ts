@@ -37,13 +37,16 @@ function mp4DurationSeconds(bytes: Uint8Array): number | null {
   return null;
 }
 
-/** Fails the build when a local asset is missing or over budget; remote assets are not checked. */
+/** Fails the build when an asset is remote, missing, or over budget. */
 function checkAsset(
   version: string,
   src: string,
   kind: "banner" | "image" | "video" | "poster",
 ): void {
-  if (/^[a-z]+:/i.test(src)) return;
+  // Remote files could change after the build, so their size and length cannot be held to budget.
+  if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(src)) {
+    throw new Error(`whats-new ${version}: ${src} must be a file under apps/marketing/public`);
+  }
   const path = `${PUBLIC_DIR}${src.replace(/^\//, "")}`;
   const bytes = NodeFS.statSync(path).size;
   const limit =

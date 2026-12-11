@@ -11,6 +11,9 @@ import { Atom } from "effect/reactivity";
 import { APP_VERSION } from "./branding";
 import { isElectron } from "./env";
 import { appAtomRegistry } from "./rpc/atomRegistry";
+import { useServerConfigs } from "./state/entities";
+import { usePrimaryEnvironmentId } from "./state/environments";
+import { PERSISTED_STATE_KEY } from "./uiStateStore";
 
 export const WHATS_NEW_SURFACE: WhatsNewSurface = isElectron ? "desktop" : "web";
 
@@ -51,6 +54,23 @@ function writeStorage(key: string, value: string): void {
   } catch {}
 }
 
+/**
+ * Read at startup, before this session persists any sidebar state: an install upgrading to the
+ * first build with this feature has no last-seen yet but already has its sidebar state.
+ */
+export const WHATS_NEW_EXISTING_INSTALL = readStorage(PERSISTED_STATE_KEY) !== null;
+
+/** An administrator who turns updates off also turns these fetches off. `known` waits for the policy. */
+export function useWhatsNewPolicy(): { readonly known: boolean; readonly off: boolean } {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const serverConfigs = useServerConfigs();
+  const config = primaryEnvironmentId === null ? null : serverConfigs.get(primaryEnvironmentId);
+  return {
+    known: config !== undefined,
+    off: config?.managedPolicy?.limits?.updates?.mode === "off",
+  };
+}
+
 export function readWhatsNewLastSeen(): string | null {
   return readStorage(WHATS_NEW_LAST_SEEN_KEY);
 }
@@ -66,7 +86,7 @@ function cachedManifest(url: string): WhatsNewManifest | undefined {
 
 let launchFetch: Promise<WhatsNewManifest | undefined> | undefined;
 
-/** One fetch per launch. A failure yields undefined, and the next launch tries again. */
+/** One successful fetch per launch. A failure yields undefined, and the next call tries again. */
 export function fetchWhatsNewManifest(url: string): Promise<WhatsNewManifest | undefined> {
   launchFetch ??= fetch(url, { credentials: "omit" })
     .then(async (response) => {
@@ -76,7 +96,11 @@ export function fetchWhatsNewManifest(url: string): Promise<WhatsNewManifest | u
       if (manifest) writeStorage(MANIFEST_CACHE_KEY, text);
       return manifest;
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .then((manifest) => {
+      if (manifest === undefined) launchFetch = undefined;
+      return manifest;
+    });
   return launchFetch;
 }
 

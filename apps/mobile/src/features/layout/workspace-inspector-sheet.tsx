@@ -1,10 +1,11 @@
-import { createContext, useRef, useState } from "react";
+import { createContext, useEffect, useRef, useState } from "react";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { PaneContext } from "../../components/ui/Pane";
 import { PaneSheet } from "../../components/ui/PaneSheet";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
 import { formSheetDetents } from "../../native/sheet-surface";
+import { holdWhatsNew } from "../updates/whatsNew";
 import { InspectorPanes } from "./inspector-host";
 import type { InspectorContent } from "./inspector-panes";
 
@@ -46,6 +47,8 @@ export function WorkspaceInspectorSheet(props: {
     afterClose.current = then ?? null;
     props.onClose();
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the what's new announcement, which lives outside React, that a sheet is up
+  useEffect(() => (presented.mounted ? holdWhatsNew() : undefined), [presented.mounted]);
   if (!presented.mounted) return null;
   return (
     <PaneSheet

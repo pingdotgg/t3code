@@ -48,6 +48,12 @@ function systemLocales(): ReadonlyArray<string> {
 let loaded: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let changedBeforeLoad = false;
+let foundSavedFile = false;
+
+/** Whether the first load found a preferences file, which a fresh install has not written yet. */
+export function hadSavedPreferences(): boolean {
+  return foundSavedFile;
+}
 
 function applyAndroidNav(preference: Preferences["androidNavigationStyle"]): void {
   if (Platform.OS !== "android") return;
@@ -65,6 +71,7 @@ export function loadPreferences(): Promise<void> {
     .readCacheFile(PREFERENCES_FILE)
     .catch(() => undefined)
     .then((raw) => {
+      foundSavedFile = raw !== undefined;
       if (!changedBeforeLoad) {
         const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
         if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);

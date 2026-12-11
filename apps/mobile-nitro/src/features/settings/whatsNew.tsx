@@ -1,14 +1,17 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import {
   decideMobileWhatsNewLaunch,
+  decideWhatsNewOpen,
   latestWhatsNewEntry,
   parseWhatsNewManifest,
+  withoutShownWhatsNewEntries,
   type WhatsNewEntry,
   type WhatsNewHighlight,
   type WhatsNewManifest,
+  type WhatsNewThreadState,
 } from "@t3tools/shared/whatsNew";
-import { T3UIKit } from "app-t3uikit";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -20,7 +23,13 @@ import { activeNavigationRouteAtom } from "../../navigation/rootNavigation.ts";
 import { isPresentedRoute } from "../../navigation/routePresentations.ts";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import { openUrl, t3Platform } from "../../platform/native.ts";
-import { loadPreferences, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  hadSavedPreferences,
+  loadPreferences,
+  preferencesAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -28,6 +37,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { nativePopupCountAtom, presentSheet as presentNativeSheet } from "../../ui/uikit.ts";
 import { VideoPlayerView } from "../../ui/VideoPlayerView.tsx";
 
 interface WhatsNewRequest {
@@ -38,10 +48,10 @@ interface WhatsNewRequest {
 
 const requestAtom = Atom.make<WhatsNewRequest | null>(null).pipe(Atom.keepAlive);
 let sheet: ViewController | undefined;
-let native: T3UIKit | undefined;
 let cachedManifest: WhatsNewManifest | undefined;
 let pending: { readonly request: WhatsNewRequest; readonly lastSeenEntry: string } | null = null;
-const uikit = () => (native ??= new T3UIKit());
+let watchedThread: { readonly key: string; readonly stop: () => void } | null = null;
+let opening: Promise<boolean> | undefined;
 
 async function fetchManifest(url: string): Promise<WhatsNewManifest | undefined> {
   try {
@@ -56,7 +66,10 @@ async function fetchManifest(url: string): Promise<WhatsNewManifest | undefined>
 }
 
 function presentSheet(request: WhatsNewRequest): void {
+  // Already up: swap its content instead of stacking (iOS) or replacing (Android) a second sheet.
+  const showing = appAtomRegistry.get(requestAtom) !== null;
   appAtomRegistry.set(requestAtom, request);
+  if (showing) return;
   if (sheet === undefined) {
     sheet = new ViewController();
     renderRoot(
@@ -66,7 +79,7 @@ function presentSheet(request: WhatsNewRequest): void {
       sheet,
     );
   }
-  uikit().presentSheet(
+  presentNativeSheet(
     sheet,
     mNow(msg("What's new")),
     "",
@@ -75,24 +88,63 @@ function presentSheet(request: WhatsNewRequest): void {
   );
 }
 
-/** Not over a presented route, and not over a thread that is mid-turn. */
-function canPresent(): boolean {
-  if (currentAppState() !== "active") return false;
-  const route = appAtomRegistry.get(activeNavigationRouteAtom);
-  if (route.name === null || isPresentedRoute(route.name)) return false;
-  if (route.threadRef === null) return true;
-  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(route.threadRef));
-  return !threadRuntimeIsActive(shell?.runtime);
+/** Re-decides when the thread on screen loads or finishes its turn, while a request waits. */
+function watchThread(ref: ScopedThreadRef | null): void {
+  const key = ref === null ? null : `${ref.environmentId}:${ref.threadId}`;
+  if (watchedThread?.key === key) return;
+  watchedThread?.stop();
+  watchedThread = null;
+  if (ref === null || key === null) return;
+  const stop = appAtomRegistry.subscribe(
+    environmentThreadShells.threadShellAtom(ref),
+    presentPending,
+  );
+  watchedThread = { key, stop };
 }
 
-function presentPending(): void {
-  if (pending === null || !canPresent()) return;
-  const { request, lastSeenEntry } = pending;
+/** Presented routes and native sheets or alerts count as popups. */
+function screenState(): { readonly popupOpen: boolean; readonly thread: WhatsNewThreadState } {
+  const route = appAtomRegistry.get(activeNavigationRouteAtom);
+  const popupOpen =
+    route.name === null ||
+    isPresentedRoute(route.name) ||
+    appAtomRegistry.get(nativePopupCountAtom) > 0;
+  watchThread(route.threadRef);
+  if (route.threadRef === null) return { popupOpen, thread: "none" };
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(route.threadRef));
+  const thread = !shell ? "loading" : threadRuntimeIsActive(shell.runtime) ? "busy" : "idle";
+  return { popupOpen, thread };
+}
+
+function consumePending(): void {
+  if (pending === null) return;
+  const { lastSeenEntry } = pending;
   pending = null;
+  watchThread(null);
   void savePreferences({
     whatsNewLastSeenAppVersion: t3Platform().appVersion(),
     whatsNewLastSeenEntry: lastSeenEntry,
   });
+}
+
+function presentPending(): void {
+  if (pending === null) return;
+  const preferences = readPreferences();
+  const decision = decideWhatsNewOpen({
+    enabled: preferences.whatsNewAfterUpdates,
+    lastSeen: preferences.whatsNewLastSeenAppVersion,
+    current: t3Platform().appVersion(),
+    appFocused: currentAppState() === "active",
+    ...screenState(),
+  });
+  if (decision === "wait") return;
+  if (decision === "drop") {
+    pending = null;
+    watchThread(null);
+    return;
+  }
+  const { request } = pending;
+  consumePending();
   presentSheet(request);
 }
 
@@ -106,6 +158,7 @@ async function checkWhatsNew(url: string): Promise<void> {
   const decision = decideMobileWhatsNewLaunch({
     lastSeenAppVersion: preferences.whatsNewLastSeenAppVersion ?? undefined,
     lastSeenEntry: preferences.whatsNewLastSeenEntry ?? undefined,
+    existingInstall: hadSavedPreferences(),
     currentAppVersion,
     manifest,
   });
@@ -127,21 +180,38 @@ async function checkWhatsNew(url: string): Promise<void> {
 /** App-lifetime: checks once per launch and presents when the app is free. */
 export function installWhatsNew(): () => void {
   void checkWhatsNew(WHATS_NEW_URL).catch(() => {});
-  const stopAppState = onAppStateChange(presentPending);
-  const stopRoute = appAtomRegistry.subscribe(activeNavigationRouteAtom, presentPending);
+  const stops = [
+    onAppStateChange(presentPending),
+    appAtomRegistry.subscribe(activeNavigationRouteAtom, presentPending),
+    appAtomRegistry.subscribe(nativePopupCountAtom, presentPending),
+    appAtomRegistry.subscribe(preferencesAtom, presentPending),
+  ];
   return () => {
-    stopAppState();
-    stopRoute();
+    for (const stop of stops) stop();
+    watchThread(null);
   };
 }
 
-/** The newest entry, for Settings. Resolves false when nothing could be loaded. */
-export async function openLatestWhatsNew(): Promise<boolean> {
+async function openLatest(): Promise<boolean> {
   const manifest = await fetchManifest(WHATS_NEW_URL);
   const entry = manifest && latestWhatsNewEntry(manifest, { surface: "mobile" });
   if (!manifest || !entry) return false;
+  if (pending !== null) {
+    // Seen by hand: what is left of the automatic request still shows later.
+    const rest = withoutShownWhatsNewEntries(pending.request, [entry]);
+    if (rest === null) consumePending();
+    else pending = { ...pending, request: { ...pending.request, ...rest } };
+  }
   presentSheet({ entries: [entry], truncated: false, releasesUrl: manifest.releasesUrl });
   return true;
+}
+
+/** The newest entry, for Settings. Repeated taps share one load. Resolves false when nothing loaded. */
+export function openLatestWhatsNew(): Promise<boolean> {
+  opening ??= openLatest().finally(() => {
+    opening = undefined;
+  });
+  return opening;
 }
 
 function MediaImage(props: {

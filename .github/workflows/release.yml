@@ -983,7 +983,7 @@ jobs:
         run: |
           draft_args=()
           # Older release refs predate the draft flag and would reject it.
-          if grep -q -- --whats-new-output scripts/generate-release-notes.ts; then
+          if grep -q '"whats-new-output"' scripts/generate-release-notes.ts; then
             draft_args=(--whats-new-output "$RUNNER_TEMP/whats-new-draft.json")
           fi
           node scripts/generate-release-notes.ts \

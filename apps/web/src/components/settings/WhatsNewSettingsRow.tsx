@@ -4,7 +4,12 @@ import { useState } from "react";
 
 import { WHATS_NEW_URL } from "~/branding";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { loadLatestWhatsNew, openWhatsNewDialog, WHATS_NEW_AFTER_UPDATES_KEY } from "~/whatsNew";
+import {
+  loadLatestWhatsNew,
+  openWhatsNewDialog,
+  useWhatsNewPolicy,
+  WHATS_NEW_AFTER_UPDATES_KEY,
+} from "~/whatsNew";
 
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -21,7 +26,8 @@ export function WhatsNewSettingsRow() {
     Schema.Boolean,
   );
   const [loading, setLoading] = useState(false);
-  if (WHATS_NEW_URL === null) return null;
+  const policy = useWhatsNewPolicy();
+  if (WHATS_NEW_URL === null || policy.off) return null;
   const url = WHATS_NEW_URL;
   const unavailable = gt`Could not load what's new`;
   const open = async () => {

@@ -1,12 +1,54 @@
 import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
 import { copyText as copyPlatformText } from "../platform/native.ts";
+import { appAtomRegistry } from "../state/registry.ts";
 
 let native: T3UIKit | undefined;
+
+/** Native sheets, action sheets, and alerts on screen, which navigation state cannot see. */
+export const nativePopupCountAtom = Atom.make(0).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:native-popups"),
+);
+
+function trackNativePopup(): () => void {
+  appAtomRegistry.update(nativePopupCountAtom, (count) => count + 1);
+  let open = true;
+  return () => {
+    if (!open) return;
+    open = false;
+    appAtomRegistry.update(nativePopupCountAtom, (count) => Math.max(0, count - 1));
+  };
+}
+
+/** See T3UIKit.presentSheet. Counted in `nativePopupCountAtom` until `onDismiss`. */
+export function presentSheet(
+  content: Parameters<T3UIKit["presentSheet"]>[0],
+  title: string,
+  searchPlaceholder: string,
+  onSearchTextChanged: (text: string) => void,
+  onDismiss: () => void,
+  onConfirm?: () => void,
+): void {
+  native ??= new T3UIKit();
+  const release = trackNativePopup();
+  native.presentSheet(
+    content,
+    title,
+    searchPlaceholder,
+    onSearchTextChanged,
+    () => {
+      release();
+      onDismiss();
+    },
+    onConfirm,
+  );
+}
 
 export function dismissKeyboard(): void {
   native ??= new T3UIKit();
@@ -29,7 +71,8 @@ export function chooseOption(
   options: ReadonlyArray<{ readonly title: string; readonly selected: boolean }>,
 ): Promise<number> {
   native ??= new T3UIKit();
-  return native.chooseOption(title, [...options]);
+  const release = trackNativePopup();
+  return native.chooseOption(title, [...options]).finally(release);
 }
 
 /** See T3UIKit.setAlertButtonTitles. */
@@ -106,11 +149,14 @@ export function showAlert(
   actions: ReadonlyArray<AlertAction> = [],
 ): Promise<number> {
   native ??= new T3UIKit();
-  return native.alert(
-    title,
-    message,
-    actions.map((action) => ({ title: action.title, style: action.style ?? "default" })),
-  );
+  const release = trackNativePopup();
+  return native
+    .alert(
+      title,
+      message,
+      actions.map((action) => ({ title: action.title, style: action.style ?? "default" })),
+    )
+    .finally(release);
 }
 
 /** A Cancel/confirm alert, like apps/mobile's Dialog.confirm; resolves whether it was confirmed. */

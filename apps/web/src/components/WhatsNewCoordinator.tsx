@@ -1,20 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import { decideWhatsNewLaunch } from "@t3tools/shared/whatsNew";
+import { decideWhatsNewLaunch, decideWhatsNewOpen } from "@t3tools/shared/whatsNew";
 import * as Schema from "effect/Schema";
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import { APP_VERSION, WHATS_NEW_URL } from "~/branding";
 import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
 import { readLocalStorageValue } from "~/hooks/useLocalStorage";
-import { useQuietThreadShell, useServerConfigs } from "~/state/entities";
-import { usePrimaryEnvironmentId } from "~/state/environments";
+import { useQuietThreadShell } from "~/state/entities";
 import {
   fetchWhatsNewManifest,
   markWhatsNewSeen,
   openWhatsNewDialog,
   readWhatsNewLastSeen,
+  useWhatsNewPolicy,
   WHATS_NEW_AFTER_UPDATES_KEY,
+  WHATS_NEW_EXISTING_INSTALL,
   WHATS_NEW_SURFACE,
   whatsNewDialogAtom,
   type WhatsNewDialogRequest,
@@ -24,6 +25,7 @@ const LazyWhatsNewDialog = lazy(() =>
   import("./WhatsNewDialog").then((module) => ({ default: module.WhatsNewDialog })),
 );
 
+// keepMounted popups (and the narrow-window sidebar sheet) stay in the DOM while closed.
 const OPEN_POPUP_SELECTOR = [
   "dialog-popup",
   "alert-dialog-popup",
@@ -33,42 +35,51 @@ const OPEN_POPUP_SELECTOR = [
   "popover-popup",
   "select-popup",
   "combobox-popup",
+  "autocomplete-popup",
 ]
   .map((slot) => `[data-slot="${slot}"]`)
+  .concat('[data-slot="sidebar"][data-mobile="true"]')
+  .map((selector) => `${selector}:is([data-open],[data-ending-style])`)
+  .concat('[data-context-menu="true"]')
   .join(",");
+
+const readAfterUpdates = () =>
+  readLocalStorageValue(WHATS_NEW_AFTER_UPDATES_KEY, true, Schema.Boolean);
 
 /**
  * Shows what changed once per version after an update. Waits until the window is visible and
- * focused, nothing else is open, and the thread on screen is not mid-turn.
+ * focused, nothing else is open, and the thread on screen is loaded and not mid-turn.
  */
 export function WhatsNewCoordinator() {
   const request = useAtomValue(whatsNewDialogAtom);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const serverConfigs = useServerConfigs();
-  // An administrator who turns updates off also turns this fetch off, so wait for the policy.
-  const primaryConfig =
-    primaryEnvironmentId === null ? null : serverConfigs.get(primaryEnvironmentId);
-  const policyKnown = primaryConfig !== undefined;
-  const updatesOff = primaryConfig?.managedPolicy?.limits?.updates?.mode === "off";
+  const policy = useWhatsNewPolicy();
   const routeThreadRef = useThreadRouteRef();
   const routeThread = useQuietThreadShell(routeThreadRef);
-  const midTurn = threadRuntimeIsActive(routeThread?.runtime);
+  const thread =
+    routeThreadRef === null
+      ? "none"
+      : routeThread === null
+        ? "loading"
+        : threadRuntimeIsActive(routeThread.runtime)
+          ? "busy"
+          : "idle";
   const [pending, setPending] = useState<WhatsNewDialogRequest | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads stored versions and fetches the manifest once per launch
   useEffect(() => {
-    if (WHATS_NEW_URL === null || !policyKnown || updatesOff) return;
+    if (WHATS_NEW_URL === null || !policy.known || policy.off) return;
     const lastSeen = readWhatsNewLastSeen();
-    if (lastSeen === null) {
+    if (lastSeen === null && !WHATS_NEW_EXISTING_INSTALL) {
       markWhatsNewSeen();
       return;
     }
-    if (!readLocalStorageValue(WHATS_NEW_AFTER_UPDATES_KEY, true, Schema.Boolean)) return;
+    if (!readAfterUpdates()) return;
     let cancelled = false;
     void fetchWhatsNewManifest(WHATS_NEW_URL).then((manifest) => {
       if (cancelled) return;
       const decision = decideWhatsNewLaunch({
         lastSeen,
+        existingInstall: WHATS_NEW_EXISTING_INSTALL,
         current: APP_VERSION,
         manifest,
         surface: WHATS_NEW_SURFACE,
@@ -80,30 +91,46 @@ export function WhatsNewCoordinator() {
     return () => {
       cancelled = true;
     };
-  }, [policyKnown, updatesOff]);
+  }, [policy.known, policy.off]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits on window focus, page visibility, and other popups closing
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-decides on window focus, page visibility, popups, and other tabs' storage writes
   useEffect(() => {
-    if (pending === null || midTurn) return;
+    if (pending === null) return;
     const tryOpen = () => {
-      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
-      if (document.querySelector(OPEN_POPUP_SELECTOR)) return;
+      const decision = decideWhatsNewOpen({
+        enabled: !policy.off && readAfterUpdates(),
+        lastSeen: readWhatsNewLastSeen(),
+        current: APP_VERSION,
+        appFocused: document.visibilityState === "visible" && document.hasFocus(),
+        popupOpen: document.querySelector(OPEN_POPUP_SELECTOR) !== null,
+        thread,
+      });
+      if (decision === "wait") return;
+      setPending(null);
+      if (decision === "drop") return;
       markWhatsNewSeen();
       openWhatsNewDialog(pending);
-      setPending(null);
     };
     tryOpen();
     window.addEventListener("focus", tryOpen);
+    window.addEventListener("storage", tryOpen);
     document.addEventListener("visibilitychange", tryOpen);
-    // Popups mount and unmount portals as children of <body>.
-    const observer = new MutationObserver(tryOpen);
-    observer.observe(document.body, { childList: true });
+    // Popups mount portals under <body>; retained ones flip data-open in place.
+    const portals = new MutationObserver(tryOpen);
+    portals.observe(document.body, { childList: true });
+    const retained = new MutationObserver(tryOpen);
+    retained.observe(document.body, {
+      subtree: true,
+      attributeFilter: ["data-open", "data-ending-style"],
+    });
     return () => {
       window.removeEventListener("focus", tryOpen);
+      window.removeEventListener("storage", tryOpen);
       document.removeEventListener("visibilitychange", tryOpen);
-      observer.disconnect();
+      portals.disconnect();
+      retained.disconnect();
     };
-  }, [pending, midTurn]);
+  }, [pending, thread, policy.off]);
 
   if (request === null) return null;
   return (

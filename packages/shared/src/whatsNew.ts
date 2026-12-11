@@ -162,15 +162,16 @@ function selectWhatsNewEntries(
     readonly surface: WhatsNewSurface;
   },
 ): WhatsNewSelection {
-  const inRange = newestFirst(manifest.entries).filter(
-    (entry) =>
-      compareSemverVersions(entry.version, options.lastSeen) > 0 &&
-      compareSemverVersions(entry.version, options.current) <= 0,
-  );
+  const inRange = newestFirst(manifest.entries)
+    .filter(
+      (entry) =>
+        compareSemverVersions(entry.version, options.lastSeen) > 0 &&
+        compareSemverVersions(entry.version, options.current) <= 0,
+    )
+    .map((entry) => forSurface(entry, options.surface))
+    .filter((entry) => entry.highlights.length > 0);
   return {
-    entries: inRange
-      .slice(0, WHATS_NEW_MAX_ENTRIES)
-      .map((entry) => forSurface(entry, options.surface)),
+    entries: inRange.slice(0, WHATS_NEW_MAX_ENTRIES),
     truncated: inRange.length > WHATS_NEW_MAX_ENTRIES,
   };
 }
@@ -196,15 +197,25 @@ export type WhatsNewLaunchDecision =
 /**
  * What a launch does. Nothing in range leaves last-seen alone: curated entries land after a
  * release ships, so a user who updated early still sees them on a later launch.
+ * `existingInstall` marks an install that kept other client state from before this feature
+ * shipped: with no last-seen it gets the current version's entry instead of a silent record.
  */
 export function decideWhatsNewLaunch(input: {
   readonly lastSeen: string | null;
+  readonly existingInstall: boolean;
   readonly current: string;
   readonly manifest: WhatsNewManifest | undefined;
   readonly surface: WhatsNewSurface;
 }): WhatsNewLaunchDecision {
   if (input.lastSeen === null || parseSemver(input.lastSeen) === null) {
-    return { kind: "record-silently" };
+    if (!input.existingInstall) return { kind: "record-silently" };
+    const entry = input.manifest?.entries.find(
+      (candidate) => compareSemverVersions(candidate.version, input.current) === 0,
+    );
+    const shown = entry && forSurface(entry, input.surface);
+    return shown && shown.highlights.length > 0
+      ? { kind: "show", selection: { entries: [shown], truncated: false } }
+      : { kind: "nothing" };
   }
   if (input.manifest === undefined) return { kind: "nothing" };
   if (compareSemverVersions(input.current, input.lastSeen) <= 0) return { kind: "nothing" };
@@ -238,11 +249,13 @@ export type MobileWhatsNewLaunchDecision =
 export function decideMobileWhatsNewLaunch(input: {
   readonly lastSeenAppVersion: string | undefined;
   readonly lastSeenEntry: string | undefined;
+  /** Other preferences predate this feature, so an unset last-seen is an upgrade, not a fresh install. */
+  readonly existingInstall: boolean;
   readonly currentAppVersion: string;
   readonly manifest: WhatsNewManifest | undefined;
 }): MobileWhatsNewLaunchDecision {
   const newest = input.manifest ? newestEntryVersion(input.manifest) : null;
-  if (input.lastSeenAppVersion === undefined) {
+  if (input.lastSeenAppVersion === undefined && !input.existingInstall) {
     return { kind: "record-silently", lastSeenEntry: newest };
   }
   if (input.lastSeenAppVersion === input.currentAppVersion) return { kind: "nothing" };
@@ -266,4 +279,39 @@ export function decideMobileWhatsNewLaunch(input: {
     },
     lastSeenEntry: newest,
   };
+}
+
+/** The thread on screen: none, loaded and idle, mid-turn, or not loaded yet (state unknown). */
+export type WhatsNewThreadState = "none" | "idle" | "busy" | "loading";
+
+/**
+ * Whether a queued automatic announcement opens now, keeps waiting, or is dropped. Clients call it
+ * when the request is queued and again whenever one of these inputs changes, so a request opens at
+ * the first free moment and never after the user turned it off or saw it elsewhere.
+ */
+export function decideWhatsNewOpen(input: {
+  /** "Show after updates" is on and no policy turns the feature off. */
+  readonly enabled: boolean;
+  /** The last-seen version as stored now, which another tab may have advanced. */
+  readonly lastSeen: string | null | undefined;
+  readonly current: string;
+  /** Visible and focused (web) or in the foreground (mobile). */
+  readonly appFocused: boolean;
+  readonly popupOpen: boolean;
+  readonly thread: WhatsNewThreadState;
+}): "open" | "wait" | "drop" {
+  if (!input.enabled || input.lastSeen === input.current) return "drop";
+  if (!input.appFocused || input.popupOpen) return "wait";
+  return input.thread === "busy" || input.thread === "loading" ? "wait" : "open";
+}
+
+/** A queued selection minus entries the user already opened by hand; null when none remain. */
+export function withoutShownWhatsNewEntries(
+  selection: WhatsNewSelection,
+  shown: ReadonlyArray<WhatsNewEntry>,
+): WhatsNewSelection | null {
+  const entries = selection.entries.filter(
+    (entry) => !shown.some((candidate) => candidate.version === entry.version),
+  );
+  return entries.length === 0 ? null : { ...selection, entries };
 }

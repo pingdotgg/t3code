@@ -83,6 +83,7 @@ import {
   nextPaletteIndex,
 } from "./commandPaletteItems.ts";
 import { type HardwareKeyboardCommand, threadJumpIndex } from "./hardwareKeyboardCommands.ts";
+import { presentSheet } from "../../ui/uikit.ts";
 
 export const PALETTE_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -882,7 +883,7 @@ export function openCommandPalette(): void {
       paletteController,
     );
   }
-  uikit().presentSheet(
+  presentSheet(
     paletteController,
     "",
     "",

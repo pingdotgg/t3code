@@ -29,6 +29,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { resolveWorktreeSetupSnapshot, worktreeSetupCardMode } from "./worktreeSetupState.ts";
+import { presentSheet } from "../../ui/uikit.ts";
 
 export interface WorktreeSetupCardProps {
   readonly snapshot: WorktreeSetupSnapshot;
@@ -159,7 +160,7 @@ export function openWorktreeSetupDetails(props: WorktreeSetupCardProps) {
       detailsSheet,
     );
   }
-  uikit().presentSheet(
+  presentSheet(
     detailsSheet,
     mNow(msg("Worktree setup")),
     "",
