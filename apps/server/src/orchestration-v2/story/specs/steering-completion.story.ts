@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { RuntimeRequestId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -217,7 +218,7 @@ describe("Spec: Steering & Completion Races", () => {
         ),
         Story.call(Provider.respondToRuntimeRequest, {
           threadId: t1,
-          requestId: "req-decline",
+          requestId: RuntimeRequestId.make("req-decline"),
           decision: "decline",
           feedback: "Use an explicit path.",
         }),

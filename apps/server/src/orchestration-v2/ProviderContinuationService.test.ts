@@ -457,7 +457,9 @@ describe("ProviderContinuationService", () => {
             wrapProjectionStore: (store) => ({
               ...store,
               getThreadRecords: (tid, sections, filter) =>
-                tid === threadId && sections.includes("messages") && ++reads === 1
+                tid === threadId &&
+                sections.some((section) => section === "messages") &&
+                ++reads === 1
                   ? Deferred.succeed(firstProjectionEntered, undefined).pipe(
                       Effect.andThen(Deferred.await(releaseFirstProjection)),
                       Effect.andThen(store.getThreadRecords(tid, sections, filter)),
@@ -519,7 +521,9 @@ describe("ProviderContinuationService", () => {
             wrapProjectionStore: (store) => ({
               ...store,
               getThreadRecords: (tid, sections, filter) =>
-                tid === blockedThreadId && sections.includes("messages") && !blockedOnce
+                tid === blockedThreadId &&
+                sections.some((section) => section === "messages") &&
+                !blockedOnce
                   ? Effect.sync(() => {
                       blockedOnce = true;
                     }).pipe(

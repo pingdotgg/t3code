@@ -201,8 +201,6 @@ const layerSourceControlProviderRegistryTest = SourceControlProviderRegistry.lay
 
 const layerPlatformTest = Layer.mergeAll(
   layerProjectSetupScriptRunnerNoScript,
-  NodeServices.layer,
-  NodeCrypto.layer,
   layerSourceControlProviderRegistryTest,
   layerGitVcsDriverTest,
   layerVcsDriverRegistryTest,
@@ -220,7 +218,10 @@ const layerPlatformTest = Layer.mergeAll(
       ),
     ),
   ),
-).pipe(Layer.provide(Layer.mergeAll(layerServerConfig, NodeCrypto.layer, NodeServices.layer)));
+).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provide(layerServerConfig),
+);
 
 const layerCheckpointStoreTest = CheckpointStore.layer.pipe(
   Layer.provide(layerVcsDriverRegistryTest),
@@ -506,7 +507,6 @@ const layerThreadLaunchBase = ThreadLaunchService.layer.pipe(
 
 const layerBaseRuntime = Layer.mergeAll(
   RuntimeLayer.layer,
-  layerProjectServiceTest,
   RuntimeLayer.layerEventSink,
   RuntimeLayer.layerEventInfrastructure,
   EffectOutbox.layer,
@@ -544,7 +544,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
       DeviceService.makeWithHosts(new Map([[bootedSimulatorHost.id, bootedSimulatorHost]])),
     ),
   ),
-  Layer.provide(layerProjectServiceTest),
+  Layer.provideMerge(layerProjectServiceTest),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
@@ -1183,7 +1183,7 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   layerProjectionReplayTest,
   layerBaseRuntime,
 ).pipe(
-  Layer.provide(layerProjectServiceTest),
+  Layer.provideMerge(layerProjectServiceTest),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
@@ -5914,23 +5914,18 @@ const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(
       ServerSecretStore.layer,
       FetchHttpClient.layer,
       layerServerEnvironmentTest,
-      ServerSettings.layerTest(),
       layerCheckpointStoreTest,
-      layerTestProviderInstanceRegistry,
       layerGitWorkflowTest,
+    ),
+  ),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      ServerSettings.layerTest(),
+      layerTestProviderInstanceRegistry,
       layerPlatformTest,
     ),
   ),
-  Layer.provide(
-    Layer.mergeAll(
-      NodeCrypto.layer,
-      NodeServices.layer,
-      layerServerConfig,
-      ServerSettings.layerTest(),
-      layerTestProviderInstanceRegistry,
-      layerSourceControlProviderRegistryTest,
-    ),
-  ),
+  Layer.provide(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer, layerServerConfig)),
 );
 
 const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(

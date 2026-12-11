@@ -640,7 +640,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
 });
 
 /** @public */
-export const make = Effect.flatMap(GitManager.GitManager, makeWithGitManager);
+export const make = Effect.gen(function* () {
+  const gitManager = yield* GitManager.GitManager;
+  return yield* makeWithGitManager(gitManager);
+});
 
 export const layer = Layer.effect(GitWorkflowService, make);
 

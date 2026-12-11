@@ -1661,21 +1661,30 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
   ProviderRegistry,
   ProviderRegistry.of({
     getProviders: Effect.succeed([]),
-    refresh: () => Effect.succeed([]),
-    refreshInstance: () => Effect.succeed([]),
-    reloadSecretsAndRefresh: () => Effect.succeed([]),
+    refresh: Effect.fn("ProviderRegistry.refresh")(() => Effect.succeed([])),
+    refreshInstance: Effect.fn("ProviderRegistry.refreshInstance")(() => Effect.succeed([])),
+    reloadSecretsAndRefresh: Effect.fn("ProviderRegistry.reloadSecretsAndRefresh")(() =>
+      Effect.succeed([]),
+    ),
     rebuildMissingAndRefresh: Effect.succeed([]),
-    applySecretAndRefresh: () => Effect.succeed([]),
-    prepareUpdate: () => Effect.void,
-    refreshAfterUpdate: () => Effect.succeed([]),
-    refreshWorkspaceSnapshot: () => Effect.succeed([]),
-    runtimeModeLimits: () => Effect.succeed([]),
-    invalidateModelCaches: () => Effect.void,
+    applySecretAndRefresh: Effect.fn("ProviderRegistry.applySecretAndRefresh")(() =>
+      Effect.succeed([]),
+    ),
+    prepareUpdate: Effect.fn("ProviderRegistry.prepareUpdate")(() => Effect.void),
+    refreshAfterUpdate: Effect.fn("ProviderRegistry.refreshAfterUpdate")(() => Effect.succeed([])),
+    refreshWorkspaceSnapshot: Effect.fn("ProviderRegistry.refreshWorkspaceSnapshot")(() =>
+      Effect.succeed([]),
+    ),
+    runtimeModeLimits: Effect.fn("ProviderRegistry.runtimeModeLimits")(() => Effect.succeed([])),
+    invalidateModelCaches: Effect.fn("ProviderRegistry.invalidateModelCaches")(() => Effect.void),
     refreshModelCatalog: Effect.void,
-    refreshUsageLimits: () => Effect.void,
-    getProviderMaintenanceCapabilitiesForInstance: () =>
-      Effect.die("ProviderRegistry.layerEmpty: maintenance capabilities unavailable"),
-    setProviderMaintenanceActionState: () => Effect.succeed([]),
+    refreshUsageLimits: Effect.fn("ProviderRegistry.refreshUsageLimits")(() => Effect.void),
+    getProviderMaintenanceCapabilitiesForInstance: Effect.fn(
+      "ProviderRegistry.getProviderMaintenanceCapabilitiesForInstance",
+    )(() => Effect.die("ProviderRegistry.layerEmpty: maintenance capabilities unavailable")),
+    setProviderMaintenanceActionState: Effect.fn(
+      "ProviderRegistry.setProviderMaintenanceActionState",
+    )(() => Effect.succeed([])),
     streamChanges: Stream.empty,
   }),
 );

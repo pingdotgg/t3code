@@ -807,7 +807,7 @@ export const layerEmpty: Layer.Layer<ProviderInstanceRegistry> = Layer.effect(
   ProviderInstanceRegistry,
   Effect.map(PubSub.unbounded<void>(), (changes) =>
     ProviderInstanceRegistry.of({
-      getInstance: () => Effect.undefined,
+      getInstance: Effect.fn("ProviderInstanceRegistry.getInstance")(() => Effect.undefined),
       listInstances: Effect.succeed([]),
       listUnavailable: Effect.succeed([]),
       streamChanges: Stream.fromPubSub(changes),
