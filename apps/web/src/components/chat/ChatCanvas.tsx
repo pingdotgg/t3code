@@ -234,6 +234,26 @@ export function ChatCanvas({
   // Chat glides only for the user's own toggle of this thread's card; the revision at mount counts as settled.
   const [settledRevision, setSettledRevision] = useState(toggleRevision);
   const gliding = toggleRevision !== null && toggleRevision !== settledRevision;
+  // Opening mounts the card in the same commit, and that frame can run long. The lane waits where
+  // it was until the card has painted, so the glide starts on the next frame with none of it lost.
+  const [cardPaintedRevision, setCardPaintedRevision] = useState(toggleRevision);
+  const holdingForCard = gliding && detailsCardInlineOpen && cardPaintedRevision !== toggleRevision;
+  const laneModel = holdingForCard
+    ? resolveChatCanvasModel({
+        measurements,
+        detailsCardMeasurement,
+        threadRef,
+        preview,
+        detailsCardInlineOpen: false,
+      })
+    : model;
+  const laneLayout = laneModel.layout;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the lane after the card's first paint; React renders an update made in a frame callback after that frame paints
+  useEffect(() => {
+    if (!holdingForCard) return;
+    const frame = requestAnimationFrame(() => setCardPaintedRevision(toggleRevision));
+    return () => cancelAnimationFrame(frame);
+  }, [holdingForCard, toggleRevision]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the glide window once the lane's transitions end; one a resize retargeted mid-glide must finish first or later targets snap
   useEffect(() => {
     if (!gliding) return;
@@ -257,10 +277,10 @@ export function ChatCanvas({
     !frame || frame.y + frame.height / 2 < height / 2 ? null : Math.ceil(height - frame.y);
   const timelineContext = { previewEndInset, registerTimeline };
   const htmlPreviewLane =
-    layout.htmlPreview.width > layout.chat.width
+    laneLayout.htmlPreview.width > laneLayout.chat.width
       ? {
-          "--html-preview-lane-offset": `${layout.htmlPreview.left - layout.chat.left}px`,
-          "--html-preview-lane-width": `${layout.htmlPreview.width}px`,
+          "--html-preview-lane-offset": `${laneLayout.htmlPreview.left - laneLayout.chat.left}px`,
+          "--html-preview-lane-width": `${laneLayout.htmlPreview.width}px`,
         }
       : null;
   return (
@@ -275,8 +295,8 @@ export function ChatCanvas({
         style={
           {
             "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
-            "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
-            "--chat-lane-inset-end": model.chatLaneInsetEnd,
+            "--chat-lane-inset-start": `${laneLayout.chat.insetStart}px`,
+            "--chat-lane-inset-end": laneModel.chatLaneInsetEnd,
             ...htmlPreviewLane,
           } as CSSProperties
         }
