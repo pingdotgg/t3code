@@ -189,6 +189,12 @@ function commentPreviewText(node: Nodes): string {
     return typeof node.properties.alt === "string" ? node.properties.alt : "";
   }
   if (!("children" in node)) return "";
+  // Footnote markers and the footnote list are not part of the comment's prose.
+  if (
+    node.type === "element" &&
+    (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
+  )
+    return "";
   const text = node.children.map(commentPreviewText).join("");
   return node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
