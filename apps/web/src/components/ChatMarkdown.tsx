@@ -50,6 +50,7 @@ import {
 import {
   AssetWorkspaceAssetNotFoundError,
   AuthPreviewOperateScope,
+  type AssetResource,
   type EditorId,
   type EnvironmentId,
   type ServerConfig,
@@ -242,7 +243,9 @@ import {
   markdownImageCopy,
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
+import { HtmlFileDialog } from "./chat/HtmlRenderDialog";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
+import { workspaceAssetResource } from "./files/filePreviewMode";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
@@ -647,6 +650,13 @@ function useChatMarkdownState(
   } | null>(null);
   const localMediaPreview = localMedia?.scope === mediaScopeKey ? localMedia.preview : null;
   const closeLocalMediaPreview = () => setLocalMedia(null);
+  const [htmlFile, setHtmlFile] = useState<{
+    scope: string;
+    resource: AssetResource;
+    title: string;
+  } | null>(null);
+  const htmlFilePreview = htmlFile?.scope === mediaScopeKey ? htmlFile : null;
+  const closeHtmlFilePreview = () => setHtmlFile(null);
   const expandMedia =
     onImageExpand ??
     ((preview: ExpandedImagePreview) => setLocalMedia({ scope: mediaScopeKey, preview }));
@@ -1109,6 +1119,25 @@ function useChatMarkdownState(
     const panelPath =
       fileLinkMeta.workspaceRelativePath ??
       (!canPreviewMedia && isHostPath(fileLinkMeta.filePath) ? fileLinkMeta.filePath : null);
+    const openHtmlFullscreen =
+      threadRef && cwd && /\.html?$/i.test(fileLinkMeta.filePath)
+        ? () => {
+            const scope = mediaScopeKey;
+            void resolveHostPath().then(({ absolutePath }) =>
+              setHtmlFile({
+                scope,
+                title: fileLinkMeta.basename,
+                resource: workspaceAssetResource({
+                  kind: "workspace-file",
+                  threadRef,
+                  draft: false,
+                  workspaceRoot: cwd,
+                  absolutePath: resolveWorkspaceFilePath(absolutePath, cwd),
+                }),
+              }),
+            );
+          }
+        : undefined;
 
     return (
       <MarkdownFileLink
@@ -1164,6 +1193,7 @@ function useChatMarkdownState(
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
             : undefined
         }
+        onOpenFullscreen={openHtmlFullscreen}
         openInEditorMenuLabel={canOpenApp ? gt`Open app` : preferredEditorMenuLabel}
         onReveal={
           canUseShellActions && revealInFileManagerLabel !== undefined
@@ -1241,6 +1271,8 @@ function useChatMarkdownState(
     markdownRef,
     localMediaPreview,
     closeLocalMediaPreview,
+    htmlFilePreview,
+    closeHtmlFilePreview,
   };
 }
 
@@ -2376,8 +2408,15 @@ function ChatMarkdown({
     keepBlocks && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
       ? (splitMarkdownBlocks(text) ?? [text])
       : null;
-  const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
+  const {
+    componentState,
+    handleCopy,
+    markdownRef,
+    localMediaPreview,
+    closeLocalMediaPreview,
+    htmlFilePreview,
+    closeHtmlFilePreview,
+  } = useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
   const Root = inline ? "span" : "div";
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
@@ -2423,6 +2462,15 @@ function ChatMarkdown({
       <ChatMarkdownRendererContext value={componentState}>{sources}</ChatMarkdownRendererContext>
       {localMediaPreview ? (
         <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
+      ) : null}
+      {htmlFilePreview && componentState.threadRef ? (
+        <HtmlFileDialog
+          environmentId={componentState.threadRef.environmentId}
+          resource={htmlFilePreview.resource}
+          title={htmlFilePreview.title}
+          threadRef={componentState.threadRef}
+          onClose={closeHtmlFilePreview}
+        />
       ) : null}
     </Root>
   );
