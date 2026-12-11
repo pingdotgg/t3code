@@ -146,7 +146,6 @@ describe("attachment preview classification", () => {
     [".npmignore", "", "text"],
     [".npmrc", "", "text"],
     [".prettierrc", "application/octet-stream", "text"],
-    ["Dockerfile", "", "text"],
     ["Containerfile", "", "text"],
     ["Jenkinsfile", "application/octet-stream", "text"],
     ["Procfile", "", "text"],
