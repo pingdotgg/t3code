@@ -595,7 +595,10 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
     typ: RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
     issuer: `t3-env:${input.environmentId}`,
     audience: normalizeRelayIssuer(config.relayIssuer),
-  }).pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})));
+  }).pipe(
+    // oxlint-disable-next-line t3code/require-error-cause -- auth failure; the response must not say why the proof was rejected
+    Effect.mapError(() => new HttpApiError.Unauthorized({})),
+  );
 
   if (
     verified.environmentId !== input.environmentId ||

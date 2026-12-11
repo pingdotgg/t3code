@@ -42,7 +42,7 @@ const TRANSIENT_OAUTH_ERRORS = new Set(["temporarily_unavailable", "server_error
 const isTransientHttpStatus = (status: number) => status === 408 || status === 429 || status >= 500;
 class TransientExchangeError extends Schema.TaggedError<TransientExchangeError>()(
   "CodexChatGptTransientExchangeError",
-  { detail: Schema.String },
+  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 const TokenResponse = Schema.Struct({
   access_token: Schema.NonEmptyString,
@@ -197,9 +197,10 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     if (metadata) return metadata;
     const response = yield* http.get(options.discoveryUrl ?? DISCOVERY).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new TransientExchangeError({
             detail: "Could not reach ChatGPT sign-in. Try again.",
+            cause,
           }),
       ),
     );
@@ -259,17 +260,13 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     function* (token: string, audience: string) {
       const endpoints = yield* discover;
       const verifyWith = (keys: Jwks.KeySet) =>
-        Jwks.makeLocal(keys).pipe(
-          Effect.flatMap((jwks) =>
-            Jwt.verifyWithKeySet(IdTokenClaims, token, {
-              issuer: endpoints.issuer,
-              audience,
-              algorithms: ["RS256", "ES256"],
-              clockTolerance: "5 seconds",
-              requiredClaims: ["exp"],
-            }).pipe(Effect.provideService(Jwks.Jwks, jwks)),
-          ),
-        );
+        Jwt.verifyWithKeySet(IdTokenClaims, token, {
+          issuer: endpoints.issuer,
+          audience,
+          algorithms: ["RS256", "ES256"],
+          clockTolerance: "5 seconds",
+          requiredClaims: ["exp"],
+        }).pipe(Effect.provideServiceEffect(Jwks.Jwks, Jwks.makeLocal(keys)));
       const fresh = fetchKeySet(endpoints.jwks_uri).pipe(Effect.flatMap(verifyWith));
       const cached = keySet;
       return yield* cached === undefined || cached.expiresAt <= (yield* Clock.currentTimeMillis)
@@ -459,6 +456,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       .pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- the transport error holds the token request, whose body carries the authorization code or refresh token
             new TransientExchangeError({
               detail: "ChatGPT sign-in is temporarily unavailable. Try again.",
             }),
