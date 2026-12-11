@@ -986,7 +986,7 @@ export const PullRequestDetailPanel = Html.component({
           }),
         );
       },
-      RequestedAskAboutLinesFromGuide: ($, { comment, request }) => {
+      RequestedAskAboutSelectedLines: ($, { comment, request }) => {
         const detail = readOf($.queries)?.detail;
         if (!detail) return $;
         const handoff = addSelectionToAgentHandoff({ ...detail, comment, request });
@@ -1418,6 +1418,11 @@ export const PullRequestDetailPanel = Html.component({
                     return thread === undefined
                       ? undefined
                       : Msg.PressedFixReviewThread({ threadId: thread.id });
+                  case "RequestedAskAboutLines":
+                    return Msg.RequestedAskAboutSelectedLines({
+                      comment: event.comment,
+                      request: event.request,
+                    });
                 }
               },
             })
@@ -1462,7 +1467,7 @@ export const PullRequestDetailPanel = Html.component({
                                     question: event.question,
                                   })
                                 : event._tag === "RequestedAskAboutLines"
-                                  ? Msg.RequestedAskAboutLinesFromGuide({
+                                  ? Msg.RequestedAskAboutSelectedLines({
                                       comment: event.comment,
                                       request: event.request,
                                     })

@@ -41,6 +41,7 @@ import {
   RenderSlottedReviewDiff,
   DiffsContainer,
   diffAnnotationSlot,
+  patchReviewComment,
   type PullRequestContentsSource,
   type ReviewDiffEvent,
   type ReviewLineEvent,
@@ -66,6 +67,7 @@ import {
   VirtualList,
 } from "../../ui/index.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
+import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { ResizeHandle } from "../panel/resize.ts";
 import {
   buildTreeRows,
@@ -258,6 +260,11 @@ export const PullRequestCodeTabMessage = UiSchema.TaggedEnum({
   UpdatedDraftBody: { value: Schema.String },
   PressedCancelDraft: {},
   PressedAddToReview: {},
+  PressedAddToAgent: {},
+  SucceededBuildLineComment: {
+    comment: Schema.NullOr(ReviewCommentContext),
+    request: Schema.String,
+  },
   PressedCommentNow: {},
   SucceededPostLineComment: {},
   FailedPostLineComment: { message: Schema.String },
@@ -271,6 +278,8 @@ export const PullRequestCodeTabEvents = UiSchema.TaggedEnum({
   AddedPendingComment: { comment: PendingReviewComment },
   RequestedResolveThread: { threadId: Schema.String, resolved: Schema.Boolean },
   RequestedFixThread: { threadId: Schema.String },
+  /** apps/web's onAddToAgentSelection: the reader's request about the lines they selected. */
+  RequestedAskAboutLines: { comment: ReviewCommentContext, request: Schema.String },
 });
 export type PullRequestCodeTabEvents = typeof PullRequestCodeTabEvents.Type;
 
@@ -375,6 +384,43 @@ class SetFileViewed extends Command.Service<SetFileViewed>()("pullRequests/SetFi
                 }),
             }),
           );
+    }),
+  );
+}
+
+/** apps/web finishSelection's comment: the selected lines as an excerpt for the agent. */
+export class BuildCodeLineComment extends Command.Service<BuildCodeLineComment>()(
+  "pullRequests/BuildCodeLineComment",
+  {
+    args: {
+      number: Schema.Number,
+      path: Schema.String,
+      patch: Schema.String,
+      side: Side,
+      start: Schema.Number,
+      end: Schema.Number,
+      request: Schema.String,
+    },
+    success: PullRequestCodeTabMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ number, path, patch, side, start, end, request }) => {
+      const lineSide = side === "left" ? "deletions" : "additions";
+      return patchReviewComment({
+        id: `pull-request-selection:${path}:${lineSide}:${start}:${lineSide}:${end}`,
+        sectionId: `pull-request:${number}`,
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- context title sent to the agent
+        sectionTitle: `PR #${number} review`,
+        filePath: path,
+        patch,
+        range: { start, side: lineSide, end, endSide: lineSide },
+        text: request,
+      }).pipe(
+        Effect.map((comment) =>
+          PullRequestCodeTabMessage.SucceededBuildLineComment({ comment, request }),
+        ),
+      );
     }),
   );
 }
@@ -775,7 +821,7 @@ export const PullRequestCodeTab = Html.component({
           error: message,
         }),
       PressedGutter: ($, { path, side, start, end, selected }) => {
-        if (!$.props.canInlineComment || $.model.commit !== null) return $;
+        if ($.model.commit !== null) return $;
         const file = $.model.files.find((candidate) => candidate.path === path);
         // apps/web's resolveDiffReviewAnchor: an expanded line is outside every hunk.
         if (file !== undefined && findReviewPosition(file.patch, side, end) === null) {
@@ -830,6 +876,40 @@ export const PullRequestCodeTab = Html.component({
           }),
         );
       },
+      PressedAddToAgent: ($) => {
+        const draft = $.model.draft;
+        const file = draft ? $.model.files.find((f) => f.path === draft.path) : undefined;
+        const request = draft?.body.trim() ?? "";
+        if (!draft || !file || request.length === 0) return $;
+        const end = draft.lineText.length > 0 ? Number.parseInt(draft.lineText, 10) : draft.end;
+        if (!Number.isFinite(end) || end < 1) {
+          return $.evolve({
+            commentError: messagesFor($.reads.i18n.locale)(msg("Enter the line to comment on.")),
+          });
+        }
+        const start = draft.lineText.length > 0 ? end : Math.min(draft.start, end);
+        return $.evolve({ commentError: null }).run(
+          BuildCodeLineComment.make({
+            number: $.props.reference.number,
+            path: file.path,
+            patch: file.patch,
+            side: draft.side,
+            start,
+            end,
+            request,
+          }),
+        );
+      },
+      SucceededBuildLineComment: ($, { comment, request }) =>
+        comment === null
+          ? $.evolve({
+              commentError: messagesFor($.reads.i18n.locale)(
+                msg("That line is not part of this diff. Pick a changed or nearby line."),
+              ),
+            })
+          : $.evolve({ draft: null }).emit(
+              PullRequestCodeTabEvents.RequestedAskAboutLines({ comment, request }),
+            ),
       PressedCommentNow: ($) => {
         const draft = $.model.draft;
         const file = draft ? $.model.files.find((f) => f.path === draft.path) : undefined;
@@ -1353,6 +1433,8 @@ export const PullRequestCodeTab = Html.component({
         return [...bySlot.values()];
       };
       const commentable = h.props.canInlineComment && model.commit === null;
+      // apps/web's canSelectLines: lines can be asked about even where they can't take a comment.
+      const selectable = model.commit === null;
       const contentsOf = (file: PullRequestFile): PullRequestContentsSource => ({
         ...toPullRequestRef(h.props.reference),
         commit: model.commit,
@@ -1388,7 +1470,7 @@ export const PullRequestCodeTab = Html.component({
               theme: h.props.theme,
               diffStyle: layout === "split" ? "split" : "unified",
               wrap,
-              commentable,
+              commentable: selectable,
               contents: contentsOf(file),
               slots,
             }).pipe(
@@ -1497,7 +1579,9 @@ export const PullRequestCodeTab = Html.component({
               "keydown",
               (press) =>
                 isCommentSendKey(press) && !model.posting && draft.body.trim().length > 0
-                  ? PullRequestCodeTabMessage.PressedAddToReview()
+                  ? h.props.canInlineComment
+                    ? PullRequestCodeTabMessage.PressedAddToReview()
+                    : PullRequestCodeTabMessage.PressedAddToAgent()
                   : undefined,
               { preventDefault: true },
             ),
@@ -1510,21 +1594,32 @@ export const PullRequestCodeTab = Html.component({
               size: "xs",
               onPress: PullRequestCodeTabMessage.PressedCancelDraft(),
             }).children(m(msg("Cancel"))),
+            // apps/web's secondary action: the selected lines can go to the agent instead.
             Button(h, {
-              variant: "outline",
+              ...(h.props.canInlineComment ? { variant: "outline" as const } : {}),
               size: "xs",
               disabled: model.posting || draft.body.trim().length === 0,
-              onPress: PullRequestCodeTabMessage.PressedCommentNow(),
-            }).children(
-              model.posting
-                ? m(msg("Posting..."))
-                : m(msg({ context: "verb, submit button" })`Comment`),
-            ),
-            Button(h, {
-              size: "xs",
-              disabled: model.posting || draft.body.trim().length === 0,
-              onPress: PullRequestCodeTabMessage.PressedAddToReview(),
-            }).children(m(msg("Add to review"))),
+              onPress: PullRequestCodeTabMessage.PressedAddToAgent(),
+            }).children(m(msg("Add to agent"))),
+            h.props.canInlineComment
+              ? [
+                  Button(h, {
+                    variant: "outline",
+                    size: "xs",
+                    disabled: model.posting || draft.body.trim().length === 0,
+                    onPress: PullRequestCodeTabMessage.PressedCommentNow(),
+                  }).children(
+                    model.posting
+                      ? m(msg("Posting..."))
+                      : m(msg({ context: "verb, submit button" })`Comment`),
+                  ),
+                  Button(h, {
+                    size: "xs",
+                    disabled: model.posting || draft.body.trim().length === 0,
+                    onPress: PullRequestCodeTabMessage.PressedAddToReview(),
+                  }).children(m(msg("Add to review"))),
+                ]
+              : null,
           ),
         );
 
@@ -1676,7 +1771,7 @@ export const PullRequestCodeTab = Html.component({
                           theme: h.props.theme,
                           diffStyle: layout === "split" ? "split" : "unified",
                           wrap,
-                          commentable,
+                          commentable: selectable,
                           contents: contentsOf(file),
                           annotations: annotationsOf(file.path),
                         }).pipe(
@@ -1979,5 +2074,6 @@ export const PullRequestCodeTab = Html.component({
     Component.provide(LoadFilesViewed.layer),
     Component.provide(SetFileViewed.layer),
     Component.provide(PostLineComment.layer),
+    Component.provide(BuildCodeLineComment.layer),
     Component.provide(SaveDiffLayout.layer),
   );

@@ -8,6 +8,7 @@ import { Component } from "effect/ui";
 import { Toast } from "../../ui/index.ts";
 
 import {
+  BuildCodeLineComment,
   LoadPullRequestDiff,
   PullRequestCodeTab,
   PullRequestCodeTabEvents,
@@ -163,6 +164,79 @@ it.effect(
       );
       assert.strictEqual(draft()?.end, 2);
     }),
+);
+
+it.effect("selected lines go to the agent with the request, as apps/web's Add to agent", () =>
+  Effect.gen(function* () {
+    const s = yield* Story.make(PullRequestCodeTab, {
+      reference: {
+        environmentId: EnvironmentId.make("memory"),
+        projectId: ProjectId.make("proj-1"),
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 142,
+      },
+      theme: "dark",
+      headSha: null,
+      commits: [],
+      reviewThreads: [],
+      pendingComments: [],
+      // Without the right to comment, the lines can still be asked about.
+      canInlineComment: false,
+      canRangeComment: false,
+      canMarkViewed: false,
+    });
+    s.resolve(
+      LoadPullRequestDiff,
+      PullRequestCodeTabMessage.SucceededLoadDiff({
+        commit: null,
+        patch: PATCH,
+        truncated: false,
+        nextCursor: null,
+        append: false,
+      }),
+    );
+    s.send(
+      PullRequestCodeTabMessage.PressedGutter({
+        path: "src/a.ts",
+        side: "right",
+        start: 2,
+        end: 2,
+        selected: true,
+      }),
+    )
+      .send(PullRequestCodeTabMessage.UpdatedDraftBody({ value: "Why this line?" }))
+      .send(PullRequestCodeTabMessage.PressedAddToAgent())
+      .expectExact(
+        BuildCodeLineComment.make({
+          number: 142,
+          path: "src/a.ts",
+          patch: PATCH,
+          side: "right",
+          start: 2,
+          end: 2,
+          request: "Why this line?",
+        }),
+      );
+    const comment = {
+      id: "pull-request-selection:src/a.ts:additions:2:additions:2",
+      sectionId: "pull-request:142",
+      sectionTitle: "PR #142 review",
+      filePath: "src/a.ts",
+      startIndex: 0,
+      endIndex: 0,
+      rangeLabel: "line 2",
+      text: "Why this line?",
+      diff: "+b",
+    };
+    s.resolve(
+      BuildCodeLineComment,
+      PullRequestCodeTabMessage.SucceededBuildLineComment({ comment, request: "Why this line?" }),
+    ).emitted(
+      PullRequestCodeTabEvents.RequestedAskAboutLines({ comment, request: "Why this line?" }),
+    );
+    assert.isNull(s.model.draft);
+  }),
 );
 
 it("lists GitHub commits newest first even when they share a timestamp", () => {

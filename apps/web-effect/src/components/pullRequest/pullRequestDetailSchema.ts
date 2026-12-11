@@ -252,7 +252,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   AddedPendingComment: { comment: PendingReviewComment },
   RemovedPendingComment: { id: Schema.String },
   PressedDiscardPending: {},
-  RequestedAskAboutLinesFromGuide: { comment: ReviewCommentContext, request: Schema.String },
+  RequestedAskAboutSelectedLines: { comment: ReviewCommentContext, request: Schema.String },
   RequestedAskAboutStopFromGuide: {
     index: Schema.Number,
     stop: PullRequestReviewGuideStop,
