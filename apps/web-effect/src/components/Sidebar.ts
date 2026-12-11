@@ -2183,10 +2183,14 @@ export const SidebarNoDeps = SidebarDef.make({
           h.div
             .class("relative z-10 flex min-h-0 flex-1 flex-col")
             .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-            .on("drop", ({ files }) =>
-              files.length === 0
-                ? undefined
-                : SidebarMessage.DroppedOnThreadList({ files: [...files] }),
+            // A row's popup, such as a badge's card, sits in this zone though it can show beside
+            // the sidebar; only a drop over the sidebar itself counts, as apps/web.
+            .on("drop", ({ files, x, y, width, height }) =>
+              x < 0 || y < 0 || x > width || y > height
+                ? SidebarMessage.LeftFolderDropZone()
+                : files.length === 0
+                  ? undefined
+                  : SidebarMessage.DroppedOnThreadList({ files: [...files] }),
             )
             .on("dragenter", SidebarMessage.EnteredFolderDropZone())
             .on("dragleave", SidebarMessage.LeftFolderDropZone())
