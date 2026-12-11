@@ -71,7 +71,11 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAssetUrls: ((_environmentId: never, resources: ReadonlyArray<{ attachmentId: string }>) =>
-    resources.map((resource) => `https://assets.test/${resource.attachmentId}`)) as never,
+    resources.map((resource) =>
+      resource.attachmentId.endsWith(":unresolved")
+        ? null
+        : `https://assets.test/${resource.attachmentId}`,
+    )) as never,
 }));
 
 import "~/index.css";
@@ -281,4 +285,47 @@ it("renders the send shortcut inline without kbd boxes", async () => {
   await expect.element(sendButton).toBeVisible();
   expect(sendButton.element().querySelector("kbd")).toBeNull();
   expect(sendButton.element().textContent).toContain("\u21b5");
+});
+
+it("opens the preview at a later image when the first image's URL has not resolved", async () => {
+  setup();
+  const image = (id: string, name: string) => ({
+    type: "image" as const,
+    id,
+    name,
+    mimeType: "image/png",
+    sizeBytes: 1,
+  });
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:images"), userMessageId: "message:images" },
+        text: "Three screenshots",
+        attachments: [
+          image("attachment:first:unresolved", "first.png"),
+          image("attachment:second", "second.png"),
+          image("attachment:third", "third.png"),
+        ],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const onImageExpand = vi.fn();
+  await using _screen = await renderQueue({ onImageExpand });
+
+  const preview = page.getByRole("button", { name: "Preview second.png" });
+  await expect.element(preview).toBeEnabled();
+  await expect.element(page.getByText("+2")).toBeVisible();
+  await preview.click();
+  expect(onImageExpand).toHaveBeenCalledWith(
+    expect.objectContaining({
+      index: 0,
+      images: [
+        expect.objectContaining({ name: "second.png" }),
+        expect.objectContaining({ name: "third.png" }),
+      ],
+    }),
+  );
 });

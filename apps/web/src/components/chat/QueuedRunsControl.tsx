@@ -699,7 +699,8 @@ function QueuedMessage(props: {
             expandedSummary: "",
           }
         : null;
-  const thumbnail = props.thumbnails[0];
+  // URLs resolve one by one, so show and open the first image that has one.
+  const thumbnail = props.thumbnails.find((image) => image.previewUrl) ?? props.thumbnails[0];
   const thumbnailPreview = thumbnail ? (
     <Tooltip>
       <TooltipTrigger
@@ -733,8 +734,10 @@ function QueuedMessage(props: {
           {props.thumbnails.length > 1 ? <span>+{props.thumbnails.length - 1}</span> : null}
         </span>
       </TooltipTrigger>
-      <TooltipPopup className="whitespace-pre-wrap">
-        {props.thumbnails.map((image) => image.name).join("\n")}
+      <TooltipPopup>
+        <span className="whitespace-pre-wrap">
+          {props.thumbnails.map((image) => image.name).join("\n")}
+        </span>
       </TooltipPopup>
     </Tooltip>
   ) : null;
