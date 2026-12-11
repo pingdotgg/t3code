@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - The stream owns this browser control queue and its timeout.
+// oxlint-disable effecttsgo/global-timers -- The stream owns this browser control queue and its timeout.
 import type { DeviceScreenSize } from "./stream.ts";
 
 export type DuoPose = "closed" | "book" | "open" | "laptop" | "tent";

@@ -50,6 +50,7 @@ import {
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import {
   type DiffPanelSelection,
   resolveToolCallDiffTarget,
@@ -1436,7 +1437,12 @@ export default function DiffPanel({
                             className="max-w-80"
                           >
                             <span className="flex items-center gap-3">
-                              <span className="min-w-0 flex-1 truncate">{commit.subject}</span>
+                              <span
+                                className="min-w-0 flex-1 truncate"
+                                dir={textDirection(commit.subject)}
+                              >
+                                {commit.subject}
+                              </span>
                               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                                 {formatRelativeTimeLabel(commit.committedAt, undefined, messages)}
                               </span>

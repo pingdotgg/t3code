@@ -914,7 +914,13 @@ export async function openEpub(archive: JSZip) {
       if (!node.attrs.lang) result += attr("lang", node.attrs["xml:lang"]);
       for (const key of attrs) {
         if (commonAttrs.includes(key)) continue;
-        const value = node.attrs[key];
+        const value =
+          key === "type" && tagName(node) === "source"
+            ? node.attrs.type?.replace(/^[^;]+/, (mime) => {
+                const name = mime.trim().toLowerCase();
+                return Object.hasOwn(legacyMedia, name) ? legacyMedia[name]! : mime;
+              })
+            : node.attrs[key];
         if (value === undefined) continue;
         result += attr(key, value.includes("url(") ? await cssUrls(value, base) : value);
       }
