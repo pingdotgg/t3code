@@ -157,14 +157,13 @@ const claudeManagedSettingsPaths = Effect.fn("claudeManagedSettingsPaths")(funct
 });
 
 /** Claude Code settings files, lowest precedence first. */
-const claudeSettingsPaths = Effect.fn("claudeSettingsPaths")(function* (
+function claudeSettingsPaths(
+  path: Path.Path,
   configDirPath: string,
   cwd: string | undefined,
-  platform: NodeJS.Platform,
-  environment: NodeJS.ProcessEnv,
+  managedPaths: Iterable<string>,
   repositoryRoot?: string,
-): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
-  const path = yield* Path.Path;
+): ReadonlyArray<string> {
   const root = repositoryRoot !== undefined && repositoryRoot !== cwd ? repositoryRoot : undefined;
   return [
     path.join(configDirPath, "settings.json"),
@@ -175,9 +174,9 @@ const claudeSettingsPaths = Effect.fn("claudeSettingsPaths")(function* (
         ]
       : []),
     ...(root ? [path.join(root, ".claude", "settings.local.json")] : []),
-    ...(yield* claudeManagedSettingsPaths(configDirPath, platform, environment)),
+    ...managedPaths,
   ];
-});
+}
 
 // Untraced: skill discovery resolves every distinct plugin project path, too often for spans.
 const findRepositoryRoot = Effect.fnUntraced(function* (
@@ -296,11 +295,11 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   const projectSettingsPath =
     cwd === undefined ? undefined : path.join(cwd, ".claude", "settings.json");
 
-  for (const settingsPath of yield* claudeSettingsPaths(
+  for (const settingsPath of claudeSettingsPaths(
+    path,
     configDirPath,
     cwd,
-    platform,
-    environment,
+    managedPaths,
     repositoryRoot,
   )) {
     const contents = yield* fileSystem
@@ -806,15 +805,12 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   environment: NodeJS.ProcessEnv,
 ): Effect.fn.Return<typeof SettingsEnv.Type, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
   const settingsEnv: typeof SettingsEnv.Type = {};
-  for (const settingsPath of yield* claudeSettingsPaths(
-    configDirPath,
-    undefined,
-    platform,
-    environment,
-  )) {
+  const managedPaths = yield* claudeManagedSettingsPaths(configDirPath, platform, environment);
+  for (const settingsPath of claudeSettingsPaths(path, configDirPath, undefined, managedPaths)) {
     const contents = yield* fileSystem
       .readFileString(settingsPath)
       .pipe(Effect.orElseSucceed(() => undefined));
