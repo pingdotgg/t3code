@@ -1,16 +1,20 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
+  HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
+  readHtmlRenderLinkRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
@@ -22,8 +26,11 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { resolveThreadLink } from "../../state/entities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { useOpenThreadLink } from "./useOpenThreadLink";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -94,14 +101,36 @@ function imagePreviewSource(message: unknown): FilePreviewSource | null {
 
 const withoutFragment = (url: string) => url.split("#", 1)[0];
 
+const NATIVE_SCRIPTS = HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT + HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT;
+
 export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
+  /** The render's environment; only its threads open from the page's thread links. */
+  readonly environmentId: EnvironmentId | null;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
+  const openThreadLink = useOpenThreadLink(props.environmentId);
+  const openPageThreadLink = (url: string) => {
+    const { environmentId } = props;
+    const link = parseThreadLinkHref(url);
+    if (
+      environmentId === null ||
+      link === null ||
+      (link.environmentId ?? environmentId) !== environmentId
+    ) {
+      // A hosted link this render cannot open as a thread still opens as a web link.
+      if (/^https?:/i.test(url)) void openLink(url);
+      return;
+    }
+    openThreadLink(
+      resolveThreadLink((atom) => appAtomRegistry.get(atom), link, environmentId) ??
+        scopeThreadRef(environmentId, link.threadId),
+    );
+  };
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -175,16 +204,17 @@ export function HtmlRenderWebView(props: {
         onHttpError={props.onLoadError}
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
-        injectedJavaScript={
-          props.nested
-            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-            : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-        }
+        injectedJavaScript={props.nested ? OVERFLOW_SCRIPT + NATIVE_SCRIPTS : NATIVE_SCRIPTS}
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);
+            return;
+          }
+          const link = readHtmlRenderLinkRequest(message);
+          if (link !== undefined) {
+            openPageThreadLink(link.url);
             return;
           }
           const next = props.nested ? readOverflowMessage(message) : null;
@@ -278,6 +308,7 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
+            environmentId={props.environmentId}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

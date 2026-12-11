@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT,
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
@@ -65,7 +66,7 @@ describe("injectHtmlRenderBootstrap", () => {
 });
 
 describe("readHtmlRenderLinkRequest", () => {
-  it("accepts only http(s) URLs in an MCP Apps ui/open-link request", () => {
+  it("accepts only http(s) and thread URLs in an MCP Apps ui/open-link request", () => {
     const link = (url: unknown, modifiers = {}) => ({
       jsonrpc: "2.0",
       id: 1,
@@ -81,6 +82,13 @@ describe("readHtmlRenderLinkRequest", () => {
     expect(
       readHtmlRenderLinkRequest(link("https://example.com/a", { metaKey: true, ctrlKey: "yes" })),
     ).toEqual({ id: 1, url: "https://example.com/a", metaKey: true, ctrlKey: false });
+    expect(readHtmlRenderLinkRequest(link("t3-thread://v2/env-1/thread-1"))?.url).toBe(
+      "t3-thread://v2/env-1/thread-1",
+    );
+    expect(readHtmlRenderLinkRequest(link("t3-thread://v1/thread-1"))?.url).toBe(
+      "t3-thread://v1/thread-1",
+    );
+    expect(readHtmlRenderLinkRequest(link("t3-thread://v3/thread-1"))).toBeUndefined();
     expect(readHtmlRenderLinkRequest(link("javascript:alert(1)"))).toBeUndefined();
     expect(readHtmlRenderLinkRequest(link("file:///etc/passwd"))).toBeUndefined();
     expect(
@@ -167,5 +175,34 @@ describe("htmlRenderFromToolItem", () => {
     ] as const) {
       expect(htmlRenderFromToolItem({ toolName, output })).toEqual(reference);
     }
+  });
+});
+
+describe("HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT", () => {
+  it("posts a clicked thread link to the native host instead of navigating", () => {
+    let onClick: (event: unknown) => void = () => undefined;
+    const posted: Array<string> = [];
+    new Function("document", "window", HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT)(
+      { addEventListener: (_type: string, listener: typeof onClick) => (onClick = listener) },
+      { ReactNativeWebView: { postMessage: (message: string) => posted.push(message) } },
+    );
+    const click = (href: string) => {
+      let prevented = false;
+      const anchor = { matches: () => true, getAttribute: () => href };
+      onClick({
+        isTrusted: true,
+        composedPath: () => [anchor],
+        preventDefault: () => (prevented = true),
+      });
+      return prevented;
+    };
+
+    expect(click("t3-thread://v2/env-1/thread-1")).toBe(true);
+    expect(click("https://app.t3.codes/threads/env-1/thread-1")).toBe(true);
+    expect(click("https://example.com")).toBe(false);
+    expect(posted.map((message) => readHtmlRenderLinkRequest(JSON.parse(message))?.url)).toEqual([
+      "t3-thread://v2/env-1/thread-1",
+      "https://app.t3.codes/threads/env-1/thread-1",
+    ]);
   });
 });
