@@ -625,6 +625,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             checkedAfterMs: 60_000,
           },
           { name: "a launch still waiting unread", atWork: true, launchUnread: true },
+          {
+            name: "a last step with no date, which proves nothing",
+            atWork: true,
+            lastStep: { ...cutOff, created_at: undefined },
+          },
         ];
         for (const child of cases) {
           const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-earlier-process-" });

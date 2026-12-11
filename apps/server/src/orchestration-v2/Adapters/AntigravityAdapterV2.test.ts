@@ -3710,7 +3710,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   // A child stops when its agy process ends. agy leaves its record ALIVE and reports nothing for
   // it, so the records alone would hold every later run open. The new process first gets two
   // minutes in which agy could still resume the child by itself.
-  it.effect("lets go of a detached subagent once its agent process has ended", () =>
+  it.effect.each([
+    { nextMessage: "inside those two minutes", late: false },
+    { nextMessage: "after them", late: true },
+  ])("lets go of a detached subagent once its agent process has ended, $nextMessage", ({ late }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -3737,13 +3740,17 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
       });
       yield* write(records("child-1", "messages"), "read.json", { launch: true });
+      const replies = yield* Deferred.make<void>();
       const opened = yield* openSessionWithRunningCommand({}, profile, undefined, {
         // The prompt of the second run, answered by the new process.
         onSteerPrompt: ({ send }) =>
-          send({
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "The researcher is gone." },
-          }).pipe(
+          Deferred.await(replies).pipe(
+            Effect.andThen(
+              send({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "The researcher is gone." },
+              }),
+            ),
             Effect.andThen(send({ sessionUpdate: "usage_update", used: 9000, size: 1048576 })),
             Effect.as({ stopReason: "end_turn" as const }),
           ),
@@ -3761,18 +3768,23 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       assert.equal(died?.type === "turn.terminal" && died.status, "failed");
 
       yield* opened.startTurn(2, false);
+      if (late) yield* TestClock.adjust("3 minutes");
+      yield* Deferred.succeed(replies, undefined);
       const reply = yield* opened.throughPromptSettled;
-      assert.equal(statuses(reply).at(-1), "running", "agy could still be resuming the child");
-      yield* TestClock.adjust("3 minutes");
-      // An update from the agent re-reads the records, as the poll of the child's transcript does.
-      yield* opened.send(opened.usage);
+      // Inside the two minutes the run adopts the child, since agy could still be resuming it.
+      assert.equal(statuses(reply).at(-1), late ? undefined : "running", "the child at the reply");
+      if (!late) {
+        yield* TestClock.adjust("3 minutes");
+        // An update from the agent re-reads the records, as the poll of the child's transcript does.
+        yield* opened.send(opened.usage);
+      }
       const holdsRun = yield* opened.session.hasPendingBackgroundWork!;
       assert.isFalse(holdsRun, "the old process took the child with it");
       yield* TestClock.adjust("3 seconds");
       const rest = yield* opened.throughTerminal;
       const ending = rest.at(-1);
       assert.equal(ending?.type === "turn.terminal" && ending.status, "completed");
-      assert.equal(statuses([...reply, ...rest]).at(-1), "idle");
+      assert.equal(statuses([...reply, ...rest]).at(-1), late ? undefined : "idle");
     }).pipe(Effect.provide(layerSession)),
   );
 

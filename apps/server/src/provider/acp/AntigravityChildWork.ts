@@ -1755,7 +1755,7 @@ async function readLastTranscriptLine(
 async function wakePending(
   profileRoot: string,
   childId: string,
-  lastStep: Schema.Schema.Type<typeof TranscriptLine> | undefined,
+  lastStep: typeof TranscriptLine.Type | undefined,
 ): Promise<boolean> {
   const unreadWake = await readUnreadWakingInboxMessage(profileRoot, childId).catch(
     () => undefined,
@@ -1885,7 +1885,7 @@ const RESUME_GRACE_MS = 120_000;
  * A child that stopped with its agy process keeps an ALIVE record and leaves no report, so the
  * records alone still read as at work. One from before the current process is stopped once that
  * process has had `RESUME_GRACE_MS` and shows nothing for it: no waking message since its start
- * (undated counts) or still unread, and no transcript step dated after its start.
+ * (undated counts) or still unread, and a last transcript step dated before it, or no step at all.
  */
 async function stoppedWithEarlierProcess(
   profileRoot: string,
@@ -1904,8 +1904,20 @@ async function stoppedWithEarlierProcess(
   if (woken) return false;
   const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
   const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
-  // `created_at` has whole seconds, so a step in the start's own second counts as the old one's.
-  if (stepAt !== undefined && DateTime.toEpochMillis(stepAt) > runtimeStartedAt) return false;
+  if (stepAt === undefined) {
+    // A last step that cannot be read or dated proves nothing. Only a child with no step goes on.
+    const transcript = await antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "brain", childId, ".system_generated", "logs", "transcript.jsonl"],
+      "file",
+    );
+    if (lastStep !== undefined || (transcript !== undefined && transcript.info.size > 0)) {
+      return false;
+    }
+  } else if (DateTime.toEpochMillis(stepAt) > runtimeStartedAt) {
+    // `created_at` has whole seconds, so a step in the start's own second counts as the old one's.
+    return false;
+  }
   return !(await wakePending(profileRoot, childId, lastStep));
 }
 
@@ -2007,16 +2019,17 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           }
         }
         if (swarmMember === undefined && input.runtimeStartedAt !== undefined) {
-          // An inbox that cannot be read shows no wake, which leaves the rest of the check to decide.
+          // An inbox that cannot be read could hold a wake, so the child stays at work.
           childMessages ??= await readInbox(profileRoot, childId).catch(() => undefined);
           if (
-            await stoppedWithEarlierProcess(
+            childMessages !== undefined &&
+            (await stoppedWithEarlierProcess(
               profileRoot,
               childId,
-              childMessages ?? [],
+              childMessages,
               input.runtimeStartedAt,
               now,
-            )
+            ))
           ) {
             continue;
           }
