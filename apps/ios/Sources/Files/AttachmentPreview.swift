@@ -388,11 +388,12 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
         self.machine = machine
         let tools = source.navigationController as? ThreadTools
         let chat = source as? ChatController ?? tools?.activeSource
+        let document = archive != nil || downloadForSharing != nil || prefersTable || rpc == nil
         if let machine, let title { navigationItem.setTitle(title, machine: machine) }
         if let chat, rpc == nil || rpc === chat.rpc {
             insert = chat.composer.archiveInsertion()
             if let archive { replace = chat.composer.archiveInsertion(replacing: archive) }
-            if archive != nil || downloadForSharing != nil || prefersTable, let workspace = chat.workspace,
+            if document, let workspace = chat.workspace,
                workspace.chat === chat, !workspace.requiresSignIn, workspace.canShowInspector,
                workspace.sessions == nil || workspace.sessions?.active?.visibleWorkspace === workspace,
                workspace.presentedViewController == nil, source.presentedViewController == nil {
@@ -400,9 +401,12 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                     workspace.showInspector(self)
                     return
                 }
-                if let tools, tools.activeTool == .files, tools.topViewController === source {
-                    filesPage = source
-                    tools.pushViewController(self, animated: true)
+                // A draft can come from the open archive. Back should return to that exact page.
+                if let column = tools ?? chat.threadTools, column.activeSource === chat,
+                   column.activeTool == .files, let page = column.topViewController,
+                   source === chat || source === page, column.transitionCoordinator == nil {
+                    filesPage = page
+                    column.pushViewController(self, animated: true)
                     return
                 }
             }
@@ -413,7 +417,11 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                 self?.dismiss(animated: true)
             })
         let navigation = HorizontalNavigation(rootViewController: self)
-        navigation.modalPresentationStyle = .fullScreen
+        if document, let workspace = chat?.workspace, workspace.hasHinge {
+            workspace.placeSheet(navigation, leading: false)
+        } else {
+            navigation.modalPresentationStyle = .fullScreen
+        }
         (source.presentedViewController ?? source).present(navigation, animated: true)
     }
 
@@ -551,7 +559,9 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
             guard let self else { return }
             let reader = OutputReaderController()
             reader.display(contents)
-            reader.navigationItem.rightBarButtonItem = reader.searchButton
+            let search = reader.searchButton
+            reader.find.onVisibilityChange = { [weak search] visible in search?.isHidden = visible }
+            reader.navigationItem.rightBarButtonItem = search
             if let machine, let title { reader.navigationItem.setTitle(title, machine: machine) }
             else { reader.title = title }
             navigationController?.pushViewController(reader, animated: true)
