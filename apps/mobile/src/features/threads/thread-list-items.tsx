@@ -79,6 +79,7 @@ import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
+import { ThreadRowMenu } from "./ThreadRowMenu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
@@ -2637,7 +2638,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     return <View style={swipeContainerStyle}>{rowContent(() => {})}</View>;
 
   const withMenu = (close: () => void) => (
-    <Menu
+    <ThreadRowMenu
+      identity={rowIdentity}
       accessibilityLabel={rowAccessibilityLabel}
       actions={
         triageOnly
@@ -2645,10 +2647,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           : menuActions
       }
       onPressAction={handleMenuAction}
-      shouldOpenOnLongPress
+      sheetTitle={thread.title}
+      sheetSubtitle={[props.project?.title, thread.branch].filter(Boolean).join(" · ")}
     >
       {rowContent(close)}
-    </Menu>
+    </ThreadRowMenu>
   );
   return (
     <View collapsable={false}>

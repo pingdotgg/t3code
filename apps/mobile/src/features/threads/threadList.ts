@@ -3,6 +3,7 @@ import {
   groupRowsEqual,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
+import type { MenuAction } from "@react-native-menu/menu";
 import { type M, mSource, msg, plural, part as gtPart } from "gt-react-native";
 import {
   canSnooze,
@@ -164,6 +165,51 @@ export function resolveThreadListSnoozeMenuSelection(
 }
 
 export { layoutThreadListRowMenuActions };
+
+const SHEET_QUICK_ACTION_IDS = [
+  ["pin", "unpin"],
+  ["settle", "unsettle", "unsnooze"],
+  ["snooze"],
+  ["archive"],
+] as const;
+const SHEET_SECTION_IDS = [
+  ["select", "new-thread-on-branch", "rename", "regenerate-title", "mark-unread"],
+  ["copy-thread", "copy-thread-id", "share-guest"],
+];
+
+// Groups from layoutThreadListRowMenuActions; the sheet lists their children directly.
+const STRUCTURAL_MENU_IDS = new Set(["more", "organize-menu", "hand-off-menu"]);
+
+function expandStructuralMenus(actions: readonly MenuAction[]): MenuAction[] {
+  return actions.flatMap((action) =>
+    STRUCTURAL_MENU_IDS.has(action.id ?? "") && action.subactions
+      ? expandStructuralMenus(action.subactions)
+      : [action],
+  );
+}
+
+/** Android's thread sheet: state changes as buttons, then the rest in sections, destructive last. */
+export function groupThreadListRowSheetActions(input: readonly MenuAction[]): {
+  readonly quick: MenuAction[];
+  readonly sections: MenuAction[][];
+} {
+  const actions = expandStructuralMenus(input);
+  const quick = SHEET_QUICK_ACTION_IDS.flatMap((ids) =>
+    actions.filter((action) => (ids as readonly string[]).includes(action.id ?? "")),
+  );
+  const rest = actions.filter((action) => !quick.includes(action));
+  const destructive = rest.filter((action) => action.attributes?.destructive === true);
+  const named = SHEET_SECTION_IDS.map((ids) =>
+    rest.filter((action) => !destructive.includes(action) && ids.includes(action.id ?? "")),
+  );
+  const other = rest.filter(
+    (action) => !destructive.includes(action) && !named.some((section) => section.includes(action)),
+  );
+  return {
+    quick,
+    sections: [...named, other, destructive].filter((section) => section.length > 0),
+  };
+}
 
 export function resolveThreadListSnoozeGateExpiryMs(
   thread: Pick<
