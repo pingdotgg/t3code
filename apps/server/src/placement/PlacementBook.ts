@@ -7,11 +7,14 @@ import {
   type ServerSettings,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import { MODEL_NOT_FOUND_FAILURE_CODE } from "@t3tools/provider-core/server/failure";
 import {
   placementAcceptsNewWork,
   placementEntryKey,
   type PlacementLoad,
   type PlacementProfileDecision,
+  placementProfileOfTags,
+  placementReading,
   rankPlacementProfile,
   resolvePlacementProfile,
 } from "@t3tools/shared/placement";
@@ -60,6 +63,8 @@ export interface PlacementBook {
   readonly limitedUntilByAccount: Map<string, number>;
   /** Of those, the ones whose provider named no reset, so their end is a guess. */
   readonly guessedLimitAccounts: Set<string>;
+  /** When each of those refusals happened; a usage reading taken later can end it early. */
+  readonly limitedSinceByAccount: Map<string, number>;
   /** Accounts this server's usage readings show spent, until their reset; replaced every sweep. */
   spentUntilByAccount: Map<string, number>;
   /** Entries whose provider could not route the model on a run here, until they are tried again. */
@@ -70,6 +75,8 @@ export interface PlacementBook {
    * cleared is gone here too.
    */
   readonly peerCooldownsBySource: Map<string, PeerCooldowns>;
+  /** Failed delegate runs placement will not move, so their parent hears them; by release time. */
+  readonly releasedDelegateFailures: Map<string, number>;
 }
 
 export function makePlacementBook(): PlacementBook {
@@ -80,9 +87,11 @@ export function makePlacementBook(): PlacementBook {
     burn: new Map(),
     limitedUntilByAccount: new Map(),
     guessedLimitAccounts: new Set(),
+    limitedSinceByAccount: new Map(),
     spentUntilByAccount: new Map(),
     unroutableUntilByEntry: new Map(),
     peerCooldownsBySource: new Map(),
+    releasedDelegateFailures: new Map(),
   };
 }
 
@@ -162,6 +171,7 @@ export function recordPlacementLimit(
   const key = placementCooldownKey(selection);
   if (until <= (book.limitedUntilByAccount.get(key) ?? 0)) return;
   book.limitedUntilByAccount.set(key, until);
+  book.limitedSinceByAccount.set(key, failedAt);
   if (reported) book.guessedLimitAccounts.delete(key);
   else book.guessedLimitAccounts.add(key);
 }
@@ -179,6 +189,71 @@ export function recordUnroutableEntry(
   if (until > (book.unroutableUntilByEntry.get(key) ?? 0)) {
     book.unroutableUntilByEntry.set(key, until);
   }
+}
+
+/** How long a parent's delegate result waits while placement moves a delegate its account failed. */
+const DELEGATE_FAILURE_HOLD_MS = 5 * 60_000;
+
+/** Whether placement moves a delegate after this failure, so its parent hears the next run. */
+export function delegateFailureHeld(
+  book: PlacementBook,
+  input: {
+    readonly tags: ReadonlyArray<string> | undefined;
+    readonly runId: string;
+    readonly completedAt: number;
+    readonly failure: { readonly class: string; readonly code: string | null } | undefined;
+    readonly now: number;
+  },
+) {
+  return (
+    placementProfileOfTags(input.tags) !== null &&
+    input.failure !== undefined &&
+    (input.failure.class === "usage_limit" ||
+      input.failure.code === MODEL_NOT_FOUND_FAILURE_CODE) &&
+    input.now - input.completedAt < DELEGATE_FAILURE_HOLD_MS &&
+    !book.releasedDelegateFailures.has(input.runId)
+  );
+}
+
+/** Placement leaves this failed run where it is, so its parent hears it. False when nothing held it. */
+export function releaseDelegateFailure(
+  book: PlacementBook,
+  runId: string,
+  failedAt: number,
+  now: number,
+) {
+  for (const [id, at] of book.releasedDelegateFailures) {
+    if (now - at > DELEGATE_FAILURE_HOLD_MS) book.releasedDelegateFailures.delete(id);
+  }
+  if (now - failedAt >= DELEGATE_FAILURE_HOLD_MS || book.releasedDelegateFailures.has(runId)) {
+    return false;
+  }
+  book.releasedDelegateFailures.set(runId, now);
+  return true;
+}
+
+/**
+ * Ends a refusal early once a usage reading taken after it shows room below the switch point.
+ * A gateway pool refuses with the reset of the member it tried, while other members still
+ * have usage; that reset can be weeks away.
+ */
+function releaseLimitOnLaterReading(
+  book: PlacementBook,
+  entry: PlacementProfileDecision["ranked"][number],
+  input: {
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly now: number;
+  },
+) {
+  if (entry.state !== "ok" && entry.state !== "promoted") return;
+  const key = placementCooldownKey(entry.selection);
+  const since = book.limitedSinceByAccount.get(key);
+  const reading = placementReading(entry.selection, input.providers, book.sources, input.now);
+  if (since === undefined || reading === null || reading.windows.length === 0) return;
+  if (!(reading.checkedAt > since)) return;
+  book.limitedUntilByAccount.delete(key);
+  book.guessedLimitAccounts.delete(key);
+  book.limitedSinceByAccount.delete(key);
 }
 
 export function placementLimitedUntil(book: PlacementBook, selection: ModelSelection, now: number) {
@@ -318,6 +393,7 @@ export function decideProfile(
         reason: `Skipped: its provider could not route ${entry.selection.model} on the last run.`,
       };
     }
+    releaseLimitOnLaterReading(book, entry, input);
     const reset = placementLimitedUntil(book, entry.selection, input.now);
     if (reset !== null) {
       const guessed = book.guessedLimitAccounts.has(placementCooldownKey(entry.selection));

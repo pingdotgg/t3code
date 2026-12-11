@@ -59,6 +59,7 @@ tests = [
   "apps/server/src/placement/placement.test.ts",
   "packages/shared/src/placement.test.ts",
   "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts",
+  "apps/server/src/orchestration-v2/DelegatedChildTerminalRetry.test.ts",
 ]
 
 [[patch]]
