@@ -17901,8 +17901,6 @@
   "8b7fa7359bc5eed1": "Startar inloggning…",
   "7d01ccd5023dea7a": "Kontrollerar autentiseringsuppgifter och läser in modeller…",
   "1930483bf4818623": "Kontrollerar ditt konto…",
-  "134a7d9754fc2217": "Slutför inloggningen i terminalen nedan.",
-  "effd613ec02d2f4c": "Ange dina autentiseringsuppgifter nedan.",
   "0739a81c1e02a6b3": "Inloggad.",
   "87db335d17f1a59a": "Söker efter inloggningsmetoder…",
   "706a381ab54273c1": "Ingen inloggning i appen erbjuds. Följ leverantörens dokumentation för att slutföra konfigurationen.",
@@ -23174,5 +23172,12 @@
   "906ff163a619191c": "Använd en parkopplingskod i stället",
   "fd57ce952a2aa416": "valfritt",
   "22061727f95c9104": "Kontrollskript",
-  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "8342e3be5bb4c806": "Slutför inloggningen i terminalen.",
+  "d7a1456937180eea": "Ange dina autentiseringsuppgifter för att fortsätta.",
+  "bee84fa7c1f543ec": ["Anslut ", ["provider"]],
+  "0f76020eb2fe072e": ["Logga in på ", ["provider"]],
+  "879a3c0a70f2aa5e": "Inloggningsmetod",
+  "22942b9942375098": "Fortsätt inloggning",
+  "ba58f96850068f18": "Avbryt inloggning"
 }

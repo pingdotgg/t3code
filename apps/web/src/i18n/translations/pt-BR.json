@@ -18035,8 +18035,6 @@
   "8b7fa7359bc5eed1": "Iniciando login…",
   "7d01ccd5023dea7a": "Verificando credenciais e carregando modelos…",
   "1930483bf4818623": "Verificando sua conta…",
-  "134a7d9754fc2217": "Conclua o login no terminal abaixo.",
-  "effd613ec02d2f4c": "Informe suas credenciais abaixo.",
   "0739a81c1e02a6b3": "Conectado.",
   "87db335d17f1a59a": "Descobrindo métodos de login…",
   "706a381ab54273c1": "Nenhum login no app foi anunciado. Siga a documentação do provedor para concluir a configuração.",
@@ -23341,5 +23339,12 @@
   "906ff163a619191c": "Usar um código de pareamento em vez disso",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de verificação",
-  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0."
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "8342e3be5bb4c806": "Conclua o login no terminal.",
+  "d7a1456937180eea": "Informe suas credenciais para continuar.",
+  "bee84fa7c1f543ec": ["Conectar ", ["provider"]],
+  "0f76020eb2fe072e": ["Entrar no ", ["provider"]],
+  "879a3c0a70f2aa5e": "Método de login",
+  "22942b9942375098": "Continuar login",
+  "ba58f96850068f18": "Cancelar login"
 }

@@ -18084,8 +18084,6 @@
   "8b7fa7359bc5eed1": "Anmeldung wird gestartet…",
   "7d01ccd5023dea7a": "Anmeldedaten werden geprüft und Modelle geladen…",
   "1930483bf4818623": "Dein Konto wird geprüft…",
-  "134a7d9754fc2217": "Schließe die Anmeldung im Terminal unten ab.",
-  "effd613ec02d2f4c": "Gib unten deine Anmeldedaten ein.",
   "0739a81c1e02a6b3": "Angemeldet.",
   "87db335d17f1a59a": "Anmeldemethoden werden ermittelt…",
   "706a381ab54273c1": "Keine In-App-Anmeldung angeboten. Folge der Dokumentation des Anbieters, um die Einrichtung abzuschließen.",
@@ -23403,5 +23401,12 @@
   "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate-Skript",
-  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet."
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
+  "8342e3be5bb4c806": "Schließe die Anmeldung im Terminal ab.",
+  "d7a1456937180eea": "Gib deine Anmeldedaten ein, um fortzufahren.",
+  "bee84fa7c1f543ec": [["provider"], " verbinden"],
+  "0f76020eb2fe072e": ["Bei ", ["provider"], " anmelden"],
+  "879a3c0a70f2aa5e": "Anmeldemethode",
+  "22942b9942375098": "Anmeldung fortsetzen",
+  "ba58f96850068f18": "Anmeldung abbrechen"
 }
