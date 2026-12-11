@@ -91,6 +91,7 @@ import {
   resolveFolderDot,
   type TopStatusIcon,
   wokeAtUnseen,
+  currentPullRequestUrl,
 } from "./sidebarLogic.ts";
 import { SidebarMessage, type SidebarModel, type SidebarProps } from "./sidebarSchema.ts";
 import { folderRowId, ThreadRowRef, TreeButtonRef, treeKeyOf } from "./sidebarTree.ts";
@@ -1697,6 +1698,10 @@ export interface OutlineRow {
 export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) {
   const { group, members, collapsed, active, section } = heading;
   const dot = collapsed ? resolveFolderDot(members) : null;
+  const pullRequestCount = members.filter(
+    (member) => currentPullRequestUrl(member) !== null,
+  ).length;
+  const pullRequestLabel = `${pullRequestCount}${heading.partial ? "+" : ""}`;
   const menuOpen =
     ctx.model.menu?.target === "group" &&
     ctx.model.menu.groupId === group.id &&
@@ -1770,6 +1775,24 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
               h.span
                 .class("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS[dot])
                 .children(h.span.class("sr-only").children(ctx.m(FOLDER_DOT_LABEL[dot]))),
+            pullRequestCount > 0 &&
+              h.span
+                .class(
+                  "flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums",
+                )
+                .children(
+                  LucideIcon(h, PR_BADGE_ICONS["pull-request"], { size: 12 })
+                    .attr("aria-hidden", "true")
+                    .attr("class", "size-3"),
+                  h.span.attr("aria-hidden", "true").children(pullRequestLabel),
+                  h.span
+                    .class("sr-only")
+                    .children(
+                      ctx.m(
+                        msg`${plural({ count: pullRequestCount }, { one: gtPart`${{ shown: pullRequestLabel }} thread with a pull request`, other: gtPart`${{ shown: pullRequestLabel }} threads with a pull request` })}`,
+                      ),
+                    ),
+                ),
             h.span
               .class(
                 "min-w-3 text-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/heading:opacity-0 not-any-pointer-coarse:group-any-hover/heading:opacity-0",
