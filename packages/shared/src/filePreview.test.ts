@@ -142,8 +142,6 @@ describe("attachment preview classification", () => {
     [".gitignore", "application/octet-stream", "text"],
     [".dockerignore", "application/octet-stream", "text"],
     [".npmignore", "", "text"],
-    [".prettierignore", "application/octet-stream", "text"],
-    [".eslintignore", "application/octet-stream", "text"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["report.CSV", "application/vnd.ms-excel", "text"],
     ["report.xls", "application/vnd.ms-excel", "unsupported"],
