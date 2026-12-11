@@ -27,6 +27,8 @@ import {
   turnItemDetailRevision,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
+import { fileChangePathLines, fileChangePatch } from "@t3tools/client-runtime/work-log/file-change";
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import {
   formatItemFullDetail,
   isContextCompactionActivityGroup,
@@ -885,6 +887,8 @@ function tail(text: string): string {
 function DetailText(props: {
   readonly text: string;
   readonly tone?: "muted" | "foreground" | "danger";
+  /** A patch is read from its first hunk; only output keeps just its tail. */
+  readonly whole?: boolean;
 }) {
   const theme = useTheme();
   const color =
@@ -895,7 +899,7 @@ function DetailText(props: {
         : theme.muted;
   return (
     <Text fontSize={12} lineHeight={17} color={color}>
-      {tail(props.text)}
+      {props.whole ? props.text : tail(props.text)}
     </Text>
   );
 }
@@ -915,6 +919,7 @@ function WorkRowDetail(props: {
   readonly fetched: DetailResult | null;
 }) {
   const { row } = props;
+  const theme = useTheme();
   const m = useMessages();
   const { threadRef } = useActions();
   const fetched = props.fetched ?? AsyncResult.initial();
@@ -951,14 +956,24 @@ function WorkRowDetail(props: {
           : shown.type === "web_search"
             ? toolCallLines({ args: { query: shown.patterns?.join(", ") } })
             : null;
+  const fileChange = shown.type === "file_change" ? shown : null;
+  const fileChangeDiff = fileChange ? fileChangePatch(fileChange) : null;
   const fullDetail =
-    !call && !row.workEntry.questionAnswer && !(shown.type === "notification" && row.fetchesDetail)
+    !call &&
+    !fileChange &&
+    !row.workEntry.questionAnswer &&
+    !(shown.type === "notification" && row.fetchesDetail)
       ? fetchedItem && !isRead
         ? formatItemFullDetail(row.projectedItem, fetchedItem)
         : row.getFullDetail()
       : null;
-  const output =
-    shown.type === "file_search" || shown.type === "web_search"
+  const output = fileChange
+    ? fileChangeDiff !== null || AsyncResult.isSuccess(fetched)
+      ? null
+      : AsyncResult.isFailure(fetched)
+        ? m(msg("Couldn't load output."))
+        : m(msg("Loading output…"))
+    : shown.type === "file_search" || shown.type === "web_search"
       ? turnItemOutputText(shown)
       : fetchedItem
         ? (turnItemOutputText(fetchedItem) ??
@@ -990,6 +1005,24 @@ function WorkRowDetail(props: {
       {lines.map((line) => (
         <DetailText key={line} text={line} tone="foreground" />
       ))}
+      {fileChange ? (
+        <>
+          {fileChangePathLines(fileChange).map((path) => (
+            <DetailText key={path} text={path} tone="foreground" />
+          ))}
+          {fileChange.additions !== undefined || fileChange.deletions !== undefined ? (
+            <View layout={{ flexDirection: "row", gap: 6 }}>
+              <Text fontSize={12} color={theme.done}>
+                {`+${formatDiffCount(fileChange.additions ?? 0)}`}
+              </Text>
+              <Text fontSize={12} color={theme.danger}>
+                {`−${formatDiffCount(fileChange.deletions ?? 0)}`}
+              </Text>
+            </View>
+          ) : null}
+          {fileChangeDiff ? <DetailText text={fileChangeDiff} tone="foreground" whole /> : null}
+        </>
+      ) : null}
       {fullDetail ? <DetailText text={fullDetail} /> : null}
       {output ? <DetailText text={output} /> : null}
       {exitCode === null ? null : <DetailText text={`exit ${exitCode}`} tone="danger" />}
@@ -1245,7 +1278,7 @@ const WorkRow = memo(function WorkRow(props: {
       ) : (
         header
       )}
-      {!expanded ? null : row.fetchesDetail ? (
+      {!expanded ? null : row.fetchesDetail || item.type === "file_change" ? (
         <FetchedWorkRowDetail row={row} />
       ) : (
         <WorkRowDetail row={row} fetched={null} />

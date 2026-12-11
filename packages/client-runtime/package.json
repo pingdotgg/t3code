@@ -600,6 +600,10 @@
       "types": "./src/work-log/userInput.ts",
       "default": "./src/work-log/userInput.ts"
     },
+    "./work-log/file-change": {
+      "types": "./src/work-log/fileChange.ts",
+      "default": "./src/work-log/fileChange.ts"
+    },
     "./work-log/item-detail": {
       "types": "./src/work-log/itemDetail.ts",
       "default": "./src/work-log/itemDetail.ts"
@@ -817,6 +821,7 @@
     "@t3tools/source-control-core": "workspace:*",
     "@t3tools/source-control-definitions": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
+    "diff": "8.0.3",
     "effect": "catalog:",
     "emojibase-data": "18.0.0",
     "gt-i18n": "2.0.0-samsara.15",

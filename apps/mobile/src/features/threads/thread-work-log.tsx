@@ -95,6 +95,8 @@ import {
   turnItemOutputImages,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
+import { fileChangePathLines, fileChangePatch } from "@t3tools/client-runtime/work-log/file-change";
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { useTurnItemDetail } from "../../state/queries";
 import {
   resolveThreadWorkGroupInitialScroll,
@@ -902,7 +904,7 @@ function ToolCodeText({
   theme,
 }: {
   readonly code: string;
-  readonly language: "typescript" | "html" | "json";
+  readonly language: "typescript" | "html" | "json" | "diff";
   readonly theme: "light" | "dark";
 }) {
   const lines = useMarkdownCodeHighlight({ code, language, theme, enabled: true });
@@ -1075,7 +1077,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     useCommandOutputStreaming(props.environmentId) &&
     row.projectedItem.item.type === "command_execution";
   const fetchedDetail = useTurnItemDetail(
-    expanded && row.fetchesDetail && !streamsOutput
+    // The wire leaves a file change's diff out; it comes with the item's detail.
+    expanded &&
+      (row.fetchesDetail || row.projectedItem.item.type === "file_change") &&
+      !streamsOutput
       ? { environmentId: props.environmentId, row: row.projectedItem }
       : null,
   );
@@ -1224,6 +1229,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           : expanded && shownItem.type === "web_search"
             ? toolCallLines({ args: { query: shownItem.patterns?.join(", ") } })
             : null;
+  const fileChange = expanded && shownItem.type === "file_change" ? shownItem : null;
+  const fileChangeDiff = fileChange ? fileChangePatch(fileChange) : null;
   const failedExitCode =
     call && shownItem.type === "command_execution" && shownItem.exitCode
       ? shownItem.exitCode
@@ -1232,6 +1239,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     expanded &&
     !reasoning &&
     !call &&
+    !fileChange &&
     !row.workEntry.questionAnswer &&
     !(shownItem.type === "notification" && row.fetchesDetail)
       ? fetchedItem && !isRead
@@ -1243,22 +1251,28 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const fetchedOutput =
     !expanded || streamsOutput || reasoning !== null
       ? null
-      : shownItem.type === "file_search" || shownItem.type === "web_search"
-        ? turnItemOutputText(shownItem)
-        : fetchedItem
-          ? (turnItemOutputText(fetchedItem) ??
-            (fetchedItem.type === "notification"
-              ? fetchedItem.summary
-              : fullDetail || outputImages.length > 0 || viewedImagePath
-                ? null
-                : gt`No output.`))
+      : fileChange
+        ? fileChangeDiff !== null || fetchedDetail.data
+          ? null
           : fetchedDetail.error
             ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
-            : row.fetchesDetail
-              ? fetchedDetail.data
-                ? gt`Output is no longer available.`
-                : gt`Loading output…`
-              : null;
+            : gt`Loading output…`
+        : shownItem.type === "file_search" || shownItem.type === "web_search"
+          ? turnItemOutputText(shownItem)
+          : fetchedItem
+            ? (turnItemOutputText(fetchedItem) ??
+              (fetchedItem.type === "notification"
+                ? fetchedItem.summary
+                : fullDetail || outputImages.length > 0 || viewedImagePath
+                  ? null
+                  : gt`No output.`))
+            : fetchedDetail.error
+              ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
+              : row.fetchesDetail
+                ? fetchedDetail.data
+                  ? gt`Output is no longer available.`
+                  : gt`Loading output…`
+                : null;
   const exitLine =
     failedExitCode === null ? null : (
       <Text className="mt-1.5 font-mono text-2xs leading-normal text-danger-foreground">
@@ -1477,6 +1491,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       (reasoning ||
         fullDetail ||
         call ||
+        fileChange ||
         fetchedOutput ||
         viewedImagePath ||
         outputImages.length > 0 ||
@@ -1592,6 +1607,44 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       line
                     ) /* oxlint-enable react/no-array-index-key */,
                 )
+            ) : fileChange ? (
+              <>
+                {fileChangePathLines(fileChange).map((path) => (
+                  <Text
+                    key={path}
+                    selectable
+                    className="font-mono text-2xs leading-normal text-foreground"
+                  >
+                    {path}
+                  </Text>
+                ))}
+                {fileChange.additions !== undefined || fileChange.deletions !== undefined ? (
+                  <Text className="font-mono text-2xs leading-normal">
+                    <Text className="text-adaptive-emerald-700-300">
+                      +{formatDiffCount(fileChange.additions ?? 0)}
+                    </Text>{" "}
+                    <Text className="text-adaptive-rose-700-300">
+                      −{formatDiffCount(fileChange.deletions ?? 0)}
+                    </Text>
+                  </Text>
+                ) : null}
+                {fileChangeDiff ? (
+                  <Text
+                    selectable
+                    className="mt-1.5 font-mono text-2xs leading-normal text-foreground"
+                  >
+                    {fileChange.status === "failed" ? (
+                      fileChangeDiff
+                    ) : (
+                      <ToolCodeText
+                        code={fileChangeDiff}
+                        language="diff"
+                        theme={props.themeAppearance}
+                      />
+                    )}
+                  </Text>
+                ) : null}
+              </>
             ) : fullDetail ? (
               <Text selectable className="font-mono text-2xs leading-normal text-foreground-muted">
                 {isJsonToolText(fullDetail) ? (
