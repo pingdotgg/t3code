@@ -1,0 +1,83 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthAccessWriteScope,
+  AuthBrowserHostServeScope,
+  AuthPreviewOperateScope,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import { msg } from "gt-react";
+import { useEffect } from "react";
+
+import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
+import { m } from "~/i18n/messages";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { authEnvironment } from "~/state/auth";
+import { usePrimaryEnvironmentId } from "~/state/environments";
+import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
+
+import { resolveDesktopPairingUrl } from "./settings/pairingUrls";
+
+declare global {
+  interface Window {
+    /** Read by the T3 Code browser extension when the user asks its popup to pair with this tab. */
+    __T3_BROWSER_HOST_BRIDGE__?: {
+      readonly version: 1;
+      readonly createPairingLink: () => Promise<string>;
+    };
+  }
+}
+
+/** Whoever may share access and operate previews may pair a browser to serve them. */
+export function useCanPairExternalBrowser(environmentId: EnvironmentId | null): boolean {
+  const canShareAccess = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
+  return canShareAccess && canOperatePreview;
+}
+
+/** A one-time link that pairs a browser extension with the environment, to serve previews only. */
+export async function createExternalBrowserPairingLink(
+  environmentId: EnvironmentId,
+): Promise<string | null> {
+  const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
+  if (httpBaseUrl === undefined) return null;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    authEnvironment.createPairingCredential,
+    {
+      environmentId,
+      input: { label: m(msg("Browser extension")), scopes: [AuthBrowserHostServeScope] },
+    },
+    { reportFailure: false },
+  );
+  return result._tag === "Success"
+    ? resolveDesktopPairingUrl(httpBaseUrl, result.value.credential)
+    : null;
+}
+
+/** Lets the extension pair with the open T3 Code tab in one click, without a pasted link. */
+export function ExternalBrowserBridge() {
+  // The extension takes a link only for the server that serves this page, which is the primary
+  // environment. The hosted app has none, and may offer the environment on screen.
+  const routeEnvironmentId = useThreadRouteRef()?.environmentId ?? null;
+  const environmentId = usePrimaryEnvironmentId() ?? routeEnvironmentId;
+  const canPair = useCanPairExternalBrowser(environmentId);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the bridge on `window`, where the extension's injected script looks for it
+  useEffect(() => {
+    if (environmentId === null || !canPair) return;
+    const bridge: NonNullable<Window["__T3_BROWSER_HOST_BRIDGE__"]> = {
+      version: 1,
+      createPairingLink: async () => {
+        const link = await createExternalBrowserPairingLink(environmentId);
+        if (link === null) throw new Error("Could not create a pairing link.");
+        return link;
+      },
+    };
+    window.__T3_BROWSER_HOST_BRIDGE__ = bridge;
+    return () => {
+      if (window.__T3_BROWSER_HOST_BRIDGE__ === bridge) delete window.__T3_BROWSER_HOST_BRIDGE__;
+    };
+  }, [environmentId, canPair]);
+
+  return null;
+}

@@ -7,6 +7,7 @@ import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import {
   AuthAccessWriteScope,
+  AuthBrowserHostServeScope,
   AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
   AuthFilesystemReadScope,
@@ -566,6 +567,11 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
             {clientSession.current ? (
               <span className="text-3xs text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
                 <T>This device</T>
+              </span>
+            ) : null}
+            {clientSession.scopes.includes(AuthBrowserHostServeScope) ? (
+              <span className="text-3xs text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
+                <T>Browser extension</T>
               </span>
             ) : null}
           </div>

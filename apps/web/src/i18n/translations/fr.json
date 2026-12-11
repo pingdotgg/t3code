@@ -23449,5 +23449,70 @@
   "5d17cc8341b19ee1": "Lien du fil",
   "1d0c0c1419decff5": "Épingler",
   "aefb74928bd5de6a": "Clore",
-  "4412f47232ce48f8": "Transférer"
+  "4412f47232ce48f8": "Transférer",
+  "858c1ce9c11c3d3b": "Extension de navigateur",
+  "e0522906e8f649c8": "Dissocier",
+  "9bf24d5402b462ce": "Autoriser",
+  "3fb87663d8f8e876": "Refuser",
+  "5cd45b9450dc3f03": "Le navigateur utilisé par ce fil est hors ligne.",
+  "be518b3c37d4c226": [
+    "L'agent veut ouvrir",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "dans votre navigateur."
+  ],
+  "682120668092bfe6": "Extension de navigateur",
+  "63c413a1d389645f": "L'API du presse-papiers est indisponible lors de la copie du lien d'appairage.",
+  "1aa131cb2d227297": "Impossible de copier le lien d'appairage dans le presse-papiers.",
+  "53c4604934687984": "Cliquez sur l'icône T3 Code dans la barre d'outils du navigateur et appairez-la avec cet environnement.",
+  "117727419beeec46": "Ouvrez chrome://extensions et activez le mode développeur.",
+  "79fc97bf1259f9f4": "Choisissez « Charger l'extension non empaquetée » et sélectionnez le dossier ci-dessus. Si elle est déjà chargée depuis ce dossier, appuyez plutôt sur son bouton de rechargement.",
+  "17b976fa7a6abe93": "Ouvrez about:debugging#/runtime/this-firefox.",
+  "2fef3278b0c82c3b": "Choisissez « Charger un module complémentaire temporaire » et sélectionnez manifest.json dans le dossier ci-dessus. Firefox oublie un module temporaire à sa fermeture : rechargez-le après un redémarrage.",
+  "dc930ccdd4120f24": "Exécutez la commande ci-dessus dans Terminal. Safari n'exécute une extension que depuis une app, que Xcode compile.",
+  "7c9fe01ca15c8b9e": "Exécutez le projet Xcode qui s'ouvre.",
+  "a37ebf15952c1f0f": "Dans Safari, autorisez les extensions non signées dans le menu Développement, puis activez l'extension dans Réglages > Extensions.",
+  "3edb8498db481a34": "Impossible d'installer l'extension.",
+  "3c55d32dedeba5be": "Lien d'appairage copié",
+  "578bd4f6f9eca16f": "Collez-le dans la fenêtre de l'extension. Il ne fonctionne qu'une fois.",
+  "54d0c099d80ac898": "Impossible de créer un lien d'appairage",
+  "b686846a1f0546bf": "Copier",
+  "13ab126d95864558": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Aucun onglet d'agent",
+        "one": [["count"], " onglet d'agent"],
+        "other": [["count"], " onglets d'agent"]
+      }
+    ]
+  ],
+  "919dcfbd2a1633dd": "En pause",
+  "6b534eb162c35405": "Connecté",
+  "17075ae99423a991": ["Impossible de révoquer ", ["browser"]],
+  "e111648f700dd25e": "Révoquer",
+  "8c100161d174cd74": "Les agents ouvrent les pages dans un navigateur que vous avez appairé plutôt que dans l'aperçu intégré, dès qu'il y en a un de connecté.",
+  "4188ac08f31cc60b": "Réinitialiser « Préférer votre propre navigateur » à la valeur par défaut",
+  "1ad25441a030d246": "Préférer votre propre navigateur",
+  "9d39351a386f6bd8": "L'extension se trouve dans ce dossier sur cette machine :",
+  "fd5ff285faaa83f7": "Installer l'extension",
+  "db7c02434be02f06": "Exécutez ceci sur la machine où tourne votre navigateur. La commande décompresse l'extension et indique comment la charger.",
+  "41b03ef216bdd3f2": "Ou téléchargez le .zip",
+  "7b2d432b8f06eafa": "Copier le lien d'appairage",
+  "c33d49269f25919d": "Installez l'extension, puis appairez-la depuis sa fenêtre dans la barre d'outils. Un navigateur appairé ne sert que les onglets d'agent. Chromium couvre Chrome, Edge, Brave et Arc ; Firefox couvre Zen.",
+  "03c1a4faba7a4dc0": "Aucun navigateur n'est connecté.",
+  "95160674726394cc": "Votre navigateur",
+  "abc868b17260ae00": "externe chrome firefox safari extension onglets agent défaut aperçu",
+  "42e6f09b5f67cc91": "Connecter votre navigateur",
+  "da476a48df99476a": "externe chrome chromium edge brave arc firefox zen safari extension installer appairer",
+  "46a7ecbf36b4e7db": "lien d'appairage navigateurs connectés révoquer"
 }

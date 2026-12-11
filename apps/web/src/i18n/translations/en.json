@@ -23042,5 +23042,70 @@
   "5d17cc8341b19ee1": "Thread link",
   "1d0c0c1419decff5": "Pin",
   "aefb74928bd5de6a": "Settle",
-  "4412f47232ce48f8": "Hand off"
+  "4412f47232ce48f8": "Hand off",
+  "858c1ce9c11c3d3b": "Browser extension",
+  "e0522906e8f649c8": "Unbind",
+  "9bf24d5402b462ce": "Allow",
+  "3fb87663d8f8e876": "Deny",
+  "5cd45b9450dc3f03": "The browser this thread uses is offline.",
+  "be518b3c37d4c226": [
+    "The agent wants to open",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "in your browser."
+  ],
+  "682120668092bfe6": "Browser extension",
+  "63c413a1d389645f": "Clipboard API is unavailable while copying the pairing link.",
+  "1aa131cb2d227297": "Failed to copy the pairing link to the clipboard.",
+  "53c4604934687984": "Click the T3 Code icon in the browser's toolbar and pair it with this environment.",
+  "117727419beeec46": "Open chrome://extensions and turn on Developer mode.",
+  "79fc97bf1259f9f4": "Choose Load unpacked and pick the folder above. If it is already loaded from there, press its reload button instead.",
+  "17b976fa7a6abe93": "Open about:debugging#/runtime/this-firefox.",
+  "2fef3278b0c82c3b": "Choose Load Temporary Add-on and pick manifest.json in the folder above. Firefox forgets a temporary add-on when it quits, so load it again after a restart.",
+  "dc930ccdd4120f24": "Run the command above in Terminal. Safari runs an extension only from inside an app, which Xcode builds.",
+  "7c9fe01ca15c8b9e": "Run the Xcode project it opens.",
+  "a37ebf15952c1f0f": "In Safari, allow unsigned extensions in the Develop menu, then turn the extension on in Settings > Extensions.",
+  "3edb8498db481a34": "The extension could not be installed.",
+  "3c55d32dedeba5be": "Pairing link copied",
+  "578bd4f6f9eca16f": "Paste it in the extension's popup. It works once.",
+  "54d0c099d80ac898": "Could not create a pairing link",
+  "b686846a1f0546bf": "Copy",
+  "13ab126d95864558": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "No agent tabs",
+        "one": [["count"], " agent tab"],
+        "other": [["count"], " agent tabs"]
+      }
+    ]
+  ],
+  "919dcfbd2a1633dd": "Paused",
+  "6b534eb162c35405": "Connected",
+  "17075ae99423a991": ["Could not revoke ", ["browser"]],
+  "e111648f700dd25e": "Revoke",
+  "8c100161d174cd74": "Agents open pages in a browser you paired instead of the built-in preview, whenever one is connected.",
+  "4188ac08f31cc60b": "Reset prefer your own browser to default",
+  "1ad25441a030d246": "Prefer your own browser",
+  "9d39351a386f6bd8": "The extension is in this folder on this machine:",
+  "fd5ff285faaa83f7": "Install extension",
+  "db7c02434be02f06": "Run this on the machine your browser runs on. It unpacks the extension and prints how to load it.",
+  "41b03ef216bdd3f2": "Or download the .zip",
+  "7b2d432b8f06eafa": "Copy pairing link",
+  "c33d49269f25919d": "Install the extension, then pair it from its toolbar popup. A paired browser only serves agent tabs. Chromium covers Chrome, Edge, Brave and Arc; Firefox covers Zen.",
+  "03c1a4faba7a4dc0": "No browser is connected.",
+  "95160674726394cc": "Your browser",
+  "abc868b17260ae00": "external chrome firefox safari extension agent tabs default preview",
+  "42e6f09b5f67cc91": "Connect your browser",
+  "da476a48df99476a": "external chrome chromium edge brave arc firefox zen safari extension install pair",
+  "46a7ecbf36b4e7db": "pairing link connected browsers revoke"
 }

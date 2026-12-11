@@ -24982,5 +24982,72 @@
   "5d17cc8341b19ee1": "Link do wątku",
   "1d0c0c1419decff5": "Przypnij",
   "aefb74928bd5de6a": "Dokończ",
-  "4412f47232ce48f8": "Przekaż"
+  "4412f47232ce48f8": "Przekaż",
+  "858c1ce9c11c3d3b": "Rozszerzenie przeglądarki",
+  "e0522906e8f649c8": "Odłącz",
+  "9bf24d5402b462ce": "Zezwól",
+  "3fb87663d8f8e876": "Odmów",
+  "5cd45b9450dc3f03": "Przeglądarka używana przez ten wątek jest offline.",
+  "be518b3c37d4c226": [
+    "Agent chce otworzyć",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "w Twojej przeglądarce."
+  ],
+  "682120668092bfe6": "Rozszerzenie przeglądarki",
+  "63c413a1d389645f": "Interfejs schowka jest niedostępny podczas kopiowania linku parowania.",
+  "1aa131cb2d227297": "Nie udało się skopiować linku parowania do schowka.",
+  "53c4604934687984": "Kliknij ikonę T3 Code na pasku narzędzi przeglądarki i sparuj ją z tym środowiskiem.",
+  "117727419beeec46": "Otwórz chrome://extensions i włącz tryb dewelopera.",
+  "79fc97bf1259f9f4": "Wybierz „Załaduj rozpakowane” i wskaż folder powyżej. Jeśli rozszerzenie jest już z niego załadowane, naciśnij zamiast tego jego przycisk ponownego wczytania.",
+  "17b976fa7a6abe93": "Otwórz about:debugging#/runtime/this-firefox.",
+  "2fef3278b0c82c3b": "Wybierz „Tymczasowo wczytaj dodatek” i wskaż manifest.json w folderze powyżej. Firefox zapomina tymczasowy dodatek po zamknięciu, więc wczytaj go ponownie po restarcie.",
+  "dc930ccdd4120f24": "Uruchom powyższe polecenie w Terminalu. Safari uruchamia rozszerzenie tylko z wnętrza aplikacji, którą buduje Xcode.",
+  "7c9fe01ca15c8b9e": "Uruchom projekt Xcode, który się otworzy.",
+  "a37ebf15952c1f0f": "W Safari zezwól na niepodpisane rozszerzenia w menu Programowanie, a potem włącz rozszerzenie w Ustawienia > Rozszerzenia.",
+  "3edb8498db481a34": "Nie udało się zainstalować rozszerzenia.",
+  "3c55d32dedeba5be": "Skopiowano link parowania",
+  "578bd4f6f9eca16f": "Wklej go w okienku rozszerzenia. Działa tylko raz.",
+  "54d0c099d80ac898": "Nie udało się utworzyć linku parowania",
+  "b686846a1f0546bf": "Kopiuj",
+  "13ab126d95864558": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Brak kart agenta",
+        "one": [["count"], " karta agenta"],
+        "few": [["count"], " karty agenta"],
+        "many": [["count"], " kart agenta"],
+        "other": [["count"], " karty agenta"]
+      }
+    ]
+  ],
+  "919dcfbd2a1633dd": "Wstrzymano",
+  "6b534eb162c35405": "Połączono",
+  "17075ae99423a991": ["Nie udało się unieważnić ", ["browser"]],
+  "e111648f700dd25e": "Unieważnij",
+  "8c100161d174cd74": "Agenci otwierają strony w sparowanej przez Ciebie przeglądarce zamiast we wbudowanym podglądzie, gdy tylko jakaś jest połączona.",
+  "4188ac08f31cc60b": "Przywróć domyślną wartość „Preferuj własną przeglądarkę”",
+  "1ad25441a030d246": "Preferuj własną przeglądarkę",
+  "9d39351a386f6bd8": "Rozszerzenie znajduje się w tym folderze na tym komputerze:",
+  "fd5ff285faaa83f7": "Zainstaluj rozszerzenie",
+  "db7c02434be02f06": "Uruchom to na komputerze, na którym działa Twoja przeglądarka. Polecenie rozpakuje rozszerzenie i wypisze, jak je wczytać.",
+  "41b03ef216bdd3f2": "Lub pobierz plik .zip",
+  "7b2d432b8f06eafa": "Kopiuj link parowania",
+  "c33d49269f25919d": "Zainstaluj rozszerzenie, a potem sparuj je z okienka na pasku narzędzi. Sparowana przeglądarka obsługuje tylko karty agentów. Chromium obejmuje Chrome, Edge, Brave i Arc; Firefox obejmuje Zen.",
+  "03c1a4faba7a4dc0": "Żadna przeglądarka nie jest połączona.",
+  "95160674726394cc": "Twoja przeglądarka",
+  "abc868b17260ae00": "zewnętrzna chrome firefox safari rozszerzenie karty agenta domyślne podgląd",
+  "42e6f09b5f67cc91": "Połącz swoją przeglądarkę",
+  "da476a48df99476a": "zewnętrzna chrome chromium edge brave arc firefox zen safari rozszerzenie instalacja parowanie",
+  "46a7ecbf36b4e7db": "link parowania połączone przeglądarki unieważnij"
 }

@@ -1267,6 +1267,22 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
   },
   {
+    id: "prefer-external-browser",
+    title: msg("Prefer your own browser"),
+    to: "/settings/browser",
+    scope: "environment",
+    searchTerms: [msg("external chrome firefox safari extension agent tabs default preview")],
+  },
+  {
+    id: "external-browser-connect",
+    title: msg("Connect your browser"),
+    to: "/settings/browser",
+    searchTerms: [
+      msg("external chrome chromium edge brave arc firefox zen safari extension install pair"),
+      msg("pairing link connected browsers revoke"),
+    ],
+  },
+  {
     id: "device-sources",
     title: msg("Device sources"),
     to: "/settings/devices",

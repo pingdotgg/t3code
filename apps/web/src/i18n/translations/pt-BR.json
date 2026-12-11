@@ -23350,5 +23350,70 @@
   "5d17cc8341b19ee1": "Link da thread",
   "1d0c0c1419decff5": "Fixar",
   "aefb74928bd5de6a": "Concluir",
-  "4412f47232ce48f8": "Transferir"
+  "4412f47232ce48f8": "Transferir",
+  "858c1ce9c11c3d3b": "Extensão do navegador",
+  "e0522906e8f649c8": "Desvincular",
+  "9bf24d5402b462ce": "Permitir",
+  "3fb87663d8f8e876": "Negar",
+  "5cd45b9450dc3f03": "O navegador usado por esta conversa está offline.",
+  "be518b3c37d4c226": [
+    "O agente quer abrir",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "no seu navegador."
+  ],
+  "682120668092bfe6": "Extensão do navegador",
+  "63c413a1d389645f": "A API da área de transferência não está disponível ao copiar o link de pareamento.",
+  "1aa131cb2d227297": "Não foi possível copiar o link de pareamento para a área de transferência.",
+  "53c4604934687984": "Clique no ícone do T3 Code na barra de ferramentas do navegador e pareie-o com este ambiente.",
+  "117727419beeec46": "Abra chrome://extensions e ative o modo do desenvolvedor.",
+  "79fc97bf1259f9f4": "Escolha “Carregar sem compactação” e selecione a pasta acima. Se ela já estiver carregada a partir dali, pressione o botão de recarregar.",
+  "17b976fa7a6abe93": "Abra about:debugging#/runtime/this-firefox.",
+  "2fef3278b0c82c3b": "Escolha “Carregar extensão temporária” e selecione manifest.json na pasta acima. O Firefox esquece uma extensão temporária ao ser fechado, então carregue-a de novo após reiniciar.",
+  "dc930ccdd4120f24": "Execute o comando acima no Terminal. O Safari só executa uma extensão de dentro de um app, que o Xcode compila.",
+  "7c9fe01ca15c8b9e": "Execute o projeto do Xcode que for aberto.",
+  "a37ebf15952c1f0f": "No Safari, permita extensões não assinadas no menu Desenvolvedor e depois ative a extensão em Ajustes > Extensões.",
+  "3edb8498db481a34": "Não foi possível instalar a extensão.",
+  "3c55d32dedeba5be": "Link de pareamento copiado",
+  "578bd4f6f9eca16f": "Cole-o no pop-up da extensão. Ele funciona uma única vez.",
+  "54d0c099d80ac898": "Não foi possível criar um link de pareamento",
+  "b686846a1f0546bf": "Copiar",
+  "13ab126d95864558": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Nenhuma aba de agente",
+        "one": [["count"], " aba de agente"],
+        "other": [["count"], " abas de agente"]
+      }
+    ]
+  ],
+  "919dcfbd2a1633dd": "Pausado",
+  "6b534eb162c35405": "Conectado",
+  "17075ae99423a991": ["Não foi possível revogar ", ["browser"]],
+  "e111648f700dd25e": "Revogar",
+  "8c100161d174cd74": "Os agentes abrem páginas em um navegador que você pareou em vez da prévia integrada, sempre que houver um conectado.",
+  "4188ac08f31cc60b": "Redefinir “Preferir seu próprio navegador” para o padrão",
+  "1ad25441a030d246": "Preferir seu próprio navegador",
+  "9d39351a386f6bd8": "A extensão está nesta pasta nesta máquina:",
+  "fd5ff285faaa83f7": "Instalar extensão",
+  "db7c02434be02f06": "Execute isto na máquina em que seu navegador roda. O comando descompacta a extensão e mostra como carregá-la.",
+  "41b03ef216bdd3f2": "Ou baixe o .zip",
+  "7b2d432b8f06eafa": "Copiar link de pareamento",
+  "c33d49269f25919d": "Instale a extensão e depois pareie-a pelo pop-up na barra de ferramentas. Um navegador pareado só atende abas de agentes. Chromium abrange Chrome, Edge, Brave e Arc; Firefox abrange o Zen.",
+  "03c1a4faba7a4dc0": "Nenhum navegador está conectado.",
+  "95160674726394cc": "Seu navegador",
+  "abc868b17260ae00": "externo chrome firefox safari extensão abas agente padrão prévia",
+  "42e6f09b5f67cc91": "Conecte seu navegador",
+  "da476a48df99476a": "externo chrome chromium edge brave arc firefox zen safari extensão instalar parear",
+  "46a7ecbf36b4e7db": "link de pareamento navegadores conectados revogar"
 }
