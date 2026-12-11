@@ -86,7 +86,10 @@ type SidebarInstanceContextProps = {
   side: "left" | "right";
 };
 
-type SidebarMobileContextProps = Pick<SidebarContextProps, "isMobile" | "setOpenMobile">;
+type SidebarMobileContextProps = Pick<
+  SidebarContextProps,
+  "isMobile" | "setOpen" | "setOpenMobile"
+>;
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
 // Unchanged by open and close, so the thread list does not re-render every row on each toggle.
@@ -244,7 +247,11 @@ function SidebarProvider({
     toggleSidebar: store.toggle,
     onCollapse: store.onCollapse,
   };
-  const mobileContextValue = { isMobile, setOpenMobile: store.setOpenMobile };
+  const mobileContextValue = {
+    isMobile,
+    setOpen: store.setOpen,
+    setOpenMobile: store.setOpenMobile,
+  };
 
   return (
     <SidebarContext value={contextValue}>
