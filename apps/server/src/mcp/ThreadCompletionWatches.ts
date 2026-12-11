@@ -604,7 +604,7 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * Whether the caller still takes notices for `rows`: it exists, is not archived and was not
+   * Whether the caller still takes notices for `rows`: it exists here, is not archived and was not
    * archived since the row was made, and no Stop reached the run that asked or a later one. The
    * orchestrator checks the same under its lock.
    */
@@ -613,7 +613,12 @@ const make = Effect.gen(function* () {
     rows: ReadonlyArray<Pick<WatchRow, "callerSequence">>,
   ) {
     const shell = yield* threads.getThreadShell(callerThreadId);
-    if (shell === null || shell.deletedAt !== null || shell.archivedAt !== null) {
+    if (
+      shell === null ||
+      shell.deletedAt !== null ||
+      shell.archivedAt !== null ||
+      shell.handoff?.state === "departed"
+    ) {
       return { takes: (_row: Pick<WatchRow, "callerRunId">) => false, ordinal: () => 0 };
     }
     // An archive ends the caller's watches even after an unarchive; a later watch counts.
@@ -1022,7 +1027,8 @@ const make = Effect.gen(function* () {
           busy ? Effect.succeed(false) : Effect.fail(error),
         ),
       ),
-      Effect.tap((done) => (done ? finish : Effect.void)),
+      // Under the lock, so a cancel sees it either sending or sent.
+      Effect.tap((done) => (done ? lockFor(callerThreadId)(finish) : Effect.void)),
       Effect.ensuring(Effect.sync(() => sending.delete(commandId))),
     );
   });
@@ -1054,7 +1060,7 @@ const make = Effect.gen(function* () {
     yield* lockFor(row.callerThreadId)(
       sql`
         UPDATE thread_completion_watches SET notice_json = ${noticeJson}
-        WHERE delivered_at IS NULL AND ${keyIs(row)}
+        WHERE delivered_at IS NULL AND delivery_command_id IS NULL AND ${keyIs(row)}
       `,
     );
   });
