@@ -27,7 +27,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
@@ -45,12 +47,14 @@ import {
   BLANK_PAGE,
   CANNOT_SERVE,
   canServe,
+  isPrivateAddress,
   judgePage,
   networkResourceTypes,
-  privateNetworkRuleIds,
+  PRIVATE_NETWORK_RULE_IDS,
   privateNetworkRules,
+  protectedTabIds,
 } from "./PagePolicy.ts";
-import { call, listen, WebExtension } from "./WebExtension.ts";
+import { call, listen, type ResponseDetails, WebExtension } from "./WebExtension.ts";
 import {
   type AgentTab,
   type PairedEnvironment,
@@ -159,18 +163,61 @@ export const layer = Layer.effect(
     /** Requests waiting on an answer. An approval outlives them, so a retry finds the answer. */
     const waiting = new Map<string, Deferred.Deferred<ExternalBrowserOriginDecision>>();
 
+    // One set of rules names every protected tab, so each change rewrites the set, in turn.
+    const rulesLock = yield* Semaphore.make(1);
+    const setProtected = (browserTabId: number, wanted: boolean) =>
+      rulesLock.withPermits(1)(
+        call("declarativeNetRequest.updateSessionRules", async () => {
+          const netRequest = api.declarativeNetRequest;
+          if (netRequest === undefined) return false;
+          const others = protectedTabIds(await netRequest.getSessionRules()).filter(
+            (known) => known !== browserTabId,
+          );
+          const tabIds = wanted ? [...others, browserTabId] : others;
+          await netRequest.updateSessionRules({
+            removeRuleIds: PRIVATE_NETWORK_RULE_IDS,
+            // A rule that names no tab is not one the browser takes.
+            addRules:
+              tabIds.length === 0
+                ? []
+                : privateNetworkRules(tabIds, networkResourceTypes(netRequest)),
+          });
+          return true;
+        }),
+      );
+
+    // The rules read a request's address as text. Where a name leads is only known once the
+    // response says which machine sent it, so each protected tab's page loads are watched.
+    const answers = yield* Queue.unbounded<ResponseDetails>();
+    const watchers = new Map<number, (details: ResponseDetails) => void>();
+    const watch = (browserTabId: number) =>
+      Effect.sync(() => {
+        const webRequest = api.webRequest;
+        if (webRequest === undefined || watchers.has(browserTabId)) return;
+        const listener = (details: ResponseDetails) => void Queue.offerUnsafe(answers, details);
+        watchers.set(browserTabId, listener);
+        // Every kind of request: a page's own `fetch` reads a response as well as a frame does.
+        webRequest.onResponseStarted.addListener(listener, {
+          urls: ["<all_urls>"],
+          tabId: browserTabId,
+        });
+      });
+    const unwatch = (browserTabId: number) =>
+      Effect.sync(() => {
+        const listener = watchers.get(browserTabId);
+        watchers.delete(browserTabId);
+        if (listener !== undefined) api.webRequest?.onResponseStarted.removeListener(listener);
+      });
+
     const forget: (tabId: string) => Effect.Effect<void> = Effect.fn("Automation.forget")(
       function* (tabId) {
         const tab = (yield* state.get).tabs.find((candidate) => candidate.tabId === tabId);
         if (tab === undefined) return;
         yield* state.update((current) => withoutTab(current, tabId));
         yield* engine.release(tab.browserTabId);
+        yield* unwatch(tab.browserTabId);
         // Left in place, they would block a tab of the user's own that got this one's id.
-        yield* call("declarativeNetRequest.updateSessionRules", async () =>
-          api.declarativeNetRequest?.updateSessionRules({
-            removeRuleIds: privateNetworkRuleIds(tab.browserTabId),
-          }),
-        ).pipe(Effect.ignore);
+        yield* Effect.ignore(setProtected(tab.browserTabId, false));
       },
     );
 
@@ -195,11 +242,41 @@ export const layer = Layer.effect(
           : current,
       );
 
+    // The request was sent and answered by the time this runs: all that is left to do is to
+    // take the page away before an agent reads it, and to say why.
+    yield* Stream.fromQueue(answers).pipe(
+      Stream.runForEach(({ tabId: browserTabId, url, ip, proxyInfo }) =>
+        // Behind a proxy the address is the proxy's, which says nothing of the page's.
+        ip === undefined || proxyInfo != null || !isPrivateAddress(ip)
+          ? Effect.void
+          : patchTab(browserTabId, (tab) => ({
+              ...tab,
+              stopped: `This tab was stopped: ${URL.canParse(url) ? new URL(url).host : "a page"} answered from ${ip}, an address on this browser's local network, which this environment may not reach. Close the tab and open another.`,
+            })).pipe(
+              Effect.andThen(
+                call("tabs.update", () => api.tabs.update(browserTabId, { url: BLANK_PAGE })),
+              ),
+              Effect.ignore,
+            ),
+      ),
+      Effect.forkScoped,
+    );
+
     // Tabs the browser closed while the worker was stopped are found here, on waking. The
     // records are of this run of the browser only, so an id that exists is still that tab.
     yield* Effect.forEach((yield* state.get).tabs, (tab) => Effect.ignore(browserTab(tab)), {
       discard: true,
     });
+    // The rules outlive the worker and its listeners do not, so the tabs they name are
+    // watched again. What such a tab loaded while the worker was stopped went unseen.
+    const stillProtected = yield* call("declarativeNetRequest.getSessionRules", async () =>
+      protectedTabIds((await api.declarativeNetRequest?.getSessionRules()) ?? []),
+    ).pipe(Effect.orElseSucceed((): ReadonlyArray<number> => []));
+    yield* Effect.forEach(
+      (yield* state.get).tabs.filter((tab) => stillProtected.includes(tab.browserTabId)),
+      (tab) => watch(tab.browserTabId),
+      { discard: true },
+    );
     yield* listen(api.tabs.onRemoved).pipe(
       Stream.runForEach(([browserTabId]) =>
         Effect.flatMap(state.get, (current) => {
@@ -254,7 +331,7 @@ export const layer = Layer.effect(
     const judge = (current: State, environment: PairedEnvironment, url: string) => {
       const verdict = judgePage(url, {
         controlBaseUrls: current.environments.map((paired) => paired.httpBaseUrl),
-        loopbackShared: environment.loopbackShared,
+        localNetwork: environment.localNetwork,
       });
       return verdict.allowed
         ? Effect.succeed(verdict)
@@ -459,6 +536,12 @@ export const layer = Layer.effect(
     });
 
     /** The request's tab, on a page its thread may act on. */
+    /** Fails for a tab that was stopped, however far a request had got with it. */
+    const unlessStopped = Effect.fnUntraced(function* (tabId: string) {
+      const tab = (yield* state.get).tabs.find((candidate) => candidate.tabId === tabId);
+      if (tab?.stopped !== undefined) return yield* executionFailure(tab.stopped);
+    });
+
     const useTab = Effect.fnUntraced(function* (
       environment: PairedEnvironment,
       request: PreviewAutomationRequest,
@@ -467,6 +550,7 @@ export const layer = Layer.effect(
       if (tab === undefined) {
         return yield* tabNotFound("This thread has no tab in this browser. Open one first.");
       }
+      yield* unlessStopped(tab.tabId);
       // The page may have gone somewhere new on its own since the thread was last admitted.
       const live = yield* browserTab(tab);
       // A browser that will not say where the tab is gets no benefit of the doubt.
@@ -491,22 +575,19 @@ export const layer = Layer.effect(
       rawUrl: string,
       waitForLoad: boolean,
     ) {
+      yield* unlessStopped(tab.tabId);
       const { url } = yield* judge(yield* state.get, environment, rawUrl);
       yield* admit(environment, request, tab.tabId, url);
       yield* load(tab.browserTabId, url, waitForLoad);
+      // The page that answered may be one that stops the tab.
+      yield* unlessStopped(tab.tabId);
     });
 
-    /** Blocks the tab's requests to this machine and its network, or fails. */
+    /** Keeps the tab off this machine and its network, or fails. */
     const protect = Effect.fnUntraced(function* (browserTabId: number) {
-      const netRequest = api.declarativeNetRequest;
-      if (netRequest === undefined) return yield* executionFailure(CANNOT_SERVE);
-      yield* call("declarativeNetRequest.updateSessionRules", () =>
-        netRequest.updateSessionRules({
-          // A closed tab's id, and so its rule ids, can come round again.
-          removeRuleIds: privateNetworkRuleIds(browserTabId),
-          addRules: privateNetworkRules(browserTabId, networkResourceTypes(netRequest)),
-        }),
-      ).pipe(Effect.mapError(fromApiError));
+      const ruled = yield* setProtected(browserTabId, true).pipe(Effect.mapError(fromApiError));
+      if (!ruled) return yield* executionFailure(CANNOT_SERVE);
+      yield* watch(browserTabId);
     });
 
     const open = Effect.fnUntraced(function* (
@@ -536,7 +617,7 @@ export const layer = Layer.effect(
           ).pipe(Effect.mapError(fromApiError));
           const browserTabId = created.id;
           if (browserTabId === undefined) return yield* executionFailure("The tab has no id.");
-          if (!environment.loopbackShared) {
+          if (!environment.localNetwork) {
             yield* protect(browserTabId).pipe(
               Effect.tapError(() =>
                 call("tabs.remove", () => api.tabs.remove(browserTabId)).pipe(Effect.ignore),
@@ -560,6 +641,7 @@ export const layer = Layer.effect(
       );
       const { browserTabId } = tab;
       if (url !== BLANK_PAGE) yield* load(browserTabId, url, true);
+      yield* unlessStopped(tabId);
       return tab;
     });
 
@@ -599,45 +681,16 @@ export const layer = Layer.effect(
         ? Effect.succeed({ x: input.x, y: input.y })
         : locate(page, input, input.timeoutMs);
 
-    const run = Effect.fnUntraced(function* (
-      environment: PairedEnvironment,
+    const act = Effect.fnUntraced(function* (
       request: PreviewAutomationRequest,
+      tab: AgentTab,
+      page: PageTarget,
     ): Effect.fn.Return<{ readonly result: unknown; readonly url?: string }, AutomationFailure> {
-      if (!engine.operations.includes(request.operation)) {
-        return yield* executionFailure(`This browser cannot ${request.operation}.`);
-      }
       // Untraced: the last step of a request that has its own span.
       const acted = Effect.fnUntraced(function* (tab: AgentTab, result: object = {}) {
         const live = yield* browserTab(tab);
         return { result, ...(live.url === undefined ? {} : { url: live.url }) };
       });
-
-      switch (request.operation) {
-        case "status": {
-          const tab = yield* findTab(environment, request);
-          return { result: tab === undefined ? NO_TAB : yield* statusOf(tab) };
-        }
-        case "open":
-          return { result: yield* statusOf(yield* open(environment, request)) };
-        case "navigate": {
-          const input = yield* inputs.navigate(request.input);
-          const tab = yield* findTab(environment, request);
-          if (tab === undefined) return yield* tabNotFound("This thread has no tab to navigate.");
-          if (input.url === undefined) {
-            return yield* executionFailure("This browser opens an address, not a port elsewhere.");
-          }
-          yield* navigate(environment, request, tab, input.url, input.readiness !== "none");
-          return { result: yield* statusOf(tab) };
-        }
-        case "close": {
-          const tab = yield* findTab(environment, request);
-          if (tab !== undefined) yield* closeTab(tab.tabId);
-          return { result: {} };
-        }
-        default:
-      }
-
-      const { tab, page } = yield* useTab(environment, request);
       const { browserTabId } = tab;
       switch (request.operation) {
         case "snapshot": {
@@ -656,8 +709,8 @@ export const layer = Layer.effect(
               consoleEntries: [],
               networkEntries: [],
               actionTimeline: [],
-              // A capture that cannot be trusted or taken, as of a tab behind another, leaves
-              // the picture out; what was read of the page still answers.
+              // A capture that cannot be taken, as in a browser that captures only what its
+              // window shows, leaves the picture out; what was read of the page still answers.
               screenshot: wantsPixels
                 ? yield* engine
                     .screenshot(page, read)
@@ -793,6 +846,45 @@ export const layer = Layer.effect(
         default:
           return yield* executionFailure(`This browser cannot ${request.operation}.`);
       }
+    });
+
+    const run = Effect.fnUntraced(function* (
+      environment: PairedEnvironment,
+      request: PreviewAutomationRequest,
+    ): Effect.fn.Return<{ readonly result: unknown; readonly url?: string }, AutomationFailure> {
+      if (!engine.operations.includes(request.operation)) {
+        return yield* executionFailure(`This browser cannot ${request.operation}.`);
+      }
+      switch (request.operation) {
+        case "status": {
+          const tab = yield* findTab(environment, request);
+          return { result: tab === undefined ? NO_TAB : yield* statusOf(tab) };
+        }
+        case "open":
+          return { result: yield* statusOf(yield* open(environment, request)) };
+        case "navigate": {
+          const input = yield* inputs.navigate(request.input);
+          const tab = yield* findTab(environment, request);
+          if (tab === undefined) return yield* tabNotFound("This thread has no tab to navigate.");
+          if (input.url === undefined) {
+            return yield* executionFailure("This browser opens an address, not a port elsewhere.");
+          }
+          yield* navigate(environment, request, tab, input.url, input.readiness !== "none");
+          return { result: yield* statusOf(tab) };
+        }
+        case "close": {
+          const tab = yield* findTab(environment, request);
+          if (tab !== undefined) yield* closeTab(tab.tabId);
+          return { result: {} };
+        }
+        default:
+      }
+
+      const { tab, page } = yield* useTab(environment, request);
+      const outcome = yield* act(request, tab, page);
+      // What was read may be of a page that stopped the tab while this ran.
+      yield* unlessStopped(tab.tabId);
+      return outcome;
     });
 
     const execute = Effect.fn("Automation.execute")(

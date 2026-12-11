@@ -46,6 +46,8 @@ it.effect("the popup's first request reaches a worker that has just accepted its
             PairFromLink: ({ link }) => Effect.sync(() => void paired.push(link)),
             PairFromActiveTab: () => Effect.void,
             SetEnvironmentEnabled: () => Effect.void,
+            SetLocalNetwork: () => Effect.void,
+            ForgetAllowedOrigin: () => Effect.void,
             RemoveEnvironment: () => Effect.void,
             DecideOrigin: () => Effect.void,
             FocusAgentTab: () => Effect.void,

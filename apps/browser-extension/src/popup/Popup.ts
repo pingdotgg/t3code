@@ -5,30 +5,34 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { AsyncResult } from "effect/reactivity";
+import { Command, Component, Query, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 
 import {
+  LOCAL_NETWORK_SETTING,
   type PopupEnvironment,
   type PopupOriginApproval,
   type PopupRequestError,
   PopupSnapshot,
 } from "../shared/PopupRpc.ts";
 import { PopupClient } from "./PopupClient.ts";
-import { Button, TextInput } from "./ui.ts";
+import { Button, TextInput, Toggle } from "./ui.ts";
 
 // Copy is plain English: the extension has no i18n catalog yet.
 
 export const PopupMessage = UiSchema.TaggedEnum({
-  ReceivedSnapshot: { snapshot: PopupSnapshot },
   UpdatedLink: { value: Schema.String },
   SubmittedLink: {},
   PressedPairWithTab: {},
   PressedEnabled: { environmentId: EnvironmentId, enabled: Schema.Boolean },
+  ToggledLocalNetwork: { environmentId: EnvironmentId, allowed: Schema.Boolean },
+  PressedForgetOrigin: { environmentId: EnvironmentId, origin: Schema.String },
   PressedRemove: { environmentId: EnvironmentId },
   PressedDecision: { approvalId: TrimmedNonEmptyString, decision: ExternalBrowserOriginDecision },
   PressedFocusTab: { tabId: PreviewTabId },
@@ -40,8 +44,6 @@ type PopupMessage = typeof PopupMessage.Type;
 const Msg = PopupMessage;
 
 const PopupModel = Schema.Struct({
-  /** `null` until the service worker sends its first snapshot. */
-  snapshot: Schema.NullOr(PopupSnapshot),
   link: Schema.String,
   error: Schema.NullOr(Schema.String),
 });
@@ -56,6 +58,26 @@ const failed = (error: RequestError) =>
         ? error.message
         : "The extension is restarting. Try again in a moment.",
   });
+
+/**
+ * Everything the popup draws of the service worker, which sends each change. The entry is
+ * empty until the worker answers, which is the popup's "connecting".
+ */
+export class LiveSnapshot extends Query.StreamService<LiveSnapshot>()("t3/Popup/LiveSnapshot", {
+  success: PopupSnapshot,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.service(PopupClient),
+      (worker) => () =>
+        worker.Snapshot({}).pipe(
+          // The worker restarts when the browser reclaims it; the next call wakes it.
+          Stream.retry(Schedule.spaced("1 second")),
+          Stream.orDie,
+        ),
+    ),
+  );
+}
 
 /** A request the popup only hears about when it fails: the next snapshot shows the result. */
 const quietly = (request: Effect.Effect<void, RequestError>) =>
@@ -98,6 +120,30 @@ export class SetEnvironmentEnabled extends Command.Service<SetEnvironmentEnabled
     Effect.map(
       Effect.service(PopupClient),
       (worker) => (args) => quietly(worker.SetEnvironmentEnabled(args)),
+    ),
+  );
+}
+
+export class SetLocalNetwork extends Command.Service<SetLocalNetwork>()(
+  "t3/Popup/SetLocalNetwork",
+  { args: { environmentId: EnvironmentId, allowed: Schema.Boolean }, success: Reply },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.service(PopupClient),
+      (worker) => (args) => quietly(worker.SetLocalNetwork(args)),
+    ),
+  );
+}
+
+export class ForgetAllowedOrigin extends Command.Service<ForgetAllowedOrigin>()(
+  "t3/Popup/ForgetAllowedOrigin",
+  { args: { environmentId: EnvironmentId, origin: Schema.String }, success: Reply },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.service(PopupClient),
+      (worker) => (args) => quietly(worker.ForgetAllowedOrigin(args)),
     ),
   );
 }
@@ -155,7 +201,7 @@ const CONNECTION_LABEL = {
   connected: "Connected",
   offline: "Offline",
   revoked: "Access revoked. Pair again.",
-  unsupported: "Not available: this browser only works with T3 Code on this computer.",
+  unsupported: "Not available: this browser cannot keep agents off your local network.",
 } as const;
 
 const tabName = (tab: PopupEnvironment["tabs"][number]) => tab.title || tab.url || "New tab";
@@ -228,6 +274,10 @@ const environmentView = (h: Html.H<PopupMessage>, environment: PopupEnvironment)
             .children("Remove"),
         ),
       ),
+      Toggle(h, {
+        checked: environment.localNetwork,
+        onToggle: (allowed) => Msg.ToggledLocalNetwork({ environmentId, allowed }),
+      }).children(LOCAL_NETWORK_SETTING),
       environment.pendingApprovals.length === 0
         ? null
         : h.ul
@@ -240,6 +290,25 @@ const environmentView = (h: Html.H<PopupMessage>, environment: PopupEnvironment)
             .class("list")
             .attr("aria-label", "Agent tabs")
             .children(environment.tabs.map((tab) => tabView(h, tab))),
+      environment.allowedOrigins.length === 0
+        ? null
+        : h.ul
+            .class("list")
+            .attr("aria-label", "Sites always allowed")
+            .children(
+              h.li.class("list-title").children("Always allowed"),
+              environment.allowedOrigins.map((origin) =>
+                h.li
+                  .key(origin)
+                  .class("tab")
+                  .children(
+                    h.span.class("tab-title").children(origin),
+                    Button(h, { onPress: Msg.PressedForgetOrigin({ environmentId, origin }) })
+                      .attr("aria-label", `Stop always allowing ${origin}`)
+                      .children("Remove"),
+                  ),
+              ),
+            ),
     );
 };
 
@@ -248,11 +317,11 @@ export const Popup = Html.component({
   model: PopupModel,
   message: PopupMessage,
   restore: false,
+  queries: { snapshot: { query: LiveSnapshot, args: () => ({}) } },
 })
   .make({
-    init: () => ({ snapshot: null, link: "", error: null }),
+    init: () => ({ link: "", error: null }),
     update: {
-      ReceivedSnapshot: ($, { snapshot }) => $.evolve({ snapshot }),
       UpdatedLink: ($, { value }) => $.evolve({ link: value, error: null }),
       SubmittedLink: ($) => {
         const link = $.model.link.trim();
@@ -262,6 +331,8 @@ export const Popup = Html.component({
       },
       PressedPairWithTab: ($) => $.evolve({ error: null }).run(PairFromActiveTab.make()),
       PressedEnabled: ($, args) => $.run(SetEnvironmentEnabled.make(args)),
+      ToggledLocalNetwork: ($, args) => $.run(SetLocalNetwork.make(args)),
+      PressedForgetOrigin: ($, args) => $.run(ForgetAllowedOrigin.make(args)),
       PressedRemove: ($, args) => $.run(RemoveEnvironment.make(args)),
       PressedDecision: ($, args) => $.run(DecideOrigin.make(args)),
       PressedFocusTab: ($, args) => $.run(FocusAgentTab.make(args)),
@@ -269,27 +340,16 @@ export const Popup = Html.component({
       SucceededPair: ($) => $.evolve({ link: "", error: null }),
       FailedRequest: ($, { message }) => $.evolve({ error: message }),
     },
-    subscriptions: () => [
-      Subscription.make(
-        "popup:snapshot",
-        Stream.unwrap(
-          Effect.map(Effect.service(PopupClient), (worker) =>
-            worker.Snapshot({}).pipe(
-              Stream.map((snapshot) => Msg.ReceivedSnapshot({ snapshot })),
-              // The worker restarts when the browser reclaims it; the next call wakes it.
-              Stream.retry(Schedule.spaced("1 second")),
-              Stream.orDie,
-            ),
-          ),
-        ),
-      ),
-    ],
     view: (h, model) => {
       const pairingNow = h.isRunning(PairFromLink) || h.isRunning(PairFromActiveTab);
-      const environments = model.snapshot?.environments ?? [];
+      const snapshot = Option.getOrNull(AsyncResult.value(h.queries.snapshot));
+      const environments = snapshot?.environments ?? [];
       return h.main.class("popup").children(
         h.h1.class("title").children("T3 Code"),
-        model.snapshot !== null && environments.length === 0
+        snapshot === null
+          ? h.p.class("empty").attr("role", "status").children("Connecting to the extension…")
+          : null,
+        snapshot !== null && environments.length === 0
           ? h.p
               .class("empty")
               .children(
@@ -326,9 +386,12 @@ export const Popup = Html.component({
     },
   })
   .pipe(
+    Component.provide(LiveSnapshot.layer),
     Component.provide(PairFromLink.layer),
     Component.provide(PairFromActiveTab.layer),
     Component.provide(SetEnvironmentEnabled.layer),
+    Component.provide(SetLocalNetwork.layer),
+    Component.provide(ForgetAllowedOrigin.layer),
     Component.provide(RemoveEnvironment.layer),
     Component.provide(DecideOrigin.layer),
     Component.provide(FocusAgentTab.layer),

@@ -13,12 +13,15 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 /** The name of the `runtime.Port` the popup opens to the service worker. */
 export const POPUP_PORT_NAME = "t3-popup";
 
+/** The setting's name, the same in the popup and in what an agent is told when it is off. */
+export const LOCAL_NETWORK_SETTING = "Agents can reach this computer's local network";
+
 export const PopupConnection = Schema.Literals([
   "connecting",
   "connected",
   "offline",
   "revoked",
-  /** This browser cannot safely serve the environment, as Safari cannot one on another machine. */
+  /** This browser cannot keep the environment's agents off the local network, as Safari cannot. */
   "unsupported",
 ]);
 export type PopupConnection = typeof PopupConnection.Type;
@@ -31,6 +34,10 @@ export const PopupEnvironment = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
   enabled: Schema.Boolean,
+  /** The user lets its agents reach this computer's local network. */
+  localNetwork: Schema.Boolean,
+  /** Sites the user answered "always allow" for. */
+  allowedOrigins: Schema.Array(Schema.String),
   connection: PopupConnection,
   tabs: Schema.Array(ExternalBrowserTabSummary),
   pendingApprovals: Schema.Array(PopupOriginApproval),
@@ -62,6 +69,13 @@ export const PopupRpcs = RpcGroup.make(
   Rpc.make("PairFromActiveTab", { payload: Schema.Struct({}), error: PopupRequestError }),
   Rpc.make("SetEnvironmentEnabled", {
     payload: Schema.Struct({ ...environmentTarget, enabled: Schema.Boolean }),
+  }),
+  Rpc.make("SetLocalNetwork", {
+    payload: Schema.Struct({ ...environmentTarget, allowed: Schema.Boolean }),
+  }),
+  /** Takes back an "always allow" answer, so the site is asked about again. */
+  Rpc.make("ForgetAllowedOrigin", {
+    payload: Schema.Struct({ ...environmentTarget, origin: Schema.String }),
   }),
   Rpc.make("RemoveEnvironment", { payload: Schema.Struct(environmentTarget) }),
   Rpc.make("DecideOrigin", {

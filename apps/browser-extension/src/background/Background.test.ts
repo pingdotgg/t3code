@@ -22,7 +22,7 @@ import { TestClock } from "effect/testing";
 import { PopupRpcs, type PopupSnapshot } from "../shared/PopupRpc.ts";
 import * as Background from "./Background.ts";
 import * as DpopKeyStore from "./DpopKeyStore.ts";
-import { privateNetworkRules } from "./PagePolicy.ts";
+import { networkResourceTypes, privateNetworkRules } from "./PagePolicy.ts";
 import * as Storage from "./Storage.ts";
 import { WebExtension } from "./WebExtension.ts";
 
@@ -509,9 +509,43 @@ it.effect("a revoked session shows as revoked and stops dialing", () =>
   }),
 );
 
+it.effect("an address that claims a paired environment's name does not take its place", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    yield* pairAndConnect(worker);
+
+    // The fake answers as "env-work" whatever address asks, as a look-alike server would.
+    const refused = yield* Effect.flip(
+      worker.popup.PairFromLink({ link: "https://look-alike.example/pair#token=other" }),
+    );
+    assert.include(refused.message, "http://127.0.0.1:3773");
+    // No credential went to it, and the environment the user paired is still connected.
+    assert.lengthOf(
+      worker.requests.filter((sent) => sent.path === "/oauth/token"),
+      1,
+    );
+    assert.strictEqual(worker.dials.length, 1);
+    const after = yield* snapshotWhere(worker, () => true);
+    assert.deepStrictEqual(
+      after.environments.map((paired) => paired.connection),
+      ["connected"],
+    );
+  }),
+);
+
 it("blocks an agent tab's own navigation to the local network, not only what its page loads", () => {
-  // A rule that names no resource types leaves out `main_frame`.
-  for (const rule of privateNetworkRules(7)) {
-    assert.includeMembers([...rule.condition.resourceTypes], ["main_frame", "sub_frame"]);
+  // A rule that names no resource types leaves out `main_frame`. The browser's own list is
+  // what the worker passes, and a browser that gives none falls back to the kinds all know.
+  const { declarativeNetRequest } = makeFakeBrowser().api;
+  for (const netRequest of [
+    declarativeNetRequest,
+    {
+      ...declarativeNetRequest,
+      ResourceType: { MAIN_FRAME: "main_frame", SUB_FRAME: "sub_frame" },
+    },
+  ]) {
+    for (const rule of privateNetworkRules([7], networkResourceTypes(netRequest))) {
+      assert.includeMembers([...(rule.condition.resourceTypes ?? [])], ["main_frame", "sub_frame"]);
+    }
   }
 });

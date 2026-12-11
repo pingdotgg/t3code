@@ -65,12 +65,12 @@ export const layer = (api: WebExtensionApi) => {
     return yield* fromPageResult(frame?.result as PageResult | undefined);
   });
 
-  /** The tab, when it is the one its window shows and is on the site the thread may see. */
-  const inFront = Effect.fnUntraced(function* (page: PageTarget) {
+  /** The tab's address, while it is on the site the thread may see. */
+  const address = Effect.fnUntraced(function* (page: PageTarget) {
     const tab = yield* call("tabs.get", () => api.tabs.get(page.tabId)).pipe(
       Effect.mapError(fromApiError),
     );
-    return tab.active && originOf(tab.url) === page.origin ? tab : undefined;
+    return originOf(tab.url) === page.origin ? (tab.url ?? "") : undefined;
   });
 
   return Layer.succeed(PageEngine)(
@@ -87,26 +87,19 @@ export const layer = (api: WebExtensionApi) => {
         yield* run(page, { kind: "key", key, modifiers });
       }),
       screenshot: Effect.fnUntraced(function* (page, size) {
-        const capture = api.tabs.captureVisibleTab?.bind(api.tabs);
-        const tab = yield* inFront(page);
-        // Only the tab in front of its window can be captured without the debugger.
-        if (capture === undefined || tab === undefined) {
-          return yield* executionFailure(
-            "This browser captures only the tab in front. Bring the agent's tab forward and try again.",
-          );
+        // Only a capture the browser binds to the tab is the tab's. One of "the visible tab"
+        // is of whatever the window shows by then, which the user may have changed, so a
+        // browser that offers nothing else, as Safari, gives no picture.
+        const capture = api.tabs.captureTab?.bind(api.tabs);
+        if (capture === undefined) {
+          return yield* executionFailure("This browser cannot capture one tab by itself.");
         }
-        const dataUrl = yield* call("tabs.captureVisibleTab", () =>
-          capture(tab.windowId, { format: "png" }),
+        const before = yield* address(page);
+        const dataUrl = yield* call("tabs.captureTab", () =>
+          capture(page.tabId, { format: "png" }),
         ).pipe(Effect.mapError(fromApiError));
-        // The capture is of whatever the window showed, which is a tab of the user's own if
-        // they switched while it ran. Unless the agent's tab is provably still the one in
-        // front, on the same page, the pixels are thrown away.
-        const after = yield* inFront(page);
-        if (after === undefined || after.windowId !== tab.windowId || after.url !== tab.url) {
-          return yield* executionFailure(
-            "The agent's tab did not stay in front while it was captured, so the capture was discarded.",
-          );
-        }
+        // The tab is the agent's own, so only the site can have changed under the capture.
+        if (before === undefined || (yield* address(page)) !== before) return yield* movedFailure;
         return yield* toScreenshot(dataUrl.slice(dataUrl.indexOf(",") + 1), size);
       }),
       evaluate: Effect.fnUntraced(function* (page, expression) {
