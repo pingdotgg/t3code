@@ -221,6 +221,14 @@
       "types": "./src/rpc/index.ts",
       "default": "./src/rpc/index.ts"
     },
+    "./rpc/background-activity": {
+      "types": "./src/rpc/backgroundActivity.ts",
+      "default": "./src/rpc/backgroundActivity.ts"
+    },
+    "./rpc/http-client": {
+      "types": "./src/rpc/httpClient.ts",
+      "default": "./src/rpc/httpClient.ts"
+    },
     "./state/resume-thread": {
       "types": "./src/state/resumeThread.ts",
       "default": "./src/state/resumeThread.ts"
@@ -236,6 +244,42 @@
     "./platform": {
       "types": "./src/platform/index.ts",
       "default": "./src/platform/index.ts"
+    },
+    "./platform/capabilities": {
+      "types": "./src/platform/capabilities.ts",
+      "default": "./src/platform/capabilities.ts"
+    },
+    "./platform/host-yield": {
+      "types": "./src/platform/hostYield.ts",
+      "default": "./src/platform/hostYield.ts"
+    },
+    "./platform/orchestration-cache": {
+      "types": "./src/platform/orchestrationCache.ts",
+      "default": "./src/platform/orchestrationCache.ts"
+    },
+    "./platform/persistence": {
+      "types": "./src/platform/persistence.ts",
+      "default": "./src/platform/persistence.ts"
+    },
+    "./platform/shell-cache-encoding": {
+      "types": "./src/platform/shellCacheEncoding.ts",
+      "default": "./src/platform/shellCacheEncoding.ts"
+    },
+    "./platform/source": {
+      "types": "./src/platform/source.ts",
+      "default": "./src/platform/source.ts"
+    },
+    "./platform/storage-document": {
+      "types": "./src/platform/storageDocument.ts",
+      "default": "./src/platform/storageDocument.ts"
+    },
+    "./platform/thread-cache-encoding": {
+      "types": "./src/platform/threadCacheEncoding.ts",
+      "default": "./src/platform/threadCacheEncoding.ts"
+    },
+    "./platform/thread-triage-outbox-store": {
+      "types": "./src/platform/threadTriageOutboxStore.ts",
+      "default": "./src/platform/threadTriageOutboxStore.ts"
     },
     "./providerSkills": {
       "types": "./src/providerSkills.ts",
@@ -401,6 +445,10 @@
       "types": "./src/state/pullRequests.ts",
       "default": "./src/state/pullRequests.ts"
     },
+    "./state/pull-request-diff-http": {
+      "types": "./src/state/pullRequestDiffHttp.ts",
+      "default": "./src/state/pullRequestDiffHttp.ts"
+    },
     "./state/project-grouping": {
       "types": "./src/state/projectGrouping.ts",
       "default": "./src/state/projectGrouping.ts"
@@ -449,6 +497,10 @@
       "types": "./src/state/shell.ts",
       "default": "./src/state/shell.ts"
     },
+    "./state/shell-snapshot-http": {
+      "types": "./src/state/shellSnapshotHttp.ts",
+      "default": "./src/state/shellSnapshotHttp.ts"
+    },
     "./state/unstarted-thread-model": {
       "types": "./src/state/unstartedThreadModel.ts",
       "default": "./src/state/unstartedThreadModel.ts"
@@ -468,6 +520,14 @@
     "./state/threads": {
       "types": "./src/state/threads.ts",
       "default": "./src/state/threads.ts"
+    },
+    "./state/bounded-thread-snapshot-http": {
+      "types": "./src/state/boundedThreadSnapshotHttp.ts",
+      "default": "./src/state/boundedThreadSnapshotHttp.ts"
+    },
+    "./state/thread-history-controller": {
+      "types": "./src/state/threadHistoryController.ts",
+      "default": "./src/state/threadHistoryController.ts"
     },
     "./state/thread-activity-announcement": {
       "types": "./src/state/threadActivityAnnouncement.ts",
