@@ -1,4 +1,9 @@
-import type { AgentMcpServer, McpServerConfig, McpServerTransport } from "@t3tools/contracts";
+import {
+  suggestMcpServerName,
+  type AgentMcpServer,
+  type McpServerConfig,
+  type McpServerTransport,
+} from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
 import { isAgentMcpServerInT3 } from "./toolsSettingsLogic.ts";
@@ -16,6 +21,22 @@ const saved = (transport: McpServerTransport): Record<string, McpServerConfig> =
 });
 
 describe("isAgentMcpServerInT3", () => {
+  it("recognizes the numbered name an import picks for a long or reserved name", () => {
+    const transport: McpServerTransport = {
+      type: "http",
+      url: "https://tracker.example/mcp",
+      headers: [],
+    };
+    for (const [name, taken] of [
+      ["a".repeat(60), new Set(["a".repeat(48)])],
+      ["t3-code", new Set(["t3-code-2"])],
+    ] as const) {
+      const server = { ...found(transport), name };
+      const imported = suggestMcpServerName(name, taken);
+      assert.isTrue(isAgentMcpServerInT3(server, { [imported]: { enabled: true, transport } }));
+    }
+  });
+
   it("offers another project's server with different variables", () => {
     const stdio = (env: string) =>
       ({
