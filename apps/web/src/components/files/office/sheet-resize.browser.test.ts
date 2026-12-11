@@ -59,7 +59,8 @@ it("only a plain click inside the cells follows a hyperlink", async () => {
   await click(rect.left + 76, rect.top + 30, true);
   expect(open).not.toHaveBeenCalled();
 
-  await click(rect.left + 76, rect.top + 30);
+  // The edge cell, so the scrollbar press beside it clamps to the same cell.
+  await click(rect.left + root.clientWidth - 5, rect.top + 30);
   expect(open).toHaveBeenCalledWith("https://example.com/", "_blank", "noopener,noreferrer");
 
   // Presses just past the cell area, where native scrollbars sit, beside edge cells.

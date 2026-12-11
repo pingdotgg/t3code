@@ -677,9 +677,10 @@ function SpreadsheetGrid(props: {
         return;
       }
       drag = false;
+      const start = pressed;
+      pressed = undefined;
       const found = hit(event);
-      if (!found || !pressed || found.cell.row !== pressed.row || found.cell.col !== pressed.col)
-        return;
+      if (!found || !start || found.cell.row !== start.row || found.cell.col !== start.col) return;
       const merge = layout.merges.find((item) => contains(item, found.cell));
       const cell = merge ? { row: merge.top, col: merge.left } : found.cell;
       const list = painted?.frame;
