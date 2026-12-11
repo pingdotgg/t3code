@@ -2678,7 +2678,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "other.txt",
         );
 
+        // The working copy can match the review again after another client staged different text.
+        yield* runGit(cwd, ["add", "notes.txt"]);
         NodeFS.writeFileSync(path, "one\n");
+        const staleIndex = yield* manager.runStackedAction(input).pipe(Effect.flip);
+        expect(staleIndex.message).toContain("selected files changed");
+        expect((yield* runGit(cwd, ["show", ":notes.txt"])).stdout).toBe("two\n");
+        yield* runGit(cwd, ["reset", "--quiet", "HEAD", "--", "notes.txt"]);
         const gate = {
           matches: (args: readonly string[]) => args.includes("--raw") && args.includes("--cached"),
           reached: yield* Deferred.make<void>(),
@@ -2699,6 +2705,41 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "notes.txt\nother.txt",
         );
       }),
+  );
+
+  it.effect("keeps a reviewed commit on its branch while Git runs hooks", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      yield* runGit(cwd, ["branch", "other"]);
+      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "reviewed\n");
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const preview = yield* git.prepareCommitContext(cwd, ["README.md"], {
+        includeFileVersions: true,
+        includePatch: false,
+      });
+      yield* runGit(cwd, ["config", "core.hooksPath", ".git/hooks"]);
+      NodeFS.mkdirSync(NodePath.join(cwd, ".git/hooks"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(cwd, ".git/hooks/pre-commit"),
+        "#!/bin/sh\nunset GIT_INDEX_FILE\ngit switch other || exit 0\n",
+        { mode: 0o755 },
+      );
+      const { manager } = yield* makeManager();
+      yield* manager.runStackedAction({
+        cwd,
+        actionId: "update-readme",
+        action: "commit",
+        expectedBranch: "main",
+        commitMessage: "Update README",
+        filePaths: { reviewed: preview?.files ?? [] },
+      });
+      expect((yield* runGit(cwd, ["show", "main:README.md"])).stdout).toBe("reviewed\n");
+      expect((yield* runGit(cwd, ["rev-parse", "main^"])).stdout).toBe(
+        (yield* runGit(cwd, ["rev-parse", "other"])).stdout,
+      );
+      yield* runGit(cwd, ["switch", "other"]);
+    }),
   );
 
   it.effect("does not commit to another checkout after creating a feature branch", () =>
