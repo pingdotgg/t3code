@@ -72,13 +72,14 @@ export const transcriptLines = [
 export const makeProfile = Effect.fn("makeProfile")(function* (input: {
   /** Defaults to a scoped temp directory. */
   readonly profile?: string;
+  readonly appDataDirectoryName?: string;
   readonly steps: (logUri: string) => ReadonlyArray<readonly [number, number, Uint8Array]>;
   readonly transcript?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const profile = input.profile ?? (yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-child-" }));
-  const acp = path.join(profile, "antigravity-acp");
+  const acp = path.join(profile, input.appDataDirectoryName ?? "antigravity-acp");
   const logs = path.join(acp, "brain", CHILD, ".system_generated", "logs");
   yield* fs.makeDirectory(path.join(acp, "conversations"), { recursive: true });
   yield* fs.makeDirectory(logs, { recursive: true });

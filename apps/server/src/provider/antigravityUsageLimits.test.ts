@@ -60,6 +60,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly profileMode?: "host" | "isolated";
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -77,6 +78,8 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.chmod(executablePath, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
+    profileMode: input.profileMode ?? "isolated",
+    cacheDirectory: path.join(root, "cache"),
     authMethod: "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
     executable: Effect.succeed({
@@ -134,7 +137,9 @@ describe("Antigravity usage limits", () => {
         if (yield* HostProcess.isWindows) return;
         const limits = yield* probeWith({
           signedIn: false,
+          profileMode: "host",
           script: [
+            `[ -z "$SSH_CONNECTION$AGY_ACP_FORCE_FILE_STORAGE$GEMINI_HOME" ] || exit 7`,
             `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
@@ -259,6 +264,8 @@ describe("Antigravity usage limits", () => {
         }
         const usage = yield* makeAntigravityUsageProbe({
           profileDirectory,
+          profileMode: "isolated",
+          cacheDirectory: profileDirectory,
           authMethod: authMethod ?? "oauth-personal",
           environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
           executable: Effect.die("not spawned"),

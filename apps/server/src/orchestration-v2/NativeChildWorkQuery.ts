@@ -1,15 +1,21 @@
 import {
   isProviderNativeSubagentThread,
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
   OrchestrationV2GetNativeChildWorkError,
   type OrchestrationV2GetNativeChildWorkInput,
   type OrchestrationV2GetNativeChildWorkResult,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as ServerSettings from "../serverSettings.ts";
+import { resolveAntigravityUserHome } from "../provider/Drivers/AntigravitySkills.ts";
 import * as ServerConfig from "../config.ts";
 import { readAntigravityChildWork } from "../provider/acp/AntigravityChildWork.ts";
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
@@ -32,6 +38,7 @@ const NO_CHILDREN: OrchestrationV2GetNativeChildWorkResult = { children: [] };
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
@@ -97,8 +104,25 @@ const make = Effect.gen(function* () {
         stateDir,
         subagent.providerInstanceId,
       ).pipe(Effect.provideService(Digest.Digest, digest), Effect.provideService(Path.Path, path));
+      const hostProfile =
+        subagent.providerInstanceId ===
+        defaultInstanceIdForDriver(ProviderDriverKind.make("antigravity"));
+      let profileDirectory = directories.profile;
+      if (hostProfile) {
+        const instance = (yield* settings.getSettings).providerInstances[
+          subagent.providerInstanceId
+        ];
+        const environment = yield* mergeProviderInstanceEnvironment(instance?.environment);
+        const userHome = resolveAntigravityUserHome(
+          yield* HostProcess.Platform,
+          environment,
+          yield* HostProcess.HomeDirectory,
+        );
+        profileDirectory = path.join(userHome, ".gemini");
+      }
       const children = yield* readAntigravityChildWork({
-        profileDirectory: directories.profile,
+        profileDirectory,
+        appDataDirectoryName: hostProfile ? "antigravity-cli" : "antigravity-acp",
         rootSessionId,
         nativeTaskId,
         launch: { title: subagent.title, prompt: subagent.prompt },

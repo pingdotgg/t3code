@@ -147,7 +147,7 @@ describe("watchAntigravityPromptOutcome", () => {
       const path = yield* Path.Path;
       const profileDirectory = yield* fs.makeTempDirectoryScoped();
       const sessionId = "e6aba774-5472-4277-b6ee-27b2e05570a7";
-      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      const conversations = path.join(profileDirectory, "antigravity-cli", "conversations");
       yield* fs.makeDirectory(conversations, { recursive: true });
       let nextIndex = 0;
       const appendSteps = (steps: ReadonlyArray<readonly [number, Uint8Array]>) => {
@@ -168,7 +168,12 @@ describe("watchAntigravityPromptOutcome", () => {
         options?: { readonly retired?: boolean },
       ) =>
         Effect.gen(function* () {
-          const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+          const check = yield* watchAntigravityPromptOutcome(
+            profileDirectory,
+            sessionId,
+            undefined,
+            "antigravity-cli",
+          );
           appendSteps(steps);
           return failureOf(yield* check(result, options));
         });
@@ -413,12 +418,18 @@ describe("watchAntigravityPromptOutcome", () => {
         afterSteer: ReadonlyArray<readonly [number, Uint8Array]>,
       ) =>
         Effect.gen(function* () {
-          const turnStart = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+          const turnStart = yield* watchAntigravityPromptOutcome(
+            profileDirectory,
+            sessionId,
+            undefined,
+            "antigravity-cli",
+          );
           appendSteps(beforeSteer);
           const check = yield* watchAntigravityPromptOutcome(
             profileDirectory,
             sessionId,
             turnStart,
+            "antigravity-cli",
           );
           appendSteps(afterSteer);
           return failureOf(yield* check({ stopReason: "end_turn" }));

@@ -37,6 +37,7 @@ const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown
 
 describe("Antigravity process environment", () => {
   const profile: AntigravityProfile = {
+    mode: "isolated",
     platform: "linux",
     geminiHome: "/t3/userdata/providers/antigravity/profile",
     acpDirectory: "/t3/userdata/providers/antigravity/profile/antigravity-acp",
@@ -98,6 +99,41 @@ describe("Antigravity process environment", () => {
         ELECTRON_RUN_AS_NODE: "1",
       },
     });
+  });
+
+  it("uses the host CLI profile and keychain without forcing isolated storage or SSH", () => {
+    const baseEnv = {
+      HOME: "/home/developer",
+      PATH: "/usr/bin",
+      GEMINI_HOME: "/ambient-profile",
+      AGY_ACP_FORCE_FILE_STORAGE: "1",
+      GEMINI_API_KEY: "ambient-key",
+    };
+    const original = { ...baseEnv };
+    const spawn = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "/usr/bin/agy" },
+      profile: { ...profile, mode: "host" },
+      cwd: "/project",
+      baseEnv,
+    });
+    expect(spawn.args).toEqual(["acp"]);
+    expect(spawn.env).toMatchObject({ HOME: baseEnv.HOME, PATH: baseEnv.PATH });
+    for (const key of [
+      "GEMINI_HOME",
+      "AGY_ACP_FORCE_FILE_STORAGE",
+      "SSH_CONNECTION",
+      "GEMINI_API_KEY",
+    ]) {
+      expect(spawn.env).not.toHaveProperty(key);
+    }
+    expect(baseEnv).toEqual(original);
+    const remote = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "/usr/bin/agy" },
+      profile: { ...profile, mode: "host" },
+      cwd: "/project",
+      baseEnv: { ...baseEnv, SSH_CONNECTION: "real-remote-connection" },
+    });
+    expect(remote.env?.SSH_CONNECTION).toBe("real-remote-connection");
   });
 
   it("passes only the configured method's credential and keeps the GCP pair out of the environment", () => {
@@ -384,6 +420,36 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       Effect.provideService(HostProcess.IsExecutable, true),
       Effect.provideService(HostProcess.ExecutablePath, "/packaged/t3"),
     ),
+  );
+
+  it.effect("reuses the host profile without creating or modifying it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(root, "home");
+      const geminiHome = path.join(userHome, ".gemini");
+      const profileDirectory = path.join(root, "private-profile");
+      const prepare = prepareAntigravityProfile({
+        profileDirectory,
+        mode: "host",
+        userHome,
+      });
+      const profile = yield* prepare;
+      expect(profile.mode).toBe("host");
+      expect(profile.geminiHome).toBe(geminiHome);
+      expect(profile.acpDirectory).toBe(path.join(geminiHome, "antigravity-cli"));
+      expect(yield* fs.exists(geminiHome)).toBe(false);
+      expect(yield* fs.exists(profileDirectory)).toBe(false);
+      yield* fs.makeDirectory(profile.acpDirectory, { recursive: true });
+      const settings = path.join(profile.acpDirectory, "settings.json");
+      yield* fs.writeFileString(settings, '{"auth":{"type":"oauth-personal"},"custom":true}');
+      yield* prepare;
+      expect(yield* fs.readFileString(settings)).toBe(
+        '{"auth":{"type":"oauth-personal"},"custom":true}',
+      );
+      expect(yield* fs.readDirectory(geminiHome)).toEqual(["antigravity-cli"]);
+    }),
   );
 
   it.effect("preflights the no-browser helper and creates private directories only", () =>

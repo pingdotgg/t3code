@@ -56,6 +56,7 @@ function writeNativeSessionDb(dbPath: string, blob?: Uint8Array) {
 
 const makeNativeSessionFixture = Effect.fn("makeNativeSessionFixture")(function* (input: {
   readonly sessionId?: string;
+  readonly appDataDirectoryName?: string;
   readonly workspacePaths: ReadonlyArray<string>;
   readonly metadataSessionId?: string;
   readonly corruptBlob?: boolean;
@@ -64,7 +65,7 @@ const makeNativeSessionFixture = Effect.fn("makeNativeSessionFixture")(function*
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-session-files-" });
   const profileDirectory = path.join(root, "profile");
-  const acpDirectory = path.join(profileDirectory, "antigravity-acp");
+  const acpDirectory = path.join(profileDirectory, input.appDataDirectoryName ?? "antigravity-acp");
   const conversations = path.join(acpDirectory, "conversations");
   const annotations = path.join(acpDirectory, "annotations");
   const sessionId = input.sessionId ?? SESSION_ID;
@@ -102,10 +103,12 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
         const realCwd = yield* fs.realPath(cwd);
         const fixture = yield* makeNativeSessionFixture({
           workspacePaths: [realCwd, cwd],
+          appDataDirectoryName: "antigravity-cli",
         });
 
         yield* removeAntigravitySessionFiles({
           profileDirectory: fixture.profileDirectory,
+          appDataDirectoryName: "antigravity-cli",
           sessionId: fixture.sessionId,
           cwd,
         });

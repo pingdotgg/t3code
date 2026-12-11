@@ -2,6 +2,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
+  defaultInstanceIdForDriver,
   ProviderDriverKind,
   type ProviderInstallState,
   ProviderSetupError,
@@ -445,9 +446,11 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    const profileDirectory = directories.profile;
+    const hostProfile = instanceId === defaultInstanceIdForDriver(DRIVER);
+    const appDataDirectoryName = hostProfile ? "antigravity-cli" : "antigravity-acp";
+    const profileDirectory = hostProfile ? path.join(userHome, ".gemini") : directories.profile;
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
-    const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");
+    const runtimeModesPath = path.join(directories.profile, "t3-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
       Effect.map((contents) =>
         decodeRememberedRuntimeModes(contents).pipe(
@@ -475,7 +478,7 @@ export const AntigravityDriver: ProviderDriver<
         : undefined;
     for (const directory of [
       directories.runtimeTemp,
-      path.join(profileDirectory, "antigravity-acp", "tmp"),
+      path.join(directories.profile, "antigravity-acp", "tmp"),
     ]) {
       const removeRetired = yield* retireAntigravityRuntimeTempDirs(directory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -636,7 +639,8 @@ export const AntigravityDriver: ProviderDriver<
         ),
       );
       const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
+        profileDirectory: directories.profile,
+        mode: hostProfile ? "host" : "isolated",
         baseEnv: processEnvironment,
         auth,
         userHome,
@@ -817,6 +821,7 @@ export const AntigravityDriver: ProviderDriver<
       yield* Effect.addFinalizer(() =>
         removeAntigravitySessionFiles({
           profileDirectory,
+          appDataDirectoryName,
           sessionId,
           cwd,
         }).pipe(
@@ -1086,6 +1091,8 @@ export const AntigravityDriver: ProviderDriver<
 
     const usage = yield* makeAntigravityUsageProbe({
       profileDirectory,
+      profileMode: hostProfile ? "host" : "isolated",
+      cacheDirectory: directories.profile,
       authMethod: auth.authMethod,
       environment: processEnvironment,
       executable: installation.acquire(settings.binaryPath, processEnvironment),
@@ -1182,6 +1189,7 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       profileDirectory,
+      appDataDirectoryName,
       onSessionStarted: (started, cwd, session) =>
         provider
           .onSessionStarted(started, cwd, session)
@@ -1204,6 +1212,7 @@ export const AntigravityDriver: ProviderDriver<
     });
     const textGeneration = yield* makeAntigravityTextGeneration({
       profileDirectory,
+      appDataDirectoryName,
       defaultModel,
       withProcess: authFlow.withProcess,
       makeRuntime: (cwd) =>

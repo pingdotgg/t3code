@@ -1,10 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
 import {
@@ -21,7 +24,7 @@ import {
 import * as NativeChildWorkQuery from "./NativeChildWorkQuery.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
-const instanceId = ProviderInstanceId.make("antigravity");
+const instanceId = ProviderInstanceId.make("antigravity-extra");
 const childThreadId = ThreadId.make("thread-child");
 const launch = describeAntigravitySubagentLaunches([LAUNCH]);
 
@@ -84,7 +87,7 @@ const records = (olderRun: string, rootThreadSession: string) => ({
   ],
 });
 
-const readChildren = (olderRun: string, rootThreadSession = ROOT) =>
+const readChildren = (olderRun: string, rootThreadSession = ROOT, hostHome?: string) =>
   Effect.gen(function* () {
     const query = yield* NativeChildWorkQuery.NativeChildWorkQuery;
     return (yield* query.getNativeChildWork({ threadId: childThreadId })).children;
@@ -93,7 +96,29 @@ const readChildren = (olderRun: string, rootThreadSession = ROOT) =>
       NativeChildWorkQuery.layer.pipe(
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadRecords: () => Effect.succeed(records(olderRun, rootThreadSession) as never),
+            getThreadRecords: () => {
+              const fixture = records(olderRun, rootThreadSession);
+              if (hostHome !== undefined) {
+                for (const record of [...fixture.subagents, ...fixture.providerThreads]) {
+                  record.providerInstanceId = ProviderInstanceId.make("antigravity");
+                }
+              }
+              return Effect.succeed(fixture as never);
+            },
+          }),
+        ),
+        Layer.provide(
+          ServerSettings.layerTest({
+            providerInstances: {
+              [ProviderInstanceId.make("antigravity")]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                environment: [
+                  { name: "HOME", value: hostHome ?? "", sensitive: false },
+                  { name: "USERPROFILE", value: hostHome ?? "", sensitive: false },
+                ],
+              },
+            },
           }),
         ),
       ),
@@ -109,6 +134,28 @@ it.layer(
     ),
   ),
 )("NativeChildWorkQuery", (it) => {
+  it.effect("reads the default instance's child work from its local CLI data directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      yield* makeProfile({
+        profile: path.join(home, ".gemini"),
+        appDataDirectoryName: "antigravity-cli",
+        steps: (logUri) => [
+          [
+            2,
+            127,
+            invokeStep({ callId: "x", launches: [LAUNCH], children: [{ id: CHILD, logUri }] }),
+          ],
+        ],
+      });
+      expect(
+        (yield* readChildren("run-other", ROOT, home)).map((child) => child.conversationId),
+      ).toEqual([CHILD]);
+    }),
+  );
+
   it.effect("weighs only batches from the same agent session", () =>
     Effect.gen(function* () {
       const { stateDir } = yield* ServerConfig.ServerConfig;

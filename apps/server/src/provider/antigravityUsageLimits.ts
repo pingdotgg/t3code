@@ -118,6 +118,8 @@ function antigravityUsageOutputToLimits(
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
+  readonly profileMode: "host" | "isolated";
+  readonly cacheDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly environment: NodeJS.ProcessEnv;
   /** The executable sessions use, held for the duration of the read. */
@@ -134,8 +136,12 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     yield* HostProcess.Platform,
     input.environment,
   );
-  const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
-  const usageHome = path.join(input.profileDirectory, "usage-home");
+  const tokenPath = path.join(
+    input.profileDirectory,
+    input.profileMode === "host" ? "antigravity-cli" : "antigravity-acp",
+    "antigravity-oauth-token",
+  );
+  const usageHome = path.join(input.cacheDirectory, "usage-home");
   const usageTokenPath = path.join(
     usageHome,
     ".gemini",
@@ -173,7 +179,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    if (hasToken) {
+    if (hasToken && input.profileMode === "isolated") {
       // Copy each time so the read follows the instance's current sign-in, not an older account.
       yield* fs.copyFile(tokenPath, usageTokenPath);
       yield* fs.chmod(usageTokenPath, 0o600);
@@ -182,8 +188,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     // Keychain), so it reads from the real home. A signed-out CLI answers "Please sign in".
     const env = antigravityUsageEnvironment(
       input.environment,
-      hasToken ? usageHome : undefined,
+      hasToken && input.profileMode === "isolated" ? usageHome : undefined,
       caBundlePath,
+      input.profileMode,
     );
     const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
       env,

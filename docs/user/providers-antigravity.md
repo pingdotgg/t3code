@@ -1,6 +1,6 @@
 # Antigravity
 
-T3 Code runs Google's official Antigravity ACP agent on your selected environment, with a T3-managed CLI installation and sign-in separate from your terminal or IDE.
+T3 Code runs Google's official Antigravity ACP agent on your selected environment. The default Antigravity instance reuses your local `agy` CLI and its existing sign-in, including the system keychain and `~/.gemini/antigravity-cli` configuration. Additional instances use separate profiles for other accounts.
 
 ## Set up Antigravity
 
@@ -47,7 +47,7 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 
 ## Multiple accounts and removal
 
-Add a separate Antigravity instance in **Settings → Providers** for each Google account (runtimes are shared on disk).
+The default instance shares its login with your terminal. Signing out of it also signs out that local CLI account. Add another Antigravity instance in **Settings → Providers** for each additional account: those instances keep their credentials and configuration in independent profiles, while downloaded runtimes are shared on disk.
 
 | Action                              | Effect                                                                  |
 | ----------------------------------- | ----------------------------------------------------------------------- |

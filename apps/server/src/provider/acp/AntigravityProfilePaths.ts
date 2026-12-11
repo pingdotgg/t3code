@@ -33,5 +33,11 @@ export async function antigravityManagedPath(
     : undefined;
 }
 
-export const antigravityProfileRoot = (profileDirectory: string) =>
-  NodeFSP.realpath(profileDirectory).catch(() => undefined);
+export async function antigravityDataRoot(
+  profileDirectory: string,
+  appDataDirectoryName = "antigravity-acp",
+) {
+  const root = await NodeFSP.realpath(profileDirectory).catch(() => undefined);
+  if (root === undefined) return undefined;
+  return (await antigravityManagedPath(root, [appDataDirectoryName], "directory"))?.path;
+}

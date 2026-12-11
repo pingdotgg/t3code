@@ -97,6 +97,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
     readonly config?: Partial<AntigravitySettings>;
     readonly enabled?: boolean;
+    readonly defaultInstance?: boolean;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
     /** Provider status saved by an earlier server run. */
@@ -127,7 +128,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const baseEnv = yield* HostProcess.Environment;
   const bundledCatalog = yield* ModelCatalog.ModelCatalog;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-driver-" });
-  const instanceId = ProviderInstanceId.make(path.basename(root));
+  const instanceId = ProviderInstanceId.make(
+    options.defaultInstance ? "antigravity" : path.basename(root),
+  );
+  const userHome = path.join(root, "home");
   const mockAgentPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
@@ -135,7 +139,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${userHome}/.local/bin`;
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -341,6 +345,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       { name: "GOOGLE_GENAI_USE_VERTEXAI", value: "true" },
       { name: "GEMINI_HOME", value: "/must-not-be-used" },
       { name: "BROWSER", value: "must-not-run" },
+      { name: "HOME", value: userHome },
+      { name: "USERPROFILE", value: userHome },
       ...(options.environment ?? []),
     ].map((variable) => ({ ...variable, sensitive: false })),
   }).pipe(
@@ -384,6 +390,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     profileDirectory,
     directories,
     instancePath,
+    userHome,
     first,
     second,
     signedOut,
@@ -425,6 +432,39 @@ const layerTest = ProviderHostLive.layer.pipe(
 );
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
+  it.effect.skipIf(windowsHost)(
+    "uses the local CLI login for the default instance and discovers its version and models",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ defaultInstance: true });
+        h.controls.selected = {
+          ...h.first,
+          source: "path",
+          version: "1.5.28",
+          managedVersionDirectory: null,
+        };
+        const checked = yield* h.instance.snapshot.refresh;
+        expect(checked.version).toBe("1.5.28");
+        expect(yield* h.readRequests).toEqual([]);
+        yield* h.refresh();
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(snapshot.auth.status).toBe("authenticated");
+        expect(snapshot.models.map((model) => model.slug)).toEqual([
+          "gemini-test-low",
+          "gemini-test-high",
+        ]);
+        const agentLaunch = h.launches.find((launch) => launch.agent && launch.args[0] === "acp");
+        expect(agentLaunch?.args).toEqual(["acp"]);
+        expect(agentLaunch?.profileDirectory).toBeUndefined();
+        expect(agentLaunch?.forceFileStorage).toBeUndefined();
+        expect(agentLaunch?.environment.SSH_CONNECTION).toBeUndefined();
+        expect(agentLaunch?.credentialKeys).toEqual([]);
+        expect(h.acquisitions).toEqual([{ binaryPath: "", path: h.instancePath }]);
+        expect(yield* h.fs.exists(h.path.join(h.profileDirectory, "antigravity-acp"))).toBe(false);
+        expect(yield* h.fs.exists(h.path.join(h.userHome, ".gemini"))).toBe(false);
+      }),
+  );
+
   it.effect.skipIf(windowsHost)(
     "refreshes the selected executable and limits form capabilities to chat",
     () =>

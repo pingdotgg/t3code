@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { protoFields } from "./AntigravityChildWork.ts";
-import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import { antigravityManagedPath, antigravityDataRoot } from "./AntigravityProfilePaths.ts";
 
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 const decodeSessionMetadata = Schema.decodeEffect(
@@ -57,15 +57,12 @@ function decodeTrajectoryOwnership(blob: Uint8Array):
 async function readDatabaseWorkspacePaths(
   profileDirectory: string,
   sessionId: string,
+  appDataDirectoryName?: string,
 ): Promise<ReadonlyArray<string> | undefined> {
-  const profileRoot = await antigravityProfileRoot(profileDirectory);
+  const profileRoot = await antigravityDataRoot(profileDirectory, appDataDirectoryName);
   if (profileRoot === undefined) return undefined;
   const databasePath = (
-    await antigravityManagedPath(
-      profileRoot,
-      ["antigravity-acp", "conversations", `${sessionId}.db`],
-      "file",
-    )
+    await antigravityManagedPath(profileRoot, ["conversations", `${sessionId}.db`], "file")
   )?.path;
   if (databasePath === undefined) return undefined;
 
@@ -118,6 +115,7 @@ const pathKey = Effect.fnUntraced(function* (
 export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySessionFiles")(
   function* (input: {
     readonly profileDirectory: string;
+    readonly appDataDirectoryName?: string;
     readonly sessionId: string | undefined;
     readonly cwd: string;
   }) {
@@ -127,7 +125,10 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
     }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const acpDirectory = path.join(input.profileDirectory, "antigravity-acp");
+    const acpDirectory = path.join(
+      input.profileDirectory,
+      input.appDataDirectoryName ?? "antigravity-acp",
+    );
     const base = path.join(acpDirectory, "conversations", sessionId);
 
     if (yield* fs.exists(`${base}.meta`)) {
@@ -140,7 +141,7 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
     } else {
       // Antigravity CLI 1.5+ writes no `.meta` sidecar; workspace URIs live in the session DB.
       const workspacePaths = yield* Effect.promise(() =>
-        readDatabaseWorkspacePaths(input.profileDirectory, sessionId),
+        readDatabaseWorkspacePaths(input.profileDirectory, sessionId, input.appDataDirectoryName),
       );
       if (workspacePaths === undefined || workspacePaths.length === 0) {
         return;

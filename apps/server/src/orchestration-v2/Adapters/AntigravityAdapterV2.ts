@@ -121,6 +121,7 @@ export interface AntigravityAdapterV2Options {
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
+  readonly appDataDirectoryName?: string;
 }
 
 /**
@@ -163,7 +164,7 @@ interface AntigravityFlavorServices {
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
-  const { profileDirectory } = options;
+  const { profileDirectory, appDataDirectoryName } = options;
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -177,7 +178,7 @@ export function makeAntigravityAcpAdapterFlavor(
           ? undefined
           : options.path.join(
               profileDirectory,
-              "antigravity-acp",
+              appDataDirectoryName ?? "antigravity-acp",
               "log",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
             );
@@ -392,17 +393,27 @@ export function makeAntigravityAcpAdapterFlavor(
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+            watchAntigravityPromptOutcome(
+              profileDirectory,
+              sessionId,
+              turnStart,
+              appDataDirectoryName,
+            ),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,
+              ...(appDataDirectoryName === undefined ? {} : { appDataDirectoryName }),
               rootSessionId: sessionId,
               toolCallIds: nativeTaskIds,
               ...(childSessionIds === undefined ? {} : { childSessionIds }),
             }),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>
-            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
+            readAntigravityDetachedChildrenAtWork({
+              profileDirectory,
+              ...(appDataDirectoryName === undefined ? {} : { appDataDirectoryName }),
+              rootSessionId: sessionId,
+            }),
           readSubagentTranscript: ({
             sessionId,
             nativeTaskId,
@@ -413,6 +424,7 @@ export function makeAntigravityAcpAdapterFlavor(
           }) =>
             readAntigravitySubagentTranscript({
               profileDirectory,
+              ...(appDataDirectoryName === undefined ? {} : { appDataDirectoryName }),
               rootSessionId: sessionId,
               nativeTaskId,
               childSessionId,
@@ -423,10 +435,15 @@ export function makeAntigravityAcpAdapterFlavor(
           hasPendingReply: (sessionId: string) =>
             readAntigravityPendingReply({
               profileDirectory,
+              ...(appDataDirectoryName === undefined ? {} : { appDataDirectoryName }),
               sessionId,
             }),
           executedModel: (sessionId: string) =>
-            readAntigravityExecutedModel({ profileDirectory, sessionId }),
+            readAntigravityExecutedModel({
+              profileDirectory,
+              ...(appDataDirectoryName === undefined ? {} : { appDataDirectoryName }),
+              sessionId,
+            }),
         }),
   };
 }
