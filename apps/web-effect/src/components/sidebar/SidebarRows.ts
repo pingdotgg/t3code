@@ -1689,7 +1689,10 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
             h.span
               .class("inline-flex shrink-0 text-icon-muted", collapsed ? "-rotate-90" : "")
               .children(LucideIcon(h, ChevronDown, { size: 12 })),
-            h.span.class("min-w-0 flex-1 truncate").attr("dir", "auto").children(group.name),
+            h.span
+              .class("min-w-0 flex-1 truncate")
+              .attr("dir", textDirection(group.name))
+              .children(group.name),
             dot !== null &&
               h.span
                 .class("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS[dot])
