@@ -37,24 +37,101 @@ export const groupDragImage = <M>(h: Html.H<M>, title: string, count: number) =>
         ),
     );
 
+const scrollParent = (element: HTMLElement) => {
+  for (let node = element.parentElement; node !== null; node = node.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(node).overflowY)) return node;
+  }
+  return element;
+};
+
+const floating = (element: HTMLElement) => {
+  element.removeAttribute("hidden");
+  element.removeAttribute("id");
+  element.setAttribute("aria-hidden", "true");
+  Object.assign(element.style, {
+    position: "fixed",
+    left: "0px",
+    top: "0px",
+    margin: "0px",
+    zIndex: "100",
+    pointerEvents: "none",
+  });
+  return element;
+};
+
 /**
- * Shows the heading's `groupDragImage` under the pointer for its native drag. The browser paints
- * the image as the drag starts, from a copy on the page's body: inside the sidebar, a glass
- * ancestor would hold a fixed element and clip it.
+ * apps/web's heading drag: inside the list the heading lifts and follows the pointer vertically;
+ * outside it, `groupDragImage` follows instead. A native drag image is fixed at dragstart, so the
+ * browser gets a blank one and both pictures are drawn on the body, out of a glass sidebar's clip.
  */
 export const GroupDragImage = Mount.make("GroupDragImage", { args: {} }, (heading: HTMLElement) =>
   Effect.acquireRelease(
     Effect.sync(() => {
+      const document = heading.ownerDocument;
+      let end: (() => void) | null = null;
       const start = (event: DragEvent) => {
-        const image = heading.querySelector(IMAGE_SELECTOR)?.cloneNode(true);
-        if (!(image instanceof HTMLElement) || event.dataTransfer === null) return;
-        image.removeAttribute("hidden");
-        heading.ownerDocument.body.append(image);
-        event.dataTransfer.setDragImage(image, 0, 0);
-        requestAnimationFrame(() => image.remove());
+        const template = heading.querySelector(IMAGE_SELECTOR);
+        if (!(template instanceof HTMLElement) || event.dataTransfer === null) return;
+        end?.();
+        const blank = floating(document.createElement("div"));
+        Object.assign(blank.style, { width: "1px", height: "1px", top: "-10px" });
+        document.body.append(blank);
+        event.dataTransfer.setDragImage(blank, 0, 0);
+
+        const bounds = heading.getBoundingClientRect();
+        const list = heading.closest("ul") ?? heading;
+        const lifted = heading.cloneNode(true);
+        const ghost = template.cloneNode(true);
+        if (!(lifted instanceof HTMLElement) || !(ghost instanceof HTMLElement)) return;
+        lifted.querySelector(IMAGE_SELECTOR)?.remove();
+        lifted.removeAttribute("draggable");
+        lifted.classList.add("rounded-md", "bg-sidebar", "text-sidebar-foreground", "shadow-lg");
+        floating(lifted).style.width = `${bounds.width}px`;
+        floating(ghost);
+        const grab = event.clientY - bounds.top;
+        const move = (x: number, y: number) => {
+          const area = list.getBoundingClientRect();
+          if (x < area.left || x > area.right) {
+            lifted.remove();
+            heading.style.removeProperty("visibility");
+            ghost.style.transform = `translate(${x}px, ${y}px)`;
+            if (!ghost.isConnected) document.body.append(ghost);
+            return;
+          }
+          const view = scrollParent(list).getBoundingClientRect();
+          const top = Math.min(Math.max(y - grab, view.top), view.bottom - bounds.height);
+          ghost.remove();
+          lifted.style.transform = `translate(${bounds.left}px, ${top}px)`;
+          if (!lifted.isConnected) document.body.append(lifted);
+          heading.style.visibility = "hidden";
+        };
+        const over = (dragged: DragEvent) => move(dragged.clientX, dragged.clientY);
+        const finish = () => end?.();
+        // Changing the source in its dragstart can cancel the drag, so the lift waits a frame.
+        const frame = requestAnimationFrame(() => {
+          blank.remove();
+          move(event.clientX, event.clientY);
+        });
+        document.addEventListener("dragover", over, true);
+        document.addEventListener("drop", finish, true);
+        heading.addEventListener("dragend", finish);
+        end = () => {
+          end = null;
+          cancelAnimationFrame(frame);
+          document.removeEventListener("dragover", over, true);
+          document.removeEventListener("drop", finish, true);
+          heading.removeEventListener("dragend", finish);
+          blank.remove();
+          lifted.remove();
+          ghost.remove();
+          heading.style.removeProperty("visibility");
+        };
       };
       heading.addEventListener("dragstart", start);
-      return () => heading.removeEventListener("dragstart", start);
+      return () => {
+        heading.removeEventListener("dragstart", start);
+        end?.();
+      };
     }),
     (stop) => Effect.sync(stop),
   ).pipe(Effect.as(Component.noop)),
