@@ -12,6 +12,15 @@ import { IssuesRouteDef } from "./components/issue/issuesRoute.ts";
 import { PullRequestsRouteDef } from "./components/pullRequest/pullRequestsRoute.ts";
 import { LINK_HERE } from "./model.ts";
 
+// A prompt link for a thread (`?prompt=`); App places it in the composer and drops these.
+const threadLinkSearch = {
+  prompt: Schema.optional(Schema.String),
+  repo: Schema.optional(Schema.String),
+  pr: Schema.optional(Schema.String),
+  provider: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+};
+
 export const SettingsSectionId = Schema.Literals([
   "appearance",
   "general",
@@ -102,9 +111,10 @@ export const AppRoute = Route.union({
   Thread: Route.make("/threads/:threadId", {
     params: { threadId: ThreadId },
   }),
-  /** apps/web's older `/threads/$environmentId/$threadId`, which redirects to the thread. */
+  /** A copied thread link, apps/web's `/threads/$environmentId/$threadId`: forwards to the thread. */
   LegacyEnvironmentThread: Route.make("/threads/:environmentId/:threadId", {
     params: { environmentId: EnvironmentId, threadId: ThreadId },
+    search: threadLinkSearch,
   }),
   PullRequests: PullRequestsRouteDef,
   Issues: IssuesRouteDef,
@@ -154,14 +164,7 @@ export const AppRoute = Route.union({
   /** A thread in a given environment, as apps/web's `/$environmentId/$threadId`. */
   EnvironmentThread: Route.make("/:environmentId/:threadId", {
     params: { environmentId: EnvironmentId, threadId: ThreadId },
-    // A prompt link for this thread (`?prompt=`); App places it in the composer and drops these.
-    search: {
-      prompt: Schema.optional(Schema.String),
-      repo: Schema.optional(Schema.String),
-      pr: Schema.optional(Schema.String),
-      provider: Schema.optional(Schema.String),
-      model: Schema.optional(Schema.String),
-    },
+    search: threadLinkSearch,
   }),
   NotFound: Route.make("/*", { params: {} }),
 });

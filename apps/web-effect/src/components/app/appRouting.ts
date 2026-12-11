@@ -27,7 +27,7 @@ export function redirectOf(route: AppRoute): AppRoute | null {
         ? null
         : AppRoute.Home();
     case "LegacyEnvironmentThread":
-      return AppRoute.EnvironmentThread({ params: route.params });
+      return AppRoute.EnvironmentThread({ params: route.params, search: route.search });
     // apps/web's settings index opens General.
     case "Settings":
       return AppRoute.SettingsSection({ params: { section: "general" }, search: {} });

@@ -78,8 +78,8 @@ export const AppModel = Schema.Struct({
   environmentsReady: Schema.Boolean,
   /** apps/web's remembered answer on the hosted prompt-link landing. */
   promptLinkOpener: PromptLinkOpener,
-  /** The prompt link the user chose to continue with in this browser. */
-  continuedPromptLink: Schema.NullOr(Schema.String),
+  /** The user chose to continue with the current prompt link in this browser. */
+  promptLinkContinued: Schema.Boolean,
   /** The environment the server's Settings pages read and write; `null` is all of them. */
   settingsEnvironmentId: Schema.NullOr(EnvironmentId),
   /** The environments the Usage page adds up; `null` is all of them. */

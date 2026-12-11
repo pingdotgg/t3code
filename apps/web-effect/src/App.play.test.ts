@@ -261,6 +261,21 @@ it.effect("apps/web's older /threads/:env/:thread opens the thread", () =>
   }).pipe(Effect.provide(makeTestLayer(undefined, "/threads/local/thread-1"))),
 );
 
+it.effect(
+  "a copied /threads/ link with a prompt fills its thread's composer, as apps/web (#51349)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+      const router = yield* Router.Router;
+      assert.strictEqual(router.location().url, "/local/thread-1");
+    }).pipe(
+      Effect.provide(
+        makeTestLayer(undefined, "/threads/local/thread-1?prompt=Review%20the%20diff"),
+      ),
+    ),
+);
+
 it.effect("a thread's ?prompt link fills its composer and leaves the URL, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

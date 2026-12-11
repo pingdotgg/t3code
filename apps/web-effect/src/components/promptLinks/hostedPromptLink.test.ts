@@ -7,14 +7,14 @@ import { heldPromptLink } from "./hostedPromptLink.ts";
 beforeEach(() => vi.stubEnv("VITE_HOSTED_APP_CHANNEL", "nightly"));
 afterEach(() => vi.unstubAllEnvs());
 
-const held = (route: AppRoute, continuedPromptLink: string | null = null) =>
-  heldPromptLink({ hostedStatic: true, route, continuedPromptLink, origin: "https://app.test" });
+const held = (route: AppRoute, promptLinkContinued = false) =>
+  heldPromptLink({ hostedStatic: true, route, promptLinkContinued, origin: "https://app.test" });
 
 it("holds a prompt link on the hosted app until the user continues with it", () => {
   const link = AppRoute.NewThread({ search: { prompt: "Fix the build" } });
   const first = held(link);
   assert.strictEqual(first?.appPath, "/new?prompt=Fix+the+build");
-  assert.isNull(held(link, first?.href ?? null));
+  assert.isNull(held(link, true));
 });
 
 it("leaves the app's own new-thread page and a thread without a prompt alone", () => {

@@ -16,18 +16,26 @@ export const storedPromptLinkOpener = storedJson("t3code:prompt-link-opener", Pr
 
 /**
  * The prompt link the hosted landing holds back: the route as a link, unless it is not a prompt
- * link or the user already chose to continue with it here.
+ * link or the user already chose to continue with it here. Continuing holds until the link leaves
+ * the URL, as forwarding a copied `/threads/` link re-encodes it.
  */
 export function heldPromptLink(input: {
   readonly hostedStatic: boolean;
   readonly route: AppRoute;
-  readonly continuedPromptLink: string | null;
+  readonly promptLinkContinued: boolean;
   /** The page's origin; the window's by default. */
   readonly origin?: string;
 }): { readonly href: string; readonly appPath: string } | null {
   const origin =
     input.origin ?? (typeof window === "undefined" ? undefined : window.location.origin);
-  if (!input.hostedStatic || !isHostedStaticApp() || origin === undefined) return null;
+  if (
+    input.promptLinkContinued ||
+    !input.hostedStatic ||
+    !isHostedStaticApp() ||
+    origin === undefined
+  ) {
+    return null;
+  }
   // `/new` is also this app's own new-thread page; only one with a prompt or PR is a link.
   const route = input.route;
   if (
@@ -38,7 +46,6 @@ export function heldPromptLink(input: {
     return null;
   }
   const href = AppRoute.print(input.route);
-  if (href === input.continuedPromptLink) return null;
   const appPath = promptLinkAppPath(new URL(href, origin).href, origin);
   return appPath === null ? null : { href, appPath };
 }
@@ -47,10 +54,10 @@ export function heldPromptLink(input: {
 export const heldPromptLinkOf = (model: {
   readonly authState: string;
   readonly route: AppRoute;
-  readonly continuedPromptLink: string | null;
+  readonly promptLinkContinued: boolean;
 }) =>
   heldPromptLink({
     hostedStatic: model.authState === "hosted-static",
     route: model.route,
-    continuedPromptLink: model.continuedPromptLink,
+    promptLinkContinued: model.promptLinkContinued,
   });

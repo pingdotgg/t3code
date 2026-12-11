@@ -393,7 +393,7 @@ const continuesPromptLinkHere = (model: AppModel) =>
 const promptLinkContinuation = (model: AppModel) => {
   const linked = threadLinkPromptOf(model, model.route);
   return {
-    patch: { continuedPromptLink: AppRoute.print(model.route), ...linked?.request },
+    patch: { promptLinkContinued: true, ...linked?.request },
     clean: linked?.clean ?? null,
   };
 };
@@ -536,7 +536,7 @@ export const AppNoDeps = Html.component({
       const hostedStatic = !expectsPrimaryEnvironment();
       // The hosted landing asks before a prompt link is used.
       const held =
-        heldPromptLink({ hostedStatic, route: $.props.route, continuedPromptLink: null }) !== null;
+        heldPromptLink({ hostedStatic, route: $.props.route, promptLinkContinued: false }) !== null;
       const linked = held
         ? null
         : threadLinkPromptOf({ requestSeq: 0, locale: currentLocale() }, $.props.route);
@@ -551,7 +551,7 @@ export const AppNoDeps = Html.component({
         environmentsReady: false,
         useInAnotherApp: null,
         promptLinkOpener: storedPromptLinkOpener.readOr(null),
-        continuedPromptLink: null,
+        promptLinkContinued: false,
         usageEnvironmentIds: null,
         settingsEnvironmentId: settingsEnvironmentOf($.props.route) ?? null,
         // A primary-alias `/threads/:id` route is remembered once the primary is known.
@@ -677,6 +677,9 @@ export const AppNoDeps = Html.component({
         const step = $.evolve({
           route,
           settingsEnvironmentId,
+          promptLinkContinued:
+            $.model.promptLinkContinued &&
+            heldPromptLinkOf({ ...$.model, route, promptLinkContinued: false }) !== null,
           // The move dialogs and folder picker belong to their thread; leaving its route drops them.
           ...(workspaceDialog !== null &&
           (active === null || !sameThreadRef(active, workspaceDialog.thread))
