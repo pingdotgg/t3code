@@ -1351,10 +1351,8 @@ const make = Effect.gen(function* () {
       }
     }).pipe(
       Effect.scoped,
-      Effect.onExit((exit) =>
-        Exit.isSuccess(exit)
-          ? Effect.void
-          : fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore),
+      Effect.onError(() =>
+        fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore),
       ),
     );
   });
@@ -1459,6 +1457,7 @@ const make = Effect.gen(function* () {
 
   const findModel = (modelId: string) =>
     Effect.fromNullishOr(LOCAL_SYNTHESIS_MODELS.find((model) => model.id === modelId)).pipe(
+      // oxlint-disable-next-line t3code/require-error-cause -- the NoSuchElement from fromNullishOr carries no detail
       Effect.mapError(() => new LocalSynthesisUnknownModel()),
     );
   const findFiles = (modelId: string) =>
