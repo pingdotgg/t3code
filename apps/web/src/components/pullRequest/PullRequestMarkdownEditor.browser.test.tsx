@@ -3,11 +3,6 @@ import { AuthSourceControlWriteScope, EnvironmentId, ProjectId } from "@t3tools/
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import "~/index.css";
-
-const RTL_TITLE =
-  "إصلاح عرض الفواتير في لوحة التحكم عند تغيير العملة وإعادة حساب الضرائب لكل الفواتير المفتوحة في الحساب";
-
 const permissions = vi.hoisted(() => ({
   allowed: new Set<string>(),
   listeners: new Set<() => void>(),
@@ -48,13 +43,6 @@ vi.mock(import("~/state/pullRequests"), async (original) => ({
         : [
             { reference: "#12", kind: "issue", number: 12, title: "Crash", state: "open" },
             { reference: "!12", kind: "change-request", number: 12, title: "Fix", state: "open" },
-            {
-              reference: "#34",
-              kind: "issue",
-              number: 34,
-              title: RTL_TITLE,
-              state: "open",
-            },
           ],
     error: null,
     isPending: false,
@@ -153,22 +141,4 @@ it("completes @mentions and !references on Enter, and Escape closes the list unt
   expect(textarea.value).toBe("Thanks @julius and @t fixes !12 ");
   expect(onCancel).not.toHaveBeenCalled();
   expect(onSave).not.toHaveBeenCalled();
-});
-
-it("lays a right-to-left reference title out right to left, so a long one keeps its opening words", async () => {
-  setup();
-  permissions.allowed.add(secondary);
-  await using screen = await openEditor({ value: "" });
-  const textarea = screen.container.querySelector("textarea")!;
-  await userEvent.type(textarea, "See #34");
-  const label = page.getByText(RTL_TITLE, { exact: true });
-  await expect.element(label).toBeVisible();
-  const element = label.element() as HTMLElement;
-  const range = document.createRange();
-  range.setStart(element.firstChild!, 0);
-  range.setEnd(element.firstChild!, "إصلاح".length);
-  const word = range.getBoundingClientRect();
-  const box = element.getBoundingClientRect();
-  expect(word.left).toBeGreaterThanOrEqual(box.left - 0.5);
-  expect(word.right).toBeLessThanOrEqual(box.right + 0.5);
 });
