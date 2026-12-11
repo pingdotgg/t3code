@@ -16,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { isSqlError } from "effect/sql/SqlError";
 
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as TurnBlobStore from "../orchestration-v2/TurnBlobStore.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 
 export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingError>()(
@@ -283,8 +284,13 @@ const make = Effect.gen(function* () {
         Effect.provide(
           ProjectionMaintenance.layer.pipe(
             Layer.provideMerge(NodeSqliteClient.layer({ filename: databasePath })),
+            Layer.provide(
+              TurnBlobStore.layerAt(path.join(path.dirname(databasePath), "turn-blobs")),
+            ),
           ),
         ),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
       );
       const afterBytes = Number((yield* fs.stat(databasePath)).size);
       return {

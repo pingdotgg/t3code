@@ -38,6 +38,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as TurnBlobStore from "./TurnBlobStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
@@ -300,6 +301,7 @@ const layerBase: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const turnBlobs = yield* TurnBlobStore.TurnBlobStore;
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
     const liveEventsByType = new Map<
       OrchestrationV2DomainEvent["type"],
@@ -361,7 +363,10 @@ const layerBase: Layer.Layer<
               Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void)),
             ),
           );
-      });
+      }).pipe(
+        // Outside the lane: the sweep needs the writer, which the next writer holds while it waits.
+        Effect.tap(() => turnBlobs.sweep(sql)),
+      );
 
     // A user can answer after terminal normalization reads the pending request.
     // Recheck inside the write transaction so stale cleanup cannot erase answers.
@@ -701,15 +706,13 @@ const layerBase: Layer.Layer<
 
     // Appends the events only if the stored payload still matches, in one transaction.
     const writeIfStoredPayloadMatches = <E>(
-      readStoredPayload: Effect.Effect<ReadonlyArray<{ readonly payload_json: string }>, E>,
-      expectedJson: string,
+      storedMatches: Effect.Effect<boolean, E>,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
     ) =>
       commitThenPublish(
         projectedThreadIds(events),
         Effect.gen(function* () {
-          const rows = yield* readStoredPayload;
-          if (rows[0]?.payload_json !== expectedJson) {
+          if (!(yield* storedMatches)) {
             return {
               committed: false as const,
               storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -741,8 +744,7 @@ const layerBase: Layer.Layer<
           FROM orchestration_v2_projection_provider_threads
           WHERE provider_thread_id = ${input.expected.id}
           LIMIT 1
-        `,
-        expectedJson,
+        `.pipe(Effect.map((rows) => rows[0]?.payload_json === expectedJson)),
         input.events,
       );
     });
@@ -754,15 +756,19 @@ const layerBase: Layer.Layer<
         "orchestration_v2.event_count": input.events.length,
         "orchestration_v2.turn_item_id": input.expected.id,
       });
-      const expectedJson = yield* ProjectionStore.encodeTurnItemPayload(input.expected);
       return yield* writeIfStoredPayloadMatches(
-        sql<{ readonly payload_json: string }>`
-          SELECT payload_json
+        sql<ProjectionStore.TurnItemRow>`
+          SELECT payload_json, blob_refs_json
           FROM orchestration_v2_projection_turn_items
           WHERE turn_item_id = ${input.expected.id}
           LIMIT 1
-        `,
-        expectedJson,
+        `.pipe(
+          Effect.flatMap((rows) =>
+            rows[0] === undefined
+              ? Effect.succeed(false)
+              : ProjectionStore.storedTurnItemMatches(rows[0], input.expected, turnBlobs),
+          ),
+        ),
         input.events,
       );
     });
@@ -781,8 +787,7 @@ const layerBase: Layer.Layer<
           FROM orchestration_v2_projection_subagents
           WHERE subagent_id = ${input.expected.id}
           LIMIT 1
-        `,
-        expectedJson,
+        `.pipe(Effect.map((rows) => rows[0]?.payload_json === expectedJson)),
         input.events,
       );
     });

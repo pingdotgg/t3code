@@ -1,8 +1,10 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
   MessageId,
   NodeId,
+  OrchestrationV2TurnItemJson,
   PlanId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -10,39 +12,53 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import {
+  encodeThreadHistoryCursor,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
+} from "./threadHistoryPaging.ts";
+import * as TurnBlobStore from "./TurnBlobStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 
-const database = SqlitePersistence.layerMemory;
-const eventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(database));
-const projectionStoreProvided = ProjectionStore.layer.pipe(
-  Layer.provide(NodeCrypto.layerDigest),
-  Layer.provideMerge(database),
-);
-const stores = Layer.mergeAll(database, eventStoreProvided, projectionStoreProvided);
-const layerTest = Layer.mergeAll(
-  stores,
-  OrchestrationEventStore.layer.pipe(Layer.provide(database)),
-  EventSink.layer.pipe(Layer.provide(stores)),
-  ProjectionMaintenance.layer.pipe(Layer.provide(stores)),
-);
+const layerOn = <E, R>(database: Layer.Layer<SqlClient.SqlClient, E, R>) => {
+  const eventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(database));
+  const projectionStoreProvided = ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provideMerge(database),
+  );
+  const stores = Layer.mergeAll(database, eventStoreProvided, projectionStoreProvided);
+  return Layer.mergeAll(
+    stores,
+    OrchestrationEventStore.layer.pipe(Layer.provide(database)),
+    EventSink.layer.pipe(Layer.provide(stores)),
+    ProjectionMaintenance.layer.pipe(Layer.provide(stores)),
+  );
+};
+const layerTest = layerOn(SqlitePersistence.layerMemory);
 
 const providerInstanceId = ProviderInstanceId.make("codex");
 const providerDriver = ProviderDriverKind.make("codex");
@@ -563,4 +579,930 @@ it.effect("an interrupted purge leaves a stream that still decodes", () =>
     const stream = yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect);
     assert.equal(Array.from(stream).at(-1)?.event.type, "thread.deleted");
   }).pipe(Effect.provide(layerTest)),
+);
+
+const encodeTurnItemJson = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnItemJson));
+
+const blobGraceMs = 5 * 60 * 1000;
+
+const layerWithBlobs = (
+  directory: string,
+  overrides: Partial<TurnBlobStore.TurnBlobPolicy> = { orphanGraceMs: blobGraceMs },
+) =>
+  layerTest.pipe(
+    Layer.provide(TurnBlobStore.layerAt(directory, overrides)),
+    Layer.provide(NodeServices.layer),
+  );
+
+const withBlobDirectory = <A, E, R>(use: (directory: string) => Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const directory = yield* Effect.flatMap(FileSystem.FileSystem, (fs) =>
+      fs.makeTempDirectoryScoped({ prefix: "turn-blobs-" }),
+    );
+    return yield* use(directory);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+const blobFileCount = (directory: string) =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) =>
+    fs.readDirectory(directory, { recursive: true }),
+  ).pipe(Effect.map((entries) => entries.filter((entry) => entry.endsWith(".blob")).length));
+
+/** Blob files and the temporary files a write renames into them. */
+const blobFileNames = (directory: string) =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) =>
+    fs.readDirectory(directory, { recursive: true }),
+  ).pipe(Effect.map((entries) => entries.filter((entry) => entry.includes(".blob")).toSorted()));
+
+function bodyEvent(
+  threadId: ThreadId,
+  now: DateTime.Utc,
+  key: string,
+  body:
+    | { readonly output: string }
+    | { readonly prompt: string }
+    | { readonly toolOutput: unknown },
+): OrchestrationV2DomainEvent {
+  const base = {
+    id: TurnItemId.make(`turn-item:blob:${key}`),
+    threadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 10,
+    status: "completed" as const,
+    title: key,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+  };
+  return {
+    id: EventId.make(`event:blob:${key}`),
+    type: "turn-item.updated",
+    threadId,
+    occurredAt: now,
+    payload:
+      "output" in body
+        ? { ...base, type: "command_execution", input: `run ${key}`, output: body.output }
+        : "toolOutput" in body
+          ? {
+              ...base,
+              type: "dynamic_tool",
+              toolName: "lookup",
+              input: {},
+              output: body.toolOutput,
+            }
+          : {
+              ...base,
+              type: "subagent",
+              subagentId: NodeId.make(`subagent:blob:${key}`),
+              origin: "provider_native",
+              driver: providerDriver,
+              providerInstanceId,
+              childThreadId: null,
+              prompt: body.prompt,
+              result: null,
+            },
+  };
+}
+
+const storedRow = (itemId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ readonly bytes: number; readonly blob_refs_json: string | null }>`
+      SELECT octet_length(payload_json) AS bytes, blob_refs_json
+      FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${itemId}
+    `,
+  ).pipe(Effect.map((rows) => rows[0]));
+
+const commandOutput = (threadId: ThreadId, key: string) =>
+  Effect.flatMap(ProjectionStore.ProjectionStoreV2, (projections) =>
+    projections.getTurnItem({ threadId, itemId: TurnItemId.make(`turn-item:blob:${key}`) }),
+  ).pipe(Effect.map((item) => (item?.type === "command_execution" ? item.output : undefined)));
+
+it.effect("keeps large bodies in blob files that expire unless a pinned thread shares them", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const now = yield* DateTime.now;
+      const open = makeThread(ThreadId.make("thread:blob-open"), now);
+      const pinned = { ...makeThread(ThreadId.make("thread:blob-pinned"), now), pinnedAt: now };
+      const own = "own output line\n".repeat(1_000);
+      const shared = "shared body line\n".repeat(1_000);
+      yield* sink.write({ events: [{ ...threadCreated(open, now), id: EventId.make("e:open") }] });
+      yield* sink.write({ events: [{ ...threadCreated(pinned, now), id: EventId.make("e:pin") }] });
+      yield* sink.write({ events: [bodyEvent(open.id, now, "own", { output: own })] });
+      yield* sink.write({ events: [bodyEvent(open.id, now, "agent", { prompt: shared })] });
+      yield* sink.write({ events: [bodyEvent(pinned.id, now, "pinned", { output: shared })] });
+
+      for (const key of ["own", "agent", "pinned"]) {
+        const row = yield* storedRow(`turn-item:blob:${key}`);
+        assert.isBelow(row?.bytes ?? Infinity, 4_096);
+        assert.isNotNull(row?.blob_refs_json);
+      }
+      assert.equal(yield* blobFileCount(directory), 2);
+      assert.equal(yield* commandOutput(open.id, "own"), own);
+      const records = yield* projections.getThreadRecords(open.id, ["turnItems"]);
+      assert.deepEqual(
+        records.turnItems.map((item) => (item.type === "subagent" ? item.prompt : null)),
+        [null, shared],
+      );
+      const snapshot = yield* projections.getThreadSnapshot(open.id);
+      const history = yield* projections.getThreadHistoryPage(
+        open.id,
+        encodeThreadHistoryCursor({
+          snapshotSequence: snapshot.snapshotSequence,
+          sourceThreadId: open.id,
+          sourceItemId: "absent",
+          position: 2,
+        }),
+      );
+      assert.include(
+        history.items.map((row) => (row.item.type === "subagent" ? row.item.prompt : null)),
+        shared,
+      );
+
+      yield* TestClock.adjust("8 days");
+      assert.equal((yield* maintenance.pruneEventStore()).expiredTurnBlobCount, 2);
+      yield* TestClock.adjust(blobGraceMs);
+      yield* maintenance.pruneEventStore();
+      assert.equal(yield* blobFileCount(directory), 1);
+      assert.equal(
+        yield* commandOutput(open.id, "own"),
+        `${own.slice(0, 1_024)}\n\n[Output expired after 7 days (${own.length} bytes)]`,
+      );
+      assert.equal(yield* commandOutput(pinned.id, "pinned"), shared);
+      // The pinned thread keeps the same content's file, which the expired prompt must not read.
+      const expired = yield* projections.getThreadRecords(open.id, ["turnItems"]);
+      assert.deepEqual(
+        expired.turnItems.map((item) => (item.type === "subagent" ? item.prompt : null)),
+        [
+          null,
+          `${shared.slice(0, 1_024)}\n\n[Output expired after 7 days (${shared.length} bytes)]`,
+        ],
+      );
+
+      yield* deleteThread(pinned, now);
+      yield* maintenance.purgeDeletedThread(pinned.id);
+      yield* TestClock.adjust(blobGraceMs);
+      yield* maintenance.pruneEventStore();
+      assert.equal(yield* blobFileCount(directory), 0);
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+it.effect("moves the bodies of rows stored before blob files existed", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:blob-legacy"), now);
+      const output = "legacy output line\n".repeat(1_000);
+      const event = bodyEvent(thread.id, now, "legacy", { output });
+      yield* sink.write({ events: [threadCreated(thread, now), event] });
+      // How a row looked before turn blobs existed.
+      const legacyJson = encodeTurnItemJson(
+        event.type === "turn-item.updated" ? event.payload : assert.fail("not a turn item"),
+      );
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = ${legacyJson}, blob_refs_json = NULL
+        WHERE turn_item_id = 'turn-item:blob:legacy'
+      `;
+      yield* sql`DELETE FROM orchestration_v2_turn_item_blobs`;
+
+      assert.equal((yield* maintenance.pruneEventStore()).offloadedTurnItemCount, 1);
+      const row = yield* storedRow("turn-item:blob:legacy");
+      assert.isBelow(row?.bytes ?? Infinity, 4_096);
+      assert.isNotNull(row?.blob_refs_json);
+      assert.equal(yield* blobFileCount(directory), 1);
+      assert.equal(yield* commandOutput(thread.id, "legacy"), output);
+      assert.equal((yield* maintenance.pruneEventStore()).offloadedTurnItemCount, 0);
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+it.effect("a pinned run fork keeps the bodies it shows from its source", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const now = yield* DateTime.now;
+      const source = makeThread(ThreadId.make("thread:blob-source"), now);
+      const fork: OrchestrationV2AppThread = {
+        ...makeThread(ThreadId.make("thread:blob-fork"), now),
+        pinnedAt: now,
+        forkedFrom: { type: "run", threadId: source.id, runId: RunId.make("run:blob-source") },
+      };
+      const other = makeThread(ThreadId.make("thread:blob-other"), now);
+      for (const thread of [source, fork, other]) {
+        yield* sink.write({
+          events: [{ ...threadCreated(thread, now), id: EventId.make(`e:${thread.id}`) }],
+        });
+      }
+      const inherited = "inherited line\n".repeat(1_000);
+      yield* sink.write({
+        events: [bodyEvent(source.id, now, "inherited", { output: inherited })],
+      });
+      yield* sink.write({
+        events: [bodyEvent(other.id, now, "other", { output: "other line\n".repeat(1_000) })],
+      });
+
+      yield* TestClock.adjust("8 days");
+      assert.equal((yield* maintenance.pruneEventStore()).expiredTurnBlobCount, 1);
+      assert.equal(yield* commandOutput(source.id, "inherited"), inherited);
+      assert.include(yield* commandOutput(other.id, "other"), "[Output expired after 7 days");
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+it.effect("a write that rolls back keeps the body it would have replaced", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:blob-rollback"), now);
+      const before = "before line\n".repeat(1_000);
+      const after = "after line\n".repeat(1_000);
+      yield* sink.write({
+        events: [
+          threadCreated(thread, now),
+          bodyEvent(thread.id, now, "rollback", { output: before }),
+        ],
+      });
+      const replace = {
+        ...bodyEvent(thread.id, now, "rollback", { output: after }),
+        id: EventId.make("event:blob:rollback:after"),
+      };
+      yield* sql`
+        CREATE TEMP TRIGGER fail_late BEFORE UPDATE ON orchestration_v2_projection_metadata
+        BEGIN SELECT RAISE(ABORT, 'late failure'); END
+      `;
+      assert.equal((yield* Effect.exit(sink.write({ events: [replace] })))._tag, "Failure");
+      assert.equal(yield* commandOutput(thread.id, "rollback"), before);
+
+      yield* sql`DROP TRIGGER fail_late`;
+      yield* sink.write({ events: [replace] });
+      assert.equal(yield* commandOutput(thread.id, "rollback"), after);
+      yield* TestClock.adjust(blobGraceMs);
+      yield* (yield* ProjectionMaintenance.ProjectionMaintenanceV2).pruneEventStore();
+      assert.equal(yield* blobFileCount(directory), 1);
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+it.effect("a conditional turn item write compares whole bodies, in blobs or inline", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:blob-cas"), now);
+      const head = "same head line\n".repeat(1_000);
+      const update = (output: string, suffix: string) => ({
+        ...bodyEvent(thread.id, now, "cas", { output }),
+        id: EventId.make(`event:blob:cas:${suffix}`),
+      });
+      const read = projections.getTurnItem({
+        threadId: thread.id,
+        itemId: TurnItemId.make("turn-item:blob:cas"),
+      });
+      yield* sink.write({ events: [threadCreated(thread, now), update(`${head}A`, "a")] });
+      const stale = yield* read;
+      // Same preview and timestamp; only the tail of the body differs.
+      yield* sink.write({ events: [update(`${head}B`, "b")] });
+      const writeIfUnchanged = (expected: typeof stale, output: string, suffix: string) =>
+        sink.writeIfTurnItemUnchanged({ expected: expected!, events: [update(output, suffix)] });
+
+      assert.isFalse((yield* writeIfUnchanged(stale, "stale", "stale")).committed);
+      assert.isTrue((yield* writeIfUnchanged(yield* read, `${head}C`, "c")).committed);
+      const current = yield* read;
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = ${encodeTurnItemJson(current!)}, blob_refs_json = NULL
+        WHERE turn_item_id = 'turn-item:blob:cas'
+      `;
+      assert.isTrue((yield* writeIfUnchanged(current, "closed", "closed")).committed);
+      assert.equal(yield* commandOutput(thread.id, "cas"), "closed");
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+it.effect("an export's size floor counts what offloaded outputs read back as", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const fs = yield* FileSystem.FileSystem;
+      const now = yield* DateTime.now;
+      const text = "x".repeat(10_001);
+      const lost = makeThread(ThreadId.make("thread:blob-lost"), now);
+      yield* sink.write({ events: [threadCreated(lost, now)] });
+      yield* sink.write({ events: [bodyEvent(lost.id, now, "lost", { output: text })] });
+      for (const file of yield* fs.readDirectory(directory, { recursive: true })) {
+        if (file.endsWith(".blob")) yield* fs.remove(`${directory}/${file}`);
+      }
+      const structured = makeThread(ThreadId.make("thread:blob-structured"), now);
+      yield* sink.write({
+        events: [
+          { ...threadCreated(structured, now), id: EventId.make("e:structured") },
+          bodyEvent(structured.id, now, "structured", { toolOutput: { text } }),
+        ],
+      });
+
+      assert.equal(yield* projections.getTranscriptByteFloor(structured.id, 9_000), 10_001);
+      const lostOutput = yield* commandOutput(lost.id, "lost");
+      const lostFloor = yield* projections.getTranscriptByteFloor(lost.id, 9_000);
+      assert.isBelow(lostFloor, 9_000);
+      assert.isAtMost(lostFloor, Buffer.byteLength(lostOutput ?? "", "utf8"));
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+it.effect("a history page reads offloaded bodies back within its byte budget", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:blob-page"), now);
+      const promptBytes = 700_000;
+      yield* sink.write({
+        events: [
+          threadCreated(thread, now),
+          ...Array.from({ length: 8 }, (_, index) =>
+            bodyEvent(thread.id, now, `page-${index}`, {
+              prompt: `${"x".repeat(promptBytes)}${index}`,
+            }),
+          ),
+        ],
+      });
+      const snapshot = yield* projections.getThreadSnapshot(thread.id);
+      const batches: Array<number> = [];
+      const countBatches: Statement.Transformer = (statement) => {
+        const [query, params] = statement.compile();
+        if (query.includes("item.turn_item_id, item.payload_json, item.blob_refs_json")) {
+          batches.push(JSON.parse(String(params[0])).length);
+        }
+        return Effect.succeed(statement);
+      };
+      const page = yield* projections
+        .getThreadHistoryPage(
+          thread.id,
+          encodeThreadHistoryCursor({
+            snapshotSequence: snapshot.snapshotSequence,
+            sourceThreadId: thread.id,
+            sourceItemId: "absent",
+            position: 8,
+          }),
+        )
+        .pipe(Effect.provideService(Statement.CurrentTransformer, countBatches));
+
+      assert.isNotEmpty(page.items);
+      assert.isNotEmpty(batches);
+      assert.isAtMost(
+        Math.max(...batches) * promptBytes,
+        OLDER_THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+      );
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+/** A blob store that runs one effect between a reader's row and its first blob read. */
+const interleavedBlobStore = (
+  directory: string,
+  overrides: Partial<TurnBlobStore.TurnBlobPolicy>,
+) => {
+  let beforeNextRead: Effect.Effect<unknown> = Effect.void;
+  return {
+    layer: Layer.effect(
+      TurnBlobStore.TurnBlobStore,
+      Effect.map(TurnBlobStore.TurnBlobStore, (store) => ({
+        ...store,
+        hydrate: (item: OrchestrationV2TurnItem, refsJson: string) =>
+          Effect.suspend(() => {
+            const between = beforeNextRead;
+            beforeNextRead = Effect.void;
+            return Effect.andThen(between, store.hydrate(item, refsJson));
+          }),
+      })),
+    ).pipe(Layer.provide(TurnBlobStore.layerAt(directory, overrides))),
+    beforeNextRead: (effect: Effect.Effect<unknown>) =>
+      Effect.sync(() => {
+        beforeNextRead = effect;
+      }),
+  };
+};
+
+it.effect("a read that races a write returns a body, never an early expiry notice", () =>
+  Effect.forEach(
+    [
+      // The replaced file outlives the write, so the reader gets the body its row named.
+      { overrides: { orphanGraceMs: blobGraceMs }, expected: "old" },
+      // Without a grace window the read itself holds the file until it ends.
+      { overrides: { orphanGraceMs: 0 }, expected: "old" },
+    ] as const,
+    ({ overrides, expected }) =>
+      withBlobDirectory((directory) => {
+        const blobs = interleavedBlobStore(directory, overrides);
+        return Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          const thread = makeThread(ThreadId.make("thread:blob-race"), now);
+          const bodies = { old: `${"a".repeat(10_000)}A`, new: `${"a".repeat(10_000)}B` };
+          yield* sink.write({
+            events: [
+              threadCreated(thread, now),
+              bodyEvent(thread.id, now, "race", { output: bodies.old }),
+            ],
+          });
+          const replace = {
+            ...bodyEvent(thread.id, now, "race", { output: bodies.new }),
+            id: EventId.make("event:blob:race:new"),
+          };
+          yield* blobs.beforeNextRead(Effect.orDie(sink.write({ events: [replace] })));
+          assert.equal(yield* commandOutput(thread.id, "race"), bodies[expected]);
+          assert.equal(yield* commandOutput(thread.id, "race"), bodies.new);
+        }).pipe(
+          Effect.provide(
+            layerTest.pipe(Layer.provide(blobs.layer), Layer.provide(NodeServices.layer)),
+          ),
+        );
+      }),
+    { discard: true },
+  ),
+);
+
+it.effect("a conditional write accepts an unchanged offloaded row however it was stored", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const fs = yield* FileSystem.FileSystem;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:blob-cas-stored"), now);
+      const body = `${"a".repeat(10_000)}A`;
+      yield* sink.write({
+        events: [
+          threadCreated(thread, now),
+          bodyEvent(thread.id, now, "raised", { output: body }),
+          bodyEvent(thread.id, now, "legacy-ref", { toolOutput: { text: body } }),
+        ],
+      });
+      const before = yield* blobFileNames(directory);
+      yield* sink.write({
+        events: [bodyEvent(thread.id, now, "lost", { output: `lost ${body}` })],
+      });
+      for (const file of yield* blobFileNames(directory)) {
+        if (!before.includes(file)) yield* fs.remove(`${directory}/${file}`);
+      }
+      // A reference row from before refs recorded the text bytes of a json body.
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET blob_refs_json = json_remove(blob_refs_json, '$.output.textBytes')
+        WHERE turn_item_id = 'turn-item:blob:legacy-ref'
+      `;
+      const read = (key: string) =>
+        projections.getTurnItem({
+          threadId: thread.id,
+          itemId: TurnItemId.make(`turn-item:blob:${key}`),
+        });
+      const close = (
+        writer: EventSink.EventSinkV2["Service"],
+        key: string,
+        closed: Parameters<typeof bodyEvent>[3],
+      ) =>
+        Effect.flatMap(read(key), (expected) =>
+          writer.writeIfTurnItemUnchanged({
+            expected: expected!,
+            events: [
+              {
+                ...bodyEvent(thread.id, now, key, closed),
+                id: EventId.make(`event:blob:${key}:closed`),
+              },
+            ],
+          }),
+        );
+
+      // The same database reopened with a threshold the body no longer exceeds.
+      const shared = Layer.succeed(SqlClient.SqlClient, sql);
+      const reopened = Layer.fresh(EventSink.layer).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            shared,
+            Layer.fresh(EventStore.layer).pipe(Layer.provide(shared)),
+            Layer.fresh(ProjectionStore.layer).pipe(
+              Layer.provide(NodeCrypto.layerDigest),
+              Layer.provide(shared),
+            ),
+          ),
+        ),
+        Layer.provide(TurnBlobStore.layerAt(directory, { thresholdBytes: 16_384 })),
+      );
+      const raised = yield* Effect.flatMap(EventSink.EventSinkV2, (raisedSink) =>
+        close(raisedSink, "raised", { output: "closed" }),
+      ).pipe(Effect.provide(reopened));
+      assert.isTrue(raised.committed, "threshold raised");
+      assert.isTrue(
+        (yield* close(sink, "legacy-ref", { toolOutput: "closed" })).committed,
+        "ref without text bytes",
+      );
+      assert.include(yield* commandOutput(thread.id, "lost"), "[Output expired after 7 days");
+      assert.isTrue((yield* close(sink, "lost", { output: "closed" })).committed, "lost file");
+      assert.equal(yield* commandOutput(thread.id, "lost"), "closed");
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+const runCreated = (thread: OrchestrationV2AppThread, now: DateTime.Utc, ordinal: number) => {
+  const id = RunId.make(`run:${thread.id}:${ordinal}`);
+  return {
+    id: EventId.make(`event:${id}`),
+    type: "run.created",
+    threadId: thread.id,
+    occurredAt: now,
+    payload: {
+      id,
+      threadId: thread.id,
+      ordinal,
+      providerInstanceId,
+      modelSelection,
+      providerThreadId: ProviderThreadId.make(`provider:${thread.id}`),
+      userMessageId: MessageId.make(`message:${id}`),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed",
+      queuePosition: null,
+      requestedAt: now,
+      startedAt: now,
+      completedAt: now,
+      checkpointId: null,
+      contextHandoffId: null,
+    },
+  } satisfies OrchestrationV2DomainEvent;
+};
+
+const runBodyEvent = (
+  thread: OrchestrationV2AppThread,
+  now: DateTime.Utc,
+  ordinal: number,
+  key: string,
+): OrchestrationV2DomainEvent => {
+  const runId = RunId.make(`run:${thread.id}:${ordinal}`);
+  const event = bodyEvent(thread.id, now, key, { output: `${key} line\n`.repeat(1_000) });
+  return event.type === "turn-item.updated"
+    ? { ...event, runId, payload: { ...event.payload, runId } }
+    : event;
+};
+
+it.effect("a pinned run fork keeps only the source runs it shows, through a chain of forks", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const now = yield* DateTime.now;
+      const source = makeThread(ThreadId.make("thread:bound-source"), now);
+      const fork: OrchestrationV2AppThread = {
+        ...makeThread(ThreadId.make("thread:bound-fork"), now),
+        forkedFrom: { type: "run", threadId: source.id, runId: RunId.make(`run:${source.id}:1`) },
+      };
+      const pinned: OrchestrationV2AppThread = {
+        ...makeThread(ThreadId.make("thread:bound-pinned"), now),
+        pinnedAt: now,
+        forkedFrom: { type: "run", threadId: fork.id, runId: RunId.make(`run:${fork.id}:1`) },
+      };
+      // Each fork records the runs it shows when it is created, after the run it forks at.
+      for (const [thread, prefix] of [
+        [source, "source"],
+        [fork, "fork"],
+      ] as const) {
+        yield* sink.write({
+          events: [{ ...threadCreated(thread, now), id: EventId.make(`e:${thread.id}`) }],
+        });
+        for (const ordinal of [1, 2]) {
+          yield* sink.write({
+            events: [
+              runCreated(thread, now, ordinal),
+              runBodyEvent(thread, now, ordinal, `${prefix}-run-${ordinal}`),
+            ],
+          });
+        }
+      }
+      yield* sink.write({
+        events: [{ ...threadCreated(pinned, now), id: EventId.make(`e:${pinned.id}`) }],
+      });
+
+      yield* TestClock.adjust("8 days");
+      assert.equal((yield* maintenance.pruneEventStore()).expiredTurnBlobCount, 2);
+      assert.equal(
+        yield* commandOutput(source.id, "source-run-1"),
+        "source-run-1 line\n".repeat(1_000),
+      );
+      assert.equal(yield* commandOutput(fork.id, "fork-run-1"), "fork-run-1 line\n".repeat(1_000));
+      assert.include(
+        yield* commandOutput(source.id, "source-run-2"),
+        "[Output expired after 7 days",
+      );
+      assert.include(yield* commandOutput(fork.id, "fork-run-2"), "[Output expired after 7 days");
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+it.effect("an upgrade from the first turn blob build expires the refs that build expired", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const open = makeThread(ThreadId.make("thread:blob-upgrade-open"), now);
+      const pinned = {
+        ...makeThread(ThreadId.make("thread:blob-upgrade-pinned"), now),
+        pinnedAt: now,
+      };
+      const shared = "shared upgrade line\n".repeat(1_000);
+      for (const thread of [open, pinned]) {
+        yield* sink.write({
+          events: [{ ...threadCreated(thread, now), id: EventId.make(`e:${thread.id}`) }],
+        });
+      }
+      yield* sink.write({
+        events: [
+          bodyEvent(open.id, now, "upgrade-open", { output: shared }),
+          bodyEvent(pinned.id, now, "upgrade-pinned", { output: shared }),
+        ],
+      });
+      yield* maintenance.pruneEventStore();
+      // The first turn blob build expired a body by deleting its reference row alone, and
+      // recorded its migration in upstream's ledger.
+      yield* sql`
+        DELETE FROM orchestration_v2_turn_item_blobs
+        WHERE turn_item_id = 'turn-item:blob:upgrade-open'
+      `;
+      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 14`;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (136, 'TurnItemBlobs')`;
+
+      yield* runMigrations();
+      assert.equal(
+        yield* commandOutput(open.id, "upgrade-open"),
+        `${shared.slice(0, 1_024)}\n\n[Output expired after 7 days (${shared.length} bytes)]`,
+      );
+      assert.equal(yield* commandOutput(pinned.id, "upgrade-pinned"), shared);
+      assert.isNull((yield* storedRow("turn-item:blob:upgrade-open"))?.blob_refs_json ?? null);
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+it.effect("an export's size floor skips outputs whose shared file is damaged", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const fs = yield* FileSystem.FileSystem;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:blob-damaged"), now);
+      const keys = ["damaged-0", "damaged-1", "damaged-2"];
+      yield* sink.write({
+        events: [
+          threadCreated(thread, now),
+          ...keys.map((key) => bodyEvent(thread.id, now, key, { output: "x".repeat(10_001) })),
+        ],
+      });
+      const [file] = yield* blobFileNames(directory);
+      const path = `${directory}/${file}`;
+      yield* fs.writeFileString(path, `y${(yield* fs.readFileString(path)).slice(1)}`);
+
+      const exported = yield* Effect.forEach(keys, (key) => commandOutput(thread.id, key));
+      const exportedBytes = exported.reduce(
+        (sum, output) => sum + Buffer.byteLength(output ?? "", "utf8"),
+        0,
+      );
+      const floor = yield* projections.getTranscriptByteFloor(thread.id, 9_000);
+      assert.isBelow(floor, 9_000);
+      assert.isAtMost(floor, exportedBytes);
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+it.effect("a maintenance pass removes blob files no row names once the grace window passes", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const fs = yield* FileSystem.FileSystem;
+      // Files this test writes are past the grace window by the clock; a release is not.
+      yield* fs.writeFileString(`${directory}/clock`, "");
+      const writtenAt = Option.getOrThrow((yield* fs.stat(`${directory}/clock`)).mtime);
+      yield* TestClock.setTime(writtenAt.getTime() + blobGraceMs + 60_000);
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:blob-orphans"), now);
+      yield* sink.write({
+        events: [
+          threadCreated(thread, now),
+          bodyEvent(thread.id, now, "orphans", { output: "first line\n".repeat(1_000) }),
+        ],
+      });
+      const [first] = yield* blobFileNames(directory);
+      // A write that fails after writing its blob leaves a file no row names, as a crash does.
+      yield* sql`
+        CREATE TEMP TRIGGER fail_late BEFORE UPDATE ON orchestration_v2_projection_metadata
+        BEGIN SELECT RAISE(ABORT, 'late failure'); END
+      `;
+      const lost = bodyEvent(thread.id, now, "orphans-lost", {
+        output: "lost line\n".repeat(1_000),
+      });
+      assert.equal((yield* Effect.exit(sink.write({ events: [lost] })))._tag, "Failure");
+      yield* sql`DROP TRIGGER fail_late`;
+      const temporary = `${directory}/00/${"0".repeat(64)}.blob.tmp.1.crashed`;
+      yield* fs.makeDirectory(`${directory}/00`, { recursive: true });
+      yield* fs.writeFileString(temporary, "partial");
+      const withLeaks = yield* blobFileNames(directory);
+      yield* sink.write({
+        events: [
+          {
+            ...bodyEvent(thread.id, now, "orphans", { output: "second line\n".repeat(1_000) }),
+            id: EventId.make("event:blob:orphans:second"),
+          },
+        ],
+      });
+      const second = (yield* blobFileNames(directory)).filter((file) => !withLeaks.includes(file));
+      assert.lengthOf(second, 1);
+
+      yield* maintenance.pruneEventStore();
+      assert.deepEqual(yield* blobFileNames(directory), [first!, ...second].toSorted());
+      yield* TestClock.adjust(blobGraceMs);
+      yield* maintenance.pruneEventStore();
+      assert.deepEqual(yield* blobFileNames(directory), second);
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+it.effect(
+  "a snapshot read keeps the files it names through a replacement and the grace window",
+  () =>
+    withBlobDirectory((directory) => {
+      const blobs = interleavedBlobStore(directory, { orphanGraceMs: blobGraceMs });
+      return Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const store = yield* TurnBlobStore.TurnBlobStore;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const thread = makeThread(ThreadId.make("thread:blob-snapshot"), now);
+        const bodies = { old: `${"a".repeat(10_000)}A`, new: `${"a".repeat(10_000)}B` };
+        yield* sink.write({
+          events: [
+            threadCreated(thread, now),
+            bodyEvent(thread.id, now, "snapshot", { output: bodies.old }),
+          ],
+        });
+        const reading = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        yield* blobs.beforeNextRead(
+          Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(resume)),
+        );
+        const snapshot = yield* Effect.forkChild(projections.getThreadSnapshot(thread.id));
+        // While the snapshot's SQLite read stays open, a write replaces the body and the grace
+        // window passes before every cleanup runs.
+        yield* Deferred.await(reading);
+        yield* sink.write({
+          events: [
+            {
+              ...bodyEvent(thread.id, now, "snapshot", { output: bodies.new }),
+              id: EventId.make("event:blob:snapshot:new"),
+            },
+          ],
+        });
+        yield* TestClock.adjust(blobGraceMs);
+        yield* store.sweep(sql);
+        yield* store.collectOrphans(sql);
+        yield* Deferred.succeed(resume, undefined);
+
+        const { projection } = yield* Fiber.join(snapshot);
+        const item = projection.turnItems.find((row) => row.id === "turn-item:blob:snapshot");
+        assert.equal(item?.type === "command_execution" ? item.output : undefined, bodies.old);
+        yield* store.sweep(sql);
+        assert.equal(yield* blobFileCount(directory), 1);
+        assert.equal(yield* commandOutput(thread.id, "snapshot"), bodies.new);
+      }).pipe(
+        Effect.provide(
+          layerOn(SqlitePersistence.layerFromPath(`${directory}/statev2.sqlite`)).pipe(
+            Layer.provideMerge(blobs.layer),
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect("a pinned run fork keeps no source run that rolled back before it forked", () =>
+  withBlobDirectory((directory) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const now = yield* DateTime.now;
+      const source = makeThread(ThreadId.make("thread:rollback-source"), now);
+      const keptRun = RunId.make(`run:${source.id}:2`);
+      const fork: OrchestrationV2AppThread = {
+        ...makeThread(ThreadId.make("thread:rollback-fork"), now),
+        pinnedAt: now,
+        forkedFrom: { type: "run", threadId: source.id, runId: keptRun },
+      };
+      const rolledBack = runCreated(source, now, 1);
+      yield* sink.write({
+        events: [{ ...threadCreated(source, now), id: EventId.make(`e:${source.id}`) }],
+      });
+      yield* sink.write({
+        events: [
+          { ...rolledBack, payload: { ...rolledBack.payload, status: "rolled_back" } },
+          runBodyEvent(source, now, 1, "rolled-back-run"),
+        ],
+      });
+      yield* sink.write({
+        events: [runCreated(source, now, 2), runBodyEvent(source, now, 2, "kept-run")],
+      });
+      yield* sink.write({
+        events: [{ ...threadCreated(fork, now), id: EventId.make(`e:${fork.id}`) }],
+      });
+      assert.deepEqual(yield* projections.getForkSourceRunIds(fork.id), [keptRun]);
+
+      yield* TestClock.adjust("8 days");
+      assert.equal((yield* maintenance.pruneEventStore()).expiredTurnBlobCount, 1);
+      assert.include(
+        yield* commandOutput(source.id, "rolled-back-run"),
+        "[Output expired after 7 days",
+      );
+      assert.equal(yield* commandOutput(source.id, "kept-run"), "kept-run line\n".repeat(1_000));
+    }).pipe(Effect.provide(layerWithBlobs(directory))),
+  ),
+);
+
+it.effect("an export's size floor stops reading files once it passes the limit", () =>
+  withBlobDirectory((directory) => {
+    let blobReads = 0;
+    const countingFs = Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fs) => ({
+        ...fs,
+        readFile: (path: string) => {
+          if (path.endsWith(".blob")) blobReads++;
+          return fs.readFile(path);
+        },
+      })),
+    );
+    return Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const outputs = (threadId: ThreadId, prefix: string, count: number, bytes: number) =>
+        Array.from({ length: count }, (_, index) =>
+          bodyEvent(threadId, now, `${prefix}-${index}`, {
+            output: `${prefix}-${index}`.padEnd(bytes, "y"),
+          }),
+        );
+      const inline = makeThread(ThreadId.make("thread:floor-inline"), now);
+      const offloaded = makeThread(ThreadId.make("thread:floor-offloaded"), now);
+      yield* sink.write({
+        events: [
+          { ...threadCreated(inline, now), id: EventId.make("e:floor-inline") },
+          ...outputs(inline.id, "inline", 2, 8_000),
+          ...outputs(inline.id, "inline-file", 24, 9_000),
+        ],
+      });
+      yield* sink.write({
+        events: [
+          { ...threadCreated(offloaded, now), id: EventId.make("e:floor-offloaded") },
+          ...outputs(offloaded.id, "offloaded", 24, 9_000),
+        ],
+      });
+
+      blobReads = 0;
+      assert.isAbove(yield* projections.getTranscriptByteFloor(inline.id, 10_000), 10_000);
+      assert.equal(blobReads, 0, "inline output alone passes the limit");
+      assert.isAbove(yield* projections.getTranscriptByteFloor(offloaded.id, 10_000), 10_000);
+      assert.equal(blobReads, 2, "two whole files pass the limit");
+    }).pipe(
+      Effect.provide(
+        layerTest.pipe(
+          Layer.provide(
+            TurnBlobStore.layerAt(directory, { orphanGraceMs: blobGraceMs }).pipe(
+              Layer.provide(countingFs),
+            ),
+          ),
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+    );
+  }),
 );

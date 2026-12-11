@@ -11,6 +11,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
+import { migrationManifest, runMigrations } from "./Migrations.ts";
 import * as Sqlite from "./Sqlite.ts";
 
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
@@ -253,6 +254,48 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
             [{ messageId: "message-1" }],
           );
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
+      }),
+    );
+
+    it.effect("compacts a database from a build before turn blob files", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-compact-upstream-" });
+        const dbPath = path.join(baseDir, "statev2.sqlite");
+        const deletedMessages = Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql<{ readonly message_id: string }>`
+            SELECT message_id FROM orchestration_v2_projection_messages
+          `;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          // A partial migration runs only upstream's migrations, which have no turn blobs.
+          yield* runMigrations({ toMigrationInclusive: migrationManifest.at(-1)![0] });
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, deleted_at, payload_json
+            ) VALUES (
+              'deleted', 'project', 'Deleted before blobs', 'codex', 'full-access', 'default',
+              '2026-09-01', '2026-09-02', '2026-09-02', '{}'
+            )
+          `;
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_messages (
+              message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+            ) VALUES (
+              'message-deleted', 'deleted', NULL, NULL, 'user', 0,
+              '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z', '{"text":"gone"}'
+            )
+          `;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        assert.lengthOf(yield* deletedMessages, 1);
+
+        yield* maintenance.compact(dbPath);
+        assert.deepEqual(yield* deletedMessages, []);
       }),
     );
 

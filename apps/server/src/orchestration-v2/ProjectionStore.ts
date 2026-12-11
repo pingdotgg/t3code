@@ -11,6 +11,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
+import * as TurnBlobStore from "./TurnBlobStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import type {
@@ -1422,7 +1423,11 @@ type PayloadRow = {
   readonly payload_json: string;
 };
 
-type ShellPendingTurnItemRow = PayloadRow & {
+export type TurnItemRow = PayloadRow & {
+  readonly blob_refs_json: string | null;
+};
+
+type ShellPendingTurnItemRow = TurnItemRow & {
   readonly thread_id: string;
   readonly owning_provider_instance_id: string | null;
   readonly owed_delivery: number;
@@ -1586,7 +1591,7 @@ const encodeMessagePayload = Schema.encodeEffect(
 const encodePlanPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2PlanArtifactSchema),
 );
-export const encodeTurnItemPayload = Schema.encodeEffect(
+const encodeTurnItemPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
 );
 // The codec every *Json payload schema uses for timestamps, so index columns match payload_json.
@@ -2611,6 +2616,9 @@ const INLINE_WORK_OUTPUT = new RegExp(
 const TOOL_NAME_PREFIX = /"toolName":"/i;
 const INLINE_TOOL_NAME = /(?:delegate.task|send.to.user)"/is;
 
+// getThreadAttachmentIds finds a recording's attachment id in its stored output.
+const PREVIEW_RECORDING_OUTPUT = /preview_recording_stop/i;
+
 const isInlineWorkOutput = (payloadJson: string) => {
   if (INLINE_WORK_OUTPUT.test(payloadJson)) return true;
   const toolName = TOOL_NAME_PREFIX.exec(payloadJson);
@@ -2620,6 +2628,72 @@ const isInlineWorkOutput = (payloadJson: string) => {
   );
 };
 
+/**
+ * What the turn item table stores for an item. Comparing a stored row against an item means
+ * comparing against this payload, since large bodies live in blobs.
+ */
+export const storedTurnItem = Effect.fnUntraced(function* (
+  item: OrchestrationV2TurnItem,
+  turnBlobs: TurnBlobStore.TurnBlobStoreShape,
+) {
+  // Read from the whole payload: an offloaded input could hide what marks the output.
+  const toolPayloadJson =
+    item.type === "dynamic_tool" ? yield* encodeTurnItemPayload(item) : undefined;
+  const inlineWorkOutput = toolPayloadJson !== undefined && isInlineWorkOutput(toolPayloadJson);
+  const offloaded = turnBlobs.offload(
+    item,
+    inlineWorkOutput ||
+      (toolPayloadJson !== undefined && PREVIEW_RECORDING_OUTPUT.test(toolPayloadJson)),
+  );
+  return {
+    payloadJson:
+      offloaded.refsJson === null && toolPayloadJson !== undefined
+        ? toolPayloadJson
+        : yield* encodeTurnItemPayload(offloaded.item),
+    inlineWorkOutput,
+    refsJson: offloaded.refsJson,
+    blobs: offloaded.blobs,
+  };
+});
+
+/**
+ * The JSON array of source run ids a run fork shows: those it recorded when created, or for forks
+ * made before that, its fork run and earlier runs that had not rolled back when it forked.
+ * `fork` is the fork's row in orchestration_v2_projection_threads.
+ */
+export const forkMembershipJson = (sql: SqlClient.SqlClient, fork: Statement.Fragment) => sql`
+  COALESCE(${fork}.fork_run_ids_json, (
+    SELECT json_group_array(run.run_id)
+    FROM orchestration_v2_projection_runs AS run
+    WHERE run.thread_id = json_extract(${fork}.payload_json, '$.forkedFrom.threadId')
+      AND run.ordinal <= (
+        SELECT ordinal FROM orchestration_v2_projection_runs
+        WHERE run_id = json_extract(${fork}.payload_json, '$.forkedFrom.runId')
+      )
+      AND NOT COALESCE(
+        run.status = 'rolled_back' AND julianday(run.completed_at) < julianday(${fork}.created_at), 0
+      )
+  ))
+`;
+
+/** Whether a turn item row reads back as exactly `item`. */
+export const storedTurnItemMatches = Effect.fnUntraced(function* (
+  row: TurnItemRow,
+  item: OrchestrationV2TurnItem,
+  turnBlobs: TurnBlobStore.TurnBlobStoreShape,
+) {
+  const expectedJson = yield* encodeTurnItemPayload(item);
+  const refsJson = row.blob_refs_json;
+  // Rows from before turn blobs, and rows whose bodies expired, hold the whole item inline.
+  if (refsJson === null) return row.payload_json === expectedJson;
+  // Compare what the row reads back as, not how this policy would store `item`: the threshold,
+  // the ref format, or a lost file can differ between the read and this write.
+  const stored = yield* decodeTurnItemPayload(row.payload_json).pipe(
+    Effect.flatMap((compact) => turnBlobs.hydrate(compact, refsJson)),
+  );
+  return (yield* encodeTurnItemPayload(stored)) === expectedJson;
+});
+
 type ProjectionStoreServices = SqlClient.SqlClient | Digest.Digest;
 
 export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreServices> = Layer.effect(
@@ -2627,6 +2701,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const digests = yield* Digest.Digest;
+    const turnBlobs = yield* TurnBlobStore.TurnBlobStore;
+    // Every stored item decodes here, so no reader sees a preview where a body was offloaded.
+    // Every read runs under `turnBlobs.withReadPin`, so the files its rows name stay.
+    const decodeTurnItem = Effect.fnUntraced(function* (row: TurnItemRow) {
+      const item = yield* decodeTurnItemPayload(row.payload_json);
+      return row.blob_refs_json === null
+        ? item
+        : yield* turnBlobs.hydrate(item, row.blob_refs_json);
+    });
+    const decodeTurnItemRows = (threadId: ThreadId) => (rows: ReadonlyArray<TurnItemRow>) =>
+      Effect.forEach(rows, decodeTurnItem).pipe(
+        Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+      );
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -3540,8 +3627,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "turn-item.updated": {
-              const payloadJson = yield* encodeTurnItemPayload(event.payload);
+              const stored = yield* storedTurnItem(event.payload, turnBlobs);
               const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
+              // Written before the row so a committed row never names a missing blob.
+              yield* turnBlobs.write(stored.blobs);
               yield* sql`
               INSERT INTO orchestration_v2_projection_turn_items (
                 turn_item_id,
@@ -3556,7 +3645,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 status,
                 updated_at,
                 payload_json,
-                inline_work_output
+                inline_work_output,
+                blob_refs_json
               )
               VALUES (
                 ${event.payload.id},
@@ -3570,8 +3660,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.type},
                 ${event.payload.status},
                 ${updatedAt},
-                ${payloadJson},
-                ${event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0}
+                ${stored.payloadJson},
+                ${stored.inlineWorkOutput ? 1 : 0},
+                ${stored.refsJson}
               )
               ON CONFLICT(turn_item_id)
               DO UPDATE SET
@@ -3586,8 +3677,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 status = excluded.status,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
-                inline_work_output = excluded.inline_work_output
+                inline_work_output = excluded.inline_work_output,
+                blob_refs_json = excluded.blob_refs_json
             `;
+              yield* TurnBlobStore.recordTurnItemBlobs(sql, turnBlobs, {
+                turnItemId: event.payload.id,
+                threadId: event.payload.threadId,
+                updatedAt,
+                refsJson: stored.refsJson,
+              });
               break;
             }
             case "checkpoint-scope.created": {
@@ -4731,7 +4829,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? sql``
             : sql`INDEXED BY ${sql.literal(`orchestration_v2_projection_${index}`)}`;
 
-        type WindowPayloadRow = PayloadRow & {
+        type WindowPayloadRow = TurnItemRow & {
           readonly work_last_id?: string | null;
           readonly work_last_ordinal?: number | null;
           readonly work_item_count?: number | null;
@@ -4757,8 +4855,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? []
             : window === undefined
               ? filter?.firstUserMessageItemForMessageId !== undefined
-                ? yield* sql<PayloadRow>`
-                SELECT payload_json
+                ? yield* sql<TurnItemRow>`
+                SELECT payload_json, blob_refs_json
                 FROM orchestration_v2_projection_turn_items
                   INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
                 WHERE thread_id = ${threadId}
@@ -4770,8 +4868,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY ordinal ASC, turn_item_id ASC
                 LIMIT 1
               `
-                : yield* sql<PayloadRow>`
-                SELECT payload_json
+                : yield* sql<TurnItemRow>`
+                SELECT payload_json, blob_refs_json
                 FROM orchestration_v2_projection_turn_items
                 ${
                   filter?.turnItemTypes === undefined &&
@@ -4787,12 +4885,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 }
                 ORDER BY ordinal ASC, turn_item_id ASC
               `
-              : yield* sql<PayloadRow>`
+              : yield* sql<WindowPayloadRow>`
                 ${windowPlan!.query}
                 -- CROSS JOIN keeps the sorted IDs as the outer loop, so SQLite
                 -- skips sorting again once the payloads are attached. Carry the
                 -- rowid through selection to avoid a second string-key index lookup.
-                SELECT item.payload_json, tail.turn_item_id AS work_last_id,
+                SELECT item.payload_json, item.blob_refs_json, tail.turn_item_id AS work_last_id,
                   deferred.last_ordinal AS work_last_ordinal, deferred.item_count AS work_item_count
                 FROM retained
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
@@ -4808,10 +4906,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY retained.ordinal ASC, retained.turn_item_id ASC
               `;
         // Decode items once for cohort ids and projection; repeated parsing duplicates retained tool output.
-        const decodedTurnItems = yield* decodeRows(
-          decodeTurnItemPayload,
-          threadId,
-        )(boundedTurnItemRows);
+        const decodedTurnItems = yield* decodeTurnItemRows(threadId)(boundedTurnItemRows);
         const storedTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = decodedTurnItems.map(
           (item, index) => {
             const turnDeferredWork = windowPlan?.turnDeferredWorkByAnchorId.get(String(item.id));
@@ -6659,12 +6754,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               ORDER BY rowid ASC
             `.pipe(Effect.flatMap(decodeRows(decodeContextTransferPayload, threadId)));
-            const turnItems = yield* sql<PayloadRow>`
-              SELECT payload_json FROM orchestration_v2_projection_turn_items
+            const turnItems = yield* sql<TurnItemRow>`
+              SELECT payload_json, blob_refs_json FROM orchestration_v2_projection_turn_items
               -- Look up one run's items by key, not by walking the thread's whole history in ordinal order.
               INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
               WHERE thread_id = ${threadId} AND run_id = ${runId} ORDER BY ordinal ASC, turn_item_id ASC
-            `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+            `.pipe(Effect.flatMap(decodeTurnItemRows(threadId)));
             const providerSessions = yield* sql<PayloadRow>`
               SELECT sessions.payload_json FROM orchestration_v2_projection_provider_sessions AS sessions
               INNER JOIN orchestration_v2_projection_provider_session_bindings AS bindings
@@ -6745,21 +6840,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         const rows =
           runIds === undefined
-            ? yield* sql<PayloadRow>`
-                SELECT payload_json FROM orchestration_v2_projection_turn_items
+            ? yield* sql<TurnItemRow>`
+                SELECT payload_json, blob_refs_json FROM orchestration_v2_projection_turn_items
                 WHERE thread_id = ${threadId}
                   AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
                 ORDER BY ordinal ASC, turn_item_id ASC
               `
-            : yield* sql<PayloadRow>`
-                SELECT payload_json FROM orchestration_v2_projection_turn_items
+            : yield* sql<TurnItemRow>`
+                SELECT payload_json, blob_refs_json FROM orchestration_v2_projection_turn_items
                   INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
                 WHERE thread_id = ${threadId}
                   AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
                   AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
                 ORDER BY ordinal ASC, turn_item_id ASC
               `;
-        return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
+        return yield* decodeTurnItemRows(threadId)(rows);
       },
       (effect, threadId, _runIds) =>
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
@@ -6786,9 +6881,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? yield* sql<{
                     readonly turn_item_id: string;
                     readonly payload_json: string | null;
+                    readonly blob_refs_json: string | null;
                   }>`
                     SELECT turn_item_id,
-                      CASE WHEN type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)} THEN payload_json END AS payload_json
+                      CASE WHEN type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)} THEN payload_json END AS payload_json,
+                      blob_refs_json
                     FROM orchestration_v2_projection_turn_items
                     WHERE thread_id = ${threadId}
                     ORDER BY ordinal ASC, turn_item_id ASC
@@ -6796,9 +6893,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : yield* sql<{
                     readonly turn_item_id: string;
                     readonly payload_json: string | null;
+                    readonly blob_refs_json: string | null;
                   }>`
                     SELECT turn_item_id,
-                      CASE WHEN type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)} THEN payload_json END AS payload_json
+                      CASE WHEN type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)} THEN payload_json END AS payload_json,
+                      blob_refs_json
                     FROM orchestration_v2_projection_turn_items
                     WHERE thread_id = ${threadId}
                       AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
@@ -6809,7 +6908,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               if (row.payload_json === null) {
                 items.push({ id: TurnItemId.make(row.turn_item_id), skipped: true });
               } else {
-                items.push(yield* decodeTurnItemPayload(row.payload_json));
+                items.push(
+                  yield* decodeTurnItem({
+                    payload_json: row.payload_json,
+                    blob_refs_json: row.blob_refs_json,
+                  }),
+                );
               }
             }
             return items;
@@ -7191,18 +7295,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY message.created_at ASC, message.message_id ASC
             `,
             turnItems: sql<PayloadRow>`
-              SELECT item.payload_json FROM orchestration_v2_projection_turn_items AS item
+              SELECT item.payload_json, item.blob_refs_json
+              FROM orchestration_v2_projection_turn_items AS item
               WHERE ${recoveryTurnItems}
               ORDER BY item.ordinal ASC, item.turn_item_id ASC
             `,
           };
           const sections = Object.entries(queries).map(
             ([section, query]) => sql`
-              SELECT ${section} AS section, payload_json, row_number() OVER () AS position
+              SELECT ${section} AS section, payload_json,
+                ${section === "turnItems" ? sql`blob_refs_json` : sql`NULL`} AS blob_refs_json,
+                row_number() OVER () AS position
               FROM (${query})
             `,
           );
-          const rows = yield* sql<PayloadRow & { readonly section: string }>`
+          const rows = yield* sql<TurnItemRow & { readonly section: string }>`
             ${sql.join(" UNION ALL ", false)(sections)}
             ORDER BY section, position
           `;
@@ -7229,7 +7336,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             decodeRows(decodeProviderTurnPayload, threadId)(readRows("providerTurns")),
             decodeRows(decodeRuntimeRequestPayload, threadId)(readRows("runtimeRequests")),
             decodeRows(decodeMessagePayload, threadId)(readRows("messages")),
-            decodeRows(decodeTurnItemPayload, threadId)(readRows("turnItems")),
+            decodeTurnItemRows(threadId)(readRows("turnItems")),
           ]);
           return {
             thread,
@@ -8143,37 +8250,86 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // result, are a floor for the export. Other stored bytes are not: decoding drops fields. A
     // rolled back run is the only way the export hides a tool row, and rows a fork inherits only
     // add to it. The output sum parses payloads, so it runs only when the tool rows exceed `limit`.
-    const getTranscriptByteFloor: ProjectionStoreV2Shape["getTranscriptByteFloor"] = (
-      threadId,
-      limit,
-    ) =>
-      sql<{ bytes: number }>`
-        WITH tool_rows AS (
-          SELECT payload_json FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId}
-            AND type IN ('command_execution', 'dynamic_tool')
-            AND (run_id IS NULL OR run_id NOT IN (
-              SELECT run_id FROM orchestration_v2_projection_runs
-              WHERE thread_id = ${threadId} AND status = 'rolled_back'
-            ))
-        )
-        SELECT CASE
-          WHEN (SELECT COALESCE(SUM(octet_length(payload_json)), 0) FROM tool_rows) <= ${limit}
-            THEN 0
-          ELSE (
-            -- json_valid is false past SQLite's nesting limit, where json_tree would fail.
-            SELECT COALESCE(SUM(CASE WHEN json_valid(payload_json) THEN (
-              SELECT COALESCE(SUM(octet_length(leaf.value)), 0)
-              FROM json_tree(tool_rows.payload_json, '$.output') AS leaf
-              WHERE leaf.type = 'text'
-            ) ELSE 0 END), 0)
+    const getTranscriptByteFloor: ProjectionStoreV2Shape["getTranscriptByteFloor"] = Effect.fn(
+      "ProjectionStore.getTranscriptByteFloor",
+    )(
+      function* (threadId, limit) {
+        // One read: rows are measured only once payload and blob sizes together exceed `limit`.
+        // An offloaded output's payload holds its preview, which is all a lost blob reads back as.
+        const rows = yield* sql<{
+          readonly text_bytes: number;
+          readonly blob_key: string | null;
+          readonly byte_size: number;
+          readonly blob_text_bytes: number;
+        }>`
+          WITH tool_rows AS (
+            SELECT payload_json, json_extract(blob_refs_json, '$.output') AS output_ref
+            FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId}
+              AND type IN ('command_execution', 'dynamic_tool')
+              AND (run_id IS NULL OR run_id NOT IN (
+                SELECT run_id FROM orchestration_v2_projection_runs
+                WHERE thread_id = ${threadId} AND status = 'rolled_back'
+              ))
+          ),
+          measured AS (
+            SELECT output_ref,
+              -- json_valid is false past SQLite's nesting limit, where json_tree would fail.
+              CASE WHEN json_valid(payload_json) THEN (
+                SELECT COALESCE(SUM(octet_length(leaf.value)), 0)
+                FROM json_tree(tool_rows.payload_json, '$.output') AS leaf
+                WHERE leaf.type = 'text'
+              ) ELSE 0 END AS text_bytes
             FROM tool_rows
+            WHERE (
+              SELECT COALESCE(SUM(
+                octet_length(payload_json) + COALESCE(json_extract(output_ref, '$.byteSize'), 0)
+              ), 0) FROM tool_rows
+            ) > ${limit}
           )
-        END AS bytes
-      `.pipe(
-        Effect.map((rows) => rows[0]?.bytes ?? 0),
-        Effect.mapError(controlReadError(threadId)),
-      );
+          SELECT COALESCE(SUM(text_bytes), 0) AS text_bytes, NULL AS blob_key, 0 AS byte_size,
+            0 AS blob_text_bytes
+          FROM measured WHERE output_ref IS NULL
+          UNION ALL
+          SELECT text_bytes, json_extract(output_ref, '$.blobKey'),
+            json_extract(output_ref, '$.byteSize'),
+            CASE json_extract(output_ref, '$.kind')
+              WHEN 'string' THEN json_extract(output_ref, '$.byteSize')
+              ELSE COALESCE(json_extract(output_ref, '$.textBytes'), 0)
+            END
+          FROM measured WHERE output_ref IS NOT NULL
+        `;
+        // Rows often share a body, and each check reads the whole file to verify its digest, so
+        // files are checked one at a time and only until the floor passes `limit`.
+        let floor = 0;
+        const blobs = new Map<
+          string,
+          { readonly byteSize: number; wholeBytes: number; lostBytes: number }
+        >();
+        for (const row of rows) {
+          if (row.blob_key === null) {
+            floor += row.text_bytes;
+            continue;
+          }
+          const blob = blobs.get(row.blob_key) ?? {
+            byteSize: row.byte_size,
+            wholeBytes: 0,
+            lostBytes: 0,
+          };
+          blob.wholeBytes += row.blob_text_bytes;
+          blob.lostBytes += row.text_bytes;
+          blobs.set(row.blob_key, blob);
+        }
+        for (const [blobKey, blob] of blobs) {
+          if (floor > limit) break;
+          floor += (yield* turnBlobs.contains(blobKey, blob.byteSize))
+            ? blob.wholeBytes
+            : blob.lostBytes;
+        }
+        return floor;
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
     const getRunCount: ProjectionStoreV2Shape["getRunCount"] = (threadId) =>
       sql<{
         count: number;
@@ -8245,13 +8401,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
 
     const getTurnItem: ProjectionStoreV2Shape["getTurnItem"] = ({ threadId, itemId }) =>
-      sql<{ payload_json: string }>`SELECT payload_json
+      sql<TurnItemRow>`SELECT payload_json, blob_refs_json
         FROM orchestration_v2_projection_turn_items
         WHERE turn_item_id = ${itemId} AND thread_id = ${threadId}`.pipe(
         Effect.flatMap((rows) =>
-          rows[0] === undefined
-            ? Effect.succeed(null)
-            : decodeTurnItemPayload(rows[0].payload_json),
+          rows[0] === undefined ? Effect.succeed(null) : decodeTurnItem(rows[0]),
         ),
         Effect.flatMap((item) => {
           if (item?.type !== "notification" || item.detail?.trim() || item.runId === null) {
@@ -8464,18 +8618,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getForkSourceRunIds = Effect.fn("ProjectionStore.getForkSourceRunIds")(
       function* (threadId: ThreadId) {
         const rows = yield* sql<{ readonly run_ids: string }>`
-          SELECT COALESCE(fork.fork_run_ids_json, (
-            SELECT json_group_array(run.run_id)
-            FROM orchestration_v2_projection_runs AS run
-            WHERE run.thread_id = json_extract(fork.payload_json, '$.forkedFrom.threadId')
-              AND run.ordinal <= (
-                SELECT ordinal FROM orchestration_v2_projection_runs
-                WHERE run_id = json_extract(fork.payload_json, '$.forkedFrom.runId')
-              )
-              AND NOT COALESCE(
-                run.status = 'rolled_back' AND julianday(run.completed_at) < julianday(fork.created_at), 0
-              )
-          )) AS run_ids
+          SELECT ${forkMembershipJson(sql, sql`fork`)} AS run_ids
           FROM orchestration_v2_projection_threads AS fork WHERE fork.thread_id = ${threadId}
         `;
         return yield* decodeForkRunIds(rows[0]?.run_ids ?? "[]");
@@ -9701,27 +9844,39 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ) {
               if (rows.length === 0) return [];
               const sources = yield* encodeSources(rows);
-              const payloads = yield* sql<{
-                thread_id: string;
-                turn_item_id: string;
-                payload_json: string;
-              }>`
-          SELECT item.thread_id, item.turn_item_id, item.payload_json
+              const payloads = yield* sql<
+                TurnItemRow & { readonly thread_id: string; readonly turn_item_id: string }
+              >`
+          SELECT item.thread_id, item.turn_item_id, item.payload_json, item.blob_refs_json
           FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
           ON item.thread_id = json_extract(wanted.value, '$.threadId')
             AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
               const byIdentity = new Map(
                 payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
               );
+              const hydrated = new Map<string, OrchestrationV2TurnItem>(
+                yield* Effect.forEach(
+                  payloads.filter((row) => row.blob_refs_json !== null),
+                  (row) =>
+                    decodeTurnItem(row).pipe(
+                      Effect.map((item) => [`${row.thread_id}:${row.turn_item_id}`, item] as const),
+                    ),
+                  { concurrency: 8 },
+                ).pipe(
+                  Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+                ),
+              );
               // One synchronous pass: a jump materializes thousands of rows, and a fiber
               // step per row costs more than decoding it.
               return yield* Effect.try({
                 try: () =>
                   rows.map((row) => {
-                    const payload = byIdentity.get(`${row.sourceThreadId}:${row.sourceItemId}`);
+                    const identity = `${row.sourceThreadId}:${row.sourceItemId}`;
+                    const payload = byIdentity.get(identity);
                     if (row.synthetic === undefined && payload === undefined)
                       throw new ProjectionStoreReadError({ threadId });
-                    const item = row.synthetic ?? decodeTurnItemPayloadSync(payload);
+                    const item =
+                      row.synthetic ?? hydrated.get(identity) ?? decodeTurnItemPayloadSync(payload);
                     return {
                       position: row.canonicalPosition,
                       visibility: row.visibility,
@@ -9771,7 +9926,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT
                     item.thread_id,
                     item.turn_item_id,
-                    octet_length(item.payload_json) AS bytes,
+                    -- Materializing reads each offloaded body back from its blob.
+                    octet_length(item.payload_json) + COALESCE((
+                      SELECT SUM(json_extract(ref.value, '$.byteSize'))
+                      FROM json_each(item.blob_refs_json) AS ref
+                    ), 0) AS bytes,
                     CASE
                       WHEN item.type = 'subagent' AND item.thread_id = ${threadId}
                         THEN json_extract(item.payload_json, '$.subagentId')
@@ -10329,17 +10488,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 .filter((row) => row.synthetic === undefined)
                 .map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
             );
-            const payloads = yield* sql<{
-              thread_id: string;
-              turn_item_id: string;
-              payload_json: string;
-            }>`
-          SELECT item.thread_id, item.turn_item_id, item.payload_json
+            const payloads = yield* sql<
+              TurnItemRow & { readonly thread_id: string; readonly turn_item_id: string }
+            >`
+          SELECT item.thread_id, item.turn_item_id, item.payload_json, item.blob_refs_json
           FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
           ON item.thread_id = json_extract(wanted.value, '$.threadId')
             AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
             const byIdentity = new Map(
-              payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
+              payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row]),
             );
             const items = yield* Effect.forEach(page, (row) =>
               Effect.gen(function* () {
@@ -10357,7 +10514,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     threadId,
                     cause: "Timeline item disappeared during snapshot",
                   });
-                const item = yield* decodeTurnItemPayload(payload).pipe(
+                const item = yield* decodeTurnItem(payload).pipe(
                   Effect.mapError(
                     (cause) =>
                       new ProjectionStoreReadError({ threadId: row.sourceThreadId, cause }),
@@ -10925,8 +11082,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadIds?: ReadonlyArray<ThreadId>,
       activeRunIds: ReadonlyArray<string> = [],
     ) => sql<ShellPendingTurnItemRow>`
-      SELECT i.thread_id, i.payload_json, p.provider_instance_id AS owning_provider_instance_id,
-        0 AS owed_delivery
+      SELECT i.thread_id, i.payload_json, i.blob_refs_json,
+        p.provider_instance_id AS owning_provider_instance_id, 0 AS owed_delivery
       FROM orchestration_v2_projection_turn_items i
         INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx
       LEFT JOIN orchestration_v2_projection_provider_threads p
@@ -10943,7 +11100,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       -- caller access.
       UNION ALL
       SELECT i.thread_id, json_set(i.payload_json, '$.status', 'waiting') AS payload_json,
-        NULL AS owning_provider_instance_id,
+        i.blob_refs_json, NULL AS owning_provider_instance_id,
         1 AS owed_delivery
       -- Pinned: without stats the planner walks every turn item of the thread instead.
       FROM orchestration_v2_projection_subagents task
@@ -10968,7 +11125,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         -- The run lookup supplies thread_id so live items seek active_run_idx instead of
         -- walking every settled item of the run. Its status IN term must match the index exactly.
         UNION ALL
-        SELECT i.thread_id, i.payload_json, NULL AS owning_provider_instance_id,
+        SELECT i.thread_id, i.payload_json, i.blob_refs_json, NULL AS owning_provider_instance_id,
           0 AS owed_delivery
         FROM (SELECT DISTINCT value FROM json_each(${encodeIdList(activeRunIds)})) active
         CROSS JOIN orchestration_v2_projection_runs active_run ON active_run.run_id = active.value
@@ -11045,7 +11202,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const pendingTurnItemsByThreadId = new Map<ThreadId, Array<ShellPendingTurnItem>>();
       for (const row of input.pendingTurnItemRows) {
         const turnItem: ShellPendingTurnItem = {
-          ...(yield* decodeTurnItemPayload(row.payload_json)),
+          ...(yield* decodeTurnItem(row)),
           ...(row.owning_provider_instance_id === null
             ? {}
             : {
@@ -12301,12 +12458,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 
+    // The pin spans the SQLite snapshot and every blob read after it.
+    const onReader = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      turnBlobs.withReadPin(NodeSqliteClient.readOnly(effect));
     const readOnReader =
       <Args extends ReadonlyArray<unknown>, A, E, R>(
         method: (...args: Args) => Effect.Effect<A, E, R>,
       ) =>
       (...args: Args): Effect.Effect<A, E, R> =>
-        method(...args).pipe(NodeSqliteClient.readOnly);
+        onReader(method(...args));
 
     return {
       apply,
@@ -12329,7 +12489,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
-      getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
+      getOpenRemoteDelegatedTasks: onReader(getOpenRemoteDelegatedTasks),
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getTurnStartHistory: readOnReader(getTurnStartHistory),
@@ -12367,7 +12527,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getMessagesById: readOnReader(getMessagesById),
       getForkSourceRunIds: readOnReader(getForkSourceRunIds),
       getThreadRecords: (threadId, fields, filter) =>
-        getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
+        onReader(getThreadRecords(threadId, fields, filter)),
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),

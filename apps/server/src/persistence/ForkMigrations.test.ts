@@ -187,6 +187,8 @@ const expectedForkLedger: ReadonlyArray<readonly [number, string]> = [
   [11, "ScheduledTaskLoadBalance"],
   [12, "ScheduledTaskLastFire"],
   [13, "AutomationThreadBackfill"],
+  [14, "TurnItemBlobs"],
+  [15, "ExpireUnownedTurnBlobRefs"],
 ];
 
 /** Replaces the ledger above upstream's shared 51 with what an older fork build recorded. */
