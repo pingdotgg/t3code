@@ -30,6 +30,7 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type ModelSelection,
+  type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ShellSnapshot,
@@ -12466,6 +12467,10 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "stop",
     "stop-before-arm",
     "stop-before-arm-mismatched-recovery",
+    "server-wake",
+    "buffered-wake",
+    "buffered-wake-before-arm",
+    "buffered-wake-quota-failure",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -12504,7 +12509,10 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         createdBy: "user",
         creationSource: "web",
       });
-      if (scenario === "queued-resume") {
+      const bufferedWake = scenario.startsWith("buffered-wake");
+      const wakeFails = scenario === "buffered-wake-quota-failure";
+      const armBeforeWake = bufferedWake && scenario !== "buffered-wake-before-arm";
+      if (scenario === "queued-resume" || bufferedWake) {
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`recovery:queued:${scenario}`),
@@ -12517,6 +12525,24 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           creationSource: "web",
         });
       }
+      const dispatchWake = (source: "provider" | "server", timing: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${source}-wake:${timing}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:${source}-wake:${timing}`),
+          text: "Background command finished.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: source,
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "completed",
+            summary: "Background command finished.",
+          },
+        });
+      if (bufferedWake && !armBeforeWake) yield* dispatchWake("provider", "during-run");
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const run = projection.runs[0]!;
       const now = yield* DateTime.now;
@@ -12527,6 +12553,36 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
               "Z",
               scenario === "wake" ? "+00:00" : "Z",
             );
+      const limitError = (limitedRun: typeof run, endedAt: DateTime.Utc, resetAt: string) => ({
+        id: EventId.make(`recovery:error:${limitedRun.id}`),
+        type: "turn-item.updated" as const,
+        threadId,
+        occurredAt: endedAt,
+        payload: {
+          id: TurnItemId.make(`recovery:error:${limitedRun.id}`),
+          type: "error" as const,
+          threadId,
+          runId: limitedRun.id,
+          nodeId: limitedRun.rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "failed" as const,
+          title: "Usage limit reached",
+          startedAt: endedAt,
+          completedAt: endedAt,
+          updatedAt: endedAt,
+          failure: {
+            class: "usage_limit" as const,
+            message: "Plan limit reached.",
+            code: "usageLimitExceeded",
+            retryable: null,
+            resetAt,
+          },
+        },
+      });
       yield* events.write({
         commandId: CommandId.make(`recovery:failure:${scenario}`),
         events: [
@@ -12537,36 +12593,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             occurredAt: now,
             payload: { ...run, status: "failed", completedAt: now },
           },
-          {
-            id: EventId.make(`recovery:error:${scenario}`),
-            type: "turn-item.updated",
-            threadId,
-            occurredAt: now,
-            payload: {
-              id: TurnItemId.make(`recovery:error:${scenario}`),
-              type: "error",
-              threadId,
-              runId: run.id,
-              nodeId: run.rootNodeId,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 2,
-              status: "failed",
-              title: "Usage limit reached",
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-              failure: {
-                class: "usage_limit",
-                message: "Plan limit reached.",
-                code: "usageLimitExceeded",
-                retryable: null,
-                resetAt,
-              },
-            },
-          },
+          limitError(run, now, resetAt),
         ],
       });
       if (scenario === "queued-resume") {
@@ -12592,6 +12619,125 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           .pipe(Effect.exit);
         assert.equal(resumeHeldQueue._tag, "Failure");
         assert.isTrue((yield* orchestrator.getThreadProjection(threadId)).runs[1]?.queueHeld);
+      }
+      if (scenario === "server-wake" || bufferedWake) {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        let limitedRunId = run.id;
+        const expectedResetAt = wakeFails
+          ? DateTime.formatIso(DateTime.add(now, { minutes: 2 }))
+          : resetAt;
+        const recoveryCommand = Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          const candidate = (yield* projections.getLimitRecoveryCandidates({
+            now,
+            autoResume: true,
+            snooze: true,
+          })).find(({ id }) => id === threadId);
+          assert.isDefined(candidate);
+          return limitRecoveryCommand(candidate!, true, DateTime.toEpochMillis(now), true);
+        });
+        const recoveryArmCommand = Effect.gen(function* () {
+          const arm = yield* recoveryCommand;
+          assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
+          return { ...arm, limitRecovery: arm.limitRecovery };
+        });
+        const armRecovery = recoveryArmCommand.pipe(
+          Effect.flatMap(orchestrator.autoArmLimitRecovery),
+        );
+        const pendingArm =
+          scenario === "buffered-wake-before-arm" ? yield* recoveryArmCommand : null;
+        let pendingResume: Extract<OrchestrationV2Command, { type: "message.dispatch" }> | null =
+          null;
+        if (bufferedWake) {
+          if (armBeforeWake) {
+            yield* armRecovery;
+            if (scenario === "buffered-wake") {
+              yield* TestClock.adjust("1 minute");
+              const resume = yield* recoveryCommand;
+              assert(resume?.type === "message.dispatch");
+              pendingResume = resume;
+            }
+            yield* dispatchWake("provider", "after-arm");
+          }
+          yield* orchestrator.resumeQueuedRuns;
+          const active = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(
+            active.runs.map(({ status }) => status),
+            ["failed", "queued", "starting"],
+          );
+          const wake = active.runs[2]!;
+          if (wakeFails) limitedRunId = wake.id;
+          if (pendingArm !== null) {
+            yield* orchestrator.autoArmLimitRecovery(pendingArm).pipe(Effect.exit);
+          }
+          if (pendingResume !== null) yield* orchestrator.dispatch(pendingResume);
+          const activeAt = yield* DateTime.now;
+          const activeCandidates = yield* projections.getLimitRecoveryCandidates({
+            now: activeAt,
+            autoResume: true,
+            snooze: true,
+          });
+          assert.isFalse(activeCandidates.some(({ id }) => id === threadId));
+          if (pendingResume !== null) {
+            assert.isNull(yield* projections.getLimitRecoveryWakeAt(activeAt));
+          }
+          yield* TestClock.adjust("1 second");
+          const endedAt = yield* DateTime.now;
+          yield* events.write({
+            events: [
+              {
+                id: EventId.make(`recovery:buffered-terminal:${scenario}`),
+                type: "run.updated",
+                threadId,
+                occurredAt: endedAt,
+                payload: {
+                  ...wake,
+                  status: wakeFails ? "failed" : "completed",
+                  completedAt: endedAt,
+                },
+              },
+              ...(wakeFails ? [limitError(wake, endedAt, expectedResetAt)] : []),
+            ],
+          });
+          yield* orchestrator.resumeQueuedRuns;
+        } else {
+          yield* dispatchWake("server", "before-arm");
+          const before = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(
+            before.runs.map(({ status }) => status),
+            ["failed", "queued"],
+          );
+        }
+        if (pendingArm !== null) {
+          const arm = yield* recoveryArmCommand;
+          assert.equal(arm.commandId, pendingArm.commandId);
+          const retry = yield* orchestrator.autoArmLimitRecovery(arm).pipe(Effect.exit);
+          assert.equal(retry._tag, "Success", "the same arm command must succeed after the wake");
+        } else if (!armBeforeWake || wakeFails) yield* armRecovery;
+        if (!bufferedWake) yield* dispatchWake("server", "after-arm");
+        const current = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          current.runs.map(({ status }) => status),
+          ["failed", "queued", wakeFails ? "failed" : bufferedWake ? "completed" : "queued"],
+        );
+        assert.equal(current.thread.limitRecovery?.runId, limitedRunId);
+        assert.equal(DateTime.formatIso(current.thread.snoozedUntil!), expectedResetAt);
+        const shell = yield* projections.getThreadShell(threadId);
+        assert.equal(shell?.latestRunId, limitedRunId);
+        assert.equal(shell?.usageLimitResetAt, expectedResetAt);
+        assert.equal(yield* projections.getLimitRecoveryWakeAt(now), Date.parse(expectedResetAt));
+        if (pendingResume === null) yield* TestClock.adjust(wakeFails ? "2 minutes" : "1 minute");
+        const resume = yield* recoveryCommand;
+        assert(resume?.type === "message.dispatch");
+        if (pendingResume !== null) assert.equal(resume.commandId, pendingResume.commandId);
+        yield* orchestrator.dispatch(resume);
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(resumed.runs.at(-1)?.usageLimitContinuationOfRunId, limitedRunId);
+        if (bufferedWake) {
+          assert.equal(resumed.runs.at(-1)?.status, "starting");
+          assert.equal(resumed.runs[1]?.status, "queued");
+        }
+        return;
       }
       const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
