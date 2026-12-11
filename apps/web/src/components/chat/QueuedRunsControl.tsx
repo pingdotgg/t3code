@@ -573,7 +573,8 @@ function QueuedMessage(props: {
     // Only an environment this client is connected to can open the sender's thread there.
     (props.message?.linkedSender === undefined || linkedSenderEnvironment !== null);
   const showMore = expanded ? gt`Show less` : gt`Show more`;
-  const thumbnail = props.thumbnails[0];
+  // URLs resolve one by one, so show and open the first image that has one.
+  const thumbnail = props.thumbnails.find((image) => image.previewUrl) ?? props.thumbnails[0];
 
   return (
     <>
