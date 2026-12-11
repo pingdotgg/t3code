@@ -2405,7 +2405,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const closedSessionKeys = new Set<string>();
   const reservedSessions = new Set<TerminalSessionState>();
   const threadLocks = yield* KeyedLock.make<string>();
-  const eventLocks = yield* KeyedLock.make<string>();
   const terminalEventListeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
   const metadataListeners = new Set<(change: TerminalMetadataChange) => void>();
   const enqueueMetadataChange = (change: TerminalMetadataChange) => {
@@ -2575,15 +2574,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     effect: Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E, R> => threadLocks.withLock(threadId, effect);
 
-  // Holds one terminal's sequence stamp and its publish together, so events reach listeners in
-  // sequence order. Output drains take only this lock: the thread lock is held across spawns.
-  // Taken inside the thread lock, never the other way around.
-  const withEventLock = <A, E, R>(
-    session: Pick<TerminalSessionState, "threadId" | "terminalId">,
-    effect: Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E, R> =>
-    eventLocks.withLock(toSessionKey(session.threadId, session.terminalId), effect);
-
   const terminalViewers = new Map<string, Map<string, TerminalViewer>>();
   let anonymousViewerCount = 0;
 
@@ -2667,21 +2657,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     session.cols = cols;
     session.rows = rows;
     session.updatedAt = yield* nowIso;
-    yield* withEventLock(
-      session,
-      Effect.suspend(() =>
-        publishEvent({
-          type: "activity",
-          threadId: session.threadId,
-          terminalId: session.terminalId,
-          sequence: advanceEventSequence(session).sequence,
-          hasRunningSubprocess: session.hasRunningSubprocess,
-          label: terminalWireLabel(session),
-          cols,
-          rows,
-        }),
-      ),
-    );
+    const eventStamp = advanceEventSequence(session);
+    yield* publishEvent({
+      type: "activity",
+      threadId: session.threadId,
+      terminalId: session.terminalId,
+      sequence: eventStamp.sequence,
+      hasRunningSubprocess: session.hasRunningSubprocess,
+      label: terminalWireLabel(session),
+      cols,
+      rows,
+    });
   });
 
   const applySharedGrid = Effect.fnUntraced(function* (threadId: string, terminalId: string) {
@@ -3183,136 +3169,127 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     expectedPid: number,
   ) {
     while (true) {
-      const action = yield* withEventLock(
-        session,
-        Effect.gen(function* () {
-          const next: DrainProcessEventAction = yield* Effect.sync(() => {
-            if (session.pid !== expectedPid || !session.process || session.status !== "running") {
-              session.pendingProcessEvents = [];
-              session.pendingProcessEventIndex = 0;
-              session.processEventDrainRunning = false;
-              return { type: "idle" } as const;
-            }
+      const action: DrainProcessEventAction = yield* Effect.sync(() => {
+        if (session.pid !== expectedPid || !session.process || session.status !== "running") {
+          session.pendingProcessEvents = [];
+          session.pendingProcessEventIndex = 0;
+          session.processEventDrainRunning = false;
+          return { type: "idle" } as const;
+        }
 
-            const nextEvent = session.pendingProcessEvents[session.pendingProcessEventIndex];
-            if (!nextEvent) {
-              session.pendingProcessEvents = [];
-              session.pendingProcessEventIndex = 0;
-              session.processEventDrainRunning = false;
-              return { type: "idle" } as const;
-            }
+        const nextEvent = session.pendingProcessEvents[session.pendingProcessEventIndex];
+        if (!nextEvent) {
+          session.pendingProcessEvents = [];
+          session.pendingProcessEventIndex = 0;
+          session.processEventDrainRunning = false;
+          return { type: "idle" } as const;
+        }
 
-            session.pendingProcessEvents[session.pendingProcessEventIndex] = undefined;
-            session.pendingProcessEventIndex += 1;
-            if (session.pendingProcessEventIndex * 2 >= session.pendingProcessEvents.length) {
-              session.pendingProcessEvents = session.pendingProcessEvents.slice(
-                session.pendingProcessEventIndex,
-              );
-              session.pendingProcessEventIndex = 0;
-            }
+        session.pendingProcessEvents[session.pendingProcessEventIndex] = undefined;
+        session.pendingProcessEventIndex += 1;
+        if (session.pendingProcessEventIndex * 2 >= session.pendingProcessEvents.length) {
+          session.pendingProcessEvents = session.pendingProcessEvents.slice(
+            session.pendingProcessEventIndex,
+          );
+          session.pendingProcessEventIndex = 0;
+        }
 
-            if (nextEvent.type === "output") {
-              const omitted: string[] = [];
-              const sanitized = sanitizeTerminalHistoryChunk(
-                session.pendingHistoryControlSequence,
-                nextEvent.data,
-                omitted,
-              );
-              session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
-              if (sanitized.visibleText.length > 0) {
-                session.history.append(sanitized.visibleText);
-              }
-              const eventStamp = advanceEventSequence(session);
-              if (omitted.length > 0) {
-                recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
-              }
-              recordOutputDelta(
-                session,
-                eventStamp.sequence,
-                sanitized.visibleText,
-                session.pendingHistoryControlSequence.length > 0,
-              );
-
-              return {
-                type: "output",
-                threadId: session.threadId,
-                terminalId: session.terminalId,
-                sequence: eventStamp.sequence,
-                history: sanitized.visibleText.length > 0 ? session.history : null,
-                data: nextEvent.data,
-              } as const;
-            }
-
-            const process = session.process;
-            cleanupProcessHandles(session);
-            session.process = null;
-            releasePaste(process);
-            session.pid = null;
-            session.hasRunningSubprocess = false;
-            session.childCommandLabel = null;
-            session.status = "exited";
-            session.pendingHistoryControlSequence = "";
-            session.omittedQueries = [];
-            session.pendingProcessEvents = [];
-            session.pendingProcessEventIndex = 0;
-            session.processEventDrainRunning = false;
-            session.exitCode = Number.isInteger(nextEvent.event.exitCode)
-              ? nextEvent.event.exitCode
-              : null;
-            session.exitSignal = Number.isInteger(nextEvent.event.signal)
-              ? nextEvent.event.signal
-              : null;
-            const eventStamp = advanceEventSequence(session);
-
-            return {
-              type: "exit",
-              process,
-              threadId: session.threadId,
-              terminalId: session.terminalId,
-              sequence: eventStamp.sequence,
-              exitCode: session.exitCode,
-              exitSignal: session.exitSignal,
-            } as const;
-          });
-
-          if (next.type === "output") {
-            if (next.history !== null) {
-              yield* queuePersist(next.threadId, next.terminalId, next.history);
-            }
-
-            yield* publishEvent({
-              type: "output",
-              threadId: next.threadId,
-              terminalId: next.terminalId,
-              sequence: next.sequence,
-              data: next.data,
-            });
-          } else if (next.type === "exit") {
-            yield* unregisterTerminal({
-              threadId: next.threadId,
-              terminalId: next.terminalId,
-            });
-            yield* publishEvent({
-              type: "exited",
-              threadId: next.threadId,
-              terminalId: next.terminalId,
-              sequence: next.sequence,
-              exitCode: next.exitCode,
-              exitSignal: next.exitSignal,
-            });
+        if (nextEvent.type === "output") {
+          const omitted: string[] = [];
+          const sanitized = sanitizeTerminalHistoryChunk(
+            session.pendingHistoryControlSequence,
+            nextEvent.data,
+            omitted,
+          );
+          session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
+          if (sanitized.visibleText.length > 0) {
+            session.history.append(sanitized.visibleText);
           }
-          return next;
-        }),
-      );
+          const eventStamp = advanceEventSequence(session);
+          if (omitted.length > 0) {
+            recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
+          }
+          recordOutputDelta(
+            session,
+            eventStamp.sequence,
+            sanitized.visibleText,
+            session.pendingHistoryControlSequence.length > 0,
+          );
+
+          return {
+            type: "output",
+            threadId: session.threadId,
+            terminalId: session.terminalId,
+            sequence: eventStamp.sequence,
+            history: sanitized.visibleText.length > 0 ? session.history : null,
+            data: nextEvent.data,
+          } as const;
+        }
+
+        const process = session.process;
+        cleanupProcessHandles(session);
+        session.process = null;
+        releasePaste(process);
+        session.pid = null;
+        session.hasRunningSubprocess = false;
+        session.childCommandLabel = null;
+        session.status = "exited";
+        session.pendingHistoryControlSequence = "";
+        session.omittedQueries = [];
+        session.pendingProcessEvents = [];
+        session.pendingProcessEventIndex = 0;
+        session.processEventDrainRunning = false;
+        session.exitCode = Number.isInteger(nextEvent.event.exitCode)
+          ? nextEvent.event.exitCode
+          : null;
+        session.exitSignal = Number.isInteger(nextEvent.event.signal)
+          ? nextEvent.event.signal
+          : null;
+        const eventStamp = advanceEventSequence(session);
+
+        return {
+          type: "exit",
+          process,
+          threadId: session.threadId,
+          terminalId: session.terminalId,
+          sequence: eventStamp.sequence,
+          exitCode: session.exitCode,
+          exitSignal: session.exitSignal,
+        } as const;
+      });
 
       if (action.type === "idle") {
         return;
       }
+
       if (action.type === "output") {
+        if (action.history !== null) {
+          yield* queuePersist(action.threadId, action.terminalId, action.history);
+        }
+
+        yield* publishEvent({
+          type: "output",
+          threadId: action.threadId,
+          terminalId: action.terminalId,
+          sequence: action.sequence,
+          data: action.data,
+        });
         continue;
       }
 
       yield* clearKillFiber(action.process);
+      yield* unregisterTerminal({
+        threadId: action.threadId,
+        terminalId: action.terminalId,
+      });
+      yield* publishEvent({
+        type: "exited",
+        threadId: action.threadId,
+        terminalId: action.terminalId,
+        sequence: action.sequence,
+        exitCode: action.exitCode,
+        exitSignal: action.exitSignal,
+      });
       yield* evictInactiveSessionsIfNeeded();
       return;
     }
@@ -3561,41 +3538,36 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               updatedAt: session.updatedAt,
               sequence: session.eventSequence,
             };
-            yield* withEventLock(
-              session,
-              Effect.gen(function* () {
-                yield* modifyManagerState((state) => {
-                  session.process = ptyProcess;
-                  session.shell = spawnResult.shell;
-                  session.pid = processPid;
-                  session.status = "running";
-                  // onExit may replay an exit immediately; accept it before subscribing.
-                  session.unsubscribeData = spawnResult.process.onData((data) => {
-                    if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
-                      return;
-                    }
-                    if (eventsActivated) runFork(drainProcessEvents(session, processPid));
-                  });
-                  session.unsubscribeExit = spawnResult.process.onExit((event) => {
-                    if (!enqueueProcessEvent(session, processPid, { type: "exit", event })) {
-                      return;
-                    }
-                    if (eventsActivated) runFork(drainProcessEvents(session, processPid));
-                  });
-                  eventStamp = advanceEventSequence(session);
-                  resetSessionGeneration(session);
-                  return [undefined, state] as const;
-                });
+            yield* modifyManagerState((state) => {
+              session.process = ptyProcess;
+              session.shell = spawnResult.shell;
+              session.pid = processPid;
+              session.status = "running";
+              // onExit may replay an exit immediately; accept it before subscribing.
+              session.unsubscribeData = spawnResult.process.onData((data) => {
+                if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
+                  return;
+                }
+                if (eventsActivated) runFork(drainProcessEvents(session, processPid));
+              });
+              session.unsubscribeExit = spawnResult.process.onExit((event) => {
+                if (!enqueueProcessEvent(session, processPid, { type: "exit", event })) {
+                  return;
+                }
+                if (eventsActivated) runFork(drainProcessEvents(session, processPid));
+              });
+              eventStamp = advanceEventSequence(session);
+              resetSessionGeneration(session);
+              return [undefined, state] as const;
+            });
 
-                yield* publishEvent({
-                  type: eventType,
-                  threadId: session.threadId,
-                  terminalId: session.terminalId,
-                  sequence: eventStamp.sequence,
-                  snapshot: snapshot(session),
-                });
-              }),
-            );
+            yield* publishEvent({
+              type: eventType,
+              threadId: session.threadId,
+              terminalId: session.terminalId,
+              sequence: eventStamp.sequence,
+              snapshot: snapshot(session),
+            });
             // Publish startup before draining any events replayed during subscription.
             eventsActivated = true;
             sessionStarted.openUnsafe();
@@ -3616,24 +3588,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         yield* startKillEscalation(ptyProcess, session.threadId, session.terminalId);
       }
 
-      yield* withEventLock(
-        session,
-        modifyManagerState((state) => {
-          cleanupProcessHandles(session);
-          session.status = "error";
-          session.startupError = message;
-          session.pid = null;
-          session.process = null;
-          session.hasRunningSubprocess = false;
-          session.childCommandLabel = null;
-          session.pendingProcessEvents = [];
-          session.pendingProcessEventIndex = 0;
-          session.processEventDrainRunning = false;
-          advanceEventSequence(session);
-          resetSessionGeneration(session);
-          return [undefined, state] as const;
-        }),
-      );
+      yield* modifyManagerState((state) => {
+        cleanupProcessHandles(session);
+        session.status = "error";
+        session.startupError = message;
+        session.pid = null;
+        session.process = null;
+        session.hasRunningSubprocess = false;
+        session.childCommandLabel = null;
+        session.pendingProcessEvents = [];
+        session.pendingProcessEventIndex = 0;
+        session.processEventDrainRunning = false;
+        advanceEventSequence(session);
+        resetSessionGeneration(session);
+        return [undefined, state] as const;
+      });
       yield* unregisterTerminal({
         threadId: session.threadId,
         terminalId: session.terminalId,
@@ -3673,38 +3642,34 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     yield* flushPersist(threadId, terminalId);
 
-    yield* withEventLock(
-      { threadId, terminalId },
-      Effect.gen(function* () {
-        const closedEventSequence = yield* modifyManagerState((state) => {
-          closedSessionKeys.add(key);
-          const current = state.sessions.get(key);
-          if (current !== undefined) {
-            closedHistories.add(current.history);
-          }
-          if (Option.isSome(session)) {
-            closedHistories.add(session.value.history);
-          }
-          if (current === undefined) {
-            return [Option.none<number>(), state] as const;
-          }
-          const eventStamp = advanceEventSequence(current);
-          const sessions = new Map(state.sessions);
-          sessions.delete(key);
-          enqueueMetadataChange({ type: "removed", threadId, terminalId });
-          return [Option.some(eventStamp.sequence), { ...state, sessions }] as const;
-        });
+    // Stamped at removal: output drained while the process stopped has taken earlier sequences.
+    const closedEventSequence = yield* modifyManagerState((state) => {
+      closedSessionKeys.add(key);
+      const current = state.sessions.get(key);
+      if (current !== undefined) {
+        closedHistories.add(current.history);
+      }
+      if (Option.isSome(session)) {
+        closedHistories.add(session.value.history);
+      }
+      if (current === undefined) {
+        return [Option.none<number>(), state] as const;
+      }
+      const eventStamp = advanceEventSequence(current);
+      const sessions = new Map(state.sessions);
+      sessions.delete(key);
+      enqueueMetadataChange({ type: "removed", threadId, terminalId });
+      return [Option.some(eventStamp.sequence), { ...state, sessions }] as const;
+    });
 
-        if (Option.isSome(closedEventSequence)) {
-          yield* publishEvent({
-            type: "closed",
-            threadId,
-            terminalId,
-            sequence: closedEventSequence.value,
-          });
-        }
-      }),
-    );
+    if (Option.isSome(closedEventSequence)) {
+      yield* publishEvent({
+        type: "closed",
+        threadId,
+        terminalId,
+        sequence: closedEventSequence.value,
+      });
+    }
 
     if (deleteHistoryOnClose) {
       // Drain any late write queued before the history was marked closed.
@@ -3803,49 +3768,44 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         processIds: next.processIds,
       });
       const nextChildLabel = next.hasRunningSubprocess ? next.childCommand : null;
-      yield* withEventLock(
-        session,
-        Effect.gen(function* () {
-          const event = yield* modifyManagerState((state) => {
-            const liveSession: Option.Option<TerminalSessionState> = Option.fromNullishOr(
-              state.sessions.get(toSessionKey(session.threadId, session.terminalId)),
-            );
-            if (
-              Option.isNone(liveSession) ||
-              liveSession.value !== session ||
-              liveSession.value.status !== "running" ||
-              liveSession.value.pid !== terminalPid ||
-              liveSession.value.process !== process ||
-              (liveSession.value.hasRunningSubprocess === next.hasRunningSubprocess &&
-                liveSession.value.childCommandLabel === nextChildLabel)
-            ) {
-              return [Option.none(), state] as const;
-            }
+      const event = yield* modifyManagerState((state) => {
+        const liveSession: Option.Option<TerminalSessionState> = Option.fromNullishOr(
+          state.sessions.get(toSessionKey(session.threadId, session.terminalId)),
+        );
+        if (
+          Option.isNone(liveSession) ||
+          liveSession.value !== session ||
+          liveSession.value.status !== "running" ||
+          liveSession.value.pid !== terminalPid ||
+          liveSession.value.process !== process ||
+          (liveSession.value.hasRunningSubprocess === next.hasRunningSubprocess &&
+            liveSession.value.childCommandLabel === nextChildLabel)
+        ) {
+          return [Option.none(), state] as const;
+        }
 
-            liveSession.value.hasRunningSubprocess = next.hasRunningSubprocess;
-            liveSession.value.childCommandLabel = nextChildLabel;
-            const eventStamp = advanceEventSequence(liveSession.value);
-            // Only this poll's own event may advance the mark without waking it.
-            mark += 1;
+        liveSession.value.hasRunningSubprocess = next.hasRunningSubprocess;
+        liveSession.value.childCommandLabel = nextChildLabel;
+        const eventStamp = advanceEventSequence(liveSession.value);
+        // Only this poll's own event may advance the mark without waking it.
+        mark += 1;
 
-            return [
-              Option.some({
-                type: "activity" as const,
-                threadId: liveSession.value.threadId,
-                terminalId: liveSession.value.terminalId,
-                sequence: eventStamp.sequence,
-                hasRunningSubprocess: next.hasRunningSubprocess,
-                label: terminalWireLabel(liveSession.value),
-              }),
-              state,
-            ] as const;
-          });
+        return [
+          Option.some({
+            type: "activity" as const,
+            threadId: liveSession.value.threadId,
+            terminalId: liveSession.value.terminalId,
+            sequence: eventStamp.sequence,
+            hasRunningSubprocess: next.hasRunningSubprocess,
+            label: terminalWireLabel(liveSession.value),
+          }),
+          state,
+        ] as const;
+      });
 
-          if (Option.isSome(event)) {
-            yield* publishEvent(event.value);
-          }
-        }),
-      );
+      if (Option.isSome(event)) {
+        yield* publishEvent(event.value);
+      }
 
       const processKey = next.hasRunningSubprocess
         ? `${nextChildLabel}:${next.processIds.toSorted((a, b) => a - b).join(",")}`
@@ -4845,56 +4805,49 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.gen(function* () {
         const terminalId = input.terminalId;
         const session = yield* requireSession(input.threadId, terminalId);
-        yield* withEventLock(
-          session,
-          Effect.gen(function* () {
-            let queuedExit: PendingProcessEvent | undefined;
-            // Discard pre-clear output while keeping the parser in sync with the PTY.
-            for (const event of session.pendingProcessEvents.slice(
-              session.pendingProcessEventIndex,
-            )) {
-              if (event?.type === "exit") {
-                queuedExit = event;
-                session.pendingHistoryControlSequence = "";
-                break;
-              }
-              if (event?.type === "output") {
-                session.pendingHistoryControlSequence = sanitizeTerminalHistoryChunk(
-                  session.pendingHistoryControlSequence,
-                  event.data,
-                ).pendingControlSequence;
-              }
-            }
-            // Controls embedded in an unfinished CSI have already run before the clear.
-            if (session.pendingHistoryControlSequence.startsWith("\u001b[")) {
-              session.pendingHistoryControlSequence = session.pendingHistoryControlSequence.replace(
-                /[\x00-\x0f]/g,
-                "",
-              );
-            }
-            session.history.clear();
-            session.pendingProcessEvents = queuedExit ? [queuedExit] : [];
-            session.pendingProcessEventIndex = 0;
-            const eventStamp = advanceEventSequence(session);
-            resetSessionGeneration(session);
-            const pendingControlSequence = unfinishedSequenceReplay(
+        let queuedExit: PendingProcessEvent | undefined;
+        // Discard pre-clear output while keeping the parser in sync with the PTY.
+        for (const event of session.pendingProcessEvents.slice(session.pendingProcessEventIndex)) {
+          if (event?.type === "exit") {
+            queuedExit = event;
+            session.pendingHistoryControlSequence = "";
+            break;
+          }
+          if (event?.type === "output") {
+            session.pendingHistoryControlSequence = sanitizeTerminalHistoryChunk(
               session.pendingHistoryControlSequence,
-            );
-            // A drain waits for the key to go idle, which never happens while the shell keeps
-            // printing; every reader of the file flushes it first.
-            yield* persistWorker.enqueue(toSessionKey(input.threadId, terminalId), {
-              history: session.history,
-              immediate: true,
-            });
-            yield* publishEvent({
-              type: "cleared",
-              threadId: input.threadId,
-              terminalId,
-              sequence: eventStamp.sequence,
-              ...(pendingControlSequence === "" ? {} : { pendingControlSequence }),
-            });
-          }),
+              event.data,
+            ).pendingControlSequence;
+          }
+        }
+        // Controls embedded in an unfinished CSI have already run before the clear.
+        if (session.pendingHistoryControlSequence.startsWith("\u001b[")) {
+          session.pendingHistoryControlSequence = session.pendingHistoryControlSequence.replace(
+            /[\x00-\x0f]/g,
+            "",
+          );
+        }
+        session.history.clear();
+        session.pendingProcessEvents = queuedExit ? [queuedExit] : [];
+        session.pendingProcessEventIndex = 0;
+        const eventStamp = advanceEventSequence(session);
+        resetSessionGeneration(session);
+        const pendingControlSequence = unfinishedSequenceReplay(
+          session.pendingHistoryControlSequence,
         );
+        // A drain waits for the key to go idle, which never happens while the shell keeps
+        // printing; every reader of the file flushes it first.
+        yield* persistWorker.enqueue(toSessionKey(input.threadId, terminalId), {
+          history: session.history,
+          immediate: true,
+        });
+        yield* publishEvent({
+          type: "cleared",
+          threadId: input.threadId,
+          terminalId,
+          sequence: eventStamp.sequence,
+          ...(pendingControlSequence === "" ? {} : { pendingControlSequence }),
+        });
       }),
     );
 
