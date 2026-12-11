@@ -112,6 +112,7 @@ const LIST_ITEM_SCOPE = new Set(
 
 // Where implicit cell and row closing stops, so a table inside a cell keeps its own.
 const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
+const TABLE_SECTIONS = new Set(["thead", "tbody", "tfoot"]);
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 
@@ -258,6 +259,14 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
           break;
         }
         if (TABLE_SCOPE.has(openTag)) break;
+      }
+    }
+    // A new table section closes the open one with its row and cell, inside the same table.
+    if (!inSvg && TABLE_SECTIONS.has(tagName)) {
+      for (let index = stack.length - 1; index > 0; index--) {
+        const openTag = (stack[index] as Element).tagName;
+        if (TABLE_SECTIONS.has(openTag)) stack.length = index;
+        if (TABLE_SECTIONS.has(openTag) || openTag === "table") break;
       }
     }
     if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
