@@ -20,8 +20,12 @@ export function TodoChecklist(props: {
   const m = useMessages();
   return (
     <ul className={cn("space-y-0.5 text-sm", props.className)}>
-      {props.steps.map((step) => (
-        <li key={step.id} className="flex min-w-0 gap-2">
+      {props.steps.map((step, index) => (
+        <li
+          // oxlint-disable-next-line react/no-array-index-key -- Step ids can repeat, and the todo-N fallback can collide with one. These rows have no local state.
+          key={`${index}:${step.id}`}
+          className="flex min-w-0 gap-2"
+        >
           <span className="w-3 shrink-0 text-muted-foreground" aria-hidden>
             {STATUS[step.status].mark}
           </span>
