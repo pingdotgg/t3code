@@ -129,6 +129,22 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
+  it.each([
+    [
+      "<p align=center><img src=https://img.shields.io/badge/ci-passing-green?style=flat alt=CI></p>",
+      '<p align="center"><img src="https://img.shields.io/badge/ci-passing-green?style=flat" alt="CI"></p>',
+    ],
+    [
+      "<div><a href=https://example.com/runs?status=failed>Failed runs</a></div>",
+      '<div><a href="https://example.com/runs?status=failed">Failed runs</a></div>',
+    ],
+  ])(
+    "reads an unquoted attribute value with = as an HTML parser does in %j",
+    (unquoted, quoted) => {
+      expect(wordsHtml(unquoted)).toBe(wordsHtml(quoted));
+    },
+  );
+
   it("breaks soft lines as remark-breaks did", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
     expect(wordsHtml(markdown, { breaks: true })).toBe(
