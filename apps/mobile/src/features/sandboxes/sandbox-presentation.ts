@@ -97,7 +97,14 @@ export function filterSandboxes(input: {
   const matching = input.sandboxes
     .filter((sandbox) => input.filter === "all" || sandbox.status === input.filter)
     .filter((sandbox) => {
-      const haystack = [sandbox.name, sandbox.profile, sandbox.repo, sandbox.branch, sandbox.owner]
+      const haystack = [
+        sandbox.name,
+        sandbox.profile,
+        sandbox.provider,
+        sandbox.repo,
+        sandbox.branch,
+        sandbox.owner,
+      ]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();

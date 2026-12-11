@@ -411,6 +411,7 @@ export type DraftSandboxMode = typeof DraftSandboxModeSchema.Type;
 const DraftSandboxTargetSchema = Schema.Struct({
   mode: DraftSandboxModeSchema,
   profile: Schema.optionalKey(Schema.String),
+  provider: Schema.optionalKey(Schema.String),
   sandboxName: Schema.optionalKey(Schema.String),
   repoUrl: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
@@ -420,6 +421,7 @@ const DraftSandboxTargetSchema = Schema.Struct({
 export interface DraftSandboxTarget {
   readonly mode: DraftSandboxMode;
   readonly profile?: string;
+  readonly provider?: string;
   readonly sandboxName?: string;
   readonly repoUrl?: string;
   readonly branch?: string;
@@ -1888,9 +1890,11 @@ function normalizeDraftSandboxTarget(candidate: unknown): DraftSandboxTarget | u
   if (raw.mode !== "local" && raw.mode !== "new" && raw.mode !== "existing") {
     return undefined;
   }
+  const provider = typeof raw.provider === "string" ? raw.provider.trim() : "";
   const normalized: DraftSandboxTarget = {
     mode: raw.mode,
     ...(typeof raw.profile === "string" && raw.profile.length > 0 ? { profile: raw.profile } : {}),
+    ...(provider.length > 0 ? { provider } : {}),
     ...(typeof raw.sandboxName === "string" && raw.sandboxName.length > 0
       ? { sandboxName: raw.sandboxName }
       : {}),
@@ -1903,6 +1907,7 @@ function normalizeDraftSandboxTarget(candidate: unknown): DraftSandboxTarget | u
   if (
     normalized.mode === "local" &&
     normalized.profile === undefined &&
+    normalized.provider === undefined &&
     normalized.sandboxName === undefined &&
     normalized.repoUrl === undefined &&
     normalized.branch === undefined &&
@@ -1922,6 +1927,7 @@ function sandboxTargetsEqual(
   return (
     left.mode === right.mode &&
     left.profile === right.profile &&
+    left.provider === right.provider &&
     left.sandboxName === right.sandboxName &&
     left.repoUrl === right.repoUrl &&
     left.branch === right.branch &&

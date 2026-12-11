@@ -100,7 +100,7 @@ export function SandboxNewRouteScreen() {
             actions={profiles.map((candidate) => ({
               id: candidate.name,
               title: candidate.name,
-              subtitle: candidate.provider,
+              ...(candidate.provider ? { subtitle: candidate.provider } : {}),
               state: candidate.name === profile ? ("on" as const) : ("off" as const),
             }))}
             onSelect={(name) => edit({ profile: name, provider: null })}

@@ -935,6 +935,7 @@ export function SandboxesPage({
     return (
       sandbox.name.toLowerCase().includes(normalizedQuery) ||
       sandbox.profile.toLowerCase().includes(normalizedQuery) ||
+      (sandbox.provider?.toLowerCase().includes(normalizedQuery) ?? false) ||
       (sandbox.owner?.toLowerCase().includes(normalizedQuery) ?? false) ||
       (sandbox.repo?.toLowerCase().includes(normalizedQuery) ?? false) ||
       (sandbox.branch?.toLowerCase().includes(normalizedQuery) ?? false) ||
@@ -1385,8 +1386,12 @@ export function SandboxesPage({
                     {profiles.map((profile) => (
                       <SelectItem key={profile.name} value={profile.name}>
                         {profile.name === defaultProfile
-                          ? gt`${{ name: profile.name }} (${{ provider: profile.provider }} · default)`
-                          : `${profile.name} (${profile.provider})`}
+                          ? profile.provider
+                            ? gt`${{ name: profile.name }} (${{ provider: profile.provider }} · default)`
+                            : gt`${{ name: profile.name }} (default)`
+                          : profile.provider
+                            ? `${profile.name} (${profile.provider})`
+                            : profile.name}
                       </SelectItem>
                     ))}
                   </SelectPopup>
@@ -1915,7 +1920,7 @@ export function SandboxesPage({
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0 truncate text-2xs text-muted-foreground">
-                          {profile.provider} ·{" "}
+                          {profile.provider ? `${profile.provider} · ` : ""}
                           <T>
                             <Var>{profile.sandboxCount}</Var> sandboxes
                           </T>

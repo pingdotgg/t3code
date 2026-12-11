@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import { collectSandboxProviders } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId, SandboxProfileSetting, SandboxStatusResult } from "@t3tools/contracts";
-import { validateProfileName } from "@t3tools/shared/sandbox/controlPlane";
+import {
+  validateProfileName,
+  validateSandboxProviderName,
+} from "@t3tools/shared/sandbox/controlPlane";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, Var } from "gt-react";
@@ -30,7 +34,6 @@ import { SettingResetButton, SettingsRow } from "./settingsLayout";
 
 const EMPTY_STATUS_INPUT = {};
 const EMPTY_TEAM_INPUT = {};
-const PROFILE_PROVIDERS = ["modal", "nitro", "exe"] as const;
 
 /**
  * An sbxctl control plane to manage sandboxes through, in place of the `sbx` on this machine,
@@ -169,7 +172,7 @@ function SandboxDefaultProfileRow({
             <SelectItem value={resetSentinel}>{fallbackLabel}</SelectItem>
             {healthyProfiles.map((profile) => (
               <SelectItem key={profile.name} value={profile.name}>
-                {profile.name} ({profile.provider})
+                {profile.provider ? `${profile.name} (${profile.provider})` : profile.name}
               </SelectItem>
             ))}
           </SelectPopup>
@@ -305,6 +308,7 @@ function ControlPlaneProfiles({ environmentId }: { readonly environmentId: Envir
   const [name, setName] = useState("");
   const [repo, setRepo] = useState("");
   const [provider, setProvider] = useState<string>("__default__");
+  const [customProvider, setCustomProvider] = useState("");
   const [like, setLike] = useState<string>("__none__");
   const [creating, setCreating] = useState(false);
 
@@ -332,15 +336,27 @@ function ControlPlaneProfiles({ environmentId }: { readonly environmentId: Envir
     defaultProfileOverride,
   );
 
+  const discoveredProviders = collectSandboxProviders(result);
+  const usingCustomProvider = discoveredProviders.length === 0 || provider === "__custom__";
+  const rawProvider = usingCustomProvider
+    ? customProvider
+    : provider === "__default__"
+      ? ""
+      : provider;
+  const trimmedProvider = rawProvider.trim();
+  const validatedProvider = trimmedProvider ? validateSandboxProviderName(trimmedProvider) : null;
+  const providerError = trimmedProvider.length > 0 && validatedProvider === null;
+
   const validName = validateProfileName(name);
+  const canCreate = Boolean(validName) && !providerError && !creating;
   const handleCreate = async () => {
-    if (!validName || creating) return;
+    if (!validName || providerError || creating) return;
     setCreating(true);
     const created = await createProfile({
       environmentId,
       input: {
         name: validName,
-        ...(provider !== "__default__" ? { provider } : {}),
+        ...(validatedProvider ? { provider: validatedProvider } : {}),
         ...(repo.trim() ? { repo: repo.trim() } : {}),
         ...(like !== "__none__" ? { like } : {}),
       },
@@ -350,6 +366,7 @@ function ControlPlaneProfiles({ environmentId }: { readonly environmentId: Envir
       setName("");
       setRepo("");
       setProvider("__default__");
+      setCustomProvider("");
       setLike("__none__");
       setAdding(false);
     }
@@ -399,28 +416,61 @@ function ControlPlaneProfiles({ environmentId }: { readonly environmentId: Envir
                   if (event.key === "Enter") void handleCreate();
                 }}
               />
-              <Select
-                value={provider}
-                onValueChange={(next) => {
-                  if (typeof next === "string") setProvider(next);
-                }}
-              >
-                <SelectTrigger size="xs" aria-label={gt`Provider`}>
-                  <SelectValue>
-                    {provider === "__default__" ? gt`Default provider` : provider}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup matchTriggerWidth>
-                  <SelectItem value="__default__">
-                    <T>Default provider</T>
-                  </SelectItem>
-                  {PROFILE_PROVIDERS.map((candidate) => (
-                    <SelectItem key={candidate} value={candidate}>
-                      {candidate}
+              {discoveredProviders.length > 0 ? (
+                <Select
+                  value={provider}
+                  onValueChange={(next) => {
+                    if (typeof next === "string") setProvider(next);
+                  }}
+                >
+                  <SelectTrigger size="xs" aria-label={gt`Provider`}>
+                    <SelectValue>
+                      {provider === "__default__"
+                        ? gt`Default provider`
+                        : provider === "__custom__"
+                          ? gt`Other…`
+                          : provider}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup matchTriggerWidth>
+                    <SelectItem value="__default__">
+                      <T>Default provider</T>
                     </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+                    {discoveredProviders.map((candidate) => (
+                      <SelectItem key={candidate.name} value={candidate.name}>
+                        {candidate.description !== candidate.name ? (
+                          <span className="flex items-center justify-between gap-2">
+                            <span>{candidate.name}</span>
+                            <span className="text-2xs text-muted-foreground">
+                              {candidate.description}
+                            </span>
+                          </span>
+                        ) : (
+                          candidate.name
+                        )}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="__custom__">
+                      <T>Other…</T>
+                    </SelectItem>
+                  </SelectPopup>
+                </Select>
+              ) : null}
+              {usingCustomProvider ? (
+                <Input
+                  className="w-40"
+                  value={customProvider}
+                  disabled={creating}
+                  placeholder={gt`Provider (optional)`}
+                  spellCheck={false}
+                  aria-label={gt`Provider`}
+                  aria-invalid={providerError ? true : undefined}
+                  onChange={(event) => setCustomProvider(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") void handleCreate();
+                  }}
+                />
+              ) : null}
               {result.profiles.length > 0 ? (
                 <Select
                   value={like}
@@ -443,14 +493,18 @@ function ControlPlaneProfiles({ environmentId }: { readonly environmentId: Envir
                   </SelectPopup>
                 </Select>
               ) : null}
-              <Button
-                size="xs"
-                disabled={!validName || creating}
-                onClick={() => void handleCreate()}
-              >
+              <Button size="xs" disabled={!canCreate} onClick={() => void handleCreate()}>
                 {creating ? <T>Creating…</T> : <T>Create</T>}
               </Button>
             </div>
+            {providerError ? (
+              <p className="text-xs text-destructive-foreground">
+                <T>
+                  Provider names start with a lowercase letter and use lowercase letters, digits,
+                  dots, underscores, or dashes (max 64 characters).
+                </T>
+              </p>
+            ) : null}
             {name.trim().length > 0 && !validName ? (
               <p className="text-xs text-destructive-foreground">
                 <T>
@@ -692,7 +746,7 @@ function ProfileSettings(props: {
           ) : null}
         </span>
       }
-      description={props.provider}
+      description={props.provider || undefined}
       control={
         <div className="flex items-center gap-1.5">
           {props.canSetDefault ? (

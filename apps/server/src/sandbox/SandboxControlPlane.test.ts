@@ -17,6 +17,7 @@ import {
   validateSandboxName,
   type ControlPlaneFetch,
 } from "./SandboxControlPlane.ts";
+import { validateSandboxProviderName } from "@t3tools/shared/sandbox/controlPlane";
 
 const CONTROL_PLANE = { url: "https://sbx.example.com/", token: "id-token" };
 
@@ -221,6 +222,7 @@ describe("SandboxControlPlane", () => {
     const listed = parseProfileListOutput(
       JSON.stringify({
         defaultProfile: "team",
+        providers: ["modal", { name: "exe.dev", description: "exe.dev VMs" }],
         profiles: [
           {
             name: "team",
@@ -239,6 +241,12 @@ describe("SandboxControlPlane", () => {
             plugins: [],
             sandboxes: 0,
           },
+          {
+            name: "local",
+            provider: "docker_local",
+            plugins: [],
+            sandboxes: 0,
+          },
         ],
       }),
     );
@@ -247,6 +255,15 @@ describe("SandboxControlPlane", () => {
       ["modal", "nitro"],
     );
     assert.strictEqual(listed.profiles[1]?.providers, undefined);
+    assert.deepStrictEqual(listed.providers, [
+      { name: "modal", description: "Modal shv-internal/dev" },
+      { name: "exe.dev", description: "exe.dev VMs" },
+      { name: "nitro", description: "AWS Nitro sbx/sbx (us-west-2)" },
+      { name: "docker_local", description: "docker_local" },
+    ]);
+    assert.equal(validateSandboxProviderName("exe.dev"), "exe.dev");
+    assert.equal(validateSandboxProviderName("docker_local"), "docker_local");
+    assert.equal(validateSandboxProviderName("Bad Provider"), null);
   });
 
   it("reads profiles and sandboxes from sbx --json, and names sandboxes", () => {
@@ -288,6 +305,7 @@ describe("SandboxControlPlane", () => {
           {
             name: "api-dev",
             profile: "dev",
+            provider: "exe.dev",
             status: "awake",
             kind: "dev",
             repo: "acme/app",
@@ -298,16 +316,25 @@ describe("SandboxControlPlane", () => {
             wokeAt: "2026-12-05T09:15:00.000Z",
             sleptAt: null,
           },
+          {
+            name: "dash-provider",
+            profile: "dev",
+            provider: "-",
+            status: "asleep",
+          },
         ],
       }),
       profiles.profiles,
     );
-    assert.equal(sandboxes.length, 1);
+    assert.equal(sandboxes.length, 2);
+    assert.equal(sandboxes[0]?.provider, "exe.dev");
+    assert.equal(sandboxes[1]?.provider, undefined);
     assert.equal(sandboxes[0]?.sshHost, "sbx-api-dev");
     assert.equal(sandboxes[0]?.hasSshPlugin, true);
     assert.match(sandboxes[0]?.since ?? "", /^\d{2}-\d{2} \d{2}:\d{2}$/);
 
     assert.equal(classifyEnsureLogLine("waking api-dev...", "existing")?.stage, "waking");
+    assert.equal(classifyEnsureLogLine("provisioning sandbox...", "new")?.stage, "creating");
     assert.equal(classifyEnsureLogLine("running setup script", "new")?.stage, "booting");
   });
 });

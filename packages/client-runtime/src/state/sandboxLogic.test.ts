@@ -15,6 +15,7 @@ import {
 } from "../connection/model.ts";
 import {
   collectMatchedSandboxEnvironmentIds,
+  collectSandboxProviders,
   extractSandboxNameFromCatalogEntry,
   findCatalogEnvironmentForSandboxConnection,
   findMatchingSandboxEnvironmentIds,
@@ -646,5 +647,66 @@ describe("sbx naming scheme matching", () => {
       }),
     ).toEqual([pairedEnv]);
     expect(formatSandboxDisplayLabel("sbx-sbx-infra-a1b2")).toBe("sbx-infra-a1b2");
+  });
+});
+
+describe("collectSandboxProviders", () => {
+  it("merges top-level providers, profile provider lists, and valid bare slugs", () => {
+    expect(collectSandboxProviders(null)).toEqual([]);
+    expect(
+      collectSandboxProviders({
+        providers: [
+          { name: "modal", description: "modal" },
+          { name: "exe.dev", description: "exe.dev VMs" },
+        ],
+        profiles: [
+          {
+            name: "multi",
+            provider: "modal",
+            providers: [
+              { name: "modal", description: "Modal Cloud" },
+              { name: "nitro", description: "Nitro VMs" },
+            ],
+            sandboxCount: 0,
+            plugins: [],
+            isDefault: true,
+            source: null,
+            shared: false,
+            hasT3Plugin: false,
+            hasSshPlugin: false,
+            hasTailscalePlugin: false,
+          },
+          {
+            name: "local",
+            provider: "docker_local",
+            sandboxCount: 0,
+            plugins: [],
+            isDefault: false,
+            source: null,
+            shared: false,
+            hasT3Plugin: false,
+            hasSshPlugin: false,
+            hasTailscalePlugin: false,
+          },
+          {
+            name: "display-only",
+            provider: "Modal + Nitro",
+            sandboxCount: 0,
+            plugins: [],
+            isDefault: false,
+            source: null,
+            shared: false,
+            hasT3Plugin: false,
+            hasSshPlugin: false,
+            hasTailscalePlugin: false,
+          },
+        ],
+      }),
+    ).toEqual([
+      { name: "modal", description: "Modal Cloud" },
+      { name: "exe.dev", description: "exe.dev VMs" },
+      { name: "nitro", description: "Nitro VMs" },
+      { name: "docker_local", description: "docker_local" },
+    ]);
   });
 });

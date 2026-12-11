@@ -28,7 +28,7 @@ const ENV_SANDBOX_B = EnvironmentId.make("sandbox-env-b");
 const THREAD_ID = ThreadId.make("7135d1eb-caad-459b-a9f4-8c1238d4fb39");
 
 describe("sharedSessionThreadFilename", () => {
-  it("matches SharedSessionStore filenames on Modal volumes", () => {
+  it("matches SharedSessionStore filenames on shared volumes", () => {
     expect(sharedSessionThreadFilename("7135d1eb-caad-459b-a9f4-8c1238d4fb39")).toBe(
       "7135d1eb-caad-459b-a9f4-8c1238d4fb39-147a6bdb5bc1.json",
     );

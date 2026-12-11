@@ -411,6 +411,7 @@ it.effect(
 
           const status = yield* storeB.getStatus();
           assert.isTrue(status.enabled);
+          assert.isUndefined(status.backend);
           assert.deepEqual(status.environments, [{ environmentId: envAId, label: "Sandbox A" }]);
 
           // List with titleContains

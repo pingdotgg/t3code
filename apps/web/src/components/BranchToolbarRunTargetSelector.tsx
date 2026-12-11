@@ -236,6 +236,11 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   );
   const effectiveProfile = resolveEffectiveProfile(profiles, defaultProfile, target.profile);
   const selectedProfileInfo = profiles.find((profile) => profile.name === effectiveProfile) ?? null;
+  const createProviders = selectedProfileInfo?.providers ?? [];
+  const effectiveCreateProvider =
+    target.provider && createProviders.some((candidate) => candidate.name === target.provider)
+      ? target.provider
+      : (createProviders[0]?.name ?? "");
   const defaultSandboxProfileForShortcut = defaultProfile ?? profiles[0]?.name ?? null;
   const isProjectDefaultProfile =
     defaultSandboxProfileForShortcut !== null &&
@@ -327,6 +332,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
         (entry) =>
           entry.name.toLowerCase().includes(existingQuery) ||
           entry.profile.toLowerCase().includes(existingQuery) ||
+          (entry.provider?.toLowerCase().includes(existingQuery) ?? false) ||
           (entry.repo?.toLowerCase().includes(existingQuery) ?? false) ||
           (entry.branch?.toLowerCase().includes(existingQuery) ?? false),
       )
@@ -364,15 +370,20 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
             ...(repoUrl ? { repoUrl } : {}),
           };
     const merged: DraftSandboxTarget = { ...base, ...overrides, mode: "new" };
+    let next = merged;
     if (overrides.sandboxName === "") {
-      const { sandboxName: _prevName, ...withoutName } = merged;
-      return withoutName;
+      const { sandboxName: _prevName, ...withoutName } = next;
+      next = withoutName;
     }
     if (overrides.repoUrl === "") {
-      const { repoUrl: _prevRepo, ...withoutRepo } = merged;
-      return withoutRepo;
+      const { repoUrl: _prevRepo, ...withoutRepo } = next;
+      next = withoutRepo;
     }
-    return merged;
+    if (overrides.provider === "") {
+      const { provider: _prevProvider, ...withoutProvider } = next;
+      next = withoutProvider;
+    }
+    return next;
   };
 
   const nameValidationMessage =
@@ -1057,9 +1068,11 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                     </label>
                     {selectedProfileInfo ? (
                       <div className="flex flex-wrap items-center gap-1">
-                        <Badge size="sm" variant="outline">
-                          {selectedProfileInfo.provider}
-                        </Badge>
+                        {selectedProfileInfo.provider ? (
+                          <Badge size="sm" variant="outline">
+                            {selectedProfileInfo.provider}
+                          </Badge>
+                        ) : null}
                         {selectedProfileInfo.hasS3Plugin ? (
                           <Badge size="sm" variant="info">
                             s3
@@ -1088,7 +1101,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                       value={effectiveProfile ?? ""}
                       onValueChange={(nextProfile) => {
                         if (typeof nextProfile !== "string" || nextProfile.length === 0) return;
-                        onChange(buildNewSandboxTarget({ profile: nextProfile }));
+                        onChange(buildNewSandboxTarget({ profile: nextProfile, provider: "" }));
                       }}
                     >
                       <SelectTrigger size="xs">
@@ -1099,13 +1112,21 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                           <SelectItem key={profile.name} value={profile.name}>
                             <span className="flex items-center justify-between gap-2">
                               <span className="truncate font-medium">{profile.name}</span>
-                              <span className="text-2xs text-muted-foreground">
-                                {profile.name === projectDefaultProfile
-                                  ? gt`${{ provider: profile.provider }} · project default`
-                                  : profile.name === defaultProfile
-                                    ? gt`${{ provider: profile.provider }} · default`
-                                    : profile.provider}
-                              </span>
+                              {profile.provider ||
+                              profile.name === projectDefaultProfile ||
+                              profile.name === defaultProfile ? (
+                                <span className="text-2xs text-muted-foreground">
+                                  {profile.name === projectDefaultProfile
+                                    ? profile.provider
+                                      ? gt`${{ provider: profile.provider }} · project default`
+                                      : gt`project default`
+                                    : profile.name === defaultProfile
+                                      ? profile.provider
+                                        ? gt`${{ provider: profile.provider }} · default`
+                                        : gt`default`
+                                      : profile.provider}
+                                </span>
+                              ) : null}
                             </span>
                           </SelectItem>
                         ))}
@@ -1170,6 +1191,46 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                     </div>
                   ) : null}
                 </div>
+
+                {createProviders.length > 1 ? (
+                  <div className="flex flex-col gap-1">
+                    <label className="font-medium text-2xs text-muted-foreground">
+                      <T>Runs on</T>
+                    </label>
+                    <Select
+                      value={effectiveCreateProvider}
+                      onValueChange={(nextProvider) => {
+                        if (typeof nextProvider !== "string" || nextProvider.length === 0) return;
+                        onChange(
+                          buildNewSandboxTarget({
+                            provider: nextProvider === createProviders[0]?.name ? "" : nextProvider,
+                          }),
+                        );
+                      }}
+                    >
+                      <SelectTrigger size="xs">
+                        <SelectValue>
+                          {createProviders.find((p) => p.name === effectiveCreateProvider)
+                            ?.description ?? effectiveCreateProvider}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup matchTriggerWidth>
+                        {createProviders.map((provider, index) => (
+                          <SelectItem key={provider.name} value={provider.name}>
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="truncate font-medium">{provider.description}</span>
+                              {index === 0 ? (
+                                <span className="text-2xs text-muted-foreground">
+                                  <T>default</T>
+                                </span>
+                              ) : null}
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </div>
+                ) : null}
 
                 <div className="flex flex-col gap-1">
                   <label

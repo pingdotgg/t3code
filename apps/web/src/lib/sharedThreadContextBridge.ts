@@ -136,7 +136,7 @@ export async function resolveSharedThreadContextsForEnvironment(input: {
   }
 
   const sharedSessionLabelsByEnvId = new Map<EnvironmentId, string>();
-  const modalVolumeEnvIds = new Set<EnvironmentId>();
+  const sharedVolumeEnvIds = new Set<EnvironmentId>();
   const sbxSessionsQueryEnvIds: Array<EnvironmentId> = [];
   if (targetServerConfig?.sharedSessions?.enabled === true) {
     sbxSessionsQueryEnvIds.push(input.targetEnvironmentId);
@@ -146,13 +146,13 @@ export async function resolveSharedThreadContextsForEnvironment(input: {
     if (envId !== input.targetEnvironmentId) {
       sbxSessionsQueryEnvIds.push(envId);
     }
-    const isModalVolume = config.sharedSessions.backend !== "sbx-sessions";
+    const isSharedVolume = config.sharedSessions.backend !== "sbx-sessions";
     for (const entry of config.sharedSessions.environments) {
       if (!sharedSessionLabelsByEnvId.has(entry.environmentId)) {
         sharedSessionLabelsByEnvId.set(entry.environmentId, entry.label);
       }
-      if (isModalVolume) {
-        modalVolumeEnvIds.add(entry.environmentId);
+      if (isSharedVolume) {
+        sharedVolumeEnvIds.add(entry.environmentId);
       }
     }
   }
@@ -185,7 +185,7 @@ export async function resolveSharedThreadContextsForEnvironment(input: {
           sharedSessionLabelsByEnvId.get(record.environmentId) ??
           null;
         const sharedSessionFile =
-          modalVolumeEnvIds.has(record.environmentId) && isSafeSingleSegment(record.environmentId)
+          sharedVolumeEnvIds.has(record.environmentId) && isSafeSingleSegment(record.environmentId)
             ? `/mnt/t3-sessions/${record.environmentId}/threads/${sharedSessionThreadFilename(record.threadId)}`
             : null;
         return [

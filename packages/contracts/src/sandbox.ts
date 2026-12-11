@@ -84,6 +84,8 @@ export const SandboxStatusResult = Schema.Struct({
   sbxPath: Schema.NullOr(Schema.String),
   defaultProfile: Schema.NullOr(Schema.String),
   profiles: Schema.Array(SandboxProfileInfo),
+  /** Available compute providers reported by the sandbox runtime/control plane, when known. */
+  providers: Schema.optional(Schema.Array(SandboxProfileProvider)),
   sandboxes: Schema.Array(SandboxEntry),
   error: Schema.NullOr(Schema.String),
   /** The signed-in control-plane person or local host username, when known. */
