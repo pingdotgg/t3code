@@ -167,6 +167,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import {
   makeProviderFailure,
+  sanitizeProviderFailureMessage,
   makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
   PROVIDER_RETRY_BUDGET_MS,
@@ -1534,6 +1535,15 @@ function failureResetAt(
   );
 }
 
+function withCodexMisalignmentExplanation(
+  failure: OrchestrationV2ProviderFailure,
+  explanation: string | null | undefined,
+): OrchestrationV2ProviderFailure {
+  return explanation?.trim()
+    ? { ...failure, message: sanitizeProviderFailureMessage(explanation) }
+    : failure;
+}
+
 type CodexSteerUpdate = Extract<
   ProviderAdapter.ProviderAdapterV2Event,
   { readonly type: "steer.updated" }
@@ -1558,6 +1568,7 @@ interface ActiveCodexTurnContext {
   latestProviderFailure?: {
     readonly nativeMessage: string;
     readonly nativeCode: string | null;
+    readonly misalignmentExplanation?: string;
     readonly errorInfo?: CodexErrorInfo | null;
     readonly failure: OrchestrationV2ProviderFailure;
   };
@@ -1592,6 +1603,7 @@ interface ActiveCodexProviderRetry {
   readonly context?: ActiveCodexTurnContext;
   readonly nativeMessage: string;
   readonly nativeCode: string | null;
+  readonly misalignmentExplanation?: string;
   readonly nativeDetails?: string;
   readonly errorInfo?: CodexErrorInfo | null;
   readonly retry: OrchestrationV2ProviderRetry;
@@ -1635,7 +1647,7 @@ function codexRetryTurnItem(
     providerThreadId: context.providerThread.id,
     providerTurnId: context.providerTurnId,
     itemOrdinal: state.itemOrdinal,
-    failure: state.failure,
+    failure: withCodexMisalignmentExplanation(state.failure, state.misalignmentExplanation),
     retry: state.retry,
     status,
     startedAt: state.startedAt,
@@ -6121,16 +6133,28 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             const notificationCode = codexErrorInfoCode(payload.error.codexErrorInfo);
+            const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
+            const previousFailure = payload.willRetry
+              ? previous
+              : (context.latestProviderFailure ?? previous);
+            const misalignmentExplanation =
+              payload.error.misalignment?.detailedExplanation?.trim() ||
+              (notificationCode === "misalignmentPolicyViolation" &&
+              previousFailure?.nativeCode === notificationCode
+                ? previousFailure.misalignmentExplanation
+                : undefined);
+            const failureMessage = payload.error.additionalDetails?.trim() || payload.error.message;
             if (!payload.willRetry) {
               context.latestProviderFailure = {
                 nativeMessage: payload.error.message,
                 nativeCode: notificationCode,
+                ...(misalignmentExplanation ? { misalignmentExplanation } : {}),
                 ...(payload.error.codexErrorInfo === undefined
                   ? {}
                   : { errorInfo: payload.error.codexErrorInfo }),
                 failure: withCodexManagedFailure(
                   makeProviderFailure({
-                    message: payload.error.additionalDetails?.trim() || payload.error.message,
+                    message: failureMessage,
                     code: notificationCode,
                     class: codexTerminalFailureClass(
                       payload.error.codexErrorInfo,
@@ -6152,7 +6176,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
             }
             const updatedAt = yield* DateTime.now;
-            const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
             const progress = parseCodexRetryProgress(payload.error.message);
             const retry: OrchestrationV2ProviderRetry = {
               attempt: progress?.attempt ?? (previous?.retry.attempt ?? 0) + 1,
@@ -6160,18 +6183,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               maxAttempts: progress?.maxAttempts ?? null,
               retryDelayMs: null,
             };
-            const code = codexErrorInfoCode(payload.error.codexErrorInfo);
             const additionalDetails = payload.error.additionalDetails?.trim();
             const failure = withCodexManagedFailure(
               makeProviderFailure({
-                message:
-                  additionalDetails === undefined || additionalDetails.length === 0
-                    ? payload.error.message
-                    : additionalDetails,
-                code,
-                class: codexUsageLimitError(code, payload.error.codexErrorInfo)
+                message: failureMessage,
+                code: notificationCode,
+                class: codexUsageLimitError(notificationCode, payload.error.codexErrorInfo)
                   ? "usage_limit"
-                  : code?.startsWith("http") === true || code?.startsWith("responseStream") === true
+                  : notificationCode?.startsWith("http") === true ||
+                      notificationCode?.startsWith("responseStream") === true
                     ? "transport_error"
                     : "provider_error",
                 retryable: true,
@@ -6185,7 +6205,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               id: previous === undefined ? codexFailureItemId(context) : previous.id,
               ...(previous?.context === undefined ? {} : { context: previous.context }),
               nativeMessage: payload.error.message,
-              nativeCode: code,
+              nativeCode: notificationCode,
+              ...(misalignmentExplanation ? { misalignmentExplanation } : {}),
               nativeDetails: additionalDetails
                 ? (payload.error.additionalDetails ?? additionalDetails)
                 : payload.error.message,
@@ -7397,6 +7418,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly completedAt: DateTime.Utc;
             readonly promptDropped?: true;
             readonly failureMessage?: string;
+            readonly failureExplanation?: string;
             readonly failureErrorInfo?: CodexErrorInfo;
             readonly providerRetry?: ActiveCodexProviderRetry;
           }): Effect.fn.Return<CodexRootTerminalEvent> {
@@ -7415,21 +7437,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const completionHasClass =
                 failureCode != null &&
                 !codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failureCode);
-              let failure =
+              const previousFailureMatches =
                 previousFailure !== undefined &&
                 (input.failureMessage === undefined ||
                   input.failureMessage === previousFailure.nativeMessage) &&
                 (failureCode === undefined || failureCode === previousFailure.nativeCode) &&
-                (!completionHasClass || previousFailure.failure.class === failureClass)
-                  ? previousFailure.failure
-                  : withCodexManagedFailure(
-                      makeProviderFailure({
-                        message: input.failureMessage,
-                        code: failureCode,
-                        class: failureClass,
-                      }),
-                      input.failureMessage,
-                    );
+                (!completionHasClass || previousFailure.failure.class === failureClass);
+              let failure = previousFailureMatches
+                ? previousFailure.failure
+                : withCodexManagedFailure(
+                    makeProviderFailure({
+                      message: input.failureMessage,
+                      code: failureCode,
+                      class: failureClass,
+                    }),
+                    input.failureMessage,
+                  );
               const retry = input.providerRetry;
               const notification = input.context.latestProviderFailure;
               // Codex 0.164 reports an exhausted stream error as `other` with the same details.
@@ -7465,7 +7488,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 ...(failureItemId === undefined ? {} : { failureItemId }),
                 status: terminalStatus,
-                failure:
+                failure: withCodexMisalignmentExplanation(
                   failure.class === "usage_limit"
                     ? {
                         ...failure,
@@ -7475,6 +7498,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         }),
                       }
                     : failure,
+                  input.failureExplanation?.trim() ||
+                    (previousFailureMatches ||
+                    (failureCode === "misalignmentPolicyViolation" &&
+                      failureCode === previousFailure?.nativeCode)
+                      ? previousFailure?.misalignmentExplanation
+                      : undefined),
+                ),
                 ...(input.providerRetry === undefined
                   ? {}
                   : {
@@ -7585,6 +7615,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly completedAt: DateTime.Utc;
             readonly promptDropped?: true;
             readonly failureMessage?: string;
+            readonly failureExplanation?: string;
             readonly failureErrorInfo?: CodexErrorInfo;
             readonly providerRetry?: ActiveCodexProviderRetry;
             readonly goalHoldTurn?: OrchestrationV2ProviderTurn;
@@ -7809,6 +7840,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly completedAt: DateTime.Utc;
           readonly promptDropped?: true;
           readonly failureMessage?: string;
+          readonly failureExplanation?: string;
           readonly failureErrorInfo?: CodexErrorInfo;
           readonly continueRun?: boolean;
           readonly reportedAgentItemIds?: ReadonlySet<string>;
@@ -8204,6 +8236,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 failure: {
                   nativeMessage: state.nativeMessage,
                   nativeCode: state.nativeCode,
+                  ...(state.misalignmentExplanation === undefined
+                    ? {}
+                    : { misalignmentExplanation: state.misalignmentExplanation }),
                   failure: {
                     ...state.failure,
                     retryable: false,
@@ -8423,6 +8458,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ? {}
                 : {
                     failureMessage: payload.turn.error.message,
+                    ...(payload.turn.error.misalignment?.detailedExplanation == null
+                      ? {}
+                      : {
+                          failureExplanation: payload.turn.error.misalignment.detailedExplanation,
+                        }),
                     ...(payload.turn.error.codexErrorInfo == null
                       ? {}
                       : { failureErrorInfo: payload.turn.error.codexErrorInfo }),

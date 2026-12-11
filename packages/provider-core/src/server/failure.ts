@@ -327,6 +327,12 @@ function boundedText(value: string, maxLength: number): string {
   return `${prefix}…`;
 }
 
+export function sanitizeProviderFailureMessage(message: string): string {
+  return (
+    boundedText(message, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH) || DEFAULT_PROVIDER_FAILURE_MESSAGE
+  );
+}
+
 const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificationUrl);
 
 export function makeProviderFailure(input: {
@@ -345,7 +351,7 @@ export function makeProviderFailure(input: {
   const rawMessage = requestTooLarge
     ? REQUEST_TOO_LARGE_MESSAGE
     : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
-  const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
+  const message = sanitizeProviderFailureMessage(rawMessage);
   const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
@@ -353,7 +359,7 @@ export function makeProviderFailure(input: {
 
   return {
     class: input.class ?? "unknown",
-    message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
+    message,
     code,
     retryable: requestTooLarge ? false : (input.retryable ?? null),
     ...(input.class === "usage_limit" &&
