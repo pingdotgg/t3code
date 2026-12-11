@@ -33,6 +33,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as PullRequestWatchReactor from "../../../orchestration-v2/PullRequestWatchReactor.ts";
 import {
   type PullRequestTestThread,
   v2PullRequestThread,
@@ -187,6 +188,9 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     });
   const layerDependencies = Layer.mergeAll(
     Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
+    Layer.mock(PullRequestWatchReactor.PullRequestWatchReactor)({
+      submittingAgentReview: (_input, submit) => submit,
+    }),
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
       listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),

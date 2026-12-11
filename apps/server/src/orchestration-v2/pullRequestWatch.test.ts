@@ -13,8 +13,11 @@ import {
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
 const evaluatePullRequestWatch = (
-  ...args: Parameters<typeof evaluate> extends [...infer Head, number] ? Head : never
-) => evaluate(...args, 0);
+  watch: ThreadPullRequestWatch,
+  detail: Parameters<typeof evaluate>[1],
+  remarks: Parameters<typeof evaluate>[2],
+  agentVerdicts?: Parameters<typeof evaluate>[4],
+) => evaluate(watch, detail, remarks, 0, agentVerdicts);
 
 const STARTED = "2026-10-02T12:00:00.000Z";
 
@@ -702,6 +705,42 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [comments[1]!] }]);
     assert.equal(report.next.remarksThrough, "2026-10-02T12:06:00Z");
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
+  });
+
+  it("reports the account's verdicts, except the ones the agent submitted", () => {
+    const verdict = (id: string, reviewState: string, createdAt: string): PullRequestComment => ({
+      ...remark("agent-user", createdAt, ""),
+      id,
+      kind: "review",
+      path: null,
+      reviewState,
+    });
+    const comments = [
+      remark("agent-user", "2026-10-02T12:05:00Z", "Fixed in the latest push."),
+      verdict("commented", "COMMENTED", "2026-10-02T12:05:00Z"),
+      verdict("persons", "APPROVED", "2026-10-02T12:06:00Z"),
+      verdict("agents", "changes_requested", "2026-10-02T12:07:00Z"),
+    ];
+    const botAuthored = detail({ author: { login: "bot-user", name: null, avatarUrl: null } });
+    const unrecorded = evaluatePullRequestWatch(watch(), botAuthored, comments);
+    assert.deepEqual(unrecorded.changes, [{ kind: "remarks", remarks: comments.slice(2) }]);
+    assert.deepEqual(evaluatePullRequestWatch(unrecorded.next, botAuthored, comments).changes, []);
+
+    // Recorded before the host has the review, so a read can come before it shows up.
+    const submitted = [{ verdict: "request-changes" as const }];
+    const early = evaluatePullRequestWatch(watch(), botAuthored, comments.slice(0, 3), submitted);
+    assert.deepEqual(early.changes, [{ kind: "remarks", remarks: [comments[2]!] }]);
+    assert.deepEqual(early.agentVerdicts, submitted);
+    const report = evaluatePullRequestWatch(early.next, botAuthored, comments, early.agentVerdicts);
+    assert.deepEqual(report.changes, []);
+    assert.equal(report.next.remarksThrough, "2026-10-02T12:07:00Z");
+    // One submitted verdict accounts for one review: the next of its kind is a person's.
+    const later = verdict("later", "CHANGES_REQUESTED", "2026-10-02T12:08:00Z");
+    assert.deepEqual(
+      evaluatePullRequestWatch(report.next, botAuthored, [...comments, later], report.agentVerdicts)
+        .changes,
+      [{ kind: "remarks", remarks: [later] }],
+    );
   });
 
   it("keeps other replies and outcomes actionable beside CodeRabbit review progress", () => {

@@ -8,6 +8,7 @@ import {
   type PullRequestDetail,
   type PullRequestRef,
   type PullRequestThreadCommentsResult,
+  type PullRequestVerdict,
   type ThreadPullRequestLink,
   type ThreadId,
   type ThreadPullRequestWatch,
@@ -52,6 +53,7 @@ import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
+  type PullRequestWatchAgentVerdict,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
@@ -263,6 +265,18 @@ export class PullRequestWatchReactor extends Context.Service<
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly sweep: Effect.Effect<void>;
+    /**
+     * Runs `submit`, the review a thread's agent gives on a pull request, so that the thread's
+     * watch does not report the agent's own approval or change request back to it.
+     */
+    readonly submittingAgentReview: <A, E, R>(
+      input: {
+        readonly threadId: ThreadId;
+        readonly link: ThreadPullRequestLink | undefined;
+        readonly verdict: PullRequestVerdict | "comment";
+      },
+      submit: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
   }
 >()("t3/orchestration-v2/PullRequestWatchReactor") {}
 
@@ -307,12 +321,20 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       lives.set(lifeKey(target), { ...life, wakes: life.wakes + 1 });
     });
 
+  /**
+   * Per watch, by `lifeKey`. Kept here and not on the saved watch so that a read already in
+   * flight when the agent submits still sees the verdict. A restart forgets the ones no read
+   * has matched yet.
+   */
+  const agentVerdicts = new Map<string, ReadonlyArray<PullRequestWatchAgentVerdict>>();
+
   const reportEnd = Effect.fn("PullRequestWatchReactor.reportEnd")(function* (
     key: string,
     life: WatchLife,
     reason: WatchEndReason,
   ) {
     lives.delete(key);
+    agentVerdicts.delete(key);
     const now = yield* Clock.currentTimeMillis;
     const quietMs = now - life.pushedAt;
     yield* Effect.logInfo("pull request watch ended", {
@@ -782,7 +804,16 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget(group, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const report = evaluatePullRequestWatch(
+        target.watch,
+        detail,
+        remarks,
+        now,
+        agentVerdicts.get(lifeKey(target)),
+      );
+      if (report.agentVerdicts.length > 0) {
+        agentVerdicts.set(lifeKey(target), report.agentVerdicts);
+      }
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -1055,7 +1086,32 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
   });
 
-  return { start, sweep } satisfies PullRequestWatchReactor["Service"];
+  const submittingAgentReview: PullRequestWatchReactor["Service"]["submittingAgentReview"] = (
+    { threadId, link, verdict },
+    submit,
+  ) => {
+    if (verdict === "comment" || link?.watch === undefined) return submit;
+    const key = lifeKeyOf(threadId, link, link.watch);
+    return Effect.suspend(() => {
+      // Counted before the host has the review, so no read can see it first.
+      agentVerdicts.set(key, [...(agentVerdicts.get(key) ?? []), { verdict }]);
+      return submit;
+    }).pipe(
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          if (Exit.isSuccess(exit)) return;
+          // The host refused it, so the next such review from the account is a person's.
+          const entries = agentVerdicts.get(key) ?? [];
+          const index = entries.findLastIndex(
+            (entry) => entry.remarkId === undefined && entry.verdict === verdict,
+          );
+          if (index !== -1) agentVerdicts.set(key, entries.toSpliced(index, 1));
+        }),
+      ),
+    );
+  };
+
+  return { start, sweep, submittingAgentReview } satisfies PullRequestWatchReactor["Service"];
 });
 
 /** @public */

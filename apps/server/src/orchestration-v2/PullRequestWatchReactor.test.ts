@@ -19,6 +19,7 @@ import {
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -1188,5 +1189,83 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           deliverable ? [wakeMessageId] : [],
         );
       }),
+  );
+
+  it.effect("never reports the agent's own verdict, even to a read already in flight", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId } = yield* createWatchedThread("agent-review");
+      const verdict = (id: string, reviewState: string, createdAt: string): PullRequestComment => ({
+        id,
+        kind: "review",
+        author: { login: "agent-user", name: null, avatarUrl: null },
+        body: "",
+        createdAt,
+        url: null,
+        path: null,
+        reviewState,
+      });
+      let comments = [verdict("agents", "CHANGES_REQUESTED", "2999-01-01T00:00:01.000Z")];
+      let fingerprints = 0;
+      const reading = yield* Queue.unbounded<void>();
+      const posted = yield* Deferred.make<void>();
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: () =>
+                Effect.succeed({
+                  ...watchedPullRequestDetail({
+                    projectId: ProjectId.make(`${threadId}-project`),
+                    number: 7,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  author: { login: "bot-user", name: null, avatarUrl: null },
+                }),
+              activity: () =>
+                Queue.offer(reading, undefined).pipe(
+                  Effect.andThen(Deferred.await(posted)),
+                  Effect.map(() => ({
+                    comments,
+                    commentCount: comments.length,
+                    commentsTruncated: false,
+                    reviewThreads: [],
+                    commits: [],
+                  })),
+                ),
+              watchFingerprint: () =>
+                Effect.sync(() => ({ status: "", remarks: String(++fingerprints) })),
+            }),
+          ),
+        ),
+      );
+      const wakes = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
+      );
+
+      // The read has taken the watch and waits on the host when the agent submits its review.
+      const sweep = yield* Effect.forkChild(reactor.sweep);
+      yield* Queue.take(reading);
+      yield* reactor.submittingAgentReview(
+        {
+          threadId,
+          link: (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0],
+          verdict: "request-changes",
+        },
+        Deferred.succeed(posted, undefined),
+      );
+      yield* Fiber.join(sweep);
+      assert.deepEqual(yield* wakes, []);
+
+      // The same account's next verdict was not the agent's.
+      comments = [...comments, verdict("persons", "APPROVED", "2999-01-01T00:00:02.000Z")];
+      yield* reactor.sweep;
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+      assert.deepEqual(yield* wakes, ["#7: new comments"]);
+      assert.include(messages.at(-1)?.text ?? "", "1 new comment:\n  - agent-user: APPROVED");
+    }),
   );
 });

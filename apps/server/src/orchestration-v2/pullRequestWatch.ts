@@ -1,9 +1,11 @@
-import type {
-  OrchestrationV2Notification,
-  PullRequestCheck,
-  PullRequestComment,
-  PullRequestDetail,
-  ThreadPullRequestWatch,
+import {
+  pullRequestVerdictOf,
+  type OrchestrationV2Notification,
+  type PullRequestCheck,
+  type PullRequestComment,
+  type PullRequestDetail,
+  type PullRequestVerdict,
+  type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -29,10 +31,22 @@ export type PullRequestWatchChange =
   | { readonly kind: "needs-rebase" }
   | { readonly kind: "merge-queue-removed"; readonly reason: string | null };
 
+/**
+ * An approval or change request the watching thread's agent submitted, and the host's review a
+ * read matched it to. The agent posts as the signed-in account, so only this tells its verdict
+ * from one a person gave from that account.
+ */
+export interface PullRequestWatchAgentVerdict {
+  readonly verdict: PullRequestVerdict;
+  readonly remarkId?: string;
+}
+
 export interface PullRequestWatchReport {
   readonly changes: ReadonlyArray<PullRequestWatchChange>;
   readonly next: ThreadPullRequestWatch;
   readonly exhausted: boolean;
+  /** The agent's verdicts as given, with the reviews this read matched. */
+  readonly agentVerdicts: ReadonlyArray<PullRequestWatchAgentVerdict>;
 }
 
 const isFailedCheck = (check: PullRequestCheck) =>
@@ -66,6 +80,7 @@ export function evaluatePullRequestWatch(
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
+  agentVerdicts: ReadonlyArray<PullRequestWatchAgentVerdict> = [],
 ): PullRequestWatchReport {
   const changes: Array<PullRequestWatchChange> = [];
   // A read without a head says nothing about pushes, so it keeps the last known one.
@@ -234,18 +249,39 @@ export function evaluatePullRequestWatch(
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
-  // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
-  const fresh = (remarks ?? []).filter((remark) => {
+  const read = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
     return (
+      // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      remark.author?.login.toLowerCase() !== own
+      // The account's remarks are the agent's own, except an approval or a change request, which
+      // a person signed in to the same account gives too.
+      (remark.author?.login.toLowerCase() !== own ||
+        pullRequestVerdictOf(remark.reviewState) !== null)
     );
   });
-  const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
+  // Each verdict the agent submitted is the oldest unmatched review of its kind from the account.
+  const matched = [...agentVerdicts];
+  const agentRemarkIds = new Set(matched.flatMap((entry) => entry.remarkId ?? []));
+  const ownVerdicts = read
+    .filter((remark) => remark.author?.login.toLowerCase() === own)
+    .toSorted((left, right) => Date.parse(activeAt(left)) - Date.parse(activeAt(right)));
+  for (const remark of ownVerdicts) {
+    if (agentRemarkIds.has(remark.id)) continue;
+    const verdict = pullRequestVerdictOf(remark.reviewState);
+    const index = matched.findIndex(
+      (entry) => entry.remarkId === undefined && entry.verdict === verdict,
+    );
+    if (index === -1) continue;
+    matched[index] = { ...matched[index]!, remarkId: remark.id };
+    agentRemarkIds.add(remark.id);
+  }
+  const actionable = read.filter(
+    (remark) => !agentRemarkIds.has(remark.id) && !isReviewAcknowledgement(remark),
+  );
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
-  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
-  const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
+  const latest = Math.max(through, ...read.map((remark) => Date.parse(activeAt(remark))));
+  const atLatest = read.filter((remark) => Date.parse(activeAt(remark)) === latest);
   const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
   const remarkIds = [
     ...(latest === through ? watch.remarkIds : []),
@@ -313,6 +349,7 @@ export function evaluatePullRequestWatch(
       ...(watch.until !== undefined && { until: watch.until }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
+    agentVerdicts: matched,
   };
 }
 
