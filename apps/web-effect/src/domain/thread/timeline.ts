@@ -115,6 +115,7 @@ import {
   ToolActivitySurface,
   PreviewAnnotationContextRecord,
   OrchestrationV2FileSearchResult,
+  PullRequestContextMetadata,
 } from "@t3tools/contracts";
 import {
   IDLE_COMPACTING_LABELS,
@@ -355,7 +356,7 @@ export const ContextChip = Schema.Struct({
       text: Schema.String,
       diff: Schema.String,
       fenceLanguage: Schema.optional(Schema.String),
-      pullRequest: Schema.optional(Schema.Boolean),
+      pullRequest: Schema.optional(PullRequestContextMetadata),
     }),
   ),
 });
@@ -2237,7 +2238,7 @@ function contextChips(
             text: record.text,
             diff: record.diff,
             ...(record.fenceLanguage !== undefined ? { fenceLanguage: record.fenceLanguage } : {}),
-            ...(record.pullRequest !== undefined ? { pullRequest: true } : {}),
+            ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
           },
         };
       case "element":

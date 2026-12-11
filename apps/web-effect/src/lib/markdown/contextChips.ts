@@ -1,3 +1,4 @@
+import { PullRequestContextMetadata } from "@t3tools/contracts";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 import {
@@ -16,6 +17,7 @@ import {
   type IconNode,
 } from "lucide";
 
+import { PULL_REQUEST_CHIP_ICONS } from "../../components/pullRequest/pullRequestContextChip.ts";
 import { CHIP, CHIP_ACCENT, CHIP_LABEL } from "../../components/thread/userMessageParts.ts";
 import { fileTypeIconStyle } from "../../ui/fileTypeIcon.ts";
 
@@ -39,6 +41,8 @@ export const MarkdownContextChip = Schema.Struct({
   pressable: Schema.Boolean,
   /** Drawn elsewhere, such as an audio file's player: the reference leaves the text. */
   hidden: Schema.Boolean,
+  /** apps/web's PullRequestChip: the pull request a press opens and a rest shows the card of. */
+  pullRequest: Schema.optional(PullRequestContextMetadata),
 });
 export type MarkdownContextChip = typeof MarkdownContextChip.Type;
 
@@ -56,6 +60,7 @@ const ICONS: Readonly<Record<string, IconNode>> = {
   film: Film,
   paperclip: Paperclip,
   unresolved: CircleDashed,
+  ...PULL_REQUEST_CHIP_ICONS,
 };
 
 let chipCount = 0;
@@ -102,6 +107,7 @@ export function drawContextChips(node: ParentNode, chips: ReadonlyArray<Markdown
     element.dataset.contextKind = chip.kind;
     element.dataset.markdownCopy = `${image ? "!" : ""}[${label}](${href})`;
     if (chip.pressable) element.dataset.contextChip = chip.contextId;
+    if (chip.pullRequest !== undefined) element.dataset.pullRequestChip = chip.contextId;
     if (chip.title !== null) element.title = chip.title;
     if (chip.ariaLabel !== null) element.setAttribute("aria-label", chip.ariaLabel);
     const text = document.createElement("span");

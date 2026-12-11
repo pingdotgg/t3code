@@ -45,6 +45,7 @@ import {
   AuthFilesystemReadScope,
   EnvironmentId,
   FileManagerRevealKind,
+  PullRequestContextMetadata,
   ThreadId,
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
@@ -1685,6 +1686,8 @@ type DrawEvent =
       readonly url: string;
       readonly anchorId: string;
       readonly pullRequest: boolean;
+      /** A pull request chip's context, whose details stand in when no preview shows. */
+      readonly contextId: string | null;
     }
   | { readonly _tag: "linkLeave" };
 
@@ -1697,18 +1700,25 @@ let linkCardAnchorSeq = 0;
 
 /** An external link, and whether its card shows a pull request; reference autolinks name it by `#123`. */
 const externalLinkOf = (target: EventTarget | null) => {
-  const link =
-    target instanceof Element
-      ? target.closest<HTMLAnchorElement>("a[target='_blank'][href]")
-      : null;
+  if (!(target instanceof Element)) return null;
+  const chip = target.closest<HTMLElement>("[data-pull-request-chip]");
+  if (chip !== null) {
+    return {
+      link: chip,
+      url: "",
+      pullRequest: true,
+      contextId: chip.dataset.pullRequestChip ?? "",
+    };
+  }
+  const link = target.closest<HTMLAnchorElement>("a[target='_blank'][href]");
   if (link === null) return null;
   const url =
     link.dataset.pullRequestAutolink === "reference"
       ? sourceControlClients.changeRequestUrlFromReferenceAutolink(link.href)
       : link.href;
   return url !== null && sourceControlClients.parseChangeRequestUrl(url) !== null
-    ? { link, url, pullRequest: true }
-    : { link, url: link.href, pullRequest: false };
+    ? { link, url, pullRequest: true, contextId: null }
+    : { link, url: link.href, pullRequest: false, contextId: null };
 };
 
 /** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
@@ -1907,7 +1917,7 @@ const DrawChatMarkdown = Mount.makeStream(
         });
         // apps/web's PullRequestLinkPreview: resting on a pull request link opens its card, and
         // on another link shows its URL.
-        let hoveredLink: HTMLAnchorElement | null = null;
+        let hoveredLink: HTMLElement | null = null;
         let openTimer: ReturnType<typeof setTimeout> | undefined;
         const enterLink = (event: Event) => {
           const found = externalLinkOf(event.target);
@@ -1916,10 +1926,10 @@ const DrawChatMarkdown = Mount.makeStream(
           hoveredLink = found.link;
           if (found.link.id === "") found.link.id = `t3-markdown-link-${++linkCardAnchorSeq}`;
           const anchorId = found.link.id;
-          const { url, pullRequest } = found;
+          const { url, pullRequest, contextId } = found;
           clearTimeout(openTimer);
           openTimer = setTimeout(
-            () => offer({ _tag: "linkHover", url, anchorId, pullRequest }),
+            () => offer({ _tag: "linkHover", url, anchorId, pullRequest, contextId }),
             pullRequest ? LINK_CARD_OPEN_DELAY_MS : LINK_TOOLTIP_OPEN_DELAY_MS,
           );
         };
@@ -2051,7 +2061,12 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   ResolvedImages: { images: ImageUrls },
   PressedImage: { gallery: LightboxGallery, hosts: Schema.Array(Schema.NullOr(HostImageSchema)) },
   PressedContextChip: { contextId: Schema.String, anchorId: Schema.String },
-  HoveredLink: { url: Schema.String, anchorId: Schema.String, pullRequest: Schema.Boolean },
+  HoveredLink: {
+    url: Schema.String,
+    anchorId: Schema.String,
+    pullRequest: Schema.Boolean,
+    contextId: Schema.NullOr(Schema.String),
+  },
   LeftLink: {},
   EnteredLinkCard: {},
   LeftLinkCard: {},
@@ -2425,7 +2440,13 @@ export const ChatMarkdown = Html.component({
      * Only a pull request link (`pullRequest`) has a card.
      */
     linkCard: Schema.NullOr(
-      Schema.Struct({ url: Schema.String, anchorId: Schema.String, pullRequest: Schema.Boolean }),
+      Schema.Struct({
+        url: Schema.String,
+        anchorId: Schema.String,
+        pullRequest: Schema.Boolean,
+        /** A pull request chip's details, shown when its preview can't be. */
+        details: Schema.NullOr(PullRequestContextMetadata),
+      }),
     ),
     overLink: Schema.Boolean,
     overLinkCard: Schema.Boolean,
@@ -2449,16 +2470,24 @@ export const ChatMarkdown = Html.component({
       overLinkCard: false,
     }),
     update: {
-      HoveredLink: ($, { url, anchorId, pullRequest }) =>
-        $.evolve({
+      HoveredLink: ($, { url, anchorId, pullRequest, contextId }) => {
+        const details =
+          contextId === null
+            ? null
+            : ($.props.contextChips?.find((chip) => chip.contextId === contextId)?.pullRequest ??
+              null);
+        if (contextId !== null && details === null) return $;
+        return $.evolve({
           // Without an environment no host can say what the pull request is: its URL shows.
           linkCard: () => ({
-            url,
+            url: details?.url ?? url,
             anchorId,
-            pullRequest: pullRequest && $.props.environmentId !== undefined,
+            pullRequest: details !== null || (pullRequest && $.props.environmentId !== undefined),
+            details,
           }),
           overLink: () => true,
-        }),
+        });
+      },
       LeftLink: ($) => $.evolve({ overLink: () => false }).run(WaitBeforeLinkCardClose.make({})),
       EnteredLinkCard: ($) => $.evolve({ overLinkCard: () => true }),
       LeftLinkCard: ($) =>
@@ -2744,6 +2773,7 @@ export const ChatMarkdown = Html.component({
                     url: event.url,
                     anchorId: event.anchorId,
                     pullRequest: event.pullRequest,
+                    contextId: event.contextId,
                   });
                 case "linkLeave":
                   return ChatMarkdownMessage.LeftLink();
@@ -2781,14 +2811,14 @@ export const ChatMarkdown = Html.component({
           }),
         linkCard !== null &&
           linkCard.pullRequest &&
-          props.environmentId !== undefined &&
           LazyPullRequestLinkCard(h, {
             key: `link-card:${linkCard.anchorId}`,
             props: {
               url: linkCard.url,
               anchorId: linkCard.anchorId,
-              environmentId: props.environmentId,
+              ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
               ...(props.threadId === undefined ? {} : { threadId: props.threadId }),
+              ...(linkCard.details === null ? {} : { details: linkCard.details }),
             },
             onEmit: (event) => {
               switch (event._tag) {

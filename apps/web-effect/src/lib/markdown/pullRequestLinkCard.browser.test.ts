@@ -14,12 +14,44 @@ import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { ChatMarkdown } from "../wordsMarkdown.ts";
+import { MarkdownContextChip } from "./contextChips.ts";
 
 const TITLE = "feat(web-effect): port T3 Code web app to @effect/ui";
 
+const LINKS =
+  "See [the port](https://github.com/pingdotgg/t3code/pull/142) and [Theo's note](https://github.com/pingdotgg/t3code/pull/142#issuecomment-1), [the docs](https://effect.website/docs) and [a lost one](https://github.com/pingdotgg/t3code/pull/999).";
+
+const prChip = (contextId: string, number: number, title: string): MarkdownContextChip => ({
+  contextId,
+  kind: "pr-open",
+  icon: "pr-open",
+  fileIcon: null,
+  title: null,
+  ariaLabel: `Open Open pull request PR #${number}: ${title}`,
+  pressable: true,
+  hidden: false,
+  pullRequest: {
+    number,
+    title,
+    url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+    headBranch: "t3code/port",
+    baseBranch: "main",
+    state: "open",
+    isDraft: false,
+  },
+});
+
+const CHIPS =
+  "Review [PR #142](t3-context://v1/review-comment/pr-142) and [PR #999](t3-context://v1/review-comment/pr-999).";
+const chips = [prChip("pr-142", 142, "Port the web app"), prChip("pr-999", 999, "Lost change")];
+
 const Host = Html.component({
   name: "PullRequestLinkCardHost",
-  props: Schema.Struct({}),
+  props: Schema.Struct({
+    markdown: Schema.String,
+    chips: Schema.optional(Schema.Array(MarkdownContextChip)),
+    offline: Schema.optional(Schema.Boolean),
+  }),
   model: Schema.Null,
   message: Schema.Never,
 })
@@ -35,13 +67,13 @@ const Host = Html.component({
               h.p.children("Outside"),
               ChatMarkdown(h, {
                 props: {
-                  markdown:
-                    "See [the port](https://github.com/pingdotgg/t3code/pull/142) and [Theo's note](https://github.com/pingdotgg/t3code/pull/142#issuecomment-1), [the docs](https://effect.website/docs) and [a lost one](https://github.com/pingdotgg/t3code/pull/999).",
+                  markdown: h.props.markdown,
                   theme: "dark",
                   className: "t3-words-markdown t3-chat-markdown",
                   findText: false,
-                  environmentId: memoryEnvironmentId,
+                  ...(h.props.offline === true ? {} : { environmentId: memoryEnvironmentId }),
                   threadId: ThreadId.make("thread-1"),
+                  ...(h.props.chips === undefined ? {} : { contextChips: h.props.chips }),
                 },
               }),
             ],
@@ -62,7 +94,7 @@ it.live("resting on a pull request link shows its card, as apps/web's PullReques
         Effect.sync(() => document.body.appendChild(document.createElement("div"))),
         (container) => Effect.sync(() => container.remove()),
       );
-      yield* Layer.build(BrowserHost.mount(Host, {}, container));
+      yield* Layer.build(BrowserHost.mount(Host, { markdown: LINKS }, container));
       const link = () =>
         [...container.querySelectorAll("a")].find((a) => a.textContent === "the port") ?? null;
       yield* Effect.promise(() => expect.poll(link, { timeout: 20_000 }).not.toBeNull());
@@ -84,7 +116,7 @@ it.live("other links, and a pull request link whose preview fails, show their UR
         Effect.sync(() => document.body.appendChild(document.createElement("div"))),
         (container) => Effect.sync(() => container.remove()),
       );
-      yield* Layer.build(BrowserHost.mount(Host, {}, container));
+      yield* Layer.build(BrowserHost.mount(Host, { markdown: LINKS }, container));
       const link = (text: string) =>
         [...container.querySelectorAll("a")].find((a) => a.textContent === text) ?? null;
       const outside = () => container.querySelector("p") ?? container;
@@ -108,6 +140,63 @@ it.live("other links, and a pull request link whose preview fails, show their UR
       expect(cardText()).toBeNull();
       yield* Effect.promise(() => userEvent.hover(outside()));
       yield* Effect.promise(() => expect.poll(tooltipText, { timeout: 5_000 }).toBeNull());
+    }),
+  ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+);
+
+it.live("a pull request chip shows the card, or its own details when no preview shows", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (container) => Effect.sync(() => container.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(Host, { markdown: CHIPS, chips }, container));
+      const chip = (text: string) =>
+        [...container.querySelectorAll<HTMLElement>("[data-pull-request-chip]")].find(
+          (element) => element.textContent === text,
+        ) ?? null;
+      const outside = () => container.querySelector("p") ?? container;
+      yield* Effect.promise(() =>
+        expect.poll(() => chip("PR #142"), { timeout: 20_000 }).not.toBeNull(),
+      );
+      expect(chip("PR #142")?.getAttribute("aria-label")).toBe(
+        "Open Open pull request PR #142: Port the web app",
+      );
+
+      yield* Effect.promise(() => userEvent.hover(chip("PR #142") ?? container));
+      yield* Effect.promise(() => expect.poll(cardText, { timeout: 20_000 }).toContain(TITLE));
+      yield* Effect.promise(() => userEvent.hover(outside()));
+      yield* Effect.promise(() => expect.poll(cardText, { timeout: 5_000 }).toBeNull());
+
+      // apps/web's `fallback`: a failed preview shows what the chip carries.
+      yield* Effect.promise(() => userEvent.hover(chip("PR #999") ?? container));
+      yield* Effect.promise(() =>
+        expect.poll(cardText, { timeout: 20_000 }).toContain("Pull request #999"),
+      );
+      expect(cardText()).toContain("Lost change");
+      expect(cardText()).toContain("t3code/port");
+    }),
+  ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+);
+
+it.live("without an environment, a pull request chip's details show as its tooltip", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (container) => Effect.sync(() => container.remove()),
+      );
+      yield* Layer.build(
+        BrowserHost.mount(Host, { markdown: CHIPS, chips, offline: true }, container),
+      );
+      const chip = () => container.querySelector<HTMLElement>("[data-pull-request-chip]");
+      yield* Effect.promise(() => expect.poll(chip, { timeout: 20_000 }).not.toBeNull());
+      yield* Effect.promise(() => userEvent.hover(chip() ?? container));
+      yield* Effect.promise(() =>
+        expect.poll(tooltipText, { timeout: 20_000 }).toContain("Port the web app"),
+      );
+      expect(tooltipText()).toContain("Pull request #142");
     }),
   ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
 );

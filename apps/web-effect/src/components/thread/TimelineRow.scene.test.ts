@@ -1080,6 +1080,47 @@ describe("TimelineRow sent review comment", () => {
         .toExist();
     }),
   );
+
+  it.effect("a pull request chip opens its pull request, as apps/web's PullRequestChip", () =>
+    Effect.gen(function* () {
+      const url = "https://github.com/pingdotgg/t3code/pull/142";
+      const row = sentComment({ sectionId: "pull-request:142", diff: "" });
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: {
+          ...row,
+          context: row.context.map((chip) => ({
+            ...chip,
+            review:
+              chip.review === null
+                ? null
+                : {
+                    ...chip.review,
+                    pullRequest: {
+                      number: 142,
+                      title: "Port the web app",
+                      url,
+                      headBranch: "t3code/port",
+                      baseBranch: "main",
+                      state: "merged" as const,
+                      isDraft: false,
+                    },
+                  },
+          })),
+        },
+      });
+      s.expectMount(MeasureTallEnoughToFold({}))
+        .childEmit(
+          ChatMarkdown,
+          "markdown",
+          ChatMarkdownEvents.PressedContextChip({
+            contextId: "review-comment_patch",
+            anchorId: "t3-context-chip-1",
+          }),
+        )
+        .emitted(TimelineRowEvents.RequestedOpenChangeRequest({ url }));
+    }),
+  );
 });
 
 describe("TimelineRow sent preview annotation", () => {

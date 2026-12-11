@@ -527,6 +527,10 @@ const STATE_GLYPH = {
   merged: { Icon: GitMerge, tone: "text-violet-600 dark:text-violet-300/90" },
 } as const;
 
+/** The tint of a pull request's state, as its glyph has it. */
+export const pullRequestStateTone = (state: PullRequestState, isDraft: boolean) =>
+  STATE_GLYPH[pullRequestStateKey(state, isDraft)].tone;
+
 /** apps/web's state glyph: a lucide pull request icon tinted by state, named for readers. */
 export function PullRequestStateGlyph<M>(
   h: Html.H<M>,

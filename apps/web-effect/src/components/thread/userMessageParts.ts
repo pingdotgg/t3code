@@ -31,6 +31,11 @@ export const CHIP_ACCENT: Readonly<Record<string, string>> = {
   element: "[--context-chip-accent:var(--context-chip-element)]",
   thread: "[--context-chip-accent:var(--context-chip-thread)]",
   environment: "[--context-chip-accent:var(--context-chip-environment)]",
+  "pull-request": "[--context-chip-accent:var(--context-chip-pull-request)]",
+  "pr-open": "[--context-chip-accent:var(--context-chip-pr-open)]",
+  "pr-draft": "[--context-chip-accent:var(--context-chip-pr-draft)]",
+  "pr-merged": "[--context-chip-accent:var(--context-chip-pr-merged)]",
+  "pr-closed": "[--context-chip-accent:var(--context-chip-pr-closed)]",
   unresolved: "[--context-chip-accent:currentColor]",
 };
 

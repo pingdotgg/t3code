@@ -135,6 +135,10 @@ import {
   reviewCommentRangeText,
   reviewCommentSectionText,
 } from "../panel/reviewCommentContext.ts";
+import {
+  pullRequestChipKind,
+  pullRequestChipLabel,
+} from "../pullRequest/pullRequestContextChip.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
 import { ArtifactTemplate, CODEX_DIRECTIVE_CANDIDATE } from "../../lib/markdown/codexDirectives.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
@@ -1363,6 +1367,19 @@ function renderUserMessage(
         ...plain,
         ariaLabel: m(msg`${{ label: reviewLabel(m, chip) }}. Show details`),
         pressable: true,
+      };
+    }
+    // apps/web's PullRequestChip: a press opens the pull request, a rest shows its card.
+    const pullRequest = chip.review?.pullRequest;
+    if (chip.kind === "review-comment" && pullRequest !== undefined) {
+      const kind = pullRequestChipKind(pullRequest);
+      return {
+        ...plain,
+        kind,
+        icon: kind,
+        ariaLabel: pullRequestChipLabel(pullRequest, label, m),
+        pressable: true,
+        pullRequest,
       };
     }
     return {
@@ -4691,6 +4708,10 @@ const timelineRowCommonUpdate = defineCommonUpdate({
         }
         if (chip.kind === "thread" && chip.threadId !== null) {
           return $.emit(TimelineRowEvents.RequestedOpenThread({ threadId: chip.threadId }));
+        }
+        const pullRequest = chip.review?.pullRequest;
+        if (pullRequest !== undefined) {
+          return $.emit(TimelineRowEvents.RequestedOpenChangeRequest({ url: pullRequest.url }));
         }
         const attachmentId = chip.attachmentId;
         if (attachmentId === null) return $;

@@ -5,6 +5,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { textDirection } from "@t3tools/shared/textDirection";
 import {
   EnvironmentId,
+  PullRequestContextMetadata,
   ThreadId,
   type PullRequestActor,
   type PullRequestSummary,
@@ -13,9 +14,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { CircleCheck, CircleX, MessageSquare } from "lucide";
+import { ArrowRight, CircleCheck, CircleX, MessageSquare } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import type { ShellState } from "../../model.ts";
@@ -28,7 +29,12 @@ import { LiveShells } from "../../queries/LiveShells.ts";
 import { CachedPullRequestSummary } from "../../queries/LivePullRequestSummary.ts";
 import { Badge, LucideIcon, PreviewCard } from "../../ui/index.ts";
 import { interleave, part as slot } from "../workflows/workflowUi.ts";
-import { ActorAvatar, PullRequestStateGlyph, pullRequestStateLabel } from "./presentation.ts";
+import {
+  ActorAvatar,
+  PullRequestStateGlyph,
+  pullRequestStateLabel,
+  pullRequestStateTone,
+} from "./presentation.ts";
 import {
   linkNamesSubject,
   type PullRequestLinkSubject,
@@ -147,7 +153,10 @@ const Props = Schema.Struct({
   url: Schema.String,
   /** The hovered link's element id, which the card sits against. */
   anchorId: Schema.String,
-  environmentId: EnvironmentId,
+  /** Absent where no host can be asked, such as a shared thread's page. */
+  environmentId: Schema.optional(EnvironmentId),
+  /** A pull request chip's own details, which show when its preview can't (apps/web `fallback`). */
+  details: Schema.optional(PullRequestContextMetadata),
   /** The message's thread, whose project names a pull request on a host without a repository. */
   threadId: Schema.optional(ThreadId),
 });
@@ -167,7 +176,8 @@ const PullRequestLinkCardBase = Html.component({
   queries: {
     shell: {
       query: LiveShells,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
+      args: ({ props }) =>
+        props.environmentId === undefined ? undefined : { environmentId: props.environmentId },
       restore: false,
     },
     preview: {
@@ -221,11 +231,39 @@ const PullRequestLinkCardBase = Html.component({
           )
         : { ...preview, createdAt: Option.some(preview.createdAt) };
     if (card === null) {
-      // apps/web: a link no project can read, or whose preview failed, shows its URL instead.
+      const failed = AsyncResult.isFailure(h.queries.preview);
+      // apps/web: a link no project can read shows its URL, and a chip its details, as a tooltip;
+      // a failed preview shows the chip's details in the card, or else the URL.
       const unreadable =
-        AsyncResult.isFailure(h.queries.preview) ||
+        h.props.environmentId === undefined ||
         (shell !== null && targetOf(h.props, shell) === null);
-      return unreadable
+      const details = h.props.details;
+      if (details !== undefined && (failed || unreadable)) {
+        return PreviewCard.Root(h, {
+          key: `pull-request-details:${h.props.anchorId}`,
+          props: {
+            open: true,
+            anchor: h.props.anchorId,
+            side: unreadable ? "top" : "bottom",
+            align: "center",
+            sideOffset: 4,
+          },
+          onEmit: (event) =>
+            event._tag === "RequestedClose" ? Message.RequestedClose() : undefined,
+          view: (previewCard) => {
+            const content = ContextDetails(h, details, messagesFor(h.reads.i18n.locale));
+            return h.div.class("contents").children(
+              unreadable
+                ? PreviewCard.TooltipContent(h, previewCard, { children: [content] })
+                : PreviewCard.Content(h, previewCard, {
+                    popupClass: "w-80 max-w-[calc(100vw-2rem)]",
+                    children: [content],
+                  }),
+            );
+          },
+        });
+      }
+      return failed || unreadable
         ? LinkUrlTooltip(h, {
             url: h.props.url,
             anchorId: h.props.anchorId,
@@ -354,8 +392,46 @@ function cachedFace(
   return null;
 }
 
+/** apps/web's PullRequestContextDetails: what a pull request chip carries of its pull request. */
+function ContextDetails<Msg>(h: Html.H<Msg>, details: PullRequestContextMetadata, m: M) {
+  // A context chip carries the change request's URL alone, so the URL names its host.
+  const singular = (
+    sourceControlClients.findByChangeRequestUrl(details.url) ?? sourceControlClients.get(undefined)
+  ).changeRequest.singular;
+  const term = singular === "merge request" ? "mr" : singular === "change request" ? "cr" : "other";
+  return h.div
+    .class("max-w-80 space-y-1 overflow-hidden py-0.5 text-left")
+    .children(
+      h.div
+        .class("flex items-center gap-1.5 text-xs font-medium")
+        .children(
+          PullRequestStateGlyph(h, details, m, 14),
+          h.span
+            .class("text-foreground")
+            .children(
+              m(
+                msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} #${{ number: details.number }}`,
+              ),
+            ),
+          h.span
+            .class(pullRequestStateTone(details.state, details.isDraft))
+            .children(pullRequestStateLabel(details.state, details.isDraft, m)),
+        ),
+      h.div.class("wrap-break-word text-foreground").children(details.title),
+      h.div
+        .class("flex min-w-0 items-center gap-1 text-secondary-label text-3xs")
+        .children(
+          h.code.class("truncate").children(details.headBranch),
+          LucideIcon(h, ArrowRight, { size: 12 })
+            .attr("class", "size-3 shrink-0")
+            .attr("aria-hidden", "true"),
+          h.code.class("truncate").children(details.baseBranch),
+        ),
+    );
+}
+
 function targetOf(props: typeof Props.Type, state: ShellState | null) {
-  if (state === null) return null;
+  if (state === null || props.environmentId === undefined) return null;
   const url = sourceControlClients.changeRequestUrlFromReferenceAutolink(props.url) ?? props.url;
   return resolvePullRequestPreviewTarget({
     environmentId: props.environmentId,
