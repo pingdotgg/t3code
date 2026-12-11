@@ -7791,6 +7791,7 @@
   "b45794e76c7f37f1": ["Arbeitsbereichspanel: ", ["title"]],
   "d9175a848697d7aa": "Arbeitsbereichspanel",
   "e11629372e332e53": "Ansicht zum Panel hinzufügen",
+  "b7d923328bbaa631": ["Ansicht zum Panel hinzufügen (", ["shortcut"], ")"],
   "eb2279b8e7b7659f": "Panel-Tabs scrollen",
   "0a4d897ac2f3206b": "Tabs nach links scrollen",
   "325de97987514769": "Tabs nach rechts scrollen",
@@ -23369,5 +23370,8 @@
     },
     " kann keine Kopplungscodes erstellen."
   ],
-  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden"
+  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
+  "fd57ce952a2aa416": "optional",
+  "22061727f95c9104": "Gate-Skript",
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet."
 }

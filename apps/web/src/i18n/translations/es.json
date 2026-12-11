@@ -7729,6 +7729,7 @@
   "b45794e76c7f37f1": ["Panel de trabajo: ", ["title"]],
   "d9175a848697d7aa": "Panel de trabajo",
   "e11629372e332e53": "Añadir vista al panel",
+  "b7d923328bbaa631": ["Añadir vista al panel (", ["shortcut"], ")"],
   "eb2279b8e7b7659f": "Desplazar pestañas del panel",
   "0a4d897ac2f3206b": "Desplazar pestañas a la izquierda",
   "325de97987514769": "Desplazar pestañas a la derecha",
@@ -23299,5 +23300,8 @@
     },
     " no puede crear códigos de emparejamiento."
   ],
-  "906ff163a619191c": "Usar un código de emparejamiento en su lugar"
+  "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
+  "fd57ce952a2aa416": "opcional",
+  "22061727f95c9104": "Script de control",
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
 }
