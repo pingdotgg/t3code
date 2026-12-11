@@ -82,3 +82,15 @@ describe("resolveTimelineMinimapPreview", () => {
     );
   });
 });
+
+describe("resolveTimelineMinimapPreview inline HTML the chat unwraps", () => {
+  it("runs the text inside u, mark and small together, as the reply shows it", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "<mark>**Note**: run</mark> <u>`vp test`.</u> <small>See *docs*.</small>",
+    });
+    expect(preview?.assistantText).toBe("Note: run vp test. See docs.");
+  });
+});
