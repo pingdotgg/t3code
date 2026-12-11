@@ -33,7 +33,7 @@ interface MinimapTurn {
 const turnsCache = new WeakMap<ReadonlyArray<ThreadRow>, ReadonlyArray<MinimapTurn>>();
 
 /** apps/web timelineMinimapItems: each user turn with the final reply that followed it. */
-function minimapTurns(rows: ReadonlyArray<ThreadRow>): ReadonlyArray<MinimapTurn> {
+export function minimapTurns(rows: ReadonlyArray<ThreadRow>): ReadonlyArray<MinimapTurn> {
   const cached = turnsCache.get(rows);
   if (cached !== undefined) return cached;
   const turns: Array<{ id: string; userText: string; assistantText: string }> = [];
@@ -43,7 +43,7 @@ function minimapTurns(rows: ReadonlyArray<ThreadRow>): ReadonlyArray<MinimapTurn
       turns.push({ id: row.id, userText: text, assistantText: "" });
     } else if (row._tag === "AssistantMessage") {
       const turn = turns.at(-1);
-      if (turn !== undefined) turn.assistantText = row.text;
+      if (turn !== undefined && /\S/.test(row.text)) turn.assistantText = row.text;
     }
   }
   turnsCache.set(rows, turns);
