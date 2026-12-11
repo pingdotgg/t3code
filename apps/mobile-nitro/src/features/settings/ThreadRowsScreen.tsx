@@ -17,6 +17,7 @@ import {
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowItemForm,
+  type SidebarRowItemId,
   type SidebarRowLayout,
   type SidebarRowLine,
   type SidebarRowToken,
@@ -67,7 +68,19 @@ const SKETCH_LINE_SLOTS = [
   { name: "details", width: 60 },
 ] as const;
 
-function formLabel(form: SidebarRowItemForm, m: MessageResolver): string {
+function formLabel(form: SidebarRowItemForm, id: SidebarRowItemId, m: MessageResolver): string {
+  if (id === "time" && form === "compact") {
+    return m(
+      msg({
+        context: "thread status shown as its icon and timer, without its name",
+      })`Icon and time`,
+    );
+  }
+  if (id === "time" && form === "wide") {
+    return m(
+      msg({ context: "thread status shown with its icon, name and timer" })`Icon, status and time`,
+    );
+  }
   switch (form) {
     case "truncate":
       return m(msg("One line"));
@@ -253,7 +266,7 @@ export function ThreadRowsScreen() {
       for (const form of forms) {
         items.push({
           id: `form:${form}`,
-          title: formLabel(form, m),
+          title: formLabel(form, token.id, m),
           group: "form",
           on: (token.form ?? forms[0]) === form,
         });

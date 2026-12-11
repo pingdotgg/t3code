@@ -1376,6 +1376,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
+  const statusLabelHidden = (["top", "middle", "bottom", "hidden"] as const).some((line) =>
+    props.layout[line].some((token) => token.id === "time" && token.form === "compact"),
+  );
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1678,7 +1681,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
           >
             <AlarmClockIcon aria-hidden className="size-4 shrink-0" />
-            <span role="status">{topStatus.label}</span>
+            <span role="status" className={cn(statusLabelHidden && "sr-only")}>
+              {topStatus.label}
+            </span>
           </button>
         }
         label={
@@ -1693,7 +1698,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {/* Not a live region: a collapsed sidebar is inert, so
             BackgroundThreadAnnouncer and the open thread's
             timeline speak status changes instead. */}
-        {topStatus.label}
+        {statusLabelHidden ? <span className="sr-only">{topStatus.label}</span> : topStatus.label}
         {status === "preparing" || status === "working" ? (
           <span aria-hidden>
             <WorkingDuration

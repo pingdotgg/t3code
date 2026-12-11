@@ -515,9 +515,17 @@ function ItemFormSheet(props: {
   const formLabel = (form: SidebarRowItemForm) => {
     switch (form) {
       case "compact":
-        return gt`Icon only`;
+        return props.token.id === "time"
+          ? gt({
+              context: "thread status shown as its icon and timer, without its name",
+            })`Icon and time`
+          : gt`Icon only`;
       case "wide":
-        return gt`Icon and name`;
+        return props.token.id === "time"
+          ? gt({
+              context: "thread status shown with its icon, name and timer",
+            })`Icon, status and time`
+          : gt`Icon and name`;
       case "truncate":
         return gt({ context: "thread title stays on one line" })`One line`;
       case "wrap":
