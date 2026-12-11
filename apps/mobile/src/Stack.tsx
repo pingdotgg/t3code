@@ -518,7 +518,7 @@ function RootStackLayout(props: {
       routeDraftId={routeDraftId}
     >
       <HardwareKeyboardCommandProvider pathname={pathname}>
-        <ShowcaseReadyMarker />
+        {process.env.EXPO_PUBLIC_SHOWCASE === "1" && <ShowcaseReadyMarker />}
         <SettingsEnvironmentFilterProvider open={settingsOpen}>
           <WorkspaceConnectionStatusProvider>
             <AndroidWorkspaceTabsProvider state={props.state}>
