@@ -98,7 +98,15 @@ it.effect("cancellation rejects late consent and permits another login", () =>
     const { controller, started, phase } = yield* makeHarness;
     const state = yield* controller.start("owner");
     yield* Deferred.await(started);
+    const before = yield* controller.credentialGeneration!;
+    const external = yield* controller.externalChanges!.pipe(
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* controller.reportExternalChange!;
     yield* controller.cancel("owner", state.flowId!);
+    assert.notStrictEqual(yield* controller.credentialGeneration!, before);
+    assert.isTrue(Option.isSome(yield* Fiber.join(external)));
     assert.strictEqual((yield* phase("cancelled")).phase, "cancelled");
     assert.isTrue(
       (yield* controller.respond!("owner", {
@@ -450,13 +458,7 @@ it.effect(
   "an outside account change while idle stops sessions still starting and moves the credential generation",
   () =>
     Effect.gen(function* () {
-      const controller = yield* ProviderAuthFlow.make({
-        instanceId,
-        credentialBinding: { owner: "t3", key: "external-idle" },
-        methods: Effect.succeed([method]),
-        authenticate: () => Effect.void,
-        logout: Effect.void,
-      });
+      const { controller } = yield* makeHarness;
       let closed = false;
       yield* controller.withAccess!(
         Effect.addFinalizer(() =>

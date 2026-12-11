@@ -897,58 +897,21 @@ it.layer(layerTest)("CodexDriver", (it) => {
   );
 });
 
-const accountA = (workspaceId?: string): CodexAccount => ({
-  key: "chatgpt|a@example.com|",
-  workspaceId,
-});
-const accountB: CodexAccount = { key: "chatgpt|b@example.com|", workspaceId: "ws-b" };
-const apiKey = (digest: string): CodexAccount => ({
-  key: `apiKey||${digest}`,
-  workspaceId: undefined,
-});
+const accountA = (identity?: string): CodexAccount => ({ key: "chatgpt|a@example.com", identity });
+const accountB: CodexAccount = { key: "chatgpt|b@example.com", identity: "ws-b" };
+const apiKey = (identity?: string): CodexAccount => ({ key: "apiKey|", identity });
 
-it.each<{ name: string; checks: ReadonlyArray<CodexAccount | null | undefined>; reports: number }>([
-  {
-    name: "a workspace found once its probe recovers",
-    checks: [accountA(), accountA("ws-1")],
-    reports: 0,
-  },
-  {
-    name: "a workspace missing after one probe failed",
-    checks: [accountA("ws-1"), accountA(), accountA("ws-1")],
-    reports: 0,
-  },
-  {
-    name: "a different workspace after a failed probe",
-    checks: [accountA("ws-1"), accountA(), accountA("ws-2")],
-    reports: 1,
-  },
-  {
-    name: "signing out and in to another account",
-    checks: [accountA("ws-1"), null, accountB],
-    reports: 2,
-  },
-  {
-    name: "a failed check between the same account",
-    checks: [accountA("ws-1"), undefined, accountA("ws-1")],
-    reports: 0,
-  },
-  {
-    name: "signing out and back in to the same account",
-    checks: [accountA("ws-1"), null, null, accountA("ws-1")],
-    reports: 1,
-  },
-  {
-    name: "a rotated API key",
-    checks: [apiKey("one"), apiKey("one"), apiKey("two")],
-    reports: 1,
-  },
-  {
-    name: "starting signed out",
-    checks: [null, accountA("ws-1")],
-    reports: 0,
-  },
-])("Codex account checks release sessions $reports times for $name", ({ checks, reports }) => {
+it.each([
+  ["workspace probe recovers", [accountA(), accountA("ws-1")], 0],
+  ["workspace probe fails once", [accountA("ws-1"), accountA(), accountA("ws-1")], 0],
+  ["workspace changes after a failed probe", [accountA("ws-1"), accountA(), accountA("ws-2")], 1],
+  ["sign out and in to another account", [accountA("ws-1"), null, accountB], 2],
+  ["failed check between the same account", [accountA("ws-1"), undefined, accountA("ws-1")], 0],
+  ["sign out and back in to the same account", [accountA("ws-1"), null, null, accountA("ws-1")], 1],
+  ["rotated API key", [apiKey("one"), apiKey("one"), apiKey("two")], 1],
+  ["unreadable API key", [apiKey("one"), apiKey(), apiKey("one")], 0],
+  ["starting signed out", [null, accountA("ws-1")], 0],
+] as const)("Codex account checks: %s", (_, checks, reports) => {
   let state = initialCodexAccountState;
   let changes = 0;
   for (const account of checks) {

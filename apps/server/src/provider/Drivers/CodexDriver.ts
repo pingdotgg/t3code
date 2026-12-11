@@ -90,18 +90,8 @@ const DRIVER_KIND = ProviderDriverKind.make("codex");
 
 export interface CodexAccount {
   readonly key: string;
-  readonly workspaceId: string | undefined;
-}
-
-// The workspace comes from the usage probe, which can fail on its own, so a missing one is
-// unknown rather than different.
-function codexAccountChanged(previous: CodexAccount, current: CodexAccount): boolean {
-  return (
-    previous.key !== current.key ||
-    (previous.workspaceId !== undefined &&
-      current.workspaceId !== undefined &&
-      previous.workspaceId !== current.workspaceId)
-  );
+  /** Workspace id or API key digest. A failed probe leaves the last known value intact. */
+  readonly identity: string | undefined;
 }
 
 export interface CodexAccountState {
@@ -127,17 +117,16 @@ export function nextCodexAccountState(
   }
   const previous = state.sessionAccount;
   const sameKey = previous?.key === current.key;
+  const sessionAccount = sameKey && current.identity === undefined ? previous : current;
   return {
-    state: {
-      sessionAccount:
-        sameKey && current.workspaceId === undefined
-          ? { ...current, workspaceId: previous.workspaceId }
-          : current,
-      signedIn: true,
-    },
-    release: previous !== undefined && codexAccountChanged(previous, current),
+    state: { sessionAccount, signedIn: true },
+    release:
+      previous !== undefined &&
+      (!sameKey ||
+        (previous.identity !== undefined && previous.identity !== sessionAccount.identity)),
   };
 }
+
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
 
 function codexStandaloneHome(commandPath: string): string | null {
@@ -553,16 +542,17 @@ export const CodexDriver: ProviderDriver<
       Effect.flatMap((key) =>
         Option.isSome(key) && key.value.OPENAI_API_KEY
           ? digest.digestHex(Digest.sha256, new TextEncoder().encode(key.value.OPENAI_API_KEY))
-          : Effect.succeed(""),
+          : Effect.undefined,
       ),
-      Effect.orElseSucceed(() => ""),
+      Effect.orElseSucceed(() => undefined),
     );
     // Null when signed out; undefined when the check failed, which confirms no change.
     const accountOf = Effect.fnUntraced(function* (provider: ServerProvider) {
       if (provider.auth.status === "unknown") return undefined;
       if (provider.auth.status !== "authenticated") return null;
       const { type, email, workspaceId } = provider.auth;
-      return { key: [type, email, yield* apiKeyDigest].join("|"), workspaceId };
+      const identity = type === "apiKey" ? yield* apiKeyDigest : workspaceId;
+      return { key: [type, email].join("|"), identity };
     });
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(

@@ -113,6 +113,19 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
     credentialGeneration += 1;
     return closeAll(startingSessions);
   });
+  const notifyExternalChange = stopStartingSessions.pipe(
+    Effect.andThen(PubSub.publish(externalChanges, undefined)),
+    Effect.asVoid,
+  );
+  // A successful operation releases sessions itself. A cancelled or failed login must still
+  // honor an outside account change observed while waiting for the user.
+  let pendingExternalChange = false;
+  const finishOperation = (succeeded: boolean) => {
+    operation = "idle";
+    const notify = pendingExternalChange && !succeeded;
+    pendingExternalChange = false;
+    return notify ? notifyExternalChange : Effect.void;
+  };
   const publish = (flow: Flow, patch: Partial<ProviderAuthState>) =>
     Effect.suspend(() =>
       active === flow
@@ -188,7 +201,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       yield* lock.withPermit(
         Effect.gen(function* () {
           yield* SubscriptionRef.set(snapshot, { owner: null, state });
-          operation = "idle";
+          yield* finishOperation(Exit.isSuccess(result));
         }),
       );
       if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);
@@ -233,12 +246,11 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
     isChangingCredentials: Effect.sync(() => operation !== "idle"),
     credentialGeneration: Effect.sync(() => credentialGeneration),
     externalChanges: Stream.fromPubSub(externalChanges),
-    // A change seen while a sign-in here runs is that sign-in's own write, which stops sessions.
-    reportExternalChange: Effect.suspend(() =>
-      operation === "idle"
-        ? stopStartingSessions.pipe(Effect.andThen(PubSub.publish(externalChanges, undefined)))
-        : Effect.void,
-    ).pipe(Effect.asVoid),
+    reportExternalChange: Effect.suspend(() => {
+      if (operation === "idle") return notifyExternalChange;
+      pendingExternalChange = true;
+      return Effect.void;
+    }),
     withAccess: (task) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -398,7 +410,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                         : failureMessage(result.cause),
                     });
                     active = undefined;
-                    operation = "idle";
+                    yield* finishOperation(Exit.isSuccess(result));
                   }),
                 );
               }),
@@ -496,7 +508,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       );
       if (flow.responseFiber) yield* Fiber.interrupt(flow.responseFiber);
       if (flow.fiber) yield* Fiber.interrupt(flow.fiber);
-      operation = "idle";
+      yield* finishOperation(false);
       return snapshot.value.state;
     }, Effect.uninterruptible),
     logout: Effect.fn("providerAuthFlow.logout")(function* (stopSessions) {
@@ -535,7 +547,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       yield* lock.withPermit(
         Effect.gen(function* () {
           yield* SubscriptionRef.set(snapshot, { owner: null, state });
-          operation = "idle";
+          yield* finishOperation(Exit.isSuccess(result));
         }),
       );
       if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);
