@@ -154,6 +154,7 @@ export const make = Effect.gen(function* () {
             latestTs: newer(conversation.latestTs),
             // Slack marks your own message read as you post it.
             lastReadTs: newer(conversation.lastReadTs),
+            unreadCount: conversation.unreadCount === null ? null : 0,
             updatedAt: now,
           },
         ]);

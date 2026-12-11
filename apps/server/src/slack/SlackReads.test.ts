@@ -56,6 +56,9 @@ type TestBody = (
   SlackStore.SlackStore | Scope.Scope
 >;
 
+// An unexpected success fails the test as a defect.
+const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flip(effect).pipe(Effect.orDie);
+
 const withDatabase = (body: TestBody) =>
   Effect.gen(function* () {
     const failures = yield* Queue.unbounded<void>();
@@ -281,8 +284,7 @@ describe("SlackReads.listConversations from the local copy", () => {
         ...fetched,
         stale: true,
       });
-    }),
-  );
+    }));
 
   test("refreshes a restarted server's tab behind its stored rows and publishes the new list", () =>
     Effect.gen(function* () {
@@ -305,8 +307,7 @@ describe("SlackReads.listConversations from the local copy", () => {
         adaRow,
       ]);
       expect(restarted.argsOf("slack_search")).toHaveLength(1);
-    }),
-  );
+    }));
 
   test("serves a fresh tab for five minutes, then returns it stale and publishes the refresh", () =>
     Effect.gen(function* () {
@@ -337,8 +338,7 @@ describe("SlackReads.listConversations from the local copy", () => {
         ["DADA@30.000000", "Back from lunch"],
       ]);
       expect(argsOf("slack_search")).toHaveLength(2);
-    }),
-  );
+    }));
 
   it.effect.each([
     { failure: "the search budget is spent", searches: 1 },
@@ -384,19 +384,17 @@ describe("SlackReads.listConversations from the local copy", () => {
         slack_search: () => Effect.succeed({ results: { messages: [] } }),
       });
       yield* spend(budget, 10);
-      const error = yield* Effect.flip(reads.listConversations({ tab: "channels" }));
+      const error = yield* failure(reads.listConversations({ tab: "channels" }));
       expect(error).toMatchObject({ reason: "rate-limited", retryAfterSeconds: 60 });
       expect(argsOf("slack_search")).toHaveLength(0);
       expect(Option.isNone((yield* store.listEntries("channels")).fetchedAt)).toBe(true);
-    }),
-  );
+    }));
 
   test("fails a never-fetched tab with Slack's error when Slack is unreachable", () =>
     Effect.gen(function* () {
       const { reads } = yield* setup(offline);
-      expect(yield* Effect.flip(reads.listConversations({ tab: "dms" }))).toBe(unavailable);
-    }),
-  );
+      expect(yield* failure(reads.listConversations({ tab: "dms" }))).toBe(unavailable);
+    }));
 
   test("pauses the budget for Slack's retry-after when Slack rate-limits a search", () =>
     Effect.gen(function* () {
@@ -409,13 +407,12 @@ describe("SlackReads.listConversations from the local copy", () => {
         ...directoryHandlers,
         slack_search: () => Effect.fail(upstream),
       });
-      expect(yield* Effect.flip(reads.listConversations({ tab: "threads" }))).toBe(upstream);
-      expect(yield* Effect.flip(budget.acquire)).toMatchObject({
+      expect(yield* failure(reads.listConversations({ tab: "threads" }))).toBe(upstream);
+      expect(yield* failure(budget.acquire)).toMatchObject({
         reason: "rate-limited",
         retryAfterSeconds: 30,
       });
-    }),
-  );
+    }));
 
   test("retries a group-DM search refused for scope once with DMs only", () =>
     Effect.gen(function* () {
@@ -433,8 +430,7 @@ describe("SlackReads.listConversations from the local copy", () => {
         { query: "*", channel_types: ["im", "mpim"], sort: "timestamp", limit: 20 },
         { query: "*", channel_types: ["im"], sort: "timestamp", limit: 20 },
       ]);
-    }),
-  );
+    }));
 
   test("flips a DM row to read after markSeen without calling Slack", () =>
     Effect.gen(function* () {
@@ -451,8 +447,7 @@ describe("SlackReads.listConversations from the local copy", () => {
         { ...adaRow, unread: false, unreadCount: 0 },
       ]);
       expect(calls.length).toBe(before);
-    }),
-  );
+    }));
 
   test("shares one search between concurrent lists of a never-fetched tab", () =>
     Effect.gen(function* () {
@@ -472,8 +467,7 @@ describe("SlackReads.listConversations from the local copy", () => {
       expect((yield* Fiber.join(first)).rows).toStrictEqual([adaRow]);
       expect((yield* Fiber.join(second)).rows).toStrictEqual([adaRow]);
       expect(argsOf("slack_search")).toHaveLength(1);
-    }),
-  );
+    }));
 
   test("ignores list invalidations, since live events write into the local copy", () =>
     Effect.gen(function* () {
@@ -485,8 +479,7 @@ describe("SlackReads.listConversations from the local copy", () => {
       yield* reads.invalidate(["dms", "threads", "channels"]);
       expect((yield* reads.listConversations({ tab: "dms" })).stale).toBe(false);
       expect(argsOf("slack_search")).toHaveLength(1);
-    }),
-  );
+    }));
 
   it.effect.each([
     { name: "another user", steps: [{ userId: otherUser, teamId: team }], cleared: true },
@@ -564,8 +557,7 @@ describe("SlackReads.listConversations from the local copy", () => {
         { channelId: "DADA", sortTs: "10.000000" },
       ]);
       expect(argsOf("slack_search")).toHaveLength(2);
-    }),
-  );
+    }));
 });
 
 describe("SlackReads.listConversations threads", () => {
@@ -680,8 +672,7 @@ describe("SlackReads.listConversations threads", () => {
       expect(
         (yield* reads.listConversations({ tab: "threads" })).rows.map((row) => row.unread),
       ).toStrictEqual([false, false]);
-    }),
-  );
+    }));
 
   test("reads only each thread's parent on a refresh once its last reply is stored", () =>
     Effect.gen(function* () {
@@ -699,8 +690,7 @@ describe("SlackReads.listConversations threads", () => {
           { channel_id: "CINCIDENTS", thread_ts: "200.000000", limit: 1, resolve_names: true },
         ]),
       );
-    }),
-  );
+    }));
 
   test("keeps the newest fifteen threads", () =>
     Effect.gen(function* () {
@@ -720,8 +710,7 @@ describe("SlackReads.listConversations threads", () => {
         Array.from({ length: 15 }, (_, index) => `${16 - index}.000000`),
       );
       expect(argsOf("slack_get_thread_replies")).toHaveLength(15);
-    }),
-  );
+    }));
 });
 
 describe("SlackReads.listConversations channels", () => {
@@ -764,8 +753,7 @@ describe("SlackReads.listConversations channels", () => {
           .map((args) => (args as { readonly channel_id: string }).channel_id)
           .sort(),
       ).toStrictEqual(["CDEPLOYS", "CINCIDENTS", "GLEGACY", "GMPIM", "GPRIVATE"]);
-    }),
-  );
+    }));
 
   test("looks up at most four conversations at once", () =>
     Effect.gen(function* () {
@@ -800,8 +788,7 @@ describe("SlackReads.listConversations channels", () => {
       yield* Deferred.succeed(release, undefined);
       expect((yield* Fiber.join(pending)).rows).toHaveLength(8);
       expect(peak).toBe(4);
-    }),
-  );
+    }));
 
   test("keeps the twenty most recent channels", () =>
     Effect.gen(function* () {
@@ -815,8 +802,7 @@ describe("SlackReads.listConversations channels", () => {
       const { rows } = yield* reads.listConversations({ tab: "channels" });
       expect(rows).toHaveLength(20);
       expect(rows.at(-1)?.ref).toStrictEqual({ channelId: "C002" });
-    }),
-  );
+    }));
 });
 
 describe("SlackReads.search", () => {
@@ -867,8 +853,7 @@ describe("SlackReads.search", () => {
           limit: 20,
         },
       ]);
-    }),
-  );
+    }));
 
   test("spends the search budget and never caches results", () =>
     Effect.gen(function* () {
@@ -877,13 +862,12 @@ describe("SlackReads.search", () => {
       yield* reads.search({ query: "deploy" });
       expect(argsOf("slack_search")).toHaveLength(2);
       yield* spend(budget, 8);
-      expect(yield* Effect.flip(reads.search({ query: "deploy" }))).toMatchObject({
+      expect(yield* failure(reads.search({ query: "deploy" }))).toMatchObject({
         reason: "rate-limited",
         retryAfterSeconds: 60,
       });
       expect(argsOf("slack_search")).toHaveLength(2);
-    }),
-  );
+    }));
 });
 
 const storedMessage = (
@@ -980,11 +964,7 @@ describe("SlackReads.readConversation from the local copy", () => {
           { name: "tada", count: 2, mine: true },
           { name: "eyes", count: 1, mine: false },
         ],
-        replyPeople: [
-          ben,
-          ada,
-          { id: "UCASEY", name: "Casey", isBot: false },
-        ],
+        replyPeople: [ben, ada, { id: "UCASEY", name: "Casey", isBot: false }],
         files: [],
       });
       expect(page.nextCursor).toBe("local:11.000000");
@@ -1022,8 +1002,7 @@ describe("SlackReads.readConversation from the local copy", () => {
       expect(tsList(yield* reads.readConversation({ channelId: deploys })).at(-1)).toBe(
         "61.000000",
       );
-    }),
-  );
+    }));
 
   test("reads through to Slack past the oldest stored message without storing messages older than thirty days", () =>
     Effect.gen(function* () {
@@ -1079,8 +1058,7 @@ describe("SlackReads.readConversation from the local copy", () => {
         latest: recent,
       });
       expect(yield* storedTs).toStrictEqual([withinWindow, recent]);
-    }),
-  );
+    }));
 
   test("stores a first read and backfills older history behind it", () =>
     Effect.gen(function* () {
@@ -1116,8 +1094,7 @@ describe("SlackReads.readConversation from the local copy", () => {
           (message) => message.ts,
         ),
       ).toStrictEqual(["5.000000", "10.000000", "20.000000", "30.000000"]);
-    }),
-  );
+    }));
 });
 
 describe("SlackReads.readConversation first read", () => {
@@ -1161,7 +1138,7 @@ describe("SlackReads.readConversation first read", () => {
   ])("fails not-found when $label", ({ handlers, input }) =>
     Effect.gen(function* () {
       const { reads } = yield* setup(handlers);
-      const error = yield* Effect.flip(reads.readConversation(input));
+      const error = yield* failure(reads.readConversation(input));
       expect(error.reason).toBe("not-found");
     }).pipe(Effect.provide(database)),
   );
@@ -1172,10 +1149,9 @@ describe("SlackReads.readConversation first read", () => {
         ...readHandlers,
         slack_get_channel_info: () => Effect.fail(channelNotFound),
       });
-      yield* Effect.flip(reads.readConversation({ channelId: deploys }));
+      yield* failure(reads.readConversation({ channelId: deploys }));
       expect(argsOf("slack_get_channel_history")).toHaveLength(0);
-    }),
-  );
+    }));
 
   test("returns a channel oldest first with only messages newer than after", () =>
     Effect.gen(function* () {
@@ -1197,8 +1173,7 @@ describe("SlackReads.readConversation first read", () => {
       expect(seen.messages).toStrictEqual([]);
       expect(seen.unread).toBe(false);
       expect(seen.seenTs).toBe("30.000000");
-    }),
-  );
+    }));
 
   it.effect.each([
     {
@@ -1313,8 +1288,7 @@ describe("SlackReads.readConversation first read", () => {
       expect(argsOf("slack_get_thread_replies")).toStrictEqual([
         { channel_id: "CDEPLOYS", thread_ts: "100.000000", limit: 50, resolve_names: true },
       ]);
-    }),
-  );
+    }));
 });
 
 describe("SlackReads.searchWithBudget", () => {
@@ -1349,7 +1323,6 @@ describe("SlackReads.searchWithBudget", () => {
           sort: "timestamp",
         },
       ]);
-      expect(yield* Effect.flip(budget.acquire)).toMatchObject({ reason: "rate-limited" });
-    }),
-  );
+      expect(yield* failure(budget.acquire)).toMatchObject({ reason: "rate-limited" });
+    }));
 });

@@ -589,7 +589,7 @@ const stored = (overrides: Partial<SlackStoredMessage> = {}): SlackStoredMessage
   fetchedAt: 5,
   ...overrides,
 });
-const adaWithPhoto = { id: "UADA", name: "Ada Park", isBot: false, avatarUrl: photo };
+const adaWithPhoto = { ...author, avatarUrl: photo };
 
 describe("Slack stored records", () => {
   it("stores a history message with its bot marker, reactions, replies, edit and files", () => {
@@ -607,7 +607,10 @@ describe("Slack stored records", () => {
           reply_count: 2,
           reply_users: ["UADA", "UBEN"],
           latest_reply: "10.000003",
-          reactions: [{ name: "tada", count: 2, users: ["UADA"] }, { name: "eyes", count: 1 }],
+          reactions: [
+            { name: "tada", count: 2, users: ["UADA"] },
+            { name: "eyes", count: 1 },
+          ],
           edited: { ts: "10.000002" },
           files: [{ name: "log.txt", permalink: "https://example.slack.com/files/F1" }, {}],
         },
@@ -797,8 +800,11 @@ describe("Slack stored records", () => {
       degraded: false,
     });
     expect(
-      conversationInfoFromStored(channelId, { ...dm, kind: "channel", name: "deploys", topic: "Ship" }, people)
-        .summary.name,
+      conversationInfoFromStored(
+        channelId,
+        { ...dm, kind: "channel", name: "deploys", topic: "Ship" },
+        people,
+      ).summary.name,
     ).toBe("deploys");
   });
 });

@@ -417,7 +417,23 @@ function SlackConversationReaderBody({
             }}
           />
         );
-      default:
+      case "unavailable":
+        return (
+          <ReaderMessage
+            title={gt("Couldn't load this conversation")}
+            description={gt("Slack can't be reached right now.")}
+            action={retryButton}
+          />
+        );
+      case "missing-scope":
+        return (
+          <ReaderMessage
+            title={gt("Couldn't load this conversation")}
+            description={gt("Slack hasn't given RuCode access to read this conversation.")}
+            action={retryButton}
+          />
+        );
+      case "failed":
         return <ReaderMessage title={gt("Couldn't load this conversation")} action={retryButton} />;
     }
   };

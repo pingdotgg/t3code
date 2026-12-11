@@ -680,6 +680,26 @@ it.each(["unavailable", "failed"] as const)(
 );
 
 it.each([
+  ["unavailable", "Slack can't be reached right now."],
+  ["missing-scope", "Slack hasn't given RuCode access to read this conversation."],
+  ["failed", null],
+] as const)("gives the reason a %s read failed, with Try again", async (reason, description) => {
+  const { registry } = setup(slackFailure(reason));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Couldn't load this conversation")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  const descriptions = [
+    "Slack can't be reached right now.",
+    "Slack hasn't given RuCode access to read this conversation.",
+  ];
+  for (const text of descriptions) {
+    const shown = screen.getByText(text, { exact: true });
+    if (text === description) await expect.element(shown).toBeVisible();
+    else await expect.element(shown).not.toBeInTheDocument();
+  }
+});
+
+it.each([
   ["missing-tool", "Install the MCP gateway CLI"],
   ["unauthenticated", "mcp-gateway auth login"],
 ] as const)("shows the not-connected view for %s", async (reason, sentence) => {

@@ -269,7 +269,7 @@ export function storedConversationFromInfo(
   };
 }
 
-export function storedPersonName(person: SlackStoredPerson): string | null {
+function storedPersonName(person: SlackStoredPerson): string | null {
   return person.name?.trim() || person.displayName?.trim() || person.realName?.trim() || null;
 }
 
@@ -278,8 +278,7 @@ export function conversationInfoFromStored(
   conversation: SlackStoredConversation,
   people: StoredPeople,
 ): SlackConversationInfo {
-  const dmPerson =
-    conversation.dmUserId === null ? undefined : people.get(conversation.dmUserId);
+  const dmPerson = conversation.dmUserId === null ? undefined : people.get(conversation.dmUserId);
   const teamId = Option.getOrUndefined(decodeTeamId(conversation.teamId));
   return {
     summary: {

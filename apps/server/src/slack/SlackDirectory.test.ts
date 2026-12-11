@@ -23,6 +23,7 @@ import {
   SlackStore,
   type SlackStoredConversation,
   type SlackStoredPerson,
+  type SlackStoreError,
 } from "./SlackStore.ts";
 
 type Handlers = {
@@ -33,7 +34,11 @@ type Handlers = {
 
 const database = storeLayer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
-type Body<A = void> = () => Effect.Effect<A, unknown, SlackStore | Scope.Scope>;
+type Body<A = void> = () => Effect.Effect<
+  A,
+  SlackError | SlackStoreError,
+  SlackStore | Scope.Scope
+>;
 const test = (name: string, body: Body) =>
   it.effect(name, () => body().pipe(Effect.provide(database)));
 const testEach = <const Case>(cases: ReadonlyArray<Case>) => {
@@ -897,7 +902,9 @@ describe("SlackDirectory.conversation", () => {
             ++calls === 1 ? Effect.fail(rateLimited) : Effect.succeed(channelInfo("deploys")),
           ),
       });
-      expect(yield* Effect.flip(directory.conversation(channelId))).toBe(rateLimited);
+      expect(yield* Effect.flip(directory.conversation(channelId)).pipe(Effect.orDie)).toBe(
+        rateLimited,
+      );
       expect((yield* store.conversations([channelId])).size).toBe(0);
       expect((yield* directory.conversation(channelId)).summary.name).toBe("deploys");
     }));

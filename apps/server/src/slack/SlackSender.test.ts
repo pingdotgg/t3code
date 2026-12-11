@@ -119,7 +119,7 @@ const conversation = (id: SlackChannelId): SlackStoredConversation => ({
   teamId: TEAM,
   dmUserId: null,
   lastReadTs: OLDER,
-  unreadCount: 0,
+  unreadCount: 2,
   latestTs: OLDER,
   readable: true,
   updatedAt: 1,
@@ -185,6 +185,7 @@ describe("SlackSender", () => {
           expect((yield* store.conversations([channelId])).get(channelId)).toMatchObject({
             latestTs: POSTED,
             lastReadTs: POSTED,
+            unreadCount: 0,
           });
           expect(yield* allEntries).toEqual({
             dms: [{ tab: "dms", channelId, threadTs: null, sortTs: POSTED, reason: null }],
@@ -278,6 +279,7 @@ describe("SlackSender", () => {
           expect((yield* store.conversations([channelId])).get(channelId)).toMatchObject({
             latestTs: OLDER,
             lastReadTs: OLDER,
+            unreadCount: 2,
           });
           expect(yield* allEntries).toEqual({
             dms: [],

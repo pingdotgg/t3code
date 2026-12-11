@@ -58,7 +58,6 @@ import {
   type SlackStoreChange,
   type SlackStoredConversation,
   type SlackStoredListEntry,
-  type SlackStoredMessage,
 } from "./SlackStore.ts";
 import {
   conversationKindFromId,
@@ -67,6 +66,7 @@ import {
   rowFromHistoryMessage,
   rowFromSearchMessage,
   searchMessageText,
+  storedMessageFromHistory,
   tsAfter,
   tsBefore,
   unreadableRow,
@@ -213,36 +213,6 @@ const isNewer = (ts: SlackTs, than: string | null | undefined) => {
   const other = Option.getOrUndefined(decodeTs(than));
   return other === undefined || compareSlackTs(ts, other) > 0;
 };
-
-function storedMessage(
-  channelId: SlackChannelId,
-  message: HistoryMessage,
-  fetchedAt: number,
-): SlackStoredMessage {
-  return {
-    channelId,
-    ts: message.ts,
-    threadTs: message.thread_ts ?? null,
-    userId: message.user ?? null,
-    authorName: message.author_name?.trim() || null,
-    text: historyMessageText(message),
-    subtype: null,
-    files:
-      message.files?.map(({ name, permalink }) => ({
-        name: name ?? "",
-        ...(permalink === undefined ? {} : { permalink }),
-      })) ?? [],
-    reactions:
-      message.reactions?.map(({ name, count, users }) => ({ name, count, userIds: users ?? [] })) ??
-      [],
-    replyCount: message.reply_count ?? 0,
-    replyUserIds: message.reply_users ?? [],
-    latestReplyTs: message.latest_reply ?? null,
-    editedTs: message.edited?.ts ?? null,
-    permalink: null,
-    fetchedAt,
-  };
-}
 
 // A thread change also changes its channel, whose page shows the thread's reply summary.
 function changedConversations(
@@ -746,10 +716,13 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       const threadTs = replyThreadTs(trigger);
       const now = yield* Clock.currentTimeMillis;
       const me = (yield* SubscriptionRef.get(identity))?.userId;
-      yield* localCopy.upsertMessages([
-        ...(read.parent === undefined ? [] : [storedMessage(channel, read.parent, now)]),
-        storedMessage(channel, read.message, now),
-      ]);
+      yield* localCopy.upsertMessages(
+        [read.parent, read.message].flatMap((message) => {
+          const stored =
+            message === undefined ? undefined : storedMessageFromHistory(channel, message, now);
+          return stored === undefined ? [] : [stored];
+        }),
+      );
       if (threadTs !== undefined) {
         const member = yield* isThreadMember(trigger, threadTs, read, me);
         return yield* advanceListEntry(

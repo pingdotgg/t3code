@@ -12,6 +12,7 @@ import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -62,8 +63,8 @@ export const SLACKBOT_ID = "USLACKBOT";
 const DIRECTORY_PAGE_SIZE = 200;
 const DIRECTORY_MAX_PAGES = 50;
 const DIRECTORY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const DIRECTORY_RECHECK = "1 hour";
-const DIRECTORY_RETRY = "5 minutes";
+const DIRECTORY_RECHECK: Duration.Input = "1 hour";
+const DIRECTORY_RETRY: Duration.Input = "5 minutes";
 const CONVERSATION_MAX_AGE_MS = 60_000;
 const LOOKUP_CAPACITY = 2000;
 
@@ -214,7 +215,7 @@ export const make = Effect.gen(function* () {
   yield* Effect.forever(
     loadDirectoryIfDue.pipe(
       Effect.as(DIRECTORY_RECHECK),
-      Effect.catch(() => Effect.succeed(DIRECTORY_RETRY)),
+      Effect.orElseSucceed(() => DIRECTORY_RETRY),
       Effect.flatMap(Effect.sleep),
     ),
   ).pipe(Effect.forkIn(scope));
