@@ -1,4 +1,7 @@
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 import { createRef, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
@@ -11,15 +14,17 @@ type ShortcutInput = Parameters<typeof useDictationShortcut>[0];
 
 function Probe({
   speech,
+  keybindings = DEFAULT_RESOLVED_KEYBINDINGS,
   targetRef,
   subscribeKeys,
 }: {
   speech: ShortcutInput["speech"];
+  keybindings?: ShortcutInput["keybindings"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
 }) {
   useDictationShortcut({
-    keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+    keybindings,
     speech,
     disabled: false,
     terminalOpen: false,
@@ -55,6 +60,26 @@ function actions(available: boolean, mode: typeof settings.mode = "hold") {
     cancel: vi.fn(),
   };
 }
+
+it("holds dictation until Right Alt itself is released", async () => {
+  const speech = actions(true);
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "altright", command: "composer.dictation" },
+  ]);
+  await using _screen = await render(<Probe speech={speech} keybindings={keybindings} />);
+  const alt = (type: string, code: string) =>
+    window.dispatchEvent(new KeyboardEvent(type, { key: "Alt", code, altKey: type === "keydown" }));
+  alt("keydown", "AltLeft");
+  expect(speech.start).not.toHaveBeenCalled();
+  alt("keydown", "AltRight");
+  expect(speech.start).toHaveBeenCalledOnce();
+  alt("keyup", "AltLeft");
+  await speech.start.mock.results[0]?.value;
+  expect(speech.stop).not.toHaveBeenCalled();
+  alt("keyup", "AltRight");
+  await speech.start.mock.results[0]?.value;
+  expect(speech.stop).toHaveBeenCalledOnce();
+});
 
 it("stops on a new press when the OS omitted keyup, but ignores autorepeat", async () => {
   const speech = actions(true);

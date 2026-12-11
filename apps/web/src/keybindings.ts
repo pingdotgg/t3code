@@ -380,7 +380,13 @@ export function formatShortcutKeyParts(
   if (showAlt) parts.push(useMetaForMod ? "\u2325" : "Alt");
   if (showShift) parts.push(useMetaForMod ? "\u21e7" : "Shift");
   if (showMeta) parts.push(useMetaForMod ? "\u2318" : "Meta");
-  parts.push(formatShortcutKeyLabel(shortcut.key));
+  parts.push(
+    shortcut.key === "altright"
+      ? useMetaForMod
+        ? "Right Option"
+        : "Right Alt"
+      : formatShortcutKeyLabel(shortcut.key),
+  );
   return parts;
 }
 

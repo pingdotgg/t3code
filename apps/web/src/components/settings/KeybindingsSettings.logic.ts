@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   duplicateSymbolLetterKey,
+  isBareRightAlt,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
@@ -660,8 +661,11 @@ export function keybindingFromKeyboardEvent(
   platform: string,
   options?: {
     readonly layoutCharacter?: boolean;
+    readonly keyUp?: boolean;
   },
 ): string | null {
+  // Wait for release so Right Option can still start an ordinary Option chord.
+  if (options?.keyUp) return isBareRightAlt(event) ? "altright" : null;
   const keyToken = normalizeShortcutKeyToken(
     options?.layoutCharacter
       ? recordedLayoutShortcutKey(event, platform)
