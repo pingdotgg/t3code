@@ -23366,5 +23366,15 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "23f83747b27b66c5": [
+    "Remover o runtime do ",
+    ["name"],
+    " baixado de ",
+    ["environment"],
+    "? O login e o histórico das threads são mantidos."
+  ],
+  "80c2afa1292e48f4": "Atualizar automaticamente as CLIs gerenciadas",
+  "91204ee9fa7de30e": "Atualiza as CLIs que o T3 Code instalou quando nenhuma conversa as está usando.",
+  "4dee16232670b257": "Redefinir a atualização automática das CLIs gerenciadas"
 }

@@ -3,5 +3,6 @@
  *
  * @module provider-fx/server
  */
-export { FxDriver, type FxDriverEnv } from "./server/driver.ts";
+export { FxDriver, FxManagedInstallation, type FxDriverEnv } from "./server/driver.ts";
+export { fetchLatestFxVersion, supportsLatestFx } from "./server/maintenance.ts";
 export { type FxAdapterV2DriverEnv } from "./server/adapter.ts";

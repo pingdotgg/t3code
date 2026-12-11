@@ -13982,5 +13982,26 @@
   "88ce790ab2ad728f": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
   "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
   "41c31c6ea26aba37": "Organisera",
-  "cdba86ce40c29852": "Lämna över"
+  "cdba86ce40c29852": "Lämna över",
+  "5eea4fa67809479c": "Leverantörskonfigurationen misslyckades.",
+  "89ff362ec2b52d28": "Ta bort körmiljö?",
+  "23f83747b27b66c5": [
+    "Ta bort den nedladdade ",
+    ["name"],
+    "-körmiljön från ",
+    ["environment"],
+    "? Inloggningen och trådhistoriken behålls."
+  ],
+  "1e9bcfe7c93e0a90": ["Laddar ned ", ["downloaded"], " MB av ", ["total"], " MB"],
+  "bb13948928f4ce11": "Installerar…",
+  "fb076eed914f2a6a": ["v", ["installed"], " · v", ["version"], " tillgänglig"],
+  "7785b9c923092c58": "Körmiljö",
+  "7c16da895b8f6c2a": "Uppdatera",
+  "a4678daede86a9b0": "Installera om",
+  "00170ec99e166656": "Installera",
+  "d7e47f109b65f645": "Ta bort nedladdad körmiljö",
+  "80c2afa1292e48f4": "Uppdatera hanterade CLI:er automatiskt",
+  "91204ee9fa7de30e": "Uppdaterar CLI:er som T3 Code installerade när ingen tråd använder dem.",
+  "a20d3f02eb857f6d": "Körmiljö",
+  "f7916f3406908f81": "automatisk uppdatering"
 }

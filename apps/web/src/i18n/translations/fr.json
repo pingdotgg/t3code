@@ -23465,5 +23465,15 @@
     ]
   ],
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "cdba86ce40c29852": "Transférer",
+  "23f83747b27b66c5": [
+    "Supprimer l’environnement d’exécution ",
+    ["name"],
+    " téléchargé de ",
+    ["environment"],
+    " ? La connexion et l’historique des fils sont conservés."
+  ],
+  "80c2afa1292e48f4": "Mettre à jour automatiquement les CLI gérées",
+  "91204ee9fa7de30e": "Met à jour les CLI installées par T3 Code quand aucun fil ne les utilise.",
+  "4dee16232670b257": "Réinitialiser la mise à jour automatique des CLI gérées"
 }

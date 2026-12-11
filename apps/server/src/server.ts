@@ -149,6 +149,9 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
+import { FxManagedInstallation } from "@t3tools/provider-fx/server";
+import * as FxInstallation from "./provider/FxInstallation.ts";
+import * as HarnessAutoUpdater from "./provider/HarnessAutoUpdater.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as VendorCliInstallation from "./provider/VendorCliInstallation.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
@@ -725,17 +728,22 @@ const layerProviderInstallationRefresh = Layer.effectDiscard(
   Effect.gen(function* () {
     const antigravity = yield* AntigravityInstallation.AntigravityInstallation;
     const codex = yield* CodexInstallation.CodexInstallation;
+    const fx = yield* FxInstallation.FxInstallation;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const providers = yield* ProviderRegistry.ProviderRegistry;
-    yield* Stream.merge(
-      antigravity.changes.pipe(
-        Stream.changesWith((a, b) => a.installedVersion === b.installedVersion),
-        Stream.drop(1),
+    yield* Stream.mergeAll(
+      [antigravity.changes, codex.changes, fx.changes].map((changes) =>
+        changes.pipe(
+          Stream.changesWith(
+            (a, b) =>
+              a.installedVersion === b.installedVersion &&
+              a.executablePath === b.executablePath &&
+              a.source === b.source,
+          ),
+          Stream.drop(1),
+        ),
       ),
-      codex.changes.pipe(
-        Stream.changesWith((a, b) => a.installedVersion === b.installedVersion),
-        Stream.drop(1),
-      ),
+      { concurrency: "unbounded" },
     ).pipe(
       Stream.runForEach((state) =>
         instances.listInstances.pipe(
@@ -814,6 +822,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
+  HarnessAutoUpdater.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
@@ -856,7 +865,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       AntigravityInstallation.AntigravityInstallation.layer.pipe(
         Layer.provide(layerServerSettings),
       ),
-      CodexInstallation.CodexInstallation.layer,
+      CodexInstallation.CodexInstallation.layer.pipe(Layer.provide(layerServerSettings)),
+      Layer.effect(FxManagedInstallation, FxInstallation.FxInstallation).pipe(
+        Layer.provideMerge(
+          FxInstallation.FxInstallation.layer.pipe(Layer.provide(layerServerSettings)),
+        ),
+      ),
       VendorCliInstallation.layer,
     ),
   ),

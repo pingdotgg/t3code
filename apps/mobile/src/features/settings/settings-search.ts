@@ -204,6 +204,7 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,
     msg({ context: "settings search keyword" })`provider updates`,
+    msg({ context: "settings search keyword" })`auto-update`,
     msg({ context: "settings search keyword" })`restart`,
     msg({ context: "settings search keyword" })`manage environments`,
   ],

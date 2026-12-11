@@ -1,3 +1,7 @@
+import {
+  isProviderInstallActive,
+  providerInstallAction,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -123,7 +127,13 @@ function ProviderSetupActions({
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
-  const authQuery = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
+  // fx signs in through its own CLI, so it has no sign-in state to watch.
+  const hasInAppAuth =
+    provider.setup?.canAuthenticate !== false || provider.driver === "acpRegistry";
+  const authQuery = useEnvironmentQuery(
+    hasInAppAuth ? serverEnvironment.providerAuthState(target) : null,
+    useMessages(),
+  );
   const installQuery = useEnvironmentQuery(
     serverEnvironment.providerInstallState(target),
     useMessages(),
@@ -142,10 +152,8 @@ function ProviderSetupActions({
   const [error, setError] = useState<string | null>(null);
   const authActive =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
+  const installActive = isProviderInstallActive(installation);
+  const action = providerInstallAction(provider, installation);
   const usesCustomBinary = Boolean(binaryPath?.trim());
   const installed =
     provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
@@ -204,7 +212,9 @@ function ProviderSetupActions({
 
   async function removeRuntime() {
     const confirmed = await ensureLocalApi().dialogs.confirm(
-      gt`Remove the downloaded Antigravity runtime from ${{ environment: environmentLabel }}? Google sign-in and thread history are kept.`,
+      provider.driver === "antigravity"
+        ? gt`Remove the downloaded Antigravity runtime from ${{ environment: environmentLabel }}? Google sign-in and thread history are kept.`
+        : gt`Remove the downloaded ${{ name }} runtime from ${{ environment: environmentLabel }}? Sign-in and thread history are kept.`,
     );
     if (confirmed) {
       await runCommand(gt`Removing runtime`, () => removeInstall(target));
@@ -268,7 +278,7 @@ function ProviderSetupActions({
             ) : null}
             <div className="grid min-h-7 grid-cols-[1.75rem_minmax(0,1fr)] gap-2">
               <div className="col-start-2 row-start-1 grid">
-                {installActive && installation.operationId ? (
+                {action === "cancel" && installation?.operationId ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -283,16 +293,9 @@ function ProviderSetupActions({
                   >
                     <T>Cancel installation</T>
                   </Button>
-                ) : !installActive &&
-                  provider.setup?.canInstall &&
+                ) : action &&
                   !usesCustomBinary &&
-                  (managedRuntime ||
-                    !installed ||
-                    // The vendor scripts (Claude Code, and Codex outside ChatGPT account mode)
-                    // stop at an installed CLI, so they cannot reinstall it.
-                    (installation?.installedVersion &&
-                      provider.driver !== "claudeAgent" &&
-                      provider.driver !== "codex")) ? (
+                  (managedRuntime || action !== "install" || !installed) ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -301,16 +304,15 @@ function ProviderSetupActions({
                       void runCommand(gt`Starting installation`, () => startInstall(target))
                     }
                   >
-                    {installation?.installedVersion
-                      ? installation.version &&
-                        installation.version !== installation.installedVersion
-                        ? gt`Update ${{ name }}`
-                        : gt`Reinstall ${{ name }}`
-                      : installation?.phase === "failed" || installation?.phase === "cancelled"
-                        ? gt`Retry installation`
-                        : installed
-                          ? gt`Install managed runtime`
-                          : gt`Install ${{ name }}`}
+                    {action === "update"
+                      ? gt`Update ${{ name }}`
+                      : action === "reinstall"
+                        ? gt`Reinstall ${{ name }}`
+                        : action === "retry"
+                          ? gt`Retry installation`
+                          : installed
+                            ? gt`Install managed runtime`
+                            : gt`Install ${{ name }}`}
                   </Button>
                 ) : null}
               </div>
@@ -340,13 +342,15 @@ function ProviderSetupActions({
         }
       />
 
-      <ProviderAuthenticationSection
-        environmentId={environmentId}
-        environmentLabel={environmentLabel}
-        instanceId={instanceId}
-        provider={provider}
-        readOnly={false}
-      />
+      {hasInAppAuth ? (
+        <ProviderAuthenticationSection
+          environmentId={environmentId}
+          environmentLabel={environmentLabel}
+          instanceId={instanceId}
+          provider={provider}
+          readOnly={false}
+        />
+      ) : null}
 
       {error || queryError ? (
         <div className="grid gap-2 px-3 py-3 sm:px-4">

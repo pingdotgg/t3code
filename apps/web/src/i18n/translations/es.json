@@ -23358,5 +23358,15 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "23f83747b27b66c5": [
+    "¿Quitar el runtime de ",
+    ["name"],
+    " descargado de ",
+    ["environment"],
+    "? Se conservan el inicio de sesión y el historial de los hilos."
+  ],
+  "80c2afa1292e48f4": "Actualizar automáticamente las CLI gestionadas",
+  "91204ee9fa7de30e": "Actualiza las CLI que instaló T3 Code cuando ningún hilo las usa.",
+  "4dee16232670b257": "Restablecer la actualización automática de CLI gestionadas"
 }

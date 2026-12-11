@@ -14148,5 +14148,26 @@
   "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "5eea4fa67809479c": "Falló la configuración del proveedor.",
+  "89ff362ec2b52d28": "¿Quitar runtime?",
+  "23f83747b27b66c5": [
+    "¿Quitar el runtime de ",
+    ["name"],
+    " descargado de ",
+    ["environment"],
+    "? Se conservan el inicio de sesión y el historial de los hilos."
+  ],
+  "1e9bcfe7c93e0a90": ["Descargando ", ["downloaded"], " MB de ", ["total"], " MB"],
+  "bb13948928f4ce11": "Instalando…",
+  "fb076eed914f2a6a": ["v", ["installed"], " · v", ["version"], " disponible"],
+  "7785b9c923092c58": "Entorno de ejecución",
+  "7c16da895b8f6c2a": "Actualizar",
+  "a4678daede86a9b0": "Reinstalar",
+  "00170ec99e166656": "Instalar",
+  "d7e47f109b65f645": "Quitar runtime descargado",
+  "80c2afa1292e48f4": "Actualizar automáticamente las CLI gestionadas",
+  "91204ee9fa7de30e": "Actualiza las CLI que instaló T3 Code cuando ningún hilo las usa.",
+  "a20d3f02eb857f6d": "Entorno de ejecución",
+  "f7916f3406908f81": "actualización automática"
 }

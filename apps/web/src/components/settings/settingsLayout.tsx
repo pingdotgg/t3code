@@ -1,5 +1,5 @@
 import { SettingsGroup } from "./SettingsGroup";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, type AuthEnvironmentScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
@@ -325,6 +325,7 @@ export function SettingsRow({
   onResetOverride,
   control,
   serverScoped = false,
+  requiredScope = AuthSettingsWriteScope,
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
   managedPaths = EMPTY_MANAGED_PATHS,
@@ -342,6 +343,7 @@ export function SettingsRow({
   onResetOverride?: () => void;
   control?: ReactNode;
   serverScoped?: boolean;
+  requiredScope?: AuthEnvironmentScope;
   /** Saved on this device, so a project cannot override it and the row is read-only there. */
   devicePreference?: boolean;
   settingKeys?: readonly (keyof ServerSettings)[];
@@ -365,6 +367,7 @@ export function SettingsRow({
     isProjectScope,
     scopedKeys,
   } = useSettingsControlLock({
+    requiredScope,
     serverScoped,
     devicePreference,
     settingKeys,
@@ -552,12 +555,14 @@ export function SettingsRow({
 
 /** Why a settings control can't act right now, or undefined when it can; shared with controls outside a `SettingsRow`. */
 export function useSettingsControlLock({
+  requiredScope = AuthSettingsWriteScope,
   serverScoped = false,
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
   managedPaths = EMPTY_MANAGED_PATHS,
   managed,
 }: {
+  requiredScope?: AuthEnvironmentScope;
   serverScoped?: boolean | undefined;
   devicePreference?: boolean | undefined;
   settingKeys?: readonly (keyof ServerSettings)[] | undefined;
@@ -569,11 +574,8 @@ export function useSettingsControlLock({
   const context = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnvironment = usePrimaryEnvironment();
-  const primaryCanWrite = useEnvironmentScope(primaryEnvironmentId, AuthSettingsWriteScope);
-  const writableIds = useEnvironmentsWithScope(
-    context?.connectedEnvironments ?? [],
-    AuthSettingsWriteScope,
-  );
+  const primaryCanWrite = useEnvironmentScope(primaryEnvironmentId, requiredScope);
+  const writableIds = useEnvironmentsWithScope(context?.connectedEnvironments ?? [], requiredScope);
   const canWriteSettings = context
     ? context.connectedEnvironments.length > 0 &&
       context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))

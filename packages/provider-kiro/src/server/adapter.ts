@@ -199,6 +199,7 @@ export interface KiroAdapterV2Options {
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
   readonly settings: KiroSettings;
   readonly environment: NodeJS.ProcessEnv;
+  readonly resolveEnvironment?: Effect.Effect<NodeJS.ProcessEnv>;
   readonly selfInvocation: SelfInvocation;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
   /**
@@ -541,11 +542,15 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Fl
     options.makeRuntime ??
     ((input: AcpAdapterV2RuntimeInput) => {
       const { runtimePolicy: _runtimePolicy, processEnvironment, ...runtimeInput } = input;
-      return makeKiroAcpRuntime({
-        ...runtimeInput,
-        settings: options.settings,
-        environment: { ...options.environment, ...processEnvironment },
-      });
+      return (options.resolveEnvironment ?? Effect.succeed(options.environment)).pipe(
+        Effect.flatMap((baseEnvironment) =>
+          makeKiroAcpRuntime({
+            ...runtimeInput,
+            settings: options.settings,
+            environment: { ...baseEnvironment, ...processEnvironment },
+          }),
+        ),
+      );
     });
   const stripSteeringNote = makeKiroSteeringNoteFilter();
   return {
@@ -616,6 +621,7 @@ export type KiroAdapterV2DriverEnv =
 /** `defaultModel` reads Kiro's id for "Kiro default" from the provider snapshot. */
 export const makeKiroAdapterV2Driver = (
   defaultModel: Effect.Effect<string>,
+  resolveEnvironment?: Effect.Effect<NodeJS.ProcessEnv>,
 ): ProviderAdapterDriver<KiroSettings, KiroAdapterV2DriverEnv> => ({
   driverKind: KIRO_PROVIDER,
   configSchema: KiroSettings,
@@ -630,6 +636,7 @@ export const makeKiroAdapterV2Driver = (
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        ...(resolveEnvironment === undefined ? {} : { resolveEnvironment }),
         selfInvocation,
         defaultModel,
         nativeLogging: (threadId) =>

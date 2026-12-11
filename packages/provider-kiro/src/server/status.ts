@@ -110,8 +110,8 @@ export const buildInitialKiroProviderSnapshot = Effect.fn(
   });
 });
 
-const runKiroCli = Effect.fn("KiroProvider.runKiroCli")(function* (
-  settings: KiroSettings,
+export const runKiroCli = Effect.fn("KiroProvider.runKiroCli")(function* (
+  settings: Pick<KiroSettings, "binaryPath">,
   args: ReadonlyArray<string>,
   environment: NodeJS.ProcessEnv,
 ) {

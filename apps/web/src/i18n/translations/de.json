@@ -23428,5 +23428,15 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "23f83747b27b66c5": [
+    "Die heruntergeladene ",
+    ["name"],
+    "-Laufzeit von ",
+    ["environment"],
+    " entfernen? Anmeldung und Thread-Verlauf bleiben erhalten."
+  ],
+  "80c2afa1292e48f4": "Verwaltete CLIs automatisch aktualisieren",
+  "91204ee9fa7de30e": "Aktualisiert CLIs, die T3 Code installiert hat, wenn kein Thread sie nutzt.",
+  "4dee16232670b257": "Automatische Aktualisierung verwalteter CLIs auf Standard zurücksetzen"
 }

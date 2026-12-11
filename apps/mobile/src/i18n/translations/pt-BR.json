@@ -14124,5 +14124,26 @@
   "88ce790ab2ad728f": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "5eea4fa67809479c": "A configuração do provedor falhou.",
+  "89ff362ec2b52d28": "Remover runtime?",
+  "23f83747b27b66c5": [
+    "Remover o runtime do ",
+    ["name"],
+    " baixado de ",
+    ["environment"],
+    "? O login e o histórico das threads são mantidos."
+  ],
+  "1e9bcfe7c93e0a90": ["Baixando ", ["downloaded"], " MB de ", ["total"], " MB"],
+  "bb13948928f4ce11": "Instalando…",
+  "fb076eed914f2a6a": ["v", ["installed"], " · v", ["version"], " disponível"],
+  "7785b9c923092c58": "Runtime",
+  "7c16da895b8f6c2a": "Atualizar",
+  "a4678daede86a9b0": "Reinstalar",
+  "00170ec99e166656": "Instalar",
+  "d7e47f109b65f645": "Remover runtime baixado",
+  "80c2afa1292e48f4": "Atualizar automaticamente as CLIs gerenciadas",
+  "91204ee9fa7de30e": "Atualiza as CLIs que o T3 Code instalou quando nenhuma conversa as está usando.",
+  "a20d3f02eb857f6d": "Runtime",
+  "f7916f3406908f81": "atualização automática"
 }

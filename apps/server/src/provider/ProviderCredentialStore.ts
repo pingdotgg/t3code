@@ -16,8 +16,8 @@ export const make = Effect.fn("ProviderCredentialStore.make")(function* (
   const key = `provider-auth-${bindingHash}`;
   return {
     binding: { owner: "t3" as const, key },
-    get: secrets.get(key),
-    set: (credentials: Uint8Array) => secrets.set(key, credentials),
-    remove: secrets.remove(key),
+    get: Effect.suspend(() => secrets.get(key)),
+    set: (credentials: Uint8Array) => Effect.suspend(() => secrets.set(key, credentials)),
+    remove: Effect.suspend(() => secrets.remove(key)),
   };
 });

@@ -9,11 +9,15 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
-  type EnvironmentId,
   type ProviderAuthResponse,
+  type ProviderAuthState,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import {
+  isProviderInstallActive,
+  providerInstallAction,
+} from "@t3tools/client-runtime/state/provider-instance-display";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -27,11 +31,13 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+
+const EMPTY_AUTH_ATOM = Atom.make(AsyncResult.initial<ProviderAuthState, never>(false));
 
 export function ProvidersScreen() {
   const m = useMessages();
@@ -55,7 +61,9 @@ export function ProvidersScreen() {
 
 function canManageProvider(provider: ServerProvider) {
   return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
+    provider.setup?.canAuthenticate ||
+    provider.setup?.canInstall ||
+    (provider.driver === "acpRegistry" && provider.installed),
   );
 }
 
@@ -91,12 +99,7 @@ function EnvironmentProviders(props: {
   return (
     <GroupedSection title={props.target.label}>
       {accounts.map((provider) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environmentId={props.target.environmentId}
-          environmentLabel={props.target.label}
-          provider={provider}
-        />
+        <ProviderAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
       {accounts.length === 0 ? (
         <TextBlock
@@ -112,19 +115,25 @@ function EnvironmentProviders(props: {
 }
 
 function ProviderAccount(props: {
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
+  readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
 }) {
-  const { environmentId, provider } = props;
+  const { environment, provider } = props;
+  const { environmentId } = environment;
   const m = useMessages();
   const theme = useTheme();
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
-  const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
+  const hasInAppAuth =
+    provider.setup?.canAuthenticate !== false || provider.driver === "acpRegistry";
+  const authResult = useAtomValue(
+    hasInAppAuth ? serverEnvironment.providerAuthState(target) : EMPTY_AUTH_ATOM,
+  );
   const state = AsyncResult.getOrElse(authResult, () => null);
   const authError =
-    authResult._tag === "Failure" ? m(msg("Could not read the sign-in state.")) : null;
+    hasInAppAuth && authResult._tag === "Failure"
+      ? m(msg("Could not read the sign-in state."))
+      : null;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [consented, setConsented] = useState<string | null>(null);
@@ -152,9 +161,14 @@ function ProviderAccount(props: {
   const needsExternalSetup =
     !active &&
     !signedIn &&
-    (provider.setup?.canAuthenticate === false ||
+    ((provider.setup?.canAuthenticate === false && !provider.setup?.canInstall) ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
-  const canSignIn = !active && !needsExternalSetup && provider.enabled && provider.installed;
+  const canSignIn =
+    !active &&
+    !needsExternalSetup &&
+    provider.setup?.canAuthenticate !== false &&
+    provider.enabled &&
+    provider.installed;
   const canSignOut =
     !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true;
   const disabled = pending || authError !== null || discovering || state === null;
@@ -217,7 +231,9 @@ function ProviderAccount(props: {
               ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
               : !provider.installed
                 ? m(msg("Not installed"))
-                : m(msg("Not signed in"));
+                : !hasInAppAuth
+                  ? m(msg("Installed"))
+                  : m(msg("Not signed in"));
   const methods = state?.methods ?? [];
   const name = provider.displayName ?? provider.driver;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
@@ -225,7 +241,7 @@ function ProviderAccount(props: {
     const choice = await showAlert(
       m(msg("Sign out?")),
       m(
-        msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
+        msg`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`,
       ),
       [
         { title: m(msg("Cancel")), style: "cancel" },
@@ -389,6 +405,134 @@ function ProviderAccount(props: {
       {error !== null || authError !== null ? (
         <TextBlock lines={[error ?? authError]} tone="danger" />
       ) : null}
+      {provider.enabled && provider.setup?.canInstall ? (
+        <ProviderRuntimeSection environment={environment} provider={provider} />
+      ) : null}
+    </View>
+  );
+}
+
+function ProviderRuntimeSection(props: {
+  readonly environment: SettingsTarget;
+  readonly provider: ServerProvider;
+}) {
+  const { environment, provider } = props;
+  const m = useMessages();
+  const theme = useTheme();
+  const target = {
+    environmentId: environment.environmentId,
+    input: { instanceId: provider.instanceId },
+  };
+  const installation = AsyncResult.getOrElse(
+    useAtomValue(serverEnvironment.providerInstallState(target)),
+    () => null,
+  );
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const action = providerInstallAction(provider, installation);
+  const active = isProviderInstallActive(installation);
+  const name = provider.displayName ?? provider.driver;
+
+  const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
+    setPending(true);
+    setError(null);
+    const result = await command();
+    setPending(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : m(msg("Provider setup failed.")),
+      );
+    }
+  };
+
+  const removeRuntime = async () => {
+    const confirmed = await confirmAlert({
+      title: m(msg("Remove runtime?")),
+      message: m(
+        msg`Remove the downloaded ${{ name }} runtime from ${{ environment: environment.label }}? Sign-in and thread history are kept.`,
+      ),
+      confirmTitle: m(msg("Remove")),
+      destructive: true,
+    });
+    if (confirmed) {
+      void run(() =>
+        runAtomCommand(appAtomRegistry, serverEnvironment.removeProviderInstallation, target),
+      );
+    }
+  };
+
+  const status =
+    installation?.phase === "downloading" && installation.totalBytes
+      ? m(
+          msg`Downloading ${{ downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1) }} MB of ${{ total: (installation.totalBytes / 1_000_000).toFixed(1) }} MB`,
+        )
+      : active
+        ? m(msg("Installing…"))
+        : installation?.phase === "failed" && installation.message
+          ? installation.message
+          : installation?.installedVersion
+            ? action === "update" && installation.version
+              ? m(
+                  msg`v${{ installed: installation.installedVersion }} · v${{ version: installation.version }} available`,
+                )
+              : `v${installation.installedVersion}`
+            : provider.installed
+              ? m(msg("Installed"))
+              : m(msg("Not installed"));
+
+  const operationId = installation?.operationId;
+  return (
+    <View>
+      <TextBlock title={m(msg("Runtime"))} lines={[status]} />
+      {action === "cancel" && operationId ? (
+        <ActionRow
+          icon="xmark.circle"
+          title={m(msg("Cancel"))}
+          busy={pending}
+          disabled={pending}
+          onPress={() =>
+            void run(() =>
+              runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderInstall, {
+                ...target,
+                input: { ...target.input, operationId },
+              }),
+            )
+          }
+        />
+      ) : action !== null && action !== "cancel" ? (
+        <ActionRow
+          icon="arrow.down.circle"
+          title={
+            action === "update"
+              ? m(msg("Update"))
+              : action === "reinstall"
+                ? m(msg("Reinstall"))
+                : action === "retry"
+                  ? m(msg("Retry"))
+                  : m(msg("Install"))
+          }
+          busy={pending}
+          disabled={pending}
+          onPress={() =>
+            void run(() =>
+              runAtomCommand(appAtomRegistry, serverEnvironment.startProviderInstall, target),
+            )
+          }
+        />
+      ) : null}
+      {installation?.canRemove && !active ? (
+        <GroupedRow
+          icon="trash"
+          title={m(msg("Remove downloaded runtime"))}
+          tint={theme.danger}
+          disabled={pending}
+          onPress={() => void removeRuntime()}
+        />
+      ) : null}
+      {error ? <TextBlock lines={[error]} tone="danger" /> : null}
     </View>
   );
 }

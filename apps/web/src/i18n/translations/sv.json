@@ -23199,5 +23199,15 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisera",
-  "cdba86ce40c29852": "Lämna över"
+  "cdba86ce40c29852": "Lämna över",
+  "23f83747b27b66c5": [
+    "Ta bort den nedladdade ",
+    ["name"],
+    "-körmiljön från ",
+    ["environment"],
+    "? Inloggningen och trådhistoriken behålls."
+  ],
+  "80c2afa1292e48f4": "Uppdatera hanterade CLI:er automatiskt",
+  "91204ee9fa7de30e": "Uppdaterar CLI:er som T3 Code installerade när ingen tråd använder dem.",
+  "4dee16232670b257": "Återställ automatisk uppdatering av hanterade CLI:er"
 }

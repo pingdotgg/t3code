@@ -25000,5 +25000,15 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "23f83747b27b66c5": [
+    "Usunąć pobrane środowisko uruchomieniowe ",
+    ["name"],
+    " z ",
+    ["environment"],
+    "? Logowanie i historia wątków zostaną zachowane."
+  ],
+  "80c2afa1292e48f4": "Automatycznie aktualizuj zarządzane CLI",
+  "91204ee9fa7de30e": "Aktualizuje CLI zainstalowane przez T3 Code, gdy żaden wątek ich nie używa.",
+  "4dee16232670b257": "Przywróć domyślne automatyczne aktualizowanie zarządzanych CLI"
 }

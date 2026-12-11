@@ -39,6 +39,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as EffectAcpErrors from "effect-acp/errors";
 import { lock } from "proper-lockfile";
 
+import { makeProtectedReleases } from "./providerBinaryPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -153,6 +154,7 @@ export class AntigravityInstallation extends Context.Service<
       const settings = yield* ServerSettings.ServerSettingsService;
       return yield* makeAntigravityInstallation({
         baseDir: config.baseDir,
+        protectedReleases: yield* makeProtectedReleases,
         updateChecksEnabled: settings.getSettings.pipe(
           Effect.map((value) => value.enableProviderUpdateChecks),
           Effect.orElseSucceed(() => false),
@@ -164,6 +166,7 @@ export class AntigravityInstallation extends Context.Service<
 
 export interface AntigravityInstallationOptions {
   readonly baseDir: string;
+  readonly protectedReleases?: Effect.Success<typeof makeProtectedReleases>;
   readonly releaseAsset?: AntigravityCliReleaseAsset | null;
   readonly updateChecksEnabled?: Effect.Effect<boolean>;
   readonly validate?: (
@@ -1062,10 +1065,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const pruneInactiveReleasesBody = Effect.gen(function* () {
     if ((yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory))) return;
     const active = yield* readRecord(activePath, ActiveRelease);
+    const protectedVersions = options.protectedReleases
+      ? yield* options.protectedReleases(versionsDirectory)
+      : undefined;
     for (const entry of yield* fs.readDirectory(versionsDirectory)) {
       if (entry === active.releaseId || !/^[a-f0-9]{64}$/u.test(entry)) continue;
       const directory = path.join(versionsDirectory, entry);
-      if (leases.has(directory)) continue;
+      if (leases.has(directory) || protectedVersions?.has(entry)) continue;
       yield* removeReleaseDirectory(directory).pipe(Effect.ignore);
     }
   });

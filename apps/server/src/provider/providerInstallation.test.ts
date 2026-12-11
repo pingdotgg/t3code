@@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
+import * as FxInstallation from "./FxInstallation.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -142,6 +143,11 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
           protectedPaths = paths ?? [];
           calls.push("codex-remove");
         }),
+    }),
+    Layer.mock(FxInstallation.FxInstallation)({
+      supported: true,
+      state: Effect.succeed({ ...state, driver: ProviderDriverKind.make("fx") }),
+      changes: Stream.succeed({ ...state, driver: ProviderDriverKind.make("fx") }),
     }),
     Layer.mock(AntigravityInstallation.AntigravityInstallation)({
       managedDirectory: "/unused-managed-runtime",

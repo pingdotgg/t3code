@@ -23058,5 +23058,15 @@
     ]
   ],
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "23f83747b27b66c5": [
+    "Remove the downloaded ",
+    ["name"],
+    " runtime from ",
+    ["environment"],
+    "? Sign-in and thread history are kept."
+  ],
+  "80c2afa1292e48f4": "Auto-update managed CLIs",
+  "91204ee9fa7de30e": "Update CLIs that T3 Code installed when no thread is using them.",
+  "4dee16232670b257": "Reset auto-update managed CLIs to default"
 }

@@ -1,12 +1,14 @@
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  requiredScopesForServerSettingsPatch,
   type EnvironmentId,
   type ProjectScopedServerSettingKey,
   type ResponseStreamingMode,
@@ -460,6 +462,11 @@ export function ServerSettingsScreen() {
     targets.every((target) =>
       readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
     );
+  const canManageProviders =
+    targets.length > 0 &&
+    targets.every((target) =>
+      readEnvironmentScope(target.environment.environmentId, AuthProvidersManageScope),
+    );
   const pending = pendingWrites > 0;
 
   const executeWrites = (
@@ -508,10 +515,13 @@ export function ServerSettingsScreen() {
       };
       return;
     }
+    const requiredScopes = requiredScopesForServerSettingsPatch(patch);
     if (
       targets.length === 0 ||
       !targets.every((target) =>
-        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
+        requiredScopes.every((scope) =>
+          readEnvironmentScope(target.environment.environmentId, scope),
+        ),
       )
     ) {
       return;
@@ -562,7 +572,7 @@ export function ServerSettingsScreen() {
   const managed = (...keys: ReadonlyArray<keyof ServerSettings>) =>
     managedSettingReason(displayTargets, keys, m);
   const disabledFor = (key: keyof ServerSettings) =>
-    !canWrite ||
+    !(key === "autoUpdateManagedHarnesses" ? canManageProviders : canWrite) ||
     pending ||
     managed(key) !== undefined ||
     (projectSelected &&
@@ -892,6 +902,7 @@ function MaintenanceSections(props: {
   readonly toggle: (
     key:
       | "enableProviderUpdateChecks"
+      | "autoUpdateManagedHarnesses"
       | "continueThreadsAfterServerUpdate"
       | "keepAwakeWhileAgentsWork",
     title: string,
@@ -925,6 +936,11 @@ function MaintenanceSections(props: {
               "Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.",
             ),
           ),
+        )}
+        {props.toggle(
+          "autoUpdateManagedHarnesses",
+          m(msg("Auto-update managed CLIs")),
+          m(msg("Update CLIs that T3 Code installed when no thread is using them.")),
         )}
         {props.toggle(
           "continueThreadsAfterServerUpdate",

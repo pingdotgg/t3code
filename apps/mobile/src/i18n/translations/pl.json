@@ -15232,5 +15232,26 @@
   "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "5eea4fa67809479c": "Konfiguracja dostawcy nie powiodła się.",
+  "89ff362ec2b52d28": "Usunąć środowisko uruchomieniowe?",
+  "23f83747b27b66c5": [
+    "Usunąć pobrane środowisko uruchomieniowe ",
+    ["name"],
+    " z ",
+    ["environment"],
+    "? Logowanie i historia wątków zostaną zachowane."
+  ],
+  "1e9bcfe7c93e0a90": ["Pobieranie ", ["downloaded"], " MB z ", ["total"], " MB"],
+  "bb13948928f4ce11": "Instalowanie…",
+  "fb076eed914f2a6a": ["v", ["installed"], " · dostępna v", ["version"]],
+  "7785b9c923092c58": "Runtime",
+  "7c16da895b8f6c2a": "Zaktualizuj",
+  "a4678daede86a9b0": "Zainstaluj ponownie",
+  "00170ec99e166656": "Zainstaluj",
+  "d7e47f109b65f645": "Usuń pobrane środowisko uruchomieniowe",
+  "80c2afa1292e48f4": "Automatycznie aktualizuj zarządzane CLI",
+  "91204ee9fa7de30e": "Aktualizuje CLI zainstalowane przez T3 Code, gdy żaden wątek ich nie używa.",
+  "a20d3f02eb857f6d": "Runtime",
+  "f7916f3406908f81": "automatyczna aktualizacja"
 }
