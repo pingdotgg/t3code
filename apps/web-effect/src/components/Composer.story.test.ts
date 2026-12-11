@@ -2122,12 +2122,24 @@ describe("pasting copied context", () => {
     records: [image, terminal],
   };
   const chip = toKindScopedComposerContextId("image", "fresh-1");
-  const pasted = () => {
+  const heldImage = {
+    type: "image" as const,
+    id: ChatAttachmentId.make("att-held"),
+    name: "shot.png",
+    mimeType: "image/png",
+    sizeBytes: 4,
+  };
+  const pasted = (options: { readonly holdsImage?: boolean } = {}) => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
-      .shared(DraftUploads, {});
+      .shared(DraftUploads, {})
+      .given((model) =>
+        options.holdsImage
+          ? { ...model, attachments: [heldImage], imageKeys: { [heldImage.id]: "same-image" } }
+          : model,
+      );
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     s.send(ComposerMessage.UpdatedDraft({ value: "Hi " }));
@@ -2184,6 +2196,39 @@ describe("pasting copied context", () => {
     assert.deepInclude(
       promptEditorRecords(s.current.model, undefined).find((record) => record.contextId === chip),
       { upload: "uploading" },
+    );
+  });
+
+  it("a re-pasted image's chip points at the copy the draft holds, as apps/web (#52456)", () => {
+    const s = pasted({ holdsImage: true });
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(
+      ComposerMessage.ReceivedPastedAttachment({
+        contextId: chip,
+        annotation: null,
+        file: new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }),
+      }),
+    );
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    const [staged] = s.current.model.pending;
+    assert.isDefined(staged);
+    s.send(
+      ComposerMessage.SucceededUploadFile({
+        attachment: { ...heldImage, id: ChatAttachmentId.make("att-copy") },
+        previewUrl: null,
+        pendingId: staged.id,
+        dedupKey: "same-image",
+      }),
+    );
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.deepStrictEqual(s.current.model.attachments, [heldImage]);
+    assert.include(
+      collectComposerContextReferences(s.current.model.draft).map((ref) => ref.contextId),
+      toKindScopedComposerContextId("image", "att-held"),
+    );
+    assert.notInclude(
+      collectComposerContextReferences(s.current.model.draft).map((ref) => ref.contextId),
+      chip,
     );
   });
 

@@ -5435,6 +5435,8 @@ const landAttachments = (
   fields: Partial<Pick<ComposerModel, "pending" | "uploading">>,
   /** Chips of staged files that left without landing. */
   drop: ReadonlySet<string> = new Set(),
+  /** Chips of a repeat the draft did not take, pointed at the copy it holds. */
+  repoint: ReadonlyMap<string, string> = new Map(),
 ) => {
   const attachments = [...$.model.attachments, ...landed.map((entry) => entry.attachment)];
   const previews = { ...$.model.previews };
@@ -5448,13 +5450,14 @@ const landAttachments = (
     if (dedupKey) imageKeys[attachment.id] = dedupKey;
   }
   const next = { ...fields, attachments, previews, screenshots, imageKeys, imageBytes };
-  if (landed.length === 0 && drop.size === 0) return $.evolve(fields);
+  if (landed.length === 0 && drop.size === 0 && repoint.size === 0) return $.evolve(fields);
   // A staged file takes over its chips in the text: its own, or a rewound message's.
-  const takeovers = new Map(
-    landed.flatMap(({ attachment, replaces }) =>
+  const takeovers = new Map([
+    ...repoint,
+    ...landed.flatMap(({ attachment, replaces }) =>
       (replaces ?? []).map((contextId) => [contextId, attachmentReference(attachment)] as const),
     ),
-  );
+  ]);
   // The caret moves with the chips it follows: a staged file's chip changes length as it lands.
   const rewritten =
     takeovers.size === 0 && drop.size === 0
@@ -5808,18 +5811,27 @@ const flushPending = (
   const landing: Array<LandedAttachment & { readonly pastedText: boolean }> = [];
   const gone = new Set<string>();
   const drop = new Set(dropped);
-  const keys = new Set(Object.values($.model.imageKeys));
+  const held = new Map(
+    $.model.attachments.flatMap((attachment) => {
+      const key = $.model.imageKeys[attachment.id];
+      return key === undefined ? [] : [[key, attachment] as const];
+    }),
+  );
   const duplicates: Array<string> = [];
+  // apps/web points a re-pasted image's chip at the image the draft holds, so both chips work.
+  const repoint = new Map<string, string>();
   for (const entry of pending) {
     if (entry.status === "failed") continue;
     if (entry.uploaded === null) break;
     gone.add(entry.id);
-    if (entry.dedupKey !== null && keys.has(entry.dedupKey)) {
+    const copyOf = entry.dedupKey === null ? undefined : held.get(entry.dedupKey);
+    if (copyOf !== undefined) {
       drop.add(pendingChipId(entry));
+      for (const contextId of entry.replaces) repoint.set(contextId, attachmentReference(copyOf));
       duplicates.push(entry.id);
       continue;
     }
-    if (entry.dedupKey !== null) keys.add(entry.dedupKey);
+    if (entry.dedupKey !== null) held.set(entry.dedupKey, entry.uploaded);
     landing.push({
       // apps/web marks a long paste's file, so the timeline names it as pasted text.
       attachment: entry.pastedText
@@ -5839,6 +5851,7 @@ const flushPending = (
     landing,
     { pending: pending.filter((entry) => !gone.has(entry.id)), uploading },
     drop,
+    repoint,
   ).run(
     // apps/web adds no copy of an image the draft holds: its upload is released.
     ...duplicates.map((id) =>
