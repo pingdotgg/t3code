@@ -2433,12 +2433,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? yield* execute({
               operation,
               cwd: input.cwd,
-              args: [
-                "config",
-                "--null",
-                "--get-regexp",
-                "^core\\.(sparsecheckout|ignorecase|excludesfile)$",
-              ],
+              args: ["config", "--null", "--get-regexp", "^core\\.(sparsecheckout|ignorecase)$"],
               allowNonZeroExit: true,
             })
           : null;
@@ -2589,37 +2584,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         onSpawn,
       });
       let cleaned = yield* clean;
-      // Removing an untracked ignore file exposes the files it hid; truncated output may hide one.
-      // A core.excludesFile clean removed counts too, and without the config any removal might.
-      const excludesFile =
-        config === null
-          ? undefined
-          : CheckpointCaptureIndex.lastConfigValue(config.stdout, "core.excludesfile");
-      const home = (yield* HostProcess.Environment).HOME;
-      const excludesPath =
-        excludesFile?.startsWith("~/") && home !== undefined
-          ? path.join(home, excludesFile.slice(2))
-          : excludesFile;
-      const removedAnyIgnoreFile =
-        config === null ||
-        (excludesPath != null &&
-          (excludesPath === "" ||
-            !path.isAbsolute(excludesPath) ||
-            !(yield* fileSystem.exists(excludesPath).pipe(Effect.orElseSucceed(() => false)))));
-      const mayHaveExposedFiles = (result: typeof cleaned) =>
-        result.stdoutTruncated ||
-        (removedAnyIgnoreFile
-          ? /^Removing /m.test(result.stdout)
-          : /^Removing (?:.*[\\/]|")?\.gitignore"?\r?$/im.test(result.stdout));
+      // Removing a new .gitignore exposes the files it hid; clean again until nothing is left.
       for (
         let pass = 1;
-        pass < 4 && cleaned.exitCode === 0 && mayHaveExposedFiles(cleaned);
+        pass < 4 && cleaned.exitCode === 0 && /^Removing /m.test(cleaned.stdout);
         pass++
       ) {
         yield* recreateWorkspace;
         cleaned = yield* clean;
       }
-      if (cleaned.exitCode === 0 && mayHaveExposedFiles(cleaned)) {
+      if (cleaned.exitCode === 0 && /^Removing /m.test(cleaned.stdout)) {
         yield* recreateWorkspace;
         const remaining = yield* execute({
           operation,
