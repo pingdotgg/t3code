@@ -485,11 +485,13 @@ export function ScheduledTasksSettings(target: {
             </EmptyHeader>
           </Empty>
         ) : environments.length > 1 ? (
-          <ScheduledTaskEnvironmentList
-            environmentId={linkedEnvironmentId}
-            taskId={target.taskId}
-            onEdit={openForEdit}
-          />
+          <div className="space-y-8">
+            <ScheduledTaskEnvironmentList
+              environmentId={linkedEnvironmentId}
+              taskId={target.taskId}
+              onEdit={openForEdit}
+            />
+          </div>
         ) : (
           <div className="space-y-8">
             {environments.map((entry) => (
@@ -585,74 +587,81 @@ function ScheduledTaskEnvironmentList({
     }
   }
 
+  const empty = populated.length === 0 && loaded.length > 0 && !loading;
   return (
-    <SettingsGroup>
-      {populated.map(({ environment, tasks, timeZone }) => {
-        const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
-        return (
-          <div key={environment.environmentId} className="divide-y divide-border/50">
-            <EnvironmentRow
-              kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-              label={primary}
-              subtitle={
-                <ScheduledTaskEnvironmentSubtitle environment={environment} secondary={secondary} />
+    <>
+      <SettingsGroup>
+        {populated.map(({ environment, tasks, timeZone }) => {
+          const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+          return (
+            <div key={environment.environmentId} className="divide-y divide-border/50">
+              <EnvironmentRow
+                kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                label={primary}
+                subtitle={
+                  <ScheduledTaskEnvironmentSubtitle
+                    environment={environment}
+                    secondary={secondary}
+                  />
+                }
+              >
+                <ConnectionStatusDot
+                  dotClassName={connectionPhaseDotClassName(environment.connection.phase)}
+                  tooltipText={connectionStatusTitle(environment.connection, messages)}
+                />
+                <span className="text-xs text-muted-foreground">
+                  {connectionStatusTitle(environment.connection, messages)}
+                </span>
+              </EnvironmentRow>
+              {tasks?.map((task) => (
+                <ScheduledTaskRow
+                  key={task.id}
+                  environmentId={environment.environmentId}
+                  task={task}
+                  timeZone={timeZone}
+                  onEdit={() => onEdit(environment.environmentId, task)}
+                />
+              ))}
+            </div>
+          );
+        })}
+        {taskId && linkedState?.tasks && linkedState.error === null && !linkedTask ? (
+          <SettingsRow
+            title={gt`Task unavailable`}
+            description={gt`This task was deleted or belongs to a different project. Check your project filter.`}
+            role="status"
+          />
+        ) : null}
+        {placeholder ? <ScheduledTaskRowsSkeleton /> : null}
+        {empty ? (
+          <SettingsRow
+            title={gt`No scheduled tasks`}
+            description={gt`No tasks match this environment and project selection.`}
+          />
+        ) : null}
+        {Object.entries(summaries).map(([label, entries]) => {
+          if (entries.length === 0) return null;
+          const summary = messages(
+            SCOPE_SUMMARY_TEMPLATES[label]?.({ environments: entries.join(", ") }) ?? label,
+          );
+          return (
+            <SharedTooltipTrigger
+              key={label}
+              render={
+                <p
+                  className="truncate px-3 py-2.5 text-xs text-muted-foreground sm:px-4"
+                  role="status"
+                />
               }
+              label={summary}
             >
-              <ConnectionStatusDot
-                dotClassName={connectionPhaseDotClassName(environment.connection.phase)}
-                tooltipText={connectionStatusTitle(environment.connection, messages)}
-              />
-              <span className="text-xs text-muted-foreground">
-                {connectionStatusTitle(environment.connection, messages)}
-              </span>
-            </EnvironmentRow>
-            {tasks?.map((task) => (
-              <ScheduledTaskRow
-                key={task.id}
-                environmentId={environment.environmentId}
-                task={task}
-                timeZone={timeZone}
-                onEdit={() => onEdit(environment.environmentId, task)}
-              />
-            ))}
-          </div>
-        );
-      })}
-      {taskId && linkedState?.tasks && linkedState.error === null && !linkedTask ? (
-        <SettingsRow
-          title={gt`Task unavailable`}
-          description={gt`This task was deleted or belongs to a different project. Check your project filter.`}
-          role="status"
-        />
-      ) : null}
-      {placeholder ? <ScheduledTaskRowsSkeleton /> : null}
-      {populated.length === 0 && loaded.length > 0 && !loading ? (
-        <SettingsRow
-          title={gt`No scheduled tasks`}
-          description={gt`No tasks match this environment and project selection.`}
-        />
-      ) : null}
-      {Object.entries(summaries).map(([label, entries]) => {
-        if (entries.length === 0) return null;
-        const summary = messages(
-          SCOPE_SUMMARY_TEMPLATES[label]?.({ environments: entries.join(", ") }) ?? label,
-        );
-        return (
-          <SharedTooltipTrigger
-            key={label}
-            render={
-              <p
-                className="truncate px-3 py-2.5 text-xs text-muted-foreground sm:px-4"
-                role="status"
-              />
-            }
-            label={summary}
-          >
-            {summary}
-          </SharedTooltipTrigger>
-        );
-      })}
-    </SettingsGroup>
+              {summary}
+            </SharedTooltipTrigger>
+          );
+        })}
+      </SettingsGroup>
+      {empty ? <ScheduledTaskRunTiles /> : null}
+    </>
   );
 }
 
@@ -751,26 +760,31 @@ function ScheduledTaskEnvironmentSection({
           </>
         )}
       </SettingsSection>
-      {connected && !tasksQuery.error && tasks?.length === 0 ? (
-        <PageEmptyTiles title={gt`How a run works`} wide>
-          <PageEmptyTile
-            icon={<AlarmClockIcon />}
-            title={gt`On schedule`}
-            description={gt`The task starts at its time, even if the window is closed.`}
-          />
-          <PageEmptyTile
-            icon={<GitBranchIcon />}
-            title={gt`In its workspace`}
-            description={gt`A project checkout or a fresh worktree, with the model you chose.`}
-          />
-          <PageEmptyTile
-            icon={<MessageSquareIcon />}
-            title={gt`As a thread`}
-            description={gt`It lands in the sidebar marked Scheduled, like any other run.`}
-          />
-        </PageEmptyTiles>
-      ) : null}
+      {connected && !tasksQuery.error && tasks?.length === 0 ? <ScheduledTaskRunTiles /> : null}
     </>
+  );
+}
+
+function ScheduledTaskRunTiles() {
+  const gt = useGT();
+  return (
+    <PageEmptyTiles title={gt`How a run works`} wide>
+      <PageEmptyTile
+        icon={<AlarmClockIcon />}
+        title={gt`On schedule`}
+        description={gt`The task starts at its time, even if the window is closed.`}
+      />
+      <PageEmptyTile
+        icon={<GitBranchIcon />}
+        title={gt`In its workspace`}
+        description={gt`A project checkout or a fresh worktree, with the model you chose.`}
+      />
+      <PageEmptyTile
+        icon={<MessageSquareIcon />}
+        title={gt`As a thread`}
+        description={gt`It lands in the sidebar marked Scheduled, like any other run.`}
+      />
+    </PageEmptyTiles>
   );
 }
 
