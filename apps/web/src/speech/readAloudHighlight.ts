@@ -14,9 +14,9 @@ const WORD_HIGHLIGHT = "t3-read-aloud-word";
 const HOVER_HIGHLIGHT = "t3-read-aloud-hover";
 /** On the root while a reply is read aloud; the `::highlight` rules match only under it. */
 const HIGHLIGHT_MARKER = "data-read-aloud-highlights";
-/** Text a listener never hears: controls, icons, labels the UI adds, and math markup. */
+/** Text a listener never hears: controls, icons, labels the UI adds, footnote links, and math markup. */
 const UNSPOKEN_SELECTOR =
-  "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex";
+  "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex, [data-footnote-ref], [data-footnote-backref], .sr-only";
 /** A file chip. Read aloud says the ones marked spoken, as the name and lines in their label. */
 const FILE_CHIP_SELECTOR = ".chat-markdown-file-link";
 const FILE_LABEL_SELECTOR = "[data-slot=context-chip-label]";
@@ -249,8 +249,14 @@ function blockElement(root: HTMLElement, highlight: ReadAloudHighlight) {
       best = { element, start };
   }
   if (!best) return blockElementByText(root, highlight);
-  // Only a loose list item wraps its own words in paragraphs; a tight one shows them bare.
-  if (!best.element.querySelector(":scope > p")) return best.element;
+  // Only a loose list item wraps its own words in paragraphs; a tight one shows them bare, on its
+  // first line, and a block on a later line, such as a quote, has its own element.
+  const markdown = readAloudController.getReadingMarkdown(highlight.id);
+  if (
+    !best.element.querySelector(":scope > p") &&
+    !markdown?.slice(best.start, block.start).includes("\n")
+  )
+    return best.element;
   return blockElementByText(root, highlight, best.element) ?? best.element;
 }
 
@@ -298,7 +304,7 @@ function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight, sc
     }
   }
   if (matches[0]) return matches[0].element;
-  // A chip, footnote mark, or rendered formula can show an end word differently from how it is
+  // A chip or rendered formula can show an end word differently from how it is
   // spoken; the block still starts or ends with the other one.
   const edge = (text: string) => text.trim().replace(/[^\p{L}\p{N}]+$/u, "");
   return (
