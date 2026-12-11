@@ -104,19 +104,30 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
       }
     }
     if (char === "`") {
-      const run = text.slice(index).match(/^`+/)![0];
-      const close = text.indexOf(run, index + run.length);
-      if (
-        run.length === 1 &&
-        close > index + 1 &&
-        !text.slice(index, close).includes("\n") &&
-        text[close + 1] !== "`"
-      ) {
-        push(index + 1, close, ["code"]);
+      let open = index;
+      while (text[open] === "`") open += 1;
+      const length = open - index;
+      // A code span closes at the next run of exactly as many backticks on the line.
+      let close = -1;
+      for (let at = open; at < text.length && text[at] !== "\n";) {
+        let end = at;
+        while (text[end] === "`") end += 1;
+        if (end - at === length) {
+          close = at;
+          break;
+        }
+        at = Math.max(end, at + 1);
+      }
+      if (close === -1) {
+        push(index, open);
+        index = open;
+      } else if (length === 1) {
+        push(open, close, ["code"]);
         index = close + 1;
       } else {
-        push(index, index + run.length);
-        index += run.length;
+        // The composer only styles single-backtick code; longer spans stay literal source.
+        push(index, close + length);
+        index = close + length;
       }
       continue;
     }
@@ -127,7 +138,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     }
     let end = index;
     while (text[end] === char) end += 1;
-    if (literalRuns.has(index)) {
+    if (literalRuns.has(index) || (char === "~" && end - index !== 2)) {
       push(index, end);
       index = end;
       continue;
@@ -138,6 +149,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     const wordBefore = WORD_CHARACTER_BEFORE.test(text.slice(Math.max(0, index - 2), index));
     const canClose = before !== "" && !/\s/.test(before) && (char !== "_" || !wordAfter);
     const canOpen = after !== "" && !/\s/.test(after) && (char !== "_" || !wordBefore);
+    const runStart = index;
     while (index < end) {
       const top = stack.at(-1);
       const below = stack.at(-2);
@@ -166,14 +178,15 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
         !opensNestedBold &&
         canClose &&
         top &&
+        top.start < runStart &&
         text.startsWith(top.delimiter, index) &&
         index + top.delimiter.length <= end
       ) {
         stack.pop();
         for (const piece of top.pieces) push(piece.start, piece.end, [top.mark, ...piece.marks]);
         index += top.delimiter.length;
-      } else if (canOpen && (char !== "~" || end - index >= 2)) {
-        const length = char === "~" || end - index >= 2 ? 2 : 1;
+      } else if (canOpen) {
+        const length = end - index >= 2 ? 2 : 1;
         const mark = char === "~" ? "strike" : length === 2 ? "bold" : "italic";
         // Prevent self-nesting, including alternate delimiters, to bound the stack by supported styles.
         if (stack.some((frame) => frame.mark === mark)) {

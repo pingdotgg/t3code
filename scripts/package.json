@@ -17,7 +17,7 @@
     "@t3tools/provider-testing": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
-    "agent-device": "0.21.41",
+    "agent-device": "0.22.0",
     "e2e": "0.24.0",
     "effect": "catalog:",
     "playwright-core": "1.64.1",
@@ -31,7 +31,6 @@
     "@types/pngjs": "6.0.5",
     "esbuild": "0.28.2",
     "jszip": "3.10.1",
-    "postject": "1.0.0-alpha.6",
     "typescript-legacy": "npm:typescript@~6.0.3",
     "vite-plus": "catalog:"
   }
