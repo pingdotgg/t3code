@@ -1857,7 +1857,10 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** The user's top starred model on this instance, else their top visible model. */
+  /**
+   * The user's top starred model on this instance, else their top visible model. With every model
+   * hidden it falls back to the provider's first model, as before, rather than refusing the call.
+   */
   const instanceDefaultModel = Effect.fn("OrchestratorMcpService.instanceDefaultModel")(function* (
     provider: ServerProvider,
   ) {
@@ -1873,7 +1876,8 @@ const make = Effect.gen(function* () {
       provider,
       settings.providerModelPreferences?.[provider.instanceId],
     );
-    return (models.find((model) => starred.has(model.slug)) ?? models[0])?.slug;
+    return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? provider.models[0])
+      ?.slug;
   });
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {

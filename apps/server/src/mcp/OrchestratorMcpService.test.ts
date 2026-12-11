@@ -3842,8 +3842,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             expected: { instanceId: peerId, model: "peer-third" },
           },
           {
-            name: "a retry falls back to the first listed model when every model is hidden",
-            retry: true,
+            name: "change provider without a model falls back to the first listed model when every model is hidden",
             settings: {
               providerModelPreferences: {
                 [peerId]: {
@@ -3852,6 +3851,13 @@ describe("OrchestratorMcpService provider resolution", () => {
                 },
               },
             },
+            target: { providerInstanceId: peerId },
+            expected: { instanceId: peerId, model: inherited.model },
+          },
+          {
+            name: "a retry resolves the default from the provider's own order, not the user's star",
+            retry: true,
+            settings: { favorites: [{ provider: peerId, model: "peer-third" }] },
             target: { providerInstanceId: peerId },
             expected: { instanceId: peerId, model: inherited.model },
           },
