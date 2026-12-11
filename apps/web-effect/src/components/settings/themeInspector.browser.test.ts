@@ -4,6 +4,7 @@ import {
   clearThemeInspectorHighlights,
   highlightThemeRoleUsage,
   inspectThemeRoleAtElement,
+  inspectThemeRoleFromUtilitiesAtElement,
 } from "./themeInspector.ts";
 
 afterEach(() => {
@@ -47,4 +48,18 @@ it("Inspect probes the theme colors for paint no utility names, as apps/web", ()
   if (swatch === null) throw new Error("missing fixture");
   expect(inspectThemeRoleAtElement(swatch)?.role).toBe("surface");
   expect(document.documentElement.dataset.themeId).toBeUndefined();
+});
+
+it("Inspect reads the state color a control paints and skips a ring without width (#52542)", () => {
+  const root = mount(
+    '<button id="on" data-state="checked" class="bg-muted data-[state=checked]:bg-primary"></button>' +
+      '<div id="ringless" class="ring-ring border border-border"></div>',
+  );
+  const role = (id: string) => {
+    const element = root.querySelector(`#${id}`);
+    if (element === null) throw new Error(`missing #${id}`);
+    return inspectThemeRoleFromUtilitiesAtElement(element)?.role;
+  };
+  expect(role("on")).toBe("messageAction");
+  expect(role("ringless")).toBe("border");
 });
