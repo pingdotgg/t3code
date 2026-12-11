@@ -364,7 +364,13 @@ export function SettingsRow({
     canWriteSettings,
     isProjectScope,
     scopedKeys,
-  } = useSettingsControlLock({ serverScoped, devicePreference, settingKeys, managedPaths, managed });
+  } = useSettingsControlLock({
+    serverScoped,
+    devicePreference,
+    settingKeys,
+    managedPaths,
+    managed,
+  });
   const clearOverrides = useClearScopedSettings();
   const clearProjectOverrides = useClearProjectOverrides();
   const mixed =
@@ -408,22 +414,22 @@ export function SettingsRow({
     ? []
     : projectOverrides(context, scopedKeys, settingField);
   const renderedReset = !writable ? null : isProjectScope && scopedKeys.length > 0 ? (
-      source === "project" || source === "mixed" ? (
-        <SettingResetButton
-          ariaLabel={
-            typeof title === "string"
-              ? gt`Reset ${{ title }} to default`
-              : gt`Reset override to default`
-          }
-          tooltip={gt`Reset to inherited value`}
-          onClick={() =>
-            onResetOverride ? onResetOverride() : clearOverrides(scopedKeys, settingField)
-          }
-        />
-      ) : null
-    ) : (
-      resetAction
-    );
+    source === "project" || source === "mixed" ? (
+      <SettingResetButton
+        ariaLabel={
+          typeof title === "string"
+            ? gt`Reset ${{ title }} to default`
+            : gt`Reset override to default`
+        }
+        tooltip={gt`Reset to inherited value`}
+        onClick={() =>
+          onResetOverride ? onResetOverride() : clearOverrides(scopedKeys, settingField)
+        }
+      />
+    ) : null
+  ) : (
+    resetAction
+  );
   const renderedControl =
     inertReason !== undefined && control ? (
       <SettingsInertControl
