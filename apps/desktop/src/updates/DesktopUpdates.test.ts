@@ -435,6 +435,43 @@ describe("DesktopUpdates", () => {
     }),
   );
 
+  it.effect("ignores late download progress after the download was interrupted", () =>
+    Effect.gen(function* () {
+      const actionStarted = yield* Deferred.make<void>();
+      let disableDifferentialCalls = 0;
+      const harness = makeHarness({
+        setDisableDifferentialDownload: Effect.suspend(() => {
+          disableDifferentialCalls += 1;
+          return disableDifferentialCalls === 2
+            ? Deferred.succeed(actionStarted, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.void;
+        }),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          harness.emit("update-available", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          const downloadFiber = yield* updates.download.pipe(Effect.forkScoped);
+          yield* Deferred.await(actionStarted);
+          yield* Fiber.interrupt(downloadFiber);
+          assert.equal((yield* updates.getState).status, "available");
+
+          harness.emit("download-progress", { percent: 50 });
+          yield* flushCallbacks;
+
+          assert.isFalse(yield* updates.isActionActive);
+          assert.equal((yield* updates.getState).status, "available");
+          const retry = yield* updates.download;
+          assert.isTrue(retry.accepted);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
+
   it.effect("marks the backend stop for an install as an update restart", () => {
     let markersAtStop: ReadonlyArray<string> = [];
     let inProgressAtStop: string | undefined;
