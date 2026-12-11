@@ -1,6 +1,6 @@
 import { Command, Component, Mount, Router, Subscription } from "effect/ui";
 import { threadPanelsContext, watchShortcutContext } from "./threadShortcutContext.ts";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import { parseProjectKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   AuthOrchestrationOperateScope,
@@ -119,7 +119,6 @@ import {
   ThreadPreviewCard,
   ErrorNotice,
   ProjectScopePopover,
-  ProjectScopeRow,
   SidebarContextMenu,
   UndoNotice,
 } from "./sidebar/SidebarOverlays.ts";
@@ -1071,12 +1070,8 @@ export const SidebarNoDeps = SidebarDef.make({
               : rows.length - 1
             : (at + (key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
         const nextKey = projectKey(rows[next]!.ref);
-        // Focus stays in the field (`aria-activedescendant`), so the browser doesn't scroll.
-        return $.evolve({ projectActive: nextKey }).run(
-          HtmlCommand.scrollIntoView(ProjectScopeRow.at(nextKey), () => Component.noop, {
-            block: "nearest",
-          }),
-        );
+        // Focus stays in the field (`aria-activedescendant`); the list scrolls to the active row.
+        return $.evolve({ projectActive: nextKey });
       }
       const q = $.model.projectQuery.trim();
       const picked =

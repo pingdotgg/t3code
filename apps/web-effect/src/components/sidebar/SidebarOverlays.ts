@@ -39,6 +39,7 @@ import {
   PreviewCard,
   Spinner,
   ContextMenu,
+  VirtualList,
 } from "../../ui/index.ts";
 
 import { Icons } from "../Icons.ts";
@@ -76,7 +77,9 @@ type H = Html.H<SidebarMessage>;
 
 export const AddProjectInput = Html.ref("SidebarAddProjectInput", "input");
 /** A project filter row, by `projectKey`: the arrow keys scroll the active one into view. */
-export const ProjectScopeRow = Html.ref("SidebarProjectScopeRow", "div");
+// Keys of the two rows above the projects; a project key never starts with a colon.
+const ADD_ROW = ":add-project";
+const ALL_ROW = ":all-projects";
 const projectRowId = (key: string) => `sidebar-project-scope-${encodeURIComponent(key)}`;
 
 function kitItems(items: ReadonlyArray<SidebarMenuItem>) {
@@ -230,6 +233,149 @@ export function ProjectScopePopover(
   const pinShortcut = shortcutLabelForCommand("thread.pin", { keybindings });
   const scope = model.projectScope;
   const inScope = (project: SidebarProject) => includesProject(scope, project.ref);
+  const rowKeys = [ADD_ROW, ALL_ROW, ...visible.map((project) => projectKey(project.ref))];
+  const activeIndex = active === null ? -1 : rowKeys.indexOf(active);
+  const addRow = () =>
+    model.addProjectPath !== null
+      ? h.div.attr("role", "none").children(
+          h.form
+            .class("flex flex-col gap-1.5 p-1")
+            .on("submit", () => SidebarMessage.SubmittedAddProject())
+            .children(
+              Input(h, {
+                value: model.addProjectPath,
+                size: "sm",
+                onUpdate: (value) => SidebarMessage.UpdatedAddProjectPath({ value }),
+              })
+                .ref(AddProjectInput)
+                .attr("aria-label", m(msg("Project path")))
+                .attr("placeholder", m(msg("Enter project path (e.g. ~/projects/my-app)")))
+                .on(
+                  "keydown",
+                  ({ key }) =>
+                    key === "Escape" ? SidebarMessage.CancelledAddProject() : undefined,
+                  { preventDefault: true },
+                ),
+              h.div.class("flex justify-end gap-1").children(
+                Button(h, {
+                  variant: "ghost-muted",
+                  size: "micro",
+                  onPress: SidebarMessage.CancelledAddProject(),
+                }).children(m(msg("Cancel"))),
+                Button(h, {
+                  size: "micro",
+                  type: "submit",
+                  disabled: model.addProjectPath.trim().length === 0,
+                }).children(m(msg("Add project"))),
+              ),
+            ),
+        )
+      : h.div
+          .attr("role", "option")
+          .attr("aria-selected", "false")
+          .attr("aria-label", m(msg("Add project")))
+          .class(SCOPE_ROW)
+          .on("click", SidebarMessage.PressedAddProject())
+          .children(
+            LucideIcon(h, FolderPlus, { size: 16 }).attr(
+              "class",
+              "size-4 shrink-0 text-muted-foreground",
+            ),
+            h.span.class("min-w-0 truncate text-sm").children(m(msg("Add project"))),
+            ActionSpacer(h),
+          );
+  const allRow = () =>
+    h.div
+      .attr("role", "option")
+      .attr("aria-selected", scope.length === 0 ? "true" : "false")
+      .attr("aria-label", m(msg("All projects")))
+      .class(SCOPE_ROW)
+      .on("click", SidebarMessage.SelectedProjectFilter({ project: null }))
+      .children(
+        h.span
+          .class("relative flex shrink-0")
+          .children(
+            LucideIcon(h, Folder, { size: 16 }).attr(
+              "class",
+              "size-4 shrink-0 text-muted-foreground",
+            ),
+            ScopeCheck(h, scope.length === 0),
+          ),
+        h.span.class("min-w-0 truncate text-sm").children(m(msg("All projects"))),
+        ActionSpacer(h),
+      );
+  const projectRow = (project: SidebarProject) => {
+    const pinned = project.pinned === true;
+    const pinAction = pinned
+      ? m(msg`Unpin ${{ name: project.title }}`)
+      : m(msg`Pin ${{ name: project.title }}`);
+    const pinLabel =
+      pinShortcut === null
+        ? pinAction
+        : m(msg`${{ action: pinAction }} (${{ shortcut: pinShortcut }})`);
+    const key = projectKey(project.ref);
+    return (
+      h.div
+        .key(key)
+        .attr("id", projectRowId(key))
+        .attr("data-highlighted", key === active ? "" : undefined)
+        .attr("role", "option")
+        .attr("aria-selected", inScope(project) ? "true" : "false")
+        .attr("aria-label", project.title)
+        .class(SCOPE_ROW)
+        // Shift+click adds the project to the filter instead of replacing it.
+        .on("click", ({ shift }) =>
+          shift
+            ? SidebarMessage.ToggledProjectInFilter({ project: project.ref })
+            : SidebarMessage.SelectedProjectFilter({ project: project.ref }),
+        )
+        // apps/web: a right-click on a filter row opens the project's settings.
+        .on(
+          "contextmenu",
+          () =>
+            SidebarMessage.PressedProjectRowAction({
+              project: project.ref,
+              menuItemId: "project-settings",
+            }),
+          { preventDefault: true },
+        )
+        .children(
+          h.span
+            .class("relative flex shrink-0")
+            .children(ProjectBadge(h, project), ScopeCheck(h, inScope(project))),
+          h.span
+            .class("min-w-0 truncate text-sm")
+            .attr("dir", textDirection(project.title))
+            .children(project.title),
+          h.span.class("ml-auto flex shrink-0 items-center").children(
+            h.span.class("invisible flex group-hover/scope-row:visible").children(
+              ScopeRowAction(
+                h,
+                m(msg`Project settings for ${{ project: project.title }}`),
+                SidebarMessage.PressedProjectRowAction({
+                  project: project.ref,
+                  menuItemId: "project-settings",
+                }),
+                Settings,
+              ),
+            ),
+            h.span
+              .class("ml-auto flex", !pinned && "opacity-0 group-hover/scope-row:opacity-100")
+              .children(
+                ScopeRowAction(
+                  h,
+                  pinLabel,
+                  SidebarMessage.PressedProjectRowAction({
+                    project: project.ref,
+                    menuItemId: pinned ? "unpin" : "pin",
+                  }),
+                  pinned ? PinOff : Pin,
+                ),
+              ),
+          ),
+        )
+    );
+  };
   return Popover.Content(h, popover, {
     padding: "none",
     popupClass: "flex w-[min(18rem,var(--available-width))] flex-col overflow-hidden",
@@ -286,154 +432,54 @@ export function ProjectScopePopover(
           .attr("role", "status")
           .class("p-2 text-center text-base text-muted-foreground sm:text-sm")
           .children(m(msg("No matching projects."))),
-      h.div
-        .attr("role", "listbox")
-        .attr("aria-multiselectable", "true")
-        .attr("aria-label", m(msg("Projects")))
-        .class("max-h-[min(var(--available-height),23rem)] overflow-y-auto overscroll-contain p-1")
-        .children(
-          model.addProjectPath !== null
-            ? h.form
-                .class("flex flex-col gap-1.5 p-1")
-                .on("submit", () => SidebarMessage.SubmittedAddProject())
-                .children(
-                  Input(h, {
-                    value: model.addProjectPath,
-                    size: "sm",
-                    onUpdate: (value) => SidebarMessage.UpdatedAddProjectPath({ value }),
-                  })
-                    .ref(AddProjectInput)
-                    .attr("aria-label", m(msg("Project path")))
-                    .attr("placeholder", m(msg("Enter project path (e.g. ~/projects/my-app)")))
-                    .on(
-                      "keydown",
-                      ({ key }) =>
-                        key === "Escape" ? SidebarMessage.CancelledAddProject() : undefined,
-                      { preventDefault: true },
-                    ),
-                  h.div.class("flex justify-end gap-1").children(
-                    Button(h, {
-                      variant: "ghost-muted",
-                      size: "micro",
-                      onPress: SidebarMessage.CancelledAddProject(),
-                    }).children(m(msg("Cancel"))),
-                    Button(h, {
-                      size: "micro",
-                      type: "submit",
-                      disabled: model.addProjectPath.trim().length === 0,
-                    }).children(m(msg("Add project"))),
-                  ),
-                )
-            : h.div
-                .attr("role", "option")
-                .attr("aria-selected", "false")
-                .attr("aria-label", m(msg("Add project")))
-                .class(SCOPE_ROW)
-                .on("click", SidebarMessage.PressedAddProject())
-                .children(
-                  LucideIcon(h, FolderPlus, { size: 16 }).attr(
-                    "class",
-                    "size-4 shrink-0 text-muted-foreground",
-                  ),
-                  h.span.class("min-w-0 truncate text-sm").children(m(msg("Add project"))),
-                  ActionSpacer(h),
-                ),
-          h.div
-            .attr("role", "option")
-            .attr("aria-selected", scope.length === 0 ? "true" : "false")
-            .attr("aria-label", m(msg("All projects")))
-            .class(SCOPE_ROW)
-            .on("click", SidebarMessage.SelectedProjectFilter({ project: null }))
+      // As apps/web's VirtualizedComboboxList: only the rows near the visible ones render, so a
+      // key press with a thousand projects redraws a screenful.
+      VirtualList.Root(h, {
+        key: "project-scope-rows",
+        props: {
+          keys: rowKeys,
+          itemSize: 32,
+          initialCount: 16,
+          overscan: 6,
+          ...(activeIndex >= 0 ? { sticky: [activeIndex] } : {}),
+          scrollTo:
+            active !== null
+              ? {
+                  target: VirtualList.ScrollTarget.Key({ key: active }),
+                  align: "nearest",
+                  id: active,
+                }
+              : {
+                  target: VirtualList.ScrollTarget.Offset({ offset: 0 }),
+                  id: `query:${model.projectQuery.trim()}`,
+                },
+        },
+        view: (virtualList) =>
+          VirtualList.Viewport(h, virtualList)
+            .class("max-h-[min(var(--available-height),23rem)] p-1")
             .children(
-              h.span
-                .class("relative flex shrink-0")
+              VirtualList.List(h, virtualList)
+                .attr("role", "listbox")
+                .attr("aria-multiselectable", "true")
+                .attr("aria-label", m(msg("Projects")))
                 .children(
-                  LucideIcon(h, Folder, { size: 16 }).attr(
-                    "class",
-                    "size-4 shrink-0 text-muted-foreground",
-                  ),
-                  ScopeCheck(h, scope.length === 0),
+                  virtualList.items.map((index) => {
+                    const key = rowKeys[index]!;
+                    const project =
+                      key === ADD_ROW || key === ALL_ROW ? undefined : visible[index - 2];
+                    return virtualList.item({
+                      element:
+                        key === ADD_ROW
+                          ? addRow().key(key)
+                          : project === undefined
+                            ? allRow().key(key)
+                            : projectRow(project),
+                      index,
+                    });
+                  }),
                 ),
-              h.span.class("min-w-0 truncate text-sm").children(m(msg("All projects"))),
-              ActionSpacer(h),
             ),
-          visible.map((project) => {
-            const pinned = project.pinned === true;
-            const pinAction = pinned
-              ? m(msg`Unpin ${{ name: project.title }}`)
-              : m(msg`Pin ${{ name: project.title }}`);
-            const pinLabel =
-              pinShortcut === null
-                ? pinAction
-                : m(msg`${{ action: pinAction }} (${{ shortcut: pinShortcut }})`);
-            const key = projectKey(project.ref);
-            return (
-              h.div
-                .key(key)
-                .ref(ProjectScopeRow.at(key))
-                .attr("id", projectRowId(key))
-                .attr("data-highlighted", key === active ? "" : undefined)
-                .attr("role", "option")
-                .attr("aria-selected", inScope(project) ? "true" : "false")
-                .attr("aria-label", project.title)
-                .class(SCOPE_ROW)
-                // Shift+click adds the project to the filter instead of replacing it.
-                .on("click", ({ shift }) =>
-                  shift
-                    ? SidebarMessage.ToggledProjectInFilter({ project: project.ref })
-                    : SidebarMessage.SelectedProjectFilter({ project: project.ref }),
-                )
-                // apps/web: a right-click on a filter row opens the project's settings.
-                .on(
-                  "contextmenu",
-                  () =>
-                    SidebarMessage.PressedProjectRowAction({
-                      project: project.ref,
-                      menuItemId: "project-settings",
-                    }),
-                  { preventDefault: true },
-                )
-                .children(
-                  h.span
-                    .class("relative flex shrink-0")
-                    .children(ProjectBadge(h, project), ScopeCheck(h, inScope(project))),
-                  h.span
-                    .class("min-w-0 truncate text-sm")
-                    .attr("dir", textDirection(project.title))
-                    .children(project.title),
-                  h.span.class("ml-auto flex shrink-0 items-center").children(
-                    h.span.class("invisible flex group-hover/scope-row:visible").children(
-                      ScopeRowAction(
-                        h,
-                        m(msg`Project settings for ${{ project: project.title }}`),
-                        SidebarMessage.PressedProjectRowAction({
-                          project: project.ref,
-                          menuItemId: "project-settings",
-                        }),
-                        Settings,
-                      ),
-                    ),
-                    h.span
-                      .class(
-                        "ml-auto flex",
-                        !pinned && "opacity-0 group-hover/scope-row:opacity-100",
-                      )
-                      .children(
-                        ScopeRowAction(
-                          h,
-                          pinLabel,
-                          SidebarMessage.PressedProjectRowAction({
-                            project: project.ref,
-                            menuItemId: pinned ? "unpin" : "pin",
-                          }),
-                          pinned ? PinOff : Pin,
-                        ),
-                      ),
-                  ),
-                )
-            );
-          }),
-        ),
+      }),
     ],
   });
 }

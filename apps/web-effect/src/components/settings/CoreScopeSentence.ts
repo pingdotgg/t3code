@@ -19,7 +19,9 @@ import { DEFAULT_PROJECT_GROUPING } from "../../lib/projectGroups.ts";
 import { type ProjectItem, projectRefOf } from "../../model.ts";
 import { Pin, PinOff } from "lucide";
 
-import { Button, LucideIcon, Menu } from "../../ui/index.ts";
+import { foldSearchText } from "@t3tools/shared/path";
+
+import { Button, LucideIcon, Menu, VirtualList } from "../../ui/index.ts";
 import { isPinnedSectionBoundary, PinShortcutPressed } from "./connections/environmentPin.ts";
 import { Icons } from "../Icons.ts";
 import { ProjectAvatar } from "../sidebar/sidebarVisuals.ts";
@@ -135,7 +137,9 @@ export function scopeProjectChoices(
   const groups = new Map<string, Array<ProjectItem>>();
   for (const project of projects) {
     const key = scopeProjectKey(project);
-    groups.set(key, [...(groups.get(key) ?? []), project]);
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [project]);
+    else group.push(project);
   }
   return [...groups]
     .map(([value, members]) => {
@@ -172,8 +176,11 @@ export function scopeProjectChoices(
             : representative.title,
       };
     })
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .sort((a, b) => labelOrder.compare(a.label, b.label));
 }
+
+// `localeCompare`'s order, without building a collator for each of a thousand projects' compares.
+const labelOrder = new Intl.Collator();
 
 /** The name the scope sentence shows for a project group, as apps/web's scope label. */
 export function scopeProjectLabel(
@@ -279,7 +286,9 @@ function ScopeMenu<Msg>(
     readonly pinShortcut?: string | null;
     /** The highlighted row's value, which the thread pin shortcut pins. */
     readonly highlighted?: string | null;
-    readonly onHighlight?: ((value: string | null) => Msg) | undefined;
+    readonly onHighlight?: ((value: string | null, keyboard: boolean) => Msg) | undefined;
+    /** The row the keyboard last highlighted, which the list scrolls to; the pointer doesn't. */
+    readonly scrollKey?: string | null | undefined;
     readonly keybindings?: ResolvedKeybindingsConfig | undefined;
   },
 ) {
@@ -289,17 +298,39 @@ function ScopeMenu<Msg>(
   const keybindings = options.keybindings ?? [];
   const items = [...(options.all ? [options.all] : []), ...options.choices];
   const searchable = options.choices.length > SEARCH_THRESHOLD;
+  // apps/web's SettingsScopeSentence filters the rows itself, so only the ones near the visible
+  // part of the list render: a key press with a thousand projects redraws a screenful.
+  const needle = searchable ? foldSearchText(options.query.trim()) : "";
+  const shown =
+    needle.length === 0
+      ? items
+      : items.filter((item) =>
+          foldSearchText(`${item.label} ${item.secondary ?? ""} ${item.value}`).includes(needle),
+        );
+  const firstUnpinned = shown.findIndex(
+    (item) => item !== options.all && item.pin?.pinned !== true,
+  );
+  const pinnedBreak =
+    firstUnpinned > 0 && shown[firstUnpinned - 1]?.pin?.pinned === true ? firstUnpinned : -1;
+  const highlightedIndex =
+    options.highlighted == null
+      ? -1
+      : shown.findIndex((item) => item.value === options.highlighted);
+  const scrollKey =
+    options.scrollKey != null && shown.some((item) => item.value === options.scrollKey)
+      ? options.scrollKey
+      : null;
   return Menu.Root(h, {
     key: options.id,
     props: {
       open: options.open,
-      items: items.map(({ value, label, secondary }) => ({
+      items: shown.map(({ value, label, secondary }) => ({
         value,
         label: secondary ? `${label} ${secondary}` : label,
       })),
       side: "bottom",
       align: "start",
-      ...(searchable ? { query: options.query, autoHighlight: true } : {}),
+      ...(searchable ? { query: options.query, filter: null, autoHighlight: true } : {}),
     },
     onEmit: (event) =>
       event._tag === "RequestedQuery"
@@ -308,10 +339,34 @@ function ScopeMenu<Msg>(
             onOpen: options.onOpen,
             onClose: options.onClose,
             onPick: (value) => options.onPick(value),
-            onHighlight: options.onHighlight,
+            onHighlight:
+              options.onHighlight === undefined
+                ? undefined
+                : (value, reason) => options.onHighlight?.(value, reason === "keyboard"),
           })(event),
-    view: (menu) =>
-      h.div.class("contents").children(
+    view: (menu) => {
+      const row = (item: ScopeChoice<Msg>) =>
+        item.pin === undefined
+          ? Menu.Item(h, menu, { value: item.value })
+              .key(`item-${item.value}`)
+              .children(
+                ...ChoiceLabel(h, m, item),
+                item.value === options.value ? Icons.check(h, 14) : null,
+              )
+          : h.div
+              .key(`item-${item.value}`)
+              .attr("role", "none")
+              .class("group/row flex min-w-0 items-center gap-1")
+              .children(
+                Menu.Item(h, menu, { value: item.value })
+                  .class("min-w-0 flex-1")
+                  .children(
+                    ...ChoiceLabel(h, m, item),
+                    item.value === options.value ? Icons.check(h, 14) : null,
+                  ),
+                PinToggle(h, m, item.pin, options.pinShortcut ?? null),
+              );
+      return h.div.class("contents").children(
         Button(h, {
           variant: "outline",
           size: "sm",
@@ -328,7 +383,7 @@ function ScopeMenu<Msg>(
               .class("-mx-0.5 flex shrink-0 text-muted-foreground opacity-70")
               .children(Icons.chevronDown(h, 14)),
           ),
-        Menu.Popup(h, menu)
+        Menu.Popup(h, menu, searchable ? { overflow: "contained" } : {})
           .attr("aria-label", options.ariaLabel)
           .children(
             h.div
@@ -360,43 +415,69 @@ function ScopeMenu<Msg>(
                       .empty(h.div.class("px-2 py-1.5 text-sm text-muted-foreground"))
                       ?.children(m(msg("No matches found."))) ?? null)
                   : null,
-                (searchable ? menu.list(h.div.class("pt-1")) : h.div).children(
-                  items.flatMap((item, index) => [
-                    isPinnedSectionBoundary(
-                      options.choices,
-                      options.all ? index - 1 : index,
-                      (choice) => choice.pin?.pinned === true,
-                    )
-                      ? Menu.Separator(h, menu).key("pinned-separator")
-                      : null,
-                    item.pin === undefined
-                      ? Menu.Item(h, menu, { value: item.value })
-                          .key(`item-${item.value}`)
+                searchable
+                  ? VirtualList.Root(h, {
+                      key: "rows",
+                      props: {
+                        keys: shown.map((item) => item.value),
+                        itemSize: shown.some((item) => item.secondary) ? 44 : 32,
+                        initialCount: 12,
+                        overscan: 6,
+                        ...(highlightedIndex >= 0 ? { sticky: [highlightedIndex] } : {}),
+                        scrollTo:
+                          scrollKey !== null
+                            ? {
+                                target: VirtualList.ScrollTarget.Key({ key: scrollKey }),
+                                align: "nearest",
+                                id: scrollKey,
+                              }
+                            : {
+                                target: VirtualList.ScrollTarget.Offset({ offset: 0 }),
+                                id: `query:${needle}`,
+                              },
+                      },
+                      view: (virtualList) =>
+                        VirtualList.Viewport(h, virtualList)
+                          .class("max-h-[min(20rem,calc(var(--available-height)-3rem))] pt-1")
                           .children(
-                            ...ChoiceLabel(h, m, item),
-                            item.value === options.value ? Icons.check(h, 14) : null,
-                          )
-                      : h.div
-                          .key(`item-${item.value}`)
-                          .attr("role", "none")
-                          .class("group/row flex min-w-0 items-center gap-1")
-                          .children(
-                            Menu.Item(h, menu, { value: item.value })
-                              .class("min-w-0 flex-1")
-                              .children(
-                                ...ChoiceLabel(h, m, item),
-                                item.value === options.value ? Icons.check(h, 14) : null,
-                              ),
-                            PinToggle(h, m, item.pin, options.pinShortcut ?? null),
+                            virtualList.list(menu.list(h.div.class("flex flex-col"))).children(
+                              virtualList.items.map((index) => {
+                                const item = shown[index]!;
+                                return virtualList.item({
+                                  element: h.div
+                                    .key(`row-${item.value}`)
+                                    .attr("role", "none")
+                                    .children(
+                                      index === pinnedBreak
+                                        ? Menu.Separator(h, menu).key("pinned-separator")
+                                        : null,
+                                      row(item),
+                                    ),
+                                  index,
+                                });
+                              }),
+                            ),
                           ),
-                    index === 0 && options.all && !searchable
-                      ? Menu.Separator(h, menu).key("separator")
-                      : null,
-                  ]),
-                ),
+                    })
+                  : h.div.children(
+                      items.flatMap((item, index) => [
+                        isPinnedSectionBoundary(
+                          options.choices,
+                          options.all ? index - 1 : index,
+                          (choice) => choice.pin?.pinned === true,
+                        )
+                          ? Menu.Separator(h, menu).key("pinned-separator")
+                          : null,
+                        row(item),
+                        index === 0 && options.all
+                          ? Menu.Separator(h, menu).key("separator")
+                          : null,
+                      ]),
+                    ),
               ),
           ),
-      ),
+      );
+    },
   });
 }
 
@@ -429,13 +510,21 @@ export function CoreScopeSentence<Msg>(
     readonly onPinEnvironment?: (environmentId: EnvironmentId, pinned: boolean) => Msg;
     /** The open menu's highlighted row, which the thread pin shortcut pins. */
     readonly highlighted?: string | null;
-    readonly onHighlight?: (value: string | null) => Msg;
+    /** `keyboard` tells a highlight the arrow keys moved, which the list scrolls to. */
+    readonly onHighlight?: (value: string | null, keyboard: boolean) => Msg;
+    readonly scrollKey?: string | null;
     readonly keybindings?: ResolvedKeybindingsConfig;
   },
 ) {
   const primaryEnvironmentId = options.primaryEnvironmentId;
   const multipleEnvironments = options.environments.length > 1;
   const projectChoices = scopeProjectChoices(options.projects, primaryEnvironmentId);
+  const choicesByLabel = new Map<string, Array<(typeof projectChoices)[number]>>();
+  for (const choice of projectChoices) {
+    const same = choicesByLabel.get(choice.label);
+    if (same === undefined) choicesByLabel.set(choice.label, [choice]);
+    else same.push(choice);
+  }
   const machinesOf = (choice: (typeof projectChoices)[number]) =>
     [
       ...new Set(
@@ -513,6 +602,9 @@ export function CoreScopeSentence<Msg>(
     onOpen: () => options.onOpen(id),
     onClose: options.onClose,
     onQuery: options.onQuery,
+    highlighted: options.highlighted ?? null,
+    onHighlight: options.onHighlight,
+    scrollKey: options.scrollKey ?? null,
   });
   const phrase = (word: string, menu: ReturnType<typeof ScopeMenu<Msg>>) =>
     h.span
@@ -540,8 +632,8 @@ export function CoreScopeSentence<Msg>(
           searchLabel: m(msg("Search projects")),
           choices: projectChoices.map((choice) => {
             // apps/web's ProjectScopeMenu: same-named projects say which machine they live on.
-            const sameName = projectChoices.filter(
-              (other) => other.value !== choice.value && other.label === choice.label,
+            const sameName = (choicesByLabel.get(choice.label) ?? []).filter(
+              (other) => other.value !== choice.value,
             );
             const machines = machinesOf(choice);
             const location =
@@ -583,8 +675,6 @@ export function CoreScopeSentence<Msg>(
           searchLabel: m(msg("Search environments")),
           choices: environmentChoices,
           pinShortcut: options.pinShortcut ?? null,
-          highlighted: options.highlighted ?? null,
-          onHighlight: options.onHighlight,
           keybindings: options.keybindings,
           onPick: (value) =>
             options.onPickEnvironment(

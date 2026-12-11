@@ -313,6 +313,8 @@ export const SettingsModel = Schema.Struct({
   scopeQuery: Schema.String,
   /** The open scope menu's highlighted row, which the thread pin shortcut pins. */
   scopeHighlight: Schema.NullOr(Schema.String),
+  /** The scope row the arrow keys last moved to, which the open list scrolls to. */
+  scopeScroll: Schema.NullOr(Schema.String),
   /** The checkout (project id) of the project in scope; null is all of them. */
   checkoutScope: Schema.NullOr(Schema.String),
   availability: SettingsAvailabilityModel,
@@ -358,7 +360,7 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   OpenedAccessPicker: {},
   ClosedAccessPicker: {},
   ClosedScopeMenu: {},
-  HighlightedScopeRow: { value: Schema.NullOr(Schema.String) },
+  HighlightedScopeRow: { value: Schema.NullOr(Schema.String), keyboard: Schema.Boolean },
   UpdatedScopeQuery: { query: Schema.String },
   PickedScopeProject: { project: Schema.NullOr(Schema.String) },
   PickedScopeCheckout: { checkout: Schema.NullOr(Schema.String) },
@@ -847,6 +849,7 @@ const SettingsViewBase = SettingsDef.make({
       scopeEnvironmentOrder: [],
       scopeQuery: "",
       scopeHighlight: null,
+      scopeScroll: null,
       checkoutScope: null,
       availability: NO_ENVIRONMENT_AVAILABILITY,
       search: "",
@@ -897,6 +900,7 @@ const SettingsViewBase = SettingsDef.make({
         scopeMenu: menu,
         scopeQuery: "",
         scopeHighlight: null,
+        scopeScroll: null,
         scopeEnvironmentOrder: ($.props.environments ?? []).map((env) => env.environmentId),
       }),
     PressedPinScopeEnvironment: ($, { environmentId, pinned }) =>
@@ -912,9 +916,13 @@ const SettingsViewBase = SettingsDef.make({
             Toast.Owner,
             environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
           ),
-    ClosedScopeMenu: ($) => $.evolve({ scopeMenu: null, scopeQuery: "", scopeHighlight: null }),
-    HighlightedScopeRow: ($, { value }) => $.evolve({ scopeHighlight: value }),
-    UpdatedScopeQuery: ($, { query }) => $.evolve({ scopeQuery: query }),
+    ClosedScopeMenu: ($) =>
+      $.evolve({ scopeMenu: null, scopeQuery: "", scopeHighlight: null, scopeScroll: null }),
+    HighlightedScopeRow: ($, { value, keyboard }) =>
+      $.evolve(
+        keyboard ? { scopeHighlight: value, scopeScroll: value } : { scopeHighlight: value },
+      ),
+    UpdatedScopeQuery: ($, { query }) => $.evolve({ scopeQuery: query, scopeScroll: null }),
     PickedScopeCheckout: ($, { checkout }) =>
       $.evolve({ scopeMenu: null, scopeQuery: "", checkoutScope: checkout }),
     // The route's `?project=` holds the scope, as apps/web's does.
@@ -1617,7 +1625,9 @@ const SettingsViewBase = SettingsDef.make({
                           onPinEnvironment: (environmentId, pinned) =>
                             SettingsMessage.PressedPinScopeEnvironment({ environmentId, pinned }),
                           highlighted: model.scopeHighlight,
-                          onHighlight: (value) => SettingsMessage.HighlightedScopeRow({ value }),
+                          onHighlight: (value, keyboard) =>
+                            SettingsMessage.HighlightedScopeRow({ value, keyboard }),
+                          scrollKey: model.scopeScroll,
                           keybindings: keybindingsOf(h.queries.config),
                         }),
                     model.error

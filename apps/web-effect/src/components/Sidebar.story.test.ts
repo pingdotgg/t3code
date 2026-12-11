@@ -332,22 +332,17 @@ describe("Sidebar", () => {
     );
   });
 
-  it("moves through the project filter with the arrow keys and keeps the row in view", () => {
+  it("moves through the project filter with the arrow keys", () => {
     const s = story()
       .send(SidebarMessage.ToggledProjectFilter())
       .send(SidebarMessage.UpdatedProjectQuery({ value: "e" }))
-      .send(SidebarMessage.PressedProjectQueryKey({ key: "ArrowDown", shift: false }))
-      .expectExact(HtmlCommand.ScrollIntoView);
+      .send(SidebarMessage.PressedProjectQueryKey({ key: "ArrowDown", shift: false }));
     const active = s.model.projectActive;
     assert.isNotNull(active);
     // Down from the last row wraps to the first.
-    s.resolve(HtmlCommand.ScrollIntoView, { found: true })
-      .send(SidebarMessage.PressedProjectQueryKey({ key: "ArrowUp", shift: false }))
-      .expectExact(HtmlCommand.ScrollIntoView)
-      .resolve(HtmlCommand.ScrollIntoView, { found: true })
-      .send(SidebarMessage.PressedProjectQueryKey({ key: "ArrowDown", shift: false }))
-      .expectExact(HtmlCommand.ScrollIntoView)
-      .resolve(HtmlCommand.ScrollIntoView, { found: true });
+    s.send(SidebarMessage.PressedProjectQueryKey({ key: "ArrowUp", shift: false })).send(
+      SidebarMessage.PressedProjectQueryKey({ key: "ArrowDown", shift: false }),
+    );
     assert.strictEqual(s.model.projectActive, active);
     // Enter picks the active row, not the first match.
     s.send(SidebarMessage.PressedProjectQueryKey({ key: "Enter", shift: false }));

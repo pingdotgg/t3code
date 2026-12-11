@@ -1,6 +1,6 @@
 import { Component, Mount, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { Menu as KitMenu, MenuEvents } from "effect/ui/kit";
+import { Menu as KitMenu, MenuEvents, type MenuHighlightReason } from "effect/ui/kit";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
@@ -109,7 +109,9 @@ export const events =
         | ((value: string, checked: boolean | undefined) => M | undefined)
         | undefined;
       /** The item the keyboard or pointer now highlights, such as for a shortcut acting on it. */
-      readonly onHighlight?: ((value: string | null) => M | undefined) | undefined;
+      readonly onHighlight?:
+        | ((value: string | null, reason: MenuHighlightReason) => M | undefined)
+        | undefined;
     },
   ) =>
   (event: MenuEvents): M | undefined => {
@@ -121,7 +123,7 @@ export const events =
       case "Picked":
         return handlers.onPick?.(event.value, event.checked);
       case "Highlighted":
-        return handlers.onHighlight?.(event.value);
+        return handlers.onHighlight?.(event.value, event.reason);
       default:
         return undefined;
     }

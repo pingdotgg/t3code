@@ -147,6 +147,7 @@ import {
   Toast,
   Toggle,
   Tooltip,
+  VirtualList,
 } from "../ui/index.ts";
 import { ComposerAsk, ComposerRequest } from "./composer/composerState.ts";
 import { FileDropOverlay } from "./composer/FileDropOverlay.ts";
@@ -354,6 +355,8 @@ export const NewThreadModel = Schema.Struct({
   environmentOrder: Schema.Array(Schema.String),
   /** The open picker's highlighted row, which the thread pin shortcut pins. */
   pinHighlight: Schema.NullOr(Schema.String),
+  /** The project row the arrow keys last moved to, which the list scrolls to; the pointer doesn't. */
+  projectScrollKey: Schema.NullOr(Schema.String),
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   selectedBranch: Schema.NullOr(Schema.String),
   branchQuery: Schema.String,
@@ -795,8 +798,6 @@ class PinProjectGroup extends Command.Service<PinProjectGroup>()("t3/NewThreadPi
 
 /** The project picker's trigger; "or start without a project" moves focus to it. */
 const ProjectTriggerRef = Html.ref("NewThreadProjectTrigger", "button");
-const ProjectRowRef = Html.ref("NewThreadProjectRow", "div");
-const AddProjectRowRef = Html.ref("NewThreadAddProjectRow", "button");
 /** The project picker's Add project row, which the highlight reaches after the projects. */
 const ADD_PROJECT_ROW = "add-project";
 const projectRowId = (key: string) => `new-thread-project-${encodeURIComponent(key)}`;
@@ -2252,6 +2253,7 @@ export const NewThreadViewNoDeps = Html.component({
       projectOrder: [],
       environmentOrder: [],
       pinHighlight: null,
+      projectScrollKey: null,
       favicons: {},
       startFromOrigin: session.startFromOrigin,
       worktreePath: session.worktreePath,
@@ -2510,6 +2512,7 @@ export const NewThreadViewNoDeps = Html.component({
         projectOrder,
         environmentOrder,
         pinHighlight: null,
+        projectScrollKey: null,
       });
       // A repository can get its first commit outside the app, so the list is read again.
       return picker === "repositories" && project !== undefined
@@ -2533,17 +2536,11 @@ export const NewThreadViewNoDeps = Html.component({
         projectQuery: "",
         repositoryFilter: "",
         pinHighlight: null,
+        projectScrollKey: null,
       }),
     HighlightedPickerRow: ($, { value }) => $.evolve({ pinHighlight: value }),
-    // Focus stays in the search field (`aria-activedescendant`), so the row is scrolled to.
-    MovedProjectHighlight: ($, { key }) =>
-      $.evolve({ pinHighlight: key }).run(
-        key === ADD_PROJECT_ROW
-          ? HtmlCommand.scrollIntoView(AddProjectRowRef, () => Component.noop, { block: "nearest" })
-          : HtmlCommand.scrollIntoView(ProjectRowRef.at(key), () => Component.noop, {
-              block: "nearest",
-            }),
-      ),
+    // Focus stays in the search field (`aria-activedescendant`), so the list scrolls to the row.
+    MovedProjectHighlight: ($, { key }) => $.evolve({ pinHighlight: key, projectScrollKey: key }),
     UpdatedBranchQuery: ($, { query }) => $.evolve({ branchQuery: query }),
     // A branch picked by hand keeps the draft on this machine (apps/web's "manual"). A remote
     // base for a New worktree resolves on any machine, so it keeps Auto balance.
@@ -2902,7 +2899,8 @@ export const NewThreadViewNoDeps = Html.component({
             previousWorktree: seed,
             envMode: (mode) => (mode === "previous" && seed === null ? "local" : mode),
           }),
-    UpdatedProjectQuery: ($, { query }) => $.evolve({ projectQuery: query, pinHighlight: null }),
+    UpdatedProjectQuery: ($, { query }) =>
+      $.evolve({ projectQuery: query, pinHighlight: null, projectScrollKey: null }),
     PressedAddProject: ($) =>
       $.evolve({ picker: "none", projectQuery: "" }).emit(
         NewThreadEvents.RequestedAddProject($.model.group == null ? {} : { group: $.model.group }),
@@ -3496,6 +3494,75 @@ export const NewThreadViewNoDeps = Html.component({
         );
     };
 
+    const projectRow = (row: PickableProject) => {
+      const selected =
+        project !== undefined &&
+        row.members.some(
+          (member) => member.environmentId === project.environmentId && member.id === project.id,
+        );
+      const highlighted = row.key === highlightedKey;
+      return (
+        h.div
+          .key(row.key)
+          .attr("role", "none")
+          .attr("data-highlighted", highlighted ? "" : undefined)
+          .class(
+            "group/row flex w-full min-w-0 items-center gap-1 rounded-sm pe-1",
+            highlighted ? "bg-accent" : "",
+          )
+          .on("pointerenter", () => NewThreadMessage.HighlightedPickerRow({ value: row.key }))
+          // The focused row is the highlighted one: the thread pin shortcut pins it.
+          .on(
+            "keydown",
+            (press) =>
+              isPinShortcut(press, keybindings)
+                ? NewThreadMessage.PressedPinProject({
+                    project: projectRefOf(row.target),
+                    members: row.members.map(projectRefOf),
+                    pinned: !row.pinned,
+                  })
+                : undefined,
+            { preventDefault: true },
+          )
+          .children(
+            Button(h, {
+              variant: "ghost",
+              size: "sm",
+              align: "start",
+              gap: "md",
+              weight: "normal",
+              onPress: NewThreadMessage.SelectedProject({
+                project: projectRefOf(row.target),
+              }),
+            })
+              .attr("id", projectRowId(row.key))
+              .attr("role", "option")
+              .attr("aria-selected", selected ? "true" : "false")
+              .attr("aria-label", row.label)
+              .class("min-w-0 flex-1")
+              .children(avatar(row.target), h.span.class("truncate").children(row.label)),
+            pinButton(row),
+            showProjectEnvironments && environmentBadge(row),
+          )
+      );
+    };
+    const addProjectRow = () =>
+      Button(h, {
+        variant: "ghost",
+        size: "sm",
+        align: "start",
+        gap: "md",
+        weight: "normal",
+        onPress: NewThreadMessage.PressedAddProject(),
+      })
+        .key("add-project")
+        .attr("id", projectRowId(ADD_PROJECT_ROW))
+        .attr("role", "option")
+        .attr("data-highlighted", highlightedKey === ADD_PROJECT_ROW ? "" : undefined)
+        .class("w-full", highlightedKey === ADD_PROJECT_ROW ? "bg-accent" : "")
+        .on("pointerenter", () => NewThreadMessage.HighlightedPickerRow({ value: ADD_PROJECT_ROW }))
+        .children(LucideIcon(h, FolderPlus, { size: 14 }), h.span.children(m(msg("Add project"))));
+    const highlightedIndex = highlightedKey === null ? -1 : pickerKeys.indexOf(highlightedKey);
     const projectTriggerLabel = scratchDraft
       ? m(msg("No project"))
       : (projectTitle ?? m(msg("Choose a project")));
@@ -3549,98 +3616,57 @@ export const NewThreadViewNoDeps = Html.component({
                   .attr("autofocus", "")
                   .on("keydown", projectSearchKey, { preventDefault: true }),
               ),
-              h.div
-                .attr("role", "listbox")
-                .attr("aria-label", m(msg("Projects")))
-                .class("flex max-h-64 flex-col overflow-y-auto p-1")
-                .children(
-                  rowMatches.length === 0 && projectQuery.length > 0
-                    ? h.div
-                        .class("px-2 py-1.5 text-xs text-muted-foreground")
-                        .children(m(msg("No matching projects.")))
-                    : rowMatches.map((row) => {
-                        const selected =
-                          project !== undefined &&
-                          row.members.some(
-                            (member) =>
-                              member.environmentId === project.environmentId &&
-                              member.id === project.id,
-                          );
-                        const highlighted = row.key === highlightedKey;
-                        return (
-                          h.div
-                            .key(row.key)
-                            .ref(ProjectRowRef.at(row.key))
-                            .attr("role", "none")
-                            .attr("data-highlighted", highlighted ? "" : undefined)
-                            .class(
-                              "group/row flex w-full min-w-0 items-center gap-1 rounded-sm pe-1",
-                              highlighted ? "bg-accent" : "",
-                            )
-                            .on("pointerenter", () =>
-                              NewThreadMessage.HighlightedPickerRow({ value: row.key }),
-                            )
-                            // The focused row is the highlighted one: the thread pin shortcut pins it.
-                            .on(
-                              "keydown",
-                              (press) =>
-                                isPinShortcut(press, keybindings)
-                                  ? NewThreadMessage.PressedPinProject({
-                                      project: projectRefOf(row.target),
-                                      members: row.members.map(projectRefOf),
-                                      pinned: !row.pinned,
-                                    })
-                                  : undefined,
-                              { preventDefault: true },
-                            )
-                            .children(
-                              Button(h, {
-                                variant: "ghost",
-                                size: "sm",
-                                align: "start",
-                                gap: "md",
-                                weight: "normal",
-                                onPress: NewThreadMessage.SelectedProject({
-                                  project: projectRefOf(row.target),
-                                }),
-                              })
-                                .attr("id", projectRowId(row.key))
-                                .attr("role", "option")
-                                .attr("aria-selected", selected ? "true" : "false")
-                                .attr("aria-label", row.label)
-                                .class("min-w-0 flex-1")
-                                .children(
-                                  avatar(row.target),
-                                  h.span.class("truncate").children(row.label),
-                                ),
-                              pinButton(row),
-                              showProjectEnvironments && environmentBadge(row),
-                            )
-                        );
-                      }),
-                  projectQuery.length === 0 &&
-                    Button(h, {
-                      variant: "ghost",
-                      size: "sm",
-                      align: "start",
-                      gap: "md",
-                      weight: "normal",
-                      onPress: NewThreadMessage.PressedAddProject(),
-                    })
-                      .key("add-project")
-                      .ref(AddProjectRowRef)
-                      .attr("id", projectRowId(ADD_PROJECT_ROW))
-                      .attr("role", "option")
-                      .attr("data-highlighted", highlightedKey === ADD_PROJECT_ROW ? "" : undefined)
-                      .class("w-full", highlightedKey === ADD_PROJECT_ROW ? "bg-accent" : "")
-                      .on("pointerenter", () =>
-                        NewThreadMessage.HighlightedPickerRow({ value: ADD_PROJECT_ROW }),
-                      )
-                      .children(
-                        LucideIcon(h, FolderPlus, { size: 14 }),
-                        h.span.children(m(msg("Add project"))),
-                      ),
-                ),
+              rowMatches.length === 0 && projectQuery.length > 0
+                ? h.div
+                    .class("px-3 py-2.5 text-xs text-muted-foreground")
+                    .children(m(msg("No matching projects.")))
+                : null,
+              // As apps/web's VirtualizedComboboxList: only the rows near the visible ones render,
+              // so a key press with a thousand projects redraws a screenful.
+              VirtualList.Root(h, {
+                key: "project-rows",
+                props: {
+                  keys: pickerKeys,
+                  itemSize: 32,
+                  initialCount: 12,
+                  overscan: 6,
+                  ...(highlightedIndex >= 0 ? { sticky: [highlightedIndex] } : {}),
+                  scrollTo:
+                    model.projectScrollKey !== null && pickerKeys.includes(model.projectScrollKey)
+                      ? {
+                          target: VirtualList.ScrollTarget.Key({ key: model.projectScrollKey }),
+                          align: "nearest",
+                          id: model.projectScrollKey,
+                        }
+                      : {
+                          target: VirtualList.ScrollTarget.Offset({ offset: 0 }),
+                          id: `query:${projectQuery}`,
+                        },
+                },
+                view: (virtualList) =>
+                  VirtualList.Viewport(h, virtualList)
+                    .class("max-h-64 p-1")
+                    .children(
+                      VirtualList.List(h, virtualList)
+                        .attr("role", "listbox")
+                        .attr("aria-label", m(msg("Projects")))
+                        .children(
+                          virtualList.items.map((index) => {
+                            const row = rowMatches[index];
+                            return virtualList.item({
+                              element:
+                                row === undefined
+                                  ? h.div
+                                      .key(ADD_PROJECT_ROW)
+                                      .attr("role", "none")
+                                      .children(addProjectRow())
+                                  : projectRow(row),
+                              index,
+                            });
+                          }),
+                        ),
+                    ),
+              }),
             ],
           }),
         );
