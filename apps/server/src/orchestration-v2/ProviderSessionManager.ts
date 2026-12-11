@@ -3561,6 +3561,8 @@ export const layerWithOptions = (
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) => Effect.logDebug("Provider session prewarm skipped", { threadId, cause }),
             ),
+            // Only interruption is left, which callers never see as a typed failure.
+            Effect.orDie,
           ),
       );
 
