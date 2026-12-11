@@ -60,6 +60,9 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  applicableMessageClosings,
+  defaultMessageClosing,
+  type PromptLibraryItemId,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -277,6 +280,13 @@ import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation
 import { pendingDraftWork } from "./pendingDraftWork";
 import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
+import { useCanEditPromptLibrary, usePromptLibrary } from "~/state/promptLibrary";
+import { SavedPromptDialog, type SavedPromptDraft } from "../promptLibrary/PromptLibraryDialogs";
+import {
+  ComposerAddClosingButton,
+  ComposerMessageClosing,
+  ComposerSavedPromptsButton,
+} from "./ComposerPromptLibraryControls";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
@@ -442,9 +452,12 @@ export interface ChatComposerHandle {
     selectedModel: string;
     selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
     shownPendingApprovalIds: ReadonlyArray<RuntimeRequestId>;
+    /** The closing text this message is sent with, if any. */
+    messageClosing: string | null;
   };
   validateProviderInput: (providerInput: string) => boolean;
   setMultipleModelSelections: (selections: ReadonlyArray<ModelSelection>) => void;
+  insertSavedPrompt: (text: string) => boolean;
 }
 
 export interface ChatComposerProps {
@@ -1416,6 +1429,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const promptLibrary = usePromptLibrary(environmentId);
+  const canEditPromptLibrary = useCanEditPromptLibrary(environmentId);
+  const [savedPromptDraft, setSavedPromptDraft] = useState<SavedPromptDraft | null>(null);
+  // A choice holds for the message being written: another draft, or a send, starts from the default.
+  const [closingChoice, setClosingChoice] = useState<{
+    readonly draftKey: string;
+    readonly id: PromptLibraryItemId | null;
+  } | null>(null);
+  const applicableClosings = applicableMessageClosings(promptLibrary.closings, activeProjectId);
+  const chosenClosingId =
+    closingChoice?.draftKey === composerDraftTargetKey ? closingChoice.id : undefined;
+  const messageClosing =
+    activePendingProgress !== null || isEditingQueuedMessage
+      ? null
+      : chosenClosingId === undefined
+        ? defaultMessageClosing(applicableClosings)
+        : (applicableClosings.find((closing) => closing.id === chosenClosingId) ?? null);
+  const chooseMessageClosing = (id: PromptLibraryItemId | null) =>
+    setClosingChoice({ draftKey: composerDraftTargetKey, id });
   const {
     items: composerMenuItems,
     isLoading: isComposerMenuLoading,
@@ -1440,6 +1472,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     workspaceSkillsScanning,
     questionAttachmentTarget,
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
+    savedPrompts: promptLibrary.prompts,
   });
 
   const composerMenuOpen = Boolean(composerTrigger);
@@ -2378,6 +2411,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
+    if (item.type === "saved-prompt") {
+      const applied = applyPromptReplacement(
+        trigger.rangeStart,
+        trigger.rangeEnd,
+        item.prompt.text,
+        { expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd) },
+      );
+      if (applied) setComposerHighlightedItemId(null);
+      return;
+    }
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
       const replacement = `${serializeComposerFileLink(item.path)} `;
@@ -3967,6 +4010,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
 
+  /** Replaces an empty draft, or follows the draft after a blank line. */
+  const insertSavedPrompt = useStableCallback((text: string) => {
+    const current = promptRef.current;
+    const kept = current.trimEnd();
+    return applyPromptReplacementStable(
+      kept.length,
+      current.length,
+      kept.length === 0 ? text : `\n\n${text}`,
+    );
+  });
+
   useImperativeHandle(
     composerRef,
     () => ({
@@ -4131,6 +4185,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           isLiteralPendingAnswer,
         );
         setComposerHighlightedItemId(null);
+        setClosingChoice(null);
         setComposerCursor(cursor);
         resetComposerTrigger(
           options?.detectTrigger && !isLiteralPendingAnswer
@@ -4215,8 +4270,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         selectedProvider,
         selectedModel,
         selectedProviderModels,
+        messageClosing: messageClosing?.text ?? null,
       }),
       setMultipleModelSelections,
+      insertSavedPrompt,
       validateProviderInput: (providerInput: string) => {
         const validationMessage = getComposerSubmissionValidationMessage({
           prompt: promptRef.current,
@@ -4300,6 +4357,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedProvider,
       selectedProviderModels,
       compactThreadContextStable,
+      messageClosing,
+      insertSavedPrompt,
     ],
   );
 
@@ -4354,6 +4413,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
     />
   ) : null;
+  const draftHasText = prompt.trim().length > 0;
+  const showSavedPromptsButton = canEditPromptLibrary || promptLibrary.prompts.length > 0;
+  const showAddClosingButton =
+    messageClosing === null &&
+    activePendingProgress === null &&
+    !isEditingQueuedMessage &&
+    applicableClosings.length > 0;
+  const composerPromptLibraryControls =
+    !dictationTakesFooter && (showSavedPromptsButton || showAddClosingButton) ? (
+      <div className="me-2 flex shrink-0 items-center gap-0.5">
+        {showSavedPromptsButton ? (
+          <ComposerSavedPromptsButton
+            prompts={promptLibrary.prompts}
+            canEdit={canEditPromptLibrary}
+            canSaveDraft={draftHasText}
+            onInsert={(saved) => void insertSavedPrompt(saved.text)}
+            onSaveDraft={() =>
+              setSavedPromptDraft({ name: "", text: promptRef.current.trim(), scope: "profile" })
+            }
+            onManage={() =>
+              void navigate({ to: "/settings/prompts", search: { machine: environmentId } })
+            }
+          />
+        ) : null}
+        {showAddClosingButton ? (
+          <ComposerAddClosingButton
+            closings={applicableClosings}
+            onChoose={(closing) => chooseMessageClosing(closing.id)}
+          />
+        ) : null}
+      </div>
+    ) : null;
   const suggestionMenu = composerSuggestionsVisible ? (
     <ComposerCommandMenu
       listId={composerSuggestionListId}
@@ -4755,6 +4846,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {!fullscreen && filePreview}
+                <SavedPromptDialog
+                  environmentId={environmentId}
+                  draft={savedPromptDraft}
+                  onClose={() => setSavedPromptDraft(null)}
+                />
                 <ComposerContextActionsContext value={composerContextActions}>
                   <ComposerPromptEditor
                     draftKey={composerDraftTargetKey}
@@ -4882,6 +4978,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
 
+            {messageClosing !== null && !isComposerCollapsedMobile ? (
+              <ComposerMessageClosing
+                closing={messageClosing}
+                closings={applicableClosings}
+                onChoose={(closing) => chooseMessageClosing(closing.id)}
+                onRemove={() => chooseMessageClosing(null)}
+              />
+            ) : null}
+
             {speechInput.preview ? (
               // column-reverse pins the scroll to the bottom; the single inner div keeps the text in normal order.
               <div
@@ -4909,6 +5014,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {composerAttachButton && !dictationTakesFooter ? (
                   <div className="me-2">{composerAttachButton}</div>
                 ) : null}
+                {composerPromptLibraryControls}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"

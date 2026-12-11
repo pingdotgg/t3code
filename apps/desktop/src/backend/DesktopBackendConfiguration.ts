@@ -546,6 +546,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       noBrowser: true,
       port: backendExposure.port,
       t3Home: environment.baseDir,
+      // Every profile's home sits under the default profile's, which keeps what they share.
+      sharedT3Home: environment.path.dirname(environment.profilesHome),
       host: backendExposure.bindHost,
       desktopBootstrapToken: input.bootstrapToken,
       desktopBootstrapSecret: input.bootstrapSecret,

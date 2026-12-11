@@ -4,6 +4,7 @@ import { replaceComposerContextReferences } from "@t3tools/shared/composerContex
 import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
+  appendMessageClosing,
   findProviderHandoffAtRewindBoundary,
   type OrchestrationV2ProviderTurn,
   type RunAttemptId,
@@ -1453,6 +1454,8 @@ export interface ComposerSendContents {
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   /** The response the message replies to. `prompt` already leads with its reference. */
   readonly replyTo: ResponseContextRecord | null;
+  /** Sent after the message but kept out of the draft a failed send restores. */
+  readonly closing?: string | null;
 }
 
 /**
@@ -1464,7 +1467,7 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
   const images = [...contents.images];
   const files = [...contents.files];
   const terminalContexts = [...contents.sendableTerminalContexts];
-  const messageText = trimMessageText(
+  const textWithoutClosing = trimMessageText(
     contents.terminalContexts
       .filter((context) => !terminalContexts.includes(context))
       .reduce(
@@ -1483,11 +1486,15 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     threadContexts: [...contents.threadContexts],
     environmentContexts: [...contents.environmentContexts],
     replyTo: contents.replyTo,
-    messageText,
+    messageText: appendMessageClosing(textWithoutClosing, contents.closing ?? null),
+    textWithoutClosing,
     /** What a failed send puts back in the composer: the reply returns above it, not in the text. */
     draftText: contents.replyTo
-      ? removeInlineContextReference(messageText, contents.replyTo.contextId).prompt.trimStart()
-      : messageText,
+      ? removeInlineContextReference(
+          textWithoutClosing,
+          contents.replyTo.contextId,
+        ).prompt.trimStart()
+      : textWithoutClosing,
   };
 }
 
@@ -1627,7 +1634,7 @@ export function deriveComposerSendTitle(
   resolve: MessageResolver = m,
 ) {
   const terminalLabels = terminalContextDisplayLabels(snapshot.terminalContexts, resolve);
-  const text = replaceComposerContextReferences(snapshot.messageText, (reference) => {
+  const text = replaceComposerContextReferences(snapshot.textWithoutClosing, (reference) => {
     const label = terminalLabels.get(reference.contextId);
     return reference.kind === "terminal" && label !== undefined
       ? formatInlineContextReference({ ...reference, label })

@@ -345,6 +345,10 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
     baseDirIsExplicit: Option.isSome(explicitBaseDir),
   });
+  const sharedT3Home =
+    bootstrap?.sharedT3Home !== undefined && bootstrap.sharedT3Home.trim().length > 0
+      ? path.resolve(bootstrap.sharedT3Home.trim())
+      : undefined;
   // An interactive CLI must not start over a discovered server. Lifetime locking
   // and supervisor handoff are separate; this preflight cannot arbitrate two starts.
   if (options?.rejectRunningServer && mode === "web") {
@@ -557,6 +561,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     desktopBrowserFd,
     desktopBrowserControlFd,
     resourceMonitorPath,
+    ...(sharedT3Home === undefined
+      ? {}
+      : { sharedStateDir: path.join(sharedT3Home, path.basename(derivedPaths.stateDir)) }),
     autoBootstrapProjectFromCwd,
     logWebSocketEvents,
     tailscaleServeEnabled,

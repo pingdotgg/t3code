@@ -1023,6 +1023,13 @@ describe("snapshotComposerSend", () => {
     expect(snapshotComposerSend(contents(`\n  \n${fragment}\n\n`)).messageText).toBe(fragment);
     expect(snapshotComposerSend(contents("  one line  ")).messageText).toBe("one line");
   });
+
+  it("sends the closing after a blank line but keeps it out of the restored draft", () => {
+    const snapshot = snapshotComposerSend({ ...contents("Fix it\n"), closing: "\n— Sam\n" });
+    expect(snapshot.messageText).toBe("Fix it\n\n— Sam");
+    expect(snapshot.draftText).toBe("Fix it");
+    expect(snapshotComposerSend({ ...contents("  "), closing: "— Sam" }).messageText).toBe("");
+  });
 });
 
 describe("resolveProactiveSubagentsOfferRevision", () => {

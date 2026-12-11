@@ -16,6 +16,7 @@ import type {
   ProviderDriverKind,
   ProviderInstanceId,
   PullRequestListInput,
+  SavedPrompt,
   ServerProvider,
   ThreadId,
   ThreadPullRequestLink,
@@ -26,6 +27,7 @@ import {
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { foldSearchText } from "@t3tools/shared/path";
 
 import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
@@ -84,6 +86,7 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
+  savedPrompts,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -107,6 +110,7 @@ export function useComposerMenuItems({
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
+  readonly savedPrompts: ReadonlyArray<SavedPrompt>;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -340,7 +344,21 @@ export function useComposerMenuItems({
         [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],
         composerTrigger.rangeStart === 0,
       );
-      return searchSlashCommandItems(slashCommandItems, query);
+      const promptQuery = foldSearchText(query);
+      const savedPromptItems = savedPrompts
+        .filter(
+          (prompt) =>
+            foldSearchText(prompt.name).includes(promptQuery) ||
+            foldSearchText(prompt.text).includes(promptQuery),
+        )
+        .map((prompt) => ({
+          id: `saved-prompt:${prompt.id}`,
+          type: "saved-prompt" as const,
+          prompt,
+          label: prompt.name,
+          description: prompt.text.trim().split("\n", 1)[0] ?? "",
+        }));
+      return [...searchSlashCommandItems(slashCommandItems, query), ...savedPromptItems];
     }
     if (composerTrigger.kind === "skill") {
       return searchProviderSkills(selectedProviderSkills, composerTrigger.query).map((skill) => ({
