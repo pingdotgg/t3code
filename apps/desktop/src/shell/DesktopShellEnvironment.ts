@@ -141,6 +141,8 @@ const WINDOWS_PROFILE_ENV_NAMES = [
   "T3CODE_TELEMETRY_ENABLED",
   "DO_NOT_TRACK",
 ] as const;
+// The empty agent launchd hands every Mac app, which a profile's own agent should replace.
+const LAUNCHD_SSH_AUTH_SOCK = /\/com\.apple\.launchd\.[^/]+\/Listeners$/u;
 const LOCALE_ENV_NAMES = ["LANG", "LC_ALL", "LC_CTYPE"] as const;
 const ANDROID_SDK_ENV_NAMES = ["ANDROID_HOME", "ANDROID_SDK_ROOT"] as const;
 const FALLBACK_LC_CTYPE = "en_US.UTF-8";
@@ -583,8 +585,20 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
     if (Option.isSome(mergedPath)) {
       config.env.PATH = mergedPath.value;
     }
-    if (!config.env.SSH_AUTH_SOCK && shellEnvironment.SSH_AUTH_SOCK) {
-      config.env.SSH_AUTH_SOCK = shellEnvironment.SSH_AUTH_SOCK;
+    const shellAgent = shellEnvironment.SSH_AUTH_SOCK;
+    if (shellAgent) {
+      const inheritedAgent = config.env.SSH_AUTH_SOCK;
+      // A forwarded or explicit socket stays, and so does launchd's when the profile's is gone.
+      const replacesLaunchdAgent =
+        config.platform === "darwin" &&
+        LAUNCHD_SSH_AUTH_SOCK.test(inheritedAgent ?? "") &&
+        (yield* fileSystem.stat(shellAgent).pipe(
+          Effect.map((info) => info.type === "Socket"),
+          Effect.orElseSucceed(() => false),
+        ));
+      if (!inheritedAgent || replacesLaunchdAgent) {
+        config.env.SSH_AUTH_SOCK = shellAgent;
+      }
     }
 
     const shellPreferredEnvNames = [
