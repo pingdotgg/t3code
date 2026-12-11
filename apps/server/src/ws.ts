@@ -329,7 +329,7 @@ import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import { isNetworkPath, isSameOrInsideProjectPath } from "@t3tools/shared/path";
+import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import {
   parseSocketAckWindow,
@@ -2865,47 +2865,17 @@ export const layerWsRpc = (
                 }),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]:
-          /* Request instrumentation already owns the span; keep this helper in that context. */
-          Effect.fnUntraced(function* (input) {
-            const fileSystem = yield* FileSystem.FileSystem;
-            // Archived threads still own their checkout, and a thread in a folder inside the
-            // worktree loses its files with it, so both keep the worktree too. A thread can store
-            // the checkout through a symbolic link, so paths also match once resolved.
-            const bindings = yield* threadManagement.getThreadWorktreePaths().pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationV2GetShellSnapshotError({
-                    message: "Failed to load the worktree's threads",
-                    cause,
-                  }),
-              ),
-            );
-            // Touching a network path from Windows signs in to its host, so those stay as written.
-            const realPath = (target: string) =>
-              isNetworkPath(target)
-                ? Effect.succeed(target)
-                : fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
-            const worktreeRealPath = yield* realPath(input.worktreePath);
-            const storedPaths = [...new Set(bindings.map((binding) => binding.worktreePath))];
-            const realPaths = new Map(
-              yield* Effect.forEach(storedPaths, (storedPath) =>
-                realPath(storedPath).pipe(Effect.map((real) => [storedPath, real] as const)),
-              ),
-            );
-            return {
-              threadIds: bindings
-                .filter(
-                  ({ worktreePath }) =>
-                    isSameOrInsideProjectPath(input.worktreePath, worktreePath) ||
-                    isSameOrInsideProjectPath(
-                      worktreeRealPath,
-                      realPaths.get(worktreePath) ?? worktreePath,
-                    ),
-                )
-                .map((binding) => binding.threadId),
-            };
-          }),
+        [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: (input) =>
+          taskFolders.worktreeThreadIds(input.worktreePath).pipe(
+            Effect.map((threadIds) => ({ threadIds })),
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2GetShellSnapshotError({
+                  message: "Failed to load the worktree's threads",
+                  cause,
+                }),
+            ),
+          ),
         [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) => {
           const pruneOffWindowMessages = input.acceptPrunedOffWindowMessages === true;
           const omitCheckpointFiles = input.omitCheckpointFiles === true;

@@ -5162,10 +5162,14 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
         projections
           .readShellSnapshot(options)
           .pipe(Effect.mapError(projectionError), Effect.map(Effect.mapError(projectionError))),
-      getThreadWorktreePaths: () =>
-        projections
-          .getThreadWorktreePaths({ includeArchived: true })
-          .pipe(Effect.mapError(projectionError)),
+    }),
+    Layer.mock(TaskFolders.TaskFolders)({
+      worktreeThreadIds: (worktreePath) =>
+        projections.getThreadWorktreePaths({ includeArchived: true }).pipe(
+          Effect.orDie,
+          Effect.flatMap((bindings) => TaskFolders.findWorktreeThreadIds(bindings, worktreePath)),
+          Effect.provide(NodeServices.layer),
+        ),
     }),
     Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, applicationEvents),
     Layer.succeed(SqlClient.SqlClient, sql),
