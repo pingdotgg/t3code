@@ -287,7 +287,8 @@ function ProviderSetupActions({
       </p>
       <SettingsRow
         title={gt`Runtime`}
-        description={runtimeDescription}
+        // A status region, so a finished install is announced once its progress line is gone.
+        description={<span role="status">{runtimeDescription}</span>}
         control={
           <div className="flex shrink-0 items-center gap-1.5">
             {installation?.canRemove && !installActive ? (
@@ -360,7 +361,12 @@ function ProviderSetupActions({
         {installActive ? (
           <InstallProgress installation={installation} name={name} />
         ) : installation?.message ? (
-          <Alert variant={installation.phase === "failed" ? "error" : "default"} className="my-2">
+          <Alert
+            variant={installation.phase === "failed" ? "error" : "default"}
+            // Only a failure interrupts; a cancelled install or a note is read politely.
+            role={installation.phase === "failed" ? "alert" : "status"}
+            className="my-2"
+          >
             <AlertDescription className="[overflow-wrap:anywhere]">
               {installation.message}
             </AlertDescription>
