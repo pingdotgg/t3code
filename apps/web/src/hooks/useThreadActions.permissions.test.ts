@@ -40,22 +40,7 @@ const state = vi.hoisted(() => ({
     runtime?: null;
     latestTurn: null;
   }[],
-  archivedThreads: [] as {
-    environmentId: EnvironmentId;
-    id: ThreadId;
-    projectId: ProjectId;
-    title: string;
-    worktreePath: string | null;
-    lineage: {
-      parentThreadId: ThreadId | null;
-      relationshipToParent: "fork" | "subagent" | null;
-      rootThreadId: ThreadId;
-      sideChat?: boolean;
-    };
-    session: { status: "ready" | "stopped" } | null;
-    runtime: null;
-    latestTurn: null;
-  }[],
+  archivedThreads: [] as ReturnType<typeof archivedShell>[],
   projects: [] as { environmentId: EnvironmentId; id: ProjectId; workspaceRoot: string }[],
   archivedProjects: [] as { environmentId: EnvironmentId; id: ProjectId; workspaceRoot: string }[],
   familyThreads: [] as {
@@ -323,6 +308,29 @@ const operations = [
   },
 ] as const;
 
+function archivedShell(
+  id: ThreadId,
+  worktreePath: string,
+  lineage?: {
+    parentThreadId: ThreadId | null;
+    relationshipToParent: "fork" | "subagent" | null;
+    rootThreadId: ThreadId;
+    sideChat?: boolean;
+  },
+) {
+  return {
+    environmentId: secondary,
+    id,
+    projectId: ProjectId.make("project"),
+    title: "Archived worktree thread",
+    worktreePath,
+    lineage: lineage ?? { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+    session: null,
+    runtime: null,
+    latestTurn: null,
+  };
+}
+
 beforeEach(() => {
   state.serverConfig.shellThreadFamilies = false;
   state.familyLookupFails = false;
@@ -488,20 +496,19 @@ describe("thread action permissions", () => {
     }
   }
 
-  async function expectWorktreeDelete(expected: "removed" | "kept") {
+  async function expectWorktreeDelete(
+    expected: "removed" | "kept",
+    source: "live" | "archived" = "live",
+  ) {
+    state.confirm.mockClear();
+    state.requests = [];
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    if (expected === "removed") {
-      expect(state.confirm).toHaveBeenCalledOnce();
-      expect(state.requests.map((request) => request.action)).toEqual([
-        "stopSession",
-        "delete",
-        "removeWorktree",
-        "refreshStatus",
-      ]);
-      return;
-    }
-    expect(state.confirm).not.toHaveBeenCalled();
-    expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
+    expect(state.confirm).toHaveBeenCalledTimes(expected === "removed" ? 1 : 0);
+    expect(state.requests.map((request) => request.action)).toEqual([
+      ...(source === "live" ? ["stopSession"] : []),
+      "delete",
+      ...(expected === "removed" ? ["removeWorktree", "refreshStatus"] : []),
+    ]);
   }
 
   it("offers to delete the worktree that only its side chats and subagents share", async () => {
@@ -543,8 +550,6 @@ describe("thread action permissions", () => {
     await expectWorktreeDelete("removed");
 
     state.familyLookupFails = true;
-    state.confirm.mockClear();
-    state.requests = [];
     await expectWorktreeDelete("kept");
   });
 
@@ -552,29 +557,6 @@ describe("thread action permissions", () => {
     seedWorktreeThread([{ id: ThreadId.make("fork"), relationship: "fork" }]);
     await expectWorktreeDelete("kept");
   });
-
-  function archivedShell(
-    id: ThreadId,
-    worktreePath: string,
-    lineage?: {
-      parentThreadId: ThreadId | null;
-      relationshipToParent: "fork" | "subagent" | null;
-      rootThreadId: ThreadId;
-      sideChat?: boolean;
-    },
-  ) {
-    return {
-      environmentId: secondary,
-      id,
-      projectId: ProjectId.make("project"),
-      title: "Archived worktree thread",
-      worktreePath,
-      lineage: lineage ?? { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
-      session: null,
-      runtime: null,
-      latestTurn: null,
-    };
-  }
 
   it("offers to delete an exclusive worktree when deleting an archived thread", async () => {
     state.threads = [];
@@ -613,39 +595,27 @@ describe("thread action permissions", () => {
       archivedTarget,
       archivedShell(ThreadId.make("other-archived"), "/worktrees/archived-shared/nested"),
     ];
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    expect(state.confirm).not.toHaveBeenCalled();
-    expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
+    await expectWorktreeDelete("kept", "archived");
 
     // A project rooted inside the worktree keeps it.
-    state.requests = [];
     state.archivedThreads = [archivedTarget];
-    state.projects = [
-      {
-        environmentId: secondary,
-        id: ProjectId.make("nested-project"),
-        workspaceRoot: "/worktrees/archived-shared/subproject",
-      },
-    ];
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    expect(state.confirm).not.toHaveBeenCalled();
-    expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
+    const nestedProject = {
+      environmentId: secondary,
+      id: ProjectId.make("nested-project"),
+      workspaceRoot: "/worktrees/archived-shared/subproject",
+    };
+    state.projects = [nestedProject];
+    await expectWorktreeDelete("kept", "archived");
 
     // Without shellThreadFamilies, a failed fresh archived snapshot lookup keeps the worktree.
     state.projects = [];
     state.archivedSnapshotFails = true;
-    state.requests = [];
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    expect(state.confirm).not.toHaveBeenCalled();
-    expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
+    await expectWorktreeDelete("kept", "archived");
     state.archivedSnapshotFails = false;
 
     // Without shellThreadFamilies, a thread unarchived while the post-delete archived snapshot
     // is in flight still keeps the worktree.
-    state.threads = [];
-    state.archivedThreads = [archivedTarget];
     state.requests = [];
-    state.confirm.mockClear();
     let archiveReads = 0;
     state.onArchivedSnapshotRead = () => {
       archiveReads += 1;
@@ -660,7 +630,6 @@ describe("thread action permissions", () => {
     expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
     state.onArchivedSnapshotRead = undefined;
     state.threads = [];
-    state.confirm.mockClear();
 
     // With shellThreadFamilies, an archived side chat cascades so the worktree can be deleted,
     // while another occupant from the server keeps it.
@@ -676,35 +645,14 @@ describe("thread action permissions", () => {
       }),
     ];
     state.worktreeThreadIds = [target.threadId, archivedSideChatId];
-    state.requests = [];
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    expect(state.confirm).toHaveBeenCalledOnce();
-    expect(state.requests.map((request) => request.action)).toEqual([
-      "delete",
-      "removeWorktree",
-      "refreshStatus",
-    ]);
+    await expectWorktreeDelete("removed", "archived");
 
     state.worktreeThreadIds = [target.threadId, ThreadId.make("other-occupant")];
-    state.confirm.mockClear();
-    state.requests = [];
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    expect(state.confirm).not.toHaveBeenCalled();
-    expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
+    await expectWorktreeDelete("kept", "archived");
 
     // With shellThreadFamilies, a project that only exists in the archived snapshot keeps it.
     state.worktreeThreadIds = [target.threadId, archivedSideChatId];
-    state.archivedProjects = [
-      {
-        environmentId: secondary,
-        id: ProjectId.make("archived-nested-project"),
-        workspaceRoot: "/worktrees/archived-shared/subproject",
-      },
-    ];
-    state.confirm.mockClear();
-    state.requests = [];
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    expect(state.confirm).not.toHaveBeenCalled();
-    expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
+    state.archivedProjects = [nestedProject];
+    await expectWorktreeDelete("kept", "archived");
   });
 });
