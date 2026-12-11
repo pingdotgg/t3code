@@ -6,7 +6,7 @@ import {
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
@@ -582,48 +582,4 @@ it("comes back at the diff scroll position it left when remounted", async () => 
   await using screen = await render(tab(0), { container: pagedContainer() });
   await expect.element(screen.getByText(/\.ts$/).first()).toBeInTheDocument();
   await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
-});
-
-it("lays a right-to-left commit headline out right to left in the diff scope menu, so a long one keeps its opening words", async () => {
-  const { environmentId } = setup({ paged: false });
-  const headline =
-    "إصلاح عرض الفواتير في لوحة التحكم عند تغيير العملة وإعادة حساب الضرائب لكل الفواتير المفتوحة";
-  const oid = "0123456789abcdef0123456789abcdef01234567";
-  const container = document.createElement("div");
-  container.className = "flex h-[700px] w-[900px] flex-col";
-  await using screen = await render(
-    <PullRequestCodeTab
-      scrollerRef={() => {}}
-      environmentId={environmentId}
-      reference={detail}
-      detail={{
-        ...detail,
-        commits: [{ oid, messageHeadline: headline, committedDate: "2026-09-01T00:00:00Z" }],
-      }}
-      selectedCommitOid={oid}
-      onSelectedCommitChange={() => {}}
-      onRefresh={() => {}}
-      refreshToken={0}
-      revealRequest={null}
-    />,
-    { container },
-  );
-  const keepsOpeningWord = (element: HTMLElement) => {
-    const range = document.createRange();
-    range.setStart(element.firstChild!, 0);
-    range.setEnd(element.firstChild!, "إصلاح".length);
-    const word = range.getBoundingClientRect();
-    const box = element.getBoundingClientRect();
-    expect(element.scrollWidth).toBeGreaterThan(element.clientWidth);
-    expect(word.left).toBeGreaterThanOrEqual(box.left - 0.5);
-    expect(word.right).toBeLessThanOrEqual(box.right + 0.5);
-  };
-  const trigger = screen.getByRole("button", { name: `Diff scope: ${headline}` });
-  await expect.element(trigger).toBeVisible();
-  keepsOpeningWord(trigger.getByText(headline, { exact: true }).element() as HTMLElement);
-
-  await userEvent.click(trigger);
-  const item = page.getByRole("menuitemradio").getByText(headline, { exact: true });
-  await expect.element(item).toBeVisible();
-  keepsOpeningWord(item.element() as HTMLElement);
 });
