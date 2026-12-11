@@ -242,8 +242,10 @@ function ModelCard(props: ModelCardProps) {
             {model.supportsStreaming ? (
               <ModelBadge
                 icon={<AudioLinesIcon className="mr-1 size-3" />}
-                label={gt`Live preview`}
-                tooltip={gt`Shows words in your draft as you speak, before the recording finishes.`}
+                label={gt({
+                  context: "speech model badge, transcribes while recording",
+                })`Streaming`}
+                tooltip={gt`Transcribes while you speak, so your text is ready sooner after you stop.`}
               />
             ) : null}
             {model.supportsTranslation ? (
