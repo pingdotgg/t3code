@@ -146,13 +146,22 @@ export function createShortcutKeybindingsAtom(input: {
 }
 
 // Settings' presentations import this module; mirror their catalog order and
-// connection presentation here to avoid a cycle.
+// connection presentation here to avoid a cycle. Like Settings, this computer's
+// environment comes first.
 const environmentConnectionsAtom = Atom.make((get) => {
   const environments = new Map<
     EnvironmentId,
     Pick<EnvironmentPresentation, "connection" | "serverConfig">
   >();
-  for (const [environmentId, entry] of get(environmentCatalog.catalogValueAtom).entries) {
+  const entries = get(environmentCatalog.catalogValueAtom).entries;
+  const localEnvironmentId = get(localEnvironmentIdAtom);
+  const localEntry = localEnvironmentId === null ? undefined : entries.get(localEnvironmentId);
+  const orderedEntries =
+    localEnvironmentId === null || localEntry === undefined
+      ? entries
+      : [[localEnvironmentId, localEntry] as const, ...entries];
+  for (const [environmentId, entry] of orderedEntries) {
+    if (environments.has(environmentId)) continue;
     const state = AsyncResult.getOrElse(
       get(environmentCatalog.stateAtom(environmentId)),
       () => AVAILABLE_CONNECTION_STATE,
