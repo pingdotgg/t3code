@@ -1707,17 +1707,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         completed?.type === "provider_turn.updated" ? completed.providerTurn.model : null,
         CODEX_TEST_MODEL_SELECTION.model,
       );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
