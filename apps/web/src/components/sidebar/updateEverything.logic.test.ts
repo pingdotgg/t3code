@@ -1,4 +1,9 @@
-import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerSelfUpdateCapability,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -290,6 +295,45 @@ describe("runUpdateEverything", () => {
   });
 });
 
+describe("describeUpdateCapsule", () => {
+  it("offers Retry when only a provider update failed", () => {
+    const failure = "Antigravity: download interrupted";
+    const environmentId = EnvironmentId.make("local");
+    const machine: UpdateRunMachine = {
+      environmentId,
+      label: "Local",
+      updatesProviders: true,
+      server: null,
+      handedOffVersion: null,
+      startedAt: 0,
+      result: "failed",
+      failure,
+      providerFailures: [
+        {
+          target: {
+            environmentId,
+            machineLabel: "Local",
+            driver: ProviderDriverKind.make("antigravity"),
+            instanceId: ProviderInstanceId.make("antigravity"),
+          },
+          line: failure,
+        },
+      ],
+    };
+    const run = {
+      localVersion: null,
+      phase: "servers" as const,
+      restartAt: null,
+      machines: [machine],
+    };
+
+    expect(
+      describeUpdateCapsule(run, [{ machine, status: "failed", restoredRetry: null }], null, 0)
+        .action,
+    ).toBe("retry");
+  });
+});
+
 describe("resolveRestoredRetry", () => {
   // A row the relaunched app rebuilt from its saved handoff: no target, only the version.
   const restored = (id: string): UpdateRunMachine => ({
@@ -301,7 +345,7 @@ describe("resolveRestoredRetry", () => {
     startedAt: 0,
     result: "failed",
     failure: "Not back after 32 minutes",
-    providerFailure: null,
+    providerFailures: [],
   });
 
   it("rebuilds the target from the server as it is now, so the capsule offers Retry", () => {

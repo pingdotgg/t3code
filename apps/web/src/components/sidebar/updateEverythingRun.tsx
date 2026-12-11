@@ -21,12 +21,21 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { desktopUpdateStateAtom } from "~/state/desktopUpdate";
 import { serverEnvironment } from "~/state/server";
 import { resolveVersionMismatch } from "~/versionSkew";
+import {
+  getProviderUpdateRunOutcome,
+  type ProviderUpdateRun,
+  type ProviderUpdateTarget,
+} from "../ProviderUpdateLaunchNotification.logic";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
+  canRetryProviderUpdates,
   closeFinishedUpdateRun,
   getUpdateEverythingToastView,
   isServerUpdateHandedOff,
+  providerUpdateFailure,
+  providerUpdateFailureMessage,
+  type ProviderUpdateFailure,
   type RestoredRetry,
   type UpdateEverythingResult,
   type UpdateEverythingRun,
@@ -59,8 +68,11 @@ export function settleUpdateRunMachine(
   failure: string | null,
   {
     serverUpdated = false,
-    providerFailure,
-  }: { readonly serverUpdated?: boolean; readonly providerFailure?: string | null } = {},
+    providerFailures,
+  }: {
+    readonly serverUpdated?: boolean;
+    readonly providerFailures?: ReadonlyArray<ProviderUpdateFailure>;
+  } = {},
 ): void {
   updateRunMachines((machine) =>
     machine.environmentId === environmentId
@@ -69,7 +81,7 @@ export function settleUpdateRunMachine(
           result: failure === null ? "done" : "failed",
           failure,
           ...(serverUpdated ? { server: null } : {}),
-          ...(providerFailure === undefined ? {} : { providerFailure }),
+          ...(providerFailures === undefined ? {} : { providerFailures }),
         }
       : machine,
   );
@@ -99,7 +111,7 @@ export function retryFailedUpdateRunServers(
               environmentId: machine.environmentId,
               target,
               targetVersion,
-              providerFailure: machine.providerFailure,
+              providerFailure: providerUpdateFailureMessage(machine.providerFailures),
             },
           ]
         : [];
@@ -147,6 +159,46 @@ export function retryFailedUpdateRunServers(
       ),
     );
   }
+}
+
+export async function retryFailedUpdateRunProviders(
+  update: (
+    targets: ReadonlyArray<ProviderUpdateTarget>,
+  ) => Promise<ReadonlyArray<ProviderUpdateRun>>,
+): Promise<void> {
+  const failed = (appAtomRegistry.get(updateEverythingRunAtom)?.machines ?? []).filter(
+    canRetryProviderUpdates,
+  );
+  if (failed.length === 0) return;
+  const startedAt = Date.now();
+  const pending = new Map(
+    failed.map(
+      (machine) =>
+        [machine.environmentId, { ...machine, startedAt, result: null, failure: null }] as const,
+    ),
+  );
+  updateRunMachines((machine) => pending.get(machine.environmentId) ?? machine);
+
+  await Promise.all(
+    Array.from(pending.values(), async (attempt) => {
+      const runs = await update(attempt.providerFailures.map(({ target }) => target));
+      const failures = runs.flatMap((run) => {
+        const outcome = getProviderUpdateRunOutcome(run);
+        return outcome.status === "updated" ? [] : [providerUpdateFailure(run, outcome)];
+      });
+      const failure = providerUpdateFailureMessage(failures);
+      updateRunMachines((machine) =>
+        machine === attempt
+          ? {
+              ...attempt,
+              result: failure === null ? "done" : "failed",
+              failure,
+              providerFailures: failures,
+            }
+          : machine,
+      );
+    }),
+  );
 }
 
 export function dismissSettledUpdateRunMachines(): void {
@@ -322,7 +374,7 @@ function followHandedOffServers(
       startedAt: server.startedAt,
       result: null,
       failure: null,
-      providerFailure: null,
+      providerFailures: [],
     })),
   }));
   let remaining = servers.length;

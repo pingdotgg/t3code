@@ -18,6 +18,7 @@ import {
   collectProviderUpdateCandidates,
   getProviderUpdateRunToastView,
   type ProviderUpdateRun,
+  type ProviderUpdateTarget,
 } from "./ProviderUpdateLaunchNotification.logic";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -71,13 +72,27 @@ export function useCheckProviderUpdates() {
   };
 }
 
+export function useUpdateProviderTargets() {
+  const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
+    reportFailure: false,
+  });
+  return (targets: ReadonlyArray<ProviderUpdateTarget>) =>
+    Promise.all(
+      targets.map(async (target): Promise<ProviderUpdateRun> => ({
+        ...target,
+        result: await updateProvider({
+          environmentId: target.environmentId,
+          input: { provider: target.driver, instanceId: target.instanceId },
+        }),
+      })),
+    );
+}
+
 export function useProviderUpdates() {
   const { environments } = useEnvironments();
   const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
   const providersByEnvironment = useEnvironmentProviders();
-  const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
-    reportFailure: false,
-  });
+  const updateTargets = useUpdateProviderTargets();
   const machines = environments.flatMap((environment) => {
     const providers = providersByEnvironment.get(environment.environmentId) ?? [];
     if (
@@ -95,17 +110,13 @@ export function useProviderUpdates() {
   });
 
   const updateAll = async ({ quiet = false }: { readonly quiet?: boolean } = {}) => {
-    const runs = await Promise.all(
+    const runs = await updateTargets(
       machines.flatMap(({ environmentId, label, candidates }) =>
-        candidates.map(async (candidate): Promise<ProviderUpdateRun> => ({
+        candidates.map((candidate) => ({
           environmentId,
           machineLabel: label,
           driver: candidate.driver,
           instanceId: candidate.instanceId,
-          result: await updateProvider({
-            environmentId,
-            input: { provider: candidate.driver, instanceId: candidate.instanceId },
-          }),
         })),
       ),
     );

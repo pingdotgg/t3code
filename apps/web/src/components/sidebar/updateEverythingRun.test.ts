@@ -1,12 +1,21 @@
-import { EnvironmentId, type ServerConfig, type ServerSelfUpdateOutcome } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerConfig,
+  type ServerProvider,
+  type ServerSelfUpdateOutcome,
+} from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
+import type { ProviderUpdateTarget } from "../ProviderUpdateLaunchNotification.logic";
 import { toastManager } from "../ui/toast";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 import type { UpdateEverythingRun } from "./updateEverything.logic";
 import {
+  retryFailedUpdateRunProviders,
   retryFailedUpdateRunServers,
   setUpdateEverythingRun,
   startDesktopUpdateLaunchNotice,
@@ -155,7 +164,7 @@ describe("retryFailedUpdateRunServers", () => {
       startedAt: 0,
       result: "failed" as const,
       failure: rejection,
-      providerFailure: null,
+      providerFailures: [],
     });
     setUpdateEverythingRun(() => ({
       localVersion: null,
@@ -185,5 +194,79 @@ describe("retryFailedUpdateRunServers", () => {
       { environmentId: "already-updated", result: "done", retryable: false },
       { environmentId: "behind", result: null, retryable: true },
     ]);
+  });
+});
+
+describe("retryFailedUpdateRunProviders", () => {
+  it("retries only failed provider instances and clears the failure after success", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const target: ProviderUpdateTarget = {
+      environmentId,
+      machineLabel: "Local",
+      driver: ProviderDriverKind.make("antigravity"),
+      instanceId: ProviderInstanceId.make("antigravity-custom"),
+    };
+    const failure = "Antigravity: download interrupted";
+    const checkedAt = "2026-12-06T00:00:00Z";
+    const provider: ServerProvider = {
+      driver: target.driver,
+      instanceId: target.instanceId,
+      enabled: true,
+      installed: true,
+      version: "1.5.25",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      updateState: {
+        status: "succeeded",
+        startedAt: checkedAt,
+        finishedAt: checkedAt,
+        message: "Provider updated.",
+        output: null,
+      },
+    };
+    const failed = {
+      environmentId,
+      label: "Local",
+      updatesProviders: true,
+      server: null,
+      handedOffVersion: null,
+      startedAt: 0,
+      result: "failed" as const,
+      failure,
+      providerFailures: [{ target, line: failure }],
+    };
+    setUpdateEverythingRun(() => ({
+      localVersion: null,
+      phase: "servers",
+      restartAt: null,
+      machines: [
+        failed,
+        {
+          ...failed,
+          environmentId: EnvironmentId.make("remote"),
+          result: "done",
+          failure: null,
+          providerFailures: [],
+        },
+      ],
+    }));
+    const update = vi.fn(async (_targets: ReadonlyArray<ProviderUpdateTarget>) => [
+      { ...target, result: AsyncResult.success({ providers: [provider] }) },
+    ]);
+
+    await retryFailedUpdateRunProviders(update);
+    await retryFailedUpdateRunProviders(update);
+
+    let run: UpdateEverythingRun | null | undefined;
+    setUpdateEverythingRun((current) => {
+      run = current;
+      return null;
+    });
+    expect(update.mock.calls).toEqual([[[target]]]);
+    expect(run).toBeNull();
   });
 });
