@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -152,6 +153,7 @@ describe("Regressions: Provider Event Ingestion", () => {
     const t1 = Thread.ref(`late-steer-${atPromptStart ? "prompt-start" : "queued"}`);
     let queuedAt = -1;
     let answerAt = -1;
+    let startedAt: DateTime.Utc | null = null;
     const steerOf = (p: OrchestrationV2ThreadProjection) =>
       p.turnItems.find((item) => item.type === "user_message" && item.inputIntent === "steer");
     const answerOf = (p: OrchestrationV2ThreadProjection) =>
@@ -163,7 +165,9 @@ describe("Regressions: Provider Event Ingestion", () => {
       Story.succeed(Provider.steerTurn),
       Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
       Story.projection(t1, (p) => {
-        queuedAt = steerOf(p)?.ordinal ?? -1;
+        const steer = steerOf(p);
+        queuedAt = steer?.ordinal ?? -1;
+        startedAt = steer?.startedAt ?? null;
       }),
       // The answer to the original prompt lands while the steer waits behind a command.
       Story.emit(
@@ -181,6 +185,7 @@ describe("Regressions: Provider Event Ingestion", () => {
         answerAt = answerOf(p)?.ordinal ?? -1;
         assert.isAbove(answerAt, queuedAt);
       }),
+      Story.advance("10 seconds"),
       Story.emit(
         Provider.steerUpdated(t1, {
           status: "completed",
@@ -191,6 +196,14 @@ describe("Regressions: Provider Event Ingestion", () => {
         const steer = steerOf(p);
         assert.equal(steer?.status, "completed");
         assert.equal(steer?.ordinal, atPromptStart ? answerAt + 1 : queuedAt);
+        assert.isNotNull(startedAt);
+        assert.notDeepEqual(steer?.updatedAt, startedAt);
+        if (atPromptStart) {
+          assert.isNotNull(steer?.completedAt);
+          assert.notDeepEqual(steer?.completedAt, startedAt);
+        } else {
+          assert.deepEqual(steer?.completedAt, startedAt);
+        }
       }),
       // A repeated read report moves nothing.
       Story.emit(
