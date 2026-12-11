@@ -5,6 +5,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { definition } from "./definition.ts";
+import { gitLabUploadApiUrl, parseGitLabUpload } from "./gitLabMedia.ts";
 
 const parse = (url: string) => definition.parseChangeRequestUrl(new URL(url));
 
@@ -121,5 +122,41 @@ describe("GitLab repository keys", () => {
       ),
     ).toBe(true);
     expect(registry.changeRequestHost({ canonicalKey }, "gitlab")).toBe("gitlab.com");
+  });
+});
+
+describe("GitLab media URLs", () => {
+  const SECRET = "66dbcd21ec5d24ed6ea225176098d52b";
+  const media = (url: string) => definition.mediaUrl(new URL(url));
+  const apiUrl = (url: string) => {
+    const upload = parseGitLabUpload(new URL(url));
+    return upload && gitLabUploadApiUrl(upload);
+  };
+
+  it("fetches a project upload from one canonical URL through the upload API", () => {
+    expect(media(`https://gitlab.com/team/app/uploads/${SECRET}/my%20shot.mp4?x=1#t=2`)).toEqual({
+      fetchUrl: `https://gitlab.com/team/app/uploads/${SECRET}/my%20shot.mp4`,
+      fileName: "my shot.mp4",
+      immutable: true,
+    });
+    expect(apiUrl(`https://gitlab.example.com/group/sub/project/uploads/${SECRET}/a.png`)).toBe(
+      `https://gitlab.example.com/api/v4/projects/group%2Fsub%2Fproject/uploads/${SECRET}/a.png`,
+    );
+    expect(apiUrl(`https://gitlab.example.com:8443/-/project/42/uploads/${SECRET}/a.mp4`)).toBe(
+      `https://gitlab.example.com:8443/api/v4/projects/42/uploads/${SECRET}/a.mp4`,
+    );
+  });
+
+  it("claims nothing but a project upload over https", () => {
+    for (const url of [
+      `http://gitlab.com/team/app/uploads/${SECRET}/a.png`,
+      `https://user:pw@gitlab.com/team/app/uploads/${SECRET}/a.png`,
+      `https://gitlab.com/uploads/${SECRET}/a.png`,
+      `https://gitlab.com/team/app/-/uploads/${SECRET}/a.png`,
+      `https://gitlab.com/uploads/-/system/user/avatar/1/avatar.png`,
+      `https://gitlab.com/team/app/uploads/not-a-secret/a.png`,
+    ]) {
+      expect(media(url), url).toBeNull();
+    }
   });
 });
