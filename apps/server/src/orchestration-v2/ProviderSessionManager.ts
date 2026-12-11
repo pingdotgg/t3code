@@ -1883,6 +1883,12 @@ export const layerWithOptions = (
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
+          const keepsSessionAlive =
+            probedRuntime.keepsIdleSessionAlive === undefined
+              ? false
+              : yield* probedRuntime.keepsIdleSessionAlive.pipe(
+                  Effect.catchCause(() => Effect.succeed(false)),
+                );
           const runtimeProcessBound =
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
@@ -1892,6 +1898,7 @@ export const layerWithOptions = (
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const hasPendingWork =
             hasPendingRuntimeWork ||
+            keepsSessionAlive ||
             hasListeningAgentServer ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(

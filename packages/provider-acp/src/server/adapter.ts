@@ -3416,6 +3416,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // Grok re-prompts on stale monitor notices; suppress output until a genuine terminal or app turn.
         const suppressPostSettleMonitorPrompt = yield* Ref.make(false);
         const runningBackgroundTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+        // These commands keep the session alive but must not gate other commands' wakes.
+        const expiredHoldCommandIds = new Set<string>();
+        // A command whose every linked terminal has exited is done, whatever its tool status says.
+        // A terminal-only command's synthetic tool tracks exactly its own terminal.
+        const commandTerminalsExited = (sessionId: string, toolCallId: string) => {
+          const terminalIds = toolCallId.startsWith("acp-agent-terminal:")
+            ? [toolCallId.slice("acp-agent-terminal:".length)]
+            : (embeddedTerminalsByToolCallId.get(sessionScopedId(sessionId, toolCallId))
+                ?.terminalIds ?? []);
+          return (
+            terminalIds.length > 0 &&
+            terminalIds.every(
+              (terminalId) =>
+                agentTerminalsById.get(sessionScopedId(sessionId, terminalId))?.exitStatus !==
+                undefined,
+            )
+          );
+        };
         // Background command task id → the completed turn that owns its row. Ended commands stay,
         // bounded, so a later authoritative terminal still corrects the row on its run.
         const detachedBackgroundCommands = yield* Ref.make<ReadonlyMap<string, ActiveAcpTurn>>(
@@ -3724,6 +3742,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             runtimeGeneration,
             Effect.gen(function* () {
               yield* requireRuntimeRestart;
+              expiredHoldCommandIds.clear();
               if (!followsAgentWorkState) {
                 // An open prompt fails with its transport. A turn held open after the prompt
                 // settled (running tool, pending request, or open reply) has no prompt to fail it.
@@ -9106,6 +9125,39 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* markSessionCompacted(normalized.sessionId, normalized.update.compactionId);
               }
               yield* handleSessionUpdate(normalized);
+              const update = normalized.update;
+              if (
+                (update.sessionUpdate === "tool_call" ||
+                  update.sessionUpdate === "tool_call_update") &&
+                (update.status === "completed" ||
+                  update.status === "failed" ||
+                  update.status === "cancelled")
+              ) {
+                expiredHoldCommandIds.delete(
+                  sessionScopedId(normalized.sessionId, update.toolCallId),
+                );
+              }
+              // A terminal-only command is pinned under its synthetic tool ID, even if a tool links
+              // the terminal later. A linked command is done once all of its terminals exit, even
+              // when the agent never sends its final tool status.
+              if (update.sessionUpdate === "terminal_update") {
+                const terminalKey = sessionScopedId(normalized.sessionId, update.terminalId);
+                if (agentTerminalsById.get(terminalKey)?.exitStatus !== undefined) {
+                  expiredHoldCommandIds.delete(
+                    sessionScopedId(
+                      normalized.sessionId,
+                      `acp-agent-terminal:${update.terminalId}`,
+                    ),
+                  );
+                  for (const toolCallId of toolCallIdsByAgentTerminalId.get(terminalKey) ?? []) {
+                    if (commandTerminalsExited(normalized.sessionId, toolCallId)) {
+                      expiredHoldCommandIds.delete(
+                        sessionScopedId(normalized.sessionId, toolCallId),
+                      );
+                    }
+                  }
+                }
+              }
             },
             Effect.mapError(
               (cause) =>
@@ -9780,6 +9832,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           runtimeScope = yield* Scope.make();
           runtimeThreadId = threadId;
+          // Closing the old scope ended its commands; none of them can wake the new process.
+          expiredHoldCommandIds.clear();
           const mcpContext = yield* readMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
@@ -10016,6 +10070,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* Ref.set(wakeReports, noWakeReports);
                 yield* Ref.set(continuationRequested, false);
                 yield* Ref.set(runningBackgroundTaskIds, new Set());
+                expiredHoldCommandIds.clear();
                 yield* Ref.set(detachedBackgroundCommands, new Map());
                 yield* Ref.set(detachedUnawaitedTools, new Map());
                 yield* Ref.set(endedBackgroundTaskIds, new Set());
@@ -10677,6 +10732,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
               yield* Ref.set(runningBackgroundTaskIds, new Set());
+              expiredHoldCommandIds.clear();
               yield* Ref.set(detachedBackgroundCommands, new Map());
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
@@ -11125,6 +11181,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const timeoutMillis = Duration.toMillis(hold.timeout);
             const isRunningCommand = (tool: AcpToolCallState) =>
               toolStatus(tool.status) === "running" && hold.isCommand(tool);
+            const generation = yield* Ref.get(runtimeCallbackGeneration);
             let quietSince = yield* Clock.currentTimeMillis;
             // Armed even without a command yet: a pending reply can still start one.
             yield* Effect.gen(function* () {
@@ -11136,13 +11193,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* Effect.sleep(Duration.millis(remaining));
                   continue;
                 }
-                if (
-                  context.tools.values().some(isRunningCommand) &&
-                  !hasDeferredBackgroundWork(context, isRunningCommand)
-                ) {
-                  yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
-                  return;
-                }
+                const settled = yield* runRuntimeCallbackAtGeneration(
+                  generation,
+                  Effect.gen(function* () {
+                    if (context.finalized || context.interrupted) return true;
+                    if (context.lastProgressAt + timeoutMillis > now) return false;
+                    const commands = [...context.tools.values()].filter(isRunningCommand);
+                    if (
+                      commands.length === 0 ||
+                      hasDeferredBackgroundWork(context, isRunningCommand)
+                    )
+                      return false;
+                    const status = context.promptSettledStatus ?? "completed";
+                    if (status === "completed") {
+                      for (const { toolCallId } of commands) {
+                        if (commandTerminalsExited(context.nativeThreadId, toolCallId)) continue;
+                        expiredHoldCommandIds.add(
+                          sessionScopedId(context.nativeThreadId, toolCallId),
+                        );
+                      }
+                    }
+                    yield* finalizeTurn(context, status);
+                    return true;
+                  }),
+                );
+                if (Option.getOrElse(settled, () => true)) return;
                 // Something else still holds the turn; count silence again once it clears.
                 quietSince = now;
               }
@@ -11197,6 +11272,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* quarantineNativeTransportAtGeneration(generation);
               yield* advanceRuntimeCallbackGeneration;
               yield* requireRuntimeRestart;
+              // The quarantined agent can no longer wake this session, so its commands stop pinning.
+              expiredHoldCommandIds.clear();
               yield* cancelPendingRuntimeRequests();
               yield* terminalizeOpenForegroundTools(context, "failed");
               // Bounded: it runs under the transition permit that Stop and the next turn wait on.
@@ -12728,7 +12805,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 },
               }),
           ...(canReportBackgroundWork
-            ? { hasPendingBackgroundWork: sessionHasPendingBackgroundWork }
+            ? {
+                hasPendingBackgroundWork: sessionHasPendingBackgroundWork,
+                keepsIdleSessionAlive: Effect.sync(() => expiredHoldCommandIds.size > 0),
+              }
             : {}),
           // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
