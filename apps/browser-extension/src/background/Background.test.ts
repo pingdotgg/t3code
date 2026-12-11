@@ -1,12 +1,15 @@
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessTokenType,
+  EnvironmentId,
   EXTERNAL_BROWSER_PROTOCOL_VERSION,
   EXTERNAL_BROWSER_WS_ROUTE,
   ExternalBrowserWsClientMessage,
   type ExternalBrowserWsServerMessage,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -490,6 +493,42 @@ it.effect("holds a new site until the user answers, then goes or refuses", () =>
       worker.browser.tabs().map((tab) => tab.url),
       ["https://example.com/"],
     );
+  }),
+);
+
+it.effect("turning the local network off closes a tab that was still opening", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket } = yield* pairAndConnect(worker);
+    const { tabs } = worker.browser.api;
+    const create = tabs.create;
+    const creating = yield* Deferred.make<void>();
+    let letCreate = () => {};
+    const held = new Promise<void>((resolve) => {
+      letCreate = resolve;
+    });
+    let created = Promise.resolve<unknown>(undefined);
+    tabs.create = (props) => {
+      const made = held.then(() => create(props));
+      created = made;
+      // Last: completing it runs this test on, inside this call.
+      Deferred.doneUnsafe(creating, Effect.void);
+      return made;
+    };
+
+    request(socket, { threadId: "thread-a", operation: "open", input: { url: "about:blank" } });
+    yield* Deferred.await(creating);
+    const turnedOff = yield* worker.popup
+      .SetLocalNetwork({ environmentId: EnvironmentId.make("env-work"), allowed: false })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    // The popup's calls are handled in order, so the switch is being turned by now.
+    yield* worker.popup.FocusAgentTab({ tabId: "ext:none" });
+    letCreate();
+    yield* Fiber.join(turnedOff);
+    yield* Effect.promise(() => created);
+
+    // Opened while the environment could reach this network, so it has no rules to keep.
+    assert.deepStrictEqual(worker.browser.tabs(), []);
   }),
 );
 

@@ -133,15 +133,19 @@ const layerPopup = PopupRpcs.toLayer(
             enabled ? connections.connect(environmentId) : connections.disconnect(environmentId),
           ),
         ),
-      // Tabs opened under the other answer are kept off the network, or not, as it said.
+      // Tabs opened under the other answer are kept off the network, or not, as it said. The
+      // socket goes first and takes its requests with it, so one that is opening a tab cannot
+      // add it after the sweep. The environment hears of the answer in the next hello.
       SetLocalNetwork: ({ environmentId, allowed }) =>
-        automation.closeEnvironment(environmentId).pipe(
-          Effect.andThen(
-            patchEnvironment(environmentId, (paired) => ({ ...paired, localNetwork: allowed })),
+        connections
+          .disconnect(environmentId)
+          .pipe(
+            Effect.andThen(
+              patchEnvironment(environmentId, (paired) => ({ ...paired, localNetwork: allowed })),
+            ),
+            Effect.andThen(automation.closeEnvironment(environmentId)),
+            Effect.andThen(connections.connect(environmentId)),
           ),
-          // The environment hears of it in this browser's next hello.
-          Effect.andThen(connections.connect(environmentId)),
-        ),
       ForgetAllowedOrigin: ({ environmentId, origin }) =>
         patchEnvironment(environmentId, (paired) => ({
           ...paired,
