@@ -121,6 +121,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`pin`,
     msg({ context: "settings search keyword" })`pinned projects`,
   ],
+  SettingsExtensions: [
+    msg({ context: "settings search keyword" })`extensions`,
+    msg({ context: "settings search keyword" })`plugins`,
+    msg({ context: "settings search keyword" })`tools`,
+    msg({ context: "settings search keyword" })`commands`,
+  ],
   SettingsOrganization: [
     msg({ context: "settings search keyword" })`language`,
     msg({ context: "settings search keyword" })`locale`,

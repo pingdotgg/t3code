@@ -53,6 +53,10 @@ import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  EXTENSION_DEVELOPMENT_SKILL,
+  EXTENSION_DEVELOPMENT_REFERENCE,
+} from "../../packages/provider-core/src/server/extensionDevelopmentSkill.ts";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
@@ -66,6 +70,7 @@ import {
 } from "../../apps/server/src/feedback/FeedbackReport.ts";
 import { scrubFeedback } from "../../apps/server/src/feedback/scrubFeedback.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
+import { ExtensionsToolkit } from "../../apps/server/src/mcp/toolkits/extensions/tools.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
@@ -133,6 +138,7 @@ const PROXY_SHELL_MODELS = ["gpt-6-luna", "gpt-6.1-terra"] as const;
 type ShellModel = PricedModel | (typeof PROXY_SHELL_MODELS)[number];
 const isPricedModel = (model: ShellModel): model is PricedModel => model in PRICES;
 const T3_PREFIX = "mcp__t3-code__";
+const EXTENSION_REFERENCE_PATH = "/tmp/t3/skills/t3-extension-development/references/api.md";
 const RUNTIME_MARKER = "<runtime_info>";
 const TOOL_LOADED = "Tool loaded.";
 
@@ -520,6 +526,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   AttachmentToolkit,
   ProjectToolkit,
   EnvironmentToolkit,
+  ExtensionsToolkit,
   ThemeToolkit,
   FeedbackToolkit,
   PreviewControlsToolkit,
@@ -2114,7 +2121,17 @@ export const shellRequest = (sample: Sample, call: Omit<ShellEntry, "output">, m
   const machine = [
     `Working directory: ${cwd} on ${platform}, a git checkout of ${world?.remote ?? `github.com/${repo}`}.${date ? ` Today is ${date}.` : ""}`,
     gitStatus(testCase),
-    `World: ${valueText(world ?? {})}`,
+    `World: ${valueText(
+      testCase.area === "extensions"
+        ? {
+            ...world,
+            files: {
+              ...(isRecord(world?.files) ? world.files : {}),
+              [EXTENSION_REFERENCE_PATH]: EXTENSION_DEVELOPMENT_REFERENCE,
+            },
+          }
+        : (world ?? {}),
+    )}`,
     ...(mocks.length > 0
       ? [`Commands that match these regexes print exactly this output: ${valueText(mocks)}`]
       : []),
@@ -2562,6 +2579,12 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         : withProductFields(name, mock, testCase.setup.role === "delegated-child"),
     );
   }
+  if (name === "extensions_development")
+    return toolResult(call.id, {
+      path: "/tmp/t3/skills/t3-extension-development/SKILL.md",
+      content: EXTENSION_DEVELOPMENT_SKILL,
+      referencePath: EXTENSION_REFERENCE_PATH,
+    });
   if (isT3Name(call.name)) {
     // T3 refuses a watch from a delegated child.
     if (name === "watch_pull_request" && testCase.setup.role === "delegated-child") {

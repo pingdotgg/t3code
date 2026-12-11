@@ -1,6 +1,12 @@
+import { useExtensionMenu } from "./useExtensionMenu";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  ThreadId,
+  type ProjectId,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -26,6 +32,7 @@ import {
 
 export function ThreadHeader(props: {
   readonly title: string;
+  readonly projectId?: ProjectId;
   readonly subtitle: string;
   readonly subtitleAccent?: boolean;
   readonly gitControls: ThreadGitControlsProps;
@@ -38,6 +45,12 @@ export function ThreadHeader(props: {
   readonly hasSubagents?: boolean;
   readonly onOpenAgentsInspector?: () => void;
 }) {
+  const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
+  const extensionMenu = useExtensionMenu(
+    environmentId,
+    props.draft ? undefined : ThreadId.make(String(props.gitControls.threadId)),
+    props.projectId,
+  );
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
@@ -45,7 +58,6 @@ export function ThreadHeader(props: {
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
-  const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
@@ -91,7 +103,9 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const menus = [gitMenu, terminalMenu, extensionMenu].filter(
+    (menu): menu is AppBarMenu => menu !== null,
+  );
 
   return (
     <AppBar
