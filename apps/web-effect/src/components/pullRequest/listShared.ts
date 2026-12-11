@@ -1,4 +1,5 @@
 import { Command, Component } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { PAGE_SHORTCUT_CONTEXT } from "../threadShortcutContext.ts";
 import type { View } from "effect/ui";
 import { type Html, HtmlSubscription } from "effect/ui/html";
@@ -505,7 +506,10 @@ export function SavedViewsMenu<M>(
           .attr("title", active?.name ?? savedViewsLabel)
           .children(
             LucideIcon(h, Bookmark, { size: 16 }),
-            h.span.class("max-w-40 truncate").children(active?.name ?? label),
+            h.span
+              .class("max-w-40 truncate")
+              .attr("dir", active ? textDirection(active.name) : undefined)
+              .children(active?.name ?? label),
             input.modified
               ? h.span.attr("aria-label", m(msg("Modified view"))).children("*")
               : null,
