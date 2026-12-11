@@ -2,6 +2,7 @@ import {
   PLUGIN_BOARD_DEFAULT_COLUMN,
   PLUGIN_BOARD_LANES,
   type EnvironmentId,
+  type PluginAgentRun,
   type PluginBoardCard,
   type PluginBoardColumn,
   type PluginBoardLane,
@@ -46,6 +47,7 @@ export interface BoardLaneCard {
   readonly run: PluginRun | null;
   readonly waitingDecisions: number;
   readonly initiativeSpendUsd: number | null;
+  readonly agentsRunning: ReadonlyArray<PluginAgentRun>;
   readonly checkout: string | null;
   readonly repoRoots: ReadonlyArray<string>;
   readonly partsFailing?: number;
@@ -154,6 +156,9 @@ function liveCardDetails(state: PluginLiveState) {
   };
 }
 
+// One shared empty list keeps cards without agents equal from one snapshot to the next.
+const NO_AGENTS: ReadonlyArray<PluginAgentRun> = [];
+
 function laneCard(
   environment: BoardEnvironmentInput,
   placement: Pick<
@@ -189,6 +194,8 @@ function laneCard(
     run: details.runs.get(slug) ?? null,
     waitingDecisions: details.waiting.get(slug) ?? 0,
     initiativeSpendUsd: initiative?.spend.usd ?? null,
+    agentsRunning:
+      initiative?.closed === false ? (initiative.agents?.running ?? NO_AGENTS) : NO_AGENTS,
     initiativeSpendState: initiative?.spend.state ?? "unknown",
     checkout: initiative?.checkout ?? null,
     repoRoots: initiative?.repoRoots ?? closed?.repoRoots ?? [],

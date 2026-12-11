@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  type PluginAgentRun,
   type PluginBoardEdit,
   type PluginBoardLane,
   type PluginBoardState,
@@ -42,6 +43,7 @@ function card(lane: PluginBoardLane, title: string, index = 0): BoardLaneCard {
     run: null,
     waitingDecisions: 0,
     initiativeSpendUsd: null,
+    agentsRunning: [],
     checkout: null,
     repoRoots: [],
   };
@@ -462,4 +464,50 @@ it("focuses the column a card was removed from", async () => {
 
   await screen.rerender(board({ ...lanes, next: withoutNextCardOne }));
   await expect.element(screen.getByRole("region", { name: "Next", exact: true })).toHaveFocus();
+});
+
+it("shows a card's running agents on one truncated line, and nothing for a card with none", async () => {
+  const run = (model: string, role: PluginAgentRun["role"]): PluginAgentRun => ({
+    engine: "claude",
+    model,
+    role,
+    part: null,
+  });
+  const models = ["opus", "sonnet", "haiku", "fable", "sol", "luna", "nova", "ember"];
+  const busy = {
+    ...card("now", "Busy card"),
+    agentsRunning: models.map((model) => run(`claude-${model}-5-5`, "executor")),
+  };
+  const quiet = card("now", "Quiet card", 1);
+  const duo = {
+    ...card("now", "Duo card", 2),
+    agentsRunning: [run("claude-opus-5-5", "driver"), run("claude-opus-5-5", "executor")],
+  };
+  await using screen = await render(board({ ...emptyLanes, now: [busy, quiet, duo] }), {
+    container: host(716),
+  });
+  const cardFor = (slug: string) =>
+    screen.container.querySelector<HTMLElement>(`[data-kanban-card="${slug}"]`)!;
+  const lineIn = (slug: string) =>
+    [...cardFor(slug).querySelectorAll<HTMLElement>("a span")].find((span) =>
+      /^\d+ agents? ·/.test(span.textContent ?? ""),
+    );
+
+  const duoLine = lineIn("duo-card")!;
+  expect(duoLine.textContent).toBe("2 agents · Opus ×2");
+  expect(duoLine).toHaveAttribute("title", "2 agents · Opus ×2");
+
+  const line = lineIn("busy-card")!;
+  expect(line.textContent).toMatch(/^8 agents · /);
+  expect(line).toHaveAttribute("title", line.textContent);
+  const style = getComputedStyle(line);
+  expect(style.whiteSpace).toBe("nowrap");
+  expect(style.textOverflow).toBe("ellipsis");
+  expect(line.scrollWidth).toBeGreaterThan(line.clientWidth);
+  expect(line.getBoundingClientRect().height).toBeLessThan(
+    Number.parseFloat(style.lineHeight) * 1.5,
+  );
+
+  expect(lineIn("quiet-card")).toBeUndefined();
+  expect(cardFor("quiet-card").textContent).not.toMatch(/agents?\s·/);
 });

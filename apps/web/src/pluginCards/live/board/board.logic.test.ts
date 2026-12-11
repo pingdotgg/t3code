@@ -750,6 +750,7 @@ function laneCard(overrides: Partial<BoardLaneCard> = {}): BoardLaneCard {
     run: null,
     waitingDecisions: 0,
     initiativeSpendUsd: null,
+    agentsRunning: [],
     checkout: null,
     repoRoots: [],
     ...overrides,

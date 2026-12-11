@@ -14,6 +14,7 @@ import { UsageRow } from "~/components/chat/ThreadDetailsUsage";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 
+import { agentModelName, useAgentModelCatalog } from "./agentModels.logic";
 import { useThreadInitiative } from "./liveAtoms";
 import { formatAsOf, initiativeMetrics } from "./liveStateIndex";
 
@@ -27,8 +28,21 @@ export function InitiativeDetailsSection({
   const gt = useGT();
   const messages = useMessages();
   const initiative = useThreadInitiative(environmentId, threadId);
+  const catalog = useAgentModelCatalog(environmentId);
   const nowMinute = useNowMinute();
   if (initiative === null) return null;
+
+  const partTitles = new Map(initiative.parts.map(({ id, title }) => [id, title]));
+  const agentLines = new Map<string, number>();
+  const roleLabels = {
+    driver: gt("driver"),
+    supervisor: gt("supervisor"),
+    executor: gt("executor"),
+    reviewer: gt("reviewer"),
+    fixer: gt("fixer"),
+    judge: gt("judge"),
+    other: gt("other"),
+  };
 
   return (
     <ThreadDetailsSection
@@ -58,7 +72,23 @@ export function InitiativeDetailsSection({
               fill={metric.fill === null ? null : metric.fill * 100}
               tone={metric.tone}
               value={metric.value}
-              tooltip={<span className="text-foreground">{metric.tooltip}</span>}
+              tooltip={
+                <span className="flex flex-col text-foreground">
+                  {metric.agents === undefined
+                    ? metric.tooltip
+                    : metric.agents.map(({ engine, model, role, part }) => {
+                        const name = agentModelName({ engine, model }, catalog, messages);
+                        const detail =
+                          role === "driver" || part === null
+                            ? roleLabels[role]
+                            : `${roleLabels[role]}, ${partTitles.get(part) || part}`;
+                        const line = `${name} · ${detail}`;
+                        const seen = agentLines.get(line) ?? 0;
+                        agentLines.set(line, seen + 1);
+                        return <span key={`${line}#${seen}`}>{line}</span>;
+                      })}
+                </span>
+              }
             />
           ))}
         </div>

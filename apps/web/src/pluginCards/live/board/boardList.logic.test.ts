@@ -297,9 +297,45 @@ describe("buildBoardLanes", () => {
         checkout: "/acme/worktrees/checkout",
         repoRoots: ["/acme"],
         initiativeSpendUsd: 61,
+        agentsRunning: [],
       },
     ]);
     expect(buildBoardLanes([{ ...env, online: true }], noFilters).now[0]?.online).toBe(true);
+  });
+
+  it("carries the running agents of an open initiative, and none when the server sent none or it is closed", () => {
+    const running = [
+      { engine: "claude", model: "opus", role: "driver", part: null },
+      { engine: "codex", model: "gpt-6.2-sol", role: "reviewer", part: "p1" },
+    ] as const;
+    const lanes = buildBoardLanes(
+      [
+        environment(
+          state({
+            initiatives: [
+              initiative({ slug: "busy", agents: { running, soFar: null } }),
+              initiative({ slug: "silent" }),
+              initiative({ slug: "idle", agents: { running: [], soFar: null } }),
+              initiative({ slug: "finished", closed: true, agents: { running, soFar: null } }),
+            ],
+            closedInitiatives: [closedInitiative({ slug: "finished" })],
+            board: board(
+              placement("busy", { lane: "now" }),
+              placement("silent", { lane: "now", index: 1 }),
+              placement("idle", { lane: "now", index: 2 }),
+              placement("finished", { lane: "done", closedAt: ago(1), outcome: "verified" }),
+            ),
+          }),
+        ),
+      ],
+      noFilters,
+    );
+    expect(lanes.now.map(({ slug, agentsRunning }) => [slug, agentsRunning])).toStrictEqual([
+      ["busy", running],
+      ["silent", []],
+      ["idle", []],
+    ]);
+    expect(lanes.done[0]?.agentsRunning).toStrictEqual([]);
   });
 
   it("uses saved closure metadata for Done and the closed summary for card details", () => {
