@@ -5401,6 +5401,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ),
       compactThread: (turnInput) =>
         runtime.startTurn({ ...turnInput, message: { ...turnInput.message, text: "/compact" } }),
+      // Claude Agent requires a user prompt when the interrupted history ends in a tool result.
+      canResumeTurnAfterUsageLimit: (selection) =>
+        OpenCodeRuntime.parseOpenCodeModelSlug(selection.model)?.providerID !== "claude-agent",
       resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
       startTurn: Effect.fn("OpenCode2Adapter.startTurn")(
         function* (turnInput) {
