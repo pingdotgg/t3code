@@ -158,7 +158,10 @@ model.
   ([`PagePolicy.ts`](../../apps/browser-extension/src/background/PagePolicy.ts)). That setting is
   the user's, shown in the popup, and starts on only for a pairing through a loopback address: a
   forwarded port looks like a local environment and is not one, so the address alone decides
-  nothing for good. The extension reports it as `loopbackShared`. Only the per-site question is
+  nothing for good. It is permission to reach the browser's network and no claim about where the
+  environment runs: the extension reports `loopbackShared`, which sends the environment's own
+  `localhost` pages to this browser, only when the setting is on and the pairing address is
+  loopback. Only the per-site question is
   the environment's to waive, through `autoAllowOrigins`; a paired environment is therefore
   trusted with every public site, and pairing is the decision that grants it. Pairing from an
   open tab believes the hosted app, or a page that offers its own origin, and nothing else.
@@ -168,7 +171,9 @@ model.
   address it resolves to. So the extension reads the address each response in a protected tab
   came from and, when it is private, blanks the tab and refuses every later request on it. The
   request was already sent and the page's own script may have read the answer; what is prevented
-  is the agent reading it. Responses the worker was not running for go unseen, and behind a local
+  is the agent reading it. Responses the worker was not running for go unseen, as do requests a
+  page's service or shared worker makes, which belong to no tab and so match neither the rules
+  nor the watcher, and behind a local
   proxy Chromium reports the proxy's address, which stops every tab until the user allows the
   local network. A browser without both halves (Safari) serves only an environment the user
   allowed on the local network.
