@@ -234,6 +234,7 @@ export interface CommandPaletteItem {
   /** The title as plain text, for searching, when `title` is styled. */
   readonly searchTitle?: string;
   readonly description?: ReactNode;
+  /** Keeps the description on its own line (a project's path) instead of beside the title. */
   readonly descriptionBelow?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
   readonly timestamp?: string;

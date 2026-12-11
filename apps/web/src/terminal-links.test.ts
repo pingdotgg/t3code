@@ -136,8 +136,31 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["see ~/Docs/Theo’s/plan.md:3", "~/Docs/Theo’s/plan.md:3"],
     ["See “https://example.com/Theo’s-page” here", "https://example.com/Theo’s-page"],
+    ["see docs/team’s-notes.md:3", "docs/team’s-notes.md:3"],
+    ["team’s.sh: line 3: foo: command not found", "team’s.sh:3"],
+    ["'team’s plan.md'  readme.md", "team’s plan.md"],
+    ["'team’s notes/plan.md'", "team’s notes/plan.md"],
   ])("keeps a word-internal apostrophe in %j", (line, text) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
+  it.each([
+    ["Theo's notes.md", `cat: "Theo's notes.md": No such file or directory`],
+    ["Theo's docs/plan.md", `open "Theo's docs/plan.md"`],
+  ])("finds the double-quoted path %j whose name has an apostrophe", (text, line) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
+    ["'Report (1).pdf'  notes.md", ["Report (1).pdf"]],
+    ["ls: cannot access 'notes [draft].md': No such file or directory", ["notes [draft].md"]],
+    ['  File "my script (1).py", line 3, in <module>', ["my script (1).py:3"]],
+    ['echo "see (src/a.ts:1:2)"', ["src/a.ts:1:2"]],
+  ])("keeps a bracketed copy suffix in the quoted name of %j", (line, texts) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
   });
 
   it("finds no path in the tail of a scheme URL with an apostrophe", () => {
