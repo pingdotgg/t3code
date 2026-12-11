@@ -34,6 +34,12 @@ it("counts an off-screen piece's phrase across repeated spaces, but not across t
   expect(count("deploy\n\nCafé", "deploy Café")).toBe(0);
 });
 
+it("counts an off-screen piece's code and image file chips by their labels, as apps/web (#51470)", () => {
+  const text = markdownFindText("Read `src/main.ts` and ![notes](docs/report.pdf).", "/repo");
+  expect(countThreadSearchOccurrences(text, "main.ts")).toBe(1);
+  expect(countThreadSearchOccurrences(text, "report.pdf")).toBe(1);
+});
+
 it("reads collapsed spaces as shown for file find and highlights the original text, as apps/web (#50965)", () => {
   const element = scope("<p>alpha   beta\n\tgamma</p>");
   const [run] = collectFindRuns(element, true);

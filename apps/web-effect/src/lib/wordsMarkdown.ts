@@ -117,6 +117,7 @@ import {
   applyImages,
   audioPath,
   audioSourceRequest,
+  fileLinkImages,
   type HostImage,
   imageGallery,
   MintedMedia,
@@ -418,6 +419,7 @@ export function markdownFindText(
   const root = document.createElement("div");
   root.innerHTML = renderUncachedWordsHtml(markdown, false, false, true, false, false);
   if (footnotes) applyFootnoteMode(root, footnotes);
+  fileLinkImages(root, cwd);
   fileChips(root, cwd, "inert", mFallback);
   return collectFindRuns(root, true)
     .map((run) => run.text)

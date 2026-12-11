@@ -357,6 +357,29 @@ function makeExpandable(img: HTMLImageElement, resolve: M) {
   );
 }
 
+/** A workspace file that is no image, video or audio becomes a link the file chips pick up. */
+function fileLinkOfImage(img: HTMLImageElement, cwd: string | undefined): boolean {
+  const raw = img.getAttribute("src");
+  const source = classifyMarkdownImageSource(raw, cwd);
+  if (raw === null || source._tag !== "WorkspaceFile") return false;
+  const kind = mediaKindFromPath(raw);
+  if (kind === "audio" || kind === "video" || mediaKindFromPath(source.path) === "image") {
+    return false;
+  }
+  const anchor = document.createElement("a");
+  anchor.setAttribute("href", raw);
+  anchor.textContent = img.getAttribute("alt") || raw;
+  img.replaceWith(anchor);
+  return true;
+}
+
+/** apps/web's ChunkedMarkdown find: an off-screen piece counts the chips its images draw as. */
+export function fileLinkImages(root: ParentNode, cwd: string | undefined): void {
+  for (const img of root.querySelectorAll<HTMLImageElement>("img")) {
+    if (img.closest("pre") === null) fileLinkOfImage(img, cwd);
+  }
+}
+
 /**
  * Runs on the inert template before it is attached, so a host path never loads from the app's
  * origin. Videos become apps/web's player and audio its chip; other non-image files become links
@@ -417,13 +440,7 @@ export function prepareImages(
       showWhenDecoded(img, IMAGE_CLASS, resolve);
       continue;
     }
-    if (source._tag === "WorkspaceFile" && mediaKindFromPath(source.path) !== "image" && raw) {
-      const anchor = document.createElement("a");
-      anchor.setAttribute("href", raw);
-      anchor.textContent = alt || raw;
-      img.replaceWith(anchor);
-      continue;
-    }
+    if (fileLinkOfImage(img, cwd)) continue;
     if (source._tag === "WorkspaceFile" && canResolve) {
       applyAuthoredSize(img);
       img.dataset.markdownCopy = copyOf(img, alt);
