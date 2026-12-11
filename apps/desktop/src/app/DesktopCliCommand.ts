@@ -323,30 +323,36 @@ export const make = Effect.gen(function* () {
       ? Option.isSome(installed)
       : Option.isSome(first) && (yield* runsOurLauncher(first.value));
     const desktopSettingsState = windows ? yield* desktopSettings.get : null;
-    const wslState = windows
-      ? yield* Effect.gen(function* () {
-          const record = yield* fs.readFileString(wslInstalledMarker).pipe(Effect.option);
-          if (Option.isNone(record)) return { path: null, distro: null, unavailable: false };
-          const [distro, installedPath] = record.value.split("\n");
-          const status = yield* runWslScript(
-            distro || null,
-            DesktopCliShim.renderWslCliInstallScript({ action: "state", windowsCliPath: launcher }),
-            true,
-          ).pipe(Effect.option);
-          if (Option.isNone(status))
-            return {
-              path: installedPath || null,
-              distro: distro || null,
-              unavailable: true,
-            };
+    let wslState: { path: string | null; distro: string | null; unavailable: boolean } = {
+      path: null,
+      distro: null,
+      unavailable: false,
+    };
+    if (windows) {
+      const record = yield* fs.readFileString(wslInstalledMarker).pipe(Effect.option);
+      if (Option.isSome(record)) {
+        const [distro, installedPath] = record.value.split("\n");
+        const status = yield* runWslScript(
+          distro || null,
+          DesktopCliShim.renderWslCliInstallScript({ action: "state", windowsCliPath: launcher }),
+          true,
+        ).pipe(Effect.option);
+        if (Option.isNone(status)) {
+          wslState = {
+            path: installedPath || null,
+            distro: distro || null,
+            unavailable: true,
+          };
+        } else {
           const [actualPath] = status.value.split("\n");
-          return {
+          wslState = {
             path: actualPath === "NONE" ? null : actualPath || null,
             distro: actualPath === "NONE" ? null : distro || null,
             unavailable: false,
           };
-        })
-      : { path: null, distro: null, unavailable: false };
+        }
+      }
+    }
     // Only a folder missing from PATH, with no other t3 first: with one, the added folder (last
     // on PATH) would still not run this t3.
     const setup =
