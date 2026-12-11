@@ -131,6 +131,7 @@ import { ImageLightbox, LightboxGallery, ShowLightbox } from "../ui/ImageLightbo
 const HostImageSchema = Schema.Struct({ path: Schema.String, hostOnly: Schema.Boolean });
 import "./chatMarkdown.css";
 import { nativeFileDragSupported } from "../components/desktop/drag/nativeFileDrag.ts";
+import { loopbackWebPort, OpenLoopbackLink, unreachableLoopbackMessage } from "./loopbackLinks.ts";
 
 export * from "./markdown/fileLinks.ts";
 
@@ -1811,6 +1812,7 @@ type DrawEvent =
       readonly hosts: ReadonlyArray<HostImage | null>;
     }
   | { readonly _tag: "changeRequest"; readonly url: string }
+  | { readonly _tag: "loopbackLink"; readonly url: string }
   | { readonly _tag: "task"; readonly markerOffset: number; readonly checked: boolean }
   | { readonly _tag: "context"; readonly contextId: string; readonly anchorId: string };
 
@@ -1961,6 +1963,13 @@ const DrawChatMarkdown = Mount.makeStream(
             event.target instanceof Element
               ? event.target.closest<HTMLAnchorElement>("a[target='_blank'][href]")
               : null;
+          // A localhost link names the environment's loopback, which may be another machine's.
+          if (link !== null && event.button === 0 && loopbackWebPort(link.href) !== null) {
+            event.preventDefault();
+            event.stopPropagation();
+            offer({ _tag: "loopbackLink", url: link.href });
+            return;
+          }
           if (
             link !== null &&
             actions &&
@@ -2012,6 +2021,14 @@ const DrawChatMarkdown = Mount.makeStream(
         node.addEventListener("auxclick", (event) => {
           // Middle-clicking an <a> skips click and would open href as a broken app route.
           if (event.button === 1 && chipFor(event) !== undefined) event.preventDefault();
+          const link =
+            event.target instanceof Element
+              ? event.target.closest<HTMLAnchorElement>("a[target='_blank'][href]")
+              : null;
+          if (link !== null && event.button === 1 && loopbackWebPort(link.href) !== null) {
+            event.preventDefault();
+            offer({ _tag: "loopbackLink", url: link.href });
+          }
         });
         // Electron drags the file itself instead of the link, as apps/web's MarkdownFileLink.
         node.addEventListener("dragstart", (event) => {
@@ -2096,6 +2113,8 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   PressedRunCommand: { command: Schema.String },
   PressedUseArtifactTemplate: { template: ArtifactTemplate },
   PressedChangeRequestLink: { url: Schema.String },
+  PressedLoopbackLink: { url: Schema.String },
+  FailedOpenLoopbackLink: { port: Schema.Number, detail: Schema.NullOr(Schema.String) },
   StartedFileChipDrag: { path: Schema.String },
   PressedOpenFile: { path: Schema.String },
   RequestedImages: {
@@ -2593,6 +2612,28 @@ export const ChatMarkdown = Html.component({
           : $,
       PressedChangeRequestLink: ($, { url }) =>
         $.emit(ChatMarkdownEvents.RequestedOpenChangeRequest({ url })),
+      PressedLoopbackLink: ($, { url }) =>
+        $.run(
+          OpenLoopbackLink.make({ url }).pipe(
+            Command.match({
+              onSuccess: () => Component.noop,
+              onFailure: ({ port, detail }) =>
+                ChatMarkdownMessage.FailedOpenLoopbackLink({ port, detail }),
+            }),
+          ),
+        ),
+      FailedOpenLoopbackLink: ($, { port, detail }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "markdown-loopback-link",
+            variant: "error",
+            title: m(msg("Unable to open in browser")),
+            description: detail ?? unreachableLoopbackMessage(port, m),
+          }),
+        );
+      },
       StartedFileChipDrag: ($, { path }) =>
         $.props.actions === true ? $.emit(ChatMarkdownEvents.RequestedFileDrag({ path })) : $,
       PressedOpenFile: ($, { path }) =>
@@ -2709,6 +2750,8 @@ export const ChatMarkdown = Html.component({
                   });
                 case "changeRequest":
                   return ChatMarkdownMessage.PressedChangeRequestLink({ url: event.url });
+                case "loopbackLink":
+                  return ChatMarkdownMessage.PressedLoopbackLink({ url: event.url });
                 case "context":
                   return ChatMarkdownMessage.PressedContextChip({
                     contextId: event.contextId,
@@ -2797,5 +2840,6 @@ export const ChatMarkdown = Html.component({
       DownloadFile.layer,
       ShowNativeMenu.layer,
       ShowLightbox.layer,
+      OpenLoopbackLink.layer,
     ]),
   );
