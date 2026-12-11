@@ -62,4 +62,27 @@ describe("thread spend totals", () => {
   ] as const)("counts %s", (_name, turns, [partial, count, input]) => {
     expect(spend(turns)).toEqual({ partial, turns: count, input });
   });
+
+  it.each([
+    [
+      "the reported cache split",
+      { inputTokens: 1_000, cachedInputTokens: 700, cacheCreationTokens: 200, outputTokens: 10 },
+      { cached: 1_300, created: 200 },
+    ],
+    [
+      "the main agent's cache mix when no split was reported",
+      { inputTokens: 1_000, outputTokens: 10 },
+      { cached: 1_200, created: 0 },
+    ],
+  ] as const)("keeps subagent cache traffic out of fresh input using %s", (_name, other, cache) => {
+    const totals = sumThreadTotals(
+      [turn("t", { turnTokenUsage: { ...settled, otherUsage: other } })],
+      "model-a",
+    );
+    expect({
+      cached: totals.cachedInputTokens,
+      created: totals.cacheCreationTokens,
+      input: totals.inputTokens,
+    }).toEqual({ ...cache, input: 2_000 });
+  });
 });

@@ -9225,16 +9225,22 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           inputTokens: ownInput,
           outputTokens: ownOutput,
         });
+        const helperUsage = {
+          inputTokens: 90_000,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 3000,
+        };
         assert.deepEqual(
           completed?.providerTurn.turnTokenUsage?.otherUsage,
           {
-            reopened: { inputTokens: 90_000, outputTokens: 3000 },
-            "new runtime": { inputTokens: 90_000, outputTokens: 3000 },
+            reopened: helperUsage,
+            "new runtime": helperUsage,
             // Without a saved anchor the totals may hold earlier turns, so only the result counts.
             "no anchor": undefined,
-            fresh: { inputTokens: 90_000, outputTokens: 3000 },
+            fresh: helperUsage,
             // Older Claude Code restarts a resumed process's ledger, so it counts from zero.
-            "per-process": { inputTokens: 90_000, outputTokens: 3000 },
+            "per-process": helperUsage,
           }[scenario],
         );
       }).pipe(
@@ -10050,7 +10056,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             outputTokens: 1,
             cachedInputTokens: 0,
             cacheCreationTokens: 0,
-            otherUsage: { inputTokens: 0, outputTokens: 0 },
+            otherUsage: {
+              inputTokens: 0,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 0,
+            },
           });
         }
       }).pipe(

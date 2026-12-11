@@ -31,6 +31,26 @@ type TurnLike = Pick<
   "turnTokenUsage" | "model" | "tokenUsage" | "status"
 >;
 
+type TurnUsage = NonNullable<TurnLike["turnTokenUsage"]>;
+
+/**
+ * Subagent and compaction input is mostly cache traffic. Turns recorded before the provider
+ * reported that split borrow the main agent's cache mix, so they are not priced as fresh input.
+ */
+function otherCacheSplit(
+  usage: TurnUsage,
+  other: NonNullable<TurnUsage["otherUsage"]>,
+): { cached: number; created: number } {
+  if (other.cachedInputTokens !== undefined || other.cacheCreationTokens !== undefined) {
+    return { cached: other.cachedInputTokens ?? 0, created: other.cacheCreationTokens ?? 0 };
+  }
+  const mainInput = usage.inputTokens ?? 0;
+  if (mainInput <= 0) return { cached: 0, created: 0 };
+  const cached = Math.round(other.inputTokens * ((usage.cachedInputTokens ?? 0) / mainInput));
+  const created = Math.round(other.inputTokens * ((usage.cacheCreationTokens ?? 0) / mainInput));
+  return { cached, created: Math.min(created, other.inputTokens - cached) };
+}
+
 // turnTokenUsage input counts include cache reads and writes, so uncached input is derived.
 export function sumThreadTotals(turns: ReadonlyArray<TurnLike>, fallbackModel: string | null) {
   const byModel = new Map<string, ModelTokens>();
@@ -68,12 +88,14 @@ export function sumThreadTotals(turns: ReadonlyArray<TurnLike>, fallbackModel: s
       continue;
     }
     if (usage.usageStatus === "partial") partial = true;
-    otherInputTokens += usage.otherUsage?.inputTokens ?? 0;
-    otherOutputTokens += usage.otherUsage?.outputTokens ?? 0;
-    const input = (usage.inputTokens ?? 0) + (usage.otherUsage?.inputTokens ?? 0);
-    const output = (usage.outputTokens ?? 0) + (usage.otherUsage?.outputTokens ?? 0);
-    const cached = usage.cachedInputTokens ?? 0;
-    const created = usage.cacheCreationTokens ?? 0;
+    const other = usage.otherUsage;
+    const otherCache = other === undefined ? null : otherCacheSplit(usage, other);
+    otherInputTokens += other?.inputTokens ?? 0;
+    otherOutputTokens += other?.outputTokens ?? 0;
+    const input = (usage.inputTokens ?? 0) + (other?.inputTokens ?? 0);
+    const output = (usage.outputTokens ?? 0) + (other?.outputTokens ?? 0);
+    const cached = (usage.cachedInputTokens ?? 0) + (otherCache?.cached ?? 0);
+    const created = (usage.cacheCreationTokens ?? 0) + (otherCache?.created ?? 0);
     inputTokens += input;
     cachedInputTokens += cached;
     cacheCreationTokens += created;
