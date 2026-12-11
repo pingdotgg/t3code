@@ -1,6 +1,7 @@
 import {
   CommandId,
   type EnvironmentId,
+  GitRefName,
   linkOriginIsFenced,
   MessageId,
   type ModelSelection,
@@ -407,7 +408,12 @@ const launchesThread = McpToolAccess.startsThreads(
           message: "A launch retry must use the original project.",
         });
       const project =
-        replaying && input.workspaceStrategy?.type !== "existing_worktree"
+        replaying &&
+        input.workspaceStrategy?.type !== "existing_worktree" &&
+        !(
+          input.workspaceStrategy?.type === "worktree" &&
+          input.workspaceStrategy.baseRef === undefined
+        )
           ? undefined
           : yield* Project.ProjectService.pipe(
               Effect.flatMap((projects) => projects.getById(projectId)),
@@ -441,17 +447,29 @@ const launchesThread = McpToolAccess.startsThreads(
             baseRef: input.workspaceStrategy.baseRef,
           };
         } else if (project !== undefined) {
-          const fallback = yield* defaultWorktreeStrategy(project.workspaceRoot);
-          if (fallback?.type !== "worktree") {
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message:
-                "Could not resolve a default branch for the new worktree. Pass workspaceStrategy.baseRef.",
-            });
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const remoteDefault = yield* git.resolvePrimaryRemoteName(project.workspaceRoot).pipe(
+            Effect.flatMap((remoteName) =>
+              git
+                .resolveDefaultBranchName(project.workspaceRoot, remoteName)
+                .pipe(
+                  Effect.map((branch) =>
+                    branch === null ? null : GitRefName.make(`${remoteName}/${branch}`),
+                  ),
+                ),
+            ),
+            Effect.orElseSucceed(() => null),
+          );
+          let baseRef: typeof GitRefName.Type;
+          if (remoteDefault !== null) {
+            baseRef = remoteDefault;
+          } else {
+            const fallback = yield* defaultWorktreeStrategy(project.workspaceRoot);
+            baseRef = fallback?.type === "worktree" ? fallback.baseRef : GitRefName.make("HEAD");
           }
           workspaceStrategy = {
             ...input.workspaceStrategy,
-            baseRef: fallback.baseRef,
+            baseRef,
           };
         }
       } else {
