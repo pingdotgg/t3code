@@ -4511,6 +4511,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           [status.workingTree.insertions, status.workingTree.deletions, status.branchChanges],
           [0, 0, { baseRef: null, insertions: 0, deletions: 0 }],
         );
+        const context = yield* driver.prepareCommitContext(cwd);
+        assert.notInclude(context?.stagedPatch, "%PDF-1.4");
       }),
     );
 
