@@ -23,6 +23,7 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { RelativeTime } from "~/components/RelativeTime";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 import { SpeechTextField, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
 
 import { Button } from "../ui/button";
@@ -153,7 +154,12 @@ export function PendingReviewCommentCard({
           <Trash2Icon className="size-3.5" />
         </Button>
       </div>
-      <p className="mt-2 whitespace-pre-wrap leading-relaxed">{comment.body}</p>
+      <p
+        className="mt-2 whitespace-pre-wrap leading-relaxed"
+        dir={markdownProseDirection(comment.body)}
+      >
+        {comment.body}
+      </p>
     </div>
   );
 }

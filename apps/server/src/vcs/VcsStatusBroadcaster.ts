@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of the ref snapshot already in memory.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of the ref snapshot already in memory.
 import * as NodeCrypto from "node:crypto";
 
 import * as Cause from "effect/Cause";
@@ -1302,6 +1302,7 @@ export const make = Effect.gen(function* () {
 
   const retryCheckedOutRef = <E>(cwd: string, refresh: Effect.Effect<unknown, E>) =>
     refresh.pipe(
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- a held index.lock fails the read and nothing triggers another; ends when the read succeeds or the head watcher is interrupted
       Effect.retry(CHECKOUT_REFRESH_RETRY),
       Effect.catchCause((cause) =>
         Effect.logWarning("VCS checked-out ref refresh failed", {

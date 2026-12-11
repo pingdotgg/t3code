@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - a fake Linear API for the server to call
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a fake Linear API for the server to call
 import * as NodeHttp from "node:http";
 
 import { expect } from "e2e";

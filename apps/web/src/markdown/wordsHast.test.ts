@@ -125,7 +125,24 @@ describe("wordsHast", () => {
       "<table><tr><th>Name<th>Role<tr><td><table><tr><td>x<td>y</table><td>Lead</table>",
       '<table dir="ltr"><tbody><tr><th>Name</th><th>Role</th></tr><tr><td><table><tbody><tr><td>x</td><td>y</td></tr></tbody></table></td><td>Lead</td></tr></tbody></table>',
     ],
-  ])("closes table cells and rows at the next one in %j", (markdown, html) => {
+    [
+      "<table><thead><tr><th>a<th>b<tbody><tr><td>1<td>2<tfoot><tr><td>3<td>4</table>",
+      '<table dir="ltr"><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody><tfoot><tr><td>3</td><td>4</td></tr></tfoot></table>',
+    ],
+  ])("closes table cells, rows and sections at the next one in %j", (markdown, html) => {
+    expect(wordsHtml(markdown)).toBe(html);
+  });
+
+  it.each([
+    [
+      "<ruby>漢<rp>(<rt>kan<rp>)</ruby>",
+      '<p dir="ltr"><ruby>漢<rp>(</rp><rt>kan</rt><rp>)</rp></ruby></p>',
+    ],
+    [
+      "<ruby>東<rt>とう<rb>京<rt>きょう</ruby>",
+      '<p dir="ltr"><ruby>東<rt>とう</rt>京<rt>きょう</rt></ruby></p>',
+    ],
+  ])("closes ruby readings and brackets at the next one in %j", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
@@ -173,6 +190,22 @@ describe("wordsHast", () => {
     ],
   ])(
     "closes a heading at any heading end tag in %j, as an HTML parser does",
+    (markdown, closed) => {
+      expect(wordsHtml(markdown)).toBe(wordsHtml(closed));
+    },
+  );
+
+  it.each([
+    [
+      "<h1>Project<h2>Install</h2>\n\nRun the script.",
+      "<h1>Project</h1><h2>Install</h2>\n\nRun the script.",
+    ],
+    [
+      '<div><h2 align="center">Notes<h3>Fast</h3></div>\n\nBody.',
+      '<div><h2 align="center">Notes</h2><h3>Fast</h3></div>\n\nBody.',
+    ],
+  ])(
+    "closes an open heading at the next heading start tag in %j, as an HTML parser does",
     (markdown, closed) => {
       expect(wordsHtml(markdown)).toBe(wordsHtml(closed));
     },

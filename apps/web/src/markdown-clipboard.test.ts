@@ -174,6 +174,20 @@ describe("serializeRenderedMarkdownFragment", () => {
   });
 
   it.each([
+    "Wrap formulas in $...$ to render them",
+    "Expand $HOME/$USER first",
+    "Café 🙂 costs $a$ or $b$",
+    "C:\\work\\file$a$.txt",
+    "$x C:\\a\\b$ and $y$",
+  ])("copies literal dollar signs that do not read back as math: %s", (value) => {
+    const container = new FakeElement("DIV").append(new FakeText(value));
+    const markdown = serializeRenderedMarkdownFragment(asNode(container));
+    for (const math of [true, false]) {
+      expect(readBack(markdown, { math }).children.map(inline)).toEqual([["text", value]]);
+    }
+  });
+
+  it.each([
     ["H1", [new FakeText("one\ntwo")], "# one two", "one two"],
     ["H2", [new FakeText("a"), new FakeElement("BR"), new FakeText("b")], "## a b", "a b"],
     ["H3", [new FakeText("a"), new FakeElement("BR"), new FakeText("#")], "### a \\#", "a #"],
@@ -483,6 +497,23 @@ describe("copying a table as CSV", () => {
 
     expect(serializeTableElementToCsv(table as unknown as Element)).toBe(
       'Col A,Col B\nline 1 line 2,para 1 para 2\nvisible,"a, b"',
+    );
+  });
+
+  it("keeps each column's left, centre and right alignment in copied Markdown", () => {
+    // The chat renders a GFM column alignment as the cell's text-align style.
+    const th = (value: string, textAlign: string) =>
+      Object.assign(new FakeElement("TH").append(new FakeText(value)), { style: { textAlign } });
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(
+        row(th("الاسم", "left"), th("الوسط", "center"), th("المجموع", "right"), th("ملاحظة", "")),
+      ),
+      new FakeElement("TBODY").append(row(td(new FakeText("أحمد")), td(new FakeText("نعم")))),
+    );
+
+    // An RTL table moves an unmarked column to the right, so an explicit left must survive.
+    expect(serializeTableElementToMarkdown(table as unknown as Element).split("\n")[1]).toBe(
+      "| :--- | :---: | ---: | --- |",
     );
   });
 
