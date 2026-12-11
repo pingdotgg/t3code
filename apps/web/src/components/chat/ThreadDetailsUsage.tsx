@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -25,7 +25,7 @@ import { makeWindow } from "@t3tools/shared/usageFormat";
 import { Link } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
-import { use, useId, useRef, useState, type JSX, type ReactNode } from "react";
+import { useId, useRef, useState, type JSX, type ReactNode } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
@@ -65,11 +65,34 @@ const PACE_LABEL: Record<LimitPace, string> = {
   under: msg("Under pace"),
 };
 
-const SEGMENT_COLOR: Record<UsageEstimateSegment["kind"], string> = {
-  thisInitiative: "bg-foreground",
-  otherInitiatives: "bg-foreground/60",
-  everythingElse: "bg-foreground/40",
-};
+// Segments shade the same colour the unsplit fill would use, so a stale, warning or error window
+// still reads as one.
+const SEGMENT_COLOR = {
+  neutral: {
+    thisInitiative: "bg-foreground",
+    otherInitiatives: "bg-foreground/60",
+    everythingElse: "bg-foreground/40",
+  },
+  stale: {
+    thisInitiative: "bg-muted-foreground",
+    otherInitiatives: "bg-muted-foreground/60",
+    everythingElse: "bg-muted-foreground/40",
+  },
+  warning: {
+    thisInitiative: "bg-warning",
+    otherInitiatives: "bg-warning/60",
+    everythingElse: "bg-warning/40",
+  },
+  error: {
+    thisInitiative: "bg-error",
+    otherInitiatives: "bg-error/60",
+    everythingElse: "bg-error/40",
+  },
+} satisfies Record<string, Record<UsageEstimateSegment["kind"], string>>;
+
+function segmentColors({ tone }: UsageMeterWindow, stale: boolean) {
+  return SEGMENT_COLOR[stale ? "stale" : (tone ?? "neutral")];
+}
 
 const NO_USAGE_SUMMARY = Atom.make(AsyncResult.initial<UsageSummary>());
 const ESTIMATE_FRESHNESS_MS = 15 * 60_000;
@@ -109,6 +132,7 @@ function UsageMeterTrack({
   readonly compact?: boolean;
   readonly segments?: readonly UsageEstimateSegment[] | undefined;
 }) {
+  const colors = segmentColors(row, stale);
   const segmentPercent = segments?.reduce((total, segment) => total + segment.percent, 0) ?? 0;
   // Flex factors that sum below one leave part of the used fill empty.
   const segmentDivisor = segmentPercent > 0 && segmentPercent < 1 ? segmentPercent : 1;
@@ -156,7 +180,7 @@ function UsageMeterTrack({
               key={kind}
               className={cn(
                 "h-full basis-0 first:rounded-s-full last:rounded-e-full",
-                SEGMENT_COLOR[kind],
+                colors[kind],
               )}
               style={{ flexGrow: percent / segmentDivisor }}
             />
@@ -176,7 +200,13 @@ function UsageMeterTrack({
   );
 }
 
-function UsageEstimateLegend({ split }: { readonly split: UsageWindowSplit }) {
+function UsageEstimateLegend({
+  split,
+  colors,
+}: {
+  readonly split: UsageWindowSplit;
+  readonly colors: Record<UsageEstimateSegment["kind"], string>;
+}) {
   const gt = useGT();
   const locale = useLocale();
   const dollars = new Intl.NumberFormat(locale, {
@@ -204,7 +234,7 @@ function UsageEstimateLegend({ split }: { readonly split: UsageWindowSplit }) {
     <ul className="mt-1 grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-0.5 tabular-nums">
       {split.segments.map((segment) => (
         <li key={segment.kind} className="col-span-4 grid grid-cols-subgrid items-center">
-          <span aria-hidden className={cn("size-2 rounded-xs", SEGMENT_COLOR[segment.kind])} />
+          <span aria-hidden className={cn("size-2 rounded-xs", colors[segment.kind])} />
           <span className="text-muted-foreground">{labels[segment.kind]}</span>
           <span className="text-end text-foreground/80">
             {gt("≈{percent}", { percent: percent.format(segment.percent / 100) })}
@@ -290,7 +320,6 @@ function UsageMeter({
     reportFailure: false,
   });
   const [handle] = useState(PopoverCreateHandle);
-  const registry = use(RegistryContext);
   const [summaryQuery, setSummaryQuery] = useState<ReturnType<
     typeof serverEnvironment.usageSummary
   > | null>(null);
@@ -426,20 +455,12 @@ function UsageMeter({
             true,
           );
           if (provider.driver === "claudeAgent" && model.rows.length > 0) {
-            const query = serverEnvironment.usageSummary({
-              environmentId,
-              input: { ...makeWindow(8, new Date(now)), limitEstimate: true },
-            });
-            const cached = registry.get(query);
-            // An answer without an estimate is still fresh to the shared usage query.
-            if (
-              cached._tag !== "Initial" &&
-              !cached.waiting &&
-              visibleUsageEstimate(cached, provider.instanceId, initiativeSlug, model.rows) === null
-            ) {
-              registry.refresh(query);
-            }
-            setSummaryQuery(query);
+            setSummaryQuery(
+              serverEnvironment.usageSummary({
+                environmentId,
+                input: { ...makeWindow(8, new Date(now)), limitEstimate: true },
+              }),
+            );
           }
         }}
       >
@@ -526,7 +547,9 @@ function UsageMeter({
                         ) : null}
                         {reset ? <span className="ms-auto">{reset}</span> : null}
                       </div>
-                      {split ? <UsageEstimateLegend split={split} /> : null}
+                      {split ? (
+                        <UsageEstimateLegend split={split} colors={segmentColors(row, stale)} />
+                      ) : null}
                     </div>
                   );
                 })}

@@ -176,7 +176,7 @@ function summary(limitEstimate?: UsageLimitEstimate): UsageSummary {
 
 type SummaryResult = AsyncResult.AsyncResult<UsageSummary, Error>;
 
-function setup(initial: SummaryResult, initiative = true) {
+function setup(initial: SummaryResult, initiative = true, provider: ServerProvider = claude) {
   const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse(checkedAt));
   const registry = AtomRegistry.make();
   const result = Atom.make(initial).pipe(Atom.keepAlive);
@@ -210,7 +210,7 @@ function setup(initial: SummaryResult, initiative = true) {
           {...(id === null ? {} : { threadId: id })}
           providerInstanceId={claude.instanceId}
           model={null}
-          providers={[claude]}
+          providers={[provider]}
           sources={[]}
         />
       </RegistryContext.Provider>
@@ -435,22 +435,51 @@ it.each([
     name: "a malformed reading time",
     result: AsyncResult.success(summary({ accounts: [{ ...account, lastSampleAt: "invalid" }] })),
   },
-])("keeps the original card for $name and retries on the next open", async ({ result }) => {
-  using fixture = setup(AsyncResult.initial(true));
+])(
+  "keeps the original card for $name until a later answer carries an estimate",
+  async ({ result }) => {
+    using fixture = setup(AsyncResult.initial(true));
+    await using _screen = await render(fixture.meter());
+    await trigger().click();
+    await expectOriginalCard();
+    await fixture.deliver(result);
+    await expectOriginalCard();
+    expect(fixture.read).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(popup()).not.toBeInTheDocument();
+    await trigger().click();
+    await expectOriginalCard();
+    expect(fixture.read).toHaveBeenCalledTimes(1);
+    await fixture.deliver(AsyncResult.success(summary(estimate)));
+    await expect.element(popup().getByText(estimated)).toBeVisible();
+  },
+);
+
+it("keeps the error tone on a split bar and its legend swatches", async () => {
+  const nearlyFull: ServerProvider = {
+    ...claude,
+    usageLimits: {
+      ...limits,
+      windows: limits.windows.map((window) =>
+        window.id === "seven_day" ? { ...window, usedPercent: 96 } : window,
+      ),
+    },
+  };
+  using fixture = setup(AsyncResult.success(summary(estimate)), true, nearlyFull);
   await using _screen = await render(fixture.meter());
   await trigger().click();
-  await expectOriginalCard();
-  await fixture.deliver(result);
-  await expectOriginalCard();
-  expect(fixture.read).toHaveBeenCalledTimes(1);
-  await userEvent.keyboard("{Escape}");
-  await expect.element(popup()).not.toBeInTheDocument();
-  expect(fixture.read).toHaveBeenCalledTimes(1);
-  await trigger().click();
-  await expectOriginalCard();
-  expect(fixture.read).toHaveBeenCalledTimes(2);
-  await fixture.deliver(AsyncResult.success(summary(estimate)));
   await expect.element(popup().getByText(estimated)).toBeVisible();
+
+  const [sessionFill, weeklyFill, unsplitErrorFill] = fills();
+  const color = (element: Element) => getComputedStyle(element).backgroundColor;
+  const errorColor = color(unsplitErrorFill!);
+  const neutralColor = color(sessionFill!.children[0]!);
+  expect(errorColor).not.toBe(neutralColor);
+  const weeklySegments = [...weeklyFill!.children].map(color);
+  expect(weeklySegments[0]).toBe(errorColor);
+  expect(new Set(weeklySegments).size).toBe(3);
+  const legendRows = popup().getByRole("listitem").elements();
+  expect(legendRows.slice(3).map((row) => color(row.children[0]!))).toEqual(weeklySegments);
 });
 
 it("shows no API-price row outside an initiative when the window has zero priced spend", async () => {
