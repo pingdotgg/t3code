@@ -2382,8 +2382,6 @@
   "7649181bd2173f19": "Automatic",
   "1c3550ca6f3e631a": "Agents also report T3 Code problems they hit on their own.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
-  "1c1929d5704758d3": "Linked environments",
-  "c7bf5f50c9f01bd4": "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
   "eaa192350a5a77de": "Fast worktree checkout",
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "6bcab932555ed08c": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
@@ -3423,6 +3421,7 @@
   "13f7bdd4cffdd47c": "Model unavailable. Open model settings.",
   "d718fdf33b5ef28a": "Your next message starts a fresh session. The agent won't see earlier messages in this thread.",
   "4fd2650e76e97386": "Transcribing",
+  "771962ef67527f6f": "Space to use",
   "59d08d0655f9c685": "This connection cannot control this task. You can still edit your draft.",
   "0fd616f271df36e3": "open",
   "d373676784a91203": "closed",
@@ -3547,6 +3546,10 @@
   "26b95e1b582381ed": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
   "08ace06c89b1257e": "Finish sign-in",
   "702686f194689cec": "Don't ask again",
+  "688280f8a1e75025": "Turn off",
+  "6a8ce5846e51d3bd": ["Turn off ", ["server"], " for agents in T3 Code"],
+  "2f534072153fe558": "Turned off",
+  "a10f79215faceff5": [["preview"], ", turned off"],
   "9fe86c1eda93d28b": ["Image unavailable. ", ["detail"]],
   "b0869ddd3f0cf8c2": "This connection cannot read host files. Pair again with a new link to view it.",
   "bd07c6957afd1119": "Could not load subagent work.",
@@ -8103,7 +8106,6 @@
   "8596c2ed86e11334": "Invalid speech stream response.",
   "f821e2d5a7b9f13b": "The voice connection closed. Please record again.",
   "08a665e9d68c0120": "Could not connect to live transcription.",
-  "83d4b58f3b272668": "Voice recordings are limited to five minutes.",
   "e5dd1bc7e06d05c5": "Could not send microphone audio.",
   "2aa7bc5b038bc9b2": "Could not finish live transcription.",
   "35bce3e0c031e2f9": "Context compaction failed",
@@ -13881,5 +13883,18 @@
       "v": "v"
     },
     "% used by now"
-  ]
+  ],
+  "7a101aceb8045610": [
+    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
+  ],
+  "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
+  "1ea17acfdb86b419": "Use a pairing code instead",
+  "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " is turned off in this app."],
+  "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
+  "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
+  "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
+  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code."
 }

@@ -1,5 +1,6 @@
 {
   "58340a699c9ec941": "Sidochatt",
+  "80b5e637e4e2b99b": "Kommentarer måste förankras på en rad i diffen.",
   "ee478f4526b4ca8f": "Tråd",
   "e059497cb4d3306a": ["Tråd på ", ["machine"]],
   "921d084f1108785b": "Dator",
@@ -3862,7 +3863,6 @@
   "8596c2ed86e11334": "Ogiltigt svar från talströmmen.",
   "f821e2d5a7b9f13b": "Röstanslutningen stängdes. Spela in igen.",
   "08a665e9d68c0120": "Kunde inte ansluta till livetranskribering.",
-  "83d4b58f3b272668": "Röstinspelningar är begränsade till fem minuter.",
   "e5dd1bc7e06d05c5": "Kunde inte skicka ljud från mikrofonen.",
   "2aa7bc5b038bc9b2": "Kunde inte slutföra livetranskriberingen.",
   "35bce3e0c031e2f9": "Kontextkomprimeringen misslyckades",
@@ -6342,6 +6342,9 @@
   "7d4bb884e519b298": "Filerna kopieras när kloningen är klar. Mappar som git ignorerar helt, som node_modules, utelämnas.",
   "10da7d087cc8511f": "Stäng",
   "68c3fc91482c027e": "Stäng (Esc)",
+  "cfbdf75fdb0c8102": "Anpassat gränssnitt",
+  "3fe91fa543770231": "Konfigurera…",
+  "a348c948219c6dbf": "Återställ det medföljande gränssnittet",
   "9cf217639b7829ef": "Växla huvudsidofält",
   "5a5871ff4f304d82": ["Växla huvudsidofält (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Trådar",
@@ -6605,7 +6608,6 @@
   "0a11016604287688": "Sök på sidan i webbläsaren",
   "1e4799a24780496c": "Kopiera promptlänk",
   "e7c030ee935e6eff": "Kopiera promptlänk med repo och modell",
-  "39314babd17a059d": "Kopiera PR-länk",
   "646a8bc95b317f8c": "Kopiera tråd",
   "a9d175e987c826db": "Länka pull request till tråd",
   "521642b9445bb6f1": "Visa länkade objekt",
@@ -9988,6 +9990,11 @@
   "247271111f0b1553": ["Logga in på ", ["server"]],
   "44217ed844aab32e": ["Fråga inte igen om inloggning till ", ["server"]],
   "7833bb766b06f6d4": "Fråga inte igen",
+  "6a8ce5846e51d3bd": ["Stäng av ", ["server"], " för agenter i T3 Code"],
+  "34866ffe6c166212": "Stäng av",
+  "f43fa890850a3e27": "Avstängd",
+  "2354a8fa6832f30f": ["Slå på ", ["server"], " igen för agenter i T3 Code"],
+  "6e033e6754f40bdd": "Slå på",
   "03266c0790a8be16": ["Inloggad på ", ["server"]],
   "f52e87345a345e4a": [["server"], " behöver en inloggning i T3 Code"],
   "40444c5493b45927": "Agenten behöver den här inloggningen för att använda servern. Du slutför den i webbläsaren.",
@@ -15784,7 +15791,7 @@
   "c70997735272aa6c": "Kopiera token och parkoppla från en annan klient med den här backendens nåbara värd.",
   "13488d9b83ff07dc": "Dela",
   "5adbfd44f824ee4e": "Nå den här datorn via",
-  "8da0cf9e4d783da6": "Kopiera bara koden",
+  "a04b8b310b86dada": "Kopiera bara koden",
   "ee9a4237b04b3cf5": "Ingen QR-kod för den här slutpunkten. En annan enhet som skannar en loopback-länk skulle ringa upp sig själv; kopiera URL:en för att använda den på den här datorn i stället.",
   "415be9664d98e332": "Den här enheten",
   "ee9249732796c1e0": "Använd i en annan app (MCP)",
@@ -16553,6 +16560,7 @@
   "6f07262f55e55748": "Ansluten",
   "d0ff3301635f91ab": "Visa fel",
   "2a2a42b92a143046": "Enhetsvärden finns inte längre.",
+  "ab997b43212e2afa": "Enhetsvärden finns inte längre.",
   "22ae7f418a124cfb": "Spara värd",
   "95ba87d3f22e9cdd": "Enhetslistan kan vara ofullständig",
   "265a9156386708bf": "iOS-listan kan vara ofullständig",
@@ -17222,7 +17230,6 @@
   "b5bff551bd7a6858": "Inmatningsfält: starta eller avsluta diktering",
   "2f33fd4ba878579a": "Kö: skicka första köade meddelandet",
   "f86dc7ceaa1160a9": "Kö: redigera senaste köade meddelandet",
-  "e0d3d1518b158237": "Pull request: kopiera länk eller tråd",
   "7becdc6f3255bcdb": "Sidofält: växla",
   "1f7a97cb2d7aeefd": "Navigering: bakåt",
   "c772c85d5f2f8eea": "Navigering: framåt",
@@ -17379,16 +17386,6 @@
       "c": "Delning och åtkomst"
     },
     ". Om du stänger av det stoppas alla gästlänkar."
-  ],
-  "bff0033ea41eb38e": [
-    "Låt agenter här arbeta på dina andra datorer, och deras här. Aktivera det på varje dator och länka dem sedan under",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Anslutningar"
-    },
-    ". När det är av startar inget nytt via en länk; pågående uppgifter slutförs."
   ],
   "ce6a3933a976ac7e": [
     "Låt enhetspanelen hyra simulatorer och emulatorer från din egen",
@@ -19698,6 +19695,13 @@
   "2cc1ee6977e4b43a": "Godkänn appen på GitHub för att slutföra inloggningen.",
   "7979a498bb621ce5": "En mycket högre gräns för GitHub API än en personlig token eller gh login.",
   "f3884f4e29e50718": "Logga in med GitHub",
+  "edf393ff951b533a": "Välkommen till T3 Code",
+  "f932a5c20cca3fa7": "Logga in nedan för bästa upplevelse",
+  "4ce0ed431793c08c": "Logga in med Google",
+  "ac1c9d60f51adb0b": "Logga in med e-post",
+  "02b46c0369b573ca": "Logga in med en nyckel",
+  "0bf62ec4a057e34d": "Det gick inte att logga in",
+  "32597d36fc24d5f2": "Försök igen eller hoppa över nu.",
   "c97e21dd6897fa79": [
     "Inloggad som",
     {
@@ -20966,7 +20970,6 @@
   "c5fe746ec731243f": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren tal meddela läs upp meddelanden aktivitet steg",
   "6a6e92b79568d715": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren fönstertitel fliktitel alt tab aktivitetsfält trådstatus ordning arbetar godkännande",
   "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
-  "5100b41c18d510a4": "beta länka en annan dator vps peer agenter arbetar där delegera",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tabb autokomplettering förutsäg nästa meddelande claude codex spöktext",
@@ -23062,5 +23065,70 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "ade31d8f3cd4a6ba": [
+    "Kopiera ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegärans",
+        "mr": "MR-",
+        "other": "PR-"
+      }
+    ],
+    "länk"
+  ],
+  "c1326b53eb15df5e": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Ändringsbegärans",
+        "mr": "MR-",
+        "other": "PR-"
+      }
+    ],
+    "länk kopierad"
+  ],
+  "11e0375b8134ab22": "Filsökväg kopierad",
+  "b8cf40695721fb68": "Kunde inte kopiera filsökväg",
+  "2eb72a7acdbc040b": "Urklipps-API är inte tillgängligt när webbläsarens URL kopieras.",
+  "1ea98fb1513b6a6b": "Kunde inte kopiera webbläsarens URL till urklipp.",
+  "59cd571af059f811": "Kopiera webbläsarens URL",
+  "c0f31b9d40b4aa85": "Webbläsarens URL kopierad",
+  "d5b4e63a37c269b0": "Kunde inte kopiera webbläsarens URL",
+  "b05ae817465ddd3d": "Urklipps-API är inte tillgängligt när ärendelänken kopieras.",
+  "8b6b2e00da0850df": "Kunde inte kopiera ärendelänken till urklipp.",
+  "00db45070352eb0e": "Kopiera ärendelänk",
+  "c1239f4991e5cfc4": "Ärendelänk kopierad",
+  "6e4585dde54a2de5": "Kunde inte kopiera ärendelänk",
+  "05194d9cc16021dc": "Urklipps-API är inte tillgängligt när mappsökvägen kopieras.",
+  "d5e3da8fe4351191": "Kunde inte kopiera mappsökvägen till urklipp.",
+  "bffc0568e5a8a02f": "Kopiera mappsökväg",
+  "0a764ad416af5d9f": "Mappsökväg kopierad",
+  "8b7fe7c0b46f87af": "Kunde inte kopiera mappsökväg",
+  "105692901fd804b5": "Urklipps-API är inte tillgängligt när commit-SHA kopieras.",
+  "6073fdce618424d0": "Kunde inte kopiera commit-SHA till urklipp.",
+  "2c3e0ec0fbb00819": "Kopiera commit-SHA",
+  "a045b52b2f442f74": "Commit-SHA kopierat",
+  "04e228d8ab05eeb2": "Kunde inte kopiera commit-SHA",
+  "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd",
+  "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " är avstängd i den här appen."],
+  "99cddd640ca89e9f": "Slå på den för att länka utan parkopplingskod.",
+  "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
+  "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
+  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
+  "fa895ba7c209a3e5": [
+    "Din session på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kan inte skapa parkopplingskoder."
+  ],
+  "906ff163a619191c": "Använd en parkopplingskod i stället"
 }

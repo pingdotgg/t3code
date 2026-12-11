@@ -890,14 +890,48 @@ function makeWordEndCheck(text: string) {
   };
 }
 
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const HEADING = /^ {0,3}#{1,6}(?:\s|$)/;
+
+// Where the Markdown headings outside fenced code end: a heading renders as its own
+// block, so a phrase cannot run from it into the next line.
+function headingLineEnds(text: string): Set<number> {
+  const ends = new Set<number>();
+  // The open fence's marker, empty outside fenced code.
+  let fence = "";
+  let start = 0;
+  for (const line of text.split("\n")) {
+    const opener = FENCE.exec(line)?.[1];
+    if (fence !== "") {
+      if (opener !== undefined && opener[0] === fence[0] && opener.length >= fence.length) {
+        fence = "";
+      }
+    } else if (opener !== undefined) {
+      fence = opener;
+    } else if (HEADING.test(line)) {
+      ends.add(start + line.length);
+    }
+    start += line.length + 1;
+  }
+  return ends;
+}
+
 // Where a phrase sits in `text` at or after `from` as whole words, by the rule single
 // words follow: "JSON" is a word in "JSONSchema". `searched` is `text` folded in place.
 function findPhrase(text: string, searched: string, pattern: RegExp, from = 0): SearchRange | null {
   pattern.lastIndex = from;
   const endsWordAt = makeWordEndCheck(text);
+  let headingEnds: Set<number> | undefined;
+  const crossesHeading = (start: number, end: number) => {
+    for (let index = text.indexOf("\n", start); index !== -1 && index < end;) {
+      if ((headingEnds ??= headingLineEnds(text)).has(index)) return true;
+      index = text.indexOf("\n", index + 1);
+    }
+    return false;
+  };
   for (let match = pattern.exec(searched); match !== null; match = pattern.exec(searched)) {
     const end = match.index + match[0].length;
-    if (startsWordAt(text, match.index) && endsWordAt(end)) {
+    if (startsWordAt(text, match.index) && endsWordAt(end) && !crossesHeading(match.index, end)) {
       return { start: match.index, end };
     }
     // A whole character on: from an emoji's second half the pattern finds this match again.
