@@ -13737,7 +13737,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15309,7 +15319,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15338,10 +15355,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16032,7 +16063,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23554,5 +23594,70 @@
   "1b8cfc667adcf52e": "Threads bei deiner letzten Nachricht öffnen auf Standard zurücksetzen",
   "e49e4b1059a2797c": "scrollen position anker springen unten ende letzte nachricht antwort anfang lesen",
   "f2e105ed82b1ed6f": "Übersprungene Einträge werden geladen…",
-  "6b499328e2821246": "Übersprungene Einträge laden"
+  "6b499328e2821246": "Übersprungene Einträge laden",
+  "858c1ce9c11c3d3b": "Browser-Erweiterung",
+  "e0522906e8f649c8": "Trennen",
+  "9bf24d5402b462ce": "Erlauben",
+  "3fb87663d8f8e876": "Ablehnen",
+  "5cd45b9450dc3f03": "Der Browser, den dieser Thread verwendet, ist offline.",
+  "be518b3c37d4c226": [
+    "Der Agent möchte",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "in deinem Browser öffnen."
+  ],
+  "682120668092bfe6": "Browser-Erweiterung",
+  "63c413a1d389645f": "Die Zwischenablage-API ist beim Kopieren des Kopplungslinks nicht verfügbar.",
+  "1aa131cb2d227297": "Der Kopplungslink konnte nicht in die Zwischenablage kopiert werden.",
+  "53c4604934687984": "Klicke in der Symbolleiste des Browsers auf das T3 Code-Symbol und kopple es mit dieser Umgebung.",
+  "117727419beeec46": "Öffne chrome://extensions und aktiviere den Entwicklermodus.",
+  "79fc97bf1259f9f4": "Wähle „Entpackte Erweiterung laden“ und dann den Ordner oben. Wenn sie bereits von dort geladen ist, drücke stattdessen ihre Schaltfläche zum Neuladen.",
+  "17b976fa7a6abe93": "Öffne about:debugging#/runtime/this-firefox.",
+  "2fef3278b0c82c3b": "Wähle „Temporäres Add-on laden“ und dann manifest.json im Ordner oben. Firefox vergisst ein temporäres Add-on beim Beenden, lade es also nach einem Neustart erneut.",
+  "dc930ccdd4120f24": "Führe den Befehl oben im Terminal aus. Safari führt eine Erweiterung nur innerhalb einer App aus, die Xcode erstellt.",
+  "7c9fe01ca15c8b9e": "Führe das Xcode-Projekt aus, das dabei geöffnet wird.",
+  "a37ebf15952c1f0f": "Erlaube in Safari im Menü „Entwickler“ nicht signierte Erweiterungen und aktiviere die Erweiterung dann unter Einstellungen > Erweiterungen.",
+  "3edb8498db481a34": "Die Erweiterung konnte nicht installiert werden.",
+  "3c55d32dedeba5be": "Kopplungslink kopiert",
+  "578bd4f6f9eca16f": "Füge ihn im Popup der Erweiterung ein. Er funktioniert einmal.",
+  "54d0c099d80ac898": "Kopplungslink konnte nicht erstellt werden",
+  "b686846a1f0546bf": "Kopieren",
+  "13ab126d95864558": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Keine Agenten-Tabs",
+        "one": [["count"], " Agenten-Tab"],
+        "other": [["count"], " Agenten-Tabs"]
+      }
+    ]
+  ],
+  "919dcfbd2a1633dd": "Pausiert",
+  "6b534eb162c35405": "Verbunden",
+  "17075ae99423a991": [["browser"], " konnte nicht widerrufen werden"],
+  "e111648f700dd25e": "Widerrufen",
+  "8c100161d174cd74": "Agenten öffnen Seiten in einem von dir gekoppelten Browser statt in der integrierten Vorschau, sobald einer verbunden ist.",
+  "4188ac08f31cc60b": "„Eigenen Browser bevorzugen“ auf Standard zurücksetzen",
+  "1ad25441a030d246": "Eigenen Browser bevorzugen",
+  "9d39351a386f6bd8": "Die Erweiterung liegt auf diesem Rechner in diesem Ordner:",
+  "fd5ff285faaa83f7": "Erweiterung installieren",
+  "db7c02434be02f06": "Führe dies auf dem Rechner aus, auf dem dein Browser läuft. Es entpackt die Erweiterung und zeigt an, wie du sie lädst.",
+  "41b03ef216bdd3f2": "Oder die .zip-Datei herunterladen",
+  "7b2d432b8f06eafa": "Kopplungslink kopieren",
+  "c33d49269f25919d": "Installiere die Erweiterung und kopple sie dann über ihr Popup in der Symbolleiste. Ein gekoppelter Browser stellt nur Agenten-Tabs bereit. Chromium umfasst Chrome, Edge, Brave und Arc; Firefox umfasst Zen.",
+  "03c1a4faba7a4dc0": "Kein Browser ist verbunden.",
+  "95160674726394cc": "Dein Browser",
+  "abc868b17260ae00": "extern chrome firefox safari erweiterung agenten tabs standard vorschau",
+  "42e6f09b5f67cc91": "Deinen Browser verbinden",
+  "da476a48df99476a": "extern chrome chromium edge brave arc firefox zen safari erweiterung installieren koppeln",
+  "46a7ecbf36b4e7db": "kopplungslink verbundene browser widerrufen"
 }

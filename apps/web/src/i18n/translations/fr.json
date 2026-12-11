@@ -8427,7 +8427,11 @@
           [
             "term",
             "select",
-            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8436,7 +8440,11 @@
           [
             "term",
             "select",
-            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13664,7 +13672,17 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -15316,7 +15334,14 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15349,10 +15374,24 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -16039,7 +16078,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -23591,5 +23639,70 @@
   "1b8cfc667adcf52e": "Réinitialiser l’ouverture des fils à votre dernier message",
   "e49e4b1059a2797c": "défilement position ancre sauter bas fin dernier message réponse début lire",
   "f2e105ed82b1ed6f": "Chargement des éléments ignorés…",
-  "6b499328e2821246": "Charger les éléments ignorés"
+  "6b499328e2821246": "Charger les éléments ignorés",
+  "858c1ce9c11c3d3b": "Extension de navigateur",
+  "e0522906e8f649c8": "Dissocier",
+  "9bf24d5402b462ce": "Autoriser",
+  "3fb87663d8f8e876": "Refuser",
+  "5cd45b9450dc3f03": "Le navigateur utilisé par ce fil est hors ligne.",
+  "be518b3c37d4c226": [
+    "L'agent veut ouvrir",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "dans votre navigateur."
+  ],
+  "682120668092bfe6": "Extension de navigateur",
+  "63c413a1d389645f": "L'API du presse-papiers est indisponible lors de la copie du lien d'appairage.",
+  "1aa131cb2d227297": "Impossible de copier le lien d'appairage dans le presse-papiers.",
+  "53c4604934687984": "Cliquez sur l'icône T3 Code dans la barre d'outils du navigateur et appairez-la avec cet environnement.",
+  "117727419beeec46": "Ouvrez chrome://extensions et activez le mode développeur.",
+  "79fc97bf1259f9f4": "Choisissez « Charger l'extension non empaquetée » et sélectionnez le dossier ci-dessus. Si elle est déjà chargée depuis ce dossier, appuyez plutôt sur son bouton de rechargement.",
+  "17b976fa7a6abe93": "Ouvrez about:debugging#/runtime/this-firefox.",
+  "2fef3278b0c82c3b": "Choisissez « Charger un module complémentaire temporaire » et sélectionnez manifest.json dans le dossier ci-dessus. Firefox oublie un module temporaire à sa fermeture : rechargez-le après un redémarrage.",
+  "dc930ccdd4120f24": "Exécutez la commande ci-dessus dans Terminal. Safari n'exécute une extension que depuis une app, que Xcode compile.",
+  "7c9fe01ca15c8b9e": "Exécutez le projet Xcode qui s'ouvre.",
+  "a37ebf15952c1f0f": "Dans Safari, autorisez les extensions non signées dans le menu Développement, puis activez l'extension dans Réglages > Extensions.",
+  "3edb8498db481a34": "Impossible d'installer l'extension.",
+  "3c55d32dedeba5be": "Lien d'appairage copié",
+  "578bd4f6f9eca16f": "Collez-le dans la fenêtre de l'extension. Il ne fonctionne qu'une fois.",
+  "54d0c099d80ac898": "Impossible de créer un lien d'appairage",
+  "b686846a1f0546bf": "Copier",
+  "13ab126d95864558": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Aucun onglet d'agent",
+        "one": [["count"], " onglet d'agent"],
+        "other": [["count"], " onglets d'agent"]
+      }
+    ]
+  ],
+  "919dcfbd2a1633dd": "En pause",
+  "6b534eb162c35405": "Connecté",
+  "17075ae99423a991": ["Impossible de révoquer ", ["browser"]],
+  "e111648f700dd25e": "Révoquer",
+  "8c100161d174cd74": "Les agents ouvrent les pages dans un navigateur que vous avez appairé plutôt que dans l'aperçu intégré, dès qu'il y en a un de connecté.",
+  "4188ac08f31cc60b": "Réinitialiser « Préférer votre propre navigateur » à la valeur par défaut",
+  "1ad25441a030d246": "Préférer votre propre navigateur",
+  "9d39351a386f6bd8": "L'extension se trouve dans ce dossier sur cette machine :",
+  "fd5ff285faaa83f7": "Installer l'extension",
+  "db7c02434be02f06": "Exécutez ceci sur la machine où tourne votre navigateur. La commande décompresse l'extension et indique comment la charger.",
+  "41b03ef216bdd3f2": "Ou téléchargez le .zip",
+  "7b2d432b8f06eafa": "Copier le lien d'appairage",
+  "c33d49269f25919d": "Installez l'extension, puis appairez-la depuis sa fenêtre dans la barre d'outils. Un navigateur appairé ne sert que les onglets d'agent. Chromium couvre Chrome, Edge, Brave et Arc ; Firefox couvre Zen.",
+  "03c1a4faba7a4dc0": "Aucun navigateur n'est connecté.",
+  "95160674726394cc": "Votre navigateur",
+  "abc868b17260ae00": "externe chrome firefox safari extension onglets agent défaut aperçu",
+  "42e6f09b5f67cc91": "Connecter votre navigateur",
+  "da476a48df99476a": "externe chrome chromium edge brave arc firefox zen safari extension installer appairer",
+  "46a7ecbf36b4e7db": "lien d'appairage navigateurs connectés révoquer"
 }
