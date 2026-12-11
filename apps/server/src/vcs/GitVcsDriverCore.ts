@@ -5423,11 +5423,55 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       : null;
   });
 
+  // A squash or rebase merge leaves the merged commits on the branch, where a new pull request
+  // would carry them again. Commits made since are moved onto the base before the branch is first
+  // published again; with no upstream they exist only here, so no published history is rewritten.
+  const moveWorkOffLandedHead = Effect.fn("moveWorkOffLandedHead")(function* (
+    cwd: string,
+    expectedBranch: string | undefined,
+  ) {
+    const branch = yield* readCurrentBranch("GitVcsDriver.moveWorkOffLandedHead.branch", cwd);
+    if (branch === null || (expectedBranch !== undefined && branch !== expectedBranch)) return;
+    if ((yield* resolveTrackedRemoteBaseRef(cwd, branch)) !== null) return;
+    const base = yield* resolveBaseBranchForNoUpstream(cwd, branch);
+    if (base === null) return;
+    const mergeBase = yield* executeGit(
+      "GitVcsDriver.moveWorkOffLandedHead.mergeBase",
+      cwd,
+      ["merge-base", "--end-of-options", base.comparisonRef, "HEAD"],
+      { allowNonZeroExit: true },
+    ).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")));
+    if (mergeBase.length === 0) return;
+    const landedHead = yield* findLandedBase(cwd, branch, mergeBase);
+    if (landedHead === null) return;
+    const rebase = yield* executeGit(
+      "GitVcsDriver.moveWorkOffLandedHead.rebase",
+      cwd,
+      ["rebase", "--autostash", "--rebase-merges", "--onto", base.comparisonRef, landedHead],
+      { allowNonZeroExit: true, timeoutMs: null },
+    );
+    if (rebase.exitCode === 0) return;
+    // Puts back the branch and any autostashed changes as they were.
+    yield* executeGit("GitVcsDriver.moveWorkOffLandedHead.abort", cwd, ["rebase", "--abort"], {
+      allowNonZeroExit: true,
+    });
+    return yield* new GitCommandError({
+      ...gitCommandContext({
+        operation: "GitVcsDriver.pushCurrentBranch",
+        cwd,
+        args: ["rebase"],
+      }),
+      detail: `${branch}'s earlier work is already merged into ${base.baseRef}, but the commits made since conflict with ${base.baseRef}. Nothing was pushed. Rebase them onto ${base.baseRef}, then push again.`,
+      exitCode: rebase.exitCode,
+    });
+  });
+
   const pushCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pushCurrentBranch"] = Effect.fn(
     "pushCurrentBranch",
   )(function* (cwd, fallbackBranch, options) {
     // Refresh first so the branch, upstream and divergence reads below stay close together.
     yield* refreshStatusUpstream(cwd);
+    yield* moveWorkOffLandedHead(cwd, options?.expectedBranch);
     const details = yield* readStatusDetailsRemote(cwd, false, false, true);
     if (options?.expectedBranch !== undefined && details.branch !== options.expectedBranch) {
       return yield* new GitCommandError({

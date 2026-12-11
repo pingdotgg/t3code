@@ -1575,6 +1575,85 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("pushing after a squash merge publishes only the commits made since", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      const branch = "feature/squash-republished";
+      const headSha = yield* squashMergeIntoRemoteMain(repoDir, branch);
+      yield* runGit(repoDir, ["push", "origin", "--delete", branch]);
+      yield* runGit(repoDir, ["fetch", "--prune", "origin"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "follow-up.txt"), "after merge\n");
+      yield* runGit(repoDir, ["add", "follow-up.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Follow-up work"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "uncommitted\n");
+      const { manager } = yield* makeManager({
+        providerScenario: { prListSequence: [[squashMergedPr(branch, headSha)]] },
+      });
+      yield* manager.status({ cwd: repoDir });
+
+      const result = yield* runStackedAction(manager, { cwd: repoDir, action: "push" });
+
+      expect(result.push.status).toBe("pushed");
+      const published = (args: ReadonlyArray<string>) =>
+        runGit(remoteDir, ["--git-dir=.", ...args]).pipe(
+          Effect.map((output) => output.stdout.trim()),
+        );
+      expect(yield* published(["log", "--format=%s", `main..${branch}`])).toBe("Follow-up work");
+      expect(yield* published(["diff", "--name-only", `main...${branch}`])).toBe("follow-up.txt");
+      expect(NodeFS.readFileSync(NodePath.join(repoDir, "README.md"), "utf8")).toBe(
+        "uncommitted\n",
+      );
+    }),
+  );
+
+  it.effect("pushing after a squash merge stops when the commits made since conflict", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      const branch = "feature/squash-conflict";
+      const headSha = yield* squashMergeIntoRemoteMain(repoDir, branch);
+      yield* runGit(repoDir, ["push", "origin", "--delete", branch]);
+      // Someone else changes the merged file on main after the squash merge.
+      const mainEdit = yield* makeTempDir("t3code-git-manager-");
+      yield* runGit(mainEdit, ["clone", "--branch", "main", remoteDir, "."]);
+      NodeFS.writeFileSync(NodePath.join(mainEdit, "squash.txt"), "one\nmain\n");
+      yield* runGit(mainEdit, [
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-am",
+        "Main edit",
+      ]);
+      yield* runGit(mainEdit, ["push", "origin", "main"]);
+      yield* runGit(repoDir, ["fetch", "--prune", "origin"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "squash.txt"), "one\nbranch\n");
+      yield* runGit(repoDir, ["commit", "-am", "Conflicting follow-up"]);
+      const before = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      const { manager } = yield* makeManager({
+        providerScenario: { prListSequence: [[squashMergedPr(branch, headSha)]] },
+      });
+      yield* manager.status({ cwd: repoDir });
+
+      const error = yield* runStackedAction(manager, { cwd: repoDir, action: "push" }).pipe(
+        Effect.flip,
+      );
+
+      expect(error.message).toContain("Nothing was pushed");
+      expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(before);
+      expect((yield* runGit(repoDir, ["status", "--porcelain"])).stdout.trim()).toBe("");
+      expect(
+        (yield* runGit(remoteDir, ["--git-dir=.", "branch", "--list", branch])).stdout.trim(),
+      ).toBe("");
+    }),
+  );
+
   it.each([
     [
       "https://github.example.com/team/repository/pull/42?tab=files",
