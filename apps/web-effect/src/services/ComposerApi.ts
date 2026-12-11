@@ -1802,7 +1802,10 @@ const make = Effect.gen(function* () {
           };
           let level = 0;
           processor.onaudioprocess = (event) => {
-            const chunk = new Float32Array(event.inputBuffer.getChannelData(0));
+            // The browser's resampler can overshoot ±1, which the server rejects (apps/web).
+            const chunk = event.inputBuffer
+              .getChannelData(0)
+              .map((sample) => Math.max(-1, Math.min(1, sample)));
             created.chunks.push(chunk);
             created.live?.feed(chunk);
             level = nextLevel(level, chunk, context.sampleRate);
