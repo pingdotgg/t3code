@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import { ChildProcessSpawner } from "effect/process";
 import { HttpClient } from "effect/http";
 
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as DesktopSshEnvironment from "./DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "./DesktopSshPasswordPrompts.ts";
 
@@ -35,6 +36,9 @@ describe("DesktopSshEnvironment.ensureEnvironment", () => {
       ),
       Layer.mock(NetService.NetService, {}),
       Layer.mock(DesktopSshPasswordPrompts.DesktopSshPasswordPrompts, {}),
+      Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, {
+        onSimpleEvent: () => Effect.void,
+      }),
       Layer.mock(SshTunnel.SshEnvironmentManager, {
         ensureEnvironment: (_target, options) =>
           Effect.sync(() => {
