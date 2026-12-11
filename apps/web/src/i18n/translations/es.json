@@ -3628,7 +3628,6 @@
   "2623428ac6566efa": [["count"], " h"],
   "0494da6b334ce1dc": [["count"], " d"],
   "99176868269d7231": "Más",
-  "d45dc451f6f567a2": "Organizar",
   "768276567a03861e": "Resolver",
   "9d8419ae066f8832": "Reordenar",
   "a0e3354bdf2fe7d5": "Fijar",
@@ -8493,6 +8492,7 @@
   "2015dc02d7941a79": "Captura de pantalla no disponible",
   "2011a2b6ad6ad620": [["label"], ". Mostrar detalles"],
   "235efc13ab0959f1": ["Abrir ", ["kind"], " ", ["label"], ": ", ["title"]],
+  "da60b023e109ece8": ["Imagen adjunta, ", ["name"], ", ", ["size"], ", ", ["status"]],
   "d8b012879dd4aea8": ["Imagen adjunta, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Contexto no disponible, ", ["label"]],
   "37f1cbba3275d771": "Esta instalación usa la arquitectura correcta.",
@@ -23343,6 +23343,18 @@
   "1d0c0c1419decff5": "Fijar",
   "aefb74928bd5de6a": "Resolver",
   "4412f47232ce48f8": "Transferir",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo con pull request"],
+        "other": [["shown"], " hilos con pull request"]
+      }
+    ]
+  ],
+  "41c31c6ea26aba37": "Organizar",
+  "cdba86ce40c29852": "Transferir",
   "10f13755fe24e3a9": "Mover la barra lateral a la derecha",
   "e0231df98204bb7d": "Mover la barra lateral a la izquierda",
   "504d151a0ef95af9": "Izquierda",
