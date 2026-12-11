@@ -81,9 +81,7 @@ describe("resolveTimelineMinimapPreview", () => {
       "See app.ts and run vp test. Hello World (Document template)",
     );
   });
-});
 
-describe("resolveTimelineMinimapPreview inline HTML the chat unwraps", () => {
   it("runs the text inside u, mark and small together, as the reply shows it", () => {
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
