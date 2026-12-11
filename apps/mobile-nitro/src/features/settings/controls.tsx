@@ -1,3 +1,4 @@
+import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import { useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
@@ -73,7 +74,7 @@ function RowBody(props: {
           {props.title}
         </Text>
         {props.description === undefined ? null : (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+          <Text fontSize={14} color={theme.muted} numberOfLines={0}>
             {props.description}
           </Text>
         )}
@@ -98,21 +99,34 @@ export function ChoiceRow(props: {
       {...(props.description === undefined ? {} : { description: props.description })}
       {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
       trailing={
-        props.selected ? <Icon name="checkmark" size={17} color={theme.primary} /> : undefined
+        props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : undefined
       }
     />
   );
   return props.disabled === true ? body : <Pressable onPress={props.onPress}>{body}</Pressable>;
 }
 
-/** alpha.17 has no UISwitch host, so this draws one; it only draws, the caller handles taps. */
-export function SwitchGlyph(props: { readonly on: boolean; readonly disabled: boolean }) {
+/**
+ * alpha.17 has no UISwitch host, so this draws one; it only draws, the caller handles taps. It is
+ * apps/mobile's ThemedSwitch: iOS 26's wide capsule on the theme's switch track. `classic` keeps
+ * the earlier round green switch for the model picker, whose look is its own.
+ */
+export function SwitchGlyph(props: {
+  readonly on: boolean;
+  readonly disabled: boolean;
+  readonly classic?: boolean;
+}) {
   const theme = useTheme();
+  const classic = props.classic === true || Platform.OS !== "ios";
+  const width = classic ? 51 : 63;
+  const height = classic ? 31 : 28;
+  const thumbWidth = classic ? 27 : 39;
+  const thumbHeight = classic ? 27 : 24;
   return (
     <View
       layout={{
-        width: 51,
-        height: 31,
+        width,
+        height,
         paddingLeft: 2,
         paddingRight: 2,
         justifyContent: "center",
@@ -121,17 +135,19 @@ export function SwitchGlyph(props: { readonly on: boolean; readonly disabled: bo
       style={{
         // UISwitch's off track is the system fill, not a border color.
         background: props.on
-          ? theme.online
+          ? props.classic === true
+            ? theme.online
+            : theme.switchActiveTrack
           : theme.appearance === "light"
             ? "rgba(120, 120, 128, 0.16)"
             : "rgba(120, 120, 128, 0.32)",
-        cornerRadius: 15.5,
+        cornerRadius: height / 2,
         opacity: props.disabled ? 0.5 : 1,
       }}
     >
       <View
-        layout={{ width: 27, height: 27 }}
-        style={{ background: "#ffffff", cornerRadius: 13.5 }}
+        layout={{ width: thumbWidth, height: thumbHeight }}
+        style={{ background: "#ffffff", cornerRadius: thumbHeight / 2 }}
       />
     </View>
   );
@@ -189,8 +205,10 @@ export function ConfirmRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const [armed, setArmed] = useState(false);
-  const tint =
-    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.primary;
+  const iconTint =
+    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.icon;
+  const textTint =
+    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.foreground;
   const content = (
     <View
       layout={{
@@ -202,8 +220,8 @@ export function ConfirmRow(props: {
         paddingRight: 18,
       }}
     >
-      <Icon name={props.icon} size={22} color={tint} />
-      <Text fontSize={17} color={tint} numberOfLines={0} layout={{ flex: 1 }}>
+      <Icon name={props.icon} size={22} color={iconTint} />
+      <Text fontSize={17} color={textTint} numberOfLines={0} layout={{ flex: 1 }}>
         {armed ? props.confirmTitle : props.title}
       </Text>
       {armed ? (
@@ -236,7 +254,7 @@ export function ConfirmRow(props: {
   );
 }
 
-/** A tinted action row; `busy` swaps its title for progress text and ignores taps. */
+/** An action row; `busy` swaps its title for progress text and ignores taps. */
 export function ActionRow(props: {
   readonly icon: string;
   readonly title: string;
@@ -247,7 +265,6 @@ export function ActionRow(props: {
 }) {
   const theme = useTheme();
   const inert = props.disabled === true || props.busy === true;
-  const tint = inert ? theme.tertiary : theme.primary;
   const content = (
     <View
       layout={{
@@ -259,8 +276,13 @@ export function ActionRow(props: {
         paddingRight: 18,
       }}
     >
-      <Icon name={props.icon} size={22} color={tint} />
-      <Text fontSize={17} color={tint} numberOfLines={0} layout={{ flex: 1 }}>
+      <Icon name={props.icon} size={22} color={inert ? theme.tertiary : theme.icon} />
+      <Text
+        fontSize={17}
+        color={inert ? theme.tertiary : theme.foreground}
+        numberOfLines={0}
+        layout={{ flex: 1 }}
+      >
         {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
       </Text>
     </View>

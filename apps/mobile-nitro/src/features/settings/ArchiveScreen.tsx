@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   scopeProject,
@@ -13,6 +14,7 @@ import {
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { Atom } from "effect/reactivity";
@@ -95,7 +97,7 @@ function archivedGroups(input: {
       const groupMatches =
         query === "" ||
         matches(project.title) ||
-        matches(project.workspaceRoot) ||
+        matches(projectSearchPathTerm(project.workspaceRoot)) ||
         matches(input.labels.get(entry.environmentId));
       const kept = groupMatches
         ? threads
@@ -212,14 +214,18 @@ export function ArchiveScreen() {
   const [query, setQuery] = useState("");
   const [environmentId, setEnvironmentId] = useState<EnvironmentId | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
-  const environments = Arr.sort(
-    [...catalog.entries.values()].map((entry) => ({
-      environmentId: entry.target.environmentId,
-      label: entry.target.label,
-    })),
-    Order.mapInput(Order.String, (entry: { readonly label: string }) =>
-      entry.label.toLocaleLowerCase(),
+  const environments = orderPinnedEnvironmentsFirst(
+    Arr.sort(
+      [...catalog.entries.values()].map((entry) => ({
+        environmentId: entry.target.environmentId,
+        label: entry.target.label,
+        pinned: entry.pinned === true,
+      })),
+      Order.mapInput(Order.String, (entry: { readonly label: string }) =>
+        entry.label.toLocaleLowerCase(),
+      ),
     ),
+    (entry) => entry.pinned,
   );
   const environmentIds = environments.map((entry) => entry.environmentId);
   const environmentKey = makeArchivedThreadsEnvironmentKey(environmentIds);
@@ -278,12 +284,7 @@ export function ArchiveScreen() {
         {archive.error === null ? null : (
           <GroupedSection key="error" title={m(msg("Could not load every archive"))}>
             <GroupedRow title={archive.error} tint={theme.danger} />
-            <GroupedRow
-              icon="arrow.clockwise"
-              title={m(msg("Try again"))}
-              tint={theme.primary}
-              onPress={refresh}
-            />
+            <GroupedRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
           </GroupedSection>
         )}
         {groups.length === 0 ? (

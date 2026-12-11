@@ -259,6 +259,24 @@ function SheetSplitNavigator({
     };
   }, [split, navigation, state.key]);
 
+  // React hears of a back action only once UIKit has finished it. Reconciling against the routes it
+  // leaves as it starts closes an inspector those routes opened together with the pop.
+  useLayoutEffect(() => {
+    const subscription = split.addOnPopStartListener((count) => {
+      const remaining = navigation.getState().routes.slice(0, -count);
+      setInspectorVisibility((current) =>
+        reconcileInspectorVisibility(current, {
+          rootDetailKey: remaining[1]?.key ?? null,
+          baseRouteKeys: new Set(remaining.map((route) => route.key)),
+          inspectorColumnSupported: latestRef.current.inspectorColumnSupported,
+        }),
+      );
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [split, navigation]);
+
   useLayoutEffect(() => {
     if (onDisplayModeChange === undefined) return;
     const subscription = split.addOnDisplayModeChangedListener((mode) =>
@@ -302,9 +320,9 @@ function SheetSplitNavigator({
   });
   if (effectiveVisibility !== inspectorVisibility) {
     setInspectorVisibility(effectiveVisibility);
-    if (inspectorVisibility.rootDetailKey !== rootDetailKey && inspectorRequest !== undefined) {
-      setInspectorRequest(undefined);
-    }
+  }
+  if (inspectorRequest !== undefined && inspectorRequest.rootDetailKey !== rootDetailKey) {
+    setInspectorRequest(undefined);
   }
 
   const inspectorRegistry = useMemo<SplitInspectorRegistry>(
@@ -343,7 +361,10 @@ function SheetSplitNavigator({
     );
     next.set(focusedKey, registeredInspector.revealKey!);
     setRevealedInspectors(next);
-    const revealed = autoRevealInspectorVisibility(effectiveVisibility, focusedKey);
+    const revealed = autoRevealInspectorVisibility(effectiveVisibility, {
+      rootDetailKey,
+      routeKey: focusedKey,
+    });
     if (revealed !== effectiveVisibility) {
       effectiveVisibility = revealed;
       setInspectorVisibility(revealed);

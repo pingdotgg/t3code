@@ -46,6 +46,8 @@ export type AddProjectRoutes = {
     };
     /** Prompt from a prompt-prefill link, carried into the new chat once the clone starts. */
     readonly prompt?: string;
+    /** Folder below the repository root the cloned project opens at. */
+    readonly subdirectory?: string;
   };
   AddProjectLocal: { readonly environmentId: EnvironmentId };
   AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
@@ -55,9 +57,11 @@ export type AddProjectRoutes = {
 export type DetailRoutes = AddProjectRoutes & {
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
-  /** The draft's branch picker and its worktree's repository checklist. */
+  /** The draft's pickers: branch, the worktree's repository checklist, project and environment. */
   NewChatBranch: undefined;
   NewChatRepositories: undefined;
+  NewChatProject: undefined;
+  NewChatEnvironment: undefined;
   Thread: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -318,6 +322,7 @@ export type SettingsRoutes = {
   Chat: undefined;
   Keyboard: undefined;
   Voice: undefined;
+  VoiceAdvanced: undefined;
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;

@@ -93,6 +93,10 @@ export class McpGateway extends Context.Service<
     readonly revokeCredential: (credentialId: string) => Effect.Effect<void>;
     /** Ends every open relay so the next request is checked against current settings. */
     readonly policyChanged: Effect.Effect<void>;
+    /** Ends open relays to one server, such as after T3 signs out of it; others keep running. */
+    readonly serverChanged: (name: string) => Effect.Effect<void>;
+    /** Threads whose current route offers this server, routed through T3 or not yet. */
+    readonly threadsOffering: (name: string) => Effect.Effect<ReadonlyArray<ThreadId>>;
   }
 >()("t3/mcp/McpGateway") {}
 
@@ -117,6 +121,16 @@ const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const bindings = yield* Ref.make(new Map<ThreadId, ThreadBinding>());
   const policyEpoch = yield* Ref.make(yield* Deferred.make<void>());
+  const serverEpochs = yield* Ref.make(new Map<string, Deferred.Deferred<void>>());
+  const serverEpoch = Effect.fnUntraced(function* (name: string) {
+    const known = (yield* Ref.get(serverEpochs)).get(name);
+    if (known !== undefined) return known;
+    const fresh = yield* Deferred.make<void>();
+    return yield* Ref.modify(serverEpochs, (current) => {
+      const raced = current.get(name);
+      return raced !== undefined ? [raced, current] : [fresh, new Map(current).set(name, fresh)];
+    });
+  });
 
   /** Removes bindings matching `drop` and ends their relays. */
   const removeWhere = (drop: (threadId: ThreadId, binding: ThreadBinding) => boolean) =>
@@ -166,15 +180,15 @@ const make = Effect.gen(function* () {
         },
       });
     }
-    const previous = (yield* Ref.get(bindings)).get(input.threadId);
-    const same =
-      previous !== undefined &&
-      previous.credentialId === input.credentialId &&
-      previous.providerInstanceId === input.providerInstanceId &&
-      sameUpstreams(previous, candidates, routed);
-    if (!same) {
-      // A changed route ends the old one's relays and its upstream sessions.
-      yield* removeWhere((threadId) => threadId === input.threadId);
+    const freshRevoked = yield* Deferred.make<void>();
+    const displaced = yield* Ref.modify(bindings, (map) => {
+      const previous = map.get(input.threadId);
+      const same =
+        previous !== undefined &&
+        previous.credentialId === input.credentialId &&
+        previous.providerInstanceId === input.providerInstanceId &&
+        sameUpstreams(previous, candidates, routed);
+      if (same) return [undefined, map] as const;
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
@@ -182,11 +196,15 @@ const make = Effect.gen(function* () {
         routed,
         sessions: new Map(),
         signInRequired: new Set(),
-        revoked: yield* Deferred.make<void>(),
+        revoked: freshRevoked,
       };
-      yield* Ref.update(bindings, (map) => new Map(map).set(input.threadId, binding));
+      return [previous, new Map(map).set(input.threadId, binding)] as const;
+    });
+    if (displaced !== undefined) {
+      // A changed or raced route ends the displaced binding's relays immediately.
+      yield* Deferred.succeed(displaced.revoked, undefined);
     }
-    return agentTools(servers, input.tools.disabledSkills);
+    return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
   });
 
   const signInTarget = Effect.fn("McpGateway.signInTarget")(function* (
@@ -212,16 +230,21 @@ const make = Effect.gen(function* () {
     const target = binding.candidates.get(name);
     if (target === undefined) return undefined;
     const epoch = yield* Ref.get(policyEpoch);
+    const serverEnded = yield* serverEpoch(name);
     const sessions = binding.sessions.get(name) ?? new Set<string>();
     binding.sessions.set(name, sessions);
     return {
       upstream: target,
-      ended: Effect.raceFirst(Deferred.await(binding.revoked), Deferred.await(epoch)),
-      active: Effect.zipWith(
+      ended: Effect.raceAll([
+        Deferred.await(binding.revoked),
+        Deferred.await(epoch),
+        Deferred.await(serverEnded),
+      ]),
+      active: Effect.all([
         Deferred.isDone(binding.revoked),
         Deferred.isDone(epoch),
-        (revoked, changed) => !revoked && !changed,
-      ),
+        Deferred.isDone(serverEnded),
+      ]).pipe(Effect.map((done) => !done.some(Boolean))),
       ownsSession: (sessionId: string) => sessions.has(sessionId),
       claimSession: (sessionId: string) => void sessions.add(sessionId),
       setSignInRequired: (required: boolean) =>
@@ -257,6 +280,19 @@ const make = Effect.gen(function* () {
       yield* removeWhere((_, binding) => binding.credentialId === credentialId);
     }),
     policyChanged,
+    serverChanged: Effect.fn("McpGateway.serverChanged")(function* (name: string) {
+      const ended = yield* Ref.modify(serverEpochs, (current) => {
+        const next = new Map(current);
+        next.delete(name);
+        return [current.get(name), next] as const;
+      });
+      if (ended !== undefined) yield* Deferred.succeed(ended, undefined);
+    }),
+    threadsOffering: Effect.fn("McpGateway.threadsOffering")(function* (name: string) {
+      return [...(yield* Ref.get(bindings))]
+        .filter(([, binding]) => binding.candidates.has(name))
+        .map(([threadId]) => threadId);
+    }),
   });
 });
 
