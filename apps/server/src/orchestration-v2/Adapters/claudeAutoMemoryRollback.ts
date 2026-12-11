@@ -48,16 +48,19 @@ export function isUnchangedSinceRemovedWrite(
   );
 }
 
+type FileWrite = NonNullable<ReturnType<typeof fileWrite>>;
+
+// Keeps only each entry's parent link and memory write, so a long transcript is never held whole.
+interface TranscriptEntrySummary {
+  readonly parentUuid: string | undefined;
+  readonly write: FileWrite | undefined;
+}
+
 /**
  * Claude Code's auto-memory is written with ordinary Write/Edit calls, so the transcript records
  * each write's prior content. Walks the active branch from `headUuid` back to `cursorUuid`
  * (exclusive; null walks to the session start) and returns how to undo the memory writes on it.
  */
-interface TranscriptEntrySummary {
-  readonly parentUuid: string | undefined;
-  readonly write: ReturnType<typeof fileWrite>;
-}
-
 export function createClaudeAutoMemoryRestoreCollector(
   isMemoryPath: (filePath: string) => boolean,
 ) {
@@ -75,15 +78,13 @@ export function createClaudeAutoMemoryRestoreCollector(
       }
       const uuid = stringOrUndefined(field(entry, "uuid"));
       if (uuid === undefined || field(entry, "isSidechain") === true) return;
-      const candidateWrite = fileWrite(field(entry, "toolUseResult"));
+      const result = field(entry, "toolUseResult");
+      const filePath = stringOrUndefined(field(result, "filePath"));
       entries.set(uuid, {
         parentUuid:
           stringOrUndefined(field(entry, "parentUuid")) ??
           stringOrUndefined(field(entry, "logicalParentUuid")),
-        write:
-          candidateWrite !== undefined && isMemoryPath(candidateWrite.filePath)
-            ? candidateWrite
-            : undefined,
+        write: filePath !== undefined && isMemoryPath(filePath) ? fileWrite(result) : undefined,
       });
       lastUuid = uuid;
     },
@@ -91,7 +92,7 @@ export function createClaudeAutoMemoryRestoreCollector(
       readonly headUuid: string | undefined;
       readonly cursorUuid: string | null;
     }): ReadonlyArray<ClaudeAutoMemoryRestore> {
-      const removed: Array<NonNullable<ReturnType<typeof fileWrite>>> = [];
+      const removed: Array<FileWrite> = [];
       const visited = new Set<string>();
       let uuid = input.headUuid ?? lastUuid;
       while (uuid !== undefined && uuid !== input.cursorUuid && !visited.has(uuid)) {
@@ -115,16 +116,13 @@ export function claudeAutoMemoryRestores(input: {
   readonly isMemoryPath: (filePath: string) => boolean;
 }): ReadonlyArray<ClaudeAutoMemoryRestore> {
   const collector = createClaudeAutoMemoryRestoreCollector(input.isMemoryPath);
-  for (const line of input.transcriptLines) {
-    collector.push(line);
-  }
+  for (const line of input.transcriptLines) collector.push(line);
   return collector.resolve({ headUuid: input.headUuid, cursorUuid: input.cursorUuid });
 }
 
 function finalizeClaudeAutoMemoryRestores(
-  removed: ReadonlyArray<NonNullable<ReturnType<typeof fileWrite>>>,
+  removed: ReadonlyArray<FileWrite>,
 ): ReadonlyArray<ClaudeAutoMemoryRestore> {
-
   const restores = new Map<string, ClaudeAutoMemoryRestore>();
   // Another session wrote between two removed writes; undo only the removed writes after it.
   const interleaved = new Set<string>();
