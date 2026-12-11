@@ -327,21 +327,35 @@ it("folds settled subagent wakes into the response that launched them", () => {
     inRun(run, {
       ...base(id, at(second), ordinal),
       type: "notification",
-      source: { kind: "delegated_task", taskIds: [] },
+      source: { kind: "delegated_task", taskIds: [NodeId.make(id)] },
       outcome: "completed",
       summary: "Subagent finished",
     });
-  const feed = buildThreadFeed(
-    [
-      userMessage(at(1)),
-      command(at(2)),
-      reply("launched", "run-1", 3, 2),
-      wake("wake-a", "wake-a", 10, 3),
-      reply("ack-a", "wake-a", 11, 4),
-      wake("wake-b", "wake-b", 20, 5),
-      reply("final", "wake-b", 21, 6),
-    ].map((item, index) => projected(item, index)),
-  );
+  const feedFor = (intervening: OrchestrationV2TurnItem[] = []) =>
+    buildThreadFeed(
+      [
+        userMessage(at(1)),
+        command(at(2)),
+        ...["wake-a", "wake-b"].map((id, index): OrchestrationV2TurnItem => ({
+          ...base(`child-${id}`, at(2), index + 2),
+          type: "subagent",
+          subagentId: NodeId.make(id),
+          origin: "app_owned",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          childThreadId: ThreadId.make(`thread-${id}`),
+          prompt: id,
+          result: null,
+        })),
+        reply("launched", "run-1", 3, 4),
+        wake("wake-a", "wake-a", 10, 5),
+        reply("ack-a", "wake-a", 11, 6),
+        ...intervening,
+        wake("wake-b", "wake-b", 20, 9),
+        reply("final", "wake-b", 21, 10),
+      ].map((item, index) => projected(item, index)),
+    );
+  const feed = feedFor();
   const latestRun = (status: "running" | "completed") => ({
     runId: RunId.make("wake-b"),
     status,
@@ -378,6 +392,18 @@ it("folds settled subagent wakes into the response that launched them", () => {
   expect(running.some((id) => id.includes("wake-b"))).toBe(true);
   expect(running.some((id) => id.includes("launched"))).toBe(false);
   expect(running.some((id) => id.includes("ack-a"))).toBe(true);
+
+  const separated = feedFor([
+    inRun("other", {
+      ...userMessage(at(12)),
+      ...base("question", at(12), 7),
+      messageId: MessageId.make("question"),
+    }),
+    reply("unrelated", "other", 13, 8),
+  ]);
+  const rows = deriveThreadFeedPresentation(separated, latestRun("completed"), new Set());
+  expect(rows.some((row) => row.id.includes("unrelated"))).toBe(true);
+  expect(rows.some((row) => row.id.includes("final"))).toBe(true);
 });
 
 it.each(["/compact", "Continue"])(

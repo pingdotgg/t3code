@@ -2885,7 +2885,11 @@ it.each([false, true])(
           ? {
               itemType: "notification" as const,
               projectedItem: {
-                item: { type: "notification", source: { kind: "delegated_task", taskIds: [] } },
+                item: {
+                  type: "notification",
+                  source: { kind: "delegated_task", taskIds: [id] },
+                  outcome: "completed",
+                },
               } as never,
             }
           : {}),
@@ -2905,28 +2909,39 @@ it.each([false, true])(
         streaming: false,
       },
     });
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: [
-        work("launch-tools", "initial", 1),
-        answer("launched", "initial", 5),
-        work("wake-a", "wake-a", 20, true),
-        work("read-a", "wake-a", 21),
-        answer("ack-a", "wake-a", 25),
-        work("wake-b", "wake-b", 40, true),
-        work("read-b", "wake-b", 41),
-        ...(!isWorking ? [answer("summary", "wake-b", 45)] : []),
-      ],
-      latestRun: {
-        runId: RunId.make("wake-b"),
-        status: isWorking ? "running" : "completed",
-        startedAt: time(40),
-        completedAt: isWorking ? null : time(45),
-      },
-      isWorking,
-      activeTurnStartedAt: time(40),
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
+    const present = (intervening: TimelineEntry[] = []) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: [
+          work("launch-tools", "initial", 1),
+          ...["wake-a", "wake-b"].map((subagentId) => ({
+            kind: "event" as const,
+            id: `child-${subagentId}`,
+            createdAt: time(2),
+            projectedItem: {
+              item: { type: "subagent", runId: "initial", subagentId, status: "completed" },
+            } as never,
+          })),
+          answer("launched", "initial", 5),
+          work("wake-a", "wake-a", 20, true),
+          work("read-a", "wake-a", 21),
+          answer("ack-a", "wake-a", 25),
+          ...intervening,
+          work("wake-b", "wake-b", 40, true),
+          work("read-b", "wake-b", 41),
+          ...(!isWorking ? [answer("summary", "wake-b", 45)] : []),
+        ],
+        latestRun: {
+          runId: RunId.make("wake-b"),
+          status: isWorking ? "running" : "completed",
+          startedAt: time(40),
+          completedAt: isWorking ? null : time(45),
+        },
+        isWorking,
+        activeTurnStartedAt: time(40),
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+    const rows = present();
     const ids = rows.map((row) => row.id);
     expect(ids.filter((id) => id.startsWith("turn-fold:"))).toEqual(["turn-fold:initial"]);
     for (const hidden of ["launch-tools", "launched", "wake-a", "read-a"]) {
@@ -2943,6 +2958,13 @@ it.each([false, true])(
       expect(rows.find((row) => row.id === "turn-fold:initial")).toMatchObject({
         label: "Worked for 44s",
       });
+      const intervening = answer("question", "other", 30);
+      const separated = present([
+        { ...intervening, message: { ...intervening.message, role: "user" } },
+        answer("unrelated", "other", 31),
+      ]).map((row) => row.id);
+      expect(separated).toContain("unrelated");
+      expect(separated).toContain("summary");
     }
   },
 );

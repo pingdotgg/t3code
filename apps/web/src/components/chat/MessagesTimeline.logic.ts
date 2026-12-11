@@ -12,7 +12,7 @@ import {
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
-  isSubagentWakeTurnItem,
+  createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";
@@ -1196,20 +1196,19 @@ function groupTimelineEntriesByTurn(
   let responseKey: RunId | null = null;
   let pendingBoundary: { createdAt: string; anchorEntryId: string } | null = null;
   const wakeTargetByRunId = new Map<RunId, RunId>();
+  const wakes = createSubagentWakeMatcher();
   let previousKey: RunId | null = null;
   for (const [index, entry] of timelineEntries.entries()) {
-    const wakeRunId =
-      entry.kind === "work" && isSubagentWakeTurnItem(entry.entry.projectedItem?.item)
-        ? (entry.entry.runId ?? null)
-        : null;
+    const wake =
+      entry.kind === "work" && entry.entry.itemType === "notification" ? entry.entry : null;
     if (
       previousKey !== null &&
-      wakeRunId !== null &&
-      wakeRunId !== previousKey &&
-      !separateWakeRunIds.has(wakeRunId)
+      wake?.runId != null &&
+      wake.runId !== previousKey &&
+      !separateWakeRunIds.has(wake.runId) &&
+      wakes.matches(wake.projectedItem?.item, previousKey)
     ) {
-      // A settled subagent wake continues the response above it instead of starting one.
-      wakeTargetByRunId.set(wakeRunId, previousKey);
+      wakeTargetByRunId.set(wake.runId, previousKey);
     } else if (timelineEntryStartsResponse(entry)) {
       const nextEntry = timelineEntries[index + 1];
       pendingBoundary = nextEntry
@@ -1245,6 +1244,7 @@ function groupTimelineEntriesByTurn(
         ? responseKey
         : ownRunId;
     const runId = wakeTargetByRunId.get(resolvedRunId) ?? resolvedRunId;
+    if (entry.kind === "event") wakes.record(entry.projectedItem.item, runId);
     previousKey = runId;
     let group = groupsByRunId.get(runId);
     if (!group) {
@@ -1427,7 +1427,7 @@ function deriveTurnFolds(input: {
       if (
         entry.kind === "work" &&
         entry.entry.itemType === "notification" &&
-        !isSubagentWakeTurnItem(entry.entry.projectedItem?.item)
+        entry.entry.runId === runId
       ) {
         continue;
       }
