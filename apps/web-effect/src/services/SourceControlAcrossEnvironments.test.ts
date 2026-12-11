@@ -443,11 +443,11 @@ it.effect("a filtered list read is kept under apps/web's key for the same filter
         limit: 99,
         filters: {
           draft: "hide",
-          author: "me",
           labels: [["bug"], ["ui"]],
           excludedLabels: ["wip"],
           review: "approved",
           checks: "failing",
+          author: "me",
         },
       },
     ]);
