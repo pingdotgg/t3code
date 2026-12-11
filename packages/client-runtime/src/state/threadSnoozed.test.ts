@@ -214,6 +214,20 @@ describe("canSnooze", () => {
       ),
     ).toBe(false);
   });
+
+  it("allows snoozing a failed V2 thread with a recent unadopted message", () => {
+    expect(
+      canSnooze(
+        {
+          ...makeShell({}),
+          latestUserMessageAt: "2026-04-10T11:59:30.000Z",
+          runtime: { status: "failed", updatedAt: "2026-04-10T11:59:31.000Z" },
+          latestRun: { status: "failed", requestedAt: "2026-04-10T11:00:00.000Z" },
+        },
+        { now: NOW },
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("threadWokeAt", () => {
