@@ -569,6 +569,13 @@ describe("DesktopUpdates", () => {
     const stops: string[] = [];
     const makeInstance = (id: DesktopBackendPool.BackendInstanceId, initiallyRunning: boolean) => {
       let desiredRunning = initiallyRunning;
+      const snapshot = Effect.sync(() => ({
+        desiredRunning,
+        ready: false,
+        activePid: Option.none(),
+        restartAttempt: 0,
+        restartScheduled: false,
+      }));
       return {
         id,
         label: Effect.succeed(id),
@@ -582,12 +589,10 @@ describe("DesktopUpdates", () => {
             stops.push(id);
             desiredRunning = false;
           }),
-        snapshot: Effect.sync(() => ({
-          desiredRunning,
-          ready: false,
-          activePid: Option.none(),
-          restartAttempt: 0,
-          restartScheduled: false,
+        snapshot,
+        configAndSnapshot: Effect.map(snapshot, (snapshot) => ({
+          config: Option.none(),
+          snapshot,
         })),
         waitForReady: () => Effect.succeed(true),
       } satisfies DesktopBackendPool.DesktopBackendInstance;

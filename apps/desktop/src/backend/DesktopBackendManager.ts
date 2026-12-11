@@ -95,6 +95,8 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
   readonly bootstrap: DesktopBackendBootstrapValue;
   readonly bootstrapDelivery: DesktopBackendBootstrapDelivery;
   readonly httpBaseUrl: URL;
+  /** Probed with `httpBaseUrl`; readiness publishes whichever answers, preferring `httpBaseUrl`. */
+  readonly fallbackHttpBaseUrl?: URL;
   readonly captureOutput: boolean;
   readonly preflightFailure: Option.Option<PreflightFailure>;
   /** Set for a backend without a control channel; each evaluation yields a fresh probe. */
@@ -231,7 +233,7 @@ interface RunBackendProcessOptions extends DesktopBackendStartConfig {
   readonly trackProcess?: TrackBackendProcess;
   readonly onStarted?: (pid: number) => Effect.Effect<void>;
   readonly onExitObserved?: () => Effect.Effect<void>;
-  readonly onReady?: (pid: number) => Effect.Effect<void>;
+  readonly onReady?: (httpBaseUrl: URL, pid: number) => Effect.Effect<void>;
   readonly onReadinessFailure?: (error: BackendReadinessTimeoutError) => Effect.Effect<void>;
   readonly onOutput?: (
     streamName: BackendProcessOutputStream,
@@ -271,6 +273,11 @@ export interface DesktopBackendInstance {
   readonly stop: (options?: { readonly timeout?: Duration.Duration }) => Effect.Effect<void>;
   readonly currentConfig: Effect.Effect<Option.Option<DesktopBackendStartConfig>>;
   readonly snapshot: Effect.Effect<DesktopBackendSnapshot>;
+  /** Reads the config and the snapshot in one state read, so a route and its readiness agree. */
+  readonly configAndSnapshot: Effect.Effect<{
+    readonly config: Option.Option<DesktopBackendStartConfig>;
+    readonly snapshot: DesktopBackendSnapshot;
+  }>;
   readonly waitForReady: (timeout: Duration.Duration) => Effect.Effect<boolean>;
 }
 
@@ -638,18 +645,31 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     httpBaseUrl: options.httpBaseUrl,
   };
   const readinessTimeout = options.readinessTimeout ?? DEFAULT_BACKEND_READINESS_TIMEOUT;
+  const probeRoute = (httpBaseUrl: URL) =>
+    waitForHttpReady({
+      ...readinessContext,
+      httpBaseUrl,
+      timeout: readinessTimeout,
+      ...(options.readinessProbe === undefined ? {} : { readinessProbe: options.readinessProbe }),
+    }).pipe(Effect.as(httpBaseUrl));
+  const fallbackHttpBaseUrl = options.fallbackHttpBaseUrl;
+  const probeRoutes =
+    fallbackHttpBaseUrl === undefined
+      ? probeRoute(options.httpBaseUrl)
+      : Effect.race(
+          probeRoute(options.httpBaseUrl),
+          // A fallback that answers first waits one probe so a slower preferred route still wins.
+          probeRoute(fallbackHttpBaseUrl).pipe(
+            Effect.tap(() => Effect.sleep(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT)),
+          ),
+        );
   // A backend with a control fd reports readiness there itself, after its HTTP server is up.
   // Backends without the fd, such as WSL, are polled over HTTP and must pass their readiness probe.
   const awaitReady =
     options.bootstrap.desktopTelemetryControlFd === undefined
-      ? waitForHttpReady({
-          ...readinessContext,
-          timeout: readinessTimeout,
-          ...(options.readinessProbe === undefined
-            ? {}
-            : { readinessProbe: options.readinessProbe }),
-        })
+      ? probeRoutes
       : Deferred.await(serverReady).pipe(
+          Effect.as(options.httpBaseUrl),
           Effect.timeoutOrElse({
             duration: readinessTimeout,
             orElse: () =>
@@ -666,7 +686,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   // Cold WSL boots across /mnt/c can exceed one probe budget; retry while the backend is alive.
   const probeReadiness = Effect.fn("desktop.backendProcess.probeReadiness")(() =>
     awaitReady.pipe(
-      Effect.flatMap(() => options.onReady?.(handle.pid) ?? Effect.void),
+      Effect.flatMap((readyUrl) => options.onReady?.(readyUrl, handle.pid) ?? Effect.void),
       Effect.as(true),
       Effect.catchTags({
         BackendReadinessTimeoutError: (error) =>
@@ -819,16 +839,18 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const updateActiveRun = (runId: number, f: (run: ActiveBackendRun) => ActiveBackendRun) =>
     SubscriptionRef.update(state, withActiveRun(runId, f));
 
-  const snapshot = SubscriptionRef.get(state).pipe(
-    Effect.map((current): DesktopBackendSnapshot => ({
-      desiredRunning: current.desiredRunning,
-      ready: current.ready,
-      activePid: activePid(current.active),
-      restartAttempt: current.restartAttempt,
-      restartScheduled: Option.isSome(current.restartFiber),
-    })),
-  );
+  const toSnapshot = (current: BackendManagerState): DesktopBackendSnapshot => ({
+    desiredRunning: current.desiredRunning,
+    ready: current.ready,
+    activePid: activePid(current.active),
+    restartAttempt: current.restartAttempt,
+    restartScheduled: Option.isSome(current.restartFiber),
+  });
+  const snapshot = SubscriptionRef.get(state).pipe(Effect.map(toSnapshot));
   const currentConfig = SubscriptionRef.get(state).pipe(Effect.map((current) => current.config));
+  const configAndSnapshot = SubscriptionRef.get(state).pipe(
+    Effect.map((current) => ({ config: current.config, snapshot: toSnapshot(current) })),
+  );
 
   const cancelRestart = Effect.gen(function* () {
     const restartFiber = yield* SubscriptionRef.modify(state, (current) => [
@@ -886,13 +908,23 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         const resetFatalPreflightCounter =
           !current.desiredRunning && current.preflightFailureAttempt > 0;
         yield* cancelRestart;
-        yield* SubscriptionRef.update(state, (latest) => ({
-          ...latest,
-          desiredRunning: true,
-          ready: false,
-          config: Option.some(config.value),
-          preflightFailureAttempt: resetFatalPreflightCounter ? 0 : latest.preflightFailureAttempt,
-        }));
+        yield* SubscriptionRef.update(state, (latest) => {
+          // Until this run is ready, keep publishing the fallback route the last run answered on.
+          const published = Option.getOrUndefined(latest.config)?.httpBaseUrl;
+          const keepsFallback =
+            published !== undefined && published.href === config.value.fallbackHttpBaseUrl?.href;
+          return {
+            ...latest,
+            desiredRunning: true,
+            ready: false,
+            config: Option.some(
+              keepsFallback ? { ...config.value, httpBaseUrl: published } : config.value,
+            ),
+            preflightFailureAttempt: resetFatalPreflightCounter
+              ? 0
+              : latest.preflightFailureAttempt,
+          };
+        });
 
         const preflightFailure = config.value.preflightFailure;
         if (Option.isSome(preflightFailure)) {
@@ -1087,7 +1119,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               ...run,
               exitObserved: true,
             })),
-          onReady: Effect.fn("desktop.backendInstance.onReady")(function* (pid) {
+          onReady: Effect.fn("desktop.backendInstance.onReady")(function* (readyUrl, pid) {
             const isCurrentRun = yield* SubscriptionRef.modify(state, (latest) => {
               const activeRun = Option.getOrUndefined(latest.active);
               if (activeRun?.id !== runId) {
@@ -1100,6 +1132,10 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                   ...latest,
                   restartAttempt: 0,
                   ready: true,
+                  config: Option.map(latest.config, (current) => ({
+                    ...current,
+                    httpBaseUrl: readyUrl,
+                  })),
                 },
               ] as const;
             });
@@ -1109,7 +1145,13 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
 
             yield* Ref.set(migrationProgress, null);
             yield* spec.onMigrationProgress?.(null) ?? Effect.void;
-            yield* spec.onReady?.(config.value.httpBaseUrl, pid) ?? Effect.void;
+            if (readyUrl.href !== config.value.httpBaseUrl.href) {
+              yield* logInstanceWarning("backend answered only on its fallback route", {
+                httpBaseUrl: config.value.httpBaseUrl.href,
+                fallbackHttpBaseUrl: readyUrl.href,
+              });
+            }
+            yield* spec.onReady?.(readyUrl, pid) ?? Effect.void;
             if (
               config.value.runningDistro !== undefined &&
               config.value.wslRuntimeId !== undefined
@@ -1365,6 +1407,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     stop,
     currentConfig,
     snapshot,
+    configAndSnapshot,
     waitForReady,
   } satisfies DesktopBackendInstance;
 });
