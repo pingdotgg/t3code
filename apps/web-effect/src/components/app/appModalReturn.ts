@@ -16,6 +16,7 @@ const SHELL_LESS_PAGES: ReadonlySet<string> = new Set<Tag>([
   "Pair",
   "ConnectCli",
   "ConnectAgent",
+  "ApproveAgent",
   "Guest",
 ]);
 const UTILITY_PAGES: ReadonlySet<string> = new Set<Tag>([
