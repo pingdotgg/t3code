@@ -105,6 +105,12 @@ const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`
  * CLI's key, which branches cut before then still carry instead.
  */
 const legacyBranchBaseConfigKey = (branch: string) => `branch.${branch}.gh-merge-base`;
+/**
+ * T3's record of the head commit of the branch's pull request that was merged into the default
+ * branch. A squash or rebase merge never makes it reachable from the base, so the branch's own
+ * work is measured from it rather than from the merge base.
+ */
+export const branchLandedHeadConfigKey = (branch: string) => `branch.${branch}.t3-landed-head`;
 // Differently named upstreams are bases, not publish targets; pushing HEAD there would write features to shared branches.
 const isAliasOfUpstreamHead = (branch: string, upstreamBranch: string, upstreamRef: string) =>
   branch === upstreamBranch ||
@@ -3506,6 +3512,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
+  const readLandedHead = (cwd: string, branch: string) =>
+    readConfigValue(cwd, branchLandedHeadConfigKey(branch)).pipe(
+      Effect.map((value) => (value !== null && /^[0-9a-f]{40,64}$/i.test(value) ? value : null)),
+      Effect.orElseSucceed(() => null),
+    );
+
   const computeAheadCountAgainstBase = Effect.fn("computeAheadCountAgainstBase")(function* (
     cwd: string,
     refName: string,
@@ -3516,10 +3528,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return 0;
     }
 
+    const landedHead = yield* readLandedHead(cwd, refName);
     const result = yield* executeGit(
       "GitVcsDriver.computeAheadCountAgainstBase",
       cwd,
-      ["rev-list", "--count", "--end-of-options", `${base.comparisonRef}..${head}`],
+      landedHead === null
+        ? ["rev-list", "--count", "--end-of-options", `${base.comparisonRef}..${head}`]
+        : [
+            "rev-list",
+            "--count",
+            // A landed head that was garbage collected no longer hides anything.
+            "--ignore-missing",
+            "--end-of-options",
+            `${base.comparisonRef}..${head}`,
+            `^${landedHead}`,
+          ],
       { allowNonZeroExit: true },
     );
     if (result.exitCode !== 0) {
@@ -5769,8 +5792,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const readRangeContext: GitVcsDriver.GitVcsDriver["Service"]["readRangeContext"] = Effect.fn(
     "readRangeContext",
   )(function* (cwd, baseRef) {
-    const commitRange = `${baseRef}..HEAD`;
-    const diffRange = `${baseRef}...HEAD`;
+    const mergeBase = yield* executeGit(
+      "GitVcsDriver.readRangeContext.mergeBase",
+      cwd,
+      ["merge-base", "--end-of-options", baseRef, "HEAD"],
+      { allowNonZeroExit: true },
+    ).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")));
+    const landedBase = mergeBase.length === 0 ? null : yield* findLandedBase(cwd, null, mergeBase);
+    const commitRange = landedBase === null ? `${baseRef}..HEAD` : `${landedBase}..HEAD`;
+    const diffRange = landedBase === null ? `${baseRef}...HEAD` : `${landedBase}..HEAD`;
     const [commitSummary, diffSummary, diffPatch] = yield* Effect.all(
       [
         runGitStdoutWithOptions(
@@ -6075,6 +6105,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.map((result) => ("unavailable" in result ? null : result)),
     );
 
+  // The landed head replaces the merge base only while it sits between the merge base and HEAD;
+  // a base merged in after the landing already contains the landed work.
+  const findLandedBase = Effect.fn("findLandedBase")(
+    function* (cwd: string, branch: string | null, mergeBase: string) {
+      const currentBranch =
+        branch ?? (yield* readCurrentBranch("GitVcsDriver.findLandedBase.branch", cwd));
+      const landedHead = currentBranch === null ? null : yield* readLandedHead(cwd, currentBranch);
+      return landedHead !== null &&
+        landedHead !== mergeBase &&
+        (yield* isAncestorRef(cwd, mergeBase, landedHead)) &&
+        (yield* isAncestorRef(cwd, landedHead, "HEAD"))
+        ? landedHead
+        : null;
+    },
+    Effect.orElseSucceed(() => null),
+  );
+
   const resolveReviewMergeBase = Effect.fn("resolveReviewMergeBase")(function* (
     cwd: string,
     branch: string | null,
@@ -6117,7 +6164,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         exitCode: result.exitCode,
       });
     }
-    return { baseRef, mergeBase };
+    return { baseRef, mergeBase: (yield* findLandedBase(cwd, branch, mergeBase)) ?? mergeBase };
   });
 
   const readBranchChangeTotals = Effect.fn("readBranchChangeTotals")(function* (

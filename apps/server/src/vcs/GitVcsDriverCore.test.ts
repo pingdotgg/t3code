@@ -4521,6 +4521,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("describes only the work after a branch's landed pull request head", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["checkout", "-b", "feature/landed"]);
+        yield* writeTextFile(cwd, "landed.txt", "landed\n");
+        yield* git(cwd, ["add", "landed.txt"]);
+        yield* git(cwd, ["commit", "-m", "Landed work"]);
+        const landedHead = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+        yield* git(cwd, ["config", "branch.feature/landed.t3-landed-head", landedHead]);
+        yield* writeTextFile(cwd, "follow-up.txt", "follow-up\n");
+        yield* git(cwd, ["add", "follow-up.txt"]);
+        yield* git(cwd, ["commit", "-m", "Follow-up work"]);
+
+        const range = yield* driver.readRangeContext(cwd, initialBranch);
+
+        assert.include(range.commitSummary, "Follow-up work");
+        assert.notInclude(range.commitSummary, "Landed work");
+        assert.include(range.diffSummary, "follow-up.txt");
+        assert.notInclude(range.diffSummary, "landed.txt");
+      }),
+    );
+
     it.effect("reviews untracked files outside the sparse-checkout cone", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

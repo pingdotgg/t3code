@@ -1506,7 +1506,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       expect(status.pr?.state).toBe("merged");
       expect(status.aheadCount).toBe(1);
-      expect(status.aheadOfDefaultCount).toBe(2);
+      expect(status.aheadOfDefaultCount).toBe(1);
     }),
   );
 

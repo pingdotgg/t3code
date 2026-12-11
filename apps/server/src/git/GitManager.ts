@@ -98,7 +98,7 @@ import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { GitManagerServiceError } from "@t3tools/contracts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
+import { branchLandedHeadConfigKey, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -1936,6 +1936,37 @@ export const make = Effect.gen(function* () {
       }),
     );
   });
+  // Records the head of the branch's pull request merged into the default branch, so the branch's
+  // work is measured from it. Answers whether the record changed.
+  const recordLandedHead = Effect.fn("GitManager.recordLandedHead")(
+    function* (cwd: string, branch: string, headSha: string) {
+      if (!isCommitSha(headSha)) return false;
+      const key = branchLandedHeadConfigKey(branch);
+      const landed = yield* gitCore.resolveCommit({ cwd, revision: headSha }).pipe(Effect.option);
+      if (Option.isNone(landed)) return false;
+      const { commitSha } = landed.value;
+      const recorded = yield* gitCore
+        .readConfigValue(cwd, key)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (recorded === commitSha) return false;
+      const onBranch = yield* gitCore
+        .execute({
+          operation: "GitManager.recordLandedHead.isAncestor",
+          cwd,
+          args: ["merge-base", "--is-ancestor", commitSha, "HEAD"],
+          allowNonZeroExit: true,
+        })
+        .pipe(
+          Effect.map((result) => result.exitCode === 0),
+          Effect.orElseSucceed(() => false),
+        );
+      if (!onBranch) return false;
+      yield* gitCore.writeConfigValue({ cwd, key, value: commitSha });
+      yield* invalidateLocalStatusResultCache(cwd);
+      return true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
   const readRemoteStatus = Effect.fn("readRemoteStatus")(function* (
     cwd: string,
     options?: GitRemoteStatusOptions,
@@ -1964,6 +1995,7 @@ export const make = Effect.gen(function* () {
         : { pr: null, headSha: null };
     // Squash and rebase merges land new commits, so HEAD never becomes reachable from the base.
     let shippedByMergedPr = false;
+    let counts = details;
     if (pr?.state === "merged" && headSha !== null) {
       const defaultBranch =
         details.defaultBranch ??
@@ -1980,15 +2012,21 @@ export const make = Effect.gen(function* () {
           Effect.map(({ commitSha }) => commitSha === headSha),
           Effect.orElseSucceed(() => false),
         );
+        if (details.branch !== null && (yield* recordLandedHead(cwd, details.branch, headSha))) {
+          // The counts above were read before the record moved the branch's base.
+          counts = yield* gitCore
+            .statusDetailsRemote(cwd, { ...options, refreshUpstream: false })
+            .pipe(Effect.orElseSucceed(() => details));
+        }
       }
     }
 
     return {
-      hasUpstream: details.hasUpstream,
+      hasUpstream: counts.hasUpstream,
       // A real upstream delta stays; only the no-upstream fallback counts against the base.
-      aheadCount: shippedByMergedPr && !details.hasUpstream ? 0 : details.aheadCount,
-      behindCount: details.behindCount,
-      aheadOfDefaultCount: shippedByMergedPr ? 0 : details.aheadOfDefaultCount,
+      aheadCount: shippedByMergedPr && !counts.hasUpstream ? 0 : counts.aheadCount,
+      behindCount: counts.behindCount,
+      aheadOfDefaultCount: shippedByMergedPr ? 0 : counts.aheadOfDefaultCount,
       pr,
     } satisfies VcsStatusRemoteResult;
   });
@@ -3606,10 +3644,12 @@ export const make = Effect.gen(function* () {
     },
   );
   const status: GitManager["Service"]["status"] = Effect.fn("status")(function* (input) {
-    const [local, remote] = yield* Effect.all([localStatus(input), remoteStatus(input)], {
+    const [, remote] = yield* Effect.all([localStatus(input), remoteStatus(input)], {
       concurrency: "unbounded",
     });
-    return mergeGitStatusParts(local, remote);
+    // A merged pull request the remote read finds can move the local totals' base; the cache
+    // answers at once when it did not.
+    return mergeGitStatusParts(yield* localStatus(input), remote);
   });
   // Closed PR results can settle threads or remove worktrees; confirm fresh git state before
   // persisting, and before acting when a caller skipped confirmation (`confirmTerminal: false`).
