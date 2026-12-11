@@ -140,6 +140,24 @@ describe("workspace card beside chat", () => {
     });
   });
 
+  it("reflows chat beside a resized preview on the right with a left details card", () => {
+    const result = resolveChatCanvasLayout({
+      container: { width: 1228, height: 900 },
+      maxChatWidth: 736,
+      composerHeight: 180,
+      detailsCard: { left: 12, right: 292, bottom: 400 },
+      preview: { ...preview, width: 240, position: { x: 976, y: 200 } },
+    });
+    expect(result.overlapsChat).toBe(false);
+    expect(result.chat).toEqual({
+      left: 324,
+      width: 640,
+      insetStart: 276,
+      insetEnd: 216,
+    });
+    expectClear(result);
+  });
+
   it("keeps an unresized dragged preview clear of chat beside a left details card", () => {
     const result = resolveChatCanvasLayout({
       container: { width: 1500, height: 900 },

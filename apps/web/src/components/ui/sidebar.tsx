@@ -92,7 +92,12 @@ type SidebarInstanceContextProps = {
   side: "left" | "right";
 };
 
-type SidebarMobileContextProps = Pick<SidebarContextProps, "isMobile" | "setOpenMobile" | "side">;
+type SidebarMobileContextProps = Pick<
+  SidebarContextProps,
+  "isMobile" | "setOpenMobile" | "side"
+> & {
+  windowControlsLeft: boolean;
+};
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
 // Unchanged by open and close, so the thread list does not re-render every row on each toggle.
@@ -121,6 +126,14 @@ function useSidebarSide(): "left" | "right" {
   const instance = React.use(SidebarInstanceContext);
   const mobile = React.use(SidebarMobileContext);
   return instance?.side ?? mobile?.side ?? "left";
+}
+
+function useWorkspacePanelSide(): "left" | "right" {
+  return useSidebarSide() === "right" ? "left" : "right";
+}
+
+function useWindowControlsLeft(): boolean {
+  return React.use(SidebarMobileContext)?.windowControlsLeft ?? false;
 }
 
 function useSidebarVisibility() {
@@ -218,6 +231,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
 function SidebarProvider({
   defaultOpen = true,
   side = "left",
+  windowControlsLeft = false,
   storageKey,
   className,
   style,
@@ -226,6 +240,7 @@ function SidebarProvider({
 }: React.ComponentProps<"div"> & {
   defaultOpen?: boolean;
   side?: "left" | "right";
+  windowControlsLeft?: boolean;
   storageKey?: string;
 }) {
   const isMobile = useMediaQuery(SIDEBAR_MOBILE_QUERY);
@@ -259,34 +274,26 @@ function SidebarProvider({
     toggleSidebar: store.toggle,
     onCollapse: store.onCollapse,
   };
-  const mobileContextValue = { isMobile, setOpenMobile: store.setOpenMobile, side };
+  const mobileContextValue = {
+    isMobile,
+    setOpenMobile: store.setOpenMobile,
+    side,
+    windowControlsLeft,
+  };
 
   return (
     <SidebarContext value={contextValue}>
       <SidebarMobileContext value={mobileContextValue}>
         <div
-          className={cn(
-            "group/sidebar-wrapper flex min-h-svh w-full",
-            "[--workspace-inset-controls-right:var(--workspace-controls-right)]",
-            "[&[data-sidebar-side=right]]:[--workspace-inset-controls-right:0.75rem]",
-            "[&[data-sidebar-side=right][data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])]:[--workspace-inset-controls-right:calc(var(--workspace-controls-right)+var(--workspace-titlebar-control-size)+0.25rem)]",
-            "[&[data-sidebar-side=right][data-sidebar-drag-state=collapsed]]:[--workspace-inset-controls-right:calc(var(--workspace-controls-right)+var(--workspace-titlebar-control-size)+0.25rem)]",
-            "max-md:[&[data-sidebar-side=right]]:[--workspace-inset-controls-right:calc(var(--workspace-controls-right)+var(--workspace-titlebar-control-size)+0.25rem)]",
-            className,
-          )}
+          className={cn("group/sidebar-wrapper flex min-h-svh w-full", className)}
           data-sidebar-side={side}
           data-sidebar-state={state}
           data-slot="sidebar-wrapper"
+          data-window-controls-left={windowControlsLeft ? "true" : undefined}
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH,
               "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
-              "--workspace-titlebar-content-left":
-                "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap))",
-              "--workspace-titlebar-content-right":
-                "calc(var(--workspace-controls-right) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap))",
-              "--workspace-right-panel-controls-inset":
-                "calc(var(--workspace-inset-controls-right) + 6.25rem)",
               ...style,
             } as React.CSSProperties
           }
@@ -562,6 +569,7 @@ function SidebarRestoreHandle({
     const container = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const gap = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-gap"]');
     if (!wrapper || !container || !gap) return null;
+    const expandedOffset = side === "left" ? "0px" : "var(--desktop-window-right-resize-inset)";
     let restorePending = false;
     wrapper.dataset.sidebarDragState = "collapsed";
     return {
@@ -576,13 +584,7 @@ function SidebarRestoreHandle({
           wrapper.dataset.sidebarDragState = restorePending ? "expanded" : "collapsed";
         }
         const width = clampSidebarWidth(nextWidth, options);
-        if (side === "left") {
-          container.style.left = restorePending ? "0px" : `${-width}px`;
-        } else {
-          container.style.right = restorePending
-            ? "var(--desktop-window-right-resize-inset)"
-            : `${-width}px`;
-        }
+        container.style[side] = restorePending ? expandedOffset : `${-width}px`;
         for (const element of [container, gap]) {
           element.style.width = `${restorePending || element === container ? width : 0}px`;
           element.style.transitionDuration = "0ms";
@@ -598,7 +600,7 @@ function SidebarRestoreHandle({
       },
       cleanup() {
         delete wrapper.dataset.sidebarDragState;
-        container.style.removeProperty(side === "left" ? "left" : "right");
+        container.style.removeProperty(side);
         for (const element of [container, gap]) {
           element.style.removeProperty("width");
           element.style.removeProperty("transition-duration");
@@ -680,6 +682,7 @@ function SidebarRail({
     if (!wrapper || !sidebarRoot || !sidebarContainer) return null;
 
     const side = sidebarInstance?.side ?? "left";
+    const expandedOffset = side === "left" ? "0px" : "var(--desktop-window-right-resize-inset)";
     const canCollapse = open && options.collapseOnResize;
     let collapsePending = false;
     if (canCollapse) wrapper.dataset.sidebarDragState = "expanded";
@@ -699,13 +702,7 @@ function SidebarRail({
       });
       // Match the offcanvas offset so releasing a drag cannot restart the slide.
       if (canCollapse) {
-        if (side === "left") {
-          sidebarContainer.style.left = collapsePending ? `${-value}px` : "0px";
-        } else {
-          sidebarContainer.style.right = collapsePending
-            ? `${-value}px`
-            : "var(--desktop-window-right-resize-inset)";
-        }
+        sidebarContainer.style[side] = collapsePending ? `${-value}px` : expandedOffset;
       }
     };
     widthTargets.forEach((element) => {
@@ -748,7 +745,7 @@ function SidebarRail({
       cleanup() {
         if (canCollapse) {
           delete wrapper.dataset.sidebarDragState;
-          sidebarContainer.style.removeProperty(side === "left" ? "left" : "right");
+          sidebarContainer.style.removeProperty(side);
         }
         widthTargets.forEach((element) => {
           element.style.removeProperty("width");
@@ -861,7 +858,6 @@ function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
     <main
       className={cn(
         "relative flex min-w-0 w-full flex-1 flex-col bg-background surface-grain",
-        "md:[[data-sidebar-side=right][data-sidebar-state=expanded]:not([data-sidebar-drag-state=collapsed])_&]:[--workspace-native-controls-inset:0.75rem]",
         "md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ms-2 md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ms-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm/5",
         className,
       )}
@@ -1124,4 +1120,6 @@ export {
   useSidebarMobile,
   useSidebarSide,
   useSidebarVisibility,
+  useWindowControlsLeft,
+  useWorkspacePanelSide,
 };

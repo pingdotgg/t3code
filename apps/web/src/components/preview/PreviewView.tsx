@@ -118,6 +118,7 @@ import { useComposerHandleContext } from "~/composerHandleContext";
 import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { useWorkspacePanelSide } from "~/components/ui/sidebar";
 
 type SavedCaptureArtifact = Pick<
   DesktopPreviewScreenshotArtifact | SavedBrowserRecording,
@@ -199,6 +200,7 @@ export function PreviewView({
 }: Props) {
   const gt = useGT();
   const messages = useMessages();
+  const panelSide = useWorkspacePanelSide();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
   const [pickActive, setPickActive] = useState(false);
@@ -1130,6 +1132,7 @@ export function PreviewView({
               key={runtimeTabId}
               tabId={runtimeTabId}
               visible={visible && !isUnreachable}
+              layoutVersion={panelSide}
               className="absolute inset-0 h-full w-full"
             >
               {pageOverlays}

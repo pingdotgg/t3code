@@ -485,10 +485,10 @@ export function AppSidebarLayout({
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-        data-window-controls-left={hasWindowControlsLeft ? "true" : undefined}
         side={sidebarPosition}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
+        windowControlsLeft={hasWindowControlsLeft}
       >
         {showSidebar ? (
           <>

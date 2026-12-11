@@ -4,7 +4,7 @@ import { m } from "~/i18n/messages";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
-import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
+import { PanelLeftIcon, PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -32,6 +32,7 @@ import {
   useServerPictureInPictureKey,
 } from "~/browser/serverPictureInPicture";
 import { Button } from "~/components/ui/button";
+import { useWorkspacePanelSide } from "~/components/ui/sidebar";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import {
@@ -113,6 +114,7 @@ export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
 
 function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly tabId: string }) {
   const gt = useGT();
+  const panelSide = useWorkspacePanelSide();
   const httpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
     useBrowserMiniPlayerSource(threadRef, tabId);
@@ -238,7 +240,7 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
               cornerRadius={PREVIEW_MINI_PLAYER_CORNER_RADIUS}
               zIndex={PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX}
               fitSourceContent
-              layoutVersion={`${frame.x}:${frame.y}`}
+              layoutVersion={`${panelSide}:${frame.x}:${frame.y}`}
               className="absolute inset-0"
             />
             {loadFailed ? (
@@ -344,6 +346,7 @@ function MiniPlayerShell({
   readonly children: (frame: PreviewMiniPlayerFrame) => ReactNode;
 }) {
   const gt = useGT();
+  const panelSide = useWorkspacePanelSide();
   const canvas = useChatCanvas();
   const gestureRef = useRef<PreviewMiniPlayerGesture | null>(null);
   const captureRef = useRef<HTMLElement | null>(null);
@@ -535,18 +538,18 @@ function MiniPlayerShell({
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={gt`Open preview in right panel`}
+                    aria-label={gt`Open preview in workspace panel`}
                     onPointerDown={(event) => event.stopPropagation()}
                     onClick={onOpenInPanel}
                   />
                 }
                 label={
                   <>
-                    <T>Open in right panel</T>
+                    <T>Open in workspace panel</T>
                   </>
                 }
               >
-                <PanelRightIcon />
+                {panelSide === "left" ? <PanelLeftIcon /> : <PanelRightIcon />}
               </SharedTooltipTrigger>
               {pillActions}
               <SharedTooltipTrigger

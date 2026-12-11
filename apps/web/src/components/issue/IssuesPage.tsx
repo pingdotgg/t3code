@@ -93,7 +93,7 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
-import { SidebarInset, useSidebarSide } from "~/components/ui/sidebar";
+import { SidebarInset, useWorkspacePanelSide } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
@@ -730,8 +730,7 @@ export function IssuesPage() {
     </div>
   );
 
-  const sidebarSide = useSidebarSide();
-  const panelSide = sidebarSide === "right" ? "left" : "right";
+  const panelSide = useWorkspacePanelSide();
   return (
     <SidebarInset
       {...workspaceAreaProps("issues", 1)}

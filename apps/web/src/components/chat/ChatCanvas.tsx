@@ -10,7 +10,7 @@ import {
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useSidebarSide } from "../ui/sidebar";
+import { useWorkspacePanelSide } from "../ui/sidebar";
 
 function panelWidthTransitions(element: HTMLElement) {
   const panels = element
@@ -74,8 +74,7 @@ export function ChatCanvas({
   const [timelineElement, registerTimeline] = useState<HTMLElement | null>(null);
   const measurements = useStore(store, (state) => selectCanvasMeasurements(state, rightPanelOpen));
   const detailsCardMeasurement = useStore(store, (state) => state.detailsCardMeasurement);
-  const sidebarSide = useSidebarSide();
-  const detailsCardSide = sidebarSide === "right" ? "left" : "right";
+  const detailsCardSide = useWorkspacePanelSide();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes canvas, find bar and timeline resizes and writes the measurements to the canvas store
   useLayoutEffect(() => {
     const element = elementRef.current;

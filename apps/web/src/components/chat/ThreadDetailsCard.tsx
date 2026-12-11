@@ -19,7 +19,6 @@ import {
 } from "./threadDetailsCardLayout";
 import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
-import { useSidebarSide } from "../ui/sidebar";
 
 export function ThreadDetailsCard({
   threadRef,
@@ -38,8 +37,6 @@ export function ThreadDetailsCard({
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
   const gt = useGT();
-  const sidebarSide = useSidebarSide();
-  const panelSide = sidebarSide === "right" ? "left" : "right";
   const detailsArea = workspaceAreaProps("details", 3, gt`Thread details`);
   const canvas = useChatCanvas();
   const preferredPlacement = canvas?.preferredDetailsCard ?? null;
@@ -175,16 +172,14 @@ export function ThreadDetailsCard({
             topInset > 0 && "transition-[top] duration-150 ease-out motion-reduce:transition-none",
           )}
           style={{
-            ...((placement.side ?? panelSide) === "left"
-              ? { left: placement.x }
-              : { right: placement.right }),
+            ...(placement.side === "left" ? { left: placement.x } : { right: placement.right }),
             top: placement.y,
             width: placement.width,
             maxHeight: height,
           }}
           data-density={density}
           data-thread-details-panel="inline"
-          data-thread-details-side={placement.side ?? panelSide}
+          data-thread-details-side={placement.side ?? "right"}
         >
           {card}
         </aside>

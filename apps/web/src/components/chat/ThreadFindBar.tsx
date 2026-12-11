@@ -10,7 +10,7 @@ import {
   type ThreadFindAnnouncement,
 } from "./threadFind";
 import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
-import { useSidebarSide } from "../ui/sidebar";
+import { useWorkspacePanelSide } from "../ui/sidebar";
 
 interface ThreadFindBarProps {
   readonly open: boolean;
@@ -36,8 +36,7 @@ export const THREAD_FIND_BAR_RESERVED_HEIGHT = 36 + THREAD_DETAILS_CARD_GAP;
 export function ThreadFindBar(props: ThreadFindBarProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const gt = useGT();
-  const sidebarSide = useSidebarSide();
-  const panelSide = sidebarSide === "right" ? "left" : "right";
+  const panelSide = useWorkspacePanelSide();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses and selects the input DOM node when the bar opens or a find shortcut fires
   useEffect(() => {

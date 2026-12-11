@@ -15,7 +15,7 @@ import {
 import { RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 import { canReturnFocusTo, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { cn } from "~/lib/utils";
-import { useSidebarSide } from "../ui/sidebar";
+import { useWorkspacePanelSide } from "../ui/sidebar";
 
 import { RightPanelResizeHandle } from "./RightPanelResizeHandle";
 
@@ -26,7 +26,6 @@ interface PreviewPanelShellProps {
   workspaceFocusKey?: string;
   workspaceLabel?: string;
   mode: PreviewPanelMode;
-  side?: "left" | "right";
   maximized?: boolean;
   inlineSize?: PreviewPanelInlineSize;
   open?: boolean;
@@ -49,15 +48,14 @@ export function PreviewPanelShell(props: PreviewPanelShellProps) {
 }
 
 function ResizablePreviewPanelShell(props: PreviewPanelShellProps) {
-  const sidebarSide = useSidebarSide();
-  const panelSide = props.side ?? (sidebarSide === "right" ? "left" : "right");
+  const panelSide = useWorkspacePanelSide();
   const inlineSize = usePreviewPanelInlineSize({
     enabled: props.mode === "inline" && !props.maximized,
     widthStorageKey: props.widthStorageKey,
     defaultWidth: props.defaultWidth,
     side: panelSide,
   });
-  return <PreviewPanelShellFrame {...props} side={panelSide} inlineSize={inlineSize} />;
+  return <PreviewPanelShellFrame {...props} inlineSize={inlineSize} />;
 }
 
 // Prefers the element focus entered the panel from, falling back to the panel toggle.
@@ -87,8 +85,7 @@ function PreviewPanelShellFrame(
   props: PreviewPanelShellProps & { inlineSize: PreviewPanelInlineSize },
 ) {
   const gt = useGT();
-  const sidebarSide = useSidebarSide();
-  const panelSide = props.side ?? (sidebarSide === "right" ? "left" : "right");
+  const panelSide = useWorkspacePanelSide();
   const panelArea = workspaceAreaProps(
     "panel",
     panelSide === "left" ? 0 : 4,

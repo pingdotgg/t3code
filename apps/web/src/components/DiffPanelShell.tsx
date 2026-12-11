@@ -4,7 +4,7 @@ import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 
 import { Skeleton } from "./ui/skeleton";
-import { useSidebarSide } from "./ui/sidebar";
+import { useWorkspacePanelSide } from "./ui/sidebar";
 
 export type DiffPanelMode = "inline" | "sheet" | "sidebar" | "embedded";
 
@@ -24,8 +24,7 @@ export function DiffPanelShell(props: {
   header: ReactNode;
   children: ReactNode;
 }) {
-  const sidebarSide = useSidebarSide();
-  const panelSide = sidebarSide === "right" ? "left" : "right";
+  const panelSide = useWorkspacePanelSide();
   const shouldUseDragRegion = isElectron && props.mode !== "sheet" && props.mode !== "embedded";
 
   return (

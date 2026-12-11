@@ -1142,7 +1142,7 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
     <SettingsRow
       {...searchableSetting("browser-auto-show-floating-preview")}
       devicePreference
-      description={gt`Show the floating preview when an agent opens a browser or device unless the agent says otherwise, and when you close the right panel.`}
+      description={gt`Show the floating preview when an agent opens a browser or device unless the agent says otherwise, and when you close the workspace panel.`}
       resetAction={
         !disabled && autoShow !== DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW ? (
           <SettingResetButton

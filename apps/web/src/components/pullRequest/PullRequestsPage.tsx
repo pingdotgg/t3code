@@ -103,7 +103,7 @@ import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanel
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
 import { Button } from "../ui/button";
-import { SidebarInset, useMobileSidebarSheetMounted, useSidebarSide } from "../ui/sidebar";
+import { SidebarInset, useMobileSidebarSheetMounted, useWorkspacePanelSide } from "../ui/sidebar";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
@@ -1277,8 +1277,7 @@ export function PullRequestsPage() {
       onToggleRightPanel={toggleRightPanel}
     />
   );
-  const sidebarSide = useSidebarSide();
-  const panelSide = sidebarSide === "right" ? "left" : "right";
+  const panelSide = useWorkspacePanelSide();
   const maximizeControl = rightPanelState.isOpen ? (
     <RightPanelMaximizeControl
       maximized={rightPanelMaximized}
@@ -1289,8 +1288,7 @@ export function PullRequestsPage() {
   const openPanelControls = (
     <div
       className={cn(
-        "absolute top-[var(--workspace-controls-top)] right-[var(--workspace-inset-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
-        "[[data-sidebar-side=right][data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:mr-0 [[data-sidebar-side=right][data-sidebar-drag-state=collapsed]_&]:mr-0 max-md:[[data-sidebar-side=right]_&]:mr-0",
+        "absolute top-[var(--workspace-controls-top)] right-[var(--workspace-inset-controls-right)] z-50 mr-(--workspace-inset-controls-margin-right) flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
         mobileSidebarSheetMounted && "hidden",
       )}
       data-workspace-titlebar-controls

@@ -257,7 +257,7 @@ import {
   COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
 } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
-import { useSidebarSide } from "./ui/sidebar";
+import { useWorkspacePanelSide } from "./ui/sidebar";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
 import {
@@ -2314,8 +2314,7 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
   );
-  const sidebarSide = useSidebarSide();
-  const panelSide = sidebarSide === "right" ? "left" : "right";
+  const panelSide = useWorkspacePanelSide();
   // Selects only the mode, so canvas resizes rerender the chat view only when the
   // card switches presentation.
   const threadPanelPresentation = useStore(

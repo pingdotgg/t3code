@@ -185,6 +185,96 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
+[data-window-controls-left="true"] {
+  --workspace-controls-left: var(--desktop-window-controls-inset, 90px);
+}
+
+[data-slot="sidebar-wrapper"] {
+  --workspace-titlebar-content-left: calc(
+    var(--workspace-controls-left) + var(--workspace-titlebar-control-size) +
+      var(--workspace-titlebar-control-gap)
+  );
+  --workspace-titlebar-content-right: calc(
+    var(--workspace-controls-right) + var(--workspace-titlebar-control-size) +
+      var(--workspace-titlebar-control-gap)
+  );
+  --workspace-collapsed-right-controls-inset: calc(
+    var(--workspace-controls-right) + var(--workspace-titlebar-control-size) + 0.25rem
+  );
+  --workspace-inset-controls-right: var(--workspace-controls-right);
+  --workspace-inset-controls-margin-right: 1px;
+  --workspace-right-panel-controls-inset: calc(var(--workspace-inset-controls-right) + 6.25rem);
+}
+
+[data-slot="sidebar-wrapper"][data-sidebar-side="right"] {
+  --workspace-inset-controls-right: 0.75rem;
+}
+
+[data-slot="sidebar-wrapper"][data-sidebar-side="right"][data-sidebar-state="collapsed"]:not(
+    [data-sidebar-drag-state="expanded"]
+  ),
+[data-slot="sidebar-wrapper"][data-sidebar-side="right"][data-sidebar-drag-state="collapsed"] {
+  --workspace-inset-controls-right: var(--workspace-collapsed-right-controls-inset);
+  --workspace-inset-controls-margin-right: 0px;
+}
+
+@media (width >= 48rem) {
+  [data-slot="sidebar-wrapper"][data-sidebar-side="right"][data-sidebar-state="expanded"]:not(
+      [data-sidebar-drag-state="collapsed"]
+    )
+    [data-slot="sidebar-inset"] {
+    --workspace-native-controls-inset: 0.75rem;
+  }
+}
+
+@media (width < 48rem) {
+  [data-slot="sidebar-wrapper"][data-sidebar-side="right"] {
+    --workspace-inset-controls-right: var(--workspace-collapsed-right-controls-inset);
+    --workspace-inset-controls-margin-right: 0px;
+  }
+}
+
+@layer utilities {
+  /* Match the sidebar gap during a drag, before pointer-up commits its visibility. */
+  [data-slot="sidebar-wrapper"][data-sidebar-drag-state] .workspace-titlebar-inset-left,
+  [data-slot="sidebar-wrapper"][data-sidebar-drag-state] .workspace-titlebar-inset-right {
+    transition: none !important;
+  }
+
+  [data-slot="sidebar-wrapper"][data-sidebar-side="left"][data-sidebar-state="collapsed"]:not(
+      [data-sidebar-drag-state="expanded"]
+    )
+    .workspace-titlebar-inset-left,
+  [data-slot="sidebar-wrapper"][data-sidebar-side="left"][data-sidebar-drag-state="collapsed"]
+    .workspace-titlebar-inset-left {
+    padding-left: var(--workspace-titlebar-content-left);
+  }
+
+  [data-slot="sidebar-wrapper"][data-sidebar-side="right"][data-window-controls-left="true"]
+    .workspace-titlebar-inset-left {
+    padding-left: var(--workspace-controls-left);
+  }
+
+  [data-slot="sidebar-wrapper"][data-sidebar-side="right"][data-sidebar-state="collapsed"]:not(
+      [data-sidebar-drag-state="expanded"]
+    )
+    .workspace-titlebar-inset-right,
+  [data-slot="sidebar-wrapper"][data-sidebar-side="right"][data-sidebar-drag-state="collapsed"]
+    .workspace-titlebar-inset-right {
+    padding-right: var(--workspace-titlebar-content-right);
+  }
+
+  @media (width < 48rem) {
+    [data-slot="sidebar-wrapper"][data-sidebar-side="left"] .workspace-titlebar-inset-left {
+      padding-left: var(--workspace-titlebar-content-left);
+    }
+
+    [data-slot="sidebar-wrapper"][data-sidebar-side="right"] .workspace-titlebar-inset-right {
+      padding-right: var(--workspace-titlebar-content-right);
+    }
+  }
+}
+
 /* The font tokens are declared outside the inline theme so utilities reference
    the variables and Settings -> Appearance can override them at runtime. The
    default stacks are mirrored in `appearanceFonts.ts`. */

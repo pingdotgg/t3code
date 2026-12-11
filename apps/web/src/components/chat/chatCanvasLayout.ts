@@ -61,10 +61,11 @@ export function resolveChatCanvasLayout({
   let overlapsChat = false;
   if (preview && container.width > 0 && container.height > 0) {
     const explicitlySized = preview.width !== null;
+    frame = resolvePreviewMiniPlayerFrame({ ...preview, container });
     const canReflowChat =
       normalWidth === centeredWidth &&
-      container.width > laneLeft + minChatWidth + PREVIEW_MINI_PLAYER_MIN_SIZE.width + GAP * 2;
-    frame = resolvePreviewMiniPlayerFrame({ ...preview, container });
+      Math.max(container.width - laneLeft, laneRight) >=
+        minChatWidth + Math.min(frame.width, PREVIEW_MINI_PLAYER_MIN_SIZE.width) + GAP * 2;
     // Reserve a chat lane only if the preview still has room to drag.
     const minimumPreviewX =
       explicitlySized ||

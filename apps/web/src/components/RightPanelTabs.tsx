@@ -139,7 +139,7 @@ import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { useSidebarSide } from "./ui/sidebar";
+import { useWorkspacePanelSide } from "./ui/sidebar";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -1295,8 +1295,7 @@ function RightPanelTab(
 }
 
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
-  const sidebarSide = useSidebarSide();
-  const panelSide = sidebarSide === "right" ? "left" : "right";
+  const panelSide = useWorkspacePanelSide();
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
@@ -1765,6 +1764,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           props.mode === "inline" &&
             (panelSide === "left" || props.maximized) &&
             COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+          props.mode === "sheet" &&
+            panelSide === "left" &&
+            "in-data-[window-controls-left=true]:pl-(--workspace-controls-left)",
         )}
         data-right-panel-tabbar
       >
