@@ -713,7 +713,7 @@ const ProviderRail = (
         h.div
           .attr("data-model-picker-selected-indicator", "true")
           .class(
-            "pointer-events-none absolute right-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out forced-colors:bg-[Highlight]",
+            "pointer-events-none absolute right-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out forced-colors:bg-[Highlight] motion-reduce:transition-none",
           )
           .attr("style", `top:${indicatorTop}px`),
         entries.flatMap((entry, index) => {
