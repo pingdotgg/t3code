@@ -666,7 +666,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       for (const generation of ["v1", "v2"] as const) {
         assert.isNull((yield* resolveUpdate(generation, launcher)).update);
         const update = (yield* resolveUpdate(generation, native)).update;
-        assert.deepStrictEqual(update?.args, ["upgrade", "--method", "curl"]);
+        assert.deepStrictEqual(update?.args.slice(-2), ["--method", "curl"]);
         assert.strictEqual(update?.env?.HOME, root);
       }
     }),
@@ -685,11 +685,14 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       NodeFS.mkdirSync(NodePath.dirname(native), { recursive: true });
       NodeFS.writeFileSync(native, "#!/bin/sh\n");
       NodeFS.chmodSync(native, 0o755);
-      const args = (yield* resolveUpdate("v1", native)).update?.args ?? [];
+      const capabilities = yield* resolveUpdate("v1", native);
+      const args = capabilities.update?.args ?? [];
       assert.strictEqual(args[0], "upgrade");
       const target = args.slice(1).find((arg) => !arg.startsWith("-") && arg !== "curl");
       assert.isDefined(target, `expected a 1.x target version in ${JSON.stringify(args)}`);
       assert.match(target ?? "", /^1\./);
+      // T3 must not offer a newer release than the one this command installs.
+      assert.strictEqual(capabilities.latestVersion, target);
     }),
 );
 

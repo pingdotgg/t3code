@@ -85,6 +85,7 @@ import {
   makePackageManagedProviderMaintenanceResolver,
   normalizeCommandPath,
   resolveProviderMaintenanceCapabilitiesEffect,
+  type ProviderMaintenanceCapabilitiesResolver,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import {
   haveProviderSnapshotSettingsChanged,
@@ -122,16 +123,25 @@ function openCodeNativeHome(commandPath: string): string | null {
   return match.index === 0 ? "/" : slashed.slice(0, match.index);
 }
 
+// Builds before 1.19 resolve a bare `upgrade` to 2.x, which the 1.x curl installer refuses
+// while still exiting 0, so native 1.x updates name this release and advertise it as latest.
+const OPENCODE_V1_LATEST_VERSION = "1.19.6";
+
 /** Update only within the installed package generation; 2.x converts the shared database in place. */
-export const openCodeUpdateFor = (generation: ProbedOpenCode["generation"]) =>
-  makePackageManagedProviderMaintenanceResolver({
+export const openCodeUpdateFor = (
+  generation: ProbedOpenCode["generation"],
+): ProviderMaintenanceCapabilitiesResolver => {
+  const resolver = makePackageManagedProviderMaintenanceResolver({
     provider: DRIVER_KIND,
     npmPackageName: generation === "v2" ? "@opencode/cli" : "opencode-ai",
     nativeUpdate: {
       // `isOpenCodeNativeCommandPath` is the curl installer's own binary. Name the
       // method so OpenCode does not have to infer it from `process.execPath`, which
       // fails when the binary is launched through a wrapper or shim.
-      args: ["upgrade", "--method", "curl"],
+      args:
+        generation === "v2"
+          ? ["upgrade", "--method", "curl"]
+          : ["upgrade", OPENCODE_V1_LATEST_VERSION, "--method", "curl"],
       isCommandPath: isOpenCodeNativeCommandPath,
       requiresCommandPath: true,
       // The curl installer writes to `$HOME/.opencode/bin`, so point HOME at the install it replaces.
@@ -145,6 +155,20 @@ export const openCodeUpdateFor = (generation: ProbedOpenCode["generation"]) =>
     // mise's `opencode` follows releases into 2.x, so it would upgrade 1.x across that line.
     mise: { tool: "opencode", upgrade: generation === "v2" },
   });
+  if (generation === "v2") return resolver;
+  return {
+    resolve: (context) =>
+      resolver
+        .resolve(context)
+        .pipe(
+          Effect.map((capabilities) =>
+            capabilities.update?.lockKey === `${DRIVER_KIND}-native`
+              ? { ...capabilities, latestVersion: OPENCODE_V1_LATEST_VERSION }
+              : capabilities,
+          ),
+        ),
+  };
+};
 
 type OpenCodeRuntimeProbe = Effect.Success<
   ReturnType<typeof makeOpenCodeRuntimeProbe<OpenCodeRuntime.OpenCodeRuntimeError>>
