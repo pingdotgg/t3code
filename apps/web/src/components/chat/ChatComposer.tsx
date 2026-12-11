@@ -3626,6 +3626,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);
 
+  const quoteSelectionMarkdown: ChatComposerHandle["quoteSelectionMarkdown"] = (markdown) => {
+    if (!canInsertComposerText) return false;
+    const insertion = buildMarkdownQuoteInsertion({
+      prompt: promptRef.current,
+      cursor: readLiveComposerSelection().start,
+      markdown,
+      richText: settings.composerRichTextEnabled && !isLiteralPendingAnswer,
+    });
+    if (!insertion) return false;
+    const inserted = applyPromptReplacementStable(
+      insertion.start,
+      insertion.start,
+      insertion.text,
+      {
+        expandedCursorAfterReplace: insertion.cursor,
+        focusEditorAfterReplace: !isComposerCollapsedMobile,
+      },
+    );
+    if (inserted && isComposerCollapsedMobile) {
+      const collapsedCursor = collapseExpandedComposerCursor(
+        promptRef.current,
+        insertion.cursor,
+        isLiteralPendingAnswer,
+      );
+      expandMobileComposerAt(collapsedCursor);
+    }
+    return inserted;
+  };
+  const quoteSelectionMarkdownStable = useStableCallback(quoteSelectionMarkdown);
+
   const insertComposerFolders = async (
     folders: readonly { readonly name: string; readonly path: string | null }[],
     target: FolderDropTarget,
@@ -4118,36 +4148,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           "cursor",
           { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
         ),
-      quoteSelectionMarkdown: (markdown) => {
-        if (!canInsertComposerText) return false;
-        const selection = readLiveComposerSelection();
-        const insertion = buildMarkdownQuoteInsertion({
-          prompt: promptRef.current,
-          rangeStart: selection.start,
-          rangeEnd: selection.end,
-          markdown,
-          richText: settings.composerRichTextEnabled && !isLiteralPendingAnswer,
-        });
-        if (!insertion) return false;
-        const inserted = applyPromptReplacementStable(
-          selection.start,
-          selection.end,
-          insertion.text,
-          {
-            expandedCursorAfterReplace: insertion.cursor,
-            focusEditorAfterReplace: !isComposerCollapsedMobile,
-          },
-        );
-        if (inserted && isComposerCollapsedMobile) {
-          const collapsedCursor = collapseExpandedComposerCursor(
-            promptRef.current,
-            insertion.cursor,
-            isLiteralPendingAnswer,
-          );
-          expandMobileComposerAt(collapsedCursor);
-        }
-        return inserted;
-      },
+      quoteSelectionMarkdown: quoteSelectionMarkdownStable,
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.
         if (pendingUserInputs.length > 0 || projectSelectionRequired) return false;
@@ -4371,6 +4372,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftReplyTo,
       insertComposerTextStable,
       insertComposerTextAtEndStable,
+      quoteSelectionMarkdownStable,
       promptRef,
       composerImagesRef,
       composerFilesRef,
