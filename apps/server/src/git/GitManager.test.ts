@@ -1542,6 +1542,39 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("status polls keep counting only commits added after a squash merge", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      const branch = "feature/squash-polled";
+      const headSha = yield* squashMergeIntoRemoteMain(repoDir, branch);
+      yield* runGit(repoDir, ["push", "origin", "--delete", branch]);
+      yield* runGit(repoDir, ["fetch", "--prune", "origin"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "follow-up.txt"), "after merge\n");
+      yield* runGit(repoDir, ["add", "follow-up.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Follow-up work"]);
+      const { manager } = yield* makeManager({
+        providerScenario: { prListSequence: [[squashMergedPr(branch, headSha)]] },
+      });
+      yield* manager.status({ cwd: repoDir });
+
+      // The background poller hands its own details to the remote read once the merge is recorded.
+      const poll = yield* (yield* GitVcsDriver.GitVcsDriver).readStatusPoll(repoDir, branch, false);
+      const remote = yield* manager.remoteStatus(
+        { cwd: repoDir },
+        { refreshUpstream: false, ...(poll ? { statusDetails: poll.details } : {}) },
+      );
+
+      expect(poll?.details.aheadOfDefaultCount).toBe(1);
+      expect({
+        aheadCount: remote?.aheadCount,
+        aheadOfDefaultCount: remote?.aheadOfDefaultCount,
+      }).toEqual({ aheadCount: 1, aheadOfDefaultCount: 1 });
+    }),
+  );
+
   it.each([
     [
       "https://github.example.com/team/repository/pull/42?tab=files",

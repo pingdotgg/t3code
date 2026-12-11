@@ -3518,29 +3518,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.orElseSucceed(() => null),
     );
 
-  const computeAheadCountAgainstBase = Effect.fn("computeAheadCountAgainstBase")(function* (
+  // Commits of a pull request already merged into the default branch are not the branch's work.
+  const countAheadOfBase = Effect.fn("countAheadOfBase")(function* (
     cwd: string,
-    refName: string,
+    branch: string | null,
+    comparisonRef: string,
     head = "HEAD",
   ) {
-    const base = yield* resolveBaseBranchForNoUpstream(cwd, refName);
-    if (!base) {
-      return 0;
-    }
-
-    const landedHead = yield* readLandedHead(cwd, refName);
+    const landedHead = branch === null ? null : yield* readLandedHead(cwd, branch);
     const result = yield* executeGit(
       "GitVcsDriver.computeAheadCountAgainstBase",
       cwd,
       landedHead === null
-        ? ["rev-list", "--count", "--end-of-options", `${base.comparisonRef}..${head}`]
+        ? ["rev-list", "--count", "--end-of-options", `${comparisonRef}..${head}`]
         : [
             "rev-list",
             "--count",
             // A landed head that was garbage collected no longer hides anything.
             "--ignore-missing",
             "--end-of-options",
-            `${base.comparisonRef}..${head}`,
+            `${comparisonRef}..${head}`,
             `^${landedHead}`,
           ],
       { allowNonZeroExit: true },
@@ -3551,6 +3548,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     const parsed = Number.parseInt(result.stdout.trim(), 10);
     return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+  });
+
+  const computeAheadCountAgainstBase = Effect.fn("computeAheadCountAgainstBase")(function* (
+    cwd: string,
+    refName: string,
+    head = "HEAD",
+  ) {
+    const base = yield* resolveBaseBranchForNoUpstream(cwd, refName);
+    if (!base) {
+      return 0;
+    }
+
+    return yield* countAheadOfBase(cwd, refName, base.comparisonRef, head);
   });
 
   const readStatusDetailsRemote = Effect.fn("readStatusDetailsRemote")(function* (
@@ -4004,14 +4014,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const { details, remoteBase } = inputs;
       const needsBaseCount =
         remoteBase !== null && (!details.hasUpstream || !details.isDefaultBranch);
-      const baseAheadCount = needsBaseCount
-        ? yield* executeGit(
-            "GitVcsDriver.computeAheadCountAgainstBase",
-            cwd,
-            ["rev-list", "--count", "--end-of-options", `${remoteBase}..HEAD`],
-            { allowNonZeroExit: true },
-          ).pipe(Effect.map((result) => (result.exitCode === 0 ? Number(result.stdout.trim()) : 0)))
-        : 0;
+      const baseAheadCount = needsBaseCount ? yield* countAheadOfBase(cwd, branch, remoteBase) : 0;
       return {
         inputStamp: inputs.stamp,
         inputStampAfterLookup: Effect.gen(function* () {
