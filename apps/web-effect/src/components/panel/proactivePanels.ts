@@ -24,7 +24,7 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const recordOf = (value: unknown): Readonly<Record<string, unknown>> =>
   isRecord(value) ? value : {};
 
-type OfferField = "proactiveDiffTurnId" | "proactivePullRequestsKey";
+type OfferField = "proactiveDiffTurnId" | "proactivePullRequestsKey" | "proactiveSubagentsKey";
 
 /** The offer `threadKey`'s panel last made of `field`, as apps/web's store keeps it. */
 export const proactiveOfferIn = (
@@ -56,6 +56,30 @@ export function withProactiveOffer(
     },
   };
 }
+
+const subagentsKeyIds = (key: string | null) =>
+  key === null ? [] : key.split(",").filter((entry) => entry.length > 0);
+
+/**
+ * apps/web rightPanelStore subagentsKeyAlreadySeen: every child in `next` was offered, by any of
+ * its records (a follow-up adds a record to an entry already offered).
+ */
+export function subagentsKeyAlreadySeen(seen: string | null, next: string): boolean {
+  const nextIds = subagentsKeyIds(next);
+  if (nextIds.length === 0) return true;
+  const seenIds = new Set(subagentsKeyIds(seen).flatMap((entry) => entry.split("|")));
+  return nextIds.every((entry) => entry.split("|").some((id) => seenIds.has(id)));
+}
+
+/** apps/web mergeSubagentsKeys: every record offered so far, so a seen child stays seen. */
+export const mergeSubagentsKeys = (seen: string | null, next: string): string =>
+  [
+    ...new Set(
+      [...subagentsKeyIds(seen), ...subagentsKeyIds(next)].flatMap((entry) => entry.split("|")),
+    ),
+  ]
+    .toSorted()
+    .join(",");
 
 /** apps/web's proactivePullRequestsKey: the thread's visible pull requests, as one key. */
 export function pullRequestsOffer(links: ReadonlyArray<ThreadPullRequestLink>) {

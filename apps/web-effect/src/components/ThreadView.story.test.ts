@@ -28,6 +28,9 @@ import { ComposerAsk } from "./composer/composerState.ts";
 import { SaveDraftPick } from "./composer/draftPicks.ts";
 import { ThreadAsk } from "./thread/messages.ts";
 import { PanelAsk } from "./panel/panelRequest.ts";
+import { withProactiveOffer } from "./panel/proactivePanels.ts";
+import { panelStoresNow, RightPanelStore } from "./app/appCommands.ts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { RunThreadMenuOp } from "./thread/threadMenu.ts";
 import type { ThreadItem } from "../model.ts";
 import { AppRoute } from "../routes.ts";
@@ -579,6 +582,44 @@ describe("ThreadView", () => {
         assert.strictEqual(s.model.findQuery, "café");
         // m-1's café, then m-2's "décafé" and "café": the snippet's hit is the third.
         assert.strictEqual(s.model.findIndex, 2);
+      }),
+  );
+
+  it.effect(
+    "a new running subagent opens the Subagents tab and records the offer, as apps/web (#49751, #52125)",
+    () =>
+      Effect.gen(function* () {
+        const recorded = RightPanelStore.set(
+          withProactiveOffer(
+            panelStoresNow().rightPanel,
+            scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId }),
+            "proactiveSubagentsKey",
+            "task-1,thread:child-1",
+          ),
+        );
+        const s = yield* Story.make(ThreadView, props);
+        s.loaded("worktreeSetup", null)
+          .loaded("childInputs", [])
+          .keepPending("config")
+          .keepPending("settings")
+          .loaded("thread", snapshot([["m-1", "hello"]]))
+          .send(
+            ThreadViewMessage.ObservedProactiveSubagents({
+              key: "task-1|thread:child-1",
+              activeKey: "task-1|thread:child-1",
+            }),
+          )
+          .emitted(ThreadViewEvents.RequestedToggleDiffPanel())
+          .resolve(recorded, Component.noop);
+        assert.deepStrictEqual(
+          s.model.panelRequest?.ask,
+          PanelAsk.OpenSurface({ kind: "subagents" }),
+        );
+        assert.deepStrictEqual(s.model.proactiveSubagents, {
+          active: true,
+          deferredRunId: null,
+          deferredPullRequests: null,
+        });
       }),
   );
 

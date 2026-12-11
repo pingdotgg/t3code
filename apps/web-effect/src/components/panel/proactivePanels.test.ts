@@ -1,6 +1,12 @@
 import { assert, it } from "@effect/vitest";
 
-import { proactiveOfferIn, pullRequestsOffer, withProactiveOffer } from "./proactivePanels.ts";
+import {
+  mergeSubagentsKeys,
+  proactiveOfferIn,
+  pullRequestsOffer,
+  subagentsKeyAlreadySeen,
+  withProactiveOffer,
+} from "./proactivePanels.ts";
 
 const link = (number: number) => ({
   host: "github.com",
@@ -33,4 +39,15 @@ it("records an offer in apps/web's right-panel store, keeping the thread's other
       "env:t1": { isOpen: false, surfaces: [], proactivePullRequestsKey: "[1]" },
     },
   });
+});
+
+it("counts a follow-up to an offered subagent as seen, so its closed tab stays closed, as apps/web (#52125)", () => {
+  const spawned = "task-1|thread:child-1";
+  const seen = mergeSubagentsKeys(null, spawned);
+  assert.isTrue(subagentsKeyAlreadySeen(seen, "task-1|task-2|thread:child-1"));
+  assert.isFalse(subagentsKeyAlreadySeen(seen, "task-1|thread:child-1,task-3|thread:child-2"));
+  // A child dropping out of the key does not make it new again.
+  assert.isTrue(
+    subagentsKeyAlreadySeen(mergeSubagentsKeys(seen, "task-2|thread:child-1"), spawned),
+  );
 });

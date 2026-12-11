@@ -217,6 +217,11 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ObservedProactiveRun: { running: Schema.Boolean, runId: RunId },
   /** apps/web useProactivePanels: the thread's visible pull requests, offered once per set. */
   OfferedProactivePullRequests: { key: Schema.String, links: Schema.Array(ThreadPullRequestLink) },
+  /** apps/web useProactivePanels: the thread's subagents, and the ones at work, as offer keys. */
+  ObservedProactiveSubagents: {
+    key: Schema.NullOr(Schema.String),
+    activeKey: Schema.NullOr(Schema.String),
+  },
   /** apps/web's workspace mutation id for the thread's checkout moved, or was first seen. */
   ChangedWorkspaceRevision: { cwd: Schema.String, revision: Schema.NullOr(Schema.String) },
   RequestedFloatPreview: { tabId: Schema.String },
