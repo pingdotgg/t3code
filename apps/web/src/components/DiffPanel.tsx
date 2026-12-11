@@ -47,6 +47,7 @@ import {
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import {
   type DiffPanelSelection,
   resolveToolCallDiffTarget,
@@ -165,6 +166,7 @@ const ALL_REPOSITORIES = "__all_repositories__";
 const THREAD_FOLDER = "__thread_folder__";
 const NO_GIT_REPOSITORIES: ReturnType<typeof threadChangedRepositories> = Object.freeze([]);
 const NO_TURN_DIFF_SECTIONS: ReadonlyArray<TurnDiffSection> = [];
+const EMPTY_FILE_TREE_ENTRIES: ReturnType<typeof diffFileTreeEntries> = [];
 const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
@@ -176,15 +178,17 @@ const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
   fileKey,
   collapsed,
   iconClassName,
+  needsLoad,
   onToggle,
-  load,
+  onLoadFile,
 }: {
   filePath: string;
   fileKey: string;
   collapsed: boolean;
-  load?: () => void;
   iconClassName: string;
+  needsLoad: boolean;
   onToggle: (fileKey: string) => void;
+  onLoadFile: (filePath: string) => void;
 }) {
   const gt = useGT();
   return (
@@ -199,11 +203,11 @@ const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
           }
           aria-expanded={!collapsed}
           ref={(node) => {
-            if (!node || !load) return;
+            if (!node || !needsLoad) return;
             return observeIntersection(
               node,
               (entry) => {
-                if (entry.isIntersecting) load();
+                if (entry.isIntersecting) onLoadFile(filePath);
               },
               { rootMargin: "600px" },
             );
@@ -315,6 +319,7 @@ export default function DiffPanel({
   const [hideTestFiles, setHideTestFiles] = useHideTestFiles();
   const [baseRefQuery, setBaseRefQuery] = useState("");
   const [baseRefPickerOpen, setBaseRefPickerOpen] = useState(false);
+  const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
   // The comments written here since the review tray was last dismissed, for its one-press Undo.
@@ -681,7 +686,7 @@ export default function DiffPanel({
   const workerPoolReady = useDiffWorkerPoolReady(useDiffWorkerPool());
   const branchDiffPreviewIsPending = useEnvironmentQueryRefresh(branchDiffPreviewAtom).isPending;
   const branchCommitsQuery = useEnvironmentQuery(
-    visible && isGitRepo && canReadFiles && activeThread && gitCwd
+    visible && scopeMenuOpen && isGitRepo && canReadFiles && activeThread && gitCwd
       ? reviewEnvironment.branchCommits({
           environmentId: activeThread.environmentId,
           input: {
@@ -1049,7 +1054,9 @@ export default function DiffPanel({
     (file) => file.cacheKey?.endsWith(":pending") && isFileShown(file),
   );
   const allDiffFilesCollapsed = areAllDiffFilesCollapsed(shownFileKeys, collapsedDiffFileKeys);
-  const fileTreeEntries = diffFileTreeEntries(renderableFiles.filter(isFileShown));
+  const fileTreeEntries = fileTreeOpen
+    ? diffFileTreeEntries(shownFileEntries.map((entry) => entry.fileDiff))
+    : EMPTY_FILE_TREE_ENTRIES;
   const codeViewReveal = useCodeViewFileReveal();
   // Lazy files that sat above the saved position load again only when asked for.
   const codeViewScroll = useCodeViewScrollRestore(
@@ -1307,7 +1314,12 @@ export default function DiffPanel({
   const headerRow = (
     <>
       <div className="@container/diff-refs flex min-w-0 flex-1 items-center gap-3 [-webkit-app-region:no-drag]">
-        <DropdownMenu>
+        <DropdownMenu
+          onOpenChange={(open) => {
+            setScopeMenuOpen(open);
+            if (!open) setOpenCommitMenu(null);
+          }}
+        >
           <DropdownMenuTrigger
             render={<Button size="xs" variant="ghost" />}
             className={cn(
@@ -1318,7 +1330,9 @@ export default function DiffPanel({
             aria-label={gt`Diff scope: ${{ scope: selectedScopeLabel }}`}
             data-workspace-focus-default
           >
-            <span className="truncate">{selectedScopeLabel}</span>
+            <span className="truncate" dir={textDirection(selectedScopeLabel)}>
+              {selectedScopeLabel}
+            </span>
             <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
           </DropdownMenuTrigger>
           {headerCommitSha !== null ? (
@@ -1410,7 +1424,7 @@ export default function DiffPanel({
               <DropdownMenuSub
                 onOpenChange={(open) => {
                   setOpenCommitMenu(open ? (branchCommitsQuery.data ?? null) : null);
-                  if (!open) return;
+                  if (!open || branchCommitsQuery.isPending) return;
                   // The menu keeps the list it opened with; the refreshed one shows next time.
                   branchCommitsQuery.refresh();
                 }}
@@ -1446,7 +1460,12 @@ export default function DiffPanel({
                             className="max-w-80"
                           >
                             <span className="flex items-center gap-3">
-                              <span className="min-w-0 flex-1 truncate">{commit.subject}</span>
+                              <span
+                                className="min-w-0 flex-1 truncate"
+                                dir={textDirection(commit.subject)}
+                              >
+                                {commit.subject}
+                              </span>
                               <span className="shrink-0 text-meta tabular-nums text-muted-foreground">
                                 {formatRelativeTimeLabel(
                                   commit.committedAt,
@@ -1984,13 +2003,12 @@ export default function DiffPanel({
                             fileKey={fileKey}
                             collapsed={collapsed}
                             iconClassName={getDiffCollapseIconClassName(fileDiff)}
+                            needsLoad={Boolean(
+                              fileDiff.cacheKey?.endsWith(":pending") &&
+                              !collapsedDiffFileKeys.has(fileKey),
+                            )}
                             onToggle={toggleDiffFileCollapsed}
-                            {...(fileDiff.cacheKey?.endsWith(":pending") &&
-                            !collapsedDiffFileKeys.has(fileKey)
-                              ? {
-                                  load: () => requestFile(filePath),
-                                }
-                              : {})}
+                            onLoadFile={requestFile}
                           />
                           <DiffFileChangeIcon type={fileDiff.type} />
                           <DiffFileBasename path={filePath} />

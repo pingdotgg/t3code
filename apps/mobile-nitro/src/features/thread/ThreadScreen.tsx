@@ -8,6 +8,7 @@ import {
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import {
   executeAtomQuery,
@@ -92,14 +93,15 @@ import {
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
+import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
-  environmentThreads,
   projectAtomOrNone,
   threadEnvironment,
+  threadStateAtom,
   unconfirmedEnvironmentAtom,
   visitThread,
 } from "../../state/threads.ts";
@@ -288,6 +290,33 @@ const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
 
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
 
+/** A new thread's first message as its feed row, until the server lists the real one. */
+function pendingMessageEntry(
+  pending: PendingThreadMessage,
+): Extract<ThreadFeedEntry, { type: "message" }> {
+  return {
+    type: "message",
+    id: `pending-message:${pending.messageId}`,
+    createdAt: pending.createdAt,
+    message: {
+      id: pending.messageId,
+      role: "user",
+      // Local files can't render as server attachments yet; an attachment-only chat names them.
+      text:
+        pending.text.trim().length > 0
+          ? pending.text
+          : pending.attachments.map((attachment) => attachment.name).join(", "),
+      attachments: [],
+      runId: null,
+      streaming: false,
+      visibility: "local",
+      sourceThreadId: pending.threadId,
+      createdAt: pending.createdAt,
+      updatedAt: pending.createdAt,
+    },
+  };
+}
+
 function expandedIdsForEntry(
   entry: ThreadFeedEntry,
   expandedRows: ReadonlySet<string>,
@@ -331,7 +360,7 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
 function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   const { environmentId, threadId } = threadRef;
   // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
-  const status = useAtomValue(environmentThreads.stateAtom(environmentId, threadId), (result) => {
+  const status = useAtomValue(threadStateAtom(environmentId, threadId), (result) => {
     const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
     return Option.isSome(state.error) ? null : state.status;
   });
@@ -1099,6 +1128,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
     }, [projection]);
 
+  const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const outboxEntry = useMemo(
+    () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
+    [pendingMessage],
+  );
   const userMessages = useMemo(
     () =>
       items.flatMap((row) =>
@@ -1113,6 +1147,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ),
     [items],
   );
+  // The outbox retires its stand-in once the thread list counts the message, which lands before
+  // this thread's own detail does; keep showing it until the detail lists a message too.
+  const listsMessage = userMessages.length > 0;
+  const [heldEntry, setHeldEntry] = useState(outboxEntry);
+  if (listsMessage ? heldEntry !== null : outboxEntry !== null && heldEntry !== outboxEntry) {
+    setHeldEntry(listsMessage ? null : outboxEntry);
+  }
+  const pendingEntry = listsMessage ? null : (outboxEntry ?? heldEntry);
   const retryablePreparation = useMemo(
     () =>
       projection !== null &&
@@ -1246,6 +1288,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
       });
     }
+    if (pendingEntry !== null && presented.length === 0) {
+      listed.unshift({
+        type: "user-message",
+        key: pendingEntry.id,
+        data: {
+          entry: pendingEntry,
+          expandedRowIds: NO_EXPANDED_ROWS,
+          showAssistantMeta: false,
+          compactionActive: false,
+        },
+      });
+    }
     if (hasMoreHistory || historyError !== null) {
       listed.unshift({
         type: "history",
@@ -1345,6 +1399,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     latestRun,
     locale,
     m,
+    pendingEntry,
     pendingGuestMessages,
     preparingWorktree,
     projection,
@@ -1527,6 +1582,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           worktreeSetupProps === null &&
           activeWorkStartedAt === null &&
           pendingGuestMessages.length === 0 &&
+          pendingEntry === null &&
           !historyLoading &&
           !hasMoreHistory ? (
             <EmptyThreadPlaceholder left={contentSides.left} right={contentSides.right} />

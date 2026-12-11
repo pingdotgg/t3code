@@ -8224,13 +8224,10 @@
   "a63790d180d14271": "Regenerate title",
   "9d28d58651b90271": "Mark unread",
   "73b1134b02efda15": "Continue on another machine…",
-  "c3f232dde5df8094": "Show all projects",
-  "25d4455656910848": "Show only this project",
   "be9c6f9e4e9bd781": "Turn into project",
   "662e3aee2fab6995": "Auto-settle behavior",
   "b342eb56e62beedd": "Follow settings",
   "8f769eaef1b7d7e8": "Never",
-  "1f8bf7d711574275": "Thread",
   "53f81ff92ff07943": "Thread ID",
   "875235e18aff9e7e": "Archive thread",
   "22cdd22bba830acc": "Delete",
@@ -9084,7 +9081,6 @@
   "c54e1e3ab0a0dddc": "Ask anything, @tag files/folders, $use skills, or / for commands",
   "aa043d5d3cbc027c": "Use suggested prompt",
   "22476fd61860fc61": "Ask anything…",
-  "1729510a38d64340": "Live transcription",
   "f8f53a7be3e36bb7": [
     "Switch to",
     " ",
@@ -9312,9 +9308,7 @@
   "50fbd8d1734a2f2a": "Transcribing…",
   "bcf43ae7b6c16ae5": "Cleaning up…",
   "21755d6e9eaa5f1c": "Start voice input",
-  "3a81dfd73de98e14": "Cancel voice input",
   "6d1165b931746846": "Skip",
-  "7a69052b947a709b": "Finish voice input",
   "f2b995a78c426a3c": ["Stashed prompts: ", ["count"], ". Open stash."],
   "fdef2f64c0315320": "Stash",
   "d016468aeddc1f00": "(empty)",
@@ -16160,7 +16154,6 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "a28418c4fb8f07c2": "seconds",
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -20861,8 +20854,6 @@
   "d6680863aecd5aad": "Balanced accuracy and speed for your selected languages on Handy’s reference benchmarks.",
   "99c5bc662e896a52": "Quicker than Recommended on this reference tier, with useful accuracy.",
   "56f4cf580fe3fccc": "Higher accuracy with a longer reference processing budget for your selected languages.",
-  "842f60f1e7756e7f": "Live preview",
-  "a7e74fc6f2e96237": "Shows words in your draft as you speak, before the recording finishes.",
   "0e49a875f4e8853c": "Translate",
   "e8ec4ed1bb30bb41": "Can write English text from speech in another language. Turn on Translate to English to use it.",
   "d7a188a723ac7d5a": [
@@ -20899,7 +20890,6 @@
   "cb68cc443bde7c35": "Use a separate cleanup model",
   "75449ad90d0c0de2": "Could not load transcription models",
   "ab732b0fa2fbcd09": "Streaming transcription",
-  "ee06631d954671d1": "Transcribe while recording. Turn off to transcribe after stopping, which may help when live transcription falls behind.",
   "8fa4062d32019264": "This model doesn’t support native streaming.",
   "4bf3d831ca39ec14": "Hardware",
   "35ed9ff75aeec07f": "Auto uses the environment’s GPU when it has one.",
@@ -20940,7 +20930,6 @@
   "170505c0489f4421": "Close model test",
   "a836a4f621b15434": "Apple Speech (unavailable)",
   "f08f50f15e5fb4d4": "Manage key",
-  "84f46bbfb6d142e3": "Input",
   "c24ee4d1a8a1787a": "Voice input uses the first connected microphone in this list.",
   "6b881c141776e1a9": "Dictation shortcut",
   "e8cf331376ab432d": "Dictation shortcut mode",
@@ -23109,7 +23098,6 @@
   "2623428ac6566efa": [["count"], "h"],
   "0494da6b334ce1dc": [["count"], "d"],
   "99176868269d7231": "More",
-  "d45dc451f6f567a2": "Arrange",
   "768276567a03861e": "Settle",
   "9d8419ae066f8832": "Reorder",
   "a0e3354bdf2fe7d5": "Pin",
@@ -23982,5 +23970,67 @@
   "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T3 Code"],
   "6e033e6754f40bdd": "Turn on",
   "ab997b43212e2afa": "This device host no longer exists.",
-  "d2f2aa0fd4e21fc9": "tab complete autocomplete completion predict next prompt message claude codex ghost text"
+  "d2f2aa0fd4e21fc9": "tab complete autocomplete completion predict next prompt message claude codex ghost text",
+  "41c31c6ea26aba37": "Organize",
+  "cdba86ce40c29852": "Hand off",
+  "b7d923328bbaa631": ["Add panel surface (", ["shortcut"], ")"],
+  "da60b023e109ece8": ["Image attachment, ", ["name"], ", ", ["size"], ", ", ["status"]],
+  "5d17cc8341b19ee1": "Thread link",
+  "f9849d33b5718e2e": "Unpin",
+  "1d0c0c1419decff5": "Pin",
+  "7e902de2e09b5afc": "Wake",
+  "f80e32a081fb3147": "Un-settle",
+  "aefb74928bd5de6a": "Settle",
+  "afa99739f00a3690": "Share with guest…",
+  "73d28359cd450c43": "Rename…",
+  "fcdec2506ba52c87": "Organize",
+  "4412f47232ce48f8": "Hand off",
+  "232e5d23fb153493": "Archive",
+  "3929694003d683ca": "Delete…",
+  "f0b5887a12663c84": "Press the microphone to start dictating.",
+  "af3f008d527296eb": "Stop voice input",
+  "6756ae8537340415": "Esc discards the recording",
+  "44efb3045fac788d": "Cancel download",
+  "6926af8ef81aa40a": "Desktop",
+  "e29138233134f2b1": "Mobile",
+  "b496347fa0c25ab7": "Tablet",
+  "cf351d5d12aa11e4": "Bot",
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
+  "53504c3ce6a2d7d3": "Default actions",
+  "863dde9b86f04626": "Inherited by every project on this environment unless overridden.",
+  "eafd7a8385a152ce": "Runs in each project's checkout or worktree, with an optional shortcut.",
+  "22061727f95c9104": "Gate script",
+  "fd57ce952a2aa416": "optional",
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
+  "1f78b910c2f0f606": "Streaming",
+  "9650fe80711554d9": "This model can transcribe speech while you record.",
+  "79223fd2dc2e037f": "Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.",
+  "a00f790f49e96b07": "Not downloaded",
+  "5d91deb6e6c5cb88": "Ready",
+  "d659486fcc3a2f0b": [
+    "Your first dictation uses ",
+    ["label"],
+    ", so audio stays on this computer."
+  ],
+  "d72471303c3d1414": "Recognition",
+  "6ab3d09cfcebe160": "Browsing",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread with a pull request"],
+        "other": [["shown"], " threads with a pull request"]
+      }
+    ]
+  ]
 }

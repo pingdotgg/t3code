@@ -55,6 +55,11 @@ const PRESENTATIONS = {
   },
   "review-comment": { accent: "#8a70dd", symbol: "text.bubble", icon: "message-circle" },
   citation: { accent: "#8a70dd", symbol: "text.bubble", icon: "message-circle" },
+  "pull-request": {
+    accent: "#7079e4",
+    symbol: "arrow.triangle.pull",
+    icon: "git-pull-request-arrow",
+  },
   skill: { accent: "#b261be", symbol: "cube", icon: "skill" },
   thread: { accent: "#009c96", symbol: "bubble.left.and.bubble.right", icon: "messages-square" },
   environment: { accent: "#3f9a4f", symbol: "server.rack", icon: "server" },
@@ -88,6 +93,7 @@ function presentation(kind: string, record: KnownRecord | undefined) {
     if (Object.hasOwn(PULL_REQUEST_PRESENTATIONS, state)) {
       return PULL_REQUEST_PRESENTATIONS[state as keyof typeof PULL_REQUEST_PRESENTATIONS];
     }
+    return PRESENTATIONS["pull-request"];
   }
   return Object.hasOwn(PRESENTATIONS, kind)
     ? PRESENTATIONS[kind as keyof typeof PRESENTATIONS]

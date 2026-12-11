@@ -8324,13 +8324,10 @@
   "a63790d180d14271": "Generera om titel",
   "9d28d58651b90271": "Markera som oläst",
   "73b1134b02efda15": "Fortsätt på en annan dator…",
-  "c3f232dde5df8094": "Visa alla projekt",
-  "25d4455656910848": "Visa bara det här projektet",
   "be9c6f9e4e9bd781": "Gör om till projekt",
   "662e3aee2fab6995": "Beteende för automatisk markering som klar",
   "b342eb56e62beedd": "Följ inställningarna",
   "8f769eaef1b7d7e8": "Aldrig",
-  "1f8bf7d711574275": "Tråd",
   "53f81ff92ff07943": "Tråd-ID",
   "875235e18aff9e7e": "Arkivera tråd",
   "22cdd22bba830acc": "Ta bort",
@@ -9187,7 +9184,6 @@
   "c54e1e3ab0a0dddc": "Fråga vad som helst, @tagga filer/mappar, $använd färdigheter eller / för kommandon",
   "aa043d5d3cbc027c": "Använd föreslagen prompt",
   "22476fd61860fc61": "Fråga vad som helst…",
-  "1729510a38d64340": "Live-transkribering",
   "f8f53a7be3e36bb7": [
     "Byt till",
     " ",
@@ -9427,9 +9423,7 @@
   "50fbd8d1734a2f2a": "Transkriberar…",
   "bcf43ae7b6c16ae5": "Städar upp…",
   "21755d6e9eaa5f1c": "Starta röstinmatning",
-  "3a81dfd73de98e14": "Avbryt röstinmatning",
   "6d1165b931746846": "Hoppa över",
-  "7a69052b947a709b": "Avsluta röstinmatning",
   "f2b995a78c426a3c": ["Undanlagda promptar: ", ["count"], ". Öppna listan."],
   "fdef2f64c0315320": "Undanlagt",
   "d016468aeddc1f00": "(tom)",
@@ -16303,7 +16297,6 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "a28418c4fb8f07c2": "sekunder",
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -21048,8 +21041,6 @@
   "d6680863aecd5aad": "Balanserad noggrannhet och hastighet för dina valda språk i Handys referensbenchmarks.",
   "99c5bc662e896a52": "Snabbare än ”Rekommenderad” på den här referenshårdvaran, med användbar noggrannhet.",
   "56f4cf580fe3fccc": "Högre noggrannhet med längre bearbetningstid i referenstestet för dina valda språk.",
-  "842f60f1e7756e7f": "Direktförhandsvisning",
-  "a7e74fc6f2e96237": "Visar ord i ditt utkast medan du pratar, innan inspelningen är klar.",
   "0e49a875f4e8853c": "Översätt",
   "e8ec4ed1bb30bb41": "Kan skriva engelsk text från tal på ett annat språk. Slå på Översätt till engelska för att använda det.",
   "d7a188a723ac7d5a": [
@@ -21086,7 +21077,6 @@
   "cb68cc443bde7c35": "Använd en separat rensningsmodell",
   "75449ad90d0c0de2": "Kunde inte läsa in transkriberingsmodeller",
   "ab732b0fa2fbcd09": "Strömmande transkribering",
-  "ee06631d954671d1": "Transkribera under inspelningen. Stäng av för att transkribera efter att du stoppat, vilket kan hjälpa när direkttranskriberingen ligger efter.",
   "8fa4062d32019264": "Den här modellen stöder inte inbyggd strömning.",
   "4bf3d831ca39ec14": "Maskinvara",
   "35ed9ff75aeec07f": "Auto använder miljöns GPU om den har en.",
@@ -21127,7 +21117,6 @@
   "170505c0489f4421": "Stäng modelltestet",
   "a836a4f621b15434": "Apple Speech (inte tillgängligt)",
   "f08f50f15e5fb4d4": "Hantera nyckel",
-  "84f46bbfb6d142e3": "Inmatning",
   "c24ee4d1a8a1787a": "Röstinmatning använder den första anslutna mikrofonen i listan.",
   "6b881c141776e1a9": "Kortkommando för diktering",
   "e8cf331376ab432d": "Läge för dikteringskortkommando",
@@ -23296,7 +23285,6 @@
   "2623428ac6566efa": [["count"], " h"],
   "0494da6b334ce1dc": [["count"], " d"],
   "99176868269d7231": "Mer",
-  "d45dc451f6f567a2": "Ordna",
   "768276567a03861e": "Markera som klar",
   "9d8419ae066f8832": "Ändra ordning",
   "a0e3354bdf2fe7d5": "Fäst",
@@ -24170,5 +24158,67 @@
   "2354a8fa6832f30f": ["Slå på ", ["server"], " igen för agenter i T3 Code"],
   "6e033e6754f40bdd": "Slå på",
   "ab997b43212e2afa": "Enhetsvärden finns inte längre.",
-  "d2f2aa0fd4e21fc9": "tab complete autokomplettering komplettering förutsäg nästa prompt meddelande claude codex spöktext"
+  "d2f2aa0fd4e21fc9": "tab complete autokomplettering komplettering förutsäg nästa prompt meddelande claude codex spöktext",
+  "41c31c6ea26aba37": "Organisera",
+  "cdba86ce40c29852": "Lämna över",
+  "b7d923328bbaa631": ["Lägg till panelyta (", ["shortcut"], ")"],
+  "da60b023e109ece8": ["Bildbilaga, ", ["name"], ", ", ["size"], ", ", ["status"]],
+  "5d17cc8341b19ee1": "Trådlänk",
+  "f9849d33b5718e2e": "Lossa",
+  "1d0c0c1419decff5": "Fäst",
+  "7e902de2e09b5afc": "Väck",
+  "f80e32a081fb3147": "Markera som ej klar",
+  "aefb74928bd5de6a": "Markera som klar",
+  "afa99739f00a3690": "Dela med gäst…",
+  "73d28359cd450c43": "Byt namn…",
+  "fcdec2506ba52c87": "Organisera",
+  "4412f47232ce48f8": "Lämna över",
+  "232e5d23fb153493": "Arkivera",
+  "3929694003d683ca": "Ta bort…",
+  "f0b5887a12663c84": "Tryck på mikrofonen för att börja diktera.",
+  "af3f008d527296eb": "Stoppa röstinmatning",
+  "6756ae8537340415": "Esc kasserar inspelningen",
+  "44efb3045fac788d": "Avbryt nedladdning",
+  "6926af8ef81aa40a": "Skrivbord",
+  "e29138233134f2b1": "Mobil",
+  "b496347fa0c25ab7": "Surfplatta",
+  "cf351d5d12aa11e4": "Bot",
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
+  "53504c3ce6a2d7d3": "Standardåtgärder",
+  "863dde9b86f04626": "Ärvs av varje projekt i den här miljön om de inte åsidosätts.",
+  "eafd7a8385a152ce": "Körs i varje projekts utcheckning eller worktree, med ett valfritt kortkommando.",
+  "22061727f95c9104": "Kontrollskript",
+  "fd57ce952a2aa416": "valfritt",
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "1f78b910c2f0f606": "Strömmande transkribering",
+  "9650fe80711554d9": "Den här modellen kan transkribera tal medan du spelar in.",
+  "79223fd2dc2e037f": "Transkribera under inspelningen. Oavsett inställning uppdateras utkastet först när du stoppar. Stäng av för att transkribera efter att du stoppat, vilket kan hjälpa när transkriberingen ligger efter.",
+  "a00f790f49e96b07": "Inte nedladdad",
+  "5d91deb6e6c5cb88": "Klar",
+  "d659486fcc3a2f0b": [
+    "Din första diktering använder ",
+    ["label"],
+    ", så ljudet stannar på den här datorn."
+  ],
+  "d72471303c3d1414": "Igenkänning",
+  "6ab3d09cfcebe160": "Surfning",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd med pull request"],
+        "other": [["shown"], " trådar med pull request"]
+      }
+    ]
+  ]
 }

@@ -34,8 +34,15 @@ import {
 } from "../ui/menu";
 import { ProjectActionsList } from "./ProjectActionsList";
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsInertControl,
+  SettingsRow,
+  SettingsSection,
+  useSettingsControlLock,
+} from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+
+const ACTION_SETTING_KEYS = ["defaultProjectScripts"] as const;
 
 export function ProjectActionsSettings() {
   const gt = useGT();
@@ -115,54 +122,68 @@ export function ProjectActionsSettings() {
     }
   };
 
+  const isEnvironmentScope = scope.kind !== "project" && scope.kind !== "checkout";
+  const actionsLock = useSettingsControlLock({
+    serverScoped: true,
+    settingKeys: ACTION_SETTING_KEYS,
+  });
+  const importMenu =
+    importableScripts.length > 0 ? (
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              id="import-scripts"
+              size="xs"
+              variant="secondary"
+              disabled={saving || !canWriteSettings}
+              type="button"
+            />
+          }
+        >
+          <FileDownIcon />
+          <T>Import from t3.json</T>
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuGroup>
+            <MenuGroupLabel>
+              <T>Import from t3.json</T>
+            </MenuGroupLabel>
+            <p className="px-2 pb-2 text-pretty text-body text-muted-foreground">
+              <T>Add actions declared by this checkout without editing them first.</T>
+            </p>
+          </MenuGroup>
+          <MenuSeparator />
+          {importableScripts.map((fileScript) => (
+            <MenuItem
+              key={`${fileScript.name} ${fileScript.command}`}
+              onClick={() => void importFileScript(fileScript)}
+            >
+              <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium">{fileScript.name}</div>
+                <div className="truncate font-mono text-muted-foreground">{fileScript.command}</div>
+              </div>
+            </MenuItem>
+          ))}
+        </MenuPopup>
+      </Menu>
+    ) : null;
   return (
     <SettingsSection
       id="project-actions"
-      title={gt`Actions`}
+      title={isEnvironmentScope ? gt`Default actions` : gt`Actions`}
+      description={
+        isEnvironmentScope
+          ? gt`Inherited by every project on this environment unless overridden.`
+          : undefined
+      }
       headerAction={
-        importableScripts.length > 0 ? (
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  id="import-scripts"
-                  size="xs"
-                  variant="secondary"
-                  disabled={saving || !canWriteSettings}
-                  type="button"
-                />
-              }
-            >
-              <FileDownIcon />
-              <T>Import from t3.json</T>
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuGroup>
-                <MenuGroupLabel>
-                  <T>Import from t3.json</T>
-                </MenuGroupLabel>
-                <p className="px-2 pb-2 text-pretty text-body text-muted-foreground">
-                  <T>Add actions declared by this checkout without editing them first.</T>
-                </p>
-              </MenuGroup>
-              <MenuSeparator />
-              {importableScripts.map((fileScript) => (
-                <MenuItem
-                  key={`${fileScript.name} ${fileScript.command}`}
-                  onClick={() => void importFileScript(fileScript)}
-                >
-                  <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium">{fileScript.name}</div>
-                    <div className="truncate font-mono text-muted-foreground">
-                      {fileScript.command}
-                    </div>
-                  </div>
-                </MenuItem>
-              ))}
-            </MenuPopup>
-          </Menu>
-        ) : null
+        importMenu && actionsLock.reason !== undefined ? (
+          <SettingsInertControl reason={actionsLock.reason}>{importMenu}</SettingsInertControl>
+        ) : (
+          importMenu
+        )
       }
     >
       {mixed ? (
@@ -174,17 +195,21 @@ export function ProjectActionsSettings() {
         <ProjectActionsList
           scripts={scripts}
           keybindings={keybindings}
-          disabled={saving || !canWriteSettings}
+          disabled={saving || !canWriteSettings || !actionsLock.writable}
           onEdit={(script) => setRequest(editorRequestForScript(script, keybindings))}
         />
       )}
       <SettingsRow
         serverScoped
-        settingKeys={["defaultProjectScripts"]}
+        settingKeys={ACTION_SETTING_KEYS}
         mixed={mixed}
         leading={<PlusIcon />}
         title={gt`Add action`}
-        description={gt`Runs in this checkout or its worktree, with an optional shortcut.`}
+        description={
+          isEnvironmentScope
+            ? gt`Runs in each project's checkout or worktree, with an optional shortcut.`
+            : gt`Runs in this checkout or its worktree, with an optional shortcut.`
+        }
         onResetOverride={() => void persist(() => null)}
         control={
           <Button
