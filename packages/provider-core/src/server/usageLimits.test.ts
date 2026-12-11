@@ -104,6 +104,24 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
   });
 
+  it("keeps a streamed window over a probed reading of a window that already reset", () => {
+    const streamed = {
+      checkedAt: "2026-09-03T14:00:30.000Z",
+      windows: [{ ...session, usedPercent: 0, resetsAt: "2026-09-03T19:00:00.000Z" }, weekly],
+    };
+    const probed = {
+      checkedAt: "2026-09-03T14:02:00.000Z",
+      windows: [
+        { ...session, usedPercent: 100 },
+        { ...weekly, usedPercent: 80 },
+      ],
+    };
+    expect(resolveUsageLimitsAfterProbe({ published: streamed, probed })).toEqual({
+      ...probed,
+      windows: [streamed.windows[0], { ...weekly, usedPercent: 80 }],
+    });
+  });
+
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {
     const failed = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
     const unsupported = { checkedAt, windows: [], unavailable: { reason: "unsupported" as const } };
