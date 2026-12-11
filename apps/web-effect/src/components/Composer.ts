@@ -4131,22 +4131,30 @@ const ComposerDef = Html.component({
     },
   },
   queries: {
-    settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    settings: {
+      query: LiveClientSettings,
+      args: ({ props }) => (props.onScreen === false ? undefined : {}),
+      restore: false,
+    },
     // apps/web's autoUpdateEnvironments: only while load balancing picks a draft's machine.
     updateMachines: {
       query: LiveUpdateMachines,
       args: ({ props }) =>
-        (props.autoBalanceUpdateEnvironments ?? []).length > 0 ? {} : undefined,
+        props.onScreen !== false && (props.autoBalanceUpdateEnvironments ?? []).length > 0
+          ? {}
+          : undefined,
       restore: false,
     },
     catalog: {
       query: LiveComposerCatalog,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
+      args: ({ props }) =>
+        props.onScreen === false ? undefined : { environmentId: props.environmentId },
       restore: false,
     },
     notices: {
       query: LiveComposerNotices,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
+      args: ({ props }) =>
+        props.onScreen === false ? undefined : { environmentId: props.environmentId },
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? ComposerMessage.ChangedNotices() : undefined,
@@ -4155,7 +4163,8 @@ const ComposerDef = Html.component({
     serverConfig: {
       query: LiveServerConfig,
       args: ({ model, props }) =>
-        model.usageLimits !== null || model.draft.trimStart().startsWith("/")
+        props.onScreen !== false &&
+        (model.usageLimits !== null || model.draft.trimStart().startsWith("/"))
           ? { environmentId: props.environmentId }
           : undefined,
       restore: false,
@@ -4164,8 +4173,10 @@ const ComposerDef = Html.component({
     environments: {
       query: LiveMentionableEnvironments,
       args: ({ model, props }) =>
-        activeTrigger(model.draft, model.cursor, model.dismissedTrigger, model.caretClosedTrigger)
-          ?.kind === "path" || model.annotations.some((record) => record.kind === "environment")
+        props.onScreen !== false &&
+        (activeTrigger(model.draft, model.cursor, model.dismissedTrigger, model.caretClosedTrigger)
+          ?.kind === "path" ||
+          model.annotations.some((record) => record.kind === "environment"))
           ? { environmentId: props.environmentId }
           : undefined,
       restore: false,
@@ -4175,6 +4186,7 @@ const ComposerDef = Html.component({
     runtimeModeLimits: {
       query: GetProviderRuntimeModeLimits,
       args: ({ model, props }) =>
+        props.onScreen !== false &&
         props.cwd.length > 0 &&
         (effectiveRuntimeMode(model, props) === "full-access" ||
           model.panel === "runtime" ||
@@ -4188,6 +4200,7 @@ const ComposerDef = Html.component({
       query: ListMentionablePullRequests,
       debounce: "180 millis",
       args: ({ model, props }) => {
+        if (props.onScreen === false) return undefined;
         const trigger = activeTrigger(
           model.draft,
           model.cursor,

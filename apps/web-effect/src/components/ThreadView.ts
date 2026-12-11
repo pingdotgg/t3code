@@ -1849,17 +1849,24 @@ const ThreadViewBase = Html.component({
     },
     config: {
       query: LiveServerConfig,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
+      args: ({ props }) =>
+        props.onScreen === false ? undefined : { environmentId: props.environmentId },
       restore: false,
     },
     worktreeSetup: {
       query: LiveWorktreeSetup,
-      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      args: ({ props }) =>
+        props.onScreen === false
+          ? undefined
+          : { environmentId: props.environmentId, threadId: props.threadId },
       restore: false,
     },
     childInputs: {
       query: LiveChildThreadInputs,
-      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      args: ({ props }) =>
+        props.onScreen === false
+          ? undefined
+          : { environmentId: props.environmentId, threadId: props.threadId },
       restore: false,
     },
     // A workflow thread's opening reads the parent's coordinator row; other threads never
@@ -1867,6 +1874,7 @@ const ThreadViewBase = Html.component({
     workflowParent: {
       query: LiveThreadSubagents,
       args: ({ props, queries }) => {
+        if (props.onScreen === false) return undefined;
         const opening = snapshotOf(queries.thread)?.meta.workflowOpening ?? null;
         return opening === null
           ? undefined
@@ -1879,6 +1887,7 @@ const ThreadViewBase = Html.component({
     checkout: {
       query: LiveVcsStatus,
       args: ({ props, queries }) => {
+        if (props.onScreen === false) return undefined;
         const local = localCheckoutOf(props, snapshotOf(queries.thread));
         return local === null ? undefined : { environmentId: props.environmentId, cwd: local.cwd };
       },
@@ -1888,6 +1897,7 @@ const ThreadViewBase = Html.component({
     gitAccess: {
       query: GetGitAccess,
       args: ({ props, queries }) =>
+        props.onScreen === false ||
         branchMismatchOf(props, snapshotOf(queries.thread), queries.checkout) === null
           ? undefined
           : { environmentId: props.environmentId },
@@ -3140,17 +3150,18 @@ const ThreadViewBase = Html.component({
       const keybindings = keybindingsOf(queries.config);
       const onScreen = props.onScreen !== false;
       return [
-        Subscription.make("floating-device", threadKeyOf(props), (key) =>
-          Stream.unwrap(
-            Effect.map(AtomRegistry.AtomRegistry, (registry) =>
-              AtomRegistry.toStream(registry, floatingDevicesAtom),
+        onScreen &&
+          Subscription.make("floating-device", threadKeyOf(props), (key) =>
+            Stream.unwrap(
+              Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+                AtomRegistry.toStream(registry, floatingDevicesAtom),
+              ),
+            ).pipe(
+              Stream.map((floating) => floating[key] ?? null),
+              Stream.changesWith((a, b) => a?.hostId === b?.hostId && a?.deviceId === b?.deviceId),
+              Stream.map((target) => ThreadViewMessage.ChangedFloatingDevice({ target })),
             ),
-          ).pipe(
-            Stream.map((floating) => floating[key] ?? null),
-            Stream.changesWith((a, b) => a?.hostId === b?.hostId && a?.deviceId === b?.deviceId),
-            Stream.map((target) => ThreadViewMessage.ChangedFloatingDevice({ target })),
           ),
-        ),
         // apps/web keeps a thread's "never" answer for every thread on the provider.
         snapshot?.meta.resumeCompactionDismissed === true &&
           Subscription.make(
@@ -3161,20 +3172,22 @@ const ThreadViewBase = Html.component({
                 resumeCompactionDismissal(props.environmentId, snapshot.detail.provider).set(true),
               ).pipe(Stream.drain),
           ),
-        Subscription.make("workspace-access", props.environmentId, (environmentId) =>
-          workspaceMoveAccess(environmentId).pipe(
-            Stream.map((access) => ThreadViewMessage.ReceivedWorkspaceAccess(access)),
+        onScreen &&
+          Subscription.make("workspace-access", props.environmentId, (environmentId) =>
+            workspaceMoveAccess(environmentId).pipe(
+              Stream.map((access) => ThreadViewMessage.ReceivedWorkspaceAccess(access)),
+            ),
           ),
-        ),
-        workspaceCheckSubscription(model, snapshot, props),
-        Subscription.make("operate-access", props.environmentId, (environmentId) =>
-          Stream.fromEffect(
-            Environments.sessionGrantsScopeOnceConnected(
-              environmentId,
-              AuthOrchestrationOperateScope,
-            ).pipe(Effect.map((granted) => ThreadViewMessage.ReceivedOperateAccess({ granted }))),
-          ).pipe(Stream.catchCause(() => Stream.empty)),
-        ),
+        onScreen && workspaceCheckSubscription(model, snapshot, props),
+        onScreen &&
+          Subscription.make("operate-access", props.environmentId, (environmentId) =>
+            Stream.fromEffect(
+              Environments.sessionGrantsScopeOnceConnected(
+                environmentId,
+                AuthOrchestrationOperateScope,
+              ).pipe(Effect.map((granted) => ThreadViewMessage.ReceivedOperateAccess({ granted }))),
+            ).pipe(Stream.catchCause(() => Stream.empty)),
+          ),
         onScreen &&
           Subscription.make("shortcut-context", props.threadId, (threadId) =>
             Stream.unwrap(
@@ -3519,37 +3532,38 @@ const ThreadViewBase = Html.component({
             TrackChatCanvas({}).pipe(Mount.map((fit) => ThreadViewMessage.ChangedCanvasFit(fit))),
           )
           .children(
-            renderHeader(h, m, model, {
-              // apps/web ChatHeader: a scratch project reads as "No project".
-              projectTitle: isScratchProject(
-                { workspaceRoot: h.props.cwd },
-                model.workspaceAccess?.scratchRoot,
-              )
-                ? m(msg("No project"))
-                : h.props.projectTitle,
-              projectIcon: h.props.projectIcon ?? null,
-              projectFaviconUrl: model.faviconUrl,
-              cwd: h.props.cwd,
-              title: detail?.title ?? h.props.fallbackThread?.title ?? m(msg("New thread")),
-              // Built only while open: each entry resolves snooze times and copy.
-              menuItems: model.titleMenuOpen
-                ? threadMenuEntries(
-                    h.props.fallbackThread ?? placeholderThread(detail?.title ?? ""),
-                    new Date(model.nowMs ?? Date.now()),
-                    m,
-                    menuAccess(model, snapshot, h.props, h.queries.config),
-                  )
-                : [],
-              parentThreadId: meta?.parentThreadId ?? null,
-              parentTitle: model.parentTitle,
-              linkOrigin: h.props.fallbackThread?.linkOrigin ?? null,
-              detailsOpen,
-              terminalOpen: h.props.terminalOpen,
-              rightPanelOpen: h.props.diffPanelOpen,
-              guestShare: meta?.guestShare ?? null,
-              nowMs: model.nowMs ?? Date.now(),
-              keybindings: keybindingsOf(h.queries.config),
-            }),
+            !hidden &&
+              renderHeader(h, m, model, {
+                // apps/web ChatHeader: a scratch project reads as "No project".
+                projectTitle: isScratchProject(
+                  { workspaceRoot: h.props.cwd },
+                  model.workspaceAccess?.scratchRoot,
+                )
+                  ? m(msg("No project"))
+                  : h.props.projectTitle,
+                projectIcon: h.props.projectIcon ?? null,
+                projectFaviconUrl: model.faviconUrl,
+                cwd: h.props.cwd,
+                title: detail?.title ?? h.props.fallbackThread?.title ?? m(msg("New thread")),
+                // Built only while open: each entry resolves snooze times and copy.
+                menuItems: model.titleMenuOpen
+                  ? threadMenuEntries(
+                      h.props.fallbackThread ?? placeholderThread(detail?.title ?? ""),
+                      new Date(model.nowMs ?? Date.now()),
+                      m,
+                      menuAccess(model, snapshot, h.props, h.queries.config),
+                    )
+                  : [],
+                parentThreadId: meta?.parentThreadId ?? null,
+                parentTitle: model.parentTitle,
+                linkOrigin: h.props.fallbackThread?.linkOrigin ?? null,
+                detailsOpen,
+                terminalOpen: h.props.terminalOpen,
+                rightPanelOpen: h.props.diffPanelOpen,
+                guestShare: meta?.guestShare ?? null,
+                nowMs: model.nowMs ?? Date.now(),
+                keybindings: keybindingsOf(h.queries.config),
+              }),
             model.customSnoozeOpen &&
               CustomSnoozeDialog(h, {
                 key: "custom-snooze",
