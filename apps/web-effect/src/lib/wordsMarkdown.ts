@@ -51,6 +51,7 @@ import {
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
+import { textDirection } from "@t3tools/shared/textDirection";
 
 import { LINK_HERE } from "../model.ts";
 import { I18n } from "../i18n/I18n.ts";
@@ -1265,8 +1266,11 @@ function decorateThreadLink(
     "aria-hidden": "true",
   });
   icon.setAttribute("class", "t3-chat-file-link-icon");
-  if (ownText) anchor.prepend(icon);
-  else anchor.replaceChildren(icon, title);
+  const label = document.createElement("span");
+  label.append(...(ownText ? anchor.childNodes : [title]));
+  const dir = textDirection(title);
+  if (dir !== undefined) label.dir = dir;
+  anchor.replaceChildren(icon, label);
 }
 
 function decorateLinks(node: HTMLElement, input: MarkdownInput, resolve: M) {

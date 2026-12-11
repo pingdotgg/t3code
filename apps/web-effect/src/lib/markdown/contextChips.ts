@@ -1,5 +1,6 @@
 import { PullRequestContextMetadata } from "@t3tools/contracts";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
+import { textDirection } from "@t3tools/shared/textDirection";
 import * as Schema from "effect/Schema";
 import {
   CircleDashed,
@@ -114,6 +115,8 @@ export function drawContextChips(node: ParentNode, chips: ReadonlyArray<Markdown
     text.className = CHIP_LABEL;
     text.dataset.slot = "context-chip-label";
     text.textContent = chip.displayLabel ?? label;
+    const dir = chip.kind === "thread" ? textDirection(text.textContent) : undefined;
+    if (dir !== undefined) text.dir = dir;
     element.append(chipIcon(chip), text);
     anchor.replaceWith(element);
   }

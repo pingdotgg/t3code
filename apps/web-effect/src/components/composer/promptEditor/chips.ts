@@ -8,6 +8,7 @@ import type {
 } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { fileDisplayName } from "@t3tools/shared/path";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { msg } from "gt-i18n";
 import {
   Bot,
@@ -382,7 +383,10 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
               : (CONTEXT_ICON[kind] ?? FileIcon),
           );
     if (record?.ariaLabel !== undefined) chip.setAttribute("aria-label", record.ariaLabel);
-    chip.append(glyph, el("span", `${CHIP_LABEL} max-w-72`, label));
+    const text = el("span", `${CHIP_LABEL} max-w-72`, label);
+    const dir = kind === "thread" ? textDirection(label) : undefined;
+    if (dir !== undefined) text.dir = dir;
+    chip.append(glyph, text);
     removableWhileReadOnly(chip);
     return chip;
   }
