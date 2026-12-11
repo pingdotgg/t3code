@@ -68,10 +68,10 @@ export function ProjectsSettings() {
         unavailable
       ) : (
         <SettingsPageContainer className="gap-6">
-          <ProjectActionsSettings />
           <SettingsScopeNotice inline target="project">
             {gt`Choose a project to manage its name, icon, checkouts and actions.`}
           </SettingsScopeNotice>
+          <ProjectActionsSettings />
         </SettingsPageContainer>
       )}
     </div>
