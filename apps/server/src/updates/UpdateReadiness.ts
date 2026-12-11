@@ -48,8 +48,8 @@ export interface UpdateReadinessResult {
 export interface UpdateCheckOptions {
   /**
    * The update has waited past its deadline. Idle time, terminals, devices, background work, and
-   * scheduled tasks stop counting; running or starting turns, recordings, and a question or
-   * sign-in the user may be answering still do.
+   * scheduled tasks stop counting; turns (including ones waiting on an approval or question),
+   * sign-ins, workflows, and recordings still do.
    */
   readonly overdue?: boolean;
   /**
@@ -111,7 +111,7 @@ const make = Effect.gen(function* () {
   });
 
   const runBlockers = Effect.fn("UpdateReadiness.runBlockers")(
-    function* (overdue: boolean, recentlyUsed: boolean) {
+    function* (overdue: boolean) {
       const blockers: Array<UpdateBlocker> = [];
       if (!overdue) {
         const background = yield* threadsIn("background-work");
@@ -122,10 +122,9 @@ const make = Effect.gen(function* () {
           });
         }
       }
+      // Never waived: a restart ends a sign-in in progress, and continuation cannot resume it.
       const waiting = yield* threadsIn("waiting-work");
-      // Past the deadline, a question or sign-in nobody has looked at for a while waits
-      // through the restart.
-      if (waiting > 0 && (!overdue || recentlyUsed)) {
+      if (waiting > 0) {
         blockers.push({
           kind: "waiting-work",
           detail: `${plural(waiting, "thread is", "threads are")} waiting for an answer.`,
@@ -222,7 +221,7 @@ const make = Effect.gen(function* () {
       const scheduled = overdue ? [] : yield* scheduledBlockers;
       const idleFor = yield* sinceLastUse;
       const recentlyUsed = Duration.isLessThan(idleFor, idlePeriod);
-      const runs = yield* runBlockers(overdue, recentlyUsed);
+      const runs = yield* runBlockers(overdue);
       const sessions = restart ? yield* sessionBlockers(overdue) : [];
       const blockers: Array<UpdateBlocker> = [
         ...(recentlyUsed && !overdue

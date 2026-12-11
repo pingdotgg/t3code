@@ -15210,5 +15210,5 @@
   "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
   "488894c9b68517b1": "Automatyczne aktualizacje",
   "da7f101b5fff35ed": "Tylko usługi w tle i aplikacja desktopowa mogą aktualizować się same.",
-  "41679e8bd7829b1e": "Instaluje aktualizacje, gdy nic nie działa, a aplikacja nie była używana przez 10 minut. Po 72 godzinach oczekiwania niedawne użycie i polecenia terminala nie wstrzymują już aktualizacji."
+  "d1b8b8bb723d2bdd": "Instaluje aktualizacje, gdy nic nie działa, a aplikacja nie była używana przez 10 minut. Po 72 godzinach oczekiwania niedawne użycie, polecenia terminala i zaplanowane zadania nie wstrzymują już aktualizacji, ale nigdy nie przerywa ona wątku, który pracuje lub czeka na zatwierdzenie, odpowiedź albo logowanie."
 }

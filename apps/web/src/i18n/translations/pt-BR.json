@@ -23289,7 +23289,7 @@
   "488894c9b68517b1": "Atualizações automáticas",
   "f15db006554159e9": "Redefinir atualizações automáticas para o padrão",
   "da7f101b5fff35ed": "Somente serviços em segundo plano e o app para desktop podem se atualizar sozinhos.",
-  "98b69bec6cc4bc3a": "Baixa atualizações em segundo plano e as instala quando nada está em execução e o app não é usado há 10 minutos. Após 72 horas de espera, uso recente, comandos de terminal e tarefas agendadas não seguram mais uma atualização. Threads interrompidos continuam depois.",
+  "5b0bc6dca0327e05": "Baixa atualizações em segundo plano e as instala quando nada está em execução e o app não é usado há 10 minutos. Após 72 horas de espera, uso recente, comandos de terminal e tarefas agendadas não seguram mais uma atualização, mas ela nunca interrompe um thread que esteja trabalhando ou aguardando uma aprovação, uma resposta ou um login. Threads interrompidos continuam depois.",
   "b70a451d295a71b9": "auto atualização automática segundo plano instalar reiniciar ocioso servidor app desktop",
   "47aad580579c1d43": ["T3 Code foi atualizado de ", ["from"], " para ", ["to"]]
 }

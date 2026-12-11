@@ -14156,5 +14156,5 @@
   "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
   "488894c9b68517b1": "Automatische Updates",
   "da7f101b5fff35ed": "Nur Hintergrunddienste und die Desktop-App können sich selbst aktualisieren.",
-  "41679e8bd7829b1e": "Updates installieren, wenn nichts läuft und die App 10 Minuten lang nicht benutzt wurde. Nach 72 Stunden Wartezeit halten kürzliche Nutzung und Terminalbefehle ein Update nicht mehr auf."
+  "d1b8b8bb723d2bdd": "Updates installieren, wenn nichts läuft und die App 10 Minuten lang nicht benutzt wurde. Nach 72 Stunden Wartezeit halten kürzliche Nutzung, Terminalbefehle und geplante Aufgaben ein Update nicht mehr auf, aber es unterbricht nie einen Thread, der arbeitet oder auf eine Freigabe, eine Antwort oder eine Anmeldung wartet."
 }

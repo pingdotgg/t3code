@@ -24915,7 +24915,7 @@
   "488894c9b68517b1": "Automatyczne aktualizacje",
   "f15db006554159e9": "Przywróć domyślne ustawienie automatycznych aktualizacji",
   "da7f101b5fff35ed": "Tylko usługi w tle i aplikacja desktopowa mogą aktualizować się same.",
-  "98b69bec6cc4bc3a": "Pobiera aktualizacje w tle i instaluje je, gdy nic nie działa, a aplikacja nie była używana przez 10 minut. Po 72 godzinach oczekiwania niedawne użycie, polecenia terminala i zaplanowane zadania nie wstrzymują już aktualizacji. Przerwane wątki są potem kontynuowane.",
+  "5b0bc6dca0327e05": "Pobiera aktualizacje w tle i instaluje je, gdy nic nie działa, a aplikacja nie była używana przez 10 minut. Po 72 godzinach oczekiwania niedawne użycie, polecenia terminala i zaplanowane zadania nie wstrzymują już aktualizacji, ale nigdy nie przerywa ona wątku, który pracuje lub czeka na zatwierdzenie, odpowiedź albo logowanie. Przerwane wątki są potem kontynuowane.",
   "b70a451d295a71b9": "auto automatyczna aktualizacja tło instalacja restart bezczynność serwer aplikacja desktopowa",
   "47aad580579c1d43": ["T3 Code zaktualizowano z ", ["from"], " do ", ["to"]]
 }

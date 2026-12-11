@@ -13960,5 +13960,5 @@
   "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
   "488894c9b68517b1": "Automatiska uppdateringar",
   "da7f101b5fff35ed": "Endast bakgrundstjänster och skrivbordsappen kan uppdatera sig själva.",
-  "41679e8bd7829b1e": "Installerar uppdateringar när inget körs och appen inte har använts på 10 minuter. Efter 72 timmars väntan håller inte längre nylig användning eller terminalkommandon tillbaka en uppdatering."
+  "d1b8b8bb723d2bdd": "Installerar uppdateringar när inget körs och appen inte har använts på 10 minuter. Efter 72 timmars väntan håller inte längre nylig användning, terminalkommandon eller schemalagda uppgifter tillbaka en uppdatering, men den avbryter aldrig en tråd som arbetar eller väntar på ett godkännande, ett svar eller en inloggning."
 }

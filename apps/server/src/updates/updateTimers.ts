@@ -16,7 +16,7 @@ const TIMERS = {
   firstPassDelay: Duration.minutes(2),
   passInterval: Duration.minutes(1),
   releaseCheckInterval: Duration.hours(1),
-  /** After this long waiting, only running turns, recordings, and fresh questions hold it back. */
+  /** After this long waiting, only threads, sign-ins, workflows, and recordings hold it back. */
   deferralDeadline: Duration.hours(72),
 };
 const FAST_TIMERS: typeof TIMERS = {

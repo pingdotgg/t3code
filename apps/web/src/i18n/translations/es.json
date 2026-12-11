@@ -23281,7 +23281,7 @@
   "488894c9b68517b1": "Actualizaciones automáticas",
   "f15db006554159e9": "Restablecer las actualizaciones automáticas al valor predeterminado",
   "da7f101b5fff35ed": "Solo los servicios en segundo plano y la app de escritorio pueden actualizarse solos.",
-  "98b69bec6cc4bc3a": "Descarga las actualizaciones en segundo plano y las instala cuando no hay nada en ejecución y la app no se ha usado durante 10 minutos. Tras 72 horas de espera, el uso reciente, los comandos de terminal y las tareas programadas ya no retienen una actualización. Los hilos interrumpidos continúan después.",
+  "5b0bc6dca0327e05": "Descarga las actualizaciones en segundo plano y las instala cuando no hay nada en ejecución y la app no se ha usado durante 10 minutos. Tras 72 horas de espera, el uso reciente, los comandos de terminal y las tareas programadas ya no retienen una actualización, pero nunca interrumpe un hilo que esté trabajando o esperando una aprobación, una respuesta o un inicio de sesión. Los hilos interrumpidos continúan después.",
   "b70a451d295a71b9": "auto actualización automática segundo plano instalar reiniciar inactivo servidor app escritorio",
   "47aad580579c1d43": ["T3 Code se actualizó de ", ["from"], " a ", ["to"]]
 }

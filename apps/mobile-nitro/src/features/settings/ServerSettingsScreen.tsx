@@ -938,7 +938,7 @@ function MaintenanceSections(props: {
           supportsAutomaticUpdates
             ? m(
                 msg(
-                  "Install updates when nothing is running and the app has not been used for 10 minutes. After 72 hours of waiting, recent use and terminal commands no longer hold an update back.",
+                  "Install updates when nothing is running and the app has not been used for 10 minutes. After 72 hours of waiting, recent use, terminal commands, and scheduled tasks no longer hold an update back, but it never interrupts a thread that is working or waiting for an approval, answer, or sign-in.",
                 ),
               )
             : m(msg("Only background services and the desktop app can update themselves.")),
