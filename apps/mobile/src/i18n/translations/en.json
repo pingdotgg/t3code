@@ -8095,6 +8095,7 @@
   "f5fc4bc69775b43d": "The connected environment did not report any projects.",
   "7c2012f984145017": "Create a task to start a new coding runtime in one of your connected projects.",
   "693b52d94887fcc3": "Microphone access is required for voice input. Allow access in your browser or system settings and try again.",
+  "a5f87c8cf33a6fcb": "No microphone found.",
   "32797e6594b78e39": "Voice transcription is still finishing. Try again shortly.",
   "e0296e22375fb2af": "Voice transcription is not available for this language.",
   "0065f3caf86e60a1": "Could not prepare voice transcription.",

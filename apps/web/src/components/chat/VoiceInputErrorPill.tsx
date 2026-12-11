@@ -22,6 +22,7 @@ const VOICE_ERROR_LABELS: Readonly<Record<VoiceInputErrorCode, string>> = {
   "no-speech": msg("No speech heard"),
   "microphone-failed": msg("Mic failed"),
   "microphone-disconnected": msg("Mic disconnected"),
+  "microphone-not-found": msg("No mic found"),
 };
 
 export function VoiceInputErrorPill(props: {

@@ -16,13 +16,8 @@ export const MICROPHONE_PERMISSION_ERROR = msg(
   "Microphone access is required for voice input. Allow access in your browser or system settings and try again.",
 );
 
-function isMicrophonePermissionError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "name" in error &&
-    error.name === "NotAllowedError"
-  );
+function errorName(error: unknown): unknown {
+  return typeof error === "object" && error !== null && "name" in error ? error.name : undefined;
 }
 
 export type VoiceInputPhase =
@@ -48,7 +43,8 @@ export type VoiceInputErrorCode =
   | "draft-changed"
   | "no-speech"
   | "microphone-failed"
-  | "microphone-disconnected";
+  | "microphone-disconnected"
+  | "microphone-not-found";
 
 export type VoiceInputState = {
   readonly phase: VoiceInputPhase;
@@ -450,14 +446,19 @@ export class VoiceInputController {
       this.dependencies.recorder.record();
       this.setState({ phase: "recording", error: null, errorAction: null });
     } catch (error) {
-      if (this.isCurrent(operationToken))
-        this.setError(
-          isMicrophonePermissionError(error)
-            ? this.text(MICROPHONE_PERMISSION_ERROR)
-            : this.text(msg("Could not start voice recording.")),
-          "retry",
-          isMicrophonePermissionError(error) ? "microphone-blocked" : "start-failed",
-        );
+      if (this.isCurrent(operationToken)) {
+        const name = errorName(error);
+        if (name === "NotAllowedError")
+          this.setError(this.text(MICROPHONE_PERMISSION_ERROR), "retry", "microphone-blocked");
+        else if (name === "NotFoundError")
+          this.setError(this.text(msg("No microphone found.")), "settings", "microphone-not-found");
+        else
+          this.setError(
+            this.text(msg("Could not start voice recording.")),
+            "retry",
+            "start-failed",
+          );
+      }
     } finally {
       if (sessionToken && this.sessionToken === sessionToken) {
         // Idle here is a failed start cancelled from inside `onStateChange`.
