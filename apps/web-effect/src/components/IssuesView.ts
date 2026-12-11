@@ -101,7 +101,6 @@ import {
   savedViewSelection,
   ViewEditor,
   type FilterGroup,
-  listCopyShortcut,
   listPanelShortcuts,
 } from "./pullRequest/listShared.ts";
 import {
@@ -735,17 +734,13 @@ export const IssuesView = Html.component({
         $.emit(IssuesEvents.RequestedOpenThread({ thread })),
     },
     subscriptions: ({ props, model }) => [
-      listCopyShortcut({
-        keybindings: props.keybindings,
-        panelShows: selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
-        pressed: IssuesMessage.PressedCopyReference(),
-      }),
       listPanelShortcuts({
         keybindings: props.keybindings,
         picked: selectedOf(routeOf({ props, model }).search) !== null,
         panelShows: selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
         toggled: IssuesMessage.ToggledRightPanel(),
         closed: IssuesMessage.ClosedPanelTab(),
+        copied: IssuesMessage.PressedCopyReference(),
       }),
       props.findRequest != null &&
         Subscription.make(

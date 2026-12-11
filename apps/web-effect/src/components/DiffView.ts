@@ -2258,14 +2258,20 @@ export const DiffViewNoDeps = Html.component({
             Stream.catch(() => Stream.empty),
           ),
         ),
-      // apps/web's thread.copyReference: the tab in front copies what it shows. Before the
-      // sidebar's listener, so a tab with nothing of its own leaves the thread to it.
+      // One capture-phase keydown Subscription, as a key runs one Stream. apps/web's "+" menu
+      // opens a surface with the letter it shows, before the kit menu's typeahead takes letters.
+      // Otherwise apps/web's thread.copyReference: the tab in front copies what it shows, before
+      // the sidebar's listener, so a tab with nothing of its own leaves the thread to it.
       props.onScreen !== false &&
-        props.open !== false &&
+        (model.addMenuOpen || props.open !== false) &&
         HtmlSubscription.onDocument(
           "keydown",
           (press) => {
-            if (press.defaultPrevented || press.composing) return undefined;
+            if (model.addMenuOpen) {
+              const kind = launcherShortcut({ ...press, modal: false }, addableKinds(props, model));
+              if (kind !== null) return DiffViewMessage.PickedAddSurface({ kind });
+            }
+            if (props.open === false || press.defaultPrevented || press.composing) return undefined;
             const command = resolveHandledCommand(press, COPY_REFERENCE_SHORTCUT, {
               keybindings: keybindingsOf(queries.config),
               context: chatShortcutContext(model.shortcutContext, null, { rightPanelOpen: true }),
@@ -2299,18 +2305,6 @@ export const DiffViewNoDeps = Html.component({
               : DiffViewMessage.PressedShortcut({ command });
           },
           { preventDefault: true },
-        ),
-      // apps/web's "+" menu opens a surface with the letter it shows. The kit menu's typeahead
-      // takes letters in its own listener, so this listens in the capture phase, before it.
-      model.addMenuOpen &&
-        props.onScreen !== false &&
-        HtmlSubscription.onDocument(
-          "keydown",
-          (press) => {
-            const kind = launcherShortcut({ ...press, modal: false }, addableKinds(props, model));
-            return kind === null ? undefined : DiffViewMessage.PickedAddSurface({ kind });
-          },
-          { capture: true, preventDefault: true },
         ),
       props.request != null &&
         Subscription.make(

@@ -395,32 +395,28 @@ export const PullRequestDetailPanel = Html.component({
           `disarm:${model.armed}`,
           Stream.fromEffect(Effect.sleep("3 seconds").pipe(Effect.as(Msg.PressedCancelConfirm()))),
         ),
-      // apps/web's copy-number shortcut works anywhere the pull request shows.
-      // On the pull requests page the panel is the page's right panel, so Cmd+Shift+C copies its
-      // link, as apps/web's PullRequestsPage; in a thread's panel the panel asks through
-      // `copyRequest`.
+      // apps/web's copy-number shortcut works anywhere the pull request shows. On the pull
+      // requests page the panel is the page's right panel, so Cmd+Shift+C also copies its link, as
+      // apps/web's PullRequestsPage; in a thread's panel the panel asks through `copyRequest`. One
+      // document keydown Subscription carries both, as a key runs one Stream.
       props.onScreen !== false &&
-        props.shortcutScope === undefined &&
         HtmlSubscription.onDocument(
           "keydown",
           (press) => {
             if (press.defaultPrevented || press.composing) return undefined;
-            const command = resolveHandledCommand(press, COPY_REFERENCE_SHORTCUT, {
-              keybindings: keybindingsOf(queries.config),
-              context: PAGE_SHORTCUT_CONTEXT,
-            });
-            if (command === null) return undefined;
-            return press.repeat ? Msg.HeldCopyReference() : Msg.RequestedCopyReference();
-          },
-          { preventDefault: true },
-        ),
-      props.onScreen !== false &&
-        HtmlSubscription.onDocument(
-          "keydown",
-          (press) => {
-            if (press.defaultPrevented || press.composing || press.repeat) return undefined;
+            const keybindings = keybindingsOf(queries.config);
+            if (
+              props.shortcutScope === undefined &&
+              resolveHandledCommand(press, COPY_REFERENCE_SHORTCUT, {
+                keybindings,
+                context: PAGE_SHORTCUT_CONTEXT,
+              }) !== null
+            ) {
+              return press.repeat ? Msg.HeldCopyReference() : Msg.RequestedCopyReference();
+            }
+            if (press.repeat) return undefined;
             return resolveHandledCommand(press, COPY_NUMBER_SHORTCUT, {
-              keybindings: keybindingsOf(queries.config),
+              keybindings,
               context:
                 props.shortcutScope === undefined
                   ? PAGE_SHORTCUT_CONTEXT

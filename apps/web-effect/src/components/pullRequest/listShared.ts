@@ -835,44 +835,31 @@ export function ListPanel<M, C extends View.Children<M>>(
       input.children,
     );
 }
-/** apps/web's list pages' `thread.copyReference`: the right panel's item link, while it shows. */
-export const listCopyShortcut = <Pressed>(input: {
-  readonly keybindings: ResolvedKeybindingsConfig | undefined;
-  readonly panelShows: boolean;
-  readonly pressed: Pressed;
-}) =>
-  input.panelShows &&
-  HtmlSubscription.onDocument(
-    "keydown",
-    (press) => {
-      if (press.defaultPrevented || press.composing || press.repeat) return undefined;
-      return resolveHandledCommand(press, COPY_REFERENCE_COMMAND, {
-        keybindings: input.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
-        context: { ...PAGE_SHORTCUT_CONTEXT, rightPanelOpen: true },
-      }) === null
-        ? undefined
-        : input.pressed;
-    },
-    { preventDefault: true },
-  );
-const COPY_REFERENCE_COMMAND: ReadonlySet<string> = new Set(["thread.copyReference"]);
 
 /**
  * apps/web's list-page right-panel keys: `rightPanel.toggle` hides or shows the picked row's
  * panel, and `rightPanel.close` closes it only while it shows, so the key keeps its browser default
  * otherwise. App leaves both to these pages.
  */
-export const listPanelShortcuts = <Toggled, Closed>(input: {
+export const listPanelShortcuts = <Toggled, Closed, Copied = never>(input: {
   readonly keybindings: ResolvedKeybindingsConfig | undefined;
   /** A row is picked, so there is a panel to toggle. */
   readonly picked: boolean;
   readonly panelShows: boolean;
   readonly toggled: Toggled;
   readonly closed: Closed;
+  /** apps/web's list pages: Cmd+Shift+C copies the shown panel's link. */
+  readonly copied?: Copied;
 }) => {
   if (!input.picked) return false;
   const handled: ReadonlySet<string> = new Set(
-    input.panelShows ? ["rightPanel.toggle", "rightPanel.close"] : ["rightPanel.toggle"],
+    input.panelShows
+      ? [
+          "rightPanel.toggle",
+          "rightPanel.close",
+          ...(input.copied === undefined ? [] : ["thread.copyReference"]),
+        ]
+      : ["rightPanel.toggle"],
   );
   return HtmlSubscription.onDocument(
     "keydown",
@@ -884,7 +871,10 @@ export const listPanelShortcuts = <Toggled, Closed>(input: {
         context: { ...PAGE_SHORTCUT_CONTEXT, rightPanelOpen: input.panelShows },
       });
       if (command === null || isShortcutBlockedByOpenLayer(command)) return undefined;
-      return command === "rightPanel.close" ? (input.closed as Toggled | Closed) : input.toggled;
+      if (command === "thread.copyReference") return input.copied as Toggled | Closed | Copied;
+      return command === "rightPanel.close"
+        ? (input.closed as Toggled | Closed | Copied)
+        : input.toggled;
     },
     { preventDefault: true },
   );
