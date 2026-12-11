@@ -119,7 +119,7 @@ export function ProjectSandboxSettings() {
                 ) : null}
                 {profiles.map((profile) => (
                   <SelectItem key={profile.name} value={profile.name}>
-                    {profile.name} ({profile.provider})
+                    {profile.provider ? `${profile.name} (${profile.provider})` : profile.name}
                   </SelectItem>
                 ))}
               </SelectPopup>

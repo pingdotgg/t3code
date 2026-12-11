@@ -617,7 +617,7 @@ function HostSandboxes(props: {
                       ...healthyProfiles.map((profile) => ({
                         id: profile.name,
                         title: profile.name,
-                        subtitle: profile.provider,
+                        ...(profile.provider ? { subtitle: profile.provider } : {}),
                         state:
                           defaultProfileOverride === profile.name
                             ? ("on" as const)
@@ -746,7 +746,7 @@ function ProfileRow(props: {
   const content = {
     label: profile.name,
     description: [
-      profile.provider,
+      ...(profile.provider ? [profile.provider] : []),
       gt`${plural(
         { count },
         { one: part`${{ count }} sandbox`, other: part`${{ count }} sandboxes` },

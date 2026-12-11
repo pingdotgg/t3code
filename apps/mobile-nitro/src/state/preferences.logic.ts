@@ -14,6 +14,11 @@ import {
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_USAGE_PAGE_PREFERENCES,
+  UsagePagePreferences,
+  decodeUsagePagePreferences,
+} from "@t3tools/client-runtime/usage-preferences";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
@@ -292,6 +297,7 @@ const Preferences = Schema.Struct({
   streamingHapticsEnabled: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
+  usagePagePreferences: UsagePagePreferences,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -338,6 +344,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   liveActivitiesEnabled: true,
   streamingHapticsEnabled: false,
   usageLimitsShowUsed: false,
+  usagePagePreferences: DEFAULT_USAGE_PAGE_PREFERENCES,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -526,6 +533,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.usageLimitsShowUsed,
       DEFAULT_PREFERENCES.usageLimitsShowUsed,
     ),
+    usagePagePreferences: decodeUsagePagePreferences(record.usagePagePreferences),
   };
 }
 

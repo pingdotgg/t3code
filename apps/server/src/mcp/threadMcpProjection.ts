@@ -2,6 +2,7 @@ import {
   idleCompactionOf,
   latestProviderTurnForAttempt,
   liveQuestionRequestIds,
+  orchestratorMcpThreadReadOnly,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -11,7 +12,6 @@ import {
   type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadTimelineItem,
-  orchestratorMcpThreadReadOnly,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";

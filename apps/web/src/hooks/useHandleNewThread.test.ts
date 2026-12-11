@@ -35,6 +35,7 @@ const testState = vi.hoisted(() => {
   let draftHasExplicitModelPick = false;
   let sandboxEnvironmentIds = new Set<string>();
   let lastUsedNonSandboxEnvironmentId: string | null = null;
+  let activeSandboxDispatches = new Set<string>();
   const router = {
     state: {
       location: { href: "/" },
@@ -110,6 +111,13 @@ const testState = vi.hoisted(() => {
     setLastUsedNonSandboxEnvironmentId(environmentId: string | null) {
       lastUsedNonSandboxEnvironmentId = environmentId;
     },
+    get activeSandboxDispatches() {
+      return activeSandboxDispatches;
+    },
+    setActiveSandboxDispatch(draftId: string, active: boolean) {
+      if (active) activeSandboxDispatches.add(draftId);
+      else activeSandboxDispatches.delete(draftId);
+    },
     pickModelInDraft() {
       draftHasExplicitModelPick = true;
     },
@@ -136,6 +144,7 @@ const testState = vi.hoisted(() => {
       draftHasExplicitModelPick = false;
       sandboxEnvironmentIds = new Set<string>();
       lastUsedNonSandboxEnvironmentId = null;
+      activeSandboxDispatches = new Set<string>();
       draftSession = {
         environmentId: "environment-ssh",
         projectId: "project-remote",
@@ -203,7 +212,8 @@ vi.mock("@t3tools/client-runtime/environment", () => ({
   scopeProjectRef: (environmentId: string, projectId: string) => ({ environmentId, projectId }),
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
 }));
-vi.mock("@t3tools/contracts", () => ({
+vi.mock("@t3tools/contracts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/contracts")>()),
   DEFAULT_RUNTIME_MODE: "default",
   DEFAULT_SERVER_SETTINGS: {},
 }));
@@ -241,6 +251,14 @@ vi.mock("react", () => ({
 vi.mock("../components/Sidebar.logic", () => ({
   orderItemsByPreferredIds: ({ items }: { items: unknown[] }) => items,
 }));
+vi.mock("../components/chat/providerSignIn.logic", () => ({
+  hasPeerFallbackModels: () => false,
+  providerNeedsSignInBeforeSend: () => false,
+  withPeerFallbackModels: <T>(models: T) => models,
+}));
+vi.mock("../components/chat/sandboxDispatchStore", () => ({
+  hasActiveSandboxDispatch: (ownerKey: string) => testState.activeSandboxDispatches.has(ownerKey),
+}));
 vi.mock("../composerDraftStore", () => {
   const useComposerDraftStore = Object.assign(() => null, {
     getState: () => testState.draftStore,
@@ -256,7 +274,10 @@ vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
   hasExplicitComposerModelSelection: () => testState.draftHasExplicitModelPick,
   resolveNewThreadModelSelectionOverride: () => ({ instanceId: "codex", model: "project-model" }),
 }));
-vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
+vi.mock("../providerInstances", () => ({
+  resolveDefaultProviderModelSelection: () => null,
+  resolveProjectDefaultProviderModelSelection: () => null,
+}));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
   readT3ProjectFile: () => testState.projectFileRead,
   peekT3ProjectFile: () => undefined,
@@ -383,6 +404,33 @@ describe("useNewThreadHandler", () => {
     expect(testState.draftStore.setPrompt).toHaveBeenCalledWith(
       "draft-open",
       "Read the playbook. ",
+    );
+  });
+
+  it("opens a new draft instead of reusing an empty draft with an active sandbox dispatch", async () => {
+    const dispatchingDraft = {
+      draftId: "draft-existing",
+      environmentId: "environment-ssh",
+      promotedTo: null,
+      threadId: "thread-existing",
+      sandboxTarget: { mode: "new" as const },
+    };
+    testState.reset(dispatchingDraft);
+    testState.openEmptyDraft(dispatchingDraft.draftId);
+    testState.setActiveSandboxDispatch(dispatchingDraft.draftId, true);
+
+    const opened = await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+
+    expect(opened?.draftId).toBe("draft-delayed");
+    expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      expect.anything(),
+      "draft-delayed",
+      expect.anything(),
     );
   });
 });

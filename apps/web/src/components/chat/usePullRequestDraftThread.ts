@@ -20,6 +20,7 @@ import {
   DraftId,
 } from "../../composerDraftStore";
 import { openPullRequestThreadDialog } from "./ChatOverlayHosts";
+import { hasActiveSandboxDispatch } from "./sandboxDispatchStore";
 interface PullRequestDraftThreadInput {
   readonly routeKind: "server" | "draft";
   readonly draftId: DraftId | null;
@@ -80,7 +81,7 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
       projectGroupingSettings,
     );
     const storedDraftSession = getDraftSessionByLogicalProjectKey(logicalProjectKey);
-    if (storedDraftSession) {
+    if (storedDraftSession && !hasActiveSandboxDispatch(storedDraftSession.draftId)) {
       setDraftThreadContext(storedDraftSession.draftId, input);
       setLogicalProjectDraftThreadId(
         logicalProjectKey,
@@ -101,7 +102,12 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
     }
 
     const activeDraftSession = routeKind === "draft" && draftId ? getDraftSession(draftId) : null;
-    if (!isServerThread && activeDraftSession?.logicalProjectKey === logicalProjectKey && draftId) {
+    if (
+      !isServerThread &&
+      activeDraftSession?.logicalProjectKey === logicalProjectKey &&
+      draftId &&
+      !hasActiveSandboxDispatch(draftId)
+    ) {
       setDraftThreadContext(draftId, input);
       setLogicalProjectDraftThreadId(logicalProjectKey, activeProjectRef, draftId, {
         threadId: activeDraftSession.threadId,

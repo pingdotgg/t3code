@@ -9,6 +9,7 @@ import {
   type SandboxEntry,
   SandboxOperationError,
   type SandboxProfileInfo,
+  type SandboxProfileProvider,
   type SandboxProfileSetting,
   type SandboxProfileSettingChange,
   type SandboxPublishedUrl,
@@ -394,6 +395,7 @@ export function parseProfileHistory(stdout: string): ReadonlyArray<SandboxProfil
 
 const SANDBOX_NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 const PROFILE_NAME_RE = /^[a-z][a-z0-9-]{0,19}$/;
+const SANDBOX_PROVIDER_NAME_RE = /^[a-z][a-z0-9._-]{0,63}$/;
 
 export function validateSandboxName(name: string): string | null {
   const trimmed = name.trim();
@@ -404,6 +406,29 @@ export function validateProfileName(name: string): string | null {
   const trimmed = name.trim();
   if (trimmed === "defaults") return null;
   return PROFILE_NAME_RE.test(trimmed) ? trimmed : null;
+}
+
+export function validateSandboxProviderName(provider: string): string | null {
+  const trimmed = provider.trim();
+  return SANDBOX_PROVIDER_NAME_RE.test(trimmed) ? trimmed : null;
+}
+
+export function mergeSandboxProviders(
+  ...groups: ReadonlyArray<ReadonlyArray<SandboxProfileProvider>>
+): ReadonlyArray<SandboxProfileProvider> {
+  const byName = new Map<string, SandboxProfileProvider>();
+  for (const group of groups) {
+    for (const candidate of group) {
+      const name = candidate.name.trim();
+      if (!name) continue;
+      const description = candidate.description.trim() || name;
+      const existing = byName.get(name);
+      if (!existing || (existing.description === existing.name && description !== name)) {
+        byName.set(name, { name, description });
+      }
+    }
+  }
+  return Array.from(byName.values());
 }
 
 export function generateSandboxName(
@@ -440,6 +465,32 @@ export function inferRepoDirname(repoUrl?: string | null): string | null {
   return last;
 }
 
+const JsonProviderEntrySchema = Schema.Union([
+  Schema.String,
+  Schema.Struct({
+    name: Schema.String,
+    description: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+]);
+
+function normalizeProviderEntries(
+  entries: ReadonlyArray<typeof JsonProviderEntrySchema.Type> | undefined,
+): ReadonlyArray<SandboxProfileProvider> {
+  if (!entries) return [];
+  const normalized: Array<SandboxProfileProvider> = [];
+  for (const entry of entries) {
+    if (typeof entry === "string") {
+      const name = entry.trim();
+      if (name) normalized.push({ name, description: name });
+      continue;
+    }
+    const name = entry.name.trim();
+    if (!name) continue;
+    normalized.push({ name, description: entry.description?.trim() || name });
+  }
+  return normalized;
+}
+
 const JsonProfileEntrySchema = Schema.Struct({
   name: Schema.String,
   provider: Schema.optional(Schema.NullOr(Schema.String)),
@@ -453,15 +504,14 @@ const JsonProfileEntrySchema = Schema.Struct({
   state: Schema.optional(Schema.NullOr(Schema.String)),
   shared: Schema.optional(Schema.Boolean),
   error: Schema.optional(Schema.NullOr(Schema.String)),
-  providers: Schema.optional(
-    Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String })),
-  ),
+  providers: Schema.optional(Schema.Array(JsonProviderEntrySchema)),
 });
 
 const decodeProfileListJson = decodeJsonResult(
   Schema.Struct({
     defaultProfile: Schema.NullOr(Schema.String),
     profiles: Schema.Array(JsonProfileEntrySchema),
+    providers: Schema.optional(Schema.Array(JsonProviderEntrySchema)),
   }),
 );
 
@@ -469,37 +519,50 @@ const decodeProfileListJson = decodeJsonResult(
 export function parseProfileListOutput(stdout: string): {
   readonly defaultProfile: string | null;
   readonly profiles: ReadonlyArray<SandboxProfileInfo>;
+  readonly providers: ReadonlyArray<SandboxProfileProvider>;
 } {
   const decoded = decodeProfileListJson(stdout.trim());
-  if (Result.isFailure(decoded)) return { defaultProfile: null, profiles: [] };
+  if (Result.isFailure(decoded)) return { defaultProfile: null, profiles: [], providers: [] };
   const value = decoded.success;
+  const providerGroups: Array<ReadonlyArray<SandboxProfileProvider>> = [];
+  const topLevelProviders = normalizeProviderEntries(value.providers);
+  if (topLevelProviders.length > 0) {
+    providerGroups.push(topLevelProviders);
+  }
+  const profiles = value.profiles.map((profile) => {
+    const plugins = (profile.plugins ?? []).map((plugin) => plugin.trim()).filter(Boolean);
+    const normalizedProfileProviders = normalizeProviderEntries(profile.providers);
+    if (normalizedProfileProviders.length > 0) {
+      providerGroups.push(normalizedProfileProviders);
+    } else {
+      const bareProvider = validateSandboxProviderName(profile.provider ?? "");
+      if (bareProvider) {
+        providerGroups.push([{ name: bareProvider, description: bareProvider }]);
+      }
+    }
+    return {
+      name: profile.name,
+      provider: profile.provider ?? "",
+      sandboxCount: Math.max(0, Math.trunc(profile.sandboxCount ?? profile.sandboxes ?? 0)),
+      plugins,
+      isDefault:
+        profile.isDefault ??
+        (value.defaultProfile !== null && profile.name === value.defaultProfile),
+      source: profile.source ?? profile.fromRepo ?? null,
+      shared: profile.shared ?? Boolean(profile.state),
+      hasT3Plugin: plugins.includes("t3"),
+      hasSshPlugin: plugins.includes("ssh"),
+      hasTailscalePlugin: plugins.includes("tailscale"),
+      ...(plugins.includes("s3") ? { hasS3Plugin: true } : {}),
+      ...(profile.defaultRepo !== undefined ? { defaultRepo: profile.defaultRepo } : {}),
+      ...(normalizedProfileProviders.length > 1 ? { providers: normalizedProfileProviders } : {}),
+      ...(profile.error !== undefined ? { error: profile.error } : {}),
+    };
+  });
   return {
     defaultProfile: value.defaultProfile,
-    profiles: value.profiles.map((profile) => {
-      const plugins = (profile.plugins ?? []).map((plugin) => plugin.trim()).filter(Boolean);
-      return {
-        name: profile.name,
-        provider: profile.provider ?? "",
-        sandboxCount: Math.max(0, Math.trunc(profile.sandboxCount ?? profile.sandboxes ?? 0)),
-        plugins,
-        isDefault:
-          profile.isDefault ??
-          (value.defaultProfile !== null && profile.name === value.defaultProfile),
-        source: profile.source ?? profile.fromRepo ?? null,
-        shared: profile.shared ?? Boolean(profile.state),
-        hasT3Plugin: plugins.includes("t3"),
-        hasSshPlugin: plugins.includes("ssh"),
-        hasTailscalePlugin: plugins.includes("tailscale"),
-        ...(plugins.includes("s3") ? { hasS3Plugin: true } : {}),
-        ...(profile.defaultRepo !== undefined ? { defaultRepo: profile.defaultRepo } : {}),
-        ...(profile.providers && profile.providers.length > 1
-          ? {
-              providers: profile.providers.map(({ name, description }) => ({ name, description })),
-            }
-          : {}),
-        ...(profile.error !== undefined ? { error: profile.error } : {}),
-      };
-    }),
+    profiles,
+    providers: mergeSandboxProviders(...providerGroups),
   };
 }
 
@@ -604,6 +667,7 @@ export function parseSandboxListOutput(
     const hasSshPlugin = profileInfo?.hasSshPlugin ?? false;
     const hasS3Plugin = Boolean(profileInfo?.hasS3Plugin || entry.s3EnvironmentId);
     const urls = normalizeSandboxPublishedUrls(entry.gateway, entry.urls);
+    const provider = present(entry.provider);
     return {
       name: entry.name,
       profile: entry.profile,
@@ -620,7 +684,7 @@ export function parseSandboxListOutput(
       hasT3Plugin: profileInfo?.hasT3Plugin ?? false,
       hasSshPlugin,
       ...(hasS3Plugin ? { hasS3Plugin: true } : {}),
-      ...(entry.provider ? { provider: entry.provider } : {}),
+      ...(provider ? { provider } : {}),
       ...(entry.s3EnvironmentId ? { s3EnvironmentId: entry.s3EnvironmentId } : {}),
       ...(entry.tags && Object.keys(entry.tags).length > 0 ? { tags: { ...entry.tags } } : {}),
       ...(urls.length > 0 ? { urls } : {}),
@@ -652,7 +716,13 @@ export function classifyEnsureLogLine(
   if (lower.includes("waking") || lower.includes("resuming")) {
     return { stage: "waking", message: "Waking sandbox…" };
   }
-  if (lower.includes("creat") || lower.includes("building") || lower.includes("image")) {
+  if (
+    lower.includes("creat") ||
+    lower.includes("building") ||
+    lower.includes("image") ||
+    lower.includes("provision") ||
+    lower.includes("schedul")
+  ) {
     return { stage: "creating", message: "Creating sandbox…" };
   }
   if (mode === "new" && lower.includes("starting")) {

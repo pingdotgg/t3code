@@ -759,9 +759,13 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const statusColor =
     tone.status ??
     (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
+  const layout = outline?.differences.layout ?? context.rowLayout;
+  const statusNameHidden = (["top", "middle", "bottom", "hidden"] as const).some((line) =>
+    layout[line].some((token) => token.id === "time" && token.form === "compact"),
+  );
   return (
     <ThreadRowLines
-      layout={outline?.differences.layout ?? context.rowLayout}
+      layout={layout}
       content={{
         tone,
         environmentId: thread.environmentId,
@@ -822,17 +826,19 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               color={statusColor}
               opacity={fadeOpacity}
             />
-            <Text
-              fontSize={13}
-              fontWeight="bold"
-              color={statusColor}
-              layout={MARGIN_LEFT_4_LAYOUT}
-              style={fadeStyle}
-            >
-              {card.showsWoke
-                ? m(msg({ context: "thread came back from snooze" })`Woke`)
-                : m(card.entry!.label)}
-            </Text>
+            {statusNameHidden ? null : (
+              <Text
+                fontSize={13}
+                fontWeight="bold"
+                color={statusColor}
+                layout={MARGIN_LEFT_4_LAYOUT}
+                style={fadeStyle}
+              >
+                {card.showsWoke
+                  ? m(msg({ context: "thread came back from snooze" })`Woke`)
+                  : m(card.entry!.label)}
+              </Text>
+            )}
             {card.showsTimer ? (
               <View layout={MARGIN_LEFT_4_LAYOUT}>
                 <Duration

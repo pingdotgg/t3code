@@ -382,22 +382,33 @@ async function ensureAndPrepareSandbox(input: {
     !hasControlPlane && sourceProject && sourceProject.environmentId === environmentId
       ? sourceProject.workspaceRoot
       : undefined;
+  const rawNewProvider =
+    sandboxTarget.mode === "new" ? sandboxTarget.provider?.trim() || undefined : undefined;
+  const needsCachedStatus =
+    (sandboxTarget.mode === "existing" &&
+      !sandboxTarget.profile &&
+      Boolean(sandboxTarget.sandboxName)) ||
+    Boolean(rawNewProvider);
+  const cachedSandboxStatus = needsCachedStatus
+    ? ((localProjectCwd
+        ? selectEnvironmentQueryData(
+            appAtomRegistry.get(
+              sandboxEnvironment.status({
+                environmentId,
+                input: { projectCwd: localProjectCwd },
+              }),
+            ),
+          )
+        : undefined) ??
+      selectEnvironmentQueryData(
+        appAtomRegistry.get(sandboxEnvironment.status({ environmentId, input: {} })),
+      ))
+    : undefined;
   const cachedExistingProfile =
     sandboxTarget.mode === "existing" && !sandboxTarget.profile && sandboxTarget.sandboxName
-      ? ((localProjectCwd
-          ? selectEnvironmentQueryData(
-              appAtomRegistry.get(
-                sandboxEnvironment.status({
-                  environmentId,
-                  input: { projectCwd: localProjectCwd },
-                }),
-              ),
-            )?.sandboxes.find((candidate) => candidate.name === sandboxTarget.sandboxName)?.profile
-          : undefined) ??
-        selectEnvironmentQueryData(
-          appAtomRegistry.get(sandboxEnvironment.status({ environmentId, input: {} })),
-        )?.sandboxes.find((candidate) => candidate.name === sandboxTarget.sandboxName)?.profile ??
-        null)
+      ? (cachedSandboxStatus?.sandboxes.find(
+          (candidate) => candidate.name === sandboxTarget.sandboxName,
+        )?.profile ?? null)
       : null;
   const resolvedProfile =
     sandboxTarget.profile ||
@@ -405,12 +416,25 @@ async function ensureAndPrepareSandbox(input: {
     (sandboxTarget.mode === "new"
       ? resolvedProjectSettings?.sandboxProfile?.trim() || readSandboxDefaultProfileOverride()
       : null);
+  const resolvedProfileProviders = resolvedProfile
+    ? cachedSandboxStatus?.profiles.find((candidate) => candidate.name === resolvedProfile)
+        ?.providers
+    : cachedSandboxStatus?.profiles.find((candidate) => candidate.isDefault)?.providers;
+  const resolvedProvider =
+    rawNewProvider &&
+    (!resolvedProfileProviders ||
+      resolvedProfileProviders.length <= 1 ||
+      (resolvedProfileProviders.some((candidate) => candidate.name === rawNewProvider) &&
+        rawNewProvider !== resolvedProfileProviders[0]?.name))
+      ? rawNewProvider
+      : undefined;
   const ensureEvent = await streamSandboxEnsure({
     environmentId,
     rpcInput: {
       mode: sandboxTarget.mode,
       ...(sandboxTarget.sandboxName ? { name: sandboxTarget.sandboxName } : {}),
       ...(resolvedProfile ? { profile: resolvedProfile } : {}),
+      ...(resolvedProvider ? { provider: resolvedProvider } : {}),
       ...(localProjectCwd ? { projectCwd: localProjectCwd } : {}),
       ...(sandboxTarget.mode === "new" && (sandboxTarget.repoUrl ?? repoUrl)
         ? { repo: sandboxTarget.repoUrl ?? repoUrl }
@@ -750,10 +774,19 @@ async function dispatchPreparedPromptToSandbox(input: {
 
   entry.queuedPayload = null;
   releaseDraftAttachments(payload.attachments);
-  setDraftSandboxTargetInStore(draftTarget, { mode: "local" });
+  const threadRef = scopeThreadRef(prepared.environmentId, targetThreadId);
+  const store = useComposerDraftStore.getState();
+  const promotedDraft =
+    typeof draftTarget === "string" && store.getDraftSession(draftTarget) !== null;
+  if (promotedDraft) {
+    const hasFollowUpDraft = composerDraftHasUserContent(store.getComposerDraft(draftTarget));
+    store.markDraftThreadPromoting(draftTarget, threadRef);
+    store.finalizePromotedDraftThread(draftTarget, { transferComposer: hasFollowUpDraft });
+  } else {
+    setDraftSandboxTargetInStore(draftTarget, { mode: "local" });
+  }
   updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
 
-  const threadRef = scopeThreadRef(prepared.environmentId, targetThreadId);
   if (entry.isActiveOwner() && entry.liveNavigate) {
     if (resolvedModel.fallbackNotice) {
       toastManager.add({
@@ -765,6 +798,7 @@ async function dispatchPreparedPromptToSandbox(input: {
     await entry.liveNavigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
+      ...(promotedDraft ? { replace: true } : {}),
     });
   } else {
     toastManager.add(

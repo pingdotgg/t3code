@@ -137,7 +137,7 @@ interface SharedThreadRecord {
 
 export interface SharedSessionsStatus {
   readonly enabled: boolean;
-  readonly backend?: "modal-volume" | "sbx-sessions";
+  readonly backend?: "shared-volume" | "sbx-sessions" | "modal-volume";
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: typeof TrimmedNonEmptyString.Type;
@@ -1057,7 +1057,7 @@ const make = Effect.gen(function* () {
           uploaded: parsed?.uploaded ?? [],
           downloaded: parsed?.downloaded ?? [],
           reloaded: parsed?.reloaded ?? [],
-          message: "Synced shared sessions with Modal volume.",
+          message: "Synced shared sessions with shared volume.",
         } satisfies SandboxSyncSessionsResult;
       }),
     );
@@ -1230,7 +1230,7 @@ const make = Effect.gen(function* () {
     const manifests = yield* listAllManifests(mode.dir);
     return {
       enabled: true,
-      backend: "modal-volume",
+      // Omit `backend` in volume mode for wire compatibility with clients only accepting `"modal-volume"` or `"sbx-sessions"`.
       environments: manifests.map((manifest) => ({
         environmentId: manifest.environmentId,
         label: TrimmedNonEmptyString.make(normalizeLabel(manifest.label) ?? manifest.environmentId),

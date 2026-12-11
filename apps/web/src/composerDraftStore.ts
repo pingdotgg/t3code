@@ -3,6 +3,7 @@ import {
   composerImageDedupKey,
   rememberComposerImageBytes,
 } from "./components/chat/composerAttachmentFiles";
+import { hasActiveSandboxDispatch } from "./components/chat/sandboxDispatchStore";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
   ResponseContextRecord,
@@ -429,6 +430,7 @@ export type DraftSandboxMode = typeof DraftSandboxModeSchema.Type;
 const DraftSandboxTargetSchema = Schema.Struct({
   mode: DraftSandboxModeSchema,
   profile: Schema.optionalKey(Schema.String),
+  provider: Schema.optionalKey(Schema.String),
   sandboxName: Schema.optionalKey(Schema.String),
   repoUrl: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
@@ -438,6 +440,7 @@ const DraftSandboxTargetSchema = Schema.Struct({
 export interface DraftSandboxTarget {
   readonly mode: DraftSandboxMode;
   readonly profile?: string;
+  readonly provider?: string;
   readonly sandboxName?: string;
   readonly repoUrl?: string;
   readonly branch?: string;
@@ -706,7 +709,10 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
   ) => void;
   markDraftThreadPromoting: (threadRef: ComposerThreadTarget, promotedTo?: ScopedThreadRef) => void;
-  finalizePromotedDraftThread: (threadRef: ComposerThreadTarget) => void;
+  finalizePromotedDraftThread: (
+    threadRef: ComposerThreadTarget,
+    options?: { readonly transferComposer?: boolean },
+  ) => void;
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
@@ -1903,9 +1909,11 @@ function normalizeDraftSandboxTarget(candidate: unknown): DraftSandboxTarget | u
   if (raw.mode !== "local" && raw.mode !== "new" && raw.mode !== "existing") {
     return undefined;
   }
+  const provider = typeof raw.provider === "string" ? raw.provider.trim() : "";
   const normalized: DraftSandboxTarget = {
     mode: raw.mode,
     ...(typeof raw.profile === "string" && raw.profile.length > 0 ? { profile: raw.profile } : {}),
+    ...(provider.length > 0 ? { provider } : {}),
     ...(typeof raw.sandboxName === "string" && raw.sandboxName.length > 0
       ? { sandboxName: raw.sandboxName }
       : {}),
@@ -1918,6 +1926,7 @@ function normalizeDraftSandboxTarget(candidate: unknown): DraftSandboxTarget | u
   if (
     normalized.mode === "local" &&
     normalized.profile === undefined &&
+    normalized.provider === undefined &&
     normalized.sandboxName === undefined &&
     normalized.repoUrl === undefined &&
     normalized.branch === undefined &&
@@ -1937,6 +1946,7 @@ function sandboxTargetsEqual(
   return (
     left.mode === right.mode &&
     left.profile === right.profile &&
+    left.provider === right.provider &&
     left.sandboxName === right.sandboxName &&
     left.repoUrl === right.repoUrl &&
     left.branch === right.branch &&
@@ -3195,6 +3205,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 previousThreadKeyForLogicalProject,
               ) &&
               !isDraftThreadPromoting(previousDraftThread) &&
+              !hasActiveSandboxDispatch(previousThreadKeyForLogicalProject) &&
               !composerDraftHasUserContent(
                 state.draftsByThreadKey[previousThreadKeyForLogicalProject],
               ) &&
@@ -3457,7 +3468,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             };
           });
         },
-        finalizePromotedDraftThread: (threadRef) => {
+        finalizePromotedDraftThread: (threadRef, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
@@ -3467,8 +3478,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!existing?.promotedTo) {
               return state;
             }
+            const composerDestination =
+              options?.transferComposer === false ? undefined : existing.promotedTo;
             return {
-              ...removeDraftThreadReferences(state, threadKey, existing.promotedTo),
+              ...removeDraftThreadReferences(state, threadKey, composerDestination),
               promotedDraftRedirects: {
                 ...state.promotedDraftRedirects,
                 [threadKey]: existing.promotedTo,

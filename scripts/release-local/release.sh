@@ -296,4 +296,6 @@ fi
 
 log "Released S3 Code $VERSION in $(( (SECONDS - START) / 60 ))m$(( (SECONDS - START) % 60 ))s"
 echo "  Desktop: $FEED_URL/slop3-latest-arm64.dmg"
-[ $IOS = 1 ] && echo "  iOS: build $IOS_BUILD uploaded; TestFlight processes it in a few minutes"
+if [ $IOS = 1 ]; then
+  echo "  iOS: build $IOS_BUILD uploaded; TestFlight processes it in a few minutes"
+fi

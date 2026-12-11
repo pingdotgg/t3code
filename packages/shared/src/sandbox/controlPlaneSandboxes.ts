@@ -37,6 +37,7 @@ import {
   runControlPlane,
   validateProfileName,
   validateSandboxName,
+  validateSandboxProviderName,
 } from "./controlPlane.ts";
 
 /** What every operation can be handed: the `fetch` to send with (the runtime's own otherwise). */
@@ -70,7 +71,7 @@ export function requestedSandboxProvider(
 ): string | undefined {
   const provider = input.provider?.trim() ?? "";
   if (!provider) return undefined;
-  if (!/^[a-z][a-z0-9-]{0,31}$/.test(provider)) throw failure(`"${provider}" is not a provider.`);
+  if (!validateSandboxProviderName(provider)) throw failure(`"${provider}" is not a provider.`);
   return provider;
 }
 
@@ -133,6 +134,7 @@ export async function status(
     sbxPath: controlPlane.url,
     defaultProfile: parsedProfiles.defaultProfile,
     profiles: parsedProfiles.profiles,
+    ...(parsedProfiles.providers.length > 0 ? { providers: parsedProfiles.providers } : {}),
     sandboxes,
     error:
       failed && sandboxes.length === 0

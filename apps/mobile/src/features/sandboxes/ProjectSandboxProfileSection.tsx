@@ -86,7 +86,7 @@ export function ProjectSandboxProfileSection(props: {
           ...profiles.map((candidate) => ({
             id: candidate.name,
             title: candidate.name,
-            subtitle: candidate.provider,
+            ...(candidate.provider ? { subtitle: candidate.provider } : {}),
             state: candidate.name === savedProfile ? ("on" as const) : ("off" as const),
           })),
         ]}

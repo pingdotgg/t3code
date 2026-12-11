@@ -4,7 +4,13 @@ import {
   type SandboxConnectionInfo,
   type SandboxEntry,
   type SandboxProfileInfo,
+  type SandboxProfileProvider,
+  type SandboxStatusResult,
 } from "@t3tools/contracts";
+import {
+  mergeSandboxProviders,
+  validateSandboxProviderName,
+} from "@t3tools/shared/sandbox/controlPlane";
 import * as Option from "effect/Option";
 
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
@@ -878,4 +884,26 @@ export function resolveSandboxSleepState(input: {
     return "deleted";
   }
   return null;
+}
+
+/** Collects deduplicated selectable compute providers from `status.providers` and profiles. */
+export function collectSandboxProviders(
+  status: Pick<SandboxStatusResult, "providers" | "profiles"> | null | undefined,
+): ReadonlyArray<SandboxProfileProvider> {
+  if (!status) return [];
+  const groups: Array<ReadonlyArray<SandboxProfileProvider>> = [];
+  if (status.providers && status.providers.length > 0) {
+    groups.push(status.providers);
+  }
+  for (const profile of status.profiles) {
+    if (profile.providers && profile.providers.length > 0) {
+      groups.push(profile.providers);
+      continue;
+    }
+    const bare = validateSandboxProviderName(profile.provider);
+    if (bare) {
+      groups.push([{ name: bare, description: bare }]);
+    }
+  }
+  return mergeSandboxProviders(...groups);
 }

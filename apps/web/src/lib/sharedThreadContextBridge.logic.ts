@@ -36,7 +36,7 @@ export interface SharedThreadContextPayload {
   readonly transcript?: string;
 }
 
-// Mirrors SharedSessionStore.ts so sharedSessionFile matches exported thread filenames on Modal volumes.
+// Mirrors SharedSessionStore.ts so sharedSessionFile matches exported thread filenames on shared volumes.
 function hashHex12(value: string): string {
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;

@@ -9,6 +9,7 @@ import {
   parseUntrustedRepoConfig,
 } from "./controlPlane.ts";
 import * as ControlPlaneSandboxes from "./controlPlaneSandboxes.ts";
+import { requestedSandboxProvider } from "./controlPlaneSandboxes.ts";
 
 const CONTROL_PLANE = { url: "https://sbx.example.com", token: "id-token" };
 
@@ -706,5 +707,33 @@ describe("control plane sandboxes", () => {
     expect("urls" in (sandboxes[2] ?? {})).toBe(false);
     expect(sandboxes[3]?.urls).toBeUndefined();
     expect("urls" in (sandboxes[3] ?? {})).toBe(false);
+  });
+
+  it("validates arbitrary provider slugs and propagates discovered providers on status", async () => {
+    expect(requestedSandboxProvider({ provider: "exe.dev" })).toBe("exe.dev");
+    expect(requestedSandboxProvider({ provider: "docker_local" })).toBe("docker_local");
+    expect(() => requestedSandboxProvider({ provider: "bad provider" })).toThrow(
+      "is not a provider",
+    );
+
+    const cp = controlPlane((asked) => {
+      if (asked.path === "/v1/call" && asked.body.argv[0] === "profile") {
+        return called(
+          0,
+          JSON.stringify({
+            defaultProfile: "dev",
+            providers: [{ name: "exe.dev", description: "exe.dev VMs" }],
+            profiles: [{ name: "dev", provider: "exe.dev", sandboxCount: 0, isDefault: true }],
+          }),
+        );
+      }
+      if (asked.path === "/v1/call" && asked.body.argv[0] === "ls") {
+        return called(0, JSON.stringify([]));
+      }
+      return called(1, "", "unexpected");
+    });
+
+    const status = await ControlPlaneSandboxes.status(CONTROL_PLANE, { fetch: cp.fetch });
+    expect(status.providers).toEqual([{ name: "exe.dev", description: "exe.dev VMs" }]);
   });
 });

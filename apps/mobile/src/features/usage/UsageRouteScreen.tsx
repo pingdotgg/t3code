@@ -1,7 +1,18 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  DEFAULT_USAGE_PAGE_PREFERENCES,
+  normalizeUsagePagePreferences,
+  selectedUsageEnvironmentSet,
+  serializeUsageEnvironmentSelection,
+  toggleUsageEnvironment,
+  type UsagePagePreferences,
+  type UsagePageWindowDays,
+} from "@t3tools/client-runtime/usage-preferences";
+import { AsyncResult } from "effect/reactivity";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
+import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
 import {
   updatingProvidersLabel,
@@ -35,7 +46,7 @@ import {
   part,
   type Msg,
 } from "gt-react-native";
-import { use, useRef, useState, type ReactNode } from "react";
+import { use, useMemo, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
@@ -50,12 +61,13 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
-import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
@@ -127,30 +139,64 @@ function UsageScreen(props: {
   }));
   const insets = useSafeAreaInsets();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
-  const [selection, setSelection] = useState(() => ({
-    params: props.tabParam,
-    view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
-  }));
-  if (selection.params !== props.tabParam) {
-    setSelection({
-      params: props.tabParam,
-      view: props.tabParam === "usage" ? "cost" : "limits",
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
+  const savedUsagePreferences = AsyncResult.isSuccess(preferencesResult)
+    ? (preferencesResult.value.usagePagePreferences ?? DEFAULT_USAGE_PAGE_PREFERENCES)
+    : DEFAULT_USAGE_PAGE_PREFERENCES;
+  const updateUsagePreferences = (
+    transform: (current: UsagePagePreferences) => UsagePagePreferences,
+  ) => {
+    void savePreferences({
+      transform: (current) => ({
+        usagePagePreferences: normalizeUsagePagePreferences(
+          transform(current.usagePagePreferences ?? DEFAULT_USAGE_PAGE_PREFERENCES),
+        ),
+      }),
     });
+  };
+  const [tabOverride, setTabOverride] = useState<{
+    readonly param: string | undefined;
+    readonly dismissed: boolean;
+  }>(() => ({ param: props.tabParam, dismissed: false }));
+  if (tabOverride.param !== props.tabParam) {
+    setTabOverride({ param: props.tabParam, dismissed: false });
   }
-  const { view } = selection;
-  const setView = (view: UsageView) => setSelection({ params: props.tabParam, view });
+  const activeTabParam = tabOverride.dismissed ? undefined : props.tabParam;
+  const view: UsageView =
+    activeTabParam !== undefined
+      ? activeTabParam === "usage"
+        ? "cost"
+        : "limits"
+      : savedUsagePreferences.metric;
+  const setView = (nextView: UsageView) => {
+    if (props.tabParam !== undefined && !tabOverride.dismissed) {
+      setTabOverride({ param: props.tabParam, dismissed: true });
+    }
+    updateUsagePreferences((current) => ({ ...current, metric: nextView }));
+  };
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
   const width = useWorkspaceSettledContentWidth() ?? measuredWidth;
   const wide = width >= WIDE_WIDTH;
+  const savedWindowDays = savedUsagePreferences.windowDays;
   const [windowSelection, setWindowSelection] = useState(() => ({
-    days: 30,
-    window: makeWindow(30),
+    days: savedWindowDays,
+    window: makeWindow(savedWindowDays, undefined, savedWindowDays === 1 ? "hour" : "day"),
   }));
+  if (windowSelection.days !== savedWindowDays) {
+    setWindowSelection({
+      days: savedWindowDays,
+      window: makeWindow(savedWindowDays, undefined, savedWindowDays === 1 ? "hour" : "day"),
+    });
+  }
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const savedEnvironmentIds = savedUsagePreferences.selectedEnvironmentIds ?? null;
+  const selectedEnvironmentIds = useMemo(
+    () => selectedUsageEnvironmentSet(savedEnvironmentIds),
+    [savedEnvironmentIds],
+  );
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
@@ -202,11 +248,12 @@ function UsageScreen(props: {
     },
     m,
   );
-  const selectWindow = (days: number) => {
+  const selectWindow = (days: UsagePageWindowDays) => {
     setWindowSelection({
       days,
       window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
     });
+    updateUsagePreferences((current) => ({ ...current, windowDays: days }));
   };
   const refreshWindow = () => {
     if (refreshingRef.current) return;
@@ -251,7 +298,8 @@ function UsageScreen(props: {
         id: "all",
         title: gt`All environments`,
         selected: selectedEnvironmentIds === null,
-        onPress: () => setSelectedEnvironmentIds(null),
+        onPress: () =>
+          updateUsagePreferences((current) => ({ ...current, selectedEnvironmentIds: null })),
       },
       ...environments.map((environment) => ({
         id: `environment:${environment.environmentId}`,
@@ -260,9 +308,16 @@ function UsageScreen(props: {
         selected:
           selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
         onPress: () =>
-          setSelectedEnvironmentIds((selected) =>
-            toggleUsageEnvironment(selected, environments, environment.environmentId),
-          ),
+          updateUsagePreferences((current) => ({
+            ...current,
+            selectedEnvironmentIds: serializeUsageEnvironmentSelection(
+              toggleUsageEnvironment(
+                selectedUsageEnvironmentSet(current.selectedEnvironmentIds),
+                environments,
+                environment.environmentId,
+              ),
+            ),
+          })),
       })),
     ],
   };

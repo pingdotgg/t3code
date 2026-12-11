@@ -111,8 +111,14 @@ import {
   rankProvidersByMetric,
 } from "./usageProviders";
 import {
-  readUsagePagePreferences,
-  saveUsagePagePreferences,
+  selectedUsageEnvironmentSet,
+  serializeUsageEnvironmentSelection,
+  toggleUsageEnvironment,
+  type UsagePageBreakdown,
+} from "@t3tools/client-runtime/usage-preferences";
+import {
+  updateUsagePagePreferences,
+  useUsagePagePreferences,
   type UsagePagePreferences,
 } from "./usagePagePreferences";
 
@@ -184,7 +190,7 @@ function UsageModelDialogHost({
 }
 
 export function UsagePage() {
-  const [preferences, setPreferences] = useState(readUsagePagePreferences);
+  const preferences = useUsagePagePreferences();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
   const gt = useGT();
@@ -206,15 +212,30 @@ export function UsagePage() {
       preferences.windowDays === 1 ? "hour" : "day",
     ),
   }));
+  if (windowSelection.days !== preferences.windowDays) {
+    setWindowSelection({
+      days: preferences.windowDays,
+      window: makeWindow(
+        preferences.windowDays,
+        undefined,
+        preferences.windowDays === 1 ? "hour" : "day",
+      ),
+    });
+  }
   const metric = preferences.metric;
+  const breakdown: UsagePageBreakdown = preferences.breakdown ?? "model";
   const showingLimits = metric === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const selectedEnvironmentIds = selectedUsageEnvironmentSet(preferences.selectedEnvironmentIds);
+  const setSelectedEnvironmentIds = (ids: ReadonlySet<EnvironmentId> | null) => {
+    updateUsagePagePreferences({
+      selectedEnvironmentIds: serializeUsageEnvironmentSelection(ids),
+    });
+  };
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
@@ -252,14 +273,9 @@ export function UsagePage() {
     (environment) => environment.canReadDiagnostics,
   );
 
-  const updatePreferences = (patch: Partial<UsagePagePreferences>) => {
-    const nextPreferences = { ...preferences, ...patch };
-    setPreferences(nextPreferences);
-    saveUsagePagePreferences(nextPreferences);
-  };
   const selectWindow = (days: number) => {
     if (!isUsageWindowDays(days)) return;
-    updatePreferences({ windowDays: days });
+    updateUsagePagePreferences({ windowDays: days });
     setWindowSelection({
       days,
       window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
@@ -267,7 +283,7 @@ export function UsagePage() {
   };
   const selectMetric = (nextMetric: UsageMetric) => {
     if (nextMetric === "limits") setLimitsNow(Date.now());
-    updatePreferences({ metric: nextMetric });
+    updateUsagePagePreferences({ metric: nextMetric });
   };
   const refreshLimits = (automatic = false) =>
     // Settled so the timestamp still advances when a refresh throws.
@@ -417,7 +433,7 @@ export function UsagePage() {
         <WorkspaceBreadcrumbItem current className="min-w-10">
           <UsageProviderFilter
             hiddenProviders={hiddenProviders}
-            onChange={(next) => updatePreferences({ hiddenProviders: next })}
+            onChange={(next) => updateUsagePagePreferences({ hiddenProviders: next })}
           />
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
@@ -581,6 +597,8 @@ export function UsagePage() {
                 hours={hours}
                 showingKept={showingKept}
                 metric={metric === "tokens" ? "tokens" : "cost"}
+                breakdown={breakdown}
+                onBreakdownChange={(next) => updateUsagePagePreferences({ breakdown: next })}
                 selectedEnvironments={selectedEnvironments}
                 hiddenProviders={hiddenProviders}
                 refreshingUsage={refreshingUsage}
@@ -629,6 +647,8 @@ function UsageOverview({
   hours,
   showingKept,
   metric,
+  breakdown,
+  onBreakdownChange,
   selectedEnvironments,
   hiddenProviders,
   refreshingUsage,
@@ -642,6 +662,8 @@ function UsageOverview({
   readonly hours: readonly string[];
   readonly showingKept: boolean;
   readonly metric: "tokens" | "cost";
+  readonly breakdown: UsagePageBreakdown;
+  readonly onBreakdownChange: (breakdown: UsagePageBreakdown) => void;
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly refreshingUsage: boolean;
@@ -651,7 +673,6 @@ function UsageOverview({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
@@ -924,7 +945,7 @@ function UsageOverview({
             value={[breakdown]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
+              if (value === "model" || value === "time") onBreakdownChange(value);
             }}
           >
             {(
@@ -1326,12 +1347,15 @@ function UsageEnvironmentFilter({
                 data-pin-item-id={environment.environmentId}
                 checked={checked}
                 closeOnClick={false}
-                onCheckedChange={(nextChecked) => {
-                  const next = new Set(selectedEnvironments.map((entry) => entry.environmentId));
-                  if (nextChecked) next.add(environment.environmentId);
-                  else next.delete(environment.environmentId);
-                  onSelectionChange(next.size === environments.length ? null : next);
-                }}
+                onCheckedChange={() =>
+                  onSelectionChange(
+                    toggleUsageEnvironment(
+                      selectedEnvironmentIds,
+                      environments,
+                      environment.environmentId,
+                    ),
+                  )
+                }
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="min-w-0 flex-1 truncate">{environment.label}</span>

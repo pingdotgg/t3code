@@ -1,4 +1,8 @@
 import { ReadAloudSettings } from "@t3tools/contracts";
+import {
+  decodeUsagePagePreferences,
+  type UsagePagePreferences,
+} from "@t3tools/client-runtime/usage-preferences";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -205,6 +209,7 @@ export interface Preferences {
   readonly workspaceSelections?: WorkspaceSelections;
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
+  readonly usagePagePreferences?: UsagePagePreferences;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -312,6 +317,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workspaceSelections?: WorkspaceSelections;
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
+    usagePagePreferences?: UsagePagePreferences;
   } = {};
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
@@ -558,6 +564,13 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (Array.isArray(parsed.issueSavedViews)) {
     preferences.issueSavedViews = parsed.issueSavedViews.filter(isIssueSavedView);
+  }
+  if (
+    typeof parsed.usagePagePreferences === "object" &&
+    parsed.usagePagePreferences !== null &&
+    !Array.isArray(parsed.usagePagePreferences)
+  ) {
+    preferences.usagePagePreferences = decodeUsagePagePreferences(parsed.usagePagePreferences);
   }
   return preferences;
 }

@@ -13,6 +13,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
+import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -175,6 +176,30 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
   };
 });
 
+vi.mock(import("~/state/sandbox"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const status = Atom.make(
+    AsyncResult.success({
+      available: true,
+      error: null,
+      defaultProfile: null,
+      profiles: [],
+      sandboxes: [],
+    }),
+  );
+  return {
+    ...actual,
+    sandboxEnvironment: {
+      ...actual.sandboxEnvironment,
+      status: (() => status) as never,
+      sleep: {
+        ...actual.sandboxEnvironment.sleep,
+        run: () => Effect.void,
+      } as never,
+    },
+  };
+});
+
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -272,9 +297,11 @@ function Panel({
   offersWorkspaceModes = false,
   forceNewWorktree = false,
   onMachines = false,
+  activeEnvironmentLabel,
   withScripts = false,
   isSandboxEnvironment = false,
   sandboxSleepState = null,
+  sandbox,
   activeThreadMoveMenu,
 }: {
   fixture: ReturnType<typeof setup>;
@@ -286,13 +313,22 @@ function Panel({
   offersWorkspaceModes?: boolean;
   forceNewWorktree?: boolean;
   onMachines?: boolean;
+  activeEnvironmentLabel?: string;
   withScripts?: boolean;
   isSandboxEnvironment?: boolean;
   sandboxSleepState?: "awake" | "asleep" | "waking" | "deleted" | null;
+  sandbox?: ComponentProps<typeof ThreadDetailsPanel>["sandbox"];
   activeThreadMoveMenu?: ActiveThreadMoveMenuProps;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
+  const availableEnvironments = onMachines
+    ? activeEnvironmentLabel === undefined
+      ? machines
+      : machines.map((machine, index) =>
+          index === 0 ? { ...machine, label: activeEnvironmentLabel } : machine,
+        )
+    : [];
   return (
     <ChatCanvasContext
       value={{
@@ -335,9 +371,10 @@ function Panel({
         offersWorkspaceModes={offersWorkspaceModes}
         forceNewWorktree={forceNewWorktree}
         envLocked={draftEnvMode === undefined}
-        availableEnvironments={onMachines ? machines : []}
+        availableEnvironments={availableEnvironments}
         isSandboxEnvironment={isSandboxEnvironment}
         sandboxSleepState={sandboxSleepState}
+        sandbox={sandbox}
         {...(onMachines ? { onEnvironmentChange: noop } : {})}
         {...(activeThreadMoveMenu ? { activeThreadMoveMenu } : {})}
         onEnvModeChange={noop}
@@ -542,16 +579,29 @@ it("opens a popup from the active device row to move a sandbox thread back to Lo
     <Panel
       fixture={fixture}
       onMachines
+      activeEnvironmentLabel="sbx-my-sandbox"
       isSandboxEnvironment
       sandboxSleepState="awake"
+      sandbox={{
+        hostEnvironmentId: localEnvironmentId,
+        sandboxName: "my-sandbox",
+        onWake: undefined,
+        busy: false,
+      }}
       activeThreadMoveMenu={moveMenu}
     />,
   );
 
+  const deviceButton = page.getByRole("button", { name: /^Run context:/ });
+  await expect.element(deviceButton).toHaveTextContent("my-sandbox");
+  expect(page.getByText("my-sandbox").elements()).toHaveLength(1);
+  await expect.element(page.getByRole("heading", { name: "Sandbox" })).not.toBeInTheDocument();
   await expect
     .element(page.getByTestId("right-panel-sandbox-status"))
     .toHaveAttribute("data-sandbox-status", "awake");
-  await page.getByRole("button", { name: /^Run context:/ }).click();
+  await expect.element(page.getByRole("button", { name: "Sleep my-sandbox" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Manage" })).toBeVisible();
+  await deviceButton.click();
   await page.getByRole("menuitem", { name: /Move to Local/ }).click();
 
   expect(onMoveToEnvironment).toHaveBeenCalledWith(target);

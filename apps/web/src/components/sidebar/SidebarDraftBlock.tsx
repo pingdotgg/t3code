@@ -40,7 +40,11 @@ import {
   sidebarCardHeightRem,
 } from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { isSandboxDispatchBusy, useActiveSandboxDispatches } from "../chat/sandboxDispatchStore";
+import {
+  isSandboxDispatchActive,
+  isSandboxDispatchBusy,
+  useActiveSandboxDispatches,
+} from "../chat/sandboxDispatchStore";
 import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
 
 /**
@@ -371,10 +375,7 @@ export function useSidebarDrafts(
         ) {
           continue;
         }
-        const dispatch = activeDispatches.get(draftKey);
-        const hasActiveDispatch =
-          dispatch !== undefined &&
-          (isSandboxDispatchBusy(dispatch.phase) || dispatch.phase === "error");
+        const hasActiveDispatch = isSandboxDispatchActive(activeDispatches.get(draftKey));
         // Composer edits stay frozen while open; terminals come and go live.
         const isListed =
           hasActiveDispatch ||

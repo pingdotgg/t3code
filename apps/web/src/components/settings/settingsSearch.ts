@@ -1672,7 +1672,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Default sandbox profile"),
     to: "/settings/connections",
     targetId: "sandbox-control-plane",
-    searchTerms: [msg("sandbox default profile sbx sbxctl control plane modal nitro")],
+    searchTerms: [msg("sandbox default profile sbx sbxctl control plane cloud compute")],
   },
   {
     id: "load-balancing",

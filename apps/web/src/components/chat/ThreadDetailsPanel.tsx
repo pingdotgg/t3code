@@ -174,7 +174,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       handle={props.handle}
       contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
-        .join()}`}
+        .join()}:${props.sandbox ? "sandbox" : ""}`}
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.
@@ -197,7 +197,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       {(density) => {
         // Section flags follow the rows that will render, so no empty section steals the divider rule.
         const show = {
-          environment: density === "full" && visible.environment,
+          environment: (density === "full" || props.sandbox != null) && visible.environment,
           openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
           scripts: visible.scripts && props.activeProjectScripts !== undefined,
           branch: offersGit && folderIsRepo && visible.branch,
@@ -212,34 +212,39 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           // Also for a project that tracks nothing: a thread can change a submodule.
           repositories: offersGit && density !== "essential" && visible.repositories,
         };
+        const hostRowShowsSandbox =
+          project !== null &&
+          props.availableEnvironments.some((env) => env.environmentId === props.environmentId);
         const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
           environment: show.environment ? (
-            <BranchToolbar
-              layout="panel"
-              panelSection="workspace"
-              availableEnvironments={props.availableEnvironments}
-              isSandboxEnvironment={props.isSandboxEnvironment}
-              sandboxSleepState={props.sandboxSleepState}
-              {...(props.activeThreadMoveMenu
-                ? { activeThreadMoveMenu: props.activeThreadMoveMenu }
-                : {})}
-              {...(props.onEnvironmentChange
-                ? { onEnvironmentChange: props.onEnvironmentChange }
-                : {})}
-              autoEnvironmentLabel={props.autoEnvironmentLabel}
-              onAutoEnvironment={props.onAutoEnvironment}
-              {...branchToolbarProps}
-              // Workspace modes follow the composer's rule, not this folder's own status.
-              showGitControls={props.offersWorkspaceModes}
-            />
-          ) : null,
-          sandbox:
-            visible.sandbox && props.sandbox ? (
-              <ThreadDetailsSandbox
-                {...props.sandbox}
-                sleepState={props.sandboxSleepState ?? null}
+            <>
+              <BranchToolbar
+                layout="panel"
+                panelSection="workspace"
+                availableEnvironments={props.availableEnvironments}
+                isSandboxEnvironment={props.isSandboxEnvironment}
+                sandboxSleepState={props.sandboxSleepState}
+                {...(props.activeThreadMoveMenu
+                  ? { activeThreadMoveMenu: props.activeThreadMoveMenu }
+                  : {})}
+                {...(props.onEnvironmentChange
+                  ? { onEnvironmentChange: props.onEnvironmentChange }
+                  : {})}
+                autoEnvironmentLabel={props.autoEnvironmentLabel}
+                onAutoEnvironment={props.onAutoEnvironment}
+                {...branchToolbarProps}
+                // Workspace modes follow the composer's rule, not this folder's own status.
+                showGitControls={props.offersWorkspaceModes}
               />
-            ) : null,
+              {props.sandbox ? (
+                <ThreadDetailsSandbox
+                  {...props.sandbox}
+                  sleepState={props.sandboxSleepState ?? null}
+                  showIdentity={!hostRowShowsSandbox}
+                />
+              ) : null}
+            </>
+          ) : null,
           openIn: show.openIn ? (
             <OpenInPicker
               keybindings={props.keybindings}

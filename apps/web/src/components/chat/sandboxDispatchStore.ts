@@ -21,11 +21,44 @@ import type {
 import type { buildMessageContext } from "../../lib/composerContextRecords";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { PreparedSandboxWorkspace } from "../../state/sandbox";
-import {
-  IDLE_SANDBOX_DISPATCH_STATE,
-  type SandboxDispatchPhase,
-  type SandboxDispatchState,
-} from "./SandboxSetupBanner";
+import type { ProviderSignInRequest } from "./ProviderSignInDialog";
+
+export type SandboxDispatchPhase =
+  | "idle"
+  | "ensuring"
+  | "connecting"
+  | "opening_project"
+  | "waiting_auth"
+  | "dispatching"
+  | "error";
+
+export type SandboxDispatchMode = "new" | "existing" | "wake";
+
+export interface SandboxDispatchState {
+  readonly phase: SandboxDispatchPhase;
+  readonly mode: SandboxDispatchMode | null;
+  readonly stageLabel: string;
+  readonly sandboxName: string | null;
+  readonly logs: ReadonlyArray<string>;
+  readonly error: string | null;
+  readonly hasQueuedPrompt: boolean;
+  readonly queuedPromptPreview: string | null;
+  readonly queuedAttachmentCount: number;
+  readonly authRequest: ProviderSignInRequest | null;
+}
+
+export const IDLE_SANDBOX_DISPATCH_STATE: SandboxDispatchState = {
+  phase: "idle",
+  mode: null,
+  stageLabel: "",
+  sandboxName: null,
+  logs: [],
+  error: null,
+  hasQueuedPrompt: false,
+  queuedPromptPreview: null,
+  queuedAttachmentCount: 0,
+  authRequest: null,
+};
 
 export interface SandboxComposerSendPayload {
   readonly sandboxTarget: DraftSandboxTarget;
@@ -85,6 +118,7 @@ export interface SandboxDispatchEntry {
     | ((opts: {
         to: "/$environmentId/$threadId";
         params: { environmentId: EnvironmentId; threadId: ThreadId };
+        replace?: boolean;
       }) => Promise<void>)
     | null;
   isActiveOwner: () => boolean;
@@ -107,6 +141,14 @@ export function isSandboxDispatchBusy(phase: SandboxDispatchPhase): boolean {
     phase === "waiting_auth" ||
     phase === "dispatching"
   );
+}
+
+export function isSandboxDispatchActive(state: SandboxDispatchState | undefined): boolean {
+  return state !== undefined && (isSandboxDispatchBusy(state.phase) || state.phase === "error");
+}
+
+export function hasActiveSandboxDispatch(ownerKey: string): boolean {
+  return isSandboxDispatchActive(readSandboxDispatchState(ownerKey));
 }
 
 export function canQueueSandboxPrompt(state: SandboxDispatchState): boolean {
@@ -158,9 +200,10 @@ export function registerSandboxDispatchOwner(
 }
 
 export function readSandboxDispatchState(ownerKey: string): SandboxDispatchState {
-  return (
-    appAtomRegistry.get(sandboxDispatchStatesAtom).get(ownerKey) ?? IDLE_SANDBOX_DISPATCH_STATE
-  );
+  const states = appAtomRegistry.get(sandboxDispatchStatesAtom);
+  return states instanceof Map
+    ? (states.get(ownerKey) ?? IDLE_SANDBOX_DISPATCH_STATE)
+    : IDLE_SANDBOX_DISPATCH_STATE;
 }
 
 export function updateSandboxDispatchState(

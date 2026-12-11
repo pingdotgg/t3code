@@ -880,7 +880,7 @@ describe("sidebar thread card layout", () => {
     {
       name: "compact forms",
       layout: {
-        top: ["projectIcon", "projectName", "branch:compact", "spacer", "time"],
+        top: ["projectIcon", "projectName", "branch:compact", "spacer", "time:compact"],
         middle: ["title", "environment:compact"],
         bottom: ["terminals", "pullRequest", "issues", "spacer", "agents"],
       },
@@ -1118,6 +1118,14 @@ describe("sidebar thread card layout", () => {
         while (working === null && walker.nextNode()) {
           if (walker.currentNode.textContent === "Working") working = walker.currentNode;
         }
+        // A compact time shows the status as its icon and timer; the name stays for screen readers.
+        const compactTime = resolveSidebarRowLayout(layout).top.some(
+          (token) => token.id === "time" && token.form === "compact",
+        );
+        expect(
+          working?.parentElement?.classList.contains("sr-only") === true,
+          "working: status name hidden",
+        ).toBe(compactTime);
         const lines = [...card.children];
         const statusLine = lines.findIndex((line) => line.contains(working));
         expect(statusLine, "working: line holding the status").toBe(

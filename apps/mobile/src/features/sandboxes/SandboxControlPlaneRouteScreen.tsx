@@ -5,9 +5,20 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
-import { resolveEffectiveDefaultProfile } from "@t3tools/client-runtime/state/sandbox-logic";
-import type { EnvironmentId, SandboxProfileInfo, SandboxProfileSetting } from "@t3tools/contracts";
-import { validateProfileName } from "@t3tools/shared/sandbox/controlPlane";
+import {
+  collectSandboxProviders,
+  resolveEffectiveDefaultProfile,
+} from "@t3tools/client-runtime/state/sandbox-logic";
+import type {
+  EnvironmentId,
+  SandboxProfileInfo,
+  SandboxProfileProvider,
+  SandboxProfileSetting,
+} from "@t3tools/contracts";
+import {
+  validateProfileName,
+  validateSandboxProviderName,
+} from "@t3tools/shared/sandbox/controlPlane";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
@@ -39,8 +50,6 @@ import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
 import { MenuSelectRow, TextFieldRow } from "./SandboxFormRows";
 import { useSandboxHost, useSandboxPreferences } from "./useSandboxHost";
 import { useSandboxProfileSettings, useSandboxStatus, useSandboxTeam } from "./useSandboxStatus";
-
-const PROFILE_PROVIDERS = ["modal", "nitro", "exe"] as const;
 
 export function SandboxControlPlaneRouteScreen() {
   const gt = useGT();
@@ -125,7 +134,7 @@ export function SandboxControlPlaneRouteScreen() {
                     <ListRow
                       key={profile.name}
                       label={profile.name}
-                      description={profile.provider}
+                      {...(profile.provider ? { description: profile.provider } : {})}
                       detail={profile.name === effectiveDefaultProfile ? gt`Default` : undefined}
                       onPress={() =>
                         navigation.navigate("SettingsSandboxProfile", { profile: profile.name })
@@ -136,6 +145,7 @@ export function SandboxControlPlaneRouteScreen() {
                 <NewControlPlaneProfileRow
                   hostId={hostId}
                   profiles={status.data.profiles}
+                  providers={collectSandboxProviders(status.data)}
                   onCreated={status.refresh}
                 />
               </>
@@ -152,6 +162,7 @@ export function SandboxControlPlaneRouteScreen() {
 function NewControlPlaneProfileRow(props: {
   readonly hostId: EnvironmentId;
   readonly profiles: ReadonlyArray<SandboxProfileInfo>;
+  readonly providers: ReadonlyArray<SandboxProfileProvider>;
   readonly onCreated: () => void;
 }) {
   const gt = useGT();
@@ -164,19 +175,25 @@ function NewControlPlaneProfileRow(props: {
   const [name, setName] = useState("");
   const [repo, setRepo] = useState("");
   const [provider, setProvider] = useState<string | null>(null);
+  const [customProvider, setCustomProvider] = useState("");
   const [like, setLike] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const validName = validateProfileName(name);
+  const usingCustomProvider = props.providers.length === 0 || provider === "__custom__";
+  const rawProvider = usingCustomProvider ? customProvider : (provider ?? "");
+  const trimmedProvider = rawProvider.trim();
+  const validatedProvider = trimmedProvider ? validateSandboxProviderName(trimmedProvider) : null;
+  const providerError = trimmedProvider.length > 0 && validatedProvider === null;
 
   const submit = async () => {
-    if (!validName || busy) return;
+    if (!validName || providerError || busy) return;
     setBusy(true);
     const result = await createProfile({
       environmentId: props.hostId,
       input: {
         name: validName,
-        ...(provider ? { provider } : {}),
+        ...(validatedProvider ? { provider: validatedProvider } : {}),
         ...(repo.trim() ? { repo: repo.trim() } : {}),
         ...(like ? { like } : {}),
       },
@@ -195,6 +212,7 @@ function NewControlPlaneProfileRow(props: {
     setName("");
     setRepo("");
     setProvider(null);
+    setCustomProvider("");
     setLike(null);
     setOpen(false);
     props.onCreated();
@@ -232,20 +250,44 @@ function NewControlPlaneProfileRow(props: {
         placeholder={gt`Optional, e.g. owner/repo`}
         keyboardType="url"
       />
-      <MenuSelectRow
-        borderTop
-        label={gt`Provider`}
-        value={provider ?? gt`Default`}
-        actions={[
-          { id: "__default__", title: gt`Default`, state: provider === null ? "on" : "off" },
-          ...PROFILE_PROVIDERS.map((candidate) => ({
-            id: candidate,
-            title: candidate,
-            state: provider === candidate ? ("on" as const) : ("off" as const),
-          })),
-        ]}
-        onSelect={(value) => setProvider(value === "__default__" ? null : value)}
-      />
+      {props.providers.length > 0 ? (
+        <MenuSelectRow
+          borderTop
+          label={gt`Provider`}
+          value={provider === "__custom__" ? gt`Custom…` : (provider ?? gt`Default`)}
+          actions={[
+            { id: "__default__", title: gt`Default`, state: provider === null ? "on" : "off" },
+            ...props.providers.map((candidate) => ({
+              id: candidate.name,
+              title: candidate.name,
+              ...(candidate.description !== candidate.name
+                ? { subtitle: candidate.description }
+                : {}),
+              state: provider === candidate.name ? ("on" as const) : ("off" as const),
+            })),
+            {
+              id: "__custom__",
+              title: gt`Custom…`,
+              state: provider === "__custom__" ? "on" : "off",
+            },
+          ]}
+          onSelect={(value) => setProvider(value === "__default__" ? null : value)}
+        />
+      ) : null}
+      {usingCustomProvider ? (
+        <TextFieldRow
+          borderTop
+          label={props.providers.length === 0 ? gt`Provider` : gt`Custom provider`}
+          value={customProvider}
+          onChange={setCustomProvider}
+          placeholder={gt`Optional provider ID`}
+          error={
+            providerError
+              ? gt`Lowercase letters, digits, dots, underscores, or dashes, starting with a letter (max 64).`
+              : null
+          }
+        />
+      ) : null}
       {props.profiles.length > 0 ? (
         <MenuSelectRow
           borderTop
@@ -267,7 +309,7 @@ function NewControlPlaneProfileRow(props: {
           label={gt`Create profile`}
           size="compact"
           tone="primary"
-          disabled={!validName || !canOperate || busy}
+          disabled={!validName || providerError || !canOperate || busy}
           loading={busy}
           onPress={() => void submit()}
         />

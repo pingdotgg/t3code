@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
@@ -31,6 +32,12 @@ describe("decodePreferences", () => {
           baseFontSize: 99,
           codeWordBreak: true,
           usageLimitsShowUsed: true,
+          usagePagePreferences: {
+            metric: "tokens",
+            windowDays: 99,
+            selectedEnvironmentIds: [42, "env-1"],
+            breakdown: "invalid",
+          },
         }),
       ),
     ).toEqual({
@@ -42,6 +49,11 @@ describe("decodePreferences", () => {
       baseFontSize: 22,
       codeWordBreak: true,
       usageLimitsShowUsed: true,
+      usagePagePreferences: {
+        metric: "tokens",
+        windowDays: 30,
+        selectedEnvironmentIds: [EnvironmentId.make("env-1")],
+      },
     });
   });
 
@@ -123,6 +135,13 @@ describe("decodePreferences", () => {
       liveActivitiesEnabled: false,
       streamingHapticsEnabled: true,
       usageLimitsShowUsed: true,
+      usagePagePreferences: {
+        metric: "cost",
+        windowDays: 7,
+        hiddenProviders: ["codex"],
+        selectedEnvironmentIds: [EnvironmentId.make("env-1")],
+        breakdown: "time",
+      },
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

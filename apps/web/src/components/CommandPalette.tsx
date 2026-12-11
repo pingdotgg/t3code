@@ -2092,7 +2092,7 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:sandboxes",
-    searchTerms: ["sandboxes", "sandbox", "sbx", "sbxctl", "modal", "remote"],
+    searchTerms: ["sandboxes", "sandbox", "sbx", "sbxctl", "cloud", "remote"],
     title: gt`Open sandboxes`,
     icon: <BoxIcon className={ITEM_ICON_CLASS} />,
     run: async () => {

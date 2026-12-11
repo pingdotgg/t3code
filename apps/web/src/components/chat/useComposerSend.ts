@@ -1198,7 +1198,7 @@ export function useComposerSend(input: ComposerSendInput) {
           .setDraftSandboxTarget(composerDraftTarget, resolvedSandboxTarget);
       }
       sendInFlightRef.current = true;
-      await onSendToSandbox({
+      const dispatched = await onSendToSandbox({
         sandboxTarget: resolvedSandboxTarget,
         draftBeforeSend,
         rawMessageText: rawMessageTextForSend,
@@ -1230,6 +1230,13 @@ export function useComposerSend(input: ComposerSendInput) {
       }).finally(() => {
         sendInFlightRef.current = false;
       });
+      if (
+        dispatched &&
+        submissionIntent === "background" &&
+        currentRouteThreadKeyRef.current === routeThreadKey
+      ) {
+        handleNewThreadInActiveProject();
+      }
       return;
     }
     if (wakingSleepingSandbox && onWakeSandboxForSend) {
