@@ -15,6 +15,10 @@ const testTemplateAssignment = (
   value: string,
 ) => {
   const capturedNames: Array<string> = [];
+  // Set, such a variable is never empty: empty takes the fallback, which `emptyVars` covers.
+  const withFallback = new Set(
+    matches.filter((match) => match[2] !== undefined).map((match) => match[1]!),
+  );
   let pattern = "^";
   let last = 0;
   for (const match of matches) {
@@ -28,7 +32,7 @@ const testTemplateAssignment = (
       const seen = capturedNames.indexOf(name);
       if (seen === -1) {
         capturedNames.push(name);
-        pattern += fallback !== undefined ? "([\\s\\S]+?)" : "([\\s\\S]*?)";
+        pattern += withFallback.has(name) ? "([\\s\\S]+?)" : "([\\s\\S]*?)";
       } else {
         // Isolate backreferences so a following digit cannot fuse into an octal escape or wrong group.
         pattern += `(?:\\${seen + 1})`;

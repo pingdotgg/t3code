@@ -83,7 +83,7 @@ export const layer = HttpApiBuilder.group(
         return yield* tooLarge("body_too_large");
       }
 
-      const headers: Record<string, string> = Object.create(null);
+      const headers: Record<string, string> = {};
       for (const [name, value] of Object.entries(request.headers)) {
         // Webhook senders do not use cookies, so the request a task reads carries none.
         if (typeof value === "string" && name.toLowerCase() !== "cookie") {

@@ -1008,7 +1008,38 @@ export const make = Effect.gen(function* () {
               ),
             ),
           ),
-      ).pipe(Effect.onInterrupt(() => Scope.close(connectorScope, Exit.void).pipe(Effect.ignore))),
+      ).pipe(
+        Effect.onInterrupt(() => Scope.close(connectorScope, Exit.void).pipe(Effect.ignore)),
+        // Same region as the spawn: an interrupt before activeRef owns the connector would
+        // leave its client open or unwatched.
+        Effect.tap((child) =>
+          "status" in child
+            ? Effect.void
+            : Effect.gen(function* () {
+                forgetRelayClient = yield* relayClientLedger.track(Number(child.pid));
+                const connector = {
+                  child,
+                  executable,
+                  scope: connectorScope,
+                  configKey: nextConfigKey,
+                  config,
+                  startedAtMillis: yield* Clock.currentTimeMillis,
+                  registered: yield* Deferred.make<void>(),
+                  metricsAddress: yield* Deferred.make<string>(),
+                  protocol: yield* Ref.make<string | null>(null),
+                  automaticHttp2: http2,
+                } satisfies ActiveConnector;
+                yield* Ref.set(activeRef, connector);
+                yield* Effect.forkIn(restore(observeConnectorOutput(connector)), connectorScope);
+                yield* Effect.forkIn(restore(superviseConnector(connector)), connectorScope);
+                yield* Effect.forkIn(
+                  restore(watchConnectorRegistration(connector)),
+                  connectorScope,
+                );
+                yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
+              }),
+        ),
+      ),
     );
 
     if ("status" in child && child.status === "failed") {
@@ -1016,29 +1047,6 @@ export const make = Effect.gen(function* () {
     }
 
     if (!("status" in child)) {
-      // An interrupt before activeRef owns a supervised connector would leave its client open or unwatched.
-      yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          forgetRelayClient = yield* relayClientLedger.track(Number(child.pid));
-          const connector = {
-            child,
-            executable,
-            scope: connectorScope,
-            configKey: nextConfigKey,
-            config,
-            startedAtMillis: yield* Clock.currentTimeMillis,
-            registered: yield* Deferred.make<void>(),
-            metricsAddress: yield* Deferred.make<string>(),
-            protocol: yield* Ref.make<string | null>(null),
-            automaticHttp2: http2,
-          } satisfies ActiveConnector;
-          yield* Ref.set(activeRef, connector);
-          yield* Effect.forkIn(restore(observeConnectorOutput(connector)), connectorScope);
-          yield* Effect.forkIn(restore(superviseConnector(connector)), connectorScope);
-          yield* Effect.forkIn(restore(watchConnectorRegistration(connector)), connectorScope);
-          yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
-        }),
-      );
       return {
         status: "running",
         providerKind: "cloudflare_tunnel",

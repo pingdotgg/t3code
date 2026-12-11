@@ -460,7 +460,11 @@ export class VoiceInputController {
         );
     } finally {
       if (sessionToken && this.sessionToken === sessionToken) {
-        if (this.isCurrent(operationToken) && this.state.phase === "error") {
+        // Idle here is a failed start cancelled from inside `onStateChange`.
+        if (
+          this.isCurrent(operationToken) &&
+          (this.state.phase === "error" || this.state.phase === "idle")
+        ) {
           await this.releaseResources();
         } else if (!this.isCurrent(operationToken) && !this.finishing) {
           await this.releaseResources();

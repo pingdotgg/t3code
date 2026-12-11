@@ -7840,7 +7840,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               sql<{ readonly active: number }>`SELECT EXISTS (
             SELECT 1 FROM orchestration_v2_projection_runs
             WHERE thread_id = ${threadId}
-              AND status IN ('preparing', 'starting', 'running', 'waiting')
+              AND status IN ('running', 'waiting')
           ) AS active`,
               sql<PayloadRow>`SELECT session.payload_json
             FROM orchestration_v2_projection_provider_sessions AS session

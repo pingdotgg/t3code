@@ -251,6 +251,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     yield* send(wait, value);
   });
 
+  const wakeClaimed = Effect.fnUntraced(function* (runId: string) {
+    for (const wait of yield* store.waitsClaimed(runId)) {
+      yield* wake(wait, WorkflowStore.jsonValue(wait.woke_json ?? "null") as typeof Woke.Type);
+    }
+  });
+
   // Agent turns being watched now, by run and wait. The fibers live in the engine's scope, so a
   // reload stops them at once and the next engine picks the turns up from their open waits.
   const watchingTurns = new Set<string>();
@@ -774,6 +780,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             yield* Effect.forkIn(
               Effect.ignore(resumeRun(place.run_id)).pipe(
                 Effect.ensuring(Effect.sync(() => releaseResuming(place.run_id))),
+                // This hold outlived the resume's own read of claimed waits.
+                Effect.andThen(Effect.ignore(wakeClaimed(place.run_id))),
               ),
               scope,
             );
