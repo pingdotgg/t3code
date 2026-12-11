@@ -137,13 +137,14 @@ export const attributeSessionsToInitiatives = Effect.fn(
       ),
       Effect.orElseSucceed(() => []),
     );
-  const readRegistryFile = (location: string) =>
-    Effect.gen(function* () {
-      const resolved = yield* resolveRegistryPath(location);
-      if (resolved === undefined) return "";
-      const info = yield* fs.stat(resolved);
-      return info.type === "File" ? yield* fs.readFileString(resolved) : "";
-    });
+  const readRegistryFile = Effect.fn("UsageInitiativeAttribution.readRegistryFile")(function* (
+    location: string,
+  ) {
+    const resolved = yield* resolveRegistryPath(location);
+    if (resolved === undefined) return "";
+    const info = yield* fs.stat(resolved);
+    return info.type === "File" ? yield* fs.readFileString(resolved) : "";
+  });
 
   // Keep the dispatch decoder while applying the same resolved-path boundary to both registries.
   const registryFs = FileSystem.FileSystem.of({
