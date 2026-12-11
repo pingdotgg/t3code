@@ -23,10 +23,35 @@ import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Shimmer } from "../../ui/Shimmer.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
+
+const DIVIDER_LABEL = { flexShrink: 1 } as const;
+
+/** A divider's label; while active it shimmers in medium weight, like apps/mobile's. */
+export function ContextDividerLabel(props: {
+  readonly label: string;
+  readonly color: string;
+  readonly active: boolean;
+}) {
+  const theme = useTheme();
+  if (!props.active) {
+    return (
+      <Text fontSize={12} color={props.color} numberOfLines={2} layout={DIVIDER_LABEL}>
+        {props.label}
+      </Text>
+    );
+  }
+  const copy = (color: string) => (
+    <Text fontSize={12} fontWeight="medium" color={color} numberOfLines={1} layout={DIVIDER_LABEL}>
+      {props.label}
+    </Text>
+  );
+  return <Shimmer active base={copy(theme.muted)} highlight={copy(theme.foreground)} />;
+}
 
 export function ThreadContextDivider(props: {
   readonly label: string;
@@ -87,15 +112,19 @@ export function ThreadContextDivider(props: {
             gap: 6,
           }}
         >
-          <Text
-            fontSize={12}
-            fontWeight="medium"
-            color={color}
-            numberOfLines={props.failed ? 0 : 2}
-            layout={{ flexShrink: 1 }}
-          >
-            {props.label}
-          </Text>
+          {props.active ? (
+            <ContextDividerLabel active color={color} label={props.label} />
+          ) : (
+            <Text
+              fontSize={12}
+              fontWeight="medium"
+              color={color}
+              numberOfLines={props.failed ? 0 : 2}
+              layout={{ flexShrink: 1 }}
+            >
+              {props.label}
+            </Text>
+          )}
           {props.children}
         </View>
       )}

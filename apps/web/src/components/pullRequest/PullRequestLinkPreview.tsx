@@ -18,6 +18,7 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { pullRequestEnvironment, useSharedPullRequestSummary } from "~/state/pullRequests";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useEnvironmentQuery } from "~/state/query";
+import { textDirection } from "~/textDirection";
 
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { Skeleton } from "../ui/skeleton";
@@ -359,7 +360,10 @@ function LinkedComment({
         </span>
       </div>
       {subject.excerpt === null ? null : (
-        <p className="mt-1.5 line-clamp-4 text-meta leading-relaxed text-foreground text-pretty">
+        <p
+          dir={textDirection(subject.excerpt)}
+          className="mt-1.5 line-clamp-4 text-meta leading-relaxed text-foreground text-pretty"
+        >
           {subject.excerpt}
         </p>
       )}
@@ -375,7 +379,10 @@ function LinkedCommit({
   const author = commit.authors?.[0];
   return (
     <div className="mt-2 min-w-0">
-      <p className="text-label leading-snug text-foreground text-pretty">
+      <p
+        dir={textDirection(commit.messageHeadline)}
+        className="text-label leading-snug text-foreground text-pretty"
+      >
         {commit.messageHeadline}
       </p>
       <div className="mt-1.5 flex min-w-0 items-center gap-1.5 text-meta text-muted-foreground">

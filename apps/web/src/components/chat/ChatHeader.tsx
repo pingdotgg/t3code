@@ -40,6 +40,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
+import { shortcutLabelForCommand } from "../../keybindings";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -252,6 +253,7 @@ export const ChatHeader = memo(function ChatHeader({
     leadingItems: layoutMenuItems,
     onLeadingAction: runLayoutMenuAction,
     onNewSideChat,
+    shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
   });
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;

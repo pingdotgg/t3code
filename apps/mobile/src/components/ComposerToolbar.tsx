@@ -18,6 +18,7 @@ import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../lib/cn";
+import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { SurfaceFrame } from "./ui/SurfaceFrame";
@@ -327,6 +328,7 @@ export function ComposerSendPillSlot({
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
+  readonly busy?: boolean;
   readonly kind: "mic" | "action" | "stop";
   readonly icon?: ComponentProps<typeof SymbolView>["name"];
   readonly onPress: () => void;
@@ -367,7 +369,9 @@ export function ComposerSendPillSlot({
         backgroundColor: pressed && !props.disabled ? pill.activeSlotBackground : "transparent",
       })}
     >
-      {props.kind === "stop" ? (
+      {props.busy ? (
+        <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+      ) : props.kind === "stop" ? (
         <View
           style={{
             width: stopSquareSize,

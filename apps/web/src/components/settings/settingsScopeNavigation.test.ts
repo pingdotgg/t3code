@@ -5,9 +5,14 @@ import {
   createRoute,
   createRouter,
   redirect,
+  type ParsedLocation,
 } from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
-import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
+import {
+  redirectSettingsEntry,
+  retainSettingsScope,
+  validateSettingsRouteSearch,
+} from "./settingsScopeNavigation";
 
 import { Route as ProvidersRoute } from "../../routes/_chat.settings.providers";
 import { validateScheduledTasksSearch } from "./scheduledTasksSettings.logic";
@@ -96,6 +101,17 @@ describe("settings scope navigation", () => {
     await router.navigate(router.state.redirect!.options);
     expect(router.state.location.pathname).toBe("/settings/general");
     expect(router.state.location.search).toEqual(checkoutSearch);
+  });
+
+  it.each([
+    ["/settings", "/settings/general"],
+    ["/settings/", "/settings/general"],
+    ["/settings/integrations/", "/settings/browser"],
+  ])("redirects %s to %s", (pathname, to) => {
+    const location = { pathname, hash: "" } as ParsedLocation;
+    expect(() => redirectSettingsEntry({ location })).toThrow(
+      expect.objectContaining({ options: expect.objectContaining({ to }) }),
+    );
   });
 
   it("clears a checkout when selecting all environments and all projects", async () => {

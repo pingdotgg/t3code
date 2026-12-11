@@ -70,6 +70,7 @@ import {
   WorkItemCommentCard,
   WorkItemCommentIdentity,
 } from "../pullRequest/PullRequestSummaryTab";
+import { textDirection } from "~/textDirection";
 import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "../pullRequest/PullRequestCandidatePicker";
@@ -385,7 +386,9 @@ function LinkedPullRequestRow({
   const body = (
     <>
       <PullRequestStateGlyph state={link.state} isDraft={link.isDraft} />
-      <span className="min-w-0 flex-1 truncate text-body">{link.title}</span>
+      <span className="min-w-0 flex-1 truncate text-body" dir={textDirection(link.title)}>
+        {link.title}
+      </span>
       <span className="flex min-w-0 items-center gap-x-2.5 shrink-0 text-meta text-muted-foreground">
         {link.closesIssue ? (
           <span>

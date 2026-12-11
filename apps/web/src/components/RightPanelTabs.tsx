@@ -107,6 +107,7 @@ import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { observeResize } from "~/lib/observeResize";
+import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import {
   previewFaviconOf,
@@ -819,6 +820,7 @@ function RightPanelTab(
                 }}
               >
                 <span
+                  dir={textDirection(title)}
                   className={cn(
                     notched
                       ? active

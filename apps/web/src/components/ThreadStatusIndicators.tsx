@@ -43,6 +43,7 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "../lib/utils";
+import { textDirection } from "../textDirection";
 import {
   preloadPullRequestDetailPanel,
   preloadThreadPullRequestsPanel,
@@ -1045,7 +1046,9 @@ export function ThreadPullRequestMiniListItem({
       <span className="shrink-0 font-mono tabular-nums text-foreground">
         {keyLabel ?? `#${number}`}
       </span>
-      <span className="min-w-0 truncate text-muted-foreground">{title}</span>
+      <span className="min-w-0 truncate text-muted-foreground" dir={textDirection(title)}>
+        {title}
+      </span>
     </>
   );
   return (
@@ -1117,7 +1120,9 @@ function PrStatusTooltipContent({ status }: { status: PrStatusIndicator }) {
     <span className="flex max-w-[min(34rem,calc(100vw-2rem))] items-stretch overflow-hidden whitespace-nowrap">
       <span className="shrink-0 pr-2 font-medium">{status.tooltipLead}</span>
       <span className="min-h-4 shrink-0 border-border/70 border-l" aria-hidden="true" />
-      <span className="min-w-0 truncate pl-2">{status.tooltipTitle}</span>
+      <span className="min-w-0 truncate pl-2" dir={textDirection(status.tooltipTitle)}>
+        {status.tooltipTitle}
+      </span>
     </span>
   );
 }

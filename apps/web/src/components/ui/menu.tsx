@@ -114,6 +114,12 @@ function MenuPopup({
   );
 }
 
+const forcedColorsHighlightClassName =
+  "forced-colors:data-highlighted:bg-[Highlight]! forced-colors:data-highlighted:text-[HighlightText]! forced-colors:data-highlighted:forced-color-adjust-none forced-colors:data-highlighted:[&_*]:text-[HighlightText]! forced-colors:data-highlighted:[&_[data-slot=kbd]]:bg-transparent!";
+
+const forcedColorsOpenSubmenuClassName =
+  "forced-colors:data-popup-open:bg-[Highlight]! forced-colors:data-popup-open:text-[HighlightText]! forced-colors:data-popup-open:forced-color-adjust-none forced-colors:data-popup-open:[&_*]:text-[HighlightText]! forced-colors:data-popup-open:[&_[data-slot=kbd]]:bg-transparent!";
+
 /** A menu's filter field, drawn like `ComboboxSearchInput` so every searchable popup matches. */
 function MenuSearchInput({
   busy = false,
@@ -194,6 +200,7 @@ function MenuItem({
           }),
         density === "touch" && "min-h-10 sm:min-h-10",
         className,
+        forcedColorsHighlightClassName,
       )}
       data-density={density}
       data-inset={inset}
@@ -242,6 +249,7 @@ function MenuCheckboxItem({
             : "grid-cols-[1rem_minmax(0,1fr)] pe-4",
         variant === "icon" && !trailingIndicator && "grid-cols-[0.625rem_minmax(0,1fr)]",
         className,
+        forcedColorsHighlightClassName,
       )}
       data-slot="menu-checkbox-item"
       {...props}
@@ -306,6 +314,7 @@ function MenuRadioItem({
       className={cn(
         `flex min-h-8 in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)] cursor-pointer items-center gap-2 rounded-[var(--popup-item-radius,8px)] px-2 py-1 ${MENU_ROW_TEXT_CLASS} text-foreground outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:surface-selected-soft data-highlighted:text-strong-foreground data-checked:surface-selected-soft data-checked:text-foreground data-disabled:opacity-45 sm:min-h-7 [&>span:first-child_svg]:-mx-0.5 [&_svg:not([class*='size-'])]:size-[15px] [&_svg]:pointer-events-none [&_svg]:shrink-0`,
         className,
+        forcedColorsHighlightClassName,
       )}
       data-slot="menu-radio-item"
       {...props}
@@ -412,6 +421,8 @@ function MenuSubTrigger({
         "[&>svg:not(:last-child)]:-mx-0.5",
         density === "touch" && "min-h-10 sm:min-h-10",
         className,
+        forcedColorsHighlightClassName,
+        forcedColorsOpenSubmenuClassName,
       )}
       data-density={density}
       data-inset={inset}

@@ -3,6 +3,8 @@ import { MessagesSquareIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { textDirection } from "~/textDirection";
+
 import { useThreadContextDragGhost } from "./threadContextDrag";
 
 /**
@@ -29,7 +31,9 @@ export function ThreadContextDragGhost({ children }: { children?: ReactNode }) {
         {children ?? (
           <li className="flex max-w-72 items-center gap-2 px-3 py-2 text-body">
             <MessagesSquareIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate">{ghost.title ?? gt`Thread`}</span>
+            <span className="truncate" dir={ghost.title ? textDirection(ghost.title) : undefined}>
+              {ghost.title ?? gt`Thread`}
+            </span>
           </li>
         )}
       </ul>

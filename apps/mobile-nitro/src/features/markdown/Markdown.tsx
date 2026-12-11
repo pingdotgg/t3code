@@ -24,6 +24,7 @@ import {
   type MarkdownImage,
   markdownLinksJson,
   markdownParts,
+  markdownWithHtmlImages,
   markdownWithMultilineFileLinks,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
@@ -96,7 +97,7 @@ export function prewarmMarkdown(
   const fileColor = fileLinkColor(theme);
   const width = options?.width ?? 0;
   const prewarmChunk = (chunk: string) => {
-    const prepared = markdownWithMultilineFileLinks(chunk);
+    const prepared = markdownWithMultilineFileLinks(markdownWithHtmlImages(chunk));
     const segments = splitMarkdownSurfaceBlocks(prepared);
     if (!segments.some((segment) => segment.kind !== "markdown")) {
       prewarmHost!.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
@@ -238,7 +239,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, "plain", props.variant);
   const linkColor = fileLinkColor(theme);
-  const preparedText = markdownWithMultilineFileLinks(props.text);
+  const preparedText = markdownWithMultilineFileLinks(markdownWithHtmlImages(props.text));
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
     markdownLinksJson(preparedText, linkColor),

@@ -1,3 +1,4 @@
+import { textDirection } from "~/textDirection";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -18,6 +19,7 @@ import {
   PullRequestCheckoutMenuItems,
   PullRequestFinishedMenuItems,
   PullRequestResolveConflictsButton,
+  PullRequestApproveAction,
   PullRequestPrimaryAction,
   PullRequestPrimaryActionMenu,
   PullRequestStateBadge,
@@ -154,6 +156,8 @@ import {
   checkoutFailureDescription,
   mergeHeadPin,
   seenPullRequestHead,
+  latestPullRequestReviewOutcomes,
+  resolvePullRequestViewerReview,
   readableFailure,
   pullRequestReferenceHostTarget,
   resolvePullRequestReferenceHost,
@@ -1619,6 +1623,24 @@ export function PullRequestDetailPanel({
       ? "pending"
       : latestChecksState;
   const checksStale = checksState !== detailChecksState;
+  const reviewOutcomes =
+    detail && activity !== null && !detail.commentsTruncated
+      ? latestPullRequestReviewOutcomes(detail.comments, detail.commits)
+      : null;
+  // Without full verdict history, an existing approval would read as missing or a stale one as current.
+  const viewerReview =
+    detail && reviewOutcomes !== null && !hostClient?.omitsReviewVerdicts
+      ? resolvePullRequestViewerReview({
+          viewer: detail.viewer,
+          author: detail.author,
+          state: detail.state,
+          isDraft: detail.isDraft,
+          canApprove:
+            detail.capabilities.review.verdicts.includes("approve") &&
+            detail.viewerPermissions.verdicts.includes("approve"),
+          outcomes: reviewOutcomes,
+        })
+      : null;
   const primaryAction = detail
     ? resolvePullRequestPrimaryControl({
         state: detail.state,
@@ -2063,6 +2085,25 @@ export function PullRequestDetailPanel({
           ) : null}
         </PullRequestDetailCrumbs>
         <div className="mt-2 mr-3 flex h-6 shrink-0 select-none items-center justify-end gap-1">
+          {viewerReview !== null ? (
+            <PullRequestApproveAction
+              key={pullRequestKey}
+              environmentId={environmentId}
+              reference={reference}
+              pullRequestKey={pullRequestKey}
+              headSha={shownHeadSha}
+              term={changeRequestTermKind(terminology)}
+              viewerReview={viewerReview}
+              reviewsReadAt={activityQuery.dataUpdatedAt}
+              emphasized={
+                !stackOwnsMerge &&
+                primaryAction !== "merge" &&
+                primaryAction !== "enable-auto-merge"
+              }
+              onFinishReview={() => setOpenReviewRequest((count) => count + 1)}
+              onApproved={refreshDetail}
+            />
+          ) : null}
           {detail && context === "page" ? (
             <TooltipProvider delay={150} closeDelay={150} timeout={400}>
               <PullRequestThreadLinks
@@ -2196,7 +2237,10 @@ export function PullRequestDetailPanel({
                 />
                 <SharedTooltipTrigger
                   render={
-                    <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                    <span
+                      className="min-w-0 flex-1 truncate font-medium text-foreground"
+                      dir={textDirection(detail.title)}
+                    >
                       {detail.title}
                     </span>
                   }

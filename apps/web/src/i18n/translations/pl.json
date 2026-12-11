@@ -9335,13 +9335,10 @@
   "9d28d58651b90271": "Oznacz jako nieprzeczytane",
   "37217296b2d03faf": "Przenieś do projektu…",
   "73b1134b02efda15": "Kontynuuj na innym komputerze…",
-  "c3f232dde5df8094": "Pokaż wszystkie projekty",
-  "25d4455656910848": "Pokaż tylko ten projekt",
   "be9c6f9e4e9bd781": "Przekształć w projekt",
   "662e3aee2fab6995": "Zachowanie automatycznego dokańczania",
   "b342eb56e62beedd": "Zgodnie z ustawieniami",
   "8f769eaef1b7d7e8": "Nigdy",
-  "1f8bf7d711574275": "Wątek",
   "53f81ff92ff07943": "Identyfikator wątku",
   "875235e18aff9e7e": "Zarchiwizuj wątek",
   "22cdd22bba830acc": "Usuń",
@@ -18090,7 +18087,6 @@
   "e05df18a60c4310e": "Wspólne zasady",
   "1a242d5421628927": "Kontroluje, czy praca w tle może się wykonywać po uruchomieniu subskrybowanego interwału.",
   "77fdf9a4e5c0285d": "Odświeżaj stan zdalnych gałęzi w tle.",
-  "a28418c4fb8f07c2": "sekundy",
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
   "bae66b38e31db722": "Odświeżaj dostępność dostawców, wersje i stan uwierzytelniania. Aktualizacje katalogu modeli następują po sprawdzeniach aktualizacji dostawcy.",
   "4105164e21ea3baf": "Monitor zasilania hosta",
@@ -22928,8 +22924,6 @@
   "d6680863aecd5aad": "Zbalansowana dokładność i szybkość dla wybranych języków na benchmarkach referencyjnych Handy.",
   "99c5bc662e896a52": "Szybszy niż Zalecane na tym poziomie referencyjnym, z użyteczną dokładnością.",
   "56f4cf580fe3fccc": "Wyższa dokładność z dłuższym budżetem przetwarzania referencyjnego dla wybranych języków.",
-  "842f60f1e7756e7f": "Podgląd na żywo",
-  "a7e74fc6f2e96237": "Pokazuje słowa w Twoim szkicu w trakcie mówienia, zanim nagranie się skończy.",
   "0e49a875f4e8853c": "Tłumacz",
   "e8ec4ed1bb30bb41": "Potrafi pisać tekst po angielsku z mowy w innym języku. Włącz Tłumacz na angielski, aby tego używać.",
   "d7a188a723ac7d5a": [
@@ -22968,7 +22962,6 @@
   "cb68cc443bde7c35": "Użyj osobnego modelu czyszczenia",
   "75449ad90d0c0de2": "Nie udało się wczytać modeli transkrypcji",
   "ab732b0fa2fbcd09": "Transkrypcja na bieżąco",
-  "ee06631d954671d1": "Transkrybuje w trakcie nagrywania. Wyłącz, aby transkrybować po zatrzymaniu, co może pomóc, gdy transkrypcja na żywo nie nadąża.",
   "8fa4062d32019264": "Ten model nie obsługuje natywnego streamowania.",
   "4bf3d831ca39ec14": "Sprzęt",
   "35ed9ff75aeec07f": "Auto używa GPU środowiska, gdy je ma.",
@@ -23009,7 +23002,6 @@
   "170505c0489f4421": "Zamknij test modelu",
   "a836a4f621b15434": "Apple Speech (niedostępne)",
   "f08f50f15e5fb4d4": "Zarządzaj kluczem",
-  "84f46bbfb6d142e3": "Wejście",
   "c24ee4d1a8a1787a": "Wejście głosowe używa pierwszego połączonego mikrofonu z tej listy.",
   "6b881c141776e1a9": "Skrót dyktowania",
   "e8cf331376ab432d": "Tryb skrótu dyktowania",
@@ -25321,7 +25313,6 @@
   "2623428ac6566efa": [["count"], " godz."],
   "0494da6b334ce1dc": [["count"], " dni"],
   "99176868269d7231": "Więcej",
-  "d45dc451f6f567a2": "Uporządkuj",
   "768276567a03861e": "Dokończ",
   "9d8419ae066f8832": "Zmień kolejność",
   "a0e3354bdf2fe7d5": "Przypnij",
@@ -25628,11 +25619,11 @@
   "e66a7be3b25ae8b9": "Customize permissions",
   "3e3b7d420e31bd65": ["Scale: 0–", ["max"], "%"],
   "5eb60a2950bb0967": "CPU average & peak",
-  "53504c3ce6a2d7d3": "Default actions",
-  "863dde9b86f04626": "Inherited by every project on this environment unless overridden.",
+  "53504c3ce6a2d7d3": "Domyślne akcje",
+  "863dde9b86f04626": "Dziedziczy je każdy projekt w tym środowisku, chyba że je nadpisze.",
   "4ff06f666ff94b22": "Different default actions across environments",
   "03e4c00ee227b46d": "Narrow the selection above to one environment to edit its list. Adding an action here adds it to every selected environment.",
-  "eafd7a8385a152ce": "Runs in each project's checkout or worktree, with an optional shortcut.",
+  "eafd7a8385a152ce": "Działa w checkoucie lub worktree każdego projektu, z opcjonalnym skrótem.",
   "497f922ae69a05a5": ["Peak CPU ", ["cpu"], "%"],
   "353f746c318930d5": ["Peak I/O ", ["io"]],
   "e91f0a573bf74809": "Sign in to a supported provider to view subscription limits here.",
@@ -26499,5 +26490,67 @@
         "other": [["count"], " pull requestów"]
       }
     ]
-  ]
+  ],
+  "41c31c6ea26aba37": "Organizuj",
+  "cdba86ce40c29852": "Przekaż",
+  "b7d923328bbaa631": ["Dodaj powierzchnię panelu (", ["shortcut"], ")"],
+  "da60b023e109ece8": ["Załącznik obrazu, ", ["name"], ", ", ["size"], ", ", ["status"]],
+  "5d17cc8341b19ee1": "Link do wątku",
+  "f9849d33b5718e2e": "Odepnij",
+  "1d0c0c1419decff5": "Przypnij",
+  "7e902de2e09b5afc": "Wybudź",
+  "f80e32a081fb3147": "Cofnij dokończenie",
+  "aefb74928bd5de6a": "Dokończ",
+  "afa99739f00a3690": "Udostępnij gościowi…",
+  "73d28359cd450c43": "Zmień nazwę…",
+  "fcdec2506ba52c87": "Uporządkuj",
+  "4412f47232ce48f8": "Przekaż",
+  "232e5d23fb153493": "Archiwizuj",
+  "3929694003d683ca": "Usuń…",
+  "f0b5887a12663c84": "Naciśnij mikrofon, aby zacząć dyktować.",
+  "44efb3045fac788d": "Anuluj pobieranie",
+  "6926af8ef81aa40a": "Komputer stacjonarny",
+  "e29138233134f2b1": "Telefon",
+  "b496347fa0c25ab7": "Tablet",
+  "cf351d5d12aa11e4": "Bot",
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
+    ]
+  ],
+  "22061727f95c9104": "Skrypt warunku",
+  "fd57ce952a2aa416": "opcjonalnie",
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
+  "1f78b910c2f0f606": "Transkrypcja strumieniowa",
+  "9650fe80711554d9": "Ten model może przekształcać mowę w tekst już podczas nagrywania.",
+  "79223fd2dc2e037f": "Transkrybuje w trakcie nagrywania. W obu trybach szkic aktualizuje się dopiero po zatrzymaniu. Wyłącz, aby transkrybować po zatrzymaniu, co może pomóc, gdy transkrypcja nie nadąża.",
+  "a00f790f49e96b07": "Nie pobrano",
+  "5d91deb6e6c5cb88": "Gotowy",
+  "d659486fcc3a2f0b": [
+    "Pierwsze dyktowanie użyje ",
+    ["label"],
+    ", więc dźwięk zostaje na tym komputerze."
+  ],
+  "d72471303c3d1414": "Rozpoznawanie",
+  "6ab3d09cfcebe160": "Przeglądanie",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["shown"], " wątki z pull requestem"],
+        "many": [["shown"], " wątków z pull requestem"],
+        "one": [["shown"], " wątek z pull requestem"],
+        "other": [["shown"], " wątku z pull requestem"]
+      }
+    ]
+  ],
+  "cfabc77556534791": "Nie wykryto mowy"
 }

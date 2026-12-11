@@ -1,9 +1,23 @@
+import { VoiceLevelLine } from "./VoiceLevelLine";
+import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
+import {
+  SILENT_LEVEL_HISTORY,
+  useRetainedVoiceInputSession,
+  useVoiceInputSessionActivity,
+} from "~/speech/voiceInputSession";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { useNavigate } from "@tanstack/react-router";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
-import { CircleAlertIcon, MicIcon } from "lucide-react";
-import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { CircleAlertIcon, XIcon, MicIcon } from "lucide-react";
+import {
+  useEffectEvent,
+  useEffect,
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
 
 import {
   COMPOSER_PILL_SLOT_BUTTON_ACTIVE_CLASS_NAME,
@@ -128,7 +142,11 @@ export function ComposerSpeechButton(props: {
   size?: "default" | "compact";
   /** Set when voice input cannot start here yet: the mic shows dimmed and the tooltip says why. */
   unavailableReason?: string | null | undefined;
-  dictation: { level: number; onStop(): void; onCancel(): void; onSkipPostProcessing(): void };
+  dictation: ({ level: number } | { ownerKey: string }) & {
+    onStop(): void;
+    onCancel(): void;
+    onSkipPostProcessing(): void;
+  };
   onStart(): void;
 }) {
   const gt = useGT();
@@ -139,12 +157,13 @@ export function ComposerSpeechButton(props: {
   const { phase } = state;
 
   const unavailable = phase === "idle" ? (props.unavailableReason ?? null) : null;
+  const heardNothing = useQuietNoSpeech(state, dictation.onCancel);
   const isError = phase === "error";
   const isRecording = phase === "recording";
   const isBusy = phase === "preparing" || phase === "transcribing";
   const isActive = phase !== "idle" && !isError;
   const openSettings = isError && state.errorAction === "settings";
-  const errorMessage = state.error ?? gt`Voice input failed`;
+  const errorMessage = heardNothing ? gt`No speech heard` : (state.error ?? gt`Voice input failed`);
 
   const label = isRecording
     ? gt`Finish voice input`
@@ -165,11 +184,18 @@ export function ComposerSpeechButton(props: {
   const cancelLabel = isError ? gt`Dismiss voice input error` : gt`Cancel voice input`;
 
   const glyph = isRecording ? (
-    <ComposerSpeechBars level={dictation.level} inPill={inPill} />
+    "ownerKey" in dictation ? (
+      <LiveSpeechBars ownerKey={dictation.ownerKey} inPill={inPill} />
+    ) : (
+      <ComposerSpeechBars level={dictation.level} inPill={inPill} />
+    )
   ) : isError ? (
     <CircleAlertIcon
       aria-hidden
-      className={cn("text-destructive-foreground", inPill ? "size-3.5" : "size-4")}
+      className={cn(
+        heardNothing ? "text-muted-foreground" : "text-destructive-foreground",
+        inPill ? "size-3.5" : "size-4",
+      )}
     />
   ) : phase === "idle" ? (
     <MicIcon aria-hidden className={cn("text-composer-icon", inPill && "size-3.5")} />
@@ -285,4 +311,127 @@ export function ComposerSpeechButton(props: {
       </span>
     </>
   );
+}
+
+/** A first-use model download, reported where the mic sits until dictation can start. */
+export function ComposerSpeechDownload(props: {
+  progress: NonNullable<DownloadProgress>;
+  onCancel(): void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { status } = resolveSpeechPresentation(
+    { phase: "preparing", error: null, errorAction: null },
+    props.progress,
+    m,
+  );
+  const content = (
+    <>
+      <SharedTooltipTrigger
+        render={
+          <Button
+            type="button"
+            size="icon-sm-pill"
+            variant="ghost"
+            aria-label={gt`Cancel download`}
+            onPointerDown={keepFocus}
+            onClick={props.onCancel}
+            className="shrink-0"
+          />
+        }
+        label={gt`Cancel download`}
+      >
+        <XIcon />
+      </SharedTooltipTrigger>
+      <div role="status" className="flex min-w-0 items-center gap-2 pe-2.5">
+        <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
+        <span className="min-w-0 truncate text-meta text-muted-foreground">{status}</span>
+      </div>
+    </>
+  );
+  return (
+    <div className="flex h-8 items-center gap-1.5 rounded-control surface-popover">{content}</div>
+  );
+}
+
+/**
+ * While a draft records, a full row of level bars stands in for its text. It subscribes to the
+ * level itself, so the editor around it does not re-render many times a second.
+ */
+export function ComposerDictationLevel(props: {
+  ownerKey: string;
+  live: boolean;
+  /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. */
+  size?: "row" | "pill";
+}) {
+  const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const { levels } = useVoiceInputSessionActivity(session, props.ownerKey);
+  // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
+  return (
+    <VoiceLevelLine
+      revision={levels}
+      history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
+      fadeEdges
+      className={cn(
+        "text-foreground",
+        props.size === "pill" ? "h-5 w-40 shrink-0" : "h-8 w-full",
+        !props.live && "opacity-50",
+      )}
+    />
+  );
+}
+
+/**
+ * The level meter for a draft that already had text when dictation began. It floats above the
+ * composer, so the text stays readable while its transcript is on the way.
+ */
+export function ComposerDictationLevelPill(props: { ownerKey: string; live: boolean }) {
+  return (
+    // The capsule is translucent; this backs it so the conversation under it does not show through.
+    <div className="flex h-8 items-center rounded-control surface-popover">
+      <span className="flex items-center px-3">
+        <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Silence is not a failure: its note is quiet and clears itself. True while `state` is that note,
+ * which `onDismiss` ends after a moment.
+ */
+function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void): boolean {
+  const heardNothing = state.phase === "error" && state.errorCode === "no-speech";
+  const dismiss = useEffectEvent(onDismiss);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer clears the "no speech" note
+  useEffect(() => {
+    if (!heardNothing) return;
+    const timer = window.setTimeout(dismiss, 2_500);
+    return () => window.clearTimeout(timer);
+  }, [heardNothing]);
+  return heardNothing;
+}
+
+export function ComposerVoicePreview({ ownerKey }: { ownerKey: string }) {
+  const gt = useGT();
+  const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const { preview } = useVoiceInputSessionActivity(session, ownerKey);
+  return preview ? (
+    // column-reverse pins the scroll to the bottom; the single inner div keeps the text in normal order.
+    <div
+      aria-label={gt`Live transcription`}
+      className="mx-3 mb-3 flex max-h-32 flex-col-reverse overflow-y-auto rounded-control surface-well px-3 py-2 text-body leading-relaxed break-words whitespace-pre-wrap sm:mx-4"
+    >
+      <div>
+        <span>{preview.committed}</span>
+        <span className="text-muted-foreground">{preview.tentative}</span>
+      </div>
+    </div>
+  ) : null;
+}
+
+function LiveSpeechBars({ ownerKey, inPill }: { ownerKey: string; inPill: boolean }) {
+  const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const { level } = useVoiceInputSessionActivity(session, ownerKey);
+  return <ComposerSpeechBars level={level} inPill={inPill} />;
 }

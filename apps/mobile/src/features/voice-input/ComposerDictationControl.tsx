@@ -24,6 +24,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
+import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -208,9 +209,10 @@ const WaveformBar = memo(function WaveformBar(props: {
 export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
   readonly compact?: boolean;
+  readonly height?: number | undefined;
 }) {
   const radius = props.compact === false ? VOICE_WAVEFORM_SAMPLE_COUNT - 1 : 3;
-  const height = props.compact === false ? 24 : 14;
+  const height = props.compact === false ? Math.min(24, props.height ?? 24) : 14;
   return (
     <View
       accessibilityElementsHidden
@@ -229,6 +231,42 @@ export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
     </View>
   );
 });
+
+export function VoiceWaveform(props: {
+  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
+  readonly height?: number;
+}) {
+  return (
+    <View className="flex-1 items-center justify-center">
+      <CompactVoiceWaveform audioLevels={props.audioLevels} compact={false} height={props.height} />
+    </View>
+  );
+}
+const LEVEL_PILL_WIDTH = 160;
+const LEVEL_PILL_BAR_HEIGHT = 20;
+
+/** The level for a draft that already had text when dictation began, floated above the composer. */
+export function ComposerDictationLevelPill(props: {
+  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
+}) {
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      pointerEvents="none"
+      className="items-center"
+    >
+      <ComposerSurface
+        animateLayout={false}
+        style={{ borderRadius: 18, borderCurve: "circular", paddingHorizontal: 12 }}
+      >
+        <View className="h-9 flex-row items-center" style={{ width: LEVEL_PILL_WIDTH }}>
+          <VoiceWaveform audioLevels={props.audioLevels} height={LEVEL_PILL_BAR_HEIGHT} />
+        </View>
+      </ComposerSurface>
+    </View>
+  );
+}
 
 /** Use system tabular figures; DM Sans lacks them and would jitter. */
 export function DictationElapsedTime(props: {
@@ -462,6 +500,58 @@ export function ComposerDictationPrimaryAction({
   }
 
   return <ComposerDictationStartAction ref={ref} {...props} />;
+}
+
+/**
+ * Single-slot dictation button: mic when idle or errored, stop while recording,
+ * and a non-tappable spinner while preparing or finishing.
+ */
+export function ComposerDictationButton(props: {
+  readonly size?: "regular" | "large";
+  readonly state: VoiceInputState;
+  readonly statusLabel: string | null;
+  readonly isAvailable: boolean;
+  readonly disabled?: boolean;
+  readonly onStart: () => void;
+  readonly onStop: () => void;
+  readonly onCancel: () => void;
+}) {
+  const gt = useGT();
+  if (!props.isAvailable) return null;
+
+  const phase = props.state.phase;
+  const openSettings = phase === "error" && props.state.errorAction === "settings";
+  const busy = phase === "preparing" || phase === "transcribing" || phase === "post-processing";
+  const recording = phase === "recording";
+
+  return (
+    <ComposerSendPillSlot
+      kind="mic"
+      size={props.size}
+      accessibilityLabel={
+        busy
+          ? (props.statusLabel ?? gt`Preparing voice input`)
+          : recording
+            ? gt`Stop voice input`
+            : openSettings
+              ? gt`Open microphone settings`
+              : gt`Start dictation`
+      }
+      disabled={busy || (!recording && props.disabled)}
+      icon={recording ? "stop.fill" : "mic"}
+      busy={busy}
+      onPress={
+        recording
+          ? props.onStop
+          : openSettings
+            ? () => {
+                props.onCancel();
+                void Linking.openSettings().catch(() => {});
+              }
+            : props.onStart
+      }
+    />
+  );
 }
 
 export function ComposerDictationStartAction({

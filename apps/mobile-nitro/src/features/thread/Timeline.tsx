@@ -95,6 +95,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { Shimmer } from "../../ui/Shimmer.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -269,6 +270,7 @@ const COPY_LAYOUT_30 = {
 } as const;
 const FLEX_ONE = { flex: 1 } as const;
 const FLEX_SHRINK = { flexShrink: 1 } as const;
+
 const ICON_SLOT = { width: 20 } as const;
 const ICON_SLOT_TOP = { width: 20, paddingTop: 3 } as const;
 const CHEVRON_SLOT = { width: 16, alignItems: "center" } as const;
@@ -930,8 +932,61 @@ const RunFold = memo(function RunFold(props: {
   );
 });
 
-function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }> }) {
+const SHIMMER_SLOT = { flex: 1, flexDirection: "row", alignItems: "center", minWidth: 0 } as const;
+const SHIMMER_CONTENT = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 6,
+  flexShrink: 1,
+  minWidth: 0,
+} as const;
+const SHRINK = { flexShrink: 1 } as const;
+
+/** apps/mobile's ShimmeringWorkContent: a live row's icon and label, muted with a foreground sweep. */
+function ShimmerWorkContent(props: {
+  readonly active: boolean;
+  readonly label: string;
+  readonly icon: string;
+  /** Sits in the work log's fixed-width icon column. */
+  readonly iconSlot?: boolean;
+}) {
   const theme = useTheme();
+  const copy = (highlighted: boolean) => (
+    <View layout={SHIMMER_CONTENT}>
+      {props.iconSlot ? (
+        <View layout={ICON_SLOT}>
+          <Icon
+            name={props.icon}
+            size={14}
+            color={highlighted ? theme.foreground : theme.iconSubtle}
+          />
+        </View>
+      ) : (
+        <Icon
+          name={props.icon}
+          size={14}
+          color={highlighted ? theme.foreground : theme.iconSubtle}
+        />
+      )}
+      <Text
+        fontSize={14}
+        color={highlighted ? theme.foreground : theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={SHRINK}
+      >
+        {props.label}
+      </Text>
+    </View>
+  );
+  return (
+    <View layout={SHIMMER_SLOT}>
+      <Shimmer active={props.active} base={copy(false)} highlight={copy(true)} />
+    </View>
+  );
+}
+
+function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }> }) {
   const m = useMessages();
   const label = props.entry.providerStartingLabel ?? props.entry.label ?? m(msg("Thinking"));
   return (
@@ -945,10 +1000,7 @@ function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
         paddingRight: 16,
       }}
     >
-      <Icon name="brain" size={14} color={theme.iconSubtle} />
-      <Text fontSize={14} color={theme.working} numberOfLines={1} iosRenderer="label">
-        {label}
-      </Text>
+      <ShimmerWorkContent active label={label} icon="brain" />
     </View>
   );
 }
@@ -976,22 +1028,12 @@ const WorkToggle = memo(function WorkToggle(props: {
         </Pressable>
       ) : null}
       <Pressable onPress={() => toggleGroup(entry.groupId)} layout={WORK_TOGGLE_ROW}>
-        <View layout={ICON_SLOT}>
-          <Icon
-            name={entry.summaryToolIcon ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon] : icon}
-            size={14}
-            color={theme.iconSubtle}
-          />
-        </View>
-        <Text
-          fontSize={14}
-          color={entry.shimmer ? theme.working : theme.secondary}
-          numberOfLines={1}
-          iosRenderer="label"
-          layout={FLEX_ONE}
-        >
-          {entry.summary}
-        </Text>
+        <ShimmerWorkContent
+          active={entry.shimmer}
+          label={entry.summary}
+          icon={entry.summaryToolIcon ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon] : icon}
+          iconSlot
+        />
         <Chevron expanded={entry.expanded} collapsed="down" size={11} />
       </Pressable>
     </View>
@@ -1335,35 +1377,42 @@ const WorkRow = memo(function WorkRow(props: {
       }}
       layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}
     >
-      <View layout={ICON_SLOT}>
-        <Icon
-          name={icon}
-          size={14}
-          color={
-            tone ??
-            (isSystemWarning
-              ? theme.warningForeground
-              : failed
-                ? `${theme.danger}66`
-                : theme.iconSubtle)
-          }
-        />
-      </View>
-      <Text
-        fontSize={14}
-        color={tone ?? (row.live && !expanded ? theme.working : theme.secondary)}
-        numberOfLines={expanded ? 0 : 1}
-        layout={FLEX_ONE}
-      >
-        {label}
-      </Text>
+      {row.live && !expanded && !isSystemWarning ? (
+        <ShimmerWorkContent active label={label} icon={icon} iconSlot />
+      ) : (
+        <>
+          {" "}
+          <View layout={ICON_SLOT}>
+            <Icon
+              name={icon}
+              size={14}
+              color={
+                tone ??
+                (isSystemWarning
+                  ? theme.warningForeground
+                  : failed
+                    ? `${theme.danger}66`
+                    : theme.iconSubtle)
+              }
+            />
+          </View>
+          <Text
+            fontSize={14}
+            color={tone ?? (row.live && !expanded ? theme.working : theme.secondary)}
+            numberOfLines={expanded ? 0 : 1}
+            layout={FLEX_ONE}
+          >
+            {label}
+          </Text>
+        </>
+      )}
       {row.repeatCount !== undefined && row.repeatCount > 1 ? (
         <Text fontSize={11} color={theme.muted}>
           {`×${row.repeatCount}`}
         </Text>
       ) : null}
       {copied ? (
-        <Text fontSize={10} fontWeight="medium" color={theme.done}>
+        <Text fontSize={10} fontWeight="medium" color={theme.online}>
           {m(msg("Copied"))}
         </Text>
       ) : mcpSignIn !== null ? (
@@ -1371,7 +1420,7 @@ const WorkRow = memo(function WorkRow(props: {
           fontSize={14}
           fontWeight="medium"
           color={
-            mcpSignIn.signedIn ? theme.done : mcpSignIn.turnedOff ? theme.muted : theme.primary
+            mcpSignIn.signedIn ? theme.online : mcpSignIn.turnedOff ? theme.muted : theme.primary
           }
         >
           {mcpSignIn.signedIn

@@ -1,3 +1,4 @@
+import { markdownProseDirection } from "~/textDirection";
 import type { PullRequestActor, ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
@@ -253,7 +254,10 @@ export function PullRequestReviewEntry({
               className="flex-auto shrink-0 gap-1 px-0.5 text-left @[400px]:px-1 @[520px]:min-w-0 @[520px]:flex-1"
             >
               {verdict}
-              <span className="hidden min-w-0 flex-1 truncate @[520px]:block">
+              <span
+                dir={preview ? markdownProseDirection(preview) : undefined}
+                className="hidden min-w-0 flex-1 truncate text-start @[520px]:block"
+              >
                 {open ? null : preview}
               </span>
               <ChevronDownIcon
@@ -292,8 +296,9 @@ export function PullRequestReviewEntry({
               className="min-w-0 flex-1 shrink gap-1 text-left"
             >
               <span
+                dir={preview ? markdownProseDirection(preview) : undefined}
                 className={cn(
-                  "min-w-0 flex-1 truncate",
+                  "min-w-0 flex-1 truncate text-start",
                   hideNarrowPreview && "hidden @[520px]:block",
                 )}
               >

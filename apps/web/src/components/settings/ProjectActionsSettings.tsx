@@ -204,7 +204,7 @@ export function ProjectActionsSettings() {
         <ProjectActionsList
           scripts={scripts}
           keybindings={keybindings}
-          disabled={saving || !canWriteSettings}
+          disabled={saving || !canWriteSettings || !actionsLock.writable}
           onEdit={(script) => setRequest(editorRequestForScript(script, keybindings))}
         />
       )}
