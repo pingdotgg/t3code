@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vitest discovery runs outside the application runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Vitest discovery runs outside the application runtime.
 import * as NodePath from "node:path";
 import { createVitest } from "vite-plus/test/node";
 

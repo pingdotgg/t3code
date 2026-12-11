@@ -68,6 +68,17 @@ describe("t3code/require-suppression-reason", () => {
   );
 
   rule.invalid(
+    "reports an Effect language-service directive",
+    `
+      // @effect-diagnostics-next-line globalDate:off - wall clock on purpose
+      const now = Date.now();
+    `,
+    (output) => {
+      assert.match(output, /oxlint-disable\[-next-line\] effecttsgo/);
+    },
+  );
+
+  rule.invalid(
     "does not count a comment separated by a blank line",
     `
       // Positions are stable for a given string.
