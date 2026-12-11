@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import type { View } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { msg, n, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
@@ -444,7 +445,8 @@ function RenameField(h: H, m: M, title: string, variant: "card" | "slim") {
     .attr("aria-label", m(msg("Thread title")))
     .attr("dir", "auto")
     .class(
-      "min-w-0 flex-1 rounded-sm bg-card px-1 text-[13px] font-medium text-foreground outline-none ring-1 ring-inset ring-border focus:ring-foreground",
+      // Stretched, so a spacer on the title's line cannot take half the field.
+      "min-w-12 basis-0 grow-[100] rounded-sm bg-card px-1 text-[13px] font-medium text-foreground outline-none ring-1 ring-inset ring-border focus:ring-foreground",
       // As apps/web: only the padded slim row lets the frame bleed past the title.
       variant === "card" ? "" : "-mx-1",
     )
@@ -1092,7 +1094,8 @@ export function CardLines<Msg>(
               .children(provider);
       }
       case "spacer":
-        return h.span.class(flex);
+        // An empty spacer still adds a gap, which would cut a truncated title short.
+        return h.span.class(flex, "-ml-1.5");
       case "time":
         return h.span
           .class(
@@ -1178,7 +1181,6 @@ export function CardLines<Msg>(
           h.span
             .class(
               "relative ml-auto flex h-5 shrink-0 items-stretch justify-end text-xs",
-              statusInSlot ? "min-w-8" : "",
               slots.jumpLabel !== null ? JUMP_HINT_SLOT_CLASS : "",
             )
             .children(
@@ -1662,6 +1664,7 @@ export function FolderHeader(h: H, m: M, folder: FolderPage) {
           ProjectBadge(h, project),
           h.span
             .class("min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90")
+            .attr("dir", textDirection(project.title))
             .children(project.title),
           dot !== null &&
             h.span
