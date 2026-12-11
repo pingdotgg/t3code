@@ -42,6 +42,7 @@ import { TestClock } from "effect/testing";
 
 import * as GitManager from "../git/GitManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as PreviewManager from "../preview/Manager.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -674,6 +675,11 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     }),
     Path.layer,
   ).pipe(
+    Layer.provideMerge(
+      PreviewManager.layer.pipe(
+        Layer.provide(Layer.succeed(SecureRandom.SecureRandom, testCrypto)),
+      ),
+    ),
     // Reuse the test's database, so what a harness stores outlives it as across a restart.
     Layer.provideMerge(
       Layer.unwrap(
@@ -1725,6 +1731,39 @@ describe("ThreadSettlementServiceV2 terminals", () => {
         assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: shared.id });
         assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: own.id });
         assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, own.id);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("closes only the settled thread’s browser tabs when enabled", () =>
+    Effect.gen(function* () {
+      const retained = appThread("settled-before-enabling", "settled");
+      const settled = appThread("settled-with-preview", "settled");
+      const other = appThread("other-with-preview", null);
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads: [retained, settled, other],
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const previews = yield* PreviewManager.PreviewManager;
+        yield* previews.open({ threadId: retained.id, runtime: "server" });
+        yield* previews.open({ threadId: settled.id, runtime: "server" });
+        yield* previews.open({ threadId: settled.id });
+        yield* previews.open({ threadId: other.id, runtime: "server" });
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+
+        yield* fixture.publishEvent(settledEvent(retained));
+        yield* Queue.take(fixture.closedIdle);
+        assert.lengthOf((yield* previews.list({ threadId: retained.id })).sessions, 1);
+
+        yield* fixture.updateSettings({ closePreviewsOnSettle: true });
+        yield* fixture.publishEvent(settledEvent(settled));
+        yield* Queue.take(fixture.closedIdle);
+        assert.isEmpty((yield* previews.list({ threadId: settled.id })).sessions);
+        assert.lengthOf((yield* previews.list({ threadId: other.id })).sessions, 1);
+        assert.lengthOf((yield* previews.list({ threadId: retained.id })).sessions, 1);
       }).pipe(Effect.provide(fixture.layer));
     }),
   );

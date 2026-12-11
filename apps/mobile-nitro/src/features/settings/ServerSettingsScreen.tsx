@@ -737,6 +737,15 @@ export function ServerSettingsScreen() {
                 )}
               </GroupedSection>
             ) : null}
+            {!projectSelected && firstTarget !== null ? (
+              <GroupedSection title={m(msg("Settling threads"))}>
+                {toggle(
+                  "closePreviewsOnSettle",
+                  m(msg("Close browser tabs on settle")),
+                  m(msg("Applies to manual and automatic settling.")),
+                )}
+              </GroupedSection>
+            ) : null}
             {autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Auto-settle"))}>
                 <ToggleRow

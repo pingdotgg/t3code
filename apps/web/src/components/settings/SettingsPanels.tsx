@@ -573,6 +573,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarAutoSettleOnMerge !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge
       ? [gt`Auto-settle merged threads`]
       : []),
+    ...(settings.closePreviewsOnSettle ? [gt`Close browser tabs on settle`] : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt`Resume after usage limits`]
       : []),
@@ -764,6 +765,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
+      closePreviewsOnSettle: DEFAULT_UNIFIED_SETTINGS.closePreviewsOnSettle,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
@@ -2217,6 +2219,25 @@ export function ThreadsSettingsPanel() {
               }
             />
           ) : null}
+        </SettingsSection>
+      ) : null}
+
+      {hasServerTargets && !isProjectScope ? (
+        <SettingsSection id="settling-threads" title={gt`Settling threads`}>
+          <SettingsRow
+            serverScoped
+            settingKeys={["closePreviewsOnSettle"]}
+            {...setting("close-browser-tabs-on-settle")}
+            description={gt`Applies to manual and automatic settling.`}
+            control={
+              <ScopedSwitch
+                settingKeys={["closePreviewsOnSettle"]}
+                checked={settings.closePreviewsOnSettle}
+                onCheckedChange={(checked) => updateSettings({ closePreviewsOnSettle: checked })}
+                aria-label={gt`Close browser tabs on settle`}
+              />
+            }
+          />
         </SettingsSection>
       ) : null}
 

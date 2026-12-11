@@ -24894,5 +24894,9 @@
   "2c3e0ec0fbb00819": "Kopiuj SHA commita",
   "a045b52b2f442f74": "Skopiowano SHA commita",
   "04e228d8ab05eeb2": "Nie udało się skopiować SHA commita",
-  "10f133661b6c6ca9": "Kopiuj link: Prawy panel lub wątek"
+  "10f133661b6c6ca9": "Kopiuj link: Prawy panel lub wątek",
+  "33e29c4edaed9fb2": "Zamykaj karty przeglądarki przy dokańczaniu wątku",
+  "6eafe84c9ecb0fd0": "Dokańczanie wątków",
+  "92f375a6c31b423a": "Dotyczy ręcznego i automatycznego dokańczania wątków.",
+  "59f9125770b08a23": "podgląd przeglądarka karty zamknij dokończony wątek"
 }

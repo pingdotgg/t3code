@@ -807,6 +807,13 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
   },
   {
+    id: "close-browser-tabs-on-settle",
+    title: msg("Close browser tabs on settle"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("preview browser tabs close settled thread")],
+  },
+  {
     id: "keep-threads-with-pull-requests",
     title: msg("Keep threads with a PR"),
     to: "/settings/threads",

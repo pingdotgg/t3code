@@ -14109,5 +14109,8 @@
       "plural",
       { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
     ]
-  ]
+  ],
+  "33e29c4edaed9fb2": "Cerrar las pestañas del navegador al resolver el hilo",
+  "6eafe84c9ecb0fd0": "Resolución de hilos",
+  "92f375a6c31b423a": "Se aplica al resolver hilos de forma manual o automática."
 }

@@ -170,6 +170,18 @@ export function AutoSettleSettingsRows(props: {
           />
         </SettingsSection>
       ) : null}
+      {!projectSelected ? (
+        <SettingsSection title={gt`Settling threads`}>
+          <SettingsSwitchRow
+            icon="safari"
+            label={gt`Close browser tabs on settle`}
+            subtitle={gt`Applies to manual and automatic settling.`}
+            value={uniformMobileSetting(displayTargets, "closePreviewsOnSettle")}
+            disabled={disabledFor("closePreviewsOnSettle")}
+            onValueChange={(value) => props.write({ closePreviewsOnSettle: value })}
+          />
+        </SettingsSection>
+      ) : null}
       <SettingsSection title={gt`Auto-settle`}>
         <SettingsSwitchRow
           icon="arrow.triangle.branch"

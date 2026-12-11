@@ -15197,5 +15197,8 @@
         "other": [["count"], " działa"]
       }
     ]
-  ]
+  ],
+  "33e29c4edaed9fb2": "Zamykaj karty przeglądarki przy dokańczaniu wątku",
+  "6eafe84c9ecb0fd0": "Dokańczanie wątków",
+  "92f375a6c31b423a": "Dotyczy ręcznego i automatycznego dokańczania wątków."
 }

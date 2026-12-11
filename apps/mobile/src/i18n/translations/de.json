@@ -14139,5 +14139,8 @@
   ],
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
-  ]
+  ],
+  "33e29c4edaed9fb2": "Browser-Tabs beim Erledigen eines Threads schließen",
+  "6eafe84c9ecb0fd0": "Threads erledigen",
+  "92f375a6c31b423a": "Gilt für manuelles und automatisches Erledigen."
 }
