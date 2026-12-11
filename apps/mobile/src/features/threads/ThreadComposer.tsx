@@ -563,7 +563,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     createComposerSessionPrewarm(appAtomRegistry, orchestrationEnvironment.prewarmThread),
   );
   const prewarmTarget =
-    props.canOperateThread && props.isDraft !== true && !props.activeThreadBusy && !isSubmissionLocked
+    props.canOperateThread &&
+    props.isDraft !== true &&
+    !props.activeThreadBusy &&
+    !isSubmissionLocked
       ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
       : null;
   const handleFocus = () => {

@@ -368,10 +368,16 @@ describe("DesktopLifecycle", () => {
         const outcome = yield* Deferred.make<"quit" | "tray" | "window">();
         const authorizations: Array<string | undefined> = [];
         const layer = DesktopLifecycle.layer.pipe(
-          Layer.provideMerge(layerElectronApp(appListeners, Deferred.succeed(outcome, "quit").pipe(Effect.asVoid))),
+          Layer.provideMerge(
+            layerElectronApp(appListeners, Deferred.succeed(outcome, "quit").pipe(Effect.asVoid)),
+          ),
           Layer.provideMerge(layerElectronTheme),
           Layer.provideMerge(layerElectronWindow()),
-          Layer.provideMerge(layerDesktopWindow({ activate: Deferred.succeed(outcome, "window").pipe(Effect.asVoid) })),
+          Layer.provideMerge(
+            layerDesktopWindow({
+              activate: Deferred.succeed(outcome, "window").pipe(Effect.asVoid),
+            }),
+          ),
           Layer.provideMerge(
             Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
               platform: "win32",
@@ -410,7 +416,11 @@ describe("DesktopLifecycle", () => {
           const result = yield* Deferred.await(outcome);
           const token = authorizations[0]?.replace(/^Bearer /, "") ?? "";
           assert.isTrue(
-            yield* isValidDesktopActiveRunsToken("launch-secret", token, yield* Clock.currentTimeMillis),
+            yield* isValidDesktopActiveRunsToken(
+              "launch-secret",
+              token,
+              yield* Clock.currentTimeMillis,
+            ),
           );
           return result;
         }).pipe(Effect.provide(layer), Effect.scoped);

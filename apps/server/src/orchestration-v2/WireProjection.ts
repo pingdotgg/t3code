@@ -395,13 +395,13 @@ export function boundToolOutputForStorage(item: OrchestrationV2TurnItem): Orches
     }
     const bytes = Buffer.from(output.slice(-MAX_ON_DEMAND_BYTES), "utf8");
     const tail = bytes.subarray(bytes.length - MAX_ON_DEMAND_BYTES).toString("utf8");
-    // Start on a whole line, so a split character or escape sequence is not kept.
+    // Start on a whole line when one is near, so a split character or escape sequence is dropped.
     const newline = tail.indexOf("\n");
     // The cut can drop a leading failure message that the wire projection reads.
     const failed = commandIndicatesFailure(item);
     return {
       ...item,
-      output: newline === -1 ? tail.replace(/^�+/u, "") : tail.slice(newline + 1),
+      output: newline !== -1 && newline < 4096 ? tail.slice(newline + 1) : tail.replace(/^�+/u, ""),
       ...(failed ? { outputIndicatesFailure: true } : {}),
     };
   }

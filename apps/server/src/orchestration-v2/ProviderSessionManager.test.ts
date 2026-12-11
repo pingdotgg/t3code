@@ -5536,100 +5536,110 @@ it.effect(
     }),
 );
 
-it.effect("prewarmThread reopens a released resumable session only when the provider is usable", () =>
-  Effect.gen(function* () {
-    const layerRuntimePolicy = Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
-      resolve: () => Effect.succeed(runtimePolicy),
-    });
-    const projectId = ProjectId.make("project-prewarm");
-    const seedReleasedThread = Effect.fnUntraced(function* (threadId: ThreadId) {
-      const now = yield* DateTime.now;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId,
+it.effect(
+  "prewarmThread reopens a released resumable session only when the provider is usable",
+  () =>
+    Effect.gen(function* () {
+      const layerRuntimePolicy = Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
+        resolve: () => Effect.succeed(runtimePolicy),
       });
-      const providerThread = makeProviderThread({
-        idAllocator,
-        threadId,
-        providerSessionId,
-        nativeThreadId: `native-${threadId}`,
-        now,
+      const projectId = ProjectId.make("project-prewarm");
+      const seedReleasedThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const now = yield* DateTime.now;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          nativeThreadId: `native-${threadId}`,
+          now,
+        });
+        const threadCreated = yield* makeThreadCreatedEvent({
+          idAllocator,
+          threadId,
+          now,
+          projectId,
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              ...threadCreated,
+              payload: { ...threadCreated.payload, activeProviderThreadId: providerThread.id },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              threadId,
+              occurredAt: now,
+              type: "provider-session.attached",
+              payload: { ...makeProviderSession({ providerSessionId, now }), status: "stopped" },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              threadId,
+              occurredAt: now,
+              type: "provider-thread.updated",
+              payload: providerThread,
+            },
+          ],
+        });
       });
-      const threadCreated = yield* makeThreadCreatedEvent({ idAllocator, threadId, now, projectId });
-      yield* eventSink.write({
-        events: [
-          {
-            ...threadCreated,
-            payload: { ...threadCreated.payload, activeProviderThreadId: providerThread.id },
-          },
-          {
-            id: yield* idAllocator.allocate.event({ threadId }),
-            threadId,
-            occurredAt: now,
-            type: "provider-session.attached",
-            payload: { ...makeProviderSession({ providerSessionId, now }), status: "stopped" },
-          },
-          {
-            id: yield* idAllocator.allocate.event({ threadId }),
-            threadId,
-            occurredAt: now,
-            type: "provider-thread.updated",
-            payload: providerThread,
-          },
-        ],
-      });
-    });
-    const opensAfterPrewarm = (options: {
-      readonly supportsNativeResume: boolean;
-      readonly enabledInProject: boolean;
-    }) =>
-      Effect.gen(function* () {
-        const state = yield* Ref.make(emptyState);
-        const threadId = ThreadId.make("thread-prewarm");
-        return yield* Effect.gen(function* () {
-          yield* seedReleasedThread(threadId);
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          yield* manager.prewarmThread({ threadId });
-          // A warm session is reused: the second call opens nothing.
-          yield* manager.prewarmThread({ threadId });
-          return (yield* Ref.get(state)).openCount;
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              state,
-              capabilities: {
-                ...CodexCapabilities,
-                turns: {
-                  ...CodexCapabilities.turns,
-                  supportsNativeResume: options.supportsNativeResume,
-                },
-              },
-              runtimePolicyLayer: layerRuntimePolicy,
-              serverSettingsLayer: ServerSettings.layerTest({
-                projectSettingsOverrides: {
-                  [projectId]: {
-                    providerInstances: {
-                      [modelSelection.instanceId]: { enabled: options.enabledInProject },
-                    },
+      const opensAfterPrewarm = (options: {
+        readonly supportsNativeResume: boolean;
+        readonly enabledInProject: boolean;
+      }) =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const threadId = ThreadId.make("thread-prewarm");
+          return yield* Effect.gen(function* () {
+            yield* seedReleasedThread(threadId);
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            yield* manager.prewarmThread({ threadId });
+            // A warm session is reused: the second call opens nothing.
+            yield* manager.prewarmThread({ threadId });
+            return (yield* Ref.get(state)).openCount;
+          }).pipe(
+            Effect.provide(
+              layerTest({
+                state,
+                capabilities: {
+                  ...CodexCapabilities,
+                  turns: {
+                    ...CodexCapabilities.turns,
+                    supportsNativeResume: options.supportsNativeResume,
                   },
                 },
+                runtimePolicyLayer: layerRuntimePolicy,
+                serverSettingsLayer: ServerSettings.layerTest({
+                  projectSettingsOverrides: {
+                    [projectId]: {
+                      providerInstances: {
+                        [modelSelection.instanceId]: { enabled: options.enabledInProject },
+                      },
+                    },
+                  },
+                }),
               }),
-            }),
-          ),
-          Effect.scoped,
-        );
-      });
+            ),
+            Effect.scoped,
+          );
+        });
 
-    assert.equal(yield* opensAfterPrewarm({ supportsNativeResume: true, enabledInProject: true }), 1);
-    assert.equal(
-      yield* opensAfterPrewarm({ supportsNativeResume: false, enabledInProject: true }),
-      0,
-    );
-    assert.equal(
-      yield* opensAfterPrewarm({ supportsNativeResume: true, enabledInProject: false }),
-      0,
-    );
-  }),
+      assert.equal(
+        yield* opensAfterPrewarm({ supportsNativeResume: true, enabledInProject: true }),
+        1,
+      );
+      assert.equal(
+        yield* opensAfterPrewarm({ supportsNativeResume: false, enabledInProject: true }),
+        0,
+      );
+      assert.equal(
+        yield* opensAfterPrewarm({ supportsNativeResume: true, enabledInProject: false }),
+        0,
+      );
+    }),
 );

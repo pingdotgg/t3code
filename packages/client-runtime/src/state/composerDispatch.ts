@@ -109,7 +109,10 @@ export function createComposerSessionPrewarm(
     onInput: (target: ComposerPrewarmTarget | null, text: string) => {
       if (target === null || text.trim().length === 0) return cancel();
       const key = `${target.environmentId}\u0000${target.threadId}`;
-      if (timer !== null || (last?.key === key && Date.now() - last.at < COMPOSER_PREWARM_COOLDOWN_MS)) {
+      if (
+        timer !== null ||
+        (last?.key === key && Date.now() - last.at < COMPOSER_PREWARM_COOLDOWN_MS)
+      ) {
         return;
       }
       timer = setTimeout(() => {
