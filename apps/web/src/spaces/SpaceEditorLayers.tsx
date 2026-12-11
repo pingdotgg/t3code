@@ -51,6 +51,7 @@ import type { SpaceCommentsController } from "./comments/commentsController";
 import { spaceCommentBlockElement, spaceCommentTarget } from "./comments/commentsPlugin";
 import { AskAgentBubbleButton } from "./SpaceEditorAskAgent";
 import type { SpaceMediaIntake } from "./spaceMediaIntake";
+import { useBookmarkInsert } from "./bookmarks/useBookmarkInsert";
 import {
   spaceSlashItems,
   type SlashDatabaseCreate,
@@ -316,6 +317,7 @@ export function SlashLayer({
     },
   });
   const run = (command: Command) => runCommand(editor, editable, command);
+  const bookmark = useBookmarkInsert({ editor, adapter, editable });
   const allSlashItems = spaceSlashItems(gt, {
     editor,
     adapter,
@@ -325,6 +327,7 @@ export function SlashLayer({
     onCreateDatabase,
     blockFeatures,
     media,
+    onBookmark: bookmark.open,
   });
   const slashItems = slash
     ? allSlashItems.filter((item) =>
@@ -366,6 +369,7 @@ export function SlashLayer({
       }}
     >
       {children}
+      {bookmark.popover}
       {slashMenu ? (
         <div
           role="listbox"

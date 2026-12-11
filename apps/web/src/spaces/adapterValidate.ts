@@ -29,12 +29,19 @@ export function validateSpaceEditorDocument(
   }
   if (blocks.some((block) => JSON.stringify(block.content).length > options.maxTextLength))
     throw new Error("Editor content limit exceeded");
-  const visit = (node: ProseMirrorNode, inside: boolean) => {
-    if (inside && !spaceAllowedInSynced(node.attrs.block?.type ?? ""))
-      throw new Error("Synced block nesting");
-    node.forEach((child) => visit(child, inside || node.type.name === "syncedBlock"));
+  const visit = (node: ProseMirrorNode, inside: boolean, inColumn: boolean) => {
+    const type: string = node.attrs.block?.type ?? "";
+    if (inside && !spaceAllowedInSynced(type)) throw new Error("Synced block nesting");
+    if (inColumn && type === "column_list") throw new Error("Columns inside a column");
+    node.forEach((child) =>
+      visit(
+        child,
+        inside || node.type.name === "syncedBlock",
+        inColumn || node.attrs.block?.type === "column",
+      ),
+    );
   };
-  doc.forEach((child) => visit(child, false));
+  doc.forEach((child) => visit(child, false, false));
   if (options.rootBlockId !== undefined) {
     const root = window.blocks.find((block) => block.id === options.rootBlockId);
     if (

@@ -105,13 +105,13 @@ function build(doc: ProseMirrorNode, source: SpaceCommentSource): CommentsState 
   return { decorations: DecorationSet.create(doc, decorations) };
 }
 
-/** The block under the caret, skipping tab panes, which are never comment targets. */
+/** The block under the caret, skipping tab panes and columns, which are never comment targets. */
 function blockAtSelection(state: EditorState) {
   const { $head } = state.selection;
   for (let depth = $head.depth; depth > 0; depth--) {
     const node = $head.node(depth);
     const id = blockIdOf(node);
-    if (id !== null && node.type.name !== "tabPane") return id;
+    if (id !== null && node.type.name !== "tabPane" && node.type.name !== "spaceColumn") return id;
   }
   return null;
 }

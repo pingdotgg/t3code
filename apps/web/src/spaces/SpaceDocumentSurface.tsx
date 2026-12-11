@@ -24,6 +24,7 @@ import {
   type DatabaseBlockHost,
 } from "./databases/blocks/DatabaseBlockHost";
 import { createDatabaseBlock } from "./databases/blocks/createDatabase";
+import { useBookmarkPreview } from "./bookmarks/previewRunner";
 import { LinkedViewDialog } from "./databases/blocks/LinkedViewDialog";
 import { databasePorts } from "./databases/data/ports";
 import { Latest } from "./latest";
@@ -198,6 +199,11 @@ function DocumentContent({
   );
   const databaseCreatePermission = useAtomValue(
     databasePorts.permission.create(controller.session.key.environmentId),
+  );
+  const bookmarkPreview = useBookmarkPreview(
+    registry,
+    controller.session.key.environmentId,
+    capability?.features?.bookmarks === true,
   );
   const [linking, setLinking] = useState<{
     readonly place: (content: SpaceDatabaseBlock["content"]) => boolean;
@@ -427,6 +433,7 @@ function DocumentContent({
                 columns: capability?.features?.columns === true,
                 bookmarks: capability?.features?.bookmarks === true,
               }}
+              onBookmarkPreview={bookmarkPreview}
               onCreatePage={
                 capability?.version === 2 && createPermission && !snapshot.metadata?.page.row
                   ? (blockId) => void createPage(blockId)

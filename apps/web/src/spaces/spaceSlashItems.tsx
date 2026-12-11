@@ -2,6 +2,9 @@ import type { useGT } from "gt-react";
 import type { Editor } from "@tiptap/core";
 import type { Command } from "@tiptap/pm/state";
 import {
+  BookmarkIcon,
+  Columns2Icon,
+  Columns3Icon,
   FileIcon,
   FileTextIcon,
   Heading1Icon,
@@ -28,6 +31,7 @@ import {
 import type { SpaceBlockId, SpaceDatabaseBlock } from "@t2code/contracts/spaces";
 
 import type { SpaceEditorAdapter } from "./adapter";
+import { insertColumns } from "./columns/columnsCommands";
 import { insertTable, insertTableOfContents } from "./tables/insertBlock";
 import { insertTabs } from "./tabs/tabsCommands";
 import { insertSynced } from "./synced/syncedCommands";
@@ -61,6 +65,8 @@ interface SlashItemsContext {
   readonly blockFeatures: SpaceBlockFeatures | undefined;
   /** Offers Image, PDF and Video where the page can take uploads. */
   readonly media: SpaceMediaIntake | undefined;
+  /** Asks for a web address, then inserts a bookmark after the block. */
+  readonly onBookmark: ((afterId: SpaceBlockId | null) => void) | undefined;
 }
 
 /** Every slash menu entry this editor can offer; the layer filters them by the typed query. */
@@ -75,6 +81,7 @@ export function spaceSlashItems(
     onCreateDatabase,
     blockFeatures,
     media,
+    onBookmark,
   }: SlashItemsContext,
 ): readonly SlashItem[] {
   const convertTo =
@@ -170,6 +177,32 @@ export function spaceSlashItems(
             icon: ListTreeIcon,
             keywords: "toc outline headings contents",
             apply: (id: SpaceBlockId | null) => run(insertTableOfContents(adapter, id)),
+          },
+        ]
+      : []),
+    ...(blockFeatures?.columns
+      ? [
+          {
+            label: gt`2 columns`,
+            icon: Columns2Icon,
+            keywords: "columns side by side layout",
+            apply: (id: SpaceBlockId | null) => run(insertColumns(adapter, id, 2)),
+          },
+          {
+            label: gt`3 columns`,
+            icon: Columns3Icon,
+            keywords: "columns side by side layout",
+            apply: (id: SpaceBlockId | null) => run(insertColumns(adapter, id, 3)),
+          },
+        ]
+      : []),
+    ...(blockFeatures?.bookmarks && onBookmark
+      ? [
+          {
+            label: gt`Bookmark`,
+            icon: BookmarkIcon,
+            keywords: "link card url website preview",
+            apply: onBookmark,
           },
         ]
       : []),

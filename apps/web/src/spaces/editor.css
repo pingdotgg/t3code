@@ -357,3 +357,20 @@ html.dark {
 [data-space-editor] [data-space-type="table_of_contents"].ProseMirror-selectednode nav {
   outline: 2px solid var(--ring);
 }
+[data-space-editor] [data-space-type="column_list"] {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+}
+@media (max-width: 639px) {
+  [data-space-editor] [data-space-type="column_list"] {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+    gap: 0.5rem;
+  }
+}
+[data-space-editor] [data-space-type="bookmark"].ProseMirror-selectednode > a,
+[data-space-editor] [data-space-type="bookmark"].ProseMirror-selectednode > span {
+  outline: 2px solid var(--ring);
+}

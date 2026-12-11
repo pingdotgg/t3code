@@ -24,6 +24,10 @@ import { askAgentAboutBlock, useCanAskAgent } from "./SpaceEditorAskAgent";
 import { TURN_INTO, canTurnInto, runTurnInto } from "./spaceEditorSupport";
 import { SyncedHandleItems } from "./synced/SyncedHandleItems";
 import { TableHandleItems } from "./tables/TableHandleItems";
+import { BookmarkHandleItems } from "./bookmarks/BookmarkHandleItems";
+import { ColumnsHandleItems } from "./columns/ColumnsHandleItems";
+
+const NOT_CONVERTIBLE = ["table", "table_of_contents", "bookmark", "column_list"];
 
 /** The block handle menu for every block that is not a database. New block items go here. */
 export function SpaceBlockHandleItems({
@@ -97,7 +101,24 @@ export function SpaceBlockHandleItems({
       {blockType === "table" ? (
         <TableHandleItems editor={editor} adapter={adapter} blockId={blockId} can={can} run={run} />
       ) : null}
-      {convertible && blockType !== "table" && blockType !== "table_of_contents" ? (
+      {blockType === "bookmark" ? (
+        <BookmarkHandleItems
+          editor={editor}
+          adapter={adapter}
+          blockId={blockId}
+          editable={editable}
+        />
+      ) : null}
+      {blockType === "column_list" ? (
+        <ColumnsHandleItems
+          editor={editor}
+          adapter={adapter}
+          blockId={blockId}
+          can={can}
+          run={run}
+        />
+      ) : null}
+      {convertible && !NOT_CONVERTIBLE.includes(blockType ?? "") ? (
         <MenuSub>
           <MenuSubTrigger>
             <T>Turn into</T>

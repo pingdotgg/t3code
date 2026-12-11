@@ -4,6 +4,9 @@ import { AddMarkStep, RemoveMarkStep } from "@tiptap/pm/transform";
 import {
   isKnownSpaceBlock,
   isSameSpaceDatabaseBlock,
+  isSpaceBookmarkBlock,
+  isSpaceColumnBlock,
+  isSpaceColumnListBlock,
   isSpaceDatabaseBlock,
   isSpaceSyncedBlock,
   isSpaceSyncedRef,
@@ -135,6 +138,9 @@ export function allowSpaceTransaction(tr: Transaction, ctx: SpaceTransactionCont
       isSpaceSyncedBlock(mutation.block) ||
       isSpaceSyncedRef(mutation.block) ||
       isSpaceTableBlock(mutation.block) ||
+      isSpaceColumnListBlock(mutation.block) ||
+      isSpaceColumnBlock(mutation.block) ||
+      isSpaceBookmarkBlock(mutation.block) ||
       (isSpaceDatabaseBlock(mutation.block) &&
         isSameSpaceDatabaseBlock(
           mutation.block,

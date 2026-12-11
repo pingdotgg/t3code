@@ -28,6 +28,10 @@ import { spaceTableKeymap } from "./tables/tableKeymap";
 import { setAgentHighlights, spaceAgentHighlightsExtension } from "./agentHighlights";
 import { AskAgentHint } from "./SpaceEditorAskAgent";
 import { SpaceEditorAdapterContext, withSpaceNodeViews } from "./spaceNodeViews";
+import {
+  SpaceBookmarkPreviewContext,
+  type SpaceBookmarkPreview,
+} from "./bookmarks/bookmarkPreview";
 import { spaceCodeHighlight } from "./spaceCodeHighlight";
 import { editorCapabilities, type SpaceEditorParts } from "./spaceEditorSupport";
 import { BubbleLayer, SlashLayer } from "./SpaceEditorLayers";
@@ -140,6 +144,7 @@ export function SpaceEditor({
   onCreatePage,
   onCreateDatabase,
   blockFeatures,
+  onBookmarkPreview,
   comments,
   agentChanges,
   embedded = false,
@@ -149,6 +154,8 @@ export function SpaceEditor({
   readonly onCreatePage?: ((blockId: SpaceBlockId | null) => void) | undefined;
   readonly onCreateDatabase?: SlashDatabaseCreate | undefined;
   readonly blockFeatures?: SpaceBlockFeatures | undefined;
+  /** Fetches a bookmark's title and description; absent where the page may not fetch (shared pages). */
+  readonly onBookmarkPreview?: SpaceBookmarkPreview | undefined;
   /** Per-viewer comment highlights and popovers; absent where comments are unavailable (shared pages). */
   readonly comments?: SpaceCommentsController | undefined;
   readonly mentions?: SpaceMentionController | null;
@@ -434,26 +441,28 @@ export function SpaceEditor({
         </p>
       ) : null}
       <SpaceEditorAdapterContext.Provider value={adapter}>
-        <SpaceAtomContext.Provider value={renderChild}>
-          <SpaceMentionContext.Provider value={mentionContext}>
-            <SpaceMediaWritableContext.Provider value={mediaEditable && shell.writable}>
-              {embedded ? (
-                <EmbeddedSurface>{content}</EmbeddedSurface>
-              ) : (
-                <EditorSurface
-                  {...parts}
-                  structure={shell.structure}
-                  mediaEditable={mediaEditable}
-                  media={media}
-                  onMoveBlocks={onMoveBlocks}
-                  comments={comments}
-                >
-                  {content}
-                </EditorSurface>
-              )}
-            </SpaceMediaWritableContext.Provider>
-          </SpaceMentionContext.Provider>
-        </SpaceAtomContext.Provider>
+        <SpaceBookmarkPreviewContext.Provider value={onBookmarkPreview}>
+          <SpaceAtomContext.Provider value={renderChild}>
+            <SpaceMentionContext.Provider value={mentionContext}>
+              <SpaceMediaWritableContext.Provider value={mediaEditable && shell.writable}>
+                {embedded ? (
+                  <EmbeddedSurface>{content}</EmbeddedSurface>
+                ) : (
+                  <EditorSurface
+                    {...parts}
+                    structure={shell.structure}
+                    mediaEditable={mediaEditable}
+                    media={media}
+                    onMoveBlocks={onMoveBlocks}
+                    comments={comments}
+                  >
+                    {content}
+                  </EditorSurface>
+                )}
+              </SpaceMediaWritableContext.Provider>
+            </SpaceMentionContext.Provider>
+          </SpaceAtomContext.Provider>
+        </SpaceBookmarkPreviewContext.Provider>
       </SpaceEditorAdapterContext.Provider>
     </section>
   );

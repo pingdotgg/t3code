@@ -203,6 +203,49 @@ export const spaceSchemaExtensions: Extensions = [
     ],
   }),
   Node.create({
+    name: "spaceColumnList",
+    group: "spaceBlock",
+    content: "spaceColumn*",
+    defining: true,
+    isolating: true,
+    addAttributes: blockAttributes,
+    renderHTML: ({ node }) => [
+      "div",
+      {
+        "data-space-block": (node.attrs.block as SpaceBlock).id,
+        "data-space-type": "column_list",
+      },
+      0,
+    ],
+  }),
+  Node.create({
+    name: "spaceColumn",
+    content: "spaceBlock*",
+    isolating: true,
+    addAttributes: blockAttributes,
+    renderHTML: ({ node }) => [
+      "div",
+      { "data-space-column": (node.attrs.block as SpaceBlock).id },
+      0,
+    ],
+  }),
+  Node.create({
+    name: "spaceBookmark",
+    group: "spaceBlock",
+    atom: true,
+    selectable: true,
+    isolating: true,
+    addAttributes: blockAttributes,
+    renderHTML: ({ node }) => [
+      "div",
+      {
+        "data-space-block": (node.attrs.block as SpaceBlock).id,
+        "data-space-type": "bookmark",
+        contenteditable: "false",
+      },
+    ],
+  }),
+  Node.create({
     name: "spaceAtom",
     group: "spaceBlock",
     atom: true,

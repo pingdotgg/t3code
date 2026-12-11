@@ -2,6 +2,9 @@ import type { Node as ProseMirrorNode, Schema } from "@tiptap/pm/model";
 import {
   canEditSpaceBlock,
   isKnownSpaceBlock,
+  isSpaceBookmarkBlock,
+  isSpaceColumnBlock,
+  isSpaceColumnListBlock,
   isSpaceListItem,
   isSpaceSyncedBlock,
   isSpaceSyncedRef,
@@ -132,6 +135,11 @@ export function spaceBlockNode(
     return schema.nodes.syncedBlock!.create(attrs, children);
   if (!readOnly && isSpaceSyncedRef(block)) return schema.nodes.syncedRef!.create(attrs);
   if (!readOnly && isSpaceTableOfContentsBlock(block)) return schema.nodes.spaceToc!.create(attrs);
+  if (!readOnly && isSpaceColumnListBlock(block))
+    return schema.nodes.spaceColumnList!.create(attrs, children);
+  if (!readOnly && isSpaceColumnBlock(block))
+    return schema.nodes.spaceColumn!.create(attrs, children);
+  if (!readOnly && isSpaceBookmarkBlock(block)) return schema.nodes.spaceBookmark!.create(attrs);
   if (!readOnly && isEditableSpaceTable(block)) return spaceTableNode(block, schema);
   if (!readOnly && canEditSpaceEditorBlock(block) && mediaAssetId(block))
     return schema.nodes.spaceMedia!.create(attrs, richTextNodes(spaceEditorRuns(block)!, schema));
@@ -169,12 +177,24 @@ export function spaceWindowDocument(
   if (byId.size !== window.blocks.length) throw new Error("Duplicate block ID");
   const readOnlyIds = new Set<SpaceBlockId>();
   const misplaced = new Set<SpaceBlockId>();
+  const ancestorTypes = (block: SpaceBlock) => {
+    const types: string[] = [];
+    for (
+      let parent = block.parentId === null ? undefined : byId.get(block.parentId);
+      parent && types.length < byId.size;
+      parent = parent.parentId === null ? undefined : byId.get(parent.parentId)
+    )
+      types.push(parent.type);
+    return types;
+  };
   for (const block of window.blocks) {
     const nearest = block.parentId === null ? undefined : byId.get(block.parentId);
     const placed =
       block.type === "tab_pane"
         ? isSpaceTabPaneBlock(block) && nearest?.type === "tabs"
-        : !nearest || spaceNestingAllowed(block.type, [nearest.type]);
+        : block.type === "column"
+          ? isSpaceColumnBlock(block) && nearest?.type === "column_list"
+          : !nearest || spaceNestingAllowed(block.type, ancestorTypes(block));
     if (!placed) misplaced.add(block.id);
   }
   for (const block of window.blocks) {
@@ -219,7 +239,8 @@ function nodeRuns(node: ProseMirrorNode): SpaceRichText {
   return runs;
 }
 
-const LEAF_NODES = ["spaceAtom", "syncedRef", "spaceToc"];
+const LEAF_NODES = ["spaceAtom", "syncedRef", "spaceToc", "spaceBookmark"];
+const CONTAINER_NODES = ["tabs", "tabPane", "syncedBlock", "spaceColumnList", "spaceColumn"];
 
 export function spaceDocumentBlocks(doc: ProseMirrorNode): readonly SpaceBlock[] {
   const result: SpaceBlock[] = [];
@@ -227,7 +248,7 @@ export function spaceDocumentBlocks(doc: ProseMirrorNode): readonly SpaceBlock[]
     const original = node.attrs.block as SpaceBlock;
     if (!original?.id) throw new Error("Missing canonical block identity");
     let block = { ...original, parentId };
-    const container = ["tabs", "tabPane", "syncedBlock"].includes(node.type.name);
+    const container = CONTAINER_NODES.includes(node.type.name);
     if (!LEAF_NODES.includes(node.type.name) && !container) {
       if (node.type.name === "spaceTable") {
         block = { ...block, content: spaceTableContent(node) };

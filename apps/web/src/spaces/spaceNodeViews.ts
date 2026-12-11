@@ -16,6 +16,8 @@ import { SpaceTabsView } from "./tabs/SpaceTabsView";
 import { SyncedBlockView } from "./synced/SyncedBlockView";
 import { SyncedRefView } from "./synced/SyncedRefView";
 import { SpaceTocView } from "./toc/SpaceTocView";
+import { SpaceBookmarkView } from "./bookmarks/SpaceBookmarkView";
+import { SpaceColumnView } from "./columns/SpaceColumnView";
 
 /** Node views that write to the page (callout icon, code language) reach the adapter here. */
 export const SpaceEditorAdapterContext = createContext<SpaceEditorAdapter | null>(null);
@@ -85,6 +87,16 @@ export function withSpaceNodeViews(extensions: Extensions): Extensions {
               ignoreMutation: () => true,
             }),
         });
+      case "spaceBookmark":
+        return extension.extend({
+          addNodeView: () =>
+            ReactNodeViewRenderer(SpaceBookmarkView, {
+              stopEvent: insideTarget("[data-space-bookmark-link]"),
+              ignoreMutation: () => true,
+            }),
+        });
+      case "spaceColumn":
+        return extension.extend({ addNodeView: () => ReactNodeViewRenderer(SpaceColumnView) });
       default:
         return extension;
     }

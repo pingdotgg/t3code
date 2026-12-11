@@ -55,6 +55,43 @@ const tabsBlocks: SpaceBlock[] = [
   })),
 ];
 
+const plainBlock = (
+  id: string,
+  order: string,
+  type: string,
+  content: SpaceBlock["content"],
+  parentId: string | null = null,
+): SpaceBlock => ({
+  id: SpaceBlockId.make(id),
+  parentId: parentId === null ? null : SpaceBlockId.make(parentId),
+  order,
+  type,
+  version: 1,
+  content,
+});
+const runsOf = (value: string) => [{ text: value, marks: [] }];
+const contentBlocks: SpaceBlock[] = [
+  plainBlock("toc", "c1", "table_of_contents", {}),
+  plainBlock("h", "c2", "heading", { level: 2, runs: runsOf("Pricing") }),
+  plainBlock("tbl", "c3", "table", {
+    headerRow: true,
+    rows: [
+      [runsOf("Plan"), runsOf("Seats")],
+      [runsOf("Team"), runsOf("25")],
+    ],
+  }),
+  plainBlock("cols", "c4", "column_list", {}),
+  plainBlock("col-a", "a", "column", {}, "cols"),
+  plainBlock("col-a-text", "a", "paragraph", { runs: runsOf("Left words") }, "col-a"),
+  plainBlock("col-b", "b", "column", {}, "cols"),
+  plainBlock("col-b-text", "a", "paragraph", { runs: runsOf("Right words") }, "col-b"),
+  plainBlock("bm", "c5", "bookmark", {
+    url: "https://example.com/docs",
+    title: "Example docs",
+    description: "Stored description",
+  }),
+];
+
 const syncedRef = (id: string, order: string, source: string): SpaceBlock => ({
   id: SpaceBlockId.make(id),
   parentId: null,
@@ -206,6 +243,31 @@ describe("SharedPage", () => {
     await using screen = await render(<SharedPage />, { router: "/#cred.sig" });
     await expect.element(screen.getByText("Synced words")).toBeVisible();
     expect(screen.container.textContent).not.toContain("Synced content unavailable.");
+  });
+
+  it("shows tables, a table of contents, columns and bookmarks read-only without fetching a preview", async () => {
+    const fetch = vi.fn(async () =>
+      Response.json(sharedPage("root", "Handbook", "Welcome aboard", ["root"], contentBlocks)),
+    );
+    using _fetch = stubGlobal("fetch", fetch);
+    await using screen = await render(<SharedPage />, { router: "/#cred.sig" });
+
+    await expect.element(screen.getByRole("cell", { name: "Seats" })).toBeVisible();
+    await expect.element(screen.getByRole("cell", { name: "25" })).toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("navigation", { name: "Table of contents" })
+          .getByRole("button", { name: "Pricing" }),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText("Left words")).toBeVisible();
+    await expect.element(screen.getByText("Right words")).toBeVisible();
+    await expect.element(screen.getByText("Stored description")).toBeVisible();
+    const card = screen.getByRole("link", { name: /Example docs/ });
+    await expect.element(card).toHaveAttribute("href", "https://example.com/docs");
+    expect(screen.container.querySelector("[contenteditable='true']")).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("explains an ended link", async () => {

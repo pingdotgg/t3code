@@ -17,6 +17,7 @@ import {
   copySpaceBlocks,
   mediaAssetId,
   isKnownSpaceBlock,
+  isSpaceBookmarkBlock,
   isSpaceDatabaseBlock,
   isSpaceListItem,
   isSpaceTableBlock,
@@ -28,6 +29,7 @@ import {
 } from "@t2code/client-runtime/spaces";
 import {
   SpaceBlock,
+  spaceMovesAllowed,
   spaceNestingAllowed,
   type SpaceAssetId,
   type SpaceDatabaseBlock,
@@ -667,6 +669,29 @@ export class SpaceEditorAdapter {
     return this.#replaceDatabaseContent(id, ({ hideTitle: _, ...rest }) =>
       hidden ? { ...rest, hideTitle: true } : rest,
     );
+  }
+
+  /** Rewrites a bookmark's content, but only while it still holds `expected`: a late answer must not overwrite a newer card. */
+  updateAtomContent(
+    id: SpaceBlockId,
+    expected: SpaceBlock["content"],
+    next: SpaceBlock["content"],
+  ): Command {
+    return (state, dispatch) => {
+      const entry = entries(state.doc).find((item) => item.block.id === id);
+      if (
+        !entry ||
+        !isSpaceBookmarkBlock(entry.block) ||
+        !sameSpaceValue(entry.block.content, expected) ||
+        sameSpaceValue(expected, next)
+      )
+        return false;
+      const block = { ...entry.block, content: next };
+      if (!isSpaceBookmarkBlock(block) || this.#options.canEdit?.() === false) return false;
+      if (!dispatch) return true;
+      const attrs = { ...entry.node.attrs, block };
+      return this.#dispatch(state.tr.setNodeMarkup(entry.pos, undefined, attrs), dispatch);
+    };
   }
 
   #replaceDatabaseContent(
@@ -1491,14 +1516,27 @@ export class SpaceEditorAdapter {
         (parentId !== null &&
           (!parent ||
             !spaceBlockHoldsChildren(parent.block) ||
-            !spaceNestingAllowed(entry.block.type, [parent.block.type]) ||
-            parent.node.type.name === "spaceAtom")) ||
-        (parentId === null && !spaceNestingAllowed(entry.block.type, []))
+            parent.node.type.name === "spaceAtom"))
       )
         return false;
-      const descendants = new Set(
-        entries(state.schema.nodes.doc!.create(null, [entry.node])).map((item) => item.block.id),
-      );
+      const movedEntries = entries(state.schema.nodes.doc!.create(null, [entry.node]));
+      const descendants = new Set(movedEntries.map((item) => item.block.id));
+      const byId = new Map(all.map((item) => [item.block.id, item.block]));
+      const ancestorTypes: string[] = [];
+      for (let up = parentId; up !== null;) {
+        const block = byId.get(up);
+        if (!block) return false;
+        ancestorTypes.push(block.type);
+        up = block.parentId;
+      }
+      const depths = new Map<SpaceBlockId, number>([[id, 1]]);
+      const movedTypes = movedEntries.map((item) => {
+        const depth =
+          item.block.id === id ? 1 : (depths.get(item.block.parentId as SpaceBlockId) ?? 0) + 1;
+        depths.set(item.block.id, depth);
+        return { depth, type: item.block.type };
+      });
+      if (!spaceMovesAllowed(movedTypes, ancestorTypes)) return false;
       if (
         (parentId !== null && descendants.has(parentId)) ||
         (beforeId !== null && descendants.has(beforeId))
