@@ -169,3 +169,18 @@ it.live(
       expect(container.textContent).toContain("See State and view.ts");
     }),
 );
+
+it.live(
+  "shows a file image inside a descriptive link as its alt text, not a link inside the link, as apps/web (#53085)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* mount(
+        "[Get ![the manifest](/repo/manifest.json)](/repo/cases.zip) and [![](/repo/notes.json)](/repo/a.zip)",
+      );
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.textContent).toContain("Get the manifest"),
+      );
+      expect(container.querySelector("a a")).toBeNull();
+      expect(container.textContent).toContain("notes.json");
+    }),
+);

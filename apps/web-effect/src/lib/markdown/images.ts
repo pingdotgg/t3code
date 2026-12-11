@@ -402,11 +402,20 @@ function fileLinkOfImage(img: HTMLImageElement, cwd: string | undefined): boolea
   if (kind === "audio" || kind === "video" || mediaKindFromPath(source.path) === "image") {
     return false;
   }
+  const alt = img.getAttribute("alt") ?? "";
+  // A file chip is a link, and a link inside a link is invalid HTML: its alt or name shows.
+  if (img.closest("a") !== null) {
+    const span = document.createElement("span");
+    span.dataset.markdownCopy = `![${alt}](${raw})`;
+    span.textContent = alt || (source.path.split(/[\\/]/).findLast(Boolean) ?? raw);
+    img.replaceWith(span);
+    return true;
+  }
   const anchor = document.createElement("a");
   anchor.setAttribute("href", raw);
   // An image's alt is no link label: apps/web draws a file image as a chip.
   anchor.dataset.fileImage = "";
-  anchor.textContent = img.getAttribute("alt") || raw;
+  anchor.textContent = alt || raw;
   img.replaceWith(anchor);
   return true;
 }
