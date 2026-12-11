@@ -51,10 +51,10 @@ const FILE_PATH_PATTERN = new RegExp(
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
-// Its first segment keeps ' or ’ between letters or digits, as a bare path does. A name may end in
-// the `(1)` or `[draft]` that makes ls quote it, as in `'Report (1).pdf'`.
+// Its first segment keeps ' or ’ between letters or digits, as a bare path does. A name or first
+// folder may end in the `(1)` or `[draft]` that makes ls quote it, as in `'Project (1)/Report.pdf'`.
 const QUOTED_CHAR = /(?:[\p{L}\p{M}\p{N}._ -]|(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}]))/u.source;
-const QUOTED_SUFFIX = /(?:\([\p{L}\p{M}\p{N} _-]+\)|\[[\p{L}\p{M}\p{N} _-]+\])?/u.source;
+const QUOTED_SUFFIX = /(?:\([\p{L}\p{M}\p{N} _-]*\)|\[[\p{L}\p{M}\p{N} _-]*\])?/u.source;
 const QUOTED_PATH_CONTENT_PATTERN = new RegExp(
   String.raw`^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|${QUOTED_CHAR}+${QUOTED_SUFFIX}[\\/])[^\r\n]*|${QUOTED_CHAR}+${QUOTED_SUFFIX}\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$`,
   "u",

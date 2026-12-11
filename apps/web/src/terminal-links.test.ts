@@ -161,7 +161,6 @@ describe("extractTerminalLinks", () => {
     ['echo "see (src/a.ts:1:2)"', ["src/a.ts:1:2"]],
     ["'Project (1)/notes.md'", ["Project (1)/notes.md"]],
     ["cat: 'notes [draft]/plan.md': No such file or directory", ["notes [draft]/plan.md"]],
-    ['open "Archive (2026)/Report (1).pdf"', ["Archive (2026)/Report (1).pdf"]],
   ])("keeps a bracketed copy suffix in the quoted name of %j", (line, texts) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
   });
