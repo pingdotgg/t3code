@@ -26,6 +26,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
+import * as WorktreeSetupTracker from "../../project/WorktreeSetupTracker.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
@@ -95,8 +96,10 @@ const run = Effect.fn("Story.run")(function* (
 
   const layerDatabase = SqlitePersistence.layerMemory;
   const runtime = yield* Layer.build(
-    Layer.merge(
+    Layer.mergeAll(
       layerDatabase,
+      // Memoized with the orchestrator's, so fixtures see the same workspace setups.
+      WorktreeSetupTracker.layer,
       ProviderReplayHarness.layerWithRegistry(
         { name: storyName },
         ProviderAdapterRegistry.layerFromAdapters(adapters),
@@ -354,7 +357,7 @@ const run = Effect.fn("Story.run")(function* (
       }
       case "Action": {
         yield* step
-          .run({ orchestrator, recovery, eventSink, sessions, previewActivity })
+          .run({ orchestrator, recovery, eventSink, sessions, previewActivity, runtime })
           .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
         return yield* settle;
       }

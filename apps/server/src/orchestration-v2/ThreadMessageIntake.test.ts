@@ -5,10 +5,13 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  type ChatAttachment,
   ChatAttachmentId,
   CommandId,
+  ComposerContextId,
   GuestMessageId,
   MessageId,
+  ProjectId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -25,6 +28,9 @@ import {
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
+import { Provider, Story, Thread } from "./story/Story.ts";
+import * as ThreadEntry from "./story/ThreadEntryFixture.ts";
+import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 
@@ -257,3 +263,162 @@ it.effect("a queued /logout edit without provider management must keep an attach
     expect(captured[2]).not.toHaveProperty("attachments");
   }).pipe(Effect.provide(layerIntakeTest)),
 );
+
+it.effect("a launch whose result was lost keeps its durable attachment and replays it", () => {
+  const projectId = ProjectId.make("project:intake-launch");
+  const entry = ThreadEntry.make({ projects: [{ id: projectId, workspaceRoot: "/repo" }] });
+  const thread = Thread.ref("intake-launch");
+  return Story.make({ name: "intake-launch" })(
+    entry.step("launch with an upload, then send and queue it again", (world) =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const attachment: ChatAttachment = {
+          type: "image",
+          id: ChatAttachmentId.make(createPendingAttachmentId()!),
+          name: "image.png",
+          mimeType: "image/png",
+          sizeBytes: 4,
+        };
+        const pendingPath = resolveAttachmentPath({
+          attachmentsDir: config.attachmentsDir,
+          attachment,
+        })!;
+        NodeFS.writeFileSync(pendingPath, new Uint8Array([1, 2, 3, 4]));
+        const bytes = (attachments: ReadonlyArray<ChatAttachment>) =>
+          attachments.map((stored) =>
+            NodeFS.readFileSync(
+              resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment: stored })!,
+            ),
+          );
+        const claimedFiles = () =>
+          NodeFS.readdirSync(config.attachmentsDir).filter((name) =>
+            name.startsWith(`${thread.replaceAll(":", "-")}`),
+          ).length;
+        const input = {
+          ...ThreadEntry.launchInput({ command: "intake-launch", thread, projectId }),
+          initialMessage: {
+            messageId: MessageId.make("intake-first"),
+            text: "First [file](t3-context://v1/file/intake-file)",
+            context: {
+              version: 1 as const,
+              records: [
+                {
+                  version: 1 as const,
+                  contextId: ComposerContextId.make("intake-file"),
+                  kind: "file" as const,
+                  label: attachment.name,
+                  attachmentId: attachment.id,
+                  name: attachment.name,
+                  mimeType: attachment.mimeType,
+                  sizeBytes: attachment.sizeBytes,
+                },
+              ],
+            },
+            attachments: [attachment],
+          },
+        };
+        const lost = yield* ThreadMessageIntake.launchThread(input).pipe(
+          Effect.provideService(ThreadLaunch.ThreadLaunchService, {
+            ...world.launches,
+            launch: (request) =>
+              world.launches.launch(request).pipe(
+                Effect.andThen(
+                  new ThreadLaunch.ThreadLaunchError({
+                    operation: "create-thread",
+                    commandId: request.commandId,
+                    projectId,
+                    cause: "lost result after acceptance",
+                  }),
+                ),
+              ),
+          }),
+          Effect.flip,
+        );
+        expect(lost._tag).toBe("ThreadLaunchError");
+
+        // The accepted message holds its own durable copy, and its context points at it.
+        const accepted = yield* world.threads.getThreadProjection(thread);
+        const stored = accepted.messages.find((message) => message.id === "intake-first");
+        expect(stored?.attachments[0]?.id).not.toBe(attachment.id);
+        const record = stored?.context?.records[0];
+        expect(record !== undefined && "attachmentId" in record ? record.attachmentId : null).toBe(
+          stored?.attachments[0]?.id,
+        );
+        expect(bytes(stored?.attachments ?? [])).toEqual([Buffer.from([1, 2, 3, 4])]);
+        expect(NodeFS.readFileSync(pendingPath)).toEqual(Buffer.from([1, 2, 3, 4]));
+        expect(claimedFiles()).toBe(1);
+
+        // A retry replays the accepted message without claiming another copy.
+        const replayed = yield* ThreadMessageIntake.launchThread(input);
+        expect(replayed.projection.messages[0]?.attachments).toEqual(stored?.attachments);
+        expect(claimedFiles()).toBe(1);
+
+        // Refused launches claim nothing.
+        const duplicate = yield* ThreadMessageIntake.launchThread({
+          ...input,
+          commandId: CommandId.make("intake-duplicate"),
+          initialMessage: { ...input.initialMessage, messageId: MessageId.make("intake-dup") },
+        }).pipe(Effect.flip);
+        expect(duplicate).toMatchObject({
+          _tag: "ThreadLaunchError",
+          operation: "create-thread",
+          cause: { _tag: "OrchestratorThreadAlreadyExistsError" },
+        });
+        const missingProject = yield* ThreadMessageIntake.launchThread({
+          ...input,
+          commandId: CommandId.make("intake-no-project"),
+          projectId: ProjectId.make("missing-project"),
+        }).pipe(Effect.flip);
+        expect(missingProject._tag).toBe("ThreadLaunchError");
+        expect(claimedFiles()).toBe(1);
+
+        // A replayed dispatch and a replayed send each keep one copy.
+        const queued = dispatchCommand({
+          type: "message.dispatch",
+          commandId: CommandId.make("intake-dispatch"),
+          threadId: thread,
+          messageId: MessageId.make("intake-second"),
+          text: "Second",
+          attachments: [attachment],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* queued;
+        yield* queued;
+        const send = ThreadMessageIntake.sendToThread({
+          commandId: CommandId.make("intake-send"),
+          projectId,
+          threadId: thread,
+          messageId: MessageId.make("intake-third"),
+          text: "Third",
+          attachments: [attachment],
+          mode: "queue",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* send;
+        yield* send;
+        expect(claimedFiles()).toBe(3);
+        const final = yield* world.threads.getThreadProjection(thread);
+        expect(final.messages.map((message) => bytes(message.attachments))).toEqual([
+          [Buffer.from([1, 2, 3, 4])],
+          [Buffer.from([1, 2, 3, 4])],
+          [Buffer.from([1, 2, 3, 4])],
+        ]);
+      }).pipe(
+        Effect.provideService(ThreadManagementService.ThreadManagementService, world.threads),
+        Effect.provideService(ThreadLaunch.ThreadLaunchService, world.launches),
+        Effect.provide(layerIntakeTest),
+        // An unexpected outcome fails the story as a defect, with the value in its report.
+        Effect.orDie,
+      ),
+    ),
+    Story.turnStarts(thread, /First/),
+    Story.emit(Provider.turnCompleted(thread)),
+    Story.turnStarts(thread, /Second/),
+    Story.emit(Provider.turnCompleted(thread)),
+    Story.turnStarts(thread, /Third/),
+    Story.emit(Provider.turnCompleted(thread)),
+  );
+});

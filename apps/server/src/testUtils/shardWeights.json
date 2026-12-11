@@ -85,8 +85,6 @@
   "src/orchestration-v2/ShellStream.test.ts": 0.5,
   "src/orchestration-v2/ThreadDeletion.test.ts": 0.5,
   "src/orchestration-v2/ThreadFind.test.ts": 0.5,
-  "src/orchestration-v2/ThreadLaunchService.test.ts": 2.1,
-  "src/orchestration-v2/ThreadManagementService.test.ts": 0.5,
   "src/orchestration-v2/ThreadMessageIntake.test.ts": 1.1,
   "src/orchestration-v2/ThreadPullRequestService.test.ts": 0.7,
   "src/orchestration-v2/ThreadSettlementService.test.ts": 1,

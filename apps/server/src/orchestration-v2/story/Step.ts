@@ -4,16 +4,18 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-
 import type * as Scope from "effect/Scope";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 import type * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
+import type * as WorktreeSetupTracker from "../../project/WorktreeSetupTracker.ts";
 import type * as EventSink from "../EventSink.ts";
-import type * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import type * as Orchestrator from "../Orchestrator.ts";
+import type * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import type * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
 import type { CallMatcher, CallOutcome, Calls } from "./Calls.ts";
 import { summarize } from "./Match.ts";
@@ -40,6 +42,14 @@ export interface ActionContext {
   readonly recovery: ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService["Service"];
   /** Whether the server browser keeps an agent's tab focused for a thread. */
   readonly previewActivity: PreviewAgentActivity.PreviewAgentActivity["Service"];
+  /** The story's server, so a fixture can build services over the same database. */
+  readonly runtime: Context.Context<
+    | Orchestrator.OrchestratorV2
+    | EventSink.EventSinkV2
+    | ProviderSessionManager.ProviderSessionManagerV2
+    | SqlClient.SqlClient
+    | WorktreeSetupTracker.WorktreeSetupTracker
+  >;
 }
 
 export type Step =

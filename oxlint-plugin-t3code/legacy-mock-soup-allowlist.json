@@ -269,8 +269,6 @@
   "apps/server/src/orchestration-v2/RuntimeRequestService.test.ts",
   "apps/server/src/orchestration-v2/ThreadFind.test.ts",
   "apps/server/src/orchestration-v2/ThreadImportService.test.ts",
-  "apps/server/src/orchestration-v2/ThreadLaunchService.test.ts",
-  "apps/server/src/orchestration-v2/ThreadManagementService.test.ts",
   "apps/server/src/orchestration-v2/ThreadMessageIntake.test.ts",
   "apps/server/src/orchestration-v2/ThreadPullRequestService.test.ts",
   "apps/server/src/orchestration-v2/ThreadSettlementService.test.ts",
