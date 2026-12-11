@@ -30,12 +30,13 @@ final class ReviewDetailViewController: UITableViewController {
     private var task: Task<Void, Never>?
     private var failure: String?
     private var loading = false
+    private var compactLinks = false
     private var showsChecks = false
     private var stack: JSON?
     private var writing = false {
         didSet { if !writing { refreshIfNeeded() } }
     }
-    private let updates = ReviewUpdates()
+    private let updates: ReviewUpdates
     private var needsRefresh = false
     private var needsRender = false
     private var visible = false
@@ -53,10 +54,11 @@ final class ReviewDetailViewController: UITableViewController {
     private var linksFailure: String?
     private lazy var files = ReviewFileLookup(environmentID: environment.id, reference: item.reference)
 
-    init(rpc: RPCClient, environment: SavedEnvironment, item: ReviewItem) {
+    init(rpc: RPCClient, environment: SavedEnvironment, item: ReviewItem, following source: ReviewUpdates? = nil) {
         self.rpc = rpc
         self.environment = environment
         self.item = item
+        updates = ReviewUpdates(following: source)
         drafts = ReviewDrafts(environmentID: environment.id, item: item)
         super.init(style: .plain)
         title = item.key
@@ -73,6 +75,7 @@ final class ReviewDetailViewController: UITableViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         visible = true
+        updateLocation()
         if item.kind == .pullRequest, environment.permissions.contains("orchestration:read") {
             updates.start(rpc) { [reference = item.reference] in $0.matches(reference) } refresh: { [weak self] in
                 self?.needsRefresh = true
@@ -117,18 +120,46 @@ final class ReviewDetailViewController: UITableViewController {
         load()
     }
 
+    private var location: String {
+        let machine = MachineInbox.name(environment, among: owner?.sessions?.machines.map(\.environment) ?? [])
+        let project = item.reference["projectId"].string.flatMap { workspace?.project($0)?.title }
+            ?? detail["projectTitle"].string ?? item.reference["repository"].string ?? item.reference["scope"].string
+        return [machine, project].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    func updateLocation() {
+        if #available(iOS 26, *) { navigationItem.subtitle = location }
+        else { navigationItem.prompt = location }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let window = view.window else { return }
+        let cover = owner?.hasHinge == true && window.bounds.width < 600
+        guard cover != compactLinks else { return }
+        compactLinks = cover
+        configureLinks()
+    }
+
     private func configureLinks() {
-        if let url = item.url {
-            let open = UIBarButtonItem(image: UIImage(systemName: "safari"), primaryAction: UIAction { _ in
-                UIApplication.shared.open(url)
-            })
-            open.accessibilityLabel = String(localized: "Open in browser")
-            let share = UIBarButtonItem(systemItem: .action, primaryAction: UIAction { [weak self] _ in
-                let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                controller.popoverPresentationController?.barButtonItem = self?.navigationItem.rightBarButtonItem
-                self?.present(controller, animated: true)
-            })
-            navigationItem.rightBarButtonItems = [share, open]
+        guard let url = item.url else {
+            navigationItem.rightBarButtonItems = nil
+            return
+        }
+        let open = UIAction(title: String(localized: "Open in browser"), image: UIImage(systemName: "safari")) { _ in
+            UIApplication.shared.open(url)
+        }
+        let share = UIAction(title: String(localized: "Share…"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+            let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            controller.popoverPresentationController?.barButtonItem = self?.navigationItem.rightBarButtonItem
+            self?.present(controller, animated: true)
+        }
+        if compactLinks {
+            let links = UIBarButtonItem(image: UIImage(systemName: "link"), menu: UIMenu(children: [open, share]))
+            links.accessibilityLabel = String(localized: "Link")
+            navigationItem.rightBarButtonItems = [links]
+        } else {
+            navigationItem.rightBarButtonItems = [UIBarButtonItem(primaryAction: share), UIBarButtonItem(primaryAction: open)]
         }
     }
 
@@ -169,6 +200,7 @@ final class ReviewDetailViewController: UITableViewController {
                     files = ReviewFileLookup(environmentID: environment.id, reference: item.reference)
                 }
                 self?.detail = detail
+                self?.updateLocation()
                 self?.savedReactions.removeAll()
                 var entry = detail
                 if entry["host"] == .null { entry["host"] = item.reference["host"] }
@@ -562,10 +594,9 @@ final class ReviewDetailViewController: UITableViewController {
         case .guide: showGuide()
         case .file(let location): showFile(location, head: access.head, files: files)
         case .layer(let other):
-            let page = ReviewDetailViewController(rpc: rpc, environment: environment, item: other)
+            let page = ReviewDetailViewController(rpc: rpc, environment: environment, item: other, following: updates)
             page.onChange = { [weak self] in
-                self?.onChange?()
-                self?.load(refresh: true)
+                self?.didWrite()
             }
             navigationController?.pushViewController(page, animated: true)
         case .actions: showActions(at: indexPath)
@@ -912,9 +943,9 @@ private extension ReviewDetailViewController {
 
     func confirm(_ mutation: ReviewMutation) {
         guard !writing else { return }
-        let message = ["\(item.key) · \(detail["title"].string ?? item.title)", mutation.explanation]
+        let message = [location, "\(item.key) · \(detail["title"].string ?? item.title)", mutation.explanation]
             .compactMap { $0 }.joined(separator: "\n\n")
-        let alert = UIAlertController(title: mutation.title, message: message, preferredStyle: .alert)
+        let alert = paneAlert(title: mutation.title, message: message)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(UIAlertAction(title: mutation.title, style: mutation.destructive ? .destructive : .default) { [weak self] _ in
             guard let self, !writing else { return }
@@ -926,7 +957,7 @@ private extension ReviewDetailViewController {
                     self.didWrite()
                 } catch {
                     self.load(refresh: true)
-                    let failure = UIAlertController(title: mutation.title, message: error.localizedDescription, preferredStyle: .alert)
+                    let failure = self.paneAlert(title: mutation.title, message: error.localizedDescription)
                     failure.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
                     self.present(failure, animated: true)
                 }

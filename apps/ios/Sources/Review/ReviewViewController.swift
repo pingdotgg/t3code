@@ -655,8 +655,8 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
     }
 
     private func open(_ item: ReviewItem, source: ReviewSource) {
-        let detail = ReviewDetailViewController(rpc: source.rpc, environment: source.environment, item: item)
-        if #available(iOS 26.0, *), !scoped { detail.navigationItem.subtitle = source.label(for: item.reference) }
+        let detail = ReviewDetailViewController(rpc: source.rpc, environment: source.environment, item: item,
+                                                following: updates[source.id])
         detail.onChange = { [weak self] in
             if item.kind == .pullRequest { self?.changed(on: source.id) }
             else { self?.reload(refresh: .afterWrite) }

@@ -47,10 +47,18 @@ struct ReviewRefresh {
 /// A visible review reads through its own machine. A notification never supplies a new destination.
 @MainActor
 final class ReviewUpdates {
+    // A list and its details see the same host stream. Only a new read can skip
+    // events seen by another screen. A cached page still needs them on Back.
+    private final class Latest { var signal: JSON? }
+    private let latest: Latest
     private var previous: JSON?
     private var events: Task<Void, Never>?
     private var connection: Task<Void, Never>?
     private var queued: Task<Void, Never>?
+
+    init(following source: ReviewUpdates? = nil) {
+        latest = source?.latest ?? Latest()
+    }
 
     deinit {
         events?.cancel()
@@ -65,9 +73,9 @@ final class ReviewUpdates {
                 let signals = try await rpc.stream("pullRequests.subscribeRefreshes", ["scoped": true])
                 for try await signal in signals {
                     guard !Task.isCancelled, let self else { return }
-                    if let event = ReviewRefresh(signal: signal, previous: &previous), matches(event) {
-                        schedule(refresh)
-                    }
+                    guard let event = ReviewRefresh(signal: signal, previous: &previous) else { continue }
+                    latest.signal = signal
+                    if matches(event) { schedule(refresh) }
                 }
             } catch {
                 // Pull to refresh still works on hosts without this subscription.
@@ -92,6 +100,7 @@ final class ReviewUpdates {
     }
 
     func willRead() {
+        previous = latest.signal
         queued?.cancel()
         queued = nil
     }
