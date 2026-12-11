@@ -243,6 +243,48 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
         role: "warning",
         roles: ["warning", "warningForeground", "warningSurface"],
       },
+      {
+        id: "success",
+        label: msg("Success"),
+        role: "success",
+        roles: ["success", "successForeground", "successSurface"],
+      },
+      {
+        id: "info",
+        label: msg("Info"),
+        role: "info",
+        roles: ["info", "infoForeground", "infoSurface"],
+      },
+      {
+        id: "attention",
+        label: msg("Needs input"),
+        role: "attention",
+        roles: ["attention"],
+      },
+      {
+        id: "merged",
+        label: msg("Merged"),
+        role: "merged",
+        roles: ["merged"],
+      },
+      {
+        id: "guest",
+        label: msg("Guest"),
+        role: "guest",
+        roles: ["guest", "guestForeground"],
+      },
+      {
+        id: "tool-error-icon",
+        label: msg("Tool error icon"),
+        role: "toolErrorIcon",
+        roles: ["toolErrorIcon"],
+      },
+      {
+        id: "scrollbar",
+        label: msg("Scrollbar"),
+        role: "scrollbar",
+        roles: ["scrollbar", "scrollbarHover"],
+      },
     ],
   },
 ];
@@ -279,6 +321,10 @@ function getThemeEditorColorsByAppearance(): ThemeEditorColorsByAppearance {
 
 function isThemeEditorColor(value: string): boolean {
   return isThemeColor(value.trim());
+}
+
+function hasValidSimpleEditorColors(colors: ThemeEditorColors): boolean {
+  return isThemeEditorColor(colors.canvas) && isThemeEditorColor(colors.accent);
 }
 
 function getManagedEditorColors(
@@ -499,7 +545,9 @@ export function ThemeEditorPanel({
     setColorsByAppearance((current) => {
       const nextColors = { ...current[activeAppearance], [role]: value };
       const shouldManageColors =
-        !isAdvanced && THEME_EDITOR_SIMPLE_ROLES.includes(role) && isThemeEditorColor(value);
+        !isAdvanced &&
+        THEME_EDITOR_SIMPLE_ROLES.includes(role) &&
+        hasValidSimpleEditorColors(nextColors);
 
       return {
         ...current,
@@ -802,12 +850,16 @@ export function ThemeEditorPanel({
     try {
       const colorsForSave = !isAdvanced
         ? {
-            light: simpleColorsDirtyByAppearance.light
-              ? getManagedEditorColors("light", colorsByAppearance.light)
-              : colorsByAppearance.light,
-            dark: simpleColorsDirtyByAppearance.dark
-              ? getManagedEditorColors("dark", colorsByAppearance.dark)
-              : colorsByAppearance.dark,
+            light:
+              simpleColorsDirtyByAppearance.light &&
+              hasValidSimpleEditorColors(colorsByAppearance.light)
+                ? getManagedEditorColors("light", colorsByAppearance.light)
+                : colorsByAppearance.light,
+            dark:
+              simpleColorsDirtyByAppearance.dark &&
+              hasValidSimpleEditorColors(colorsByAppearance.dark)
+                ? getManagedEditorColors("dark", colorsByAppearance.dark)
+                : colorsByAppearance.dark,
           }
         : colorsByAppearance;
 
@@ -949,7 +1001,7 @@ export function ThemeEditorPanel({
           setName(event.currentTarget.value);
           setError(null);
         }}
-        placeholder={isEditing ? gt`Theme name` : gt`e.g. Aurora`}
+        placeholder={isEditing ? gt`Theme name` : gt`e.g. Rosewood`}
         value={name}
       />
     </label>
@@ -1060,7 +1112,7 @@ export function ThemeEditorPanel({
   );
 
   const renderColorFields = () => {
-    const query = roleQuery.trim().toLowerCase();
+    const query = roleQuery.trim().normalize("NFC").toLowerCase();
     const groups = THEME_EDITOR_ROLE_GROUPS.map((group) => ({
       ...group,
       families: group.families.filter(
@@ -1068,6 +1120,7 @@ export function ThemeEditorPanel({
           !query ||
           [messages(family.label), ...family.roles.map((role) => getThemeRoleLabel(role, messages))]
             .join(" ")
+            .normalize("NFC")
             .toLowerCase()
             .includes(query),
       ),

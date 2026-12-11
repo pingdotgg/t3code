@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import { ServerIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
@@ -12,11 +13,13 @@ import { useRef, useState } from "react";
 import {
   deregisterManagedRelayEnvironmentCommand,
   useManagedRelayEnvironments,
+  useManagedRelayHostRequests,
   useManagedTunnelUsage,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "../../cloud/relayFailureReason";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { T3ConnectHostRequests } from "../cloud/HostRequests";
 import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter, tunnelUpgradeCopy } from "../cloud/TunnelUsage";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -56,12 +59,13 @@ function endpointLabel(
 
 function T3ConnectEnvironmentRow(props: {
   readonly environment: RelayClientEnvironmentRecord;
+  readonly isManagedSandbox: boolean;
   readonly confirmationOpen: boolean;
   readonly mutationPending: boolean;
   readonly onConfirmationChange: (open: boolean) => void;
   readonly onDeregister: (environment: RelayClientEnvironmentRecord) => void;
 }) {
-  const { environment } = props;
+  const { environment, isManagedSandbox } = props;
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
@@ -77,13 +81,15 @@ function T3ConnectEnvironmentRow(props: {
               {linkedAtLabel(environment.linkedAt, locale, m)} · {endpointLabel(environment, m)}
             </p>
           </div>
-          <CollapsibleTrigger
-            render={
-              <Button size="sm" variant="destructive-outline" disabled={props.mutationPending}>
-                <T>Deregister</T>
-              </Button>
-            }
-          />
+          {isManagedSandbox ? null : (
+            <CollapsibleTrigger
+              render={
+                <Button size="sm" variant="destructive-outline" disabled={props.mutationPending}>
+                  <T>Deregister</T>
+                </Button>
+              }
+            />
+          )}
         </div>
 
         <CollapsiblePanel>
@@ -272,7 +278,11 @@ export function T3ConnectUserProfilePage() {
       removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
   );
   const usage = useManagedTunnelUsage();
-  const refreshAll = usage.refresh;
+  const hostRequests = useManagedRelayHostRequests();
+  const refreshAll = () => {
+    usage.refresh();
+    hostRequests.refresh();
+  };
   const isInitialLoad =
     !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
 
@@ -289,6 +299,7 @@ export function T3ConnectUserProfilePage() {
       }
     >
       <div>
+        <T3ConnectHostRequests />
         <T3ConnectTunnelUsage />
         {environmentsState.error ? (
           <div className="mb-4 border-t border-destructive/35 py-3 text-xs" role="alert">
@@ -305,18 +316,27 @@ export function T3ConnectUserProfilePage() {
           </p>
         ) : environments.length > 0 ? (
           <ul className="border-t">
-            {environments.map((environment) => (
-              <T3ConnectEnvironmentRow
-                key={environment.environmentId}
-                environment={environment}
-                confirmationOpen={confirmingEnvironmentId === environment.environmentId}
-                mutationPending={deregisteringEnvironmentId !== null}
-                onConfirmationChange={(open) =>
-                  setConfirmingEnvironmentId(open ? environment.environmentId : null)
-                }
-                onDeregister={(selected) => void handleDeregister(selected)}
-              />
-            ))}
+            {environments.map((environment) => {
+              const isManagedSandbox =
+                environmentsState.accountId !== null &&
+                environment.environmentId ===
+                  sandboxEnvironmentIdForUser(environmentsState.accountId);
+              return (
+                <T3ConnectEnvironmentRow
+                  key={environment.environmentId}
+                  environment={environment}
+                  isManagedSandbox={isManagedSandbox}
+                  confirmationOpen={
+                    !isManagedSandbox && confirmingEnvironmentId === environment.environmentId
+                  }
+                  mutationPending={deregisteringEnvironmentId !== null}
+                  onConfirmationChange={(open) =>
+                    setConfirmingEnvironmentId(open ? environment.environmentId : null)
+                  }
+                  onDeregister={(selected) => void handleDeregister(selected)}
+                />
+              );
+            })}
           </ul>
         ) : environmentsState.error ? null : (
           <div className="border-t">

@@ -2,6 +2,7 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { useManagedPolicyEditor } from "./managedPolicyEdit";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
 import {
@@ -189,7 +190,7 @@ class ProfileLimitReachedError extends Schema.TaggedError<ProfileLimitReachedErr
 
 const isProfileLimitReachedError = Schema.is(ProfileLimitReachedError);
 
-export const importFailureReason = (cause: unknown): BrowserImportFailureReason => {
+const importFailureReason = (cause: unknown): BrowserImportFailureReason => {
   const message = String((cause as { message?: unknown } | undefined)?.message ?? "");
   return (
     BrowserImportFailureReason.literals.find((reason) => message.includes(`failed: ${reason}.`)) ??
@@ -201,7 +202,7 @@ export const importFailureReason = (cause: unknown): BrowserImportFailureReason 
  * The desktop's refusal when the machine's managed policy forbids cookie import. IPC wraps the
  * message in its own prefixes, so the sentence is matched on the contract's wording.
  */
-export const importPolicyRefusal = (cause: unknown): string | undefined => {
+const importPolicyRefusal = (cause: unknown): string | undefined => {
   const message = String((cause as { message?: unknown } | undefined)?.message ?? "");
   return (
     /The managed policy at .* importing browser cookies is not allowed\./u.exec(message)?.[0] ??
@@ -913,6 +914,9 @@ function DeviceIntegrationControls({
     "hub" | "check" | "agent" | "update-hub" | "update-agent" | null
   >(null);
   const { busy } = deviceHubReadiness(state);
+  const editingPolicy = useManagedPolicyEditor() !== null;
+  const policyDeviceSupport = useScopedSettings((settings) => settings.enableDeviceSupport);
+  const policyAgentAccess = useScopedSettings((settings) => settings.enableAgentDeviceAccess);
 
   const update = async (
     kind: NonNullable<typeof pending>,
@@ -1024,21 +1028,25 @@ function DeviceIntegrationControls({
             {pending === "hub" ? <DeviceHubSetupStatus state={state} pending compact /> : null}
             <ScopedSwitch
               settingKeys={["enableDeviceSupport"]}
-              checked={enabled}
+              checked={editingPolicy ? policyDeviceSupport : enabled}
               disabled={
-                !canConfigure ||
-                projectScope ||
-                !loaded ||
-                !environmentId ||
-                busy ||
-                pending !== null
+                editingPolicy
+                  ? false
+                  : !canConfigure ||
+                    projectScope ||
+                    !loaded ||
+                    !environmentId ||
+                    busy ||
+                    pending !== null
               }
               aria-label={gt`Device hub`}
               onCheckedChange={(checked) =>
-                void update("hub", {
-                  enabled: Boolean(checked),
-                  ...(checked ? {} : { agentAccessEnabled: false }),
-                })
+                editingPolicy
+                  ? updateSettings({ enableDeviceSupport: Boolean(checked) })
+                  : void update("hub", {
+                      enabled: Boolean(checked),
+                      ...(checked ? {} : { agentAccessEnabled: false }),
+                    })
               }
             />
           </>
@@ -1063,16 +1071,18 @@ function DeviceIntegrationControls({
             {pending === "agent" ? <AgentDeviceSetupStatus state={state} pending compact /> : null}
             <ScopedSwitch
               settingKeys={["enableAgentDeviceAccess"]}
-              checked={agentAccessEnabled}
+              checked={editingPolicy ? policyAgentAccess : agentAccessEnabled}
               disabled={
-                !canConfigure ||
-                connectedEnvironments.length === 0 ||
-                (!projectScope && (!loaded || !anyHubEnabled || busy)) ||
-                pending !== null
+                editingPolicy
+                  ? false
+                  : !canConfigure ||
+                    connectedEnvironments.length === 0 ||
+                    (!projectScope && (!loaded || !anyHubEnabled || busy)) ||
+                    pending !== null
               }
               aria-label={gt`Agent device access`}
               onCheckedChange={(checked) =>
-                projectScope
+                projectScope || editingPolicy
                   ? updateSettings({ enableAgentDeviceAccess: Boolean(checked) })
                   : void update("agent", { agentAccessEnabled: Boolean(checked) })
               }

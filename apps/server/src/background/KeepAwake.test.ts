@@ -35,11 +35,19 @@ describe("KeepAwake.holdWhileWanted", () => {
   );
 });
 
-describe("KeepAwake.inhibitorCommand", () => {
-  it("runs PowerShell by its System32 path on Windows", () => {
-    expect(
-      KeepAwake.inhibitorCommand("win32", 1, false, { SYSTEMROOT: String.raw`D:\Windows` })
-        ?.command,
-    ).toBe(String.raw`D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`);
+describe("KeepAwake.resolveKeepAwakeMode", () => {
+  it("uses relay keep-awake for provisioned sandboxes and OS inhibitor only for local hosts", () => {
+    expect(KeepAwake.resolveKeepAwakeMode({ provisioned: true, hasInhibitorCommand: true })).toBe(
+      "relay",
+    );
+    expect(KeepAwake.resolveKeepAwakeMode({ provisioned: true, hasInhibitorCommand: false })).toBe(
+      "relay",
+    );
+    expect(KeepAwake.resolveKeepAwakeMode({ provisioned: false, hasInhibitorCommand: true })).toBe(
+      "inhibitor",
+    );
+    expect(KeepAwake.resolveKeepAwakeMode({ provisioned: false, hasInhibitorCommand: false })).toBe(
+      "none",
+    );
   });
 });

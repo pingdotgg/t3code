@@ -1,0 +1,311 @@
+name: Deploy
+
+# Auto-deploys affected stacks after CI passes on main:
+# - executor -> prod
+# - plana-policy -> prod
+# - relay -> dev (prod requires manual workflow_dispatch from main)
+# - sandbox-wake -> dev (prod requires manual workflow_dispatch from main)
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Stack to deploy (or all).
+        type: choice
+        options:
+          - all
+          - executor
+          - plana-policy
+          - relay
+          - sandbox-wake
+        default: all
+      stage:
+        description: Target Alchemy stage (default uses prod for executor/plana-policy and dev for relay/sandbox-wake).
+        type: choice
+        options:
+          - default
+          - dev
+          - staging
+          - prod
+        default: default
+      force:
+        description: Redeploy every resource, including ones with no detected changes.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  INFISICAL_API_URL: https://eu.infisical.com
+  INFISICAL_OIDC_AUDIENCE: infisical
+  INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_IDENTITY_ID || secrets.INFISICAL_IDENTITY_ID }}
+  ALCHEMY_TELEMETRY_DISABLED: "1"
+
+jobs:
+  detect:
+    name: Detect affected deploys
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_sha != '') }}
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      executor: ${{ steps.plan.outputs.executor }}
+      executor_stage: ${{ steps.plan.outputs.executor_stage }}
+      plana_policy: ${{ steps.plan.outputs.plana_policy }}
+      plana_policy_stage: ${{ steps.plan.outputs.plana_policy_stage }}
+      relay: ${{ steps.plan.outputs.relay }}
+      relay_stage: ${{ steps.plan.outputs.relay_stage }}
+      sandbox_wake: ${{ steps.plan.outputs.sandbox_wake }}
+      sandbox_wake_stage: ${{ steps.plan.outputs.sandbox_wake_stage }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 2
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Decide deploy targets and stages
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_INPUT: ${{ inputs.target || 'all' }}
+          STAGE_INPUT: ${{ inputs.stage || 'default' }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+
+          executor=false
+          plana_policy=false
+          relay=false
+          sandbox_wake=false
+
+          if [[ "$STAGE_INPUT" == "default" ]]; then
+            executor_stage=prod
+            plana_policy_stage=prod
+            relay_stage=dev
+            sandbox_wake_stage=dev
+          else
+            executor_stage="$STAGE_INPUT"
+            plana_policy_stage="$STAGE_INPUT"
+            relay_stage="$STAGE_INPUT"
+            sandbox_wake_stage="$STAGE_INPUT"
+          fi
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            case "$TARGET_INPUT" in
+              all)
+                executor=true
+                plana_policy=true
+                relay=true
+                sandbox_wake=true
+                ;;
+              executor) executor=true ;;
+              plana-policy) plana_policy=true ;;
+              relay) relay=true ;;
+              sandbox-wake) sandbox_wake=true ;;
+            esac
+
+            needs_prod=false
+            [[ "$executor" == "true" && "$executor_stage" == "prod" ]] && needs_prod=true
+            [[ "$plana_policy" == "true" && "$plana_policy_stage" == "prod" ]] && needs_prod=true
+            [[ "$relay" == "true" && "$relay_stage" == "prod" ]] && needs_prod=true
+            [[ "$sandbox_wake" == "true" && "$sandbox_wake_stage" == "prod" ]] && needs_prod=true
+
+            # `depot ci run` can apply local changes while reporting main, and a rerun of an older
+            # push would roll production back: deploy only main's current tip, unmodified.
+            if [[ "$needs_prod" == "true" ]]; then
+              head=$(git rev-parse HEAD)
+              main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+              if [[ "$GITHUB_REF_FULL" != "refs/heads/main" || "$head" != "$GITHUB_SHA" || "$main" != "$GITHUB_SHA" || -n "$(git status --porcelain)" ]]; then
+                echo "The tree is not main's pushed tip $main; not deploying to prod." >&2
+                exit 1
+              fi
+            fi
+          else
+            # CI runs for consecutive pushes can finish out of order; an older commit must not
+            # replace a newer deploy. The newer commit's own CI run deploys it.
+            latest=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+            if [[ "$latest" != "$TESTED_SHA" ]]; then
+              echo "main is at $latest, newer than the tested $TESTED_SHA; skipping deploys."
+            else
+              # Let Alchemy diff each stack so multi-commit pushes and shared dependency/patch
+              # changes are never silently skipped by a single-commit path regex.
+              executor=true
+              plana_policy=true
+              relay=true
+              sandbox_wake=true
+            fi
+          fi
+
+          {
+            echo "executor=$executor"
+            echo "executor_stage=$executor_stage"
+            echo "plana_policy=$plana_policy"
+            echo "plana_policy_stage=$plana_policy_stage"
+            echo "relay=$relay"
+            echo "relay_stage=$relay_stage"
+            echo "sandbox_wake=$sandbox_wake"
+            echo "sandbox_wake_stage=$sandbox_wake_stage"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  deploy_executor:
+    name: Deploy Plana Executor (${{ needs.detect.outputs.executor_stage }})
+    needs: detect
+    if: ${{ !cancelled() && needs.detect.outputs.executor == 'true' }}
+    concurrency:
+      group: plana-executor-${{ needs.detect.outputs.executor_stage }}
+      cancel-in-progress: false
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=t3code-plana-executor...
+      - name: Mint Depot OIDC token for Infisical
+        uses: ./.depot/actions/infisical-oidc-login
+        with:
+          audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
+      - name: Deploy Plana Executor stack
+        run: vp run --filter t3code-plana-executor deploy --stage ${{ needs.detect.outputs.executor_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
+
+  deploy_plana_policy:
+    name: Deploy Plana Policy (${{ needs.detect.outputs.plana_policy_stage }})
+    needs: detect
+    if: ${{ !cancelled() && needs.detect.outputs.plana_policy == 'true' }}
+    concurrency:
+      group: plana-policy-${{ needs.detect.outputs.plana_policy_stage }}
+      cancel-in-progress: false
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=t3code-plana-policy...
+      - name: Mint Depot OIDC token for Infisical
+        uses: ./.depot/actions/infisical-oidc-login
+        with:
+          audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
+      - name: Deploy Plana Policy stack
+        run: vp run --filter t3code-plana-policy deploy --stage ${{ needs.detect.outputs.plana_policy_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
+
+  deploy_relay:
+    name: Deploy T3 Code Relay (${{ needs.detect.outputs.relay_stage }})
+    needs: detect
+    if: ${{ !cancelled() && needs.detect.outputs.relay == 'true' }}
+    concurrency:
+      group: t3code-relay-${{ needs.detect.outputs.relay_stage }}
+      cancel-in-progress: false
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=t3code-relay...
+      - name: Mint Depot OIDC token for Infisical
+        uses: ./.depot/actions/infisical-oidc-login
+        with:
+          audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
+      - name: Deploy Relay stack
+        run: vp run --filter t3code-relay deploy --stage ${{ needs.detect.outputs.relay_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}
+      - name: Smoke check Relay /health
+        env:
+          STAGE: ${{ needs.detect.outputs.relay_stage }}
+        run: |
+          set -euo pipefail
+          case "$STAGE" in
+            prod) url="https://relay.planasolutions.ai/health" ;;
+            dev) url="https://relay-dev.planasolutions.ai/health" ;;
+            *) echo "No smoke check URL for stage $STAGE"; exit 0 ;;
+          esac
+          curl -fsS --retry 5 --retry-delay 2 "$url" | grep -q '"ok"'
+          echo "Relay health check passed at $url"
+
+  deploy_sandbox_wake:
+    name: Deploy Plana Sandbox Wake (${{ needs.detect.outputs.sandbox_wake_stage }})
+    needs: detect
+    if: ${{ !cancelled() && needs.detect.outputs.sandbox_wake == 'true' }}
+    concurrency:
+      group: plana-sandbox-wake-${{ needs.detect.outputs.sandbox_wake_stage }}
+      cancel-in-progress: false
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=@t3tools/scripts...
+              - --filter=t3code-plana-policy...
+              - --filter=t3...
+      - name: Mint Depot OIDC token for Infisical
+        uses: ./.depot/actions/infisical-oidc-login
+        with:
+          audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
+      - name: Pack sandbox t3 tarball
+        run: node infra/plana/scripts/pack-sandbox-t3.ts
+      - name: Deploy PlanaSandboxWake stack
+        run: vp run --filter t3code-plana-policy deploy sandboxWake.run.ts --stage ${{ needs.detect.outputs.sandbox_wake_stage }} --yes --no-input ${{ inputs.force && '--force' || '' }}

@@ -38,6 +38,7 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem } from "../../hooks/useLocalStorage";
+import { useSupportsMultiplePullRequests } from "../../hooks/useSupportsMultiplePullRequests";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
   resolveInitialThreadSidebarWidth,
@@ -52,10 +53,12 @@ import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
-import { previewThreads } from "./sidebarRowPreviewThreads";
+import {
+  previewThreads,
+  seededPreviewRandom,
+} from "@t3tools/client-runtime/thread-row-preview-threads";
 
 import { cn } from "~/lib/utils";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
@@ -102,9 +105,12 @@ import {
 } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
-function saveLayout(layout: SidebarRowLayout) {
-  updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
+function useSaveLayout() {
+  const updateSettings = useUpdateScopedSettings();
+  return (layout: SidebarRowLayout) =>
+    updateSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
 }
 
 function useItemLabel() {
@@ -117,8 +123,9 @@ export function SidebarRowLayoutRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const isDefault = isDefaultSidebarRowLayout(
-    resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
+    resolveSidebarRowLayout(useScopedSettings((settings) => settings.sidebarRowLayout)),
   );
+  const saveLayout = useSaveLayout();
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
@@ -192,16 +199,24 @@ function SidebarRowLayoutEditor({
   const gt = useGT();
   const label = useItemLabel();
   const layout = resolveSidebarRowLayout(
-    useClientSettings((settings) => settings.sidebarRowLayout),
+    useScopedSettings((settings) => settings.sidebarRowLayout),
   );
+  const saveLayout = useSaveLayout();
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const geometryRef = useRef<DragGeometry | null>(null);
+  const releaseRef = useRef<{ x: number; y: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const focusKeyRef = useRef<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const targetAt = (key: string, point: { x: number; y: number }) => {
+    const geometry = geometryRef.current;
+    return geometry
+      ? dropTargetAt(geometry, key, findSidebarRowToken(layout, key)?.token.id, point)
+      : null;
+  };
   // Dragging is pointer only: the dialog keeps arrow keys from reaching a keyboard drag, so arrows
   // move a focused item directly instead.
   const sensors = useSensors(
@@ -212,6 +227,12 @@ function SidebarRowLayoutEditor({
       },
       onFinish: () => {
         sensorRef.current = null;
+      },
+      // dnd-kit reports moves from an effect after rendering, so a quick release can end the drag
+      // before the last move arrives. The drop aims at the release point itself.
+      onDrop: (point) => {
+        releaseRef.current = point;
+        return false;
       },
     }),
   );
@@ -244,7 +265,7 @@ function SidebarRowLayoutEditor({
     const geometry = geometryRef.current;
     if (!geometry) return;
     const key = String(active.id);
-    const target = dropTargetAt(geometry, key, findSidebarRowToken(layout, key)?.token.id, {
+    const target = targetAt(key, {
       x: geometry.origin.x + delta.x,
       y: geometry.origin.y + delta.y,
     });
@@ -259,14 +280,15 @@ function SidebarRowLayoutEditor({
   };
   const endDrag = () => {
     geometryRef.current = null;
+    releaseRef.current = null;
     updateDrag(null);
   };
   const handleDragEnd = () => {
     const current = dragRef.current;
-    if (current?.target)
-      saveLayout(
-        moveSidebarRowToken(layout, current.key, current.target.line, current.target.index),
-      );
+    const release = releaseRef.current;
+    const target = current && release ? targetAt(current.key, release) : current?.target;
+    if (current && target)
+      saveLayout(moveSidebarRowToken(layout, current.key, target.line, target.index));
     endDrag();
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
@@ -543,6 +565,7 @@ function useFormLabel() {
 function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken; name: string }) {
   const gt = useGT();
   const formLabel = useFormLabel();
+  const saveLayout = useSaveLayout();
   return (
     <Menu>
       <MenuTrigger
@@ -612,17 +635,6 @@ function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: bo
 const noop = () => {};
 const EMPTY_PROVIDER_ENTRIES = new Map<string, never>();
 
-// Mulberry32: one seed gives one mix, so a re-render keeps the threads it drew.
-function seededRandom(seed: number) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), state | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 const PREVIEW_MIN_WIDTH = 13 * 16;
 
 function readSidebarWidth() {
@@ -687,10 +699,11 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const gt = useGT();
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
+  const multiplePullRequestsSupported = useSupportsMultiplePullRequests(environmentId);
   const environments = useEnvironmentIdentities();
   const machines = useEnvironmentMachines();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const timestampFormat = useScopedSettings((settings) => settings.timestampFormat);
   const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
   const [several, setSeveral] = useState<boolean | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
@@ -705,7 +718,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
     providerInstanceId: ProviderInstanceId.make(entries.keys().next().value ?? "codex"),
     resolve: m,
     now,
-    random: seed === null ? null : seededRandom(seed),
+    random: seed === null ? null : seededPreviewRandom(seed),
   });
   // With several machines, some sample threads run on a second one.
   const showsEnvironments = several ?? spansEnvironments;
@@ -780,6 +793,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 settlementSupported
                 snoozeSupported
                 pinningSupported
+                multiplePullRequestsSupported={multiplePullRequestsSupported}
                 isPinned={sample.pinned}
                 dropVerb={null}
                 dragOverPinned={false}
@@ -868,6 +882,7 @@ function ItemFace(props: { token: SidebarRowToken }) {
 function RowHeightChoice(props: { layout: SidebarRowLayout }) {
   const gt = useGT();
   const fixed = props.layout.keepLines.length > 0;
+  const saveLayout = useSaveLayout();
   const setFixed = (kept: boolean) =>
     saveLayout(
       setSidebarRowLineKept(setSidebarRowLineKept(props.layout, "middle", kept), "bottom", kept),

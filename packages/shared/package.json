@@ -3,6 +3,19 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./read-aloud": "./src/readAloud.ts",
+    "./formatBytes": {
+      "types": "./src/formatBytes.ts",
+      "import": "./src/formatBytes.ts"
+    },
+    "./messageTimestamp": {
+      "types": "./src/messageTimestamp.ts",
+      "import": "./src/messageTimestamp.ts"
+    },
+    "./markdownFileIcon": {
+      "types": "./src/markdownFileIcon.ts",
+      "import": "./src/markdownFileIcon.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"
@@ -43,6 +56,10 @@
       "types": "./src/themeCss.ts",
       "import": "./src/themeCss.ts"
     },
+    "./mobileTheme": {
+      "types": "./src/mobileTheme.ts",
+      "import": "./src/mobileTheme.ts"
+    },
     "./themePreview": {
       "types": "./src/themePreview.ts",
       "import": "./src/themePreview.ts"
@@ -54,6 +71,10 @@
     "./projectFavicon": {
       "types": "./src/projectFavicon.ts",
       "import": "./src/projectFavicon.ts"
+    },
+    "./projectFaviconColorScheme": {
+      "types": "./src/projectFaviconColorScheme.ts",
+      "import": "./src/projectFaviconColorScheme.ts"
     },
     "./projectMonogram": {
       "types": "./src/projectMonogram.ts",
@@ -247,6 +268,10 @@
       "types": "./src/telemetryId.ts",
       "import": "./src/telemetryId.ts"
     },
+    "./sandboxEnvironmentId": {
+      "types": "./src/sandboxEnvironmentId.ts",
+      "import": "./src/sandboxEnvironmentId.ts"
+    },
     "./relayAuth": {
       "types": "./src/relayAuth.ts",
       "import": "./src/relayAuth.ts"
@@ -339,6 +364,14 @@
       "types": "./src/composerContextReferences.ts",
       "import": "./src/composerContextReferences.ts"
     },
+    "./diffExcerpt": {
+      "types": "./src/diffExcerpt.ts",
+      "import": "./src/diffExcerpt.ts"
+    },
+    "./reviewCommentFormat": {
+      "types": "./src/reviewCommentFormat.ts",
+      "import": "./src/reviewCommentFormat.ts"
+    },
     "./composerContextLegacy": {
       "types": "./src/composerContextLegacy.ts",
       "import": "./src/composerContextLegacy.ts"
@@ -350,6 +383,10 @@
     "./terminalLabels": {
       "types": "./src/terminalLabels.ts",
       "import": "./src/terminalLabels.ts"
+    },
+    "./cloudflaredRelease": {
+      "types": "./src/cloudflaredRelease.ts",
+      "import": "./src/cloudflaredRelease.ts"
     },
     "./relayClient": {
       "types": "./src/relayClient.ts",
@@ -402,6 +439,14 @@
     "./managedPolicyFile": {
       "types": "./src/managedPolicyFile.ts",
       "import": "./src/managedPolicyFile.ts"
+    },
+    "./planaStartingPolicy": {
+      "types": "./src/planaStartingPolicy.ts",
+      "import": "./src/planaStartingPolicy.ts"
+    },
+    "./managedPolicySettings": {
+      "types": "./src/managedPolicySettings.ts",
+      "import": "./src/managedPolicySettings.ts"
     },
     "./FeatureFlags": {
       "types": "./src/FeatureFlags.ts",
@@ -522,6 +567,10 @@
     "./providerAuthReturnUrl": {
       "types": "./src/providerAuthReturnUrl.ts",
       "import": "./src/providerAuthReturnUrl.ts"
+    },
+    "./vendorCliInstall": {
+      "types": "./src/vendorCliInstall.ts",
+      "import": "./src/vendorCliInstall.ts"
     },
     "./codexAuthCallback": {
       "types": "./src/codexAuthCallback.ts",
@@ -702,6 +751,26 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./hostRequest": {
+      "types": "./src/hostRequest.ts",
+      "import": "./src/hostRequest.ts"
+    },
+    "./turnFoldReplies": {
+      "types": "./src/turnFoldReplies.ts",
+      "import": "./src/turnFoldReplies.ts"
+    },
+    "./planaTheme": {
+      "types": "./src/planaTheme.ts",
+      "import": "./src/planaTheme.ts"
+    },
+    "./planaPolicyToken": {
+      "types": "./src/planaPolicyToken.ts",
+      "import": "./src/planaPolicyToken.ts"
+    },
+    "./planaConfig": {
+      "types": "./src/planaConfig.ts",
+      "import": "./src/planaConfig.ts"
     }
   },
   "scripts": {

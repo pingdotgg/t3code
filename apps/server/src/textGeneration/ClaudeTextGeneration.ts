@@ -8,7 +8,11 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { type ClaudeSettings, TextGenerationError } from "@t3tools/contracts";
+import {
+  type ClaudeSettings,
+  type ProviderInstanceEnvironment,
+  TextGenerationError,
+} from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
@@ -35,7 +39,9 @@ import {
 } from "../provider/ClaudeModelCatalog.ts";
 import {
   hasClaudeManagedMcpConfig,
+  lockedClaudeEnvironment,
   makeClaudeEnvironment,
+  writeScopedClaudeSettingsFile,
 } from "../provider/Drivers/ClaudeHome.ts";
 import { readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
@@ -133,12 +139,14 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     catalog: ClaudeModelCatalog,
     cwd: string,
   ) => Effect.Effect<ClaudeModelCatalog> = Effect.succeed,
+  instanceEnvironment?: ProviderInstanceEnvironment,
 ) {
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
+  const lockedEnvironment = lockedClaudeEnvironment(instanceEnvironment, claudeEnvironment);
   const scopedModelCatalog = modelCatalog.pipe(
     Effect.map((catalog) => scopeClaudeModelCatalog(catalog, claudeSettings.customModels)),
   );
@@ -278,16 +286,25 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
       ),
     );
+    const baseSettings = investigate
+      ? investigationSettings(
+          yield* readClaudeUserSettings(claudeSettings, workingDirectory, claudeEnvironment).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          ),
+          launchArgSettings,
+        )
+      : launchArgSettings;
     const settings = {
-      ...(investigate
-        ? investigationSettings(
-            yield* readClaudeUserSettings(claudeSettings, workingDirectory, claudeEnvironment).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-            ),
-            launchArgSettings,
-          )
-        : launchArgSettings),
+      ...baseSettings,
+      ...(lockedEnvironment === undefined
+        ? {}
+        : {
+            env: {
+              ...(Predicate.isObject(baseSettings?.env) ? baseSettings.env : {}),
+              ...lockedEnvironment,
+            },
+          }),
       disableAllHooks: true,
       ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
       ...(fastMode ? { fastMode: true } : {}),
@@ -299,16 +316,15 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       "Failed to encode Claude CLI settings.",
     );
     // The user's settings can hold credentials; a file keeps them out of the process list.
-    const settingsArgument = investigate
-      ? yield* fileSystem
-          .makeTempFileScoped({ prefix: "t3code-claude-settings-", suffix: ".json" })
-          .pipe(
-            Effect.tap((filePath) => fileSystem.writeFileString(filePath, settingsJson)),
+    const settingsArgument =
+      investigate || settings.env !== undefined
+        ? yield* writeScopedClaudeSettingsFile(settingsJson).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.mapError((cause) =>
               normalizeCliError("claude", operation, cause, "Failed to write Claude CLI settings"),
             ),
           )
-      : settingsJson;
+        : settingsJson;
 
     // `claude -p` accepts images only as content blocks of a stream-json user message.
     const apiModelId = resolveClaudeCatalogApiModelId(catalog, resolvedModelSelection);

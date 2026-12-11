@@ -79,7 +79,13 @@ const KNOWN_DRIVERS: ReadonlyMap<ProviderDriverKind, KnownDriver> = new Map([
 export const knownDriverLabels = () =>
   Array.from(KNOWN_DRIVERS, ([driver, { label }]) => ({ driver, label }));
 
-const PINNED_CONFIG_FIELDS = ["binaryPath", "launchArgs"] as const;
+const PINNED_CONFIG_FIELDS = [
+  "binaryPath",
+  "launchArgs",
+  "authMethod",
+  "gcpProject",
+  "gcpLocation",
+] as const;
 type PinnedConfigField = (typeof PINNED_CONFIG_FIELDS)[number];
 
 /**
@@ -229,6 +235,18 @@ const pinnedFields = (pin: ManagedProviderInstance): ReadonlyArray<PinnedConfigF
   PINNED_CONFIG_FIELDS.filter((field) => pin[field] !== undefined);
 
 /**
+ * Fields a locked pin holds empty. Antigravity sends a saved key as GOOGLE_API_KEY, which outranks
+ * a Vertex project, so a pinned project and location mean Application Default Credentials.
+ */
+const clearedFields = (pin: ManagedProviderInstance | undefined): ReadonlyArray<string> =>
+  pin?.locked === true &&
+  pin.authMethod === "agent-platform" &&
+  pin.gcpProject !== undefined &&
+  pin.gcpLocation !== undefined
+    ? ["apiKey"]
+    : [];
+
+/**
  * What the administrator owns on one driver's instances. `config` fields take the pin or the
  * default, never the user's value; `fill` fields take the pin only where the user left them empty.
  * `environment`: `all` runs with only pinned variables, `locked` lets them win, `fill` fills gaps.
@@ -260,7 +278,8 @@ const overlayInstance = (
   const pinnedEnvironment = (rule.pin?.environment ?? []).map((variable) => ({
     name: variable.name,
     value: variable.value,
-    sensitive: false,
+    sensitive: variable.sensitive === true,
+    ...(rule.pin?.locked === true ? { locked: true } : {}),
   }));
   const pinnedByName = new Map(
     pinnedEnvironment.map((variable) => [variableKey(variable.name), variable]),
@@ -341,13 +360,21 @@ export function makeManagedProviders(
     const pin = pins.get(driver);
     const bypasses = pin === undefined ? [] : Object.keys(PIN_BYPASS_FIELDS.get(driver) ?? {});
     if (maxRuntimeMode !== undefined) {
+      const launchFields = LAUNCH_CONFIG_FIELDS.filter((field) => known.configFields.has(field));
+      // Other pinned fields, such as a Vertex project, apply as they would without a ceiling.
+      const otherPinned =
+        pin === undefined
+          ? []
+          : pinnedFields(pin).filter((field) => !launchFields.some((launch) => launch === field));
       rules.set(driver, {
         pin,
         config: [
-          ...LAUNCH_CONFIG_FIELDS.filter((field) => known.configFields.has(field)),
+          ...launchFields,
           ...bypasses,
+          ...(pin?.locked ? otherPinned : []),
+          ...clearedFields(pin),
         ],
-        fill: [],
+        fill: pin?.locked ? [] : otherPinned,
         environment: "all",
       });
     } else if (pin !== undefined) {
@@ -362,7 +389,12 @@ export function makeManagedProviders(
       rules.set(driver, {
         pin,
         config: pin.locked
-          ? [...pinnedFields(pin), ...bypasses, ...(homeLocked ? home.fields : [])]
+          ? [
+              ...pinnedFields(pin),
+              ...bypasses,
+              ...(homeLocked ? home.fields : []),
+              ...clearedFields(pin),
+            ]
           : [],
         fill: pin.locked ? [] : pinnedFields(pin),
         environment: pin.locked ? "locked" : "fill",
@@ -445,8 +477,17 @@ export function makeManagedProviders(
     const storedUnchanged = (variable: ProviderInstanceEnvironmentVariable) =>
       (stored?.environment ?? []).some((existing) => sameVariable(variable, existing));
     const echoed = (variable: ProviderInstanceEnvironmentVariable) =>
-      !variable.sensitive &&
-      pinned.some((pin) => pin.name === variable.name && pin.value === variable.value);
+      pinned.some((pin) => {
+        if (pin.name !== variable.name) return false;
+        if (pin.sensitive === true) {
+          return (
+            variable.sensitive &&
+            (variable.value === pin.value ||
+              (variable.valueRedacted === true && variable.value === ""))
+          );
+        }
+        return !variable.sensitive && variable.value === pin.value;
+      });
     if (rule.environment === "all") {
       // Only the pinned variables were shown, so the user's own stay as stored.
       for (const variable of next.environment ?? []) {

@@ -39,6 +39,7 @@ import * as Stream from "effect/Stream";
 import { lock } from "proper-lockfile";
 
 import * as ServerConfig from "./config.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
 
@@ -344,6 +345,9 @@ const make = Effect.gen(function* () {
   const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const managedPolicy = Option.getOrUndefined(
+    yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy),
+  );
   // Sequence numbers let subscribers drop queued events older than their initial snapshot.
   const changes = yield* PubSub.sliding<PublishedThemes>(1);
   const published = yield* Ref.make<PublishedThemes>({ seq: 0, themes: [] });
@@ -353,12 +357,24 @@ const make = Effect.gen(function* () {
   const watcherScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(watcherScope, Exit.void));
 
+  const mergePolicyThemes = (
+    diskThemes: ReadonlyArray<EnvironmentTheme>,
+  ): ReadonlyArray<EnvironmentTheme> => {
+    const policyThemes = managedPolicy?.document?.themes ?? [];
+    if (policyThemes.length === 0) return diskThemes;
+    const byId = new Map<string, EnvironmentTheme>();
+    for (const theme of diskThemes) byId.set(theme.id, theme);
+    for (const theme of policyThemes) byId.set(theme.id, theme);
+    return [...byId.values()].toSorted((left, right) => left.id.localeCompare(right.id));
+  };
+
   const refresh = refreshSemaphore.withPermits(1)(
     Effect.gen(function* () {
-      const themes = yield* readPublishedThemes(
+      const diskThemes = yield* readPublishedThemes(
         environmentThemesDir,
         Ref.set(pathMissing, true),
       ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+      const themes = mergePolicyThemes(diskThemes);
       // Compare the whole value so new fields cannot silently miss republishes.
       const [changed, next] = yield* Ref.modify(
         published,
@@ -410,6 +426,16 @@ const make = Effect.gen(function* () {
     Effect.forkIn(watcherScope),
     Effect.asVoid,
   );
+  if (managedPolicy !== undefined) {
+    yield* managedPolicy.subscribeChanges.pipe(
+      Effect.flatMap((policyChanges) =>
+        Stream.runForEach(policyChanges, () => refresh.pipe(Effect.ignoreCause({ log: true }))),
+      ),
+      Effect.ignoreCause({ log: true }),
+      Effect.forkIn(watcherScope),
+      Effect.asVoid,
+    );
+  }
 
   // One publish at a time: they share a staging path, and each one checks what is served after it.
   const publishSemaphore = yield* Semaphore.make(1);

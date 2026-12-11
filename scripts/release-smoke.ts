@@ -21,9 +21,22 @@ const workspaceFiles = [
   "apps/mobile/modules/t3-source-text/package.json",
   "apps/mobile/modules/t3-review-diff/package.json",
   "apps/mobile/modules/t3-terminal/package.json",
+  "apps/mobile-nitro/package.json",
+  "apps/mobile-nitro/Modules/T3Clerk/package.json",
+  "apps/mobile-nitro/Modules/T3Highlights/package.json",
+  "apps/mobile-nitro/Modules/T3Markdown/package.json",
+  "apps/mobile-nitro/Modules/T3Platform/package.json",
+  "apps/mobile-nitro/Modules/T3ReviewDiff/package.json",
+  "apps/mobile-nitro/Modules/T3Terminal/package.json",
+  "apps/mobile-nitro/Modules/T3UIKit/package.json",
+  "apps/mobile-nitro/Modules/T3Voice/package.json",
+  "apps/docs/package.json",
   "apps/marketing/package.json",
+  "infra/executor/package.json",
+  "infra/plana/package.json",
   "infra/relay/package.json",
   "oxlint-plugin-t3code/package.json",
+  "packages/audio-cpp/package.json",
   "packages/client-runtime/package.json",
   "packages/contracts/package.json",
   "packages/shared/package.json",
@@ -69,7 +82,7 @@ function copyWorkspaceManifestFixture(targetRoot: string): void {
   }
 
   // Fork tarballs that file: dependencies install from.
-  for (const forks of ["apps/mobile/deps", "apps/web/deps"]) {
+  for (const forks of ["apps/mobile/deps", "apps/web/deps", "packages/sandbox-core/deps"]) {
     const source = NodePath.resolve(repoRoot, forks);
     if (NodeFS.existsSync(source)) {
       NodeFS.cpSync(source, NodePath.resolve(targetRoot, forks), { recursive: true });

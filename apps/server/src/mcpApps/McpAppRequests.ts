@@ -1,9 +1,11 @@
 import {
+  isMcpAppPageTarget,
   McpAppRequestError,
   type McpAppCallToolInput,
   type McpAppCallToolResult,
   type McpAppReadResourceInput,
   type McpAppReadResourceResult,
+  type McpAppTarget,
   type McpAppToolInfo,
   type McpAppToolInfoInput,
   type McpAppUpdateModelContextInput,
@@ -25,8 +27,12 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
+import * as McpAppPages from "./McpAppPages.ts";
 
-/** Reports stopped sessions without starting them; app views must not spend provider turns. */
+/**
+ * MCP requests from an app view, for a thread's app item or a page outside threads. Reports
+ * stopped sessions without starting them; app views must not spend provider turns.
+ */
 export class McpAppRequests extends Context.Service<
   McpAppRequests,
   {
@@ -61,9 +67,18 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const modelContext = yield* McpAppModelContext.McpAppModelContext;
+  const pages = yield* McpAppPages.McpAppPages;
 
-  const fail = (threadId: ThreadId, reason: McpAppRequestError["reason"], cause?: unknown) =>
-    new McpAppRequestError({ threadId, reason, ...(cause === undefined ? {} : { cause }) });
+  const fail = (
+    threadId: ThreadId | undefined,
+    reason: McpAppRequestError["reason"],
+    cause?: unknown,
+  ) =>
+    new McpAppRequestError({
+      ...(threadId === undefined ? {} : { threadId }),
+      reason,
+      ...(cause === undefined ? {} : { cause }),
+    });
   const adapterFailure = (threadId: ThreadId) => (cause: ProviderAdapter.ProviderAdapterV2Error) =>
     fail(
       threadId,
@@ -86,7 +101,7 @@ const make = Effect.gen(function* () {
     return { app, providerThreadId: item.providerThreadId };
   });
 
-  const resolve = Effect.fn("McpAppRequests.resolve")(function* (input: {
+  const resolveThread = Effect.fn("McpAppRequests.resolveThread")(function* (input: {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) {
@@ -108,23 +123,28 @@ const make = Effect.gen(function* () {
     if (runtime === undefined) return yield* fail(input.threadId, "session-stopped");
     const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps | undefined = runtime.mcpApps;
     if (mcpApps === undefined) return yield* fail(input.threadId, "provider-unsupported");
-    return { app, providerThread, mcpApps };
+    const server = app.server;
+    const failed = adapterFailure(input.threadId);
+    return {
+      listTools: mcpApps.listTools({ providerThread, server }).pipe(Effect.mapError(failed)),
+      callTool: (tool, args) =>
+        mcpApps
+          .callTool({ providerThread, server, tool, arguments: args })
+          .pipe(Effect.mapError(failed)),
+      readResource: (uri) =>
+        mcpApps.readResource({ providerThread, server, uri }).pipe(Effect.mapError(failed)),
+    } satisfies McpAppPages.McpAppSource;
   });
 
-  const findTool = Effect.fn("McpAppRequests.findTool")(function* (
-    threadId: ThreadId,
-    resolved: Effect.Success<ReturnType<typeof resolve>>,
-    name: string,
-  ) {
-    const tools = yield* resolved.mcpApps
-      .listTools({ providerThread: resolved.providerThread, server: resolved.app.server })
-      .pipe(Effect.mapError(adapterFailure(threadId)));
-    return tools.find((tool) => tool.name === name);
-  });
+  /** The bound MCP operations of either target; a page's refuses hidden apps and other apps. */
+  const resolve = (target: McpAppTarget) =>
+    isMcpAppPageTarget(target) ? pages.source(target.pageTool) : resolveThread(target);
+
+  const findTool = (source: McpAppPages.McpAppSource, name: string) =>
+    source.listTools.pipe(Effect.map((tools) => tools.find((tool) => tool.name === name)));
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
-    const resolved = yield* resolve(input);
-    const tool = yield* findTool(input.threadId, resolved, input.name);
+    const tool = yield* findTool(yield* resolve(input), input.name);
     const title = tool === undefined ? undefined : toolTitle(tool);
     return {
       callable: tool !== undefined && mcpAppToolCallableByApp(tool._meta),
@@ -135,33 +155,22 @@ const make = Effect.gen(function* () {
   });
 
   const callTool = Effect.fn("McpAppRequests.callTool")(function* (input: McpAppCallToolInput) {
-    const resolved = yield* resolve(input);
+    const source = yield* resolve(input);
     // Enforce hidden-tool restrictions server-side; client checks cannot enforce the spec.
-    const tool = yield* findTool(input.threadId, resolved, input.name);
+    const tool = yield* findTool(source, input.name);
     if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
-      return yield* fail(input.threadId, "tool-not-callable");
+      return yield* fail(
+        isMcpAppPageTarget(input) ? undefined : input.threadId,
+        "tool-not-callable",
+      );
     }
-    return yield* resolved.mcpApps
-      .callTool({
-        providerThread: resolved.providerThread,
-        server: resolved.app.server,
-        tool: input.name,
-        arguments: input.arguments,
-      })
-      .pipe(Effect.mapError(adapterFailure(input.threadId)));
+    return yield* source.callTool(input.name, input.arguments);
   });
 
   const readResource = Effect.fn("McpAppRequests.readResource")(function* (
     input: McpAppReadResourceInput,
   ) {
-    const resolved = yield* resolve(input);
-    return yield* resolved.mcpApps
-      .readResource({
-        providerThread: resolved.providerThread,
-        server: resolved.app.server,
-        uri: input.uri,
-      })
-      .pipe(Effect.mapError(adapterFailure(input.threadId)));
+    return yield* (yield* resolve(input)).readResource(input.uri);
   });
 
   const descendsFrom = Effect.fn("McpAppRequests.descendsFrom")(function* (

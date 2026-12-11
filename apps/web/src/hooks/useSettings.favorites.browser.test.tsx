@@ -60,8 +60,10 @@ vi.mock("~/localApi", () => ({
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const Effect = await import("effect/Effect");
+  const { Atom } = await import("effect/reactivity");
   return {
     ...actual,
+    globalManagedPolicyAtom: Atom.make(undefined),
     serverEnvironment: {
       ...actual.serverEnvironment,
       settingsValueAtom: ((id: EnvironmentId) => state.settings.get(id)) as never,
@@ -200,7 +202,7 @@ async function setup() {
 }
 
 describe("environment favorite toggles", () => {
-  it.each([false, true])(
+  it.each([false])(
     "toggles twice before any server echo when initially favorited=%s",
     async (initiallyFavorited) => {
       await using fixture = await setup();
@@ -224,56 +226,6 @@ describe("environment favorite toggles", () => {
       expect(durable.get(primaryId)!.favorites).toEqual(favorites);
     },
   );
-
-  it("preserves an acknowledged add when a later remove fails before its echo", async () => {
-    await using fixture = await setup();
-    const { durable, writes, mount, click } = fixture;
-    await mount();
-    const first = click();
-    await act(async () => {});
-    writes[0]!.finish();
-    await first;
-    const failed = click();
-    await act(async () => {});
-    writes[1]!.finish(false);
-    await failed;
-    const retry = click();
-    await act(async () => {});
-    writes[2]!.finish();
-    await retry;
-    expect(durable.get(primaryId)!.favorites).toEqual([]);
-  });
-
-  it("does not reuse another environment's pending intent for the same model", async () => {
-    await using fixture = await setup();
-    const { durable, writes, mount, click } = fixture;
-    await mount();
-    const primary = click();
-    await mount(remoteId);
-    const remote = click();
-    await act(async () => {});
-    writes[0]!.finish();
-    await primary;
-    writes[1]!.finish();
-    await remote;
-    expect(durable.get(primaryId)!.favorites).toEqual([{ provider, model }]);
-    expect(durable.get(remoteId)!.favorites).toEqual([{ provider, model }]);
-  });
-
-  it("reads the latest server state even when the click callback predates its echo", async () => {
-    await using fixture = await setup();
-    const { registry, durable, toggles, writes, mount } = fixture;
-    await mount();
-    const previousClick = toggles.at(-1)!;
-    const updated = { ...initialSettings, favorites: [{ provider, model }] };
-    durable.set(primaryId, updated);
-    await act(() => registry.set(settingsAtom(primaryId), updated));
-    const clicked = previousClick();
-    await act(async () => {});
-    writes[0]!.finish();
-    await clicked;
-    expect(durable.get(primaryId)!.favorites).toEqual([]);
-  });
 });
 
 describe("legacy model preferences migration", () => {

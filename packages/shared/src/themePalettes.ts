@@ -62,6 +62,19 @@ export const THEME_COLOR_ROLES = [
   "update",
   "updateForeground",
   "updateSurface",
+  "success",
+  "successForeground",
+  "successSurface",
+  "info",
+  "infoForeground",
+  "infoSurface",
+  "attention",
+  "merged",
+  "guest",
+  "guestForeground",
+  "toolErrorIcon",
+  "scrollbar",
+  "scrollbarHover",
   "accentSurface",
   "accentSurfaceForeground",
   "messageSurface",
@@ -115,7 +128,55 @@ export type ThemeDefinition = Readonly<{
   css?: string;
 }>;
 
+const STATUS_THEME_COLORS = {
+  light: {
+    success: "oklch(0.701913 0.15768 160.438)",
+    successForeground: "oklch(0.512849 0.109955 163.565)",
+    successSurface: "oklch(0.96362 0.017113 174.061)",
+    info: "oklch(0.618726 0.206728 259.232)",
+    infoForeground: "oklch(0.487782 0.243225 264.405)",
+    infoSurface: "oklch(0.958777 0.015385 257.197)",
+    attention: "oklch(0.510155 0.261804 276.936)",
+    merged: "oklch(0.540459 0.281055 292.852)",
+    guest: "oklch(0.666358 0.295016 322.08)",
+    guestForeground: "oklch(0.598473 0.283101 322.758)",
+    toolErrorIcon: "oklch(0.637823 0.237287 25.436)",
+    scrollbar: "oklch(0.885305 0 0)",
+    scrollbarHover: "oklch(0.804658 0 0)",
+  },
+  dark: {
+    success: "oklch(0.701913 0.15768 160.438)",
+    successForeground: "oklch(0.768846 0.168746 161.949)",
+    successSurface: "oklch(0.242744 0.040593 167.644)",
+    info: "oklch(0.618726 0.206728 259.232)",
+    infoForeground: "oklch(0.704 0.158272 253.627)",
+    infoSurface: "oklch(0.229422 0.043692 257.375)",
+    attention: "oklch(0.78327 0.110026 274.474)",
+    merged: "oklch(0.810136 0.105525 293.697)",
+    guest: "oklch(0.666358 0.295016 322.08)",
+    guestForeground: "oklch(0.833354 0.142728 322.268)",
+    toolErrorIcon: "oklch(0.80769 0.103486 19.571)",
+    scrollbar: "oklch(1 0 0 / 0.3608)",
+    scrollbarHover: "oklch(1 0 0 / 0.451)",
+  },
+} as const;
+
+type StatusThemeColorRole = keyof (typeof STATUS_THEME_COLORS)["light"];
+
+/** Built-in palettes share the standard status hues; the tool error icon follows each palette's error text. */
+function withStatusColors(
+  appearance: ThemeAppearance,
+  colors: Omit<ThemeColors, StatusThemeColorRole>,
+): ThemeColors {
+  return {
+    ...STATUS_THEME_COLORS[appearance],
+    toolErrorIcon: colors.errorForeground,
+    ...colors,
+  };
+}
+
 export const T3_CODE_LIGHT_THEME_COLORS: ThemeColors = {
+  ...STATUS_THEME_COLORS.light,
   searchMatchBackground: "#ffde8b",
   searchMatchForeground: "#21180a",
   searchMatchActiveBackground: "#eea52b",
@@ -180,6 +241,7 @@ export const T3_CODE_LIGHT_THEME_COLORS: ThemeColors = {
 };
 
 export const T3_CODE_DARK_THEME_COLORS: ThemeColors = {
+  ...STATUS_THEME_COLORS.dark,
   searchMatchBackground: "#8c6c1f",
   searchMatchForeground: "#f5f5f5",
   searchMatchActiveBackground: "#eea52b",
@@ -247,7 +309,7 @@ export const T3_CHAT_THEME: ThemeDefinition = {
   id: "t3-chat",
   label: "T3 Chat",
   appearance: "light",
-  colors: {
+  colors: withStatusColors("light", {
     canvas: "oklch(0.982446 0.010114 325.653)",
     chrome: "oklch(0.982446 0.010114 325.653)",
     toolbar: "oklch(0.982446 0.010114 325.653)",
@@ -309,9 +371,9 @@ export const T3_CHAT_THEME: ThemeDefinition = {
     terminalSelection: "oklch(0.869588 0.06751 334.899)",
     terminalScrollbar: "oklch(0.851713 0.055822 336.6)",
     terminalScrollbarHover: "oklch(0.802407 0.090963 345.892)",
-  },
+  }),
   variants: {
-    dark: {
+    dark: withStatusColors("dark", {
       canvas: "oklch(0.22813 0.020366 307.469)",
       chrome: "oklch(0.22813 0.020366 307.469)",
       toolbar: "oklch(0.22813 0.020366 307.469)",
@@ -373,7 +435,7 @@ export const T3_CHAT_THEME: ThemeDefinition = {
       terminalSelection: "oklch(0.313674 0.030572 310.061)",
       terminalScrollbar: "oklch(0.266817 0.02897 344.461)",
       terminalScrollbarHover: "oklch(0.360924 0.021469 316.83)",
-    },
+    }),
   },
   sidebarArtwork: true,
 };
@@ -382,7 +444,7 @@ export const GROVE_THEME: ThemeDefinition = {
   id: "grove",
   label: "Grove",
   appearance: "light",
-  colors: {
+  colors: withStatusColors("light", {
     canvas: "oklch(0.972369 0.005497 157.15)",
     chrome: "oklch(0.972369 0.005497 157.15)",
     toolbar: "oklch(0.972369 0.005497 157.15)",
@@ -444,9 +506,9 @@ export const GROVE_THEME: ThemeDefinition = {
     terminalSelection: "oklch(0.891377 0.026164 164.929)",
     terminalScrollbar: "oklch(0.824752 0.001392 294.641)",
     terminalScrollbarHover: "oklch(0.755495 0.004415 318.776)",
-  },
+  }),
   variants: {
-    dark: {
+    dark: withStatusColors("dark", {
       canvas: "oklch(0.260865 0.02152 162.75)",
       chrome: "oklch(0.260865 0.02152 162.75)",
       toolbar: "oklch(0.260865 0.02152 162.75)",
@@ -508,7 +570,7 @@ export const GROVE_THEME: ThemeDefinition = {
       terminalSelection: "oklch(0.464636 0.066083 158.72)",
       terminalScrollbar: "oklch(0.594692 0.006862 176.022)",
       terminalScrollbarHover: "oklch(0.687968 0.00354 193.55)",
-    },
+    }),
   },
   sidebarArtwork: true,
 };
@@ -517,7 +579,7 @@ export const OCEAN_THEME: ThemeDefinition = {
   id: "ocean",
   label: "Ocean",
   appearance: "light",
-  colors: {
+  colors: withStatusColors("light", {
     canvas: "oklch(0.974199 0.002856 241.597)",
     chrome: "oklch(0.974199 0.002856 241.597)",
     toolbar: "oklch(0.974199 0.002856 241.597)",
@@ -579,9 +641,9 @@ export const OCEAN_THEME: ThemeDefinition = {
     terminalSelection: "oklch(0.895373 0.023469 241.913)",
     terminalScrollbar: "oklch(0.826271 0.006191 305.456)",
     terminalScrollbarHover: "oklch(0.756866 0.008685 313.721)",
-  },
+  }),
   variants: {
-    dark: {
+    dark: withStatusColors("dark", {
       canvas: "oklch(0.242641 0.024125 250.573)",
       chrome: "oklch(0.242641 0.024125 250.573)",
       toolbar: "oklch(0.242641 0.024125 250.573)",
@@ -643,7 +705,7 @@ export const OCEAN_THEME: ThemeDefinition = {
       terminalSelection: "oklch(0.439946 0.0561 243.479)",
       terminalScrollbar: "oklch(0.58613 0.012959 267.22)",
       terminalScrollbarHover: "oklch(0.681569 0.010909 276.465)",
-    },
+    }),
   },
   sidebarArtwork: true,
 };
@@ -652,7 +714,7 @@ export const EMBER_THEME: ThemeDefinition = {
   id: "ember",
   label: "Ember",
   appearance: "light",
-  colors: {
+  colors: withStatusColors("light", {
     canvas: "oklch(0.976527 0.002685 60.725)",
     chrome: "oklch(0.976527 0.002685 60.725)",
     toolbar: "oklch(0.976527 0.002685 60.725)",
@@ -714,9 +776,9 @@ export const EMBER_THEME: ThemeDefinition = {
     terminalSelection: "oklch(0.899296 0.022939 49.163)",
     terminalScrollbar: "oklch(0.828185 0.005884 349.533)",
     terminalScrollbarHover: "oklch(0.758584 0.008423 341.16)",
-  },
+  }),
   variants: {
-    dark: {
+    dark: withStatusColors("dark", {
       canvas: "oklch(0.245899 0.019144 42.044)",
       chrome: "oklch(0.245899 0.019144 42.044)",
       toolbar: "oklch(0.245899 0.019144 42.044)",
@@ -778,7 +840,7 @@ export const EMBER_THEME: ThemeDefinition = {
       terminalSelection: "oklch(0.442681 0.0608 50.795)",
       terminalScrollbar: "oklch(0.587861 0.010463 20.444)",
       terminalScrollbarHover: "oklch(0.682876 0.009156 9.796)",
-    },
+    }),
   },
   sidebarArtwork: true,
 };
@@ -787,7 +849,7 @@ export const IRIS_THEME: ThemeDefinition = {
   id: "iris",
   label: "Iris",
   appearance: "light",
-  colors: {
+  colors: withStatusColors("light", {
     canvas: "oklch(0.976531 0.003855 303.226)",
     chrome: "oklch(0.976531 0.003855 303.226)",
     toolbar: "oklch(0.976531 0.003855 303.226)",
@@ -849,9 +911,9 @@ export const IRIS_THEME: ThemeDefinition = {
     terminalSelection: "oklch(0.897143 0.028558 299.758)",
     terminalScrollbar: "oklch(0.828195 0.008526 318.858)",
     terminalScrollbarHover: "oklch(0.758596 0.010892 321.538)",
-  },
+  }),
   variants: {
-    dark: {
+    dark: withStatusColors("dark", {
       canvas: "oklch(0.225975 0.031062 293.741)",
       chrome: "oklch(0.225975 0.031062 293.741)",
       toolbar: "oklch(0.225975 0.031062 293.741)",
@@ -913,7 +975,7 @@ export const IRIS_THEME: ThemeDefinition = {
       terminalSelection: "oklch(0.395417 0.085554 294.182)",
       terminalScrollbar: "oklch(0.578663 0.017888 302.229)",
       terminalScrollbarHover: "oklch(0.676012 0.015271 305.433)",
-    },
+    }),
   },
   sidebarArtwork: true,
 };

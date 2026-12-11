@@ -5,6 +5,8 @@ import {
   ChevronsLeftRightEllipsisIcon,
   EllipsisIcon,
   PencilIcon,
+  PinIcon,
+  PinOffIcon,
   RouteIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
@@ -32,6 +34,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { SettingsRow } from "./settingsLayout";
+import { useManagedPolicyEditor, useManagedPolicyWrite } from "./managedPolicyEdit";
 import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
@@ -84,6 +87,7 @@ type SavedBackendListRowProps = {
   environment: EnvironmentPresentation;
   removingEnvironmentId: EnvironmentId | null;
   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
+  onSetPinned: (environmentId: EnvironmentId, pinned: boolean) => void;
   onRemove: (environment: EnvironmentPresentation) => void;
   onAddRoute: (environment: EnvironmentPresentation) => void;
   /** The map's details open on a machine's routes; the list keeps them folded. */
@@ -109,6 +113,9 @@ export function savedBackendStatus(
     case "reconnecting":
       if (connection.awaitingApproval) {
         return { text: error ?? resolve(msg("Waiting for approval")), tone: "muted" };
+      }
+      if (connection.wakingSandbox) {
+        return { text: resolve(msg("Waking your workspace…")), tone: "muted" };
       }
       return {
         text: error ? resolve(msg`Reconnecting: ${{ error }}`) : resolve(msg("Reconnecting")),
@@ -161,6 +168,7 @@ export function SavedBackendListRow({
   environment,
   removingEnvironmentId,
   onSetEnabled,
+  onSetPinned,
   onRemove,
   onAddRoute,
   initialRoutesOpen = false,
@@ -424,6 +432,39 @@ export function SavedBackendListRow({
           appearance="icon"
         />
       ) : null}
+      <span className="group/pin inline-flex">
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost-muted"
+              size="icon-xs"
+              disabled={isRemoving}
+              aria-pressed={environment.pinned}
+              aria-label={
+                environment.pinned
+                  ? gt`Unpin ${{ label: environment.label }}`
+                  : gt`Pin ${{ label: environment.label }}`
+              }
+              onClick={() => onSetPinned(environmentId, !environment.pinned)}
+            />
+          }
+          label={
+            environment.pinned
+              ? gt({ context: "verb, unpin an environment" })`Unpin`
+              : gt({ context: "verb, pin an environment" })`Pin`
+          }
+        >
+          {environment.pinned ? (
+            <>
+              <PinIcon className="size-3.5 fill-current text-foreground group-hover/pin:hidden" />
+              <PinOffIcon className="hidden size-3.5 group-hover/pin:block" />
+            </>
+          ) : (
+            <PinIcon className="size-3.5 text-muted-foreground/55 group-hover/env-row:text-muted-foreground group-hover/pin:text-foreground" />
+          )}
+        </SharedTooltipTrigger>
+      </span>
       <SharedTooltipTrigger
         render={
           <Switch
@@ -455,16 +496,20 @@ export function SavedBackendListRow({
           <EllipsisIcon className="size-3.5" />
         </MenuTrigger>
         <MenuPopup align="end">
+          <MenuItem onClick={() => onSetPinned(environmentId, !environment.pinned)}>
+            {environment.pinned ? <PinOffIcon /> : <PinIcon />}
+            {environment.pinned
+              ? gt({ context: "verb, unpin an environment" })`Unpin`
+              : gt({ context: "verb, pin an environment" })`Pin`}
+          </MenuItem>
           <EnvironmentIconMenu
             environmentId={environmentId}
             serverConfig={environment.serverConfig}
           />
-          {environment.relayManaged ? null : (
-            <MenuItem onClick={() => setRenameOpen(true)}>
-              <PencilIcon />
-              <T>Rename…</T>
-            </MenuItem>
-          )}
+          <MenuItem onClick={() => setRenameOpen(true)}>
+            <PencilIcon />
+            <T>Rename…</T>
+          </MenuItem>
           <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
             <RouteIcon />
             {routesOpen ? gt`Hide routes` : gt`Routes`}
@@ -488,8 +533,11 @@ export function SavedBackendListRow({
       <RenameEnvironmentDialog
         open={renameOpen}
         onOpenChange={setRenameOpen}
-        environmentId={environmentId}
-        label={environment.label}
+        target={{
+          environmentId,
+          label: environment.label,
+          serverConfig: isConnected ? environment.serverConfig : null,
+        }}
       />
     </EnvironmentRow>
   );
@@ -636,6 +684,8 @@ function ConfiguredCloudLinkRow({
   const setting = useSearchableSetting();
   const gt = useGT();
   const updateEnvironmentSettings = useUpdateEnvironmentSettings(environmentId);
+  const policyEditor = useManagedPolicyEditor();
+  const writePolicy = useManagedPolicyWrite();
   const {
     isSignedIn,
     linkState: cloudLinkState,
@@ -876,21 +926,27 @@ function ConfiguredCloudLinkRow({
       ) : null}
       {managedTunnelActive && connectDeviceApproval ? (
         <SettingsRow
-          title={setting("connect-device-approval").title}
+          {...setting("connect-device-approval")}
           description={gt`Devices that sign in to your T3 Connect account wait until someone already connected here approves them.`}
           managed={connectDenial}
           control={
             <CloudLinkSwitch
               ariaLabel={gt`Require approval for new T3 Connect devices`}
-              checked={connectDeviceApproval.required}
-              disabled={!connectDeviceApproval.canManage}
+              checked={
+                policyEditor
+                  ? policyEditor.settings.requireConnectDeviceApproval
+                  : connectDeviceApproval.required
+              }
+              disabled={!writePolicy && !connectDeviceApproval.canManage}
               disabledReason={
-                connectDeviceApproval.canManage
+                writePolicy || connectDeviceApproval.canManage
                   ? null
                   : gt`Your session does not have permission to manage access.`
               }
               onCheckedChange={(enabled) =>
-                updateEnvironmentSettings({ requireConnectDeviceApproval: enabled })
+                writePolicy
+                  ? writePolicy({ requireConnectDeviceApproval: enabled })
+                  : updateEnvironmentSettings({ requireConnectDeviceApproval: enabled })
               }
             />
           }

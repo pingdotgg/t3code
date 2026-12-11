@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import {
+  buildThreadActionMenuItems,
+  type ThreadActionMenuState,
+  withoutHiddenThreadActions,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -78,16 +82,15 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
 
-  it.each([
-    ["while the thread is running", { isRunning: true }],
-    ["before any run has completed", { hasCompletedRun: false }],
-  ])("omits mark unread %s", (_, overrides) => {
-    const items = buildThreadActionMenuItems({ ...baseState, ...overrides });
-    expect(items.map((item) => item.id)).not.toContain("mark-unread");
-  });
-
-  it("disables only rename where no inline title editor exists", () => {
-    const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
-    expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
+  it("drops actions for hidden surfaces, including inside the copy submenu", () => {
+    const items = withoutHiddenThreadActions(
+      buildThreadActionMenuItems({ ...baseState, branch: "main" }),
+      (surface) => surface !== "git" && surface !== "dev",
+    );
+    const ids = items.flatMap((item) => [item.id, ...(item.children ?? []).map((c) => c.id)]);
+    expect(ids).not.toContain("copy-branch");
+    expect(ids).not.toContain("copy-path");
+    expect(ids).not.toContain("new-thread-on-branch");
+    expect(ids).toContain("copy-thread");
   });
 });

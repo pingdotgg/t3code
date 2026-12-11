@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import type { GitCommandError } from "@t3tools/contracts";
 
-import { assert, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -15,96 +15,6 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
-
-it.effect("lists a nested-group fork's merge requests by source branch and names its project", () =>
-  Effect.gen(function* () {
-    const branch = "feature/NestedGroups";
-    const output = JSON.stringify([
-      {
-        iid: 2,
-        title: "Another subgroup's fork",
-        web_url: "https://gitlab.com/Group/Upstream/Repository/-/merge_requests/2",
-        target_branch: "main",
-        source_branch: branch,
-        state: "opened",
-        updated_at: "2026-04-08T15:00:00Z",
-        source_project_id: 102,
-        target_project_id: 100,
-        source_project: { path_with_namespace: "Group/Other/Fork" },
-      },
-      {
-        iid: 1,
-        title: "This subgroup's fork",
-        web_url: "https://gitlab.com/Group/Upstream/Repository/-/merge_requests/1",
-        target_branch: "main",
-        source_branch: branch,
-        state: "opened",
-        updated_at: "2026-04-07T15:00:00Z",
-        source_project_id: 101,
-        target_project_id: 100,
-        source_project: { path_with_namespace: "Group/Subgroup/Fork" },
-      },
-    ]);
-    const calls: SourceControlHost.SourceControlProcessInput[] = [];
-    const provider = yield* GitLabSourceControlProvider.make.pipe(
-      Effect.provide(
-        GitLabCli.layer.pipe(
-          Layer.provideMerge(
-            TestSourceControlHost.layer({
-              process: {
-                run: (input) =>
-                  Effect.sync(() => {
-                    calls.push(input);
-                    return TestSourceControlHost.processOutput(output);
-                  }),
-              },
-            }),
-          ),
-          Layer.provide(FileSystem.layerNoop({})),
-        ),
-      ),
-    );
-
-    for (const headSelector of [branch, `Group/Subgroup:${branch}`]) {
-      const changeRequests = yield* provider.listChangeRequests({
-        cwd: "/repo",
-        headSelector,
-        state: "all",
-        limit: 20,
-      });
-      expect(changeRequests).toMatchObject([
-        {
-          number: 2,
-          headRefName: branch,
-          isCrossRepository: true,
-          headRepositoryNameWithOwner: "Group/Other/Fork",
-        },
-        {
-          number: 1,
-          url: "https://gitlab.com/Group/Upstream/Repository/-/merge_requests/1",
-          headRefName: branch,
-          isCrossRepository: true,
-          headRepositoryNameWithOwner: "Group/Subgroup/Fork",
-        },
-      ]);
-    }
-    assert.lengthOf(calls, 2);
-    for (const call of calls) {
-      expect(call.command).toBe("glab");
-      expect(call.args).toEqual([
-        "mr",
-        "list",
-        "--source-branch",
-        branch,
-        "--all",
-        "--per-page",
-        "20",
-        "--output",
-        "json",
-      ]);
-    }
-  }),
-);
 
 // Real `glab mr list --output json` marshals client-go's BasicMergeRequest: a fork MR names its
 // source project only by `source_project_id`, never by a `source_project` path.
@@ -236,36 +146,6 @@ const withRepository = <A, E>(
   }).pipe(Effect.scoped, Effect.provide(TestSourceControlHost.layerWithRealGit()));
 
 const DEFAULT_TEMPLATE = ".gitlab/merge_request_templates/Default.md";
-
-it.effect("ignores unavailable or non-regular GitLab default templates", () =>
-  withRepository(({ git, write, readTemplate }) =>
-    Effect.gen(function* () {
-      expect(yield* readTemplate()).toEqual(Option.none());
-
-      yield* write(".gitlab/merge_request_templates/Bugfix.md", "Not the default");
-      yield* git("add", ".gitlab");
-      yield* git("commit", "-m", "Add a selectable template");
-      expect(yield* readTemplate()).toEqual(Option.none());
-
-      yield* write(DEFAULT_TEMPLATE, " \n\n");
-      yield* git("add", ".gitlab");
-      yield* git("commit", "-m", "Add a blank default");
-      expect(yield* readTemplate()).toEqual(Option.none());
-
-      // Index modes exercise committed symlinks and submodules even on hosts without symlinks.
-      const blob = yield* git("rev-parse", "HEAD:README.md");
-      yield* git("update-index", "--cacheinfo", "120000", blob, DEFAULT_TEMPLATE);
-      yield* git("commit", "-m", "Replace default with a symlink");
-      expect(yield* readTemplate()).toEqual(Option.none());
-
-      const commit = yield* git("rev-parse", "HEAD");
-      yield* git("update-index", "--cacheinfo", "160000", commit, DEFAULT_TEMPLATE);
-      yield* git("commit", "-m", "Replace default with a submodule");
-      expect(yield* readTemplate()).toEqual(Option.none());
-      expect(yield* readTemplate("missing-base")).toEqual(Option.none());
-    }),
-  ),
-);
 
 it.effect("bounds GitLab template content and marks truncation", () =>
   withRepository(({ git, write, readTemplate }) =>

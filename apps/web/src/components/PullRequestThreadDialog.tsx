@@ -21,7 +21,11 @@ import {
 } from "~/state/sourceControlActions";
 import { cn } from "~/lib/utils";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
-import { getSourceControlPresentation } from "~/sourceControlPresentation";
+import {
+  getSourceControlPresentation,
+  getSourceControlPresentationForKind,
+} from "~/sourceControlPresentation";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { vcsEnvironment } from "~/state/vcs";
@@ -57,11 +61,11 @@ interface PullRequestThreadDialogProps {
 function pullRequestStatusTone(state: string | undefined): string {
   switch (state) {
     case "merged":
-      return "text-violet-600 dark:text-violet-300/90";
+      return "text-merged";
     case "closed":
       return "text-zinc-500 dark:text-zinc-400/80";
     case "open":
-      return "text-emerald-600 dark:text-emerald-300/90";
+      return "text-success-foreground";
     default:
       return "text-muted-foreground";
   }
@@ -97,7 +101,17 @@ export function PullRequestThreadDialog({
           input: { cwd },
         }),
   );
-  const sourceControlPresentation = getSourceControlPresentation(gitStatus?.sourceControlProvider);
+  // A pasted URL on another forge's public host (a TanStack Source PR in a GitHub checkout) is
+  // resolved by that forge, as the server does.
+  const referenceForge = sourceControlClients.parseChangeRequestUrl(
+    parsePullRequestReference(reference) ?? "",
+  );
+  const sourceControlPresentation =
+    referenceForge !== null &&
+    referenceForge.definition.publicHost === referenceForge.link.host &&
+    referenceForge.definition.kind !== gitStatus?.sourceControlProvider?.kind
+      ? getSourceControlPresentationForKind(referenceForge.definition.kind)
+      : getSourceControlPresentation(gitStatus?.sourceControlProvider);
   const terminology = sourceControlPresentation.terminology;
   const term = changeRequestTermKind(terminology);
   const SourceControlIcon = sourceControlPresentation.Icon;

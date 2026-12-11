@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import {
   RelayDpopAccessTokenScope,
   RelayEnvironmentConnectScope,
@@ -34,6 +35,8 @@ const LinkChallengeClaims = Schema.Struct({
   notificationsEnabled: Schema.Boolean,
   liveActivitiesEnabled: Schema.Boolean,
   managedTunnelsEnabled: Schema.Boolean,
+  /** Set on a link grant: only this environment may link with it, and without a bearer. */
+  environmentId: Schema.optionalKey(EnvironmentId),
 });
 export type LinkChallengeClaims = typeof LinkChallengeClaims.Type;
 
@@ -84,6 +87,7 @@ export class RelayTokens extends Context.Service<
       readonly jti: string;
       readonly issuedAtEpochSeconds: number;
       readonly expiresAtEpochSeconds: number;
+      readonly environmentId?: EnvironmentId;
     }) => Effect.Effect<string, RelayJwtError>;
     readonly verifyLinkChallenge: (input: {
       readonly token: string;
@@ -124,6 +128,7 @@ const make = Effect.gen(function* () {
         iat: input.issuedAtEpochSeconds,
         exp: input.expiresAtEpochSeconds,
         ...input.request,
+        ...(input.environmentId === undefined ? {} : { environmentId: input.environmentId }),
       },
     });
   });

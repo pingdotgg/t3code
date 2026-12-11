@@ -1,3 +1,5 @@
+import type { ManagedPolicyUi } from "@t3tools/contracts";
+
 const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
 
 export function formatAppDisplayName(input: {
@@ -9,6 +11,26 @@ export function formatAppDisplayName(input: {
   }
 
   return `${input.baseName} (${input.stageLabel})`;
+}
+
+/**
+ * Picks the sidebar logo for light vs dark surfaces (dark mode or stage artwork backdrop).
+ * Uses `ui.darkLogoUrl` when supplied; otherwise inverts `ui.logoUrl` on dark surfaces only when
+ * `ui.monochromeLogo` is set so full-color logos stay untouched.
+ */
+export function resolveSidebarLogo(
+  ui: ManagedPolicyUi | undefined,
+  darkSurface: boolean,
+): { readonly src: string; readonly invert: boolean } | null {
+  if (darkSurface) {
+    if (ui?.darkLogoUrl !== undefined) return { src: ui.darkLogoUrl, invert: false };
+    if (ui?.logoUrl !== undefined) {
+      return { src: ui.logoUrl, invert: ui.monochromeLogo === true };
+    }
+    return null;
+  }
+  const src = ui?.logoUrl ?? ui?.darkLogoUrl;
+  return src === undefined ? null : { src, invert: false };
 }
 
 export function resolveHostedAppChannelLabel(channel: string | null | undefined): string | null {
