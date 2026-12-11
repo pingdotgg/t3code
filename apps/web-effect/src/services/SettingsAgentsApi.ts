@@ -401,10 +401,8 @@ function projectAccess(snapshot: AuthAccessSnapshot): AgentsAccess {
         session.client.label ??
         ([session.client.os, session.client.browser].filter(Boolean).join(" · ") ||
           session.subject),
+      deviceType: session.client.deviceType,
       deviceInfo: [
-        session.client.deviceType !== "unknown"
-          ? `${session.client.deviceType[0]?.toUpperCase() ?? ""}${session.client.deviceType.slice(1)}`
-          : null,
         session.client.os ?? null,
         session.client.browser ?? null,
         session.client.ipAddress ?? null,

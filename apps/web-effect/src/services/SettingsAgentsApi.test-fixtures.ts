@@ -130,6 +130,8 @@ const defaultMemoryAccess: AgentsAccess = {
       sessionId: AuthSessionId.make("session-ipad"),
       label: "Living room iPad",
       detail: null,
+      deviceType: "tablet",
+      deviceInfo: ["iPadOS"],
       method: "bearer-access-token",
       scopes: ["orchestration:read"],
       issuedAt: MEMORY_NOW,

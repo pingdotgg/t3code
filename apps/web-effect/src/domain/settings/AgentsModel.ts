@@ -1,5 +1,6 @@
 import { configuredSecretSources } from "@t3tools/client-runtime/secret-request";
 import {
+  AuthClientMetadataDeviceType,
   AuthMcpClientAccess,
   AuthSessionId,
   ProviderInstanceConfig,
@@ -189,7 +190,9 @@ export const AgentsClientSession = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.String),
   connected: Schema.Boolean,
   current: Schema.Boolean,
-  /** Device type, OS, browser and address, as apps/web lists them under the client. */
+  /** The kind of device, which the view names in the app language. */
+  deviceType: Schema.optionalKey(AuthClientMetadataDeviceType),
+  /** OS, browser and address, as apps/web lists them under the client after its device type. */
   deviceInfo: Schema.optionalKey(Schema.Array(Schema.String)),
   /** A T3 Connect device's session, which signs back in on its own while approval is off. */
   cloudConnect: Schema.optionalKey(Schema.Boolean),

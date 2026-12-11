@@ -247,6 +247,7 @@ it.effect("access: create a pairing link and revoke other clients", () =>
     const play = yield* mount("access");
     yield* play.click(Locator.text("Authorized clients"));
     yield* play.expect(Locator.text("Living room iPad")).toExist();
+    yield* play.expect(Locator.text("Tablet", { exact: false })).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "Create link" }));
     yield* play.click(

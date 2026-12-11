@@ -774,6 +774,13 @@ interface PairingRowContext {
   readonly copied: string | null;
 }
 
+const DEVICE_TYPE_LABELS = {
+  desktop: msg({ context: "kind of device a signed-in client runs on" })`Desktop`,
+  mobile: msg({ context: "kind of device a signed-in client runs on" })`Mobile`,
+  tablet: msg({ context: "kind of device a signed-in client runs on" })`Tablet`,
+  bot: msg({ context: "kind of device a signed-in client runs on" })`Bot`,
+};
+
 /** apps/web's copy button label: a check and "Copied" for a moment after a copy. */
 const copyLabel = (h: H, copied: boolean, label: string, m: Messages) =>
   copied ? [LucideIcon(h, Check, { size: 14 }), m(msg("Copied"))] : [label];
@@ -1096,7 +1103,16 @@ const ClientRow = (
     : session.lastConnectedAt
       ? m(msg`Last connected at ${{ time: formatAccessTimestamp(session.lastConnectedAt) }}`)
       : m(msg("Not connected yet."));
-  const info = session.deviceInfo ?? (session.detail ? [session.detail] : []);
+  const deviceType =
+    session.deviceType === undefined || session.deviceType === "unknown"
+      ? null
+      : m(DEVICE_TYPE_LABELS[session.deviceType]);
+  const info =
+    session.deviceInfo === undefined
+      ? session.detail
+        ? [session.detail]
+        : []
+      : [...(deviceType === null ? [] : [deviceType]), ...session.deviceInfo];
   return h.div
     .key(`session:${session.sessionId}`)
     .class(ITEM_ROW)
