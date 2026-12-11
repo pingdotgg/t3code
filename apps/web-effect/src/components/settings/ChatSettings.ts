@@ -319,5 +319,6 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
 export const ChatSettings = makeCoreSettingsForm({
   name: "ChatSettings",
   server: false,
+  foldTargets: { "chat-advanced": ["skills-in-slash-menu"] },
   view: ChatSettingsView,
 });

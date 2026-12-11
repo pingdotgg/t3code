@@ -29,6 +29,16 @@ describe("settings search", () => {
     }),
   );
 
+  it("finds settings by the section heading they sit under", () => {
+    const ids = (query: string) => searchSettings(query).map((item) => item.id);
+    for (const id of ["storage-worktrees-location", "worktree-submodules", "start-from-origin"]) {
+      assert.include(ids("creation"), id);
+    }
+    for (const id of ["unpin-confirmation", "terminal-close-confirmation"]) {
+      assert.include(ids("confirmations"), id);
+    }
+  });
+
   it("opens commit and pull request writing targets from project and checkout scopes", () => {
     for (const id of ["source-control-writing-style", "follow-change-request-templates"]) {
       const scope = settingsSearchTargetScope(id)?.scope ?? null;

@@ -784,8 +784,16 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
   readonly theme?: boolean;
   /** Follow T3 Connect's sign-in state, for rows that offer sign-in. */
   readonly cloudAuth?: boolean;
+  /** apps/web's AdvancedSettings `targetIds`: each fold opens when a search jump names a row in it. */
+  readonly foldTargets?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly view: (h: CoreFormH, context: CoreFormContext) => C;
 }) {
+  const foldsTargeting = (searchTarget: string | undefined): Record<string, boolean> =>
+    Object.fromEntries(
+      Object.entries(options.foldTargets ?? {})
+        .filter(([, targets]) => searchTarget !== undefined && targets.includes(searchTarget))
+        .map(([id]) => [id, true]),
+    );
   return Html.component({
     name: options.name,
     props: CoreFormProps,
@@ -852,7 +860,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         const step = $.set({
           server: null,
           serverError: null,
-          open: {},
+          open: foldsTargeting($.props.searchTarget),
           drafts: {},
           savingServer: false,
           microphones: [],
@@ -1225,7 +1233,17 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         CompletedListMicrophones: ($, { devices }) => $.evolve({ microphones: devices }),
         DismissedStatus: ($) => $.evolve({ status: null, error: null }),
       },
-      subscriptions: () => [
+      subscriptions: ({ props }) => [
+        // Keyed by the target, so a repeat jump to the same row reopens a fold closed since.
+        Object.keys(foldsTargeting(props.searchTarget)).length > 0 &&
+          Subscription.make(
+            `fold-target:${props.searchTarget}`,
+            Stream.fromIterable(
+              Object.keys(foldsTargeting(props.searchTarget)).map((id) =>
+                CoreFormMessage.ChangedFold({ id, open: true }),
+              ),
+            ),
+          ),
         options.theme &&
           Subscription.make(
             "system-dark",

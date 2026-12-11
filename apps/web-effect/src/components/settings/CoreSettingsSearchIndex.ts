@@ -44,7 +44,10 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Worktree location"),
     to: "worktrees",
     scope: "environment-defaults",
-    searchTerms: [msg("worktree location folder directory path drive external disk")],
+    searchTerms: [
+      msg({ context: "settings section about creating worktrees" })`Creation`,
+      msg("worktree location folder directory path drive external disk"),
+    ],
   },
   {
     id: "storage-artifacts",
@@ -181,7 +184,6 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "environment-identification",
     title: msg("Environment identification"),
     to: "appearance",
-    targetId: "appearance-interface",
     searchTerms: [msg("dev nightly latest channel artwork pill label hide none")],
   },
   {
@@ -617,7 +619,10 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "follow-up-behavior",
     title: msg("Follow-up behavior"),
     to: "chat",
-    searchTerms: [msg("queue steer running turn send default behavior composer")],
+    searchTerms: [
+      msg("Follow-ups"),
+      msg("queue steer running turn send default behavior composer"),
+    ],
   },
   {
     id: "side-thread-open-target",
@@ -679,58 +684,70 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Submodules"),
     to: "worktrees",
     scope: "project-defaults",
-    searchTerms: [msg("git submodule init recursive top-level none worktree t3.json")],
+    searchTerms: [
+      msg({ context: "settings section about creating worktrees" })`Creation`,
+      msg("git submodule init recursive top-level none worktree t3.json"),
+    ],
   },
   {
     id: "start-from-origin",
     title: msg("Start from remote"),
     to: "worktrees",
     scope: "project-defaults",
-    searchTerms: [msg("new worktrees start remote origin latest fetched branch local")],
+    searchTerms: [
+      msg({ context: "settings section about creating worktrees" })`Creation`,
+      msg("new worktrees start remote origin latest fetched branch local"),
+    ],
   },
   {
     id: "add-project-starts-in",
     title: msg("Add project starts in"),
     to: "threads",
     scope: "environment-defaults",
-    searchTerms: [msg("base directory folder browser path home")],
+    searchTerms: [msg("New projects"), msg("base directory folder browser path home")],
   },
   {
     id: "ghq-clone-layout",
     title: msg("Clone into host folders"),
     to: "threads",
     scope: "environment-defaults",
-    searchTerms: [msg("ghq clone destination host owner repository root layout")],
+    searchTerms: [
+      msg("New projects"),
+      msg("ghq clone destination host owner repository root layout"),
+    ],
   },
   {
     id: "unpin-confirmation",
     title: msg("Unpin confirmation"),
     to: "general",
-    searchTerms: [msg("ask before thread pinned section")],
+    searchTerms: [msg("Confirmations"), msg("ask before thread pinned section")],
   },
   {
     id: "archive-confirmation",
     title: msg("Archive confirmation"),
     to: "general",
-    searchTerms: [msg("ask before thread second click inline action")],
+    searchTerms: [msg("Confirmations"), msg("ask before thread second click inline action")],
   },
   {
     id: "delete-confirmation",
     title: msg("Delete confirmation"),
     to: "general",
-    searchTerms: [msg("ask before thread chat history")],
+    searchTerms: [msg("Confirmations"), msg("ask before thread chat history")],
   },
   {
     id: "terminal-close-confirmation",
     title: msg("Terminal close confirmation"),
     to: "general",
-    searchTerms: ["ask before delete stop process shell console history"],
+    searchTerms: [msg("Confirmations"), "ask before delete stop process shell console history"],
   },
   {
     id: "quit-confirmation",
     title: msg("Quit shortcut"),
     to: "general",
-    searchTerms: [msg("confirmation desktop app exit direct hold double click press twice")],
+    searchTerms: [
+      msg("Confirmations"),
+      msg("confirmation desktop app exit direct hold double click press twice"),
+    ],
     requires: ["desktopOnly"],
   },
   {

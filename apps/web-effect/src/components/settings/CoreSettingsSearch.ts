@@ -22,7 +22,7 @@ export interface CoreSettingsSearchEntry {
   /** The route section, such as "general". */
   readonly to: string;
   readonly targetId?: string;
-  readonly searchTerms?: ReadonlyArray<string>;
+  readonly searchTerms?: ReadonlyArray<Marked>;
   readonly secondary?: boolean;
   /** Availability flags from apps/web's settingsSearch.ts; every one must hold for the row to show. */
   readonly requires?: ReadonlyArray<SettingsRequirement>;

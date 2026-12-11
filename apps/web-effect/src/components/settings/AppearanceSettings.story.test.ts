@@ -49,3 +49,17 @@ describe("AppearanceSettings fonts", () => {
     }),
   );
 });
+
+describe("AppearanceSettings search jumps", () => {
+  it.effect("opens the Advanced fold that holds Environment identification", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(AppearanceSettings, {
+        ...props,
+        searchTarget: "environment-identification",
+      });
+      s.keepPending("client").keepPending("device").keepPending("theme");
+      assert.isTrue(s.model.open["appearance-advanced"]);
+      assert.isUndefined(s.model.open["typography-advanced"]);
+    }),
+  );
+});
