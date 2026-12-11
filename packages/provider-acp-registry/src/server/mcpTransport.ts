@@ -1,27 +1,32 @@
 import type { AcpRegistrySettings } from "../settings.ts";
 
-// AcpRegistrySupport.validateLocalExecutable refuses .cmd/.bat on Windows, so only native
-// executables are launchable.
-const COMMAND_CODE_EXECUTABLES = /^(?:cmdc|command-code|commandcode)(?:\.exe)?$/iu;
-const COMMAND_CODE_ENTRY_POINTS = [
-  /(?:^|[\\/])node_modules[\\/]command-code[\\/]/iu,
-  /(?:^|[\\/])command-code[\\/]dist[\\/](?:index|cli)\.mjs$/iu,
-];
+// codex-acp 1.2.0 and pi-acp drop injected HTTP MCP servers, so they stay on the stdio bridge.
+const BROKEN_HTTP_MCP_AGENT_IDS = new Set(["codex-acp", "pi-acp"]);
+const BROKEN_HTTP_MCP_EXECUTABLES = /^(?:codex-acp|pi-acp)(?:\.(?:exe|cmd|bat))?$/iu;
+const BROKEN_HTTP_MCP_ARG_PATTERNS = [/(?:^|[\\/])(?:codex-acp|pi-acp)(?:[\\/@]|$)/iu];
 
 /**
- * Agents that take T3's MCP endpoint over ACP HTTP: Command Code cannot start the stdio
- * bridge on Windows, where it spawns MCP commands through cmd.exe and the unquoted T3
- * executable path splits at the space.
+ * Whether an ACP registry or local agent may receive T3's MCP endpoint and user HTTP
+ * MCP servers over ACP HTTP when it advertises `mcpCapabilities.http`.
  */
 export function prefersHttpMcpTransport(settings: AcpRegistrySettings): boolean {
-  if (settings.source !== "local") {
+  if (
+    settings.source === "registry" &&
+    BROKEN_HTTP_MCP_AGENT_IDS.has(settings.agentId.toLowerCase())
+  ) {
     return false;
   }
   const executable = settings.commandPath.split(/[\\/]/u).pop() ?? "";
-  return (
-    COMMAND_CODE_EXECUTABLES.test(executable) ||
+  if (BROKEN_HTTP_MCP_EXECUTABLES.test(executable)) {
+    return false;
+  }
+  if (
+    settings.source === "local" &&
     settings.commandArgs.some((argument) =>
-      COMMAND_CODE_ENTRY_POINTS.some((pattern) => pattern.test(argument)),
+      BROKEN_HTTP_MCP_ARG_PATTERNS.some((pattern) => pattern.test(argument)),
     )
-  );
+  ) {
+    return false;
+  }
+  return true;
 }

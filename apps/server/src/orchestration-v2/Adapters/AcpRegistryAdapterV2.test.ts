@@ -1509,7 +1509,26 @@ describe("AcpRegistryAdapterV2", () => {
         new: stdio("Bearer opened-token"),
         load: stdio("Bearer rotated-token"),
       });
-      assert.deepEqual(yield* sessionMcpServers({ agentId: "gemini" }, { T3_ACP_MCP_HTTP: "1" }), {
+      assert.deepEqual(
+        yield* sessionMcpServers({ agentId: "kimi-code" }, { T3_ACP_MCP_HTTP: "1" }),
+        {
+          new: plainHttp("Bearer opened-token"),
+          load: plainHttp("Bearer rotated-token"),
+        },
+      );
+      assert.deepEqual(yield* sessionMcpServers({ agentId: "kimi-code" }), {
+        new: stdio("Bearer opened-token"),
+        load: stdio("Bearer rotated-token"),
+      });
+      // codex-acp and pi-acp drop injected HTTP MCP servers, so they stay on the stdio bridge.
+      assert.deepEqual(
+        yield* sessionMcpServers({ agentId: "codex-acp" }, { T3_ACP_MCP_HTTP: "1" }),
+        {
+          new: stdio("Bearer opened-token"),
+          load: stdio("Bearer rotated-token"),
+        },
+      );
+      assert.deepEqual(yield* sessionMcpServers({ agentId: "pi-acp" }, { T3_ACP_MCP_HTTP: "1" }), {
         new: stdio("Bearer opened-token"),
         load: stdio("Bearer rotated-token"),
       });
@@ -1534,8 +1553,8 @@ describe("AcpRegistryAdapterV2", () => {
         })).new,
         expectedAgyStdio,
       );
-      // Command Code cannot start the stdio bridge on Windows: it spawns MCP commands through
-      // cmd.exe, which splits the unquoted T3 executable path at the space.
+      // Local HTTP-capable agents receive T3's MCP endpoint over HTTP when they advertise http,
+      // and fall back to the stdio bridge when they do not.
       const commandCode = {
         source: "local",
         commandPath: "C:\\tools\\cmdc.exe",
@@ -1550,10 +1569,16 @@ describe("AcpRegistryAdapterV2", () => {
         new: stdio("Bearer opened-token"),
         load: stdio("Bearer rotated-token"),
       });
-      // Any other local agent keeps the stdio bridge.
       assert.deepEqual(
         yield* sessionMcpServers(
           { source: "local", commandPath: "C:\\tools\\node.exe", commandArgs: ["agent.mjs"] },
+          { T3_ACP_MCP_HTTP: "1" },
+        ),
+        { new: plainHttp("Bearer opened-token"), load: plainHttp("Bearer rotated-token") },
+      );
+      assert.deepEqual(
+        yield* sessionMcpServers(
+          { source: "local", commandPath: "C:\\tools\\codex-acp.exe", commandArgs: [] },
           { T3_ACP_MCP_HTTP: "1" },
         ),
         { new: stdio("Bearer opened-token"), load: stdio("Bearer rotated-token") },
