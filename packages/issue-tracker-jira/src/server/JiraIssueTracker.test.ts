@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { IssueTrackerAccountId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -68,7 +69,10 @@ interface Seen {
 /** Answers each request by `METHOD /path`, the way the site would. */
 function fakeJira(
   answers: Record<string, (seen: Seen) => unknown>,
-  stored: IssueTrackerCredential | null = STORED,
+  stored:
+    | IssueTrackerCredential
+    | null
+    | ((account: IssueTrackerAccountId | null) => IssueTrackerCredential | null) = STORED,
 ) {
   const requests: Seen[] = [];
   const http = Layer.succeed(
@@ -107,7 +111,12 @@ function fakeJira(
   const host = Layer.succeed(
     IssueTrackerHost.IssueTrackerHost,
     IssueTrackerHost.IssueTrackerHost.of({
-      credentials: { get: () => Effect.succeed(Option.fromNullishOr(stored)) },
+      credentials: {
+        get: () =>
+          Effect.map(IssueTrackerHost.IssueTrackerAccount, (account) =>
+            Option.fromNullishOr(typeof stored === "function" ? stored(account) : stored),
+          ),
+      },
     }),
   );
   // Every write this tracker declares is implemented; the type says so for the calls below.
@@ -173,14 +182,14 @@ describe("JiraIssueTracker", () => {
 
   it.effect("distinguishes an HTML sign-in failure from a Jira API credential rejection", () =>
     Effect.gen(function* () {
+      const html = new Response("<html><title>Unauthorized (401)</title></html>", {
+        status: 401,
+        headers: { "content-type": "text/html;charset=UTF-8" },
+      });
+      const rejection = Response.json({ errorMessages: ["Unauthorized"] }, { status: 401 });
       const { tracker } = fakeJira({
         "GET /rest/api/3/myself": ({ url }) =>
-          url === "https://jira.example.test"
-            ? new Response("<html><title>Unauthorized (401)</title></html>", {
-                status: 401,
-                headers: { "content-type": "text/html;charset=UTF-8" },
-              })
-            : Response.json({ errorMessages: ["Unauthorized"] }, { status: 401 }),
+          url === "https://jira.example.test" ? html : rejection,
         "GET /rest/api/3/project/search": () => ({ values: [] }),
         "GET /jira/rest/api/2/myself": () =>
           new Response(null, { status: 302, headers: { location: "https://sso.example.test" } }),
@@ -203,11 +212,39 @@ describe("JiraIssueTracker", () => {
         reason: "unauthenticated",
         detail: "Jira rejected the email or API token.",
       });
+      expect([html.bodyUsed, rejection.bodyUsed]).toEqual([false, false]);
       expect(yield* api.probeCredential(DATA_CENTER).pipe(Effect.flip)).toMatchObject({
         reason: "unauthenticated",
         detail: expect.stringContaining("Jira redirected the request"),
       });
     }),
+  );
+
+  it.effect(
+    "rejects a 204 identity response and keeps Jira's error text on body-bearing failures",
+    () =>
+      Effect.gen(function* () {
+        const { tracker } = fakeJira(
+          {
+            "GET /jira/rest/api/2/myself": () => undefined,
+            "GET /jira/rest/api/2/project": () => [],
+            "POST /jira/rest/api/2/search": () =>
+              Response.json({ errorMessages: ["JQL is unavailable"] }, { status: 403 }),
+          },
+          DATA_CENTER,
+        );
+        const api = yield* tracker;
+        expect(yield* api.probeCredential(DATA_CENTER).pipe(Effect.flip)).toMatchObject({
+          _tag: "IssueTrackerError",
+          operation: "myself",
+          reason: "failed",
+          detail: "Jira returned an unexpected body.",
+        });
+        expect(yield* api.listIssues(listInput).pipe(Effect.flip)).toMatchObject({
+          reason: "failed",
+          detail: "JQL is unavailable",
+        });
+      }),
   );
 
   it.effect("lists a project's issues with every filter in the query", () =>
@@ -270,6 +307,7 @@ describe("JiraIssueTracker", () => {
           return issue(
             "ENG-7",
             {
+              project: { key: "ENG", projectTypeKey: "software" },
               description: {
                 type: "doc",
                 content: [{ type: "paragraph", content: [{ type: "text", text: "Body" }] }],
@@ -581,7 +619,7 @@ describe("JiraIssueTracker", () => {
         comments: [{ body: "A note", author: { name: "Theo" } }],
         commentsCursor: "1",
       });
-      expect(detail.commentAudiences).toBeUndefined();
+      expect(detail.commentAudiences).toBe(false);
       expect(yield* api.getComments({ ...target, key: "ENG-1", cursor: "1" })).toMatchObject({
         comments: [{ id: "9" }],
         nextCursor: null,
@@ -613,7 +651,15 @@ describe("JiraIssueTracker", () => {
             total: 10,
             values: [{ id: "subtask", name: "Sub-task", subtask: true }],
           }),
-          "GET /jira/rest/api/2/user/assignable/search": () => [DC_USER],
+          "GET /jira/rest/api/2/user/assignable/search": ({ query }) => {
+            if (query.get("issueKey") === "ENG-9") {
+              expect(query.has("project")).toBe(false);
+              return [{ name: "editor", displayName: "Editor" }];
+            }
+            expect(query.get("project")).toBe("ENG");
+            expect(query.has("issueKey")).toBe(false);
+            return [DC_USER];
+          },
           "GET /jira/rest/api/2/myself": () => DC_USER,
           "GET /jira/rest/api/2/jql/autocompletedata/suggestions": () => ({
             results: [{ value: "bug" }],
@@ -678,6 +724,16 @@ describe("JiraIssueTracker", () => {
       expect(stuck.detail).toContain("has no issue type");
       expect(requests.filter(({ path }) => path.endsWith("/OPS/issuetypes"))).toHaveLength(2);
       const eng = { ...target, key: "ENG-9" };
+      expect(yield* api.listCandidates({ ...eng, query: "Editor" })).toMatchObject({
+        assignees: [{ id: "editor" }],
+      });
+      expect(yield* api.update({ ...eng, assignees: ["theo"] }).pipe(Effect.flip)).toMatchObject({
+        reason: "failed",
+        detail: expect.stringContaining("cannot be assigned"),
+      });
+      expect(requests.some(({ method }) => method === "PUT")).toBe(false);
+      yield* api.update({ ...eng, assignees: ["editor"] });
+      expect(requests.at(-1)?.body).toEqual({ fields: { assignee: { name: "editor" } } });
       yield* api.update({ ...eng, assignees: [], body: "Updated", labels: [] });
       expect(requests.at(-1)?.body).toEqual({
         fields: { description: "Updated", labels: [], assignee: { name: null } },
@@ -699,6 +755,138 @@ describe("JiraIssueTracker", () => {
       });
       yield* api.comment({ ...help, body: "Customer reply", audience: "public" });
       expect(requests.at(-1)?.body).toEqual({ body: "Customer reply", public: true });
+    }),
+  );
+
+  it.effect(
+    "keeps confirmed ordinary comments available and blocks unknown audiences per connection",
+    () =>
+      Effect.gen(function* () {
+        let type: string | null = "software";
+        let stored = DATA_CENTER;
+        const { tracker, requests } = fakeJira(
+          {
+            "GET /jira/rest/api/2/issue/ENG-1": () => issue("ENG-1"),
+            "GET /jira/rest/api/2/issue/ENG-1/comment": () => ({ comments: [], total: 0 }),
+            "GET /jira/rest/api/2/project/ENG": () =>
+              type === null ? new Response(null, { status: 503 }) : { projectTypeKey: type },
+            "POST /jira/rest/api/2/issue/ENG-1/comment": () => undefined,
+            "POST /jira/rest/servicedeskapi/request/ENG-1/comment": () => ({}),
+          },
+          () => stored,
+        );
+        const api = yield* tracker;
+        const eng = { ...target, key: "ENG-1" };
+        expect((yield* api.getIssue(eng)).commentAudiences).toBe(false);
+        type = null;
+        yield* api.comment({ ...eng, body: "Ordinary comment" });
+        expect(requests.at(-1)).toMatchObject({
+          method: "POST",
+          path: "/jira/rest/api/2/issue/ENG-1/comment",
+          body: { body: "Ordinary comment" },
+        });
+
+        const otherAccount = IssueTrackerAccountId.make("other");
+        const asOther = <A, E>(effect: Effect.Effect<A, E>) =>
+          Effect.provideService(effect, IssueTrackerHost.IssueTrackerAccount, otherAccount);
+        expect(yield* asOther(api.getIssue(eng))).toMatchObject({
+          commentAudienceUnknown: true,
+          viewerPermissions: { comment: false },
+        });
+        expect(
+          yield* asOther(api.comment({ ...eng, body: "Unknown" })).pipe(Effect.flip),
+        ).toMatchObject({
+          reason: "failed",
+          detail: expect.stringContaining("Reload the issue"),
+        });
+        stored = {
+          ...DATA_CENTER,
+          fields: { ...DATA_CENTER.fields, server: "https://other.test/jira/" },
+        };
+        expect(
+          yield* api.comment({ ...eng, body: "Unknown", audience: "public" }).pipe(Effect.flip),
+        ).toMatchObject({
+          reason: "failed",
+          detail: expect.stringContaining("Reload the issue"),
+        });
+        expect(requests.filter(({ method }) => method === "POST")).toHaveLength(1);
+
+        type = "service_desk";
+        expect((yield* api.getIssue(eng)).commentAudiences).toBe(true);
+        yield* api.comment({ ...eng, body: "Internal after reload" });
+        expect(requests.at(-1)?.body).toEqual({ body: "Internal after reload", public: false });
+      }),
+  );
+
+  it.effect(
+    "keeps create on its starting site when the connection changes after reading metadata",
+    () =>
+      Effect.gen(function* () {
+        let stored = DATA_CENTER;
+        const { tracker, requests } = fakeJira(
+          {
+            "GET /jira/rest/api/2/issue/createmeta/ENG/issuetypes": () => {
+              stored = {
+                ...DATA_CENTER,
+                token: "new",
+                fields: { mode: "data-center", server: "https://other.test/jira/" },
+              };
+              return { total: 1, values: [{ id: "3", name: "Task" }] };
+            },
+            "GET /jira/rest/api/2/user/assignable/search": () => [DC_USER],
+            "POST /jira/rest/api/2/issue": () => ({ key: "ENG-9" }),
+          },
+          () => stored,
+        );
+        const api = yield* tracker;
+        expect(
+          yield* api.create({ ...target, title: "New", body: "", labels: [], assignees: ["theo"] }),
+        ).toMatchObject({
+          url: "https://jira.example.test:8443/jira/browse/ENG-9",
+        });
+        expect(requests).toHaveLength(3);
+        for (const request of requests) {
+          expect(request).toMatchObject({
+            url: "https://jira.example.test:8443",
+            authorization: "Bearer example-pat",
+          });
+        }
+      }),
+  );
+
+  it.effect("cancels PUT on a different site and uses a refreshed token on the same site", () =>
+    Effect.gen(function* () {
+      let stored = DATA_CENTER;
+      let next: IssueTrackerCredential = {
+        ...DATA_CENTER,
+        fields: { mode: "data-center", server: "https://other.test/jira/" },
+      };
+      const { tracker, requests } = fakeJira(
+        {
+          "GET /jira/rest/api/2/issue/ENG-1": () => {
+            stored = next;
+            return issue("ENG-1", { description: "Original" });
+          },
+          "PUT /jira/rest/api/2/issue/ENG-1": () => undefined,
+        },
+        () => stored,
+      );
+      const api = yield* tracker;
+      const update = { ...target, key: "ENG-1", body: "Changed" };
+      expect(yield* api.update(update).pipe(Effect.flip)).toMatchObject({
+        reason: "failed",
+        detail: expect.stringContaining("site changed"),
+      });
+      expect(requests.map(({ method }) => method)).toEqual(["GET"]);
+      stored = DATA_CENTER;
+      next = { ...DATA_CENTER, token: "refreshed" };
+      yield* api.update(update);
+      expect(requests.at(-1)).toMatchObject({
+        method: "PUT",
+        url: "https://jira.example.test:8443",
+        authorization: "Bearer refreshed",
+        body: { fields: { description: "Changed" } },
+      });
     }),
   );
 });

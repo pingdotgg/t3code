@@ -189,6 +189,7 @@ const SEND_SIZE = 40;
  */
 export function CommentComposer(props: {
   readonly placeholder: string;
+  readonly blocked?: string | null;
   /** Defaults to the bottom safe area. */
   readonly bottomInset?: number;
   readonly onSend: (body: string) => Promise<string | null>;
@@ -199,7 +200,7 @@ export function CommentComposer(props: {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canSend = draft.trim() !== "" && !sending;
+  const canSend = draft.trim() !== "" && !sending && !props.blocked;
 
   const send = () => {
     if (!canSend) return;
@@ -228,14 +229,14 @@ export function CommentComposer(props: {
         gap: 6,
       }}
     >
-      {error === null ? null : (
+      {error === null && !props.blocked ? null : (
         <Text
           fontSize={13}
           color={theme.danger}
           numberOfLines={0}
           layout={{ paddingLeft: 16, paddingRight: 16 }}
         >
-          {error}
+          {props.blocked ?? error}
         </Text>
       )}
       <LiquidGlassView

@@ -1060,7 +1060,9 @@ export function IssueDetailPanel({
           environmentId={environmentId}
           reference={reference}
           issueUrl={detail.url}
-          blocked={canComment ? null : (blocked ?? gt`You cannot comment here.`)}
+          blocked={
+            canComment ? null : (access.commentBlocked ?? blocked ?? gt`You cannot comment here.`)
+          }
           audiences={detail.commentAudiences === true}
         />
       ) : null}

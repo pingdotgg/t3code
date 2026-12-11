@@ -61,9 +61,15 @@ export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve
       : null;
   const may = (capability: boolean, permission: boolean) =>
     blocked === null && capability && permission;
+  const canComment = may(detail.capabilities.comment, detail.viewerPermissions.comment);
+  const commentBlocked =
+    blocked === null && detail.capabilities.comment && detail.commentAudienceUnknown === true
+      ? resolve(msg("Comment visibility is unknown. Refresh the issue and try again."))
+      : null;
   return {
     blocked,
-    comment: may(detail.capabilities.comment, detail.viewerPermissions.comment),
+    comment: canComment && commentBlocked === null,
+    commentBlocked,
     edit: may(detail.capabilities.edit, detail.viewerPermissions.edit),
     labels: may(detail.capabilities.labels, detail.viewerPermissions.labels),
     assignees: may(detail.capabilities.assignees, detail.viewerPermissions.assignees),

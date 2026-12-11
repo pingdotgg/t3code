@@ -12,6 +12,7 @@ import type {
   IssueCommentAudience,
   IssueCommentsPage,
   IssueCreateResult,
+  IssueDetail,
   IssueEvent,
   IssueInvolvement,
   IssueListSort,
@@ -90,7 +91,8 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly states: ReadonlyArray<IssueState>;
   readonly reactions?: ReadonlyArray<IssueReaction>;
   readonly comments: ReadonlyArray<IssueComment>;
-  readonly commentAudiences?: boolean | undefined;
+  readonly commentAudiences?: IssueDetail["commentAudiences"];
+  readonly commentAudienceUnknown?: IssueDetail["commentAudienceUnknown"];
   /** Where older comments carry on; null once the conversation is whole. */
   readonly commentsCursor: string | null;
   /** The issue was read but its comments were not, so `comments` is not the conversation. */
@@ -207,7 +209,10 @@ export interface IssueTrackerApi {
 
   /** Only called when `capabilities.labels` or `capabilities.assignees` is true. */
   readonly listCandidates?: (
-    input: IssueScopeTarget & { readonly query?: string | undefined },
+    input: IssueScopeTarget & {
+      readonly key?: string | undefined;
+      readonly query?: string | undefined;
+    },
   ) => Effect.Effect<IssueCandidates, IssueTrackerError>;
 }
 
@@ -227,6 +232,8 @@ export interface StandaloneIssueTrackerApi extends IssueTrackerApi {
   readonly standalone: StandaloneIssueTrackerDescriptor;
   /** Retains the workspace identity so canonical URLs can disambiguate repeated scope keys. */
   readonly parseIssueUrl: (url: URL) => (IssueLink & { readonly workspace: string }) | null;
+  /** When available, check the connected workspace before sending an issue request. */
+  readonly issueUrlWorkspace?: Effect.Effect<string, IssueTrackerError>;
   /**
    * Who a credential signs in as and which scopes it reaches, asked of the tracker itself. Run on
    * a credential before it is stored, and on the stored one to report connection status.

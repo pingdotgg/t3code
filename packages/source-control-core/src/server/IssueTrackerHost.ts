@@ -23,7 +23,7 @@ export class IssueTrackerHost extends Context.Service<
 
 /**
  * The account a standalone tracker call is made as, set by the server around each call; null is
- * the tracker's first account. A tracker never reads it: `credentials.get` does.
+ * the tracker's first account. `credentials.get` uses it to select the credential.
  */
 export const IssueTrackerAccount = Context.Reference<IssueTrackerAccountId | null>(
   "@t3tools/source-control-core/server/IssueTrackerHost/IssueTrackerAccount",

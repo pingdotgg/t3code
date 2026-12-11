@@ -105,6 +105,8 @@ export type IssueScopeRef = typeof IssueScopeRef.Type;
 
 export const IssueCandidatesInput = Schema.Struct({
   ...IssueScopeRef.fields,
+  /** The issue being edited, when the tracker filters candidates by issue. */
+  key: Schema.optional(TrimmedNonEmptyString),
   /** A name or email to search people for, where the candidates offer `assigneeSearch`. */
   query: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
 });
@@ -266,6 +268,8 @@ export const IssueDetail = Schema.Struct({
   comments: Schema.Array(IssueComment),
   /** A new comment here is an internal note unless its audience is public. */
   commentAudiences: Schema.optional(Schema.Boolean),
+  /** Commenting is disabled until the tracker can determine the audience. */
+  commentAudienceUnknown: Schema.optional(Schema.Boolean),
   /** Where older comments carry on; null once the conversation is whole. */
   commentsCursor: Schema.NullOr(TrimmedNonEmptyString),
   /** The issue was read but its comments were not, so `comments` is not the conversation. */

@@ -900,7 +900,9 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   };
 
   const sendComment = async (body: string) => {
-    if (access?.comment !== true) return access?.blocked ?? mNow(msg("You cannot comment here."));
+    if (access?.comment !== true) {
+      return access?.commentBlocked ?? access?.blocked ?? mNow(msg("You cannot comment here."));
+    }
     setBusy("comment");
     const failure = commandError(
       await runAtomCommand(
@@ -1036,6 +1038,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
           <KeyboardInset layout={{ flex: 1 }}>
             {list}
             <CommentComposer
+              blocked={access?.commentBlocked ?? null}
               placeholder={
                 access?.comment === true
                   ? m(msg("Leave a comment"))
