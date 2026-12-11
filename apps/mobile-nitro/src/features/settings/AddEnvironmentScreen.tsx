@@ -49,8 +49,8 @@ export function AddEnvironmentScreen() {
     };
   }, []);
   // A pairing link (`t3nitro://connections/new?pairingUrl=…`) fills the form; it never connects.
-  const linkedPairingUrl =
-    (useRoute().params as SettingsRoutes["AddEnvironment"])?.pairingUrl ?? "";
+  const params = useRoute().params as SettingsRoutes["AddEnvironment"];
+  const linkedPairingUrl = params?.pairingUrl ?? "";
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
@@ -61,7 +61,8 @@ export function AddEnvironmentScreen() {
   const [cameraGranted, setCameraGranted] = useState(() => cameraPermission() === "granted");
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const loaded = useAtomValue(cloudAccountLoadedAtom);
-  const signInFirst = !signedIn && !linkedPairingUrl;
+  const showSignIn = !signedIn && params?.mode !== "direct";
+  const signInFirst = showSignIn && !linkedPairingUrl;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
   const connectDisabled = connecting || host.trim() === "";
@@ -145,7 +146,7 @@ export function AddEnvironmentScreen() {
   const overlay = light ? "rgba(0, 0, 0, 0.7)" : "rgba(255, 255, 255, 0.8)";
 
   const scanHint = m(msg`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`);
-  const signIn = !signedIn ? (
+  const signIn = showSignIn ? (
     <View key="sign-in" layout={{ gap: 8 }}>
       <Button
         fullWidth
