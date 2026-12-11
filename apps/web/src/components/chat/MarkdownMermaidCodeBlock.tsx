@@ -62,20 +62,14 @@ export function MarkdownMermaidCodeBlock({
     >
       {showDiagram ? (
         <RenderErrorBoundary resetKeys={[code, theme]} fallback={children}>
-          <Suspense
-            fallback={
-              <pre className="invisible" aria-hidden data-thread-find-ignore>
+          <Suspense fallback={children}>
+            <MermaidDiagram source={code} onExpand={onExpand} />
+            {searching ? (
+              <pre ref={sourceRevealRef} hidden aria-hidden>
                 {code}
               </pre>
-            }
-          >
-            <MermaidDiagram source={code} onExpand={onExpand} />
+            ) : null}
           </Suspense>
-          {searching ? (
-            <pre ref={sourceRevealRef} hidden aria-hidden>
-              {code}
-            </pre>
-          ) : null}
         </RenderErrorBoundary>
       ) : (
         children
