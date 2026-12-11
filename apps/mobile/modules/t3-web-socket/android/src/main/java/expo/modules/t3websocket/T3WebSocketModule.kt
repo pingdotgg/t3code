@@ -83,7 +83,13 @@ class T3WebSocketModule : Module() {
     val connection = Connection(nextId.getAndIncrement())
     connections[connection.id] = connection
     val socket = client.newWebSocket(request, Listener(connection))
-    synchronized(connection) { connection.socket = socket }
+    val torndown =
+      synchronized(connection) {
+        connection.socket = socket
+        connection.finished
+      }
+    // OnDestroy can run between newWebSocket and the assignment above and would miss this socket.
+    if (torndown) socket.cancel()
     return connection.id
   }
 
@@ -165,9 +171,9 @@ class T3WebSocketModule : Module() {
         val message = failure ?: t.message ?: "WebSocket connection failed"
         sendEvent("error", mapOf("id" to connection.id, "message" to message))
       }
-      // A socket that ends without a close frame is an abnormal closure, as in browsers; one we
-      // closed ourselves reports the code we asked for.
-      finish(connection, requested ?: 1006, "", clean = requested != null)
+      // A socket that ends before the close handshake completes is an abnormal closure, as in
+      // browsers, even when we asked to close it; a clean close is reported from onClosed.
+      finish(connection, 1006, "", clean = false)
     }
   }
 }

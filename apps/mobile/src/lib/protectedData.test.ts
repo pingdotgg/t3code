@@ -12,11 +12,14 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("expo", () => ({
-  requireOptionalNativeModule: () => ({
-    ...(mocks.nativeCheckSupported && {
-      isProtectedDataAvailable: mocks.isProtectedDataAvailable,
-    }),
-  }),
+  requireOptionalNativeModule: (name: string) =>
+    name === "T3WebSocket"
+      ? null
+      : {
+          ...(mocks.nativeCheckSupported && {
+            isProtectedDataAvailable: mocks.isProtectedDataAvailable,
+          }),
+        },
 }));
 vi.mock("react-native", () => ({
   Platform: {
