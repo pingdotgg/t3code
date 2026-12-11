@@ -570,7 +570,8 @@ export function ProviderAuthenticationSection({
                   disabled={disabled}
                   onClick={() => {
                     setError(null);
-                    setSession({ changingAccount: false, sawActive: true });
+                    // Resuming keeps the account-change context, so a later failure offers a retry.
+                    setSession({ changingAccount: signedIn, sawActive: true });
                   }}
                 >
                   <T>Continue sign-in</T>
