@@ -358,22 +358,21 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const realPath = (value: string) =>
     fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
-  const resolved =
-    exactWorkspaceMatch ??
-    (yield* Effect.gen(function* () {
-      const target = yield* realPath(normalizedWorkspaceRoot);
-      const matches = yield* Effect.filter(activeProjects, (project) =>
-        realPath(project.workspaceRoot).pipe(Effect.map((root) => root === target)),
-      );
-      if (matches.length > 1) {
-        return yield* new ProjectAmbiguousError({
-          operation: "resolveProjectTarget",
-          identifier: trimmedIdentifier,
-          workspaceRoots: matches.map((project) => project.workspaceRoot),
-        });
-      }
-      return matches[0];
-    }));
+  let resolved = exactWorkspaceMatch;
+  if (resolved === undefined) {
+    const target = yield* realPath(normalizedWorkspaceRoot);
+    const matches = yield* Effect.filter(activeProjects, (project) =>
+      realPath(project.workspaceRoot).pipe(Effect.map((root) => root === target)),
+    );
+    if (matches.length > 1) {
+      return yield* new ProjectAmbiguousError({
+        operation: "resolveProjectTarget",
+        identifier: trimmedIdentifier,
+        workspaceRoots: matches.map((project) => project.workspaceRoot),
+      });
+    }
+    resolved = matches[0];
+  }
   if (!resolved) {
     return yield* new ProjectNotFoundError({
       operation: "resolveProjectTarget",
