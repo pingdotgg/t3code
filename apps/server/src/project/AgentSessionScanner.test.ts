@@ -1845,13 +1845,14 @@ describe("parseAgentSessionTranscript", () => {
     });
   });
 
-  it("derives a Claude project import title from the prompt rather than its metadata", () => {
+  it("derives a Claude import title from the prompt rather than the context injected ahead of it", () => {
     const tag = '<project id="chan_fixture" type="project">';
     const context = `${tag}\nSynthetic project context\n</project>`;
-    const prompt = `${context}\nReview the fixture.`;
+    const reminder = "<system-reminder>\nSynthetic worktree notice\n</system-reminder>";
+    const prompt = `${reminder}\n${context}\nReview the fixture.`;
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
-        ...[tag, context, prompt].map((content) =>
+        ...[tag, context, reminder, prompt].map((content) =>
           encodeTranscriptRecord({
             type: "user",
             sessionId: "claude-session",
@@ -1870,6 +1871,7 @@ describe("parseAgentSessionTranscript", () => {
       messages: [
         { role: "user", text: tag },
         { role: "user", text: context },
+        { role: "user", text: reminder },
         { role: "user", text: prompt },
         { role: "assistant", text: "Fixture answer" },
       ],
