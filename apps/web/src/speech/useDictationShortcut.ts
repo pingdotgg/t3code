@@ -206,7 +206,10 @@ export function useDictationShortcut(input: ShortcutInput) {
       beginHold({
         generation: holdGeneration,
         code: event.code || event.key,
-        modifiers: ["Alt", "Control", "Meta", "Shift"].filter((key) => event.getModifierState(key)),
+        modifiers:
+          event.code === "AltRight"
+            ? []
+            : ["Alt", "Control", "Meta", "Shift"].filter((key) => event.getModifierState(key)),
         startedAt: performance.now(),
         mode,
         starting: speech.start(),

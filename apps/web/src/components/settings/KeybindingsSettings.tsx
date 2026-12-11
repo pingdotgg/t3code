@@ -805,6 +805,8 @@ function useKeybindingRowEditor({
   };
 
   const captureKeybinding = (event: KeyboardEvent<HTMLInputElement>) => {
+    const keyUp = event.type === "keyup";
+    if (keyUp && (!isRecording || event.code !== "AltRight")) return;
     if (event.key === "Tab" && !isRecording) return;
     event.preventDefault();
     // An unhandled Escape closes the settings page.
@@ -827,6 +829,7 @@ function useKeybindingRowEditor({
     }
     const next = keybindingFromKeyboardEvent(event.nativeEvent, navigator.platform, {
       layoutCharacter: true,
+      keyUp,
     });
     if (!next) return;
     setKeyDraft(next, { isRecording: false });
@@ -939,6 +942,7 @@ function KeybindingKeyControl({
           onBlur={() => setDraft({ isRecording: false })}
           onChange={(event) => setKeyDraft(event.currentTarget.value)}
           onKeyDown={captureKeybinding}
+          onKeyUp={captureKeybinding}
         />
       )}
     </>
@@ -1192,6 +1196,8 @@ function useNewKeybindingDraft({
   };
 
   const captureKeybinding = (event: KeyboardEvent<HTMLInputElement>) => {
+    const keyUp = event.type === "keyup";
+    if (keyUp && (!isRecording || event.code !== "AltRight")) return;
     if (event.key === "Tab" && !isRecording) return;
     event.preventDefault();
     // An unhandled Escape closes the settings page.
@@ -1203,6 +1209,7 @@ function useNewKeybindingDraft({
     }
     const next = keybindingFromKeyboardEvent(event.nativeEvent, navigator.platform, {
       layoutCharacter: true,
+      keyUp,
     });
     if (!next) return;
     setDraft({ keyDraft: next, isRecording: false });
@@ -1337,6 +1344,7 @@ function NewKeybindingKeyInput({
       onBlur={() => draft.setDraft({ isRecording: false })}
       onChange={(event) => draft.setDraft({ keyDraft: event.currentTarget.value })}
       onKeyDown={draft.captureKeybinding}
+      onKeyUp={draft.captureKeybinding}
     />
   );
 }

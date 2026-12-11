@@ -66,6 +66,24 @@ describe("KeybindingsSettings.logic", () => {
     ).toBe("mod+shift+k");
   });
 
+  it("captures a standalone Right Option on release", () => {
+    const event = {
+      key: "Alt",
+      code: "AltRight",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: true,
+      shiftKey: false,
+    };
+    expect(keybindingFromKeyboardEvent(event, "MacIntel")).toBeNull();
+    expect(
+      keybindingFromKeyboardEvent({ ...event, altKey: false }, "MacIntel", { keyUp: true }),
+    ).toBe("altright");
+    expect(
+      keybindingFromKeyboardEvent({ ...event, code: "AltLeft" }, "MacIntel", { keyUp: true }),
+    ).toBeNull();
+  });
+
   it("waits for a key when only a modifier is pressed", () => {
     expect(
       keybindingFromKeyboardEvent(

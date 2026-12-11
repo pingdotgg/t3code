@@ -76,6 +76,18 @@ export function isMacPlatform(platform: string): boolean {
   return /mac|iphone|ipad|ipod/i.test(platform);
 }
 
+export function isBareRightAlt(
+  event: Pick<ShortcutEventLike, "code" | "key" | "ctrlKey" | "metaKey" | "shiftKey">,
+): boolean {
+  return (
+    event.code === "AltRight" &&
+    event.key === "Alt" &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  );
+}
+
 export function normalizeEventKey(key: string): string {
   const normalized = key.toLowerCase();
   if (normalized === "esc") return "escape";
@@ -191,6 +203,7 @@ export function createKeybindingShortcutMatcher(
             isMac && event.altKey ? keyboardLayoutMap : undefined,
             allowDottedIFallback,
           );
+  if (isBareRightAlt(event)) keys.add("altright");
   return {
     keys,
     matches: (shortcut) =>
@@ -198,7 +211,7 @@ export function createKeybindingShortcutMatcher(
       event.metaKey === (shortcut.metaKey || (shortcut.modKey && isMac)) &&
       event.ctrlKey === (shortcut.ctrlKey || (shortcut.modKey && !isMac)) &&
       event.shiftKey === shortcut.shiftKey &&
-      event.altKey === shortcut.altKey,
+      (shortcut.key === "altright" ? !shortcut.altKey : event.altKey === shortcut.altKey),
   };
 }
 
