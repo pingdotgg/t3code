@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a short, stable profile name needs a synchronous hash of the home path.
+import * as NodeCrypto from "node:crypto";
+
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -34,6 +37,8 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
     readonly appDataDirectory: string;
+    readonly homeDirectory: string;
+    readonly baseDir: string;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
   }) {
@@ -42,7 +47,19 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
       : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
-    const destinationPath = path.join(input.appDataDirectory, names.current);
+    // Electron's single-instance lock and IndexedDB lock are per profile, so an instance with its
+    // own T3CODE_HOME needs its own profile. The default home keeps the original profile.
+    const baseDir = path.resolve(input.baseDir);
+    const homeLabel = path
+      .basename(baseDir)
+      .replace(/^\.+/, "")
+      .replace(/[^\w.-]+/g, "_");
+    const homeHash = NodeCrypto.createHash("sha256").update(baseDir).digest("hex").slice(0, 8);
+    const profileSuffix =
+      input.isDevelopment || baseDir === path.resolve(input.homeDirectory, ".t3")
+        ? ""
+        : `-${homeLabel}-${homeHash}`;
+    const destinationPath = path.join(input.appDataDirectory, `${names.current}${profileSuffix}`);
     const legacyPath = path.join(input.appDataDirectory, names.legacy);
     const inspect = (resourcePath: string) =>
       fs
