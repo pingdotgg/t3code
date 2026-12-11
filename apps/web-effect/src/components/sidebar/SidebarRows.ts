@@ -1,4 +1,4 @@
-import type { GroupDifferences, GroupHeading as GroupHeadingEntry } from "./sidebarGroups.ts";
+import type { GroupHeading as GroupHeadingEntry } from "./sidebarGroups.ts";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
@@ -955,30 +955,59 @@ function AgentsItem<Msg>(h: Html.H<Msg>, driver: string | undefined, dark: boole
         .children(provider);
 }
 
+/** A merged line drops spacers that would lead, trail or double up. */
+function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
+  return tokens.filter(
+    (token, index) =>
+      token.id !== "spacer" ||
+      (index > 0 &&
+        index < tokens.length - 1 &&
+        tokens[index - 1]?.id !== "spacer" &&
+        tokens.slice(index + 1).some((next) => next.id !== "spacer")),
+  );
+}
+
 /**
  * apps/web's outline row lines: the title's line keeps its other items, and every other line
- * joins one line under it. A group member's layout holds only what differs in its group.
+ * joins one line under it, which ends with the pull request and provider icon and always shows.
  */
 function OutlineLines(h: H, view: RowView, thread: SidebarThread) {
   const { layout, m } = view;
   const titleLine =
     CARD_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "middle";
+  const endsOutline = (token: SidebarRowToken) =>
+    token.id === "pullRequest" || token.id === "agents";
+  // The row draws its project icon and title itself, and shows no time.
   const traits = (tokens: ReadonlyArray<SidebarRowToken>) =>
-    tokens.filter((token) => token.id !== "projectIcon" && token.id !== "title");
+    tokens.filter(
+      (token) =>
+        token.id !== "projectIcon" &&
+        token.id !== "projectName" &&
+        token.id !== "title" &&
+        token.id !== "time" &&
+        !endsOutline(token),
+    );
+  const shown = CARD_LINES.flatMap((line) => layout[line]);
   const badge = pullRequestBadge(thread, m, view.livePullRequest);
-  const node = (token: SidebarRowToken): Slot<SidebarMessage> => {
-    switch (token.id) {
-      case "pullRequest":
-        return badge !== null && PullRequestBadge(h, m, thread, badge);
-      case "environment":
-        return view.environmentLabel === null
-          ? null
-          : EnvironmentItem(h, view.environmentLabel, SHARED_TEXT);
-      case "agents":
-        return AgentsItem(h, view.driver, view.dark);
-      default:
-        return null;
+  const look = {
+    m,
+    avatar: undefined,
+    projectName: null,
+    environmentLabel: view.environmentLabel,
+    driver: view.driver,
+    dark: view.dark,
+  };
+  const slots = {
+    pullRequest: badge !== null && PullRequestBadge(h, m, thread, badge),
+    issues: IssueBadge(h, m, thread, view.issueState),
+    terminals: TerminalBadge(h, m, thread, view.runningTerminals),
+  };
+  const built = new Map<string, Slot<SidebarMessage>>();
+  const node = (token: SidebarRowToken) => {
+    if (!built.has(token.key)) {
+      built.set(token.key, rowItem(h, thread, look, slots, token, itemFlexClass(token, true)));
     }
+    return built.get(token.key) ?? null;
   };
   const present = (slot: Slot<SidebarMessage>) =>
     slot !== null && slot !== undefined && slot !== false;
@@ -986,18 +1015,21 @@ function OutlineLines(h: H, view: RowView, thread: SidebarThread) {
     lines: {
       top: [],
       middle: traits(layout[titleLine]),
-      bottom: CARD_LINES.filter((line) => line !== titleLine).flatMap((line) =>
-        traits(layout[line]),
-      ),
+      bottom: withoutStraySpacers([
+        ...CARD_LINES.filter((line) => line !== titleLine).flatMap((line) => traits(layout[line])),
+        ...(["pullRequest", "agents"] as const).flatMap((id) =>
+          shown.filter((token) => token.id === id),
+        ),
+      ]),
     },
     titleLine: "middle",
-    keepLines: layout.keepLines.length > 0 ? ["bottom"] : [],
+    keepLines: ["bottom"],
     hasContent: (token) => present(node(token)),
   });
   const draw = (tokens: ReadonlyArray<SidebarRowToken> | null) =>
     (tokens ?? []).map(node).filter(present);
   return {
-    // The title keeps most of the line: a long machine or model name truncates first.
+    // The title keeps most of the line: a long machine name truncates first.
     traits: h.span
       .class("flex max-w-[40%] min-w-0 items-center gap-1.5")
       .children(...draw(lines.middle)),
@@ -1045,6 +1077,90 @@ export interface CardLook {
   readonly connection: EnvironmentConnection | null;
 }
 
+/** A row layout item other than the title and time, as cards and group members draw it. */
+function rowItem<Msg>(
+  h: Html.H<Msg>,
+  thread: SidebarThread,
+  look: Pick<CardLook, "m" | "avatar" | "projectName" | "environmentLabel" | "driver" | "dark">,
+  slots: Pick<CardSlots<Msg>, "pullRequest" | "issues" | "terminals">,
+  token: SidebarRowToken,
+  flex: string,
+): Slot<Msg> {
+  const { m } = look;
+  const subagents = thread.runningSubagents ?? 0;
+  const iconOnly = (label: string, icon: Parameters<typeof LucideIcon>[1], cls: string) =>
+    h.span
+      .attr("role", "img")
+      .attr("aria-label", label)
+      .attr("title", label)
+      .class("inline-flex shrink-0 items-center")
+      .children(LucideIcon(h, icon, { size: 14 }).attr("class", cls));
+  switch (token.id) {
+    case "projectIcon":
+      return ProjectAvatar(h, look.avatar, 16);
+    case "projectName":
+      return look.projectName
+        ? h.span
+            .class("truncate text-xs font-normal text-secondary-label", flex)
+            .children(look.projectName)
+        : null;
+    case "environment":
+      if (look.environmentLabel === null) return null;
+      return token.form === "compact"
+        ? iconOnly(look.environmentLabel, Laptop, "size-3.5 shrink-0 text-icon-muted")
+        : EnvironmentItem(h, look.environmentLabel, flex);
+    case "branch": {
+      if (!thread.branch) return null;
+      const worktree = Boolean(thread.worktreePath?.trim());
+      return token.form === "compact"
+        ? iconOnly(
+            thread.branch,
+            worktree ? FolderGit2 : GitBranch,
+            "size-3 shrink-0 text-icon-muted",
+          )
+        : h.span
+            .class("flex items-center gap-1.5 text-xs text-secondary-label", flex)
+            .children(
+              worktree &&
+                LucideIcon(h, FolderGit2, { size: 12 }).attr(
+                  "class",
+                  "size-3 shrink-0 text-icon-muted",
+                ),
+              h.span.class("min-w-0 truncate").children(thread.branch),
+            );
+    }
+    case "terminals":
+      return slots.terminals;
+    case "subagents": {
+      if (subagents === 0) return null;
+      const label = m(
+        msg`${plural({ count: subagents }, { one: gtPart`${n} subagent running`, other: gtPart`${n} subagents running` })}`,
+      );
+      return h.span
+        .attr("role", "img")
+        .attr("aria-label", label)
+        .attr("title", label)
+        .class("inline-flex shrink-0 items-center gap-1 text-xs text-secondary-label")
+        .children(
+          LucideIcon(h, Bot, { size: 14 }).attr("class", "size-3.5 shrink-0 text-icon-muted"),
+          String(subagents),
+        );
+    }
+    case "pullRequest":
+      return slots.pullRequest;
+    case "issues":
+      return slots.issues;
+    case "agents":
+      return AgentsItem(h, look.driver, look.dark);
+    case "spacer":
+      // An empty spacer still adds a gap, which would cut a truncated title short.
+      return h.span.class(flex, "-ml-1.5");
+    case "time":
+    case "title":
+      return null;
+  }
+}
+
 /**
  * The lines of a thread card as the row layout arranges them, apps/web's SidebarThreadRow card
  * body. Exported for the layout editor's preview, which passes inert slots.
@@ -1077,76 +1193,9 @@ export function CardLines<Msg>(
   );
   // Under Fit, a wrapped title takes a second line only when it needs one.
   const titleGrows = titleWraps && titleLine !== "top" && layout.keepLines.length === 0;
-  const subagents = thread.runningSubagents ?? 0;
-  const iconOnly = (label: string, icon: Parameters<typeof LucideIcon>[1], cls: string) =>
-    h.span
-      .attr("role", "img")
-      .attr("aria-label", label)
-      .attr("title", label)
-      .class("inline-flex shrink-0 items-center")
-      .children(LucideIcon(h, icon, { size: 14 }).attr("class", cls));
   const itemNode = (token: SidebarRowToken): Slot<Msg> => {
     const flex = itemFlexClass(token, titleStretches);
     switch (token.id) {
-      case "projectIcon":
-        return ProjectAvatar(h, look.avatar, 16);
-      case "projectName":
-        return look.projectName
-          ? h.span
-              .class("truncate text-xs font-normal text-secondary-label", flex)
-              .children(look.projectName)
-          : null;
-      case "environment":
-        if (look.environmentLabel === null) return null;
-        return token.form === "compact"
-          ? iconOnly(look.environmentLabel, Laptop, "size-3.5 shrink-0 text-icon-muted")
-          : EnvironmentItem(h, look.environmentLabel, flex);
-      case "branch": {
-        if (!thread.branch) return null;
-        const worktree = Boolean(thread.worktreePath?.trim());
-        return token.form === "compact"
-          ? iconOnly(
-              thread.branch,
-              worktree ? FolderGit2 : GitBranch,
-              "size-3 shrink-0 text-icon-muted",
-            )
-          : h.span
-              .class("flex items-center gap-1.5 text-xs text-secondary-label", flex)
-              .children(
-                worktree &&
-                  LucideIcon(h, FolderGit2, { size: 12 }).attr(
-                    "class",
-                    "size-3 shrink-0 text-icon-muted",
-                  ),
-                h.span.class("min-w-0 truncate").children(thread.branch),
-              );
-      }
-      case "terminals":
-        return slots.terminals;
-      case "subagents": {
-        if (subagents === 0) return null;
-        const label = m(
-          msg`${plural({ count: subagents }, { one: gtPart`${n} subagent running`, other: gtPart`${n} subagents running` })}`,
-        );
-        return h.span
-          .attr("role", "img")
-          .attr("aria-label", label)
-          .attr("title", label)
-          .class("inline-flex shrink-0 items-center gap-1 text-xs text-secondary-label")
-          .children(
-            LucideIcon(h, Bot, { size: 14 }).attr("class", "size-3.5 shrink-0 text-icon-muted"),
-            String(subagents),
-          );
-      }
-      case "pullRequest":
-        return slots.pullRequest;
-      case "issues":
-        return slots.issues;
-      case "agents":
-        return AgentsItem(h, look.driver, look.dark);
-      case "spacer":
-        // An empty spacer still adds a gap, which would cut a truncated title short.
-        return h.span.class(flex, "-ml-1.5");
       case "time":
         return h.span
           .class(
@@ -1162,6 +1211,8 @@ export function CardLines<Msg>(
               : "truncate whitespace-nowrap",
           ].join(" "),
         );
+      default:
+        return rowItem(h, thread, look, slots, token, flex);
     }
   };
   // Each item is built once, though line folding asks for it before the line draws it.
@@ -1378,11 +1429,9 @@ export function SlimRow(
   /** apps/web's "outline" row: a thread group's member, under its heading. */
   outline: OutlineRow | null = null,
 ) {
-  const base = rowViewOf(ctx, thread, jumpIndex);
-  // A member shows only what differs from the rest of its group.
-  const view = outline === null ? base : { ...base, layout: outline.differences.layout };
+  const view = rowViewOf(ctx, thread, jumpIndex);
   const lines = outline === null ? null : OutlineLines(h, view, thread);
-  const multiline = outline?.differences.multiline === true;
+  const multiline = lines?.metaLine != null;
   const { m } = view;
   const state = rowState(view, thread);
   const key = threadKey(thread.ref);
@@ -1487,16 +1536,14 @@ export function SlimRow(
                 : "flex h-7 min-w-0 flex-1 items-center gap-2.5",
             )
             .children(
-              // A folder already names the project, so its rows keep only the indent. A group
-              // member shows its project only when the group spans projects.
+              // A folder already names the project, so its rows keep only the indent.
               outline !== null
-                ? shows(view.layout, "projectIcon") &&
-                    h.span
-                      .class(
-                        "flex shrink-0 items-center transition-opacity",
-                        receded ? DIMMED_PROJECT_ICON : "",
-                      )
-                      .children(ProjectBadge(h, state.avatar))
+                ? h.span
+                    .class(
+                      "flex shrink-0 items-center transition-opacity",
+                      receded ? DIMMED_PROJECT_ICON : "",
+                    )
+                    .children(ProjectBadge(h, state.avatar))
                 : ctx.props.projectFolders === true && section === "active"
                   ? h.span.class("size-4 shrink-0")
                   : h.span
@@ -1522,8 +1569,12 @@ export function SlimRow(
               HostPressureIcon(h, view.hostPressureNote),
               view.attaching && Spinner(h, { size: 12 }),
               // As apps/web's slim rows: only the items the row layout shows.
-              shows(view.layout, "terminals") && TerminalBadge(h, m, thread, view.runningTerminals),
-              shows(view.layout, "issues") && IssueBadge(h, m, thread, view.issueState),
+              outline === null &&
+                shows(view.layout, "terminals") &&
+                TerminalBadge(h, m, thread, view.runningTerminals),
+              outline === null &&
+                shows(view.layout, "issues") &&
+                IssueBadge(h, m, thread, view.issueState),
               h.span
                 .class(
                   "relative ml-auto flex h-6 shrink-0 items-center justify-end text-xs text-secondary-label",
@@ -1637,7 +1688,6 @@ export function SectionHeader(
 export interface OutlineRow {
   readonly last: boolean;
   readonly active: boolean;
-  readonly differences: GroupDifferences;
 }
 
 /**
