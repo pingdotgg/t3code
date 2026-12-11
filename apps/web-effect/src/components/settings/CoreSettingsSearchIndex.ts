@@ -33,7 +33,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     to: "worktrees",
     scope: "project-defaults",
     searchTerms: [
+      msg("Automatic worktree cleanup"),
       msg("Delete worktrees with deleted threads"),
+      msg("Delete merged worktrees"),
+      msg("Delete inactive worktrees"),
+      msg("Delete settled worktrees"),
+      msg("Delete unchanged worktrees"),
       msg(
         "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
       ),
