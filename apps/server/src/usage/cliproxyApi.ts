@@ -86,6 +86,9 @@ const ClaudeUsage = Schema.Struct({
         monthly_limit: Schema.NullOr(Schema.Number),
         used_credits: Schema.NullOr(Schema.Number),
         utilization: Schema.NullOr(Schema.Number),
+        // Kept so the mapper can show monthly amounts, not just a percentage.
+        currency: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        decimal_places: Schema.optionalKey(Schema.NullOr(Schema.Number)),
       }),
     ),
   ),

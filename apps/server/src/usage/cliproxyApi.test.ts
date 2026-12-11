@@ -287,6 +287,34 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
+  it.effect("keeps Claude's extra_usage monthly amounts through the hub", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [{ ...accounts[0]!, provider: "claude" }],
+        upstream: () => ({
+          status: 200,
+          body: {
+            extra_usage: {
+              is_enabled: true,
+              used_credits: 4_631,
+              monthly_limit: 50_000,
+              utilization: 9.262,
+              currency: "USD",
+              decimal_places: 2,
+            },
+          },
+        }),
+      });
+      const { accounts: result } = yield* (yield* test.api).readAccounts(config);
+      expect(result[0]?.usageLimits.windows).toMatchObject([
+        {
+          id: "monthly_spend",
+          spend: { usedMinor: 4_631, limitMinor: 50_000, currency: "USD", exponent: 2 },
+        },
+      ]);
+    }),
+  );
+
   it.effect("reads an xAI account as Grok with Grok CLI headers", () =>
     Effect.gen(function* () {
       const test = fixture({
