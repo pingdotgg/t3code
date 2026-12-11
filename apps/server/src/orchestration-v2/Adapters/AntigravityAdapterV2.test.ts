@@ -2953,6 +2953,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         event.type === "subagent.updated" ? [event.subagent.status] : [],
       );
       assert.notInclude(subagentStatuses, "failed");
+      // The refused steer is reported unread, which sends it again once the run ends.
+      assert.deepEqual(
+        run.flatMap((event) =>
+          event.type === "steer.updated" ? [[event.messageId, event.status]] : [],
+        ),
+        [["message-antigravity-rejected-steer", "pending"]],
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 

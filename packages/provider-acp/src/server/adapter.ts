@@ -2155,6 +2155,8 @@ interface ActiveAcpTurn {
   foregroundIdle: Deferred.Deferred<void>;
   /** Counts the turn's prompts; only the latest one settles the turn. */
   promptSequence: number;
+  /** The latest prompt's answer; a steer the agent refuses hands the turn back to it. */
+  promptOutcome: Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError> | null;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
@@ -11518,10 +11520,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               | undefined;
             readonly compactSession: AcpAdapterV2Flavor["compactSession"];
+            /** Set for a steer sent while the prompt before it is still open. */
+            readonly steered?:
+              | {
+                  readonly outcome: NonNullable<ActiveAcpTurn["promptOutcome"]>;
+                  readonly onRejected: Effect.Effect<void>;
+                }
+              | undefined;
           },
         ): Effect.Effect<void> => {
           const sequence = ++context.promptSequence;
           const superseded = () => context.promptSequence !== sequence;
+          const outcome = Deferred.makeUnsafe<
+            EffectAcpSchema.PromptResponse,
+            EffectAcpErrors.AcpError
+          >();
+          context.promptOutcome = outcome;
+          const steered = settle.steered;
+          let steerRejected = false;
           const rollbackOfferedAppContext = () => {
             if (
               settle.appContext?.offered !== undefined &&
@@ -11531,12 +11547,45 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           };
           return prompt(superseded).pipe(
+            // An agent can refuse a steer its open prompt cannot take yet. That prompt still
+            // runs the turn, so its answer settles the turn and the steer stays unread.
+            Effect.catchIf(
+              (error) =>
+                steered !== undefined &&
+                error._tag === "AcpRequestError" &&
+                !context.interrupted &&
+                !context.finalized &&
+                pendingStopCloseTurn !== context &&
+                !superseded(),
+              (error) =>
+                Effect.suspend(() => {
+                  if (steered === undefined) return Effect.fail(error);
+                  steerRejected = true;
+                  rollbackOfferedAppContext();
+                  return Effect.logWarning("orchestration-v2.acp-steer-rejected", {
+                    driver,
+                    providerSessionId: input.providerSessionId,
+                    providerThreadId: context.input.providerThread.id,
+                    providerTurnId: context.providerTurnId,
+                    error,
+                  }).pipe(
+                    Effect.andThen(steered.onRejected),
+                    Effect.andThen(Deferred.await(steered.outcome)),
+                  );
+                }),
+            ),
+            Effect.onExit((exit) => Deferred.done(outcome, exit)),
             // Settle the wire before the completion callback's permit so a settled-soft
             // Stop sees the native return. Capture usage only before finalize: a late
             // response must not flip a settled turn.
             Effect.tap((result) =>
               Effect.suspend(() => {
-                if (flavor.reportsPerTurnPromptUsage === true && !context.finalized) {
+                // A refused steer settles with the answer its open prompt already counted.
+                if (
+                  flavor.reportsPerTurnPromptUsage === true &&
+                  !context.finalized &&
+                  !steerRejected
+                ) {
                   context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
                 }
                 return superseded()
@@ -11573,6 +11622,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       return updated;
                     });
                     if (
+                      !steerRejected &&
                       !context.interrupted &&
                       !(context.finalized && context.finalizedStatus !== "completed")
                     ) {
@@ -12049,6 +12099,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptDispatched,
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
+              promptOutcome: null,
               outcomeResumed: false,
               promptSentAt: null,
               promptStarted,
@@ -12452,6 +12503,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // Once the open prompt has settled, the steer goes out as a plain prompt.
                   const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
                   const trackedSteer = pendingSteer;
+                  const openPrompt = previousPromptSettled ? null : context.promptOutcome;
                   const runPromptAttempt = Effect.fnUntraced(function* (
                     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
                   ) {
@@ -12564,6 +12616,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       promptParts: null,
                       appContext: steerAppContext,
                       compactSession: undefined,
+                      steered:
+                        openPrompt === null
+                          ? undefined
+                          : {
+                              outcome: openPrompt,
+                              // A deferred steer is already held as pending; orchestration
+                              // sends an unread steer again once the run ends.
+                              onRejected:
+                                trackSteer && trackedSteer === undefined
+                                  ? runRuntimeCallbackAtGeneration(
+                                      generation,
+                                      Effect.suspend(() =>
+                                        context.finalized
+                                          ? Effect.void
+                                          : emitSteerStatus(
+                                              context,
+                                              turnInput.message.messageId,
+                                              "pending",
+                                            ),
+                                      ),
+                                    ).pipe(Effect.asVoid)
+                                  : Effect.void,
+                            },
                     },
                   ).pipe(Effect.forkIn(sessionScope));
                   yield* Deferred.succeed(released, undefined);
