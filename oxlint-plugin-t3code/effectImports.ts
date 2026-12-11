@@ -57,28 +57,35 @@ export function effectCallName(
     : undefined;
 }
 
-/** The steps before `step` in the `.pipe(...)` or `pipe(...)` call it is an argument of. */
-export function earlierPipeSteps(step: ESTree.Node): ReadonlyArray<ESTree.Node> {
-  const pipe = step.parent;
-  if (pipe?.type !== "CallExpression") return [];
-  const callee = pipe.callee;
-  const isPipe =
+const isPipeCall = (node: ESTree.Node | null): node is ESTree.CallExpression => {
+  if (node?.type !== "CallExpression") return false;
+  const callee = node.callee;
+  return (
     (callee.type === "Identifier" && callee.name === "pipe") ||
     (callee.type === "MemberExpression" &&
       !callee.computed &&
       callee.property.type === "Identifier" &&
-      callee.property.name === "pipe");
-  if (!isPipe) return [];
+      callee.property.name === "pipe")
+  );
+};
+
+/** The step directly before `step` in the `.pipe(...)` or `pipe(...)` call it is an argument of. */
+export function previousPipeStep(step: ESTree.Node): ESTree.Node | undefined {
+  const pipe = step.parent;
+  if (!isPipeCall(pipe)) return undefined;
   const index = pipe.arguments.findIndex((argument) => argument === step);
-  return index < 0 ? [] : pipe.arguments.slice(0, index);
+  return index > 0 ? pipe.arguments[index - 1] : undefined;
 }
 
-/** The steps after `step` in the `.pipe(...)` or `pipe(...)` call it is an argument of. */
-export function laterPipeSteps(step: ESTree.Node): ReadonlyArray<ESTree.Node> {
-  const pipe = step.parent;
-  if (pipe?.type !== "CallExpression") return [];
-  const index = pipe.arguments.findIndex((argument) => argument === step);
-  return index < 0 || earlierPipeSteps(step).length !== index
-    ? []
-    : pipe.arguments.slice(index + 1);
+/** The steps that run after `node`, as a later `pipe` argument or as the receiver of `.pipe(...)`. */
+export function laterPipeSteps(node: ESTree.Node): ReadonlyArray<ESTree.Node> {
+  const parent = node.parent;
+  if (isPipeCall(parent)) {
+    const index = parent.arguments.findIndex((argument) => argument === node);
+    if (index >= 0) return parent.arguments.slice(index + 1);
+  }
+  if (parent?.type === "MemberExpression" && parent.object === node && isPipeCall(parent.parent)) {
+    return parent.parent.arguments;
+  }
+  return [];
 }

@@ -1,10 +1,10 @@
 // Adapted from anti-slop's `require-cause-when-narrowing` (https://github.com/K-Mistele/anti-slop, MIT).
 import { defineRule, type ESTree } from "@oxlint/plugins";
 
-import { earlierPipeSteps, effectCallName, effectMemberName } from "../effectImports.ts";
+import { effectCallName, effectMemberName, previousPipeStep } from "../effectImports.ts";
 
 const REPLACING_OPERATORS = new Set(["mapError", "catch", "catchCause", "orElse"]);
-const TAP_OPERATORS = new Set(["tapError", "tapCause", "tapErrorTag"]);
+const TAP_OPERATORS = new Set(["tapError", "tapCause"]);
 
 const MESSAGE =
   "This handler replaces the failure with a new error and drops the original. Take the handler's parameter and pass it as `cause`, or log it first with `Effect.tapError`.";
@@ -53,25 +53,34 @@ export default defineRule({
         );
     };
 
-    /** The function whose result `node` is, when it is returned, yielded, or failed with. */
-    const resultOf = (node: ESTree.Node): FunctionNode | undefined => {
+    /**
+     * The function `node` is the result of, and whether it got there as a failure
+     * (`Effect.fail(node)` or `yield* node`) rather than as a plain returned value.
+     */
+    const resultOf = (
+      node: ESTree.Node,
+    ): { readonly owner: FunctionNode; readonly failed: boolean } | undefined => {
       let current = node;
-      let isResult = false;
+      let returned = false;
+      let failed = false;
       while (current.parent !== null) {
         const parent: ESTree.Node = current.parent;
         if (isFunction(parent)) {
-          return isResult || (parent.type === "ArrowFunctionExpression" && parent.body === current)
-            ? parent
+          return returned ||
+            failed ||
+            (parent.type === "ArrowFunctionExpression" && parent.body === current)
+            ? { owner: parent, failed }
             : undefined;
         }
         if (
-          parent.type === "ReturnStatement" ||
-          parent.type === "YieldExpression" ||
+          (parent.type === "YieldExpression" && parent.delegate) ||
           effectCallName(sourceCode, parent, "Effect") === "fail"
         ) {
-          isResult = true;
+          failed = true;
+        } else if (parent.type === "ReturnStatement") {
+          returned = true;
         } else if (
-          !isResult &&
+          !failed &&
           parent.type !== "ConditionalExpression" &&
           parent.type !== "LogicalExpression" &&
           parent.type !== "ParenthesizedExpression"
@@ -86,29 +95,33 @@ export default defineRule({
     return {
       NewExpression(node) {
         if (keepsCause(node)) return;
-        let owner = resultOf(node);
-        // An `Effect.gen` body runs as the effect its enclosing handler returns.
+        let result = resultOf(node);
+        // An `Effect.gen` body runs as the effect its enclosing handler returns; only its failures count.
         while (
-          owner?.type === "FunctionExpression" &&
-          owner.generator &&
-          owner.parent !== null &&
-          effectCallName(sourceCode, owner.parent, "Effect") === "gen"
+          result?.failed &&
+          result.owner.type === "FunctionExpression" &&
+          result.owner.generator &&
+          result.owner.parent !== null &&
+          effectCallName(sourceCode, result.owner.parent, "Effect") === "gen"
         ) {
-          owner = resultOf(owner.parent);
+          const outer = resultOf(result.owner.parent);
+          result = outer && { owner: outer.owner, failed: true };
         }
-        if (owner === undefined || !ignoresFailure(owner)) return;
+        const owner = result?.owner;
+        if (owner === undefined || owner.generator || !ignoresFailure(owner)) return;
 
         const call = owner.parent;
         if (call?.type !== "CallExpression" || call.arguments.at(-1) !== owner) return;
         const operator = effectCallName(sourceCode, call, "Effect");
         if (operator === undefined || !REPLACING_OPERATORS.has(operator)) return;
 
-        const alreadyTapped = earlierPipeSteps(call).some((step) => {
-          const name =
-            effectCallName(sourceCode, step, "Effect") ??
-            effectMemberName(sourceCode, step, "Effect");
-          return name !== undefined && TAP_OPERATORS.has(name);
-        });
+        const previous = previousPipeStep(call);
+        const tap =
+          previous === undefined
+            ? undefined
+            : (effectCallName(sourceCode, previous, "Effect") ??
+              effectMemberName(sourceCode, previous, "Effect"));
+        const alreadyTapped = tap !== undefined && TAP_OPERATORS.has(tap);
         if (alreadyTapped) return;
 
         context.report({ node, message: MESSAGE });

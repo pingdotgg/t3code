@@ -59,6 +59,25 @@ describe("t3code/no-unbounded-retry", () => {
         Effect.retry(Schedule.spaced("1 second")),
         Effect.timeout("30 seconds"),
       );
+      export const dataFirst = Effect.retry(connect, Schedule.spaced("1 second")).pipe(
+        Effect.timeout("30 seconds"),
+      );
+    `,
+  );
+
+  rule.invalid(
+    "does not take a later argument of an unrelated call for a timeout",
+    `
+      import * as Effect from "effect/Effect";
+      import * as Schedule from "effect/Schedule";
+
+      declare const connect: Effect.Effect<void, Error>;
+      declare const first: <A>(a: A, b: unknown) => A;
+
+      export const program = first(
+        Effect.retry(connect, Schedule.spaced("1 second")),
+        Effect.timeout("30 seconds"),
+      );
     `,
   );
 });

@@ -78,6 +78,40 @@ describe("t3code/require-error-cause", () => {
   );
 
   rule.valid(
+    "ignores a value an Effect.gen recovery succeeds with",
+    `
+      import * as Effect from "effect/Effect";
+
+      declare const read: Effect.Effect<Map<string, string>, Error>;
+
+      export const program = read.pipe(
+        Effect.catch(() =>
+          Effect.gen(function* () {
+            yield* Effect.log("recovering");
+            return new Map<string, string>();
+          }),
+        ),
+      );
+    `,
+  );
+
+  rule.invalid(
+    "reports when the logging step is not the one directly before",
+    `
+      import * as Effect from "effect/Effect";
+
+      declare const read: Effect.Effect<string, Error>;
+      class ReadFailed {}
+
+      export const program = read.pipe(
+        Effect.tapError(Effect.logWarning),
+        Effect.flatMap(() => Effect.fail(new Error("write"))),
+        Effect.mapError(() => new ReadFailed()),
+      );
+    `,
+  );
+
+  rule.valid(
     "ignores values a handler builds without failing with them",
     `
       import * as Effect from "effect/Effect";
