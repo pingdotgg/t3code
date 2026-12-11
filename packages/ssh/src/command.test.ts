@@ -128,6 +128,36 @@ describe("ssh command", () => {
     }).pipe(Effect.provide(layerProcess));
   });
 
+  it.effect("reports the remote error from stdout over an OpenSSH known_hosts warning", () => {
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.succeed(
+        makeFailedProcess({
+          stdout:
+            "ERROR (#2): ServerOwnsDatabaseError: Another T3 Code process owns the database\n",
+          stderr:
+            "Warning: Permanently added '192.0.2.10' (ED25519) to the list of known hosts.\r\n",
+        }),
+      ),
+    );
+    const layerSpawner = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
+    const layerProcess = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner);
+
+    return Effect.gen(function* () {
+      const result = yield* Effect.result(
+        runSshCommand(
+          { alias: "devbox", hostname: "192.0.2.10", username: "julius", port: 22 },
+          { remoteCommandArgs: ["t3", "pair"] },
+        ),
+      );
+
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result)) {
+        assert.include(result.failure.message, "ServerOwnsDatabaseError");
+        assert.notInclude(result.failure.message, "Permanently added");
+      }
+    }).pipe(Effect.provide(layerProcess));
+  });
+
   it.effect("keeps redacted output the command emitted before timing out", () => {
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(
