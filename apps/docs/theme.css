@@ -107,9 +107,11 @@
   color: var(--blume-muted-foreground);
   cursor: pointer;
 }
-.t3-nav-more:hover {
-  background: var(--blume-muted);
-  color: var(--blume-foreground);
+@media (hover: hover) {
+  .t3-nav-more:hover {
+    background: var(--blume-muted);
+    color: var(--blume-foreground);
+  }
 }
 .t3-nav-more svg {
   width: 1rem;
@@ -199,13 +201,13 @@ nav[aria-label="Pagination"] a:hover {
   font-size: 0.875rem;
   text-transform: none;
 }
-[data-blume-not-found] a[href="/docs"] {
+[data-blume-not-found] [data-nf-home] {
   border-radius: 8px;
   background: oklch(0.571 0.21 264);
   color: #fff;
   font-weight: 600;
 }
-[data-blume-not-found] a[href="/docs"]:hover {
+[data-blume-not-found] [data-nf-home]:hover {
   background: oklch(0.62 0.2 264);
   opacity: 1;
 }

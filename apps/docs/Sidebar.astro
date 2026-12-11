@@ -41,6 +41,8 @@ import NavTree from "blume/components/layout/NavTree.astro";
         button.className = "t3-nav-more";
         button.dataset.group = label;
         button.setAttribute("aria-controls", list.id);
+        heading.id ||= `t3-nav-heading-${i}`;
+        button.setAttribute("aria-describedby", heading.id);
         button.innerHTML =
           '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg><span></span>';
         group.append(button);
@@ -61,7 +63,12 @@ import NavTree from "blume/components/layout/NavTree.astro";
       } catch {}
       show(button.parentElement, open);
       // The revealed links sit before the button, so hand focus to the first.
-      if (open) button.previousElementSibling.children[5]?.querySelector("a")?.focus();
+      // The current page was never hidden, so it does not count as revealed.
+      if (open) {
+        button.previousElementSibling
+          .querySelector(':scope > li:nth-child(n + 6):not(:has([aria-current="page"])) a')
+          ?.focus();
+      }
     });
   })();
 </script>
