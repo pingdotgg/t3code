@@ -24985,5 +24985,17 @@
   "2564a0031bef1263": ["Zainstalowano na ", ["environment"], "."],
   "1c2f22e4471e3cbd": "Instalacja automatyczna jest niedostępna. Ustaw ścieżkę pliku binarnego albo użyj innego środowiska.",
   "6fe68ff73147fb8d": ["Nie zainstalowano (pobieranie ", ["size"], " MB)."],
-  "31c07816677612d9": ["Nie zainstalowano na ", ["environment"], "."]
+  "31c07816677612d9": ["Nie zainstalowano na ", ["environment"], "."],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["shown"], " wątki z pull requestem"],
+        "many": [["shown"], " wątków z pull requestem"],
+        "one": [["shown"], " wątek z pull requestem"],
+        "other": [["shown"], " wątku z pull requestem"]
+      }
+    ]
+  ]
 }

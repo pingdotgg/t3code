@@ -23452,5 +23452,15 @@
   "2564a0031bef1263": ["Installé sur ", ["environment"], "."],
   "1c2f22e4471e3cbd": "Installation automatique indisponible. Définissez un chemin de binaire ou utilisez un autre environnement.",
   "6fe68ff73147fb8d": ["Non installé (téléchargement de ", ["size"], " Mo)."],
-  "31c07816677612d9": ["Non installé sur ", ["environment"], "."]
+  "31c07816677612d9": ["Non installé sur ", ["environment"], "."],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " fil avec une pull request"],
+        "other": [["shown"], " fils avec une pull request"]
+      }
+    ]
+  ]
 }

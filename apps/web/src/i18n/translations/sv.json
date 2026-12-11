@@ -23186,5 +23186,15 @@
   "2564a0031bef1263": ["Installerad på ", ["environment"], "."],
   "1c2f22e4471e3cbd": "Automatisk installation är inte tillgänglig. Ange en sökväg till binärfilen eller använd en annan miljö.",
   "6fe68ff73147fb8d": ["Inte installerad (nedladdning på ", ["size"], " MB)."],
-  "31c07816677612d9": ["Inte installerad på ", ["environment"], "."]
+  "31c07816677612d9": ["Inte installerad på ", ["environment"], "."],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd med pull request"],
+        "other": [["shown"], " trådar med pull request"]
+      }
+    ]
+  ]
 }

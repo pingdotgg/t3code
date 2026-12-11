@@ -23345,5 +23345,15 @@
   "2564a0031bef1263": ["Instalado en ", ["environment"], "."],
   "1c2f22e4471e3cbd": "La instalación automática no está disponible. Define una ruta de binario o usa otro entorno.",
   "6fe68ff73147fb8d": ["No instalado (descarga de ", ["size"], " MB)."],
-  "31c07816677612d9": ["No instalado en ", ["environment"], "."]
+  "31c07816677612d9": ["No instalado en ", ["environment"], "."],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo con pull request"],
+        "other": [["shown"], " hilos con pull request"]
+      }
+    ]
+  ]
 }
