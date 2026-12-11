@@ -199,11 +199,16 @@ export const Root = Html.component({
         ],
   parts: (p, model) => {
     const hoverId = p.id("hover-intent");
-    // A card another popup took over goes at once, as apps/web's one popup moves to the next.
+    // A card another popup took over goes at once, as apps/web's one popup moves to the next. It
+    // hides as soon as it learns, not when its parent closes it: the kit keeps a closed card opaque
+    // until its exit starts, a frame the next popup can already show in.
     const handOff = p.part("div", (b, replaced: boolean) =>
       replaced
         ? b.forward((node) =>
-            node.attr("style", withStyle(node.elementAttrs.style, "transition:none")),
+            node.attr(
+              "style",
+              withStyle(node.elementAttrs.style, "transition:none;visibility:hidden"),
+            ),
           )
         : b,
     );
@@ -240,9 +245,12 @@ export const Root = Html.component({
             }) => previewCard.trigger({ ...options, delay: 0 }),
           ),
           popup: View.wrapPart(previewCard.popup, <B extends View.PartTarget<"div">>(builder: B) =>
-            active === null
-              ? handOff(previewCard.popup(builder), model.replaced)
-              : trackTrip(previewCard.popup(builder), active),
+            handOff(
+              active === null
+                ? previewCard.popup(builder)
+                : trackTrip(previewCard.popup(builder), active),
+              model.replaced,
+            ),
           ),
         };
       },

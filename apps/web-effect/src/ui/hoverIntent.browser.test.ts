@@ -408,7 +408,8 @@ it.live("a row's hover card and its badge tooltip hand off as one shared popup",
       const cardShows = () => document.body.textContent?.includes("Thread card") === true;
       const title = rectOf("Thread title");
       await commands.movePointer(title.left + 4, title.top + title.height / 2, 1);
-      await expect.poll(cardShows).toBe(true);
+      // The card's 600ms open delay alone takes most of the default second.
+      await expect.poll(cardShows, { timeout: 5000 }).toBe(true);
       const badge = rectOf("PR");
       const both = await paintedWhile(
         () => shownPopups() > 1,

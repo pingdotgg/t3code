@@ -253,11 +253,15 @@ export const Root = Html.component({
         ],
   parts: (p, model) => {
     const tripId = p.id("hover-intent");
-    // A popup another one took over goes at once, as apps/web's one popup moves to the next.
+    // A popup another one took over goes at once, as apps/web's one popup moves to the next. It
+    // hides as soon as it learns, not when its parent closes it, so it never paints beside the next.
     const handOff = p.part("div", (b, replaced: boolean) =>
       replaced
         ? b.forward((node) =>
-            node.attr("style", withStyle(node.elementAttrs.style, "transition:none")),
+            node.attr(
+              "style",
+              withStyle(node.elementAttrs.style, "transition:none;visibility:hidden"),
+            ),
           )
         : b,
     );
@@ -300,9 +304,10 @@ export const Root = Html.component({
             tooltip.trigger(markTrigger(builder)),
         ),
         popup: View.wrapPart(tooltip.popup, <B extends View.PartTarget<"div">>(builder: B) =>
-          tooltip.open
-            ? trackTrip(tooltip.popup(builder))
-            : handOff(tooltip.popup(builder), model.replaced),
+          handOff(
+            tooltip.open ? trackTrip(tooltip.popup(builder)) : tooltip.popup(builder),
+            model.replaced,
+          ),
         ),
       }),
     });
