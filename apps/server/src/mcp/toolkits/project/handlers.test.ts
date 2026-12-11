@@ -43,6 +43,20 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
+const readyProvider = (driver: string): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(driver),
+  driver: ProviderDriverKind.make(driver),
+  enabled: true,
+  installed: true,
+  status: "ready",
+  version: null,
+  auth: { status: "authenticated" },
+  checkedAt: "2026-01-01T00:00:00Z",
+  models: [],
+  slashCommands: [],
+  skills: [],
+});
+
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly linked?: boolean;
@@ -674,6 +688,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       launched,
       workspaceRoot: repo,
       linked: true,
+      providers: [readyProvider("claudeAgent")],
     });
     const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provide(dependencies));
     for (const args of [
@@ -972,6 +987,120 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
         ),
       );
     expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
+  }),
+);
+
+it.effect("a moved thread does not land on a provider this environment does not have", () =>
+  Effect.gen(function* () {
+    const providers = ["claudeAgent", "codex"].map(readyProvider);
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+      linked: true,
+      providers,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const imported: Array<string> = [];
+    const imports = Layer.mock(ThreadImportService.ThreadImportService)({
+      importThread: (input) =>
+        Effect.sync(() => {
+          imported.push(input.modelSelection.instanceId);
+          return {
+            threadId: ThreadId.make("thread:import:missing-provider"),
+            projectId,
+            created: true,
+            runId: null,
+          };
+        }),
+    });
+    yield* toolkit
+      .handle("t3_thread_import", {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-missing-provider",
+        },
+        projectId,
+        title: "Moved",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          model: "gemini-4-neon",
+        },
+        messages: [],
+        continuationPrompt: "Continue where it left off.",
+      })
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.provide(
+          Layer.mergeAll(dependencies, imports, Layer.mock(HandoffImport.HandoffImport)({})),
+        ),
+      );
+    // Landing on an instance this side lacks leaves the thread with no agent to answer it.
+    const available = providers.map((provider) => provider.instanceId as string);
+    for (const instanceId of imported) expect(available).toContain(instanceId);
+  }),
+);
+
+it.effect("a move is refused when neither its provider nor the project default runs here", () =>
+  Effect.gen(function* () {
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+      linked: true,
+      providers: [readyProvider("codex")],
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    // Like the service: the workspace step runs only when this import creates the thread.
+    let landed = false;
+    const imports = Layer.mock(ThreadImportService.ThreadImportService)({
+      importThread: (input) => {
+        const result = {
+          threadId: ThreadId.make("thread:import:no-provider"),
+          projectId,
+          created: !landed,
+          runId: null,
+        };
+        return landed || input.workspace === undefined
+          ? Effect.succeed(result)
+          : input.workspace.pipe(Effect.as(result));
+      },
+    });
+    const importThread = toolkit
+      .handle("t3_thread_import", {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-no-provider",
+        },
+        projectId,
+        title: "Moved",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          model: "gemini-4-neon",
+        },
+        messages: [],
+      })
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.provide(
+          Layer.mergeAll(dependencies, imports, Layer.mock(HandoffImport.HandoffImport)({})),
+        ),
+      );
+    // The source keeps its thread rather than handing it to a side that cannot answer.
+    expect((yield* importThread).at(-1)?.result).toMatchObject({ code: "invalid_request" });
+    // A retry of an import that already landed finds that thread, so the source does not reopen.
+    landed = true;
+    expect((yield* importThread).at(-1)?.result).toMatchObject({ projectId, created: false });
   }),
 );
 

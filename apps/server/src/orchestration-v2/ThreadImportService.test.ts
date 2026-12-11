@@ -16,7 +16,7 @@ import * as Ref from "effect/Ref";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
-import { OrchestratorDispatchError } from "./Orchestrator.ts";
+import { OrchestratorDispatchError, OrchestratorProjectionError } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -59,14 +59,21 @@ const stores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
-const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuation = false) =>
+const layerFor = (
+  dispatched: Ref.Ref<ReadonlyArray<CommandId>>,
+  rejectContinuation = false,
+  failLookup = false,
+) =>
   ThreadImportService.layer.pipe(
     Layer.provide(
       Layer.unwrap(
         Effect.gen(function* () {
           const projections = yield* ProjectionStore.ProjectionStoreV2;
           return Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (threadId) => projections.getThreadShell(threadId).pipe(Effect.orDie),
+            getThreadShell: (threadId) =>
+              failLookup
+                ? Effect.fail(new OrchestratorProjectionError({ threadId }))
+                : projections.getThreadShell(threadId).pipe(Effect.orDie),
             dispatch: (command) =>
               Ref.update(dispatched, (seen) => [...seen, command.commandId]).pipe(
                 Effect.andThen(
@@ -163,5 +170,26 @@ it.effect("a continuation failure still confirms the imported thread", () =>
       const retried = yield* imports.importThread(request);
       assert.deepEqual(retried, { ...first, created: false });
     }).pipe(Effect.provide(layerFor(dispatched, true)));
+  }),
+);
+
+it.effect("a failed lookup fails the import instead of treating the thread as absent", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      let prepared = false;
+      const error = yield* imports
+        .importThread({
+          ...request,
+          workspace: Effect.sync(() => {
+            prepared = true;
+            return { worktreePath: "/never", branch: null, undo: Effect.void };
+          }),
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(error._tag, "ThreadImportWriteError");
+      assert.isFalse(prepared);
+    }).pipe(Effect.provide(layerFor(dispatched, false, true)));
   }),
 );

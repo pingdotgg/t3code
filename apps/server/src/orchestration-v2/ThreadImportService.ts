@@ -131,9 +131,10 @@ const make = Effect.gen(function* () {
     const created = yield* imports.withLock(
       threadId,
       Effect.gen(function* () {
+        // A failed lookup is not absence: a retry must not recreate or refuse a thread that landed.
         const existing = yield* threads
           .getThreadShell(threadId)
-          .pipe(Effect.orElseSucceed(() => null));
+          .pipe(Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })));
         let landed = existing;
         if (existing === null) {
           const workspace = input.workspace === undefined ? undefined : yield* input.workspace;

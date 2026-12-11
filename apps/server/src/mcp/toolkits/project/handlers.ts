@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isProviderAvailable,
   linkOriginIsFenced,
   MessageId,
   type ModelSelection,
@@ -9,7 +10,9 @@ import {
   ProjectId,
   type TaskFolderError,
   type Project as ProjectRecord,
+  resolveProjectProviderInstanceEnabled,
   type ServerProvider,
+  type ServerSettings as ServerSettingsValue,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
 import type { Tool } from "effect/ai";
@@ -213,6 +216,23 @@ const access = Effect.gen(function* () {
   yield* readCaller();
   return yield* Project.ProjectService;
 });
+
+const runsHere = (
+  providers: ReadonlyArray<ServerProvider>,
+  settings: ServerSettingsValue,
+  projectId: ProjectId,
+  selection: ModelSelection,
+) => {
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  return (
+    provider !== undefined &&
+    provider.enabled &&
+    provider.installed &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider) &&
+    resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId)
+  );
+};
 
 /** Settings, not the project record, hold the default model and actions that new threads use. */
 const withSavedProjectSettings = Effect.gen(function* () {
@@ -645,8 +665,20 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
         const cwd = worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
-        const { instanceId, options } = input.modelSelection;
         let providers = yield* registry.getProviders;
+        const settings = yield* ServerSettings.ServerSettingsService.pipe(
+          Effect.flatMap((service) => service.getSettings),
+          Effect.mapError(unavailable),
+        );
+        // The source's provider may not exist here; its continuation would then fail unseen.
+        const fallback = runsHere(providers, settings, input.projectId, input.modelSelection)
+          ? input.modelSelection
+          : resolveProjectSettings(settings, input.projectId, project).settings
+              .defaultModelSelection;
+        const runnable =
+          fallback !== null && runsHere(providers, settings, input.projectId, fallback);
+        const modelSelection = runnable ? fallback : input.modelSelection;
+        const { instanceId, options } = modelSelection;
         const workspaceSnapshot = providers
           .find((candidate) => candidate.instanceId === instanceId)
           ?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
@@ -659,20 +691,28 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         yield* refuseAgentModePick({
           callerRuntimeMode: runtimeMode,
-          picked: input.modelSelection.options,
+          picked: options,
           descriptors: providerOptionDescriptors(provider),
           held: undefined,
         });
         // A mode this provider does not offer steps down, so the thread shows what it runs in.
         const offeredMode = yield* resolveRuntimeMode(runtimeMode, undefined, {
-          modelSelection: input.modelSelection,
+          modelSelection,
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
         const imports = yield* ThreadImportService.ThreadImportService;
         const handoffs = yield* HandoffImport.HandoffImport;
         const bundle = input.bundle;
-        const workspace =
-          bundle === undefined
+        // Refused only when this import would create the thread: a retry after a lost reply
+        // must still find the thread that landed, or the source reopens its own copy.
+        const workspace = !runnable
+          ? Effect.fail(
+              new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `This environment cannot run provider "${input.modelSelection.instanceId}" and the project has no default model it can run. Enable that provider or set a default model there, then move the thread again.`,
+              }),
+            )
+          : bundle === undefined
             ? undefined
             : handoffs.applyBundle({
                 projectId: input.projectId,
@@ -688,6 +728,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         return yield* imports
           .importThread({
             ...moved,
+            modelSelection,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
             runtimeMode: offeredMode,
