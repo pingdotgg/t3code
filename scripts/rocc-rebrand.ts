@@ -68,6 +68,7 @@ interface Mapping {
   readonly assets: {
     readonly dir: string;
     readonly copies: ReadonlyArray<AssetCopy>;
+    readonly icons: ReadonlyArray<AssetCopy>;
     readonly deletes: ReadonlyArray<string>;
   };
   readonly check: {
@@ -237,7 +238,8 @@ function applyReplacement(
   for (const file of matched) {
     const original = store.read(file);
     if (original === null) {
-      if (exactSet.has(file) && !isTestFile(file)) problems.push(`${where}: ${file} does not exist`);
+      if (exactSet.has(file) && !isTestFile(file))
+        problems.push(`${where}: ${file} does not exist`);
       continue;
     }
     let text = original;
@@ -332,33 +334,53 @@ function applyJsonField(field: JsonField, store: FileStore, problems: string[]):
   store.write(field.file, text.replace(keyRe, `$1${JSON.stringify(field.value)}`));
 }
 
-function planAssets(mapping: Mapping, problems: string[]) {
-  const copies: Array<{ from: string; to: string }> = [];
-  for (const copy of mapping.assets.copies) {
-    const source = NodePath.join(repoRoot, mapping.assets.dir, copy.from);
+type RebrandScope = "all" | "icons" | "android-icons";
+
+function planAssets(mapping: Mapping, scope: RebrandScope, problems: string[]) {
+  const assets =
+    scope === "all" ? [...mapping.assets.copies, ...mapping.assets.icons] : mapping.assets.icons;
+  const inScope = (file: string) =>
+    scope !== "android-icons" ||
+    file.includes("/android/") ||
+    file.startsWith("apps/mobile/assets/android-");
+  const copies: Array<{ contents: Buffer; target: string }> = [];
+  for (const asset of assets) {
+    const targets = asset.to.filter(inScope);
+    if (targets.length === 0) continue;
+    const source = NodePath.join(repoRoot, mapping.assets.dir, asset.from);
     if (!NodeFS.existsSync(source)) {
-      problems.push(`asset ${copy.from}: missing from ${mapping.assets.dir}`);
+      problems.push(`asset ${asset.from}: missing from ${mapping.assets.dir}`);
       continue;
     }
-    for (const target of copy.to)
-      copies.push({ from: source, to: NodePath.join(repoRoot, target) });
+    const contents = NodeFS.readFileSync(source);
+    for (const target of targets) {
+      const absolute = NodePath.join(repoRoot, target);
+      if (!NodeFS.existsSync(absolute) || !NodeFS.readFileSync(absolute).equals(contents)) {
+        copies.push({ contents, target });
+      }
+    }
   }
-  return copies;
+  const deletes = mapping.assets.deletes.filter(
+    (file) => inScope(file) && NodeFS.existsSync(NodePath.join(repoRoot, file)),
+  );
+  return { copies, deletes };
 }
 
-function apply(): number {
+function apply(scope: RebrandScope, checkOnly: boolean): number {
   const mapping = loadMapping();
   const problems: string[] = [];
   const store = new FileStore();
-  const skipped = new Set(
-    process.argv.flatMap((arg) => (arg.startsWith("--skip-group=") ? [arg.slice(13)] : [])),
-  );
-  for (const rule of mapping.replacements) {
-    if (rule.group !== undefined && skipped.has(rule.group)) continue;
-    applyReplacement(rule, mapping, store, problems);
+  if (scope === "all") {
+    const skipped = new Set(
+      process.argv.flatMap((arg) => (arg.startsWith("--skip-group=") ? [arg.slice(13)] : [])),
+    );
+    for (const rule of mapping.replacements) {
+      if (rule.group !== undefined && skipped.has(rule.group)) continue;
+      applyReplacement(rule, mapping, store, problems);
+    }
+    for (const field of mapping.jsonFields) applyJsonField(field, store, problems);
   }
-  for (const field of mapping.jsonFields) applyJsonField(field, store, problems);
-  const copies = planAssets(mapping, problems);
+  const { copies, deletes } = planAssets(mapping, scope, problems);
   if (problems.length > 0) {
     console.error(
       `rocc-rebrand: ${problems.length} problem(s); nothing was written. Upstream probably moved an anchor:`,
@@ -366,26 +388,28 @@ function apply(): number {
     for (const problem of problems) console.error(`  ${problem}`);
     return 2;
   }
-  let written = 0;
-  for (const [file, text] of store.changed()) {
-    NodeFS.writeFileSync(NodePath.join(repoRoot, file), text);
-    written++;
-  }
-  for (const { from, to } of copies) {
-    const next = NodeFS.readFileSync(from);
-    if (NodeFS.existsSync(to) && NodeFS.readFileSync(to).equals(next)) continue;
-    NodeFS.mkdirSync(NodePath.dirname(to), { recursive: true });
-    NodeFS.writeFileSync(to, next);
-    written++;
-  }
-  for (const target of mapping.assets.deletes) {
-    const absolute = NodePath.join(repoRoot, target);
-    if (NodeFS.existsSync(absolute)) {
-      NodeFS.rmSync(absolute);
-      written++;
+  if (checkOnly) {
+    const stale = [...copies.map(({ target }) => target), ...deletes];
+    if (stale.length > 0) {
+      console.error("ROCC icon assets are stale:\n" + stale.join("\n"));
+      return 1;
     }
+    console.log("ROCC icon assets are current.");
+    return 0;
   }
-  console.log(`rocc-rebrand: applied (${written} file(s) written)`);
+  const changes = store.changed();
+  for (const [file, text] of changes) {
+    NodeFS.writeFileSync(NodePath.join(repoRoot, file), text);
+  }
+  for (const { contents, target } of copies) {
+    const absolute = NodePath.join(repoRoot, target);
+    NodeFS.mkdirSync(NodePath.dirname(absolute), { recursive: true });
+    NodeFS.writeFileSync(absolute, contents);
+  }
+  for (const file of deletes) NodeFS.rmSync(NodePath.join(repoRoot, file));
+  console.log(
+    `rocc-rebrand: applied (${changes.length + copies.length + deletes.length} file(s) written)`,
+  );
   return 0;
 }
 
@@ -424,10 +448,16 @@ function check(): number {
 
 function main(): number {
   const flags = new Set(process.argv.slice(2).filter((arg) => !arg.startsWith("--skip-group=")));
-  if (flags.has("--apply") && !flags.has("--check")) return apply();
-  if (flags.has("--check") && !flags.has("--apply")) return check();
-  console.error("usage: node scripts/rocc-rebrand.ts --apply | --check");
-  return 64;
+  const checkOnly = flags.has("--check");
+  if (flags.has("--apply") === checkOnly) {
+    console.error(
+      "usage: node scripts/rocc-rebrand.ts (--apply | --check) [--icons-only | --android-icons-only]",
+    );
+    return 64;
+  }
+  if (flags.has("--android-icons-only")) return apply("android-icons", checkOnly);
+  if (flags.has("--icons-only")) return apply("icons", checkOnly);
+  return checkOnly ? check() : apply("all", false);
 }
 
 try {

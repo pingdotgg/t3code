@@ -104,7 +104,7 @@ reference that should stay (attribution, an upstream installer URL) goes in that
 | `vars`         | Strings that rules reference as `{{name}}`: the GitHub URL and the wordmark path.                           |
 | `jsonFields`   | Identity values at a JSON path (`productName`, the `bin` key).                                              |
 | `replacements` | Literal or regex replacements scoped to exact files or globs. Exact non-test files must contain the anchor. |
-| `assets`       | Files copied from `branding/rocc/` to their targets (placeholder icons, wordmark SVGs) and files to delete. |
+| `assets`       | Files copied from `branding/rocc/` to their targets (including the ROCC icon pack) and files to delete.     |
 | `check`        | The `--check` patterns, their file scopes and what they allow.                                              |
 
 Rules are deliberately narrow: a `"T3 Code"` replacement lists the files whose literal is
@@ -129,6 +129,8 @@ attribution files.
 
 - A new upstream string shows up in `--check`: add a rule, run `--apply`, then commit the result as
   a new generated commit (`git commit --amend` on the generated commit during a sync).
-- To change a placeholder icon, replace the file under `branding/rocc/` and run `--apply`.
+- To change an icon, replace its source under `branding/rocc/`, run `vp run icons:export`, then
+  verify the shipping copies with `vp run icons:check`. The `wordmark_path` variable supplies the
+  theme-coloured letters in web and mobile headers.
 - When upstream bumps `gt-i18n` or `@generaltranslation/react-core`, redo the pnpm patches with
   `pnpm patch` and `pnpm patch-commit`, keeping the `rocc patch` hunks.

@@ -1,8 +1,7 @@
 {
   "vars": {
     "github": "https://github.com/Ryan-Thurman/rocc",
-    "wordmark_path": "M416 0H135V-1062H396V-911Q463 -1018 516.5 -1052Q570 -1086 638 -1086Q734 -1086 823 -1033L736 -788Q665 -834 604 -834Q545 -834 504 -801.5Q463 -769 439.5 -684Q416 -599 416 -328ZM859 -546Q859 -686 928 -817Q997 -948 1123.5 -1017Q1250 -1086 1406 -1086Q1647 -1086 1801 -929.5Q1955 -773 1955 -534Q1955 -293 1799.5 -134.5Q1644 24 1408 24Q1262 24 1129.5 -42Q997 -108 928 -235.5Q859 -363 859 -546ZM1147 -531Q1147 -373 1222 -289Q1297 -205 1407 -205Q1517 -205 1591.5 -289Q1666 -373 1666 -533Q1666 -689 1591.5 -773Q1517 -857 1407 -857Q1297 -857 1222 -773Q1147 -689 1147 -531ZM3081 -748 2804 -698Q2790 -781 2740.5 -823Q2691 -865 2612 -865Q2507 -865 2444.5 -792.5Q2382 -720 2382 -550Q2382 -361 2445.5 -283Q2509 -205 2616 -205Q2696 -205 2747 -250.5Q2798 -296 2819 -407L3095 -360Q3052 -170 2930 -73Q2808 24 2603 24Q2370 24 2231.5 -123Q2093 -270 2093 -530Q2093 -793 2232 -939.5Q2371 -1086 2608 -1086Q2802 -1086 2916.5 -1002.5Q3031 -919 3081 -748ZM4200 -748 3923 -698Q3909 -781 3859.5 -823Q3810 -865 3731 -865Q3626 -865 3563.5 -792.5Q3501 -720 3501 -550Q3501 -361 3564.5 -283Q3628 -205 3735 -205Q3815 -205 3866 -250.5Q3917 -296 3938 -407L4214 -360Q4171 -170 4049 -73Q3927 24 3722 24Q3489 24 3350.5 -123Q3212 -270 3212 -530Q3212 -793 3351 -939.5Q3490 -1086 3727 -1086Q3921 -1086 4035.5 -1002.5Q4150 -919 4200 -748Z",
-    "t3_path": "M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z"
+    "wordmark_path": "M104 735H273Q326 735 326 785Q326 832 285 847L330 904H288L242 849H140V904H104V815H267Q292 815 292 793Q292 770 267 770H104Z M425 735H568Q620 735 620 786V853Q620 904 568 904H425Q374 904 374 853V786Q374 735 425 735Z M432 770Q410 770 410 792V847Q410 869 432 869H561Q584 869 584 847V792Q584 770 561 770Z M882 735L848 770H725Q701 770 701 794V847Q701 869 725 869H886L850 904H719Q666 904 666 852V787Q666 735 719 735Z M1137 735L1103 770H975Q951 770 951 794V847Q951 869 975 869H1137L1101 904H969Q916 904 916 852V787Q916 735 969 735Z"
   },
   "jsonFields": [
     {
@@ -14,6 +13,21 @@
       "file": "apps/server/package.json",
       "path": ["bin", "t3"],
       "renameTo": "rocc"
+    },
+    {
+      "file": "package.json",
+      "path": ["scripts", "icons:export"],
+      "value": "node scripts/rocc-rebrand.ts --apply --icons-only"
+    },
+    {
+      "file": "package.json",
+      "path": ["scripts", "icons:check"],
+      "value": "node scripts/rocc-rebrand.ts --check --icons-only"
+    },
+    {
+      "file": "package.json",
+      "path": ["scripts", "icons:export:android"],
+      "value": "node scripts/rocc-rebrand.ts --apply --android-icons-only"
     }
   ],
   "replacements": [
@@ -315,18 +329,6 @@
       "to": "\"Created in rocc.\","
     },
     {
-      "id": "sidebar-wordmark-label",
-      "files": ["apps/web/src/components/sidebar/SidebarChrome.tsx"],
-      "from": "<T3Wordmark aria-label=\"T3\"",
-      "to": "<T3Wordmark aria-label=\"rocc\""
-    },
-    {
-      "id": "assets-readme",
-      "files": ["assets/README.md"],
-      "from": "Each project uses `text.svg` for the T3 mark and `background.svg` when the background is a vector layer. Additional layers use semantic names that describe their role and placement.",
-      "to": "Each project uses `text.svg` for the rocc placeholder mark (the lowercase text \"rocc\", generated from Arial Bold outlines) on a solid colour fill. The upstream T3 mark and blueprint/night-sky layers were removed to comply with TRADEMARK.md."
-    },
-    {
       "id": "lint-brand-words",
       "why": "The untranslated-copy lint treats the product names as proper nouns.",
       "files": ["oxlint-plugin-t3code/rules/no-untranslated-copy.ts"],
@@ -589,57 +591,17 @@
       "to": ""
     },
     {
-      "id": "web-wordmark",
-      "files": ["apps/web/src/components/T3Wordmark.tsx"],
-      "from": [
-        "import type { SVGProps } from \"react\";",
-        "",
-        "export function T3Wordmark(props: SVGProps<SVGSVGElement>) {",
-        "  return (",
-        "    <svg {...props} viewBox=\"15.5309 37 94.3941 56.96\" xmlns=\"http://www.w3.org/2000/svg\">",
-        "      <path",
-        "        d=\"{{t3_path}}\""
-      ],
-      "to": [
-        "import type { SVGProps } from \"react\";",
-        "",
-        "// rocc wordmark: the lowercase text \"rocc\" as a vector path, so no font is needed at runtime.",
-        "export function T3Wordmark(props: SVGProps<SVGSVGElement>) {",
-        "  return (",
-        "    <svg {...props} viewBox=\"135 -1086 4079 1110\" xmlns=\"http://www.w3.org/2000/svg\">",
-        "      <path",
-        "        d=\"{{wordmark_path}}\""
-      ]
-    },
-    {
-      "id": "mobile-wordmark-ratio",
-      "files": ["apps/mobile/src/components/T3Wordmark.tsx"],
-      "from": "const aspectRatio = 94.3941 / 56.96;",
-      "to": "const aspectRatio = 4079 / 1110;"
-    },
-    {
       "id": "mobile-wordmark-label",
       "files": ["apps/mobile/src/components/T3Wordmark.tsx"],
       "from": "accessibilityLabel=\"T3\"",
       "to": "accessibilityLabel=\"rocc\""
     },
     {
-      "id": "mobile-wordmark-viewbox",
-      "files": ["apps/mobile/src/components/T3Wordmark.tsx"],
-      "from": "viewBox=\"15.5309 37 94.3941 56.96\"",
-      "to": "viewBox=\"135 -1086 4079 1110\""
-    },
-    {
-      "id": "mobile-wordmark-path",
-      "files": ["apps/mobile/src/components/T3Wordmark.tsx"],
-      "from": "d=\"{{t3_path}}\"",
-      "to": "d=\"{{wordmark_path}}\""
-    },
-    {
       "id": "ui-mobile-brandmark",
       "files": ["apps/mobile/src/components/BrandMark.tsx"],
-      "from": "text-foreground\">T3 Code</Text>",
-      "to": "text-foreground\">rocc</Text>"
+      "to": "<T3Wordmark height={16} colorClassName=\"accent-icon\" />",
+      "regex": "<Text className=\"text-lg font-t3-bold tracking-\\[-0\\.4px\\] text-foreground\">(?:T3 Code|rocc)</Text>",
+      "applied": "<T3Wordmark height={16}"
     },
     {
       "id": "ui-mobile-cloud-rows-header",
@@ -920,11 +882,283 @@
       "files": ["apps/server/src/binCli.ts"],
       "from": "    Effect.provide(layerCliRuntime),\n    NodeRuntime.runMain,\n",
       "to": "    Effect.provide(layerCliRuntime),\n    reportFailure,\n    withRoccConsole,\n    NodeRuntime.runMain({ disableErrorReporting: true }),\n"
+    },
+    {
+      "id": "wordmark-viewbox",
+      "files": [
+        "apps/web/src/components/T3Wordmark.tsx",
+        "apps/mobile/src/components/T3Wordmark.tsx",
+        "apps/marketing/src/layouts/Layout.astro"
+      ],
+      "regex": "viewBox=\"(?:15\\.5309 37 94\\.3941 56\\.96|135 -1086 4079 1110)\"",
+      "to": "viewBox=\"104 735 1033 169\"",
+      "applied": "viewBox=\"104 735 1033 169\""
+    },
+    {
+      "id": "wordmark-letters",
+      "files": [
+        "apps/web/src/components/T3Wordmark.tsx",
+        "apps/mobile/src/components/T3Wordmark.tsx",
+        "apps/marketing/src/layouts/Layout.astro"
+      ],
+      "regex": "d=\"(?:M33\\.4509 93V47\\.56|M416 0H135V-1062)[^\"]+\"",
+      "to": "d=\"{{wordmark_path}}\"",
+      "applied": "d=\"{{wordmark_path}}\""
+    },
+    {
+      "id": "mobile-wordmark-ratio",
+      "files": ["apps/mobile/src/components/T3Wordmark.tsx"],
+      "regex": "const aspectRatio = (?:94\\.3941 / 56\\.96|4079 / 1110);",
+      "to": "const aspectRatio = 1033 / 169;",
+      "applied": "1033 / 169"
+    },
+    {
+      "id": "remove-placeholder-comment",
+      "files": ["apps/web/src/components/T3Wordmark.tsx"],
+      "from": "// rocc wordmark: the lowercase text \"rocc\" as a vector path, so no font is needed at runtime.\n",
+      "to": ""
+    },
+    {
+      "id": "marketing-wordmark-suffix",
+      "files": ["apps/marketing/src/layouts/Layout.astro"],
+      "from": "            <span class=\"nav-brand-name\">Code</span>\n",
+      "to": ""
+    },
+    {
+      "id": "marketing-wordmark-style",
+      "files": ["apps/marketing/src/layouts/Layout.astro"],
+      "from": "  .nav-brand-name {\n    font-size: 16px;\n    font-weight: 500;\n    letter-spacing: -0.025em;\n    line-height: 1;\n    color: var(--fg-muted);\n  }\n\n",
+      "to": ""
+    },
+    {
+      "id": "sidebar-wordmark",
+      "files": ["apps/web/src/components/sidebar/SidebarChrome.tsx"],
+      "regex": "function SidebarBrandMark\\(\\{ onBackdrop \\}: \\{ onBackdrop: boolean \\}\\) \\{\\n  return \\(\\n    <span [^\\n]*>\\n      <T3Wordmark [\\s\\S]*?\\n    </span>\\n  \\);\\n\\}",
+      "to": "function SidebarBrandMark() {\n  return <T3Wordmark aria-label=\"ROCC\" className=\"h-[1cap] w-auto shrink-0\" />;\n}",
+      "applied": "function SidebarBrandMark()"
+    },
+    {
+      "id": "sidebar-wordmark-calls",
+      "files": ["apps/web/src/components/sidebar/SidebarChrome.tsx"],
+      "regex": "<SidebarBrandMark onBackdrop=\\{(?:false|onBackdrop)\\} />",
+      "to": "<SidebarBrandMark />",
+      "applied": "<SidebarBrandMark />"
+    },
+    {
+      "id": "standalone-wordmark-suffix",
+      "files": ["apps/web/src/components/ui/standalone-page.tsx"],
+      "from": "          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}\n          <span className=\"text-lg font-medium tracking-tight\">Code</span>\n",
+      "to": ""
+    },
+    {
+      "id": "compact-brand-suffix",
+      "files": ["apps/mobile/src/components/CompactBrandTitle.tsx"],
+      "from": "const WORDMARK_SUFFIX = \"Code\";\n",
+      "to": ""
+    },
+    {
+      "id": "compact-brand-title",
+      "files": ["apps/mobile/src/components/CompactBrandTitle.tsx"],
+      "regex": "      \\{/\\* A logo beside a fixed-size wordmark:[^\\n]*\\n      <Text\\n[\\s\\S]*?\\{WORDMARK_SUFFIX\\}\\n      </Text>\\n",
+      "to": "",
+      "applied": "<T3Wordmark"
+    },
+    {
+      "id": "nitro-ios-wordmark-width",
+      "files": ["apps/mobile-nitro/Modules/T3UIKit/ios/HybridNavigationBarItems.swift"],
+      "from": "15 * 94.3941 / 56.96",
+      "to": "15 * 1033 / 169"
+    },
+    {
+      "id": "nitro-ios-wordmark-suffix",
+      "files": ["apps/mobile-nitro/Modules/T3UIKit/ios/HybridNavigationBarItems.swift"],
+      "regex": "    let suffix = UILabel\\(\\)\\n    suffix\\.attributedText[\\s\\S]*?suffix\\.setContentCompressionResistancePriority\\([^\\n]*\\n\\n",
+      "to": "",
+      "applied": "let mark = UIImageView(image: UIImage(named: \"T3Wordmark\"))"
+    },
+    {
+      "id": "nitro-ios-wordmark-stack",
+      "files": ["apps/mobile-nitro/Modules/T3UIKit/ios/HybridNavigationBarItems.swift"],
+      "from": "    stack.addArrangedSubview(suffix)\n",
+      "to": ""
+    },
+    {
+      "id": "nitro-ios-wordmark-comment",
+      "files": ["apps/mobile-nitro/Modules/T3UIKit/ios/HybridNavigationBarItems.swift"],
+      "from": "the T3 wordmark (15 pt tall), \"Code\" in 21 pt medium, and the",
+      "to": "the ROCC wordmark and the"
+    },
+    {
+      "id": "nitro-android-wordmark-width",
+      "files": [
+        "apps/mobile-nitro/Modules/T3UIKit/android/src/main/java/com/margelo/nitro/app/t3uikit/HybridNavigationBarItems.kt"
+      ],
+      "from": "dp(context, 25f), dp(context, 15f)",
+      "to": "dp(context, 92f), dp(context, 15f)"
+    },
+    {
+      "id": "nitro-android-wordmark-suffix",
+      "files": [
+        "apps/mobile-nitro/Modules/T3UIKit/android/src/main/java/com/margelo/nitro/app/t3uikit/HybridNavigationBarItems.kt"
+      ],
+      "regex": "    val codeLabel = TextView\\(context\\)\\.apply \\{\\n      text = \"Code\"[\\s\\S]*?\\n    \\)\\n",
+      "to": "",
+      "applied": "val wordmarkId"
+    },
+    {
+      "id": "nitro-android-wordmark-label",
+      "files": [
+        "apps/mobile-nitro/Modules/T3UIKit/android/src/main/java/com/margelo/nitro/app/t3uikit/HybridNavigationBarItems.kt"
+      ],
+      "from": "contentDescription = \"T3 Code\"",
+      "to": "contentDescription = \"ROCC\""
+    },
+    {
+      "id": "nitro-android-app-name",
+      "files": ["apps/mobile-nitro/android/app/src/main/res/values/strings.xml"],
+      "from": "name=\"app_name\">T3 Code",
+      "to": "name=\"app_name\">ROCC Nitro"
+    },
+    {
+      "id": "nitro-android-icon-background",
+      "files": ["apps/mobile-nitro/android/app/src/main/res/values/colors.xml"],
+      "from": "name=\"ic_launcher_background\">#0B0B0B",
+      "to": "name=\"ic_launcher_background\">#101216"
+    },
+    {
+      "id": "nitro-ios-app-name",
+      "files": ["apps/mobile-nitro/ios/ReactNitro.xcodeproj/project.pbxproj"],
+      "regex": "APP_DISPLAY_NAME = \"?T3Nitro( Dev Widgets| Widgets| Dev)?\"?;",
+      "to": "APP_DISPLAY_NAME = \"ROCC Nitro$1\";",
+      "applied": "APP_DISPLAY_NAME = \"ROCC Nitro"
+    },
+    {
+      "id": "mobile-icon-background",
+      "files": ["apps/mobile/app.config.ts"],
+      "regex": "androidAdaptiveBackgroundColor: \"#(?:347FF8|111533|000000)\"",
+      "to": "androidAdaptiveBackgroundColor: \"#101216\"",
+      "applied": "androidAdaptiveBackgroundColor: \"#101216\""
+    },
+    {
+      "id": "docs-logo",
+      "files": ["apps/docs/blume.config.ts"],
+      "to": [
+        "logo: {",
+        "    image: { light: \"/logo.svg\", alt: \"ROCC\" },",
+        "    href: \"{{github}}\",",
+        "  }"
+      ],
+      "regex": "logo: \\{ image: \"/logo\\.svg\", text: \"Code\", href: \"https://t3\\.codes\" \\}",
+      "applied": "alt: \"ROCC\""
+    },
+    {
+      "id": "readme-brand",
+      "files": ["README.md"],
+      "from": "<p align=\"center\">\n  <a href=\"https://t3.codes\">\n    <img src=\"./assets/prod/t3-black-web-icon-192x192.png\" width=\"80\" height=\"80\" alt=\"T3 Code logo\" />\n  </a>\n</p>\n\n<h1 align=\"center\">T3 Code</h1>",
+      "to": "<h1 align=\"center\">\n  <img src=\"./assets/prod/logo.svg\" width=\"288\" alt=\"ROCC\" />\n</h1>"
+    },
+    {
+      "id": "web-boot-art",
+      "files": ["apps/web/index.html"],
+      "from": "id=\"boot-shell-logo\" src=\"/apple-touch-icon.png\"",
+      "to": "id=\"boot-shell-logo\" src=\"/rocc-loading.png\""
+    },
+    {
+      "id": "timeline-mascot-import",
+      "files": [
+        "apps/web/src/components/chat/TimelineToolActivityIcon.tsx",
+        "apps/web/src/components/chat/V2LifecycleRow.tsx"
+      ],
+      "from": "import { T3Wordmark } from \"../T3Wordmark\";\n",
+      "to": ""
+    },
+    {
+      "id": "web-tool-mascot",
+      "files": ["apps/web/src/components/chat/TimelineToolActivityIcon.tsx"],
+      "from": "<T3Wordmark className={className} aria-hidden />",
+      "to": "<img src=\"/favicon-32x32.png\" className={className} alt=\"\" />"
+    },
+    {
+      "id": "web-lifecycle-mascot",
+      "files": ["apps/web/src/components/chat/V2LifecycleRow.tsx"],
+      "from": "<T3Wordmark className=\"size-4 text-icon-muted\" aria-hidden />",
+      "to": "<img src=\"/favicon-32x32.png\" className=\"size-4\" alt=\"\" />"
+    },
+    {
+      "id": "mobile-activity-mascot-import",
+      "files": ["apps/mobile/src/features/threads/thread-work-log.tsx"],
+      "from": "import { T3Wordmark } from \"../../components/T3Wordmark\";",
+      "to": "import { T3_CODE_BRAND_MARK_SOURCE } from \"../../components/brandAssets\";"
+    },
+    {
+      "id": "mobile-activity-mascot",
+      "files": ["apps/mobile/src/features/threads/thread-work-log.tsx"],
+      "from": "    return (\n      <T3Wordmark height={10} {...(colorClassName ? { colorClassName } : { color: props.color })} />\n    );",
+      "to": "    return <Image source={T3_CODE_BRAND_MARK_SOURCE} style={{ width: 16, height: 16 }} />;"
+    },
+    {
+      "id": "nitro-home-title",
+      "files": ["apps/mobile-nitro/src/features/home/HomeScreen.tsx"],
+      "from": "text: \"T3 Code\",\n          brand: true",
+      "to": "text: \"ROCC\",\n          brand: true"
+    },
+    {
+      "id": "nitro-settings-title",
+      "files": ["apps/mobile-nitro/src/features/settings/SettingsScreen.tsx"],
+      "from": "{ text: \"T3 Code\", brand: true }",
+      "to": "{ text: \"ROCC\", brand: true }"
+    },
+    {
+      "id": "mobile-brand-title-import",
+      "files": ["apps/mobile/src/components/BrandMark.tsx"],
+      "from": "import { AppText as Text } from \"./ui/AppText\";",
+      "to": "import { AppText as Text } from \"./ui/AppText\";\nimport { T3Wordmark } from \"./T3Wordmark\";"
     }
   ],
   "assets": {
     "dir": "branding/rocc",
     "copies": [
+      {
+        "from": "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml",
+        "to": ["apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml"]
+      },
+      {
+        "from": "assets/README.md",
+        "to": ["assets/README.md"]
+      },
+      {
+        "from": "tests/web-i18n-messages.test.ts.tmpl",
+        "to": ["apps/web/src/i18n/messages.test.ts"]
+      },
+      {
+        "from": "tests/desktop-i18n-messages.test.ts.tmpl",
+        "to": ["apps/desktop/src/i18n/messages.test.ts"]
+      }
+    ],
+    "deletes": [
+      "assets/dev/app-icon.icon/Assets/annotations.svg",
+      "assets/dev/app-icon.icon/Assets/background.svg",
+      "assets/nightly/app-icon.icon/Assets/background.svg",
+      "assets/nightly/app-icon.icon/Assets/cloud-lower-left.svg",
+      "assets/nightly/app-icon.icon/Assets/cloud-upper-right.svg",
+      "assets/dev/app-icon.icon/Assets/text.svg",
+      "assets/nightly/app-icon.icon/Assets/text.svg",
+      "assets/prod/app-icon.icon/Assets/text.svg",
+      "apps/mobile-nitro/ios/ReactNitro/AppIcon.icon/Assets/text.svg"
+    ],
+    "icons": [
+      {
+        "from": "apple/icon.json",
+        "to": [
+          "assets/dev/app-icon.icon/icon.json",
+          "assets/nightly/app-icon.icon/icon.json",
+          "assets/prod/app-icon.icon/icon.json"
+        ]
+      },
+      {
+        "from": "apple/nitro-icon.json",
+        "to": ["apps/mobile-nitro/ios/ReactNitro/AppIcon.icon/icon.json"]
+      },
       {
         "from": "apps/desktop/resources/dmg/dmg-background-latest.svg",
         "to": ["apps/desktop/resources/dmg/dmg-background-latest.svg"]
@@ -934,8 +1168,15 @@
         "to": ["apps/desktop/resources/dmg/dmg-background-nightly.svg"]
       },
       {
-        "from": "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml",
-        "to": ["apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml"]
+        "from": "apps/mobile-nitro/android/app/src/main/res/drawable/agent_activity_mark.xml",
+        "to": [
+          "apps/mobile-nitro/android/app/src/main/res/drawable/agent_activity_mark.xml",
+          "apps/mobile/modules/t3-agent-notifications/android/src/main/res/drawable/agent_activity_mark.xml"
+        ]
+      },
+      {
+        "from": "apps/mobile-nitro/android/app/src/main/res/drawable/ic_t3_wordmark.xml",
+        "to": ["apps/mobile-nitro/android/app/src/main/res/drawable/ic_t3_wordmark.xml"]
       },
       {
         "from": "apps/mobile/assets/android-icon-background-dev.png",
@@ -946,7 +1187,10 @@
       },
       {
         "from": "apps/mobile/assets/android-icon-foreground.png",
-        "to": ["apps/mobile/assets/android-icon-foreground.png"]
+        "to": [
+          "apps/mobile/assets/android-icon-foreground.png",
+          "apps/mobile-nitro/android/app/src/main/res/drawable-nodpi/ic_launcher_foreground.png"
+        ]
       },
       {
         "from": "apps/mobile/assets/android-icon-mark.png",
@@ -965,16 +1209,13 @@
         ]
       },
       {
-        "from": "apps/mobile/assets/widget/T3Mark.svg",
-        "to": ["apps/mobile/assets/widget/T3Mark.svg"]
-      },
-      {
         "from": "apps/web/public/apple-touch-icon.png",
         "to": [
           "apps/web/public/apple-touch-icon.png",
           "assets/dev/blueprint-web-apple-touch-180.png",
           "assets/nightly/nightly-web-apple-touch-180.png",
-          "assets/prod/t3-black-web-apple-touch-180.png"
+          "assets/prod/t3-black-web-apple-touch-180.png",
+          "apps/marketing/public/apple-touch-icon.png"
         ]
       },
       {
@@ -983,7 +1224,8 @@
           "apps/web/public/favicon-16x16.png",
           "assets/dev/blueprint-web-favicon-16x16.png",
           "assets/nightly/nightly-web-favicon-16x16.png",
-          "assets/prod/t3-black-web-favicon-16x16.png"
+          "assets/prod/t3-black-web-favicon-16x16.png",
+          "apps/marketing/public/favicon-16x16.png"
         ]
       },
       {
@@ -992,7 +1234,8 @@
           "apps/web/public/favicon-32x32.png",
           "assets/dev/blueprint-web-favicon-32x32.png",
           "assets/nightly/nightly-web-favicon-32x32.png",
-          "assets/prod/t3-black-web-favicon-32x32.png"
+          "assets/prod/t3-black-web-favicon-32x32.png",
+          "apps/marketing/public/favicon-32x32.png"
         ]
       },
       {
@@ -1000,11 +1243,10 @@
         "to": [
           "apps/web/public/favicon.ico",
           "assets/dev/blueprint-web-favicon.ico",
-          "assets/dev/blueprint-windows.ico",
           "assets/nightly/nightly-web-favicon.ico",
-          "assets/nightly/nightly-windows.ico",
           "assets/prod/t3-black-web-favicon.ico",
-          "assets/prod/t3-black-windows.ico"
+          "apps/marketing/public/favicon.ico",
+          "apps/docs/public/favicon.ico"
         ]
       },
       {
@@ -1030,67 +1272,70 @@
         "to": ["apps/web/public/manifest.webmanifest"]
       },
       {
-        "from": "assets/README.md",
-        "to": ["assets/README.md"]
+        "from": "apps/web/public/maskable-192.png",
+        "to": ["apps/web/public/maskable-192.png"]
       },
       {
-        "from": "assets/dev/app-icon.icon/Assets/text.svg",
-        "to": [
-          "assets/dev/app-icon.icon/Assets/text.svg",
-          "assets/nightly/app-icon.icon/Assets/text.svg",
-          "assets/prod/app-icon.icon/Assets/text.svg"
-        ]
+        "from": "apps/web/public/maskable-512.png",
+        "to": ["apps/web/public/maskable-512.png"]
       },
       {
-        "from": "assets/dev/app-icon.icon/icon.json",
-        "to": ["assets/dev/app-icon.icon/icon.json"]
-      },
-      {
-        "from": "assets/dev/blueprint-ios-1024.png",
-        "to": [
-          "assets/dev/blueprint-ios-1024.png",
-          "assets/dev/blueprint-universal-1024.png",
-          "assets/nightly/nightly-ios-1024.png",
-          "assets/nightly/nightly-universal-1024.png",
-          "assets/prod/black-ios-1024.png",
-          "assets/prod/black-universal-1024.png"
-        ]
-      },
-      {
-        "from": "assets/dev/blueprint-macos-1024.png",
-        "to": [
-          "assets/dev/blueprint-macos-1024.png",
-          "assets/nightly/nightly-macos-1024.png",
-          "assets/prod/black-macos-1024.png"
-        ]
-      },
-      {
-        "from": "assets/nightly/app-icon.icon/icon.json",
-        "to": ["assets/nightly/app-icon.icon/icon.json"]
-      },
-      {
-        "from": "assets/prod/app-icon.icon/icon.json",
-        "to": ["assets/prod/app-icon.icon/icon.json"]
+        "from": "apps/web/public/rocc-loading.png",
+        "to": ["apps/web/public/rocc-loading.png"]
       },
       {
         "from": "assets/prod/logo.svg",
         "to": ["assets/prod/logo.svg"]
       },
       {
-        "from": "tests/web-i18n-messages.test.ts.tmpl",
-        "to": ["apps/web/src/i18n/messages.test.ts"]
+        "from": "desktop/rocc.ico",
+        "to": [
+          "assets/dev/blueprint-windows.ico",
+          "assets/nightly/nightly-windows.ico",
+          "assets/prod/t3-black-windows.ico"
+        ]
       },
       {
-        "from": "tests/desktop-i18n-messages.test.ts.tmpl",
-        "to": ["apps/desktop/src/i18n/messages.test.ts"]
+        "from": "marketing/rocc.webp",
+        "to": ["apps/marketing/src/assets/icon.webp", "apps/marketing/src/assets/icon-nightly.webp"]
+      },
+      {
+        "from": "mobile/ios.png",
+        "to": [
+          "assets/dev/blueprint-ios-1024.png",
+          "assets/nightly/nightly-ios-1024.png",
+          "assets/prod/black-ios-1024.png"
+        ]
+      },
+      {
+        "from": "monogram.svg",
+        "to": [
+          "apps/mobile-nitro/ios/ReactNitroWidgets/Assets.xcassets/T3Mark.imageset/T3Mark.svg",
+          "apps/mobile/assets/widget/T3Mark.svg"
+        ]
+      },
+      {
+        "from": "rocc-idle.png",
+        "to": [
+          "assets/dev/blueprint-macos-1024.png",
+          "assets/nightly/nightly-macos-1024.png",
+          "assets/prod/black-macos-1024.png",
+          "assets/dev/blueprint-universal-1024.png",
+          "assets/nightly/nightly-universal-1024.png",
+          "assets/prod/black-universal-1024.png",
+          "assets/dev/app-icon.icon/Assets/rocc-idle.png",
+          "assets/nightly/app-icon.icon/Assets/rocc-idle.png",
+          "assets/prod/app-icon.icon/Assets/rocc-idle.png",
+          "apps/mobile-nitro/ios/ReactNitro/AppIcon.icon/Assets/rocc-idle.png"
+        ]
+      },
+      {
+        "from": "wordmark.svg",
+        "to": [
+          "apps/docs/public/logo.svg",
+          "apps/mobile-nitro/ios/ReactNitro/Assets.xcassets/T3Wordmark.imageset/wordmark.svg"
+        ]
       }
-    ],
-    "deletes": [
-      "assets/dev/app-icon.icon/Assets/annotations.svg",
-      "assets/dev/app-icon.icon/Assets/background.svg",
-      "assets/nightly/app-icon.icon/Assets/background.svg",
-      "assets/nightly/app-icon.icon/Assets/cloud-lower-left.svg",
-      "assets/nightly/app-icon.icon/Assets/cloud-upper-right.svg"
     ]
   },
   "check": {

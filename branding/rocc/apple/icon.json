@@ -1,0 +1,23 @@
+{
+  "fill": {
+    "solid": "srgb:0.06275,0.07059,0.08627,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "rocc-idle.png",
+          "name": "ROCC"
+        }
+      ],
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": ["watchOS"],
+    "squares": "shared"
+  }
+}
