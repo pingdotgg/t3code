@@ -1299,7 +1299,12 @@ export function Composer(props: {
       )}
       <ComposerFeedback composerKey={composerKey} />
       {message === null ? null : (
-        <Text fontSize={13} color={theme.danger} layout={{ paddingLeft: 16, paddingRight: 16 }}>
+        <Text
+          fontSize={13}
+          color={theme.danger}
+          numberOfLines={3}
+          layout={{ paddingLeft: 16, paddingRight: 16 }}
+        >
           {message}
         </Text>
       )}
