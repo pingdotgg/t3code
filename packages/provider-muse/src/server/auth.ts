@@ -20,8 +20,6 @@ export const makeMuseAuth = Effect.fn("makeMuseAuth")(function* (options: {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
-  const failure = (operation: string, detail: string) =>
-    new ProviderSetupError({ instanceId: options.instanceId, operation, detail });
   const login = readMuseLogin(options.environment, platform).pipe(
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
@@ -38,7 +36,13 @@ export const makeMuseAuth = Effect.fn("makeMuseAuth")(function* (options: {
       login.pipe(
         Effect.flatMap((auth) =>
           auth.status === "unauthenticated"
-            ? Effect.fail(failure("verify", "Muse Code did not save a sign-in."))
+            ? Effect.fail(
+                new ProviderSetupError({
+                  instanceId: options.instanceId,
+                  operation: "verify",
+                  detail: "Muse Code did not save a sign-in.",
+                }),
+              )
             : Effect.void,
         ),
         Effect.ensuring(options.onChanged),
@@ -48,7 +52,13 @@ export const makeMuseAuth = Effect.fn("makeMuseAuth")(function* (options: {
       Effect.flatMap((output) =>
         Option.exists(output, (output) => output.code === 0)
           ? Effect.void
-          : Effect.fail(failure("logout", "Muse Code could not sign out.")),
+          : Effect.fail(
+              new ProviderSetupError({
+                instanceId: options.instanceId,
+                operation: "logout",
+                detail: "Muse Code could not sign out.",
+              }),
+            ),
       ),
       Effect.ensuring(options.onChanged),
     ),

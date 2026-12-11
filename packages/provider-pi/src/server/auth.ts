@@ -33,8 +33,6 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
   const command = options.binaryPath || "pi";
-  const failure = (operation: string, detail: string) =>
-    new ProviderSetupError({ instanceId: options.instanceId, operation, detail });
   const run = (args: ReadonlyArray<string>) =>
     CliLogin.runCliCommand(command, args, options.environment).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -63,7 +61,13 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
         Effect.flatMap((result) =>
           Option.exists(result, (check) => check.status === "ready")
             ? Effect.void
-            : Effect.fail(failure("verify", "Pi did not save a sign-in for this account.")),
+            : Effect.fail(
+                new ProviderSetupError({
+                  instanceId: options.instanceId,
+                  operation: "verify",
+                  detail: "Pi did not save a sign-in for this account.",
+                }),
+              ),
         ),
         Effect.ensuring(options.onChanged),
       ),
@@ -78,7 +82,13 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
                   Effect.flatMap((output) =>
                     Option.exists(output, (output) => output.code === 0)
                       ? Effect.void
-                      : Effect.fail(failure("logout", `Pi could not sign out of ${login.name}.`)),
+                      : Effect.fail(
+                          new ProviderSetupError({
+                            instanceId: options.instanceId,
+                            operation: "logout",
+                            detail: `Pi could not sign out of ${login.name}.`,
+                          }),
+                        ),
                   ),
                 )
               : Effect.void,

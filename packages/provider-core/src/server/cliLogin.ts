@@ -107,15 +107,13 @@ export interface CliLoginCommand {
  * CLIs that ask for the final URL) and a printed code a device-code one; anything else stays a
  * terminal the user types into. Closing the scope kills the command.
  */
-export const runCliLogin = Effect.fnUntraced(function* (input: {
+export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
   readonly instanceId: ProviderInstanceId;
   readonly pty: PtyAdapter.PtyAdapter["Service"];
   readonly login: CliLoginCommand;
   readonly context: ProviderAuthFlow.ProviderAuthFlowContext;
   readonly detectSignIn: boolean;
 }) {
-  const failure = (operation: string, detail: string, cause?: unknown) =>
-    new ProviderSetupError({ instanceId: input.instanceId, operation, detail, cause });
   const exited = yield* Deferred.make<number>();
   const output = yield* Queue.sliding<string>(64);
   const spawn = yield* resolveSpawnCommand(input.login.command, input.login.args, {
@@ -135,8 +133,14 @@ export const runCliLogin = Effect.fnUntraced(function* (input: {
       env: input.login.env,
     })
     .pipe(
-      Effect.mapError((cause) =>
-        failure("start", "Could not open the provider sign-in terminal.", cause),
+      Effect.mapError(
+        (cause) =>
+          new ProviderSetupError({
+            instanceId: input.instanceId,
+            operation: "start",
+            detail: "Could not open the provider sign-in terminal.",
+            cause,
+          }),
       ),
     );
   // Kept in the callback so output that arrives just before exit is not lost to the reader.
@@ -160,7 +164,12 @@ export const runCliLogin = Effect.fnUntraced(function* (input: {
   const write = (data: string | Buffer) =>
     Effect.try({
       try: () => process.write(data),
-      catch: () => failure("respond", "The provider sign-in terminal is no longer available."),
+      catch: () =>
+        new ProviderSetupError({
+          instanceId: input.instanceId,
+          operation: "respond",
+          detail: "The provider sign-in terminal is no longer available.",
+        }),
     });
   let transcript = "";
   let outputOffset = 0;
@@ -211,7 +220,11 @@ export const runCliLogin = Effect.fnUntraced(function* (input: {
               if (response.data) process.write(PtyAdapter.ptyInput(response.data, response.binary));
             },
             catch: () =>
-              failure("respond", "The provider sign-in terminal is no longer available."),
+              new ProviderSetupError({
+                instanceId: input.instanceId,
+                operation: "respond",
+                detail: "The provider sign-in terminal is no longer available.",
+              }),
           })
         : Effect.void,
     );
@@ -227,13 +240,14 @@ export const runCliLogin = Effect.fnUntraced(function* (input: {
     Effect.forkScoped,
   );
   if ((yield* Deferred.await(exited)) !== 0)
-    return yield* failure(
-      "start",
-      appendFailureDetail(
+    return yield* new ProviderSetupError({
+      instanceId: input.instanceId,
+      operation: "start",
+      detail: appendFailureDetail(
         "The provider login command did not finish successfully.",
         lastPrintedLines(printed),
       ),
-    );
+    });
 });
 
 /** Runs a provider CLI command to completion. None when it could not run or timed out. */

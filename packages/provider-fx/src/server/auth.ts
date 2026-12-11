@@ -23,8 +23,6 @@ export const makeFxAuth = Effect.fn("makeFxAuth")(function* (options: {
   readonly onChanged: Effect.Effect<void>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const failure = (operation: string, detail: string) =>
-    new ProviderSetupError({ instanceId: options.instanceId, operation, detail });
   const backendAuth = (backend: string) =>
     Effect.scoped(
       options.runtime.pipe(
@@ -50,7 +48,13 @@ export const makeFxAuth = Effect.fn("makeFxAuth")(function* (options: {
         Effect.flatMap((auth) =>
           signedIn(auth)
             ? Effect.void
-            : Effect.fail(failure("verify", "fx did not save a sign-in for this backend.")),
+            : Effect.fail(
+                new ProviderSetupError({
+                  instanceId: options.instanceId,
+                  operation: "verify",
+                  detail: "fx did not save a sign-in for this backend.",
+                }),
+              ),
         ),
         Effect.ensuring(options.onChanged),
       ),
@@ -74,7 +78,13 @@ export const makeFxAuth = Effect.fn("makeFxAuth")(function* (options: {
                   Effect.flatMap((output) =>
                     Option.exists(output, (output) => output.code === 0)
                       ? Effect.void
-                      : Effect.fail(failure("logout", `fx could not sign out of ${backend.name}.`)),
+                      : Effect.fail(
+                          new ProviderSetupError({
+                            instanceId: options.instanceId,
+                            operation: "logout",
+                            detail: `fx could not sign out of ${backend.name}.`,
+                          }),
+                        ),
                   ),
                 ),
           ),
