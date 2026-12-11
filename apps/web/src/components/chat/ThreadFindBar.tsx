@@ -3,6 +3,7 @@ import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 import {
   formatThreadFindCount,
@@ -123,32 +124,50 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
               <T>Retry</T>
             </Button>
           ) : null}
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={gt`Previous match`}
-            disabled={navigationDisabled}
-            onClick={props.onPrevious}
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Previous match`}
+                disabled={navigationDisabled}
+                onClick={props.onPrevious}
+              />
+            }
+            label={gt`Previous match`}
+            side="bottom"
           >
             <ChevronUpIcon />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={gt`Next match`}
-            disabled={navigationDisabled}
-            onClick={props.onNext}
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Next match`}
+                disabled={navigationDisabled}
+                onClick={props.onNext}
+              />
+            }
+            label={gt`Next match`}
+            side="bottom"
           >
             <ChevronDownIcon />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={gt`Close find`}
-            onClick={props.onClose}
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Close find`}
+                onClick={props.onClose}
+              />
+            }
+            label={gt`Close find`}
+            side="bottom"
           >
             <XIcon />
-          </Button>
+          </SharedTooltipTrigger>
         </InputGroupAddon>
       </InputGroup>
     </div>
