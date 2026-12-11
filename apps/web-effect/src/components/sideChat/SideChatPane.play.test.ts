@@ -28,7 +28,10 @@ import { SideChatPane } from "./SideChatPane.ts";
 // Names the attachment the pane last asked the right panel to open.
 const Hosted = Html.component({
   name: "HostedSideChatPane",
-  props: Schema.Struct({ threadId: Schema.optional(ThreadId) }),
+  props: Schema.Struct({
+    threadId: Schema.optional(ThreadId),
+    poppedOut: Schema.optional(Schema.Boolean),
+  }),
   model: Schema.String,
   message: Schema.String,
 }).make({
@@ -50,9 +53,14 @@ const Hosted = Html.component({
                     environmentId: memoryEnvironmentId,
                     cwd: "/repo",
                     theme: "dark",
+                    poppedOut: h.props.poppedOut,
                   },
                   onEmit: (event) =>
-                    event._tag === "RequestedOpenAttachment" ? event.attachment.name : undefined,
+                    event._tag === "RequestedOpenAttachment"
+                      ? event.attachment.name
+                      : event._tag === "RequestedPoppedOutThread"
+                        ? `popout:${event.action}`
+                        : undefined,
                 }),
             }),
           ],
@@ -67,6 +75,31 @@ it.effect("a sent file pressed in a side chat opens in the right panel", () =>
     yield* play.expect(file).toExist();
     yield* play.click(file);
     yield* play.expect(Locator.text("opened:notes.pdf")).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/" },
+        Layer.mergeAll(
+          Confirmations.layer,
+          ImageLightbox.layer,
+          ThreadApiFixtures.makeMemory({
+            snapshots: { [threadId]: projectThreadSnapshot(fileMessage) },
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect("a side chat open in its own window says so in the panel, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Hosted, { poppedOut: true });
+    yield* play.expect(Locator.text("This thread is in its own window")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Preview notes.pdf" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Show window" }));
+    yield* play.expect(Locator.text("opened:popout:show")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Bring back here" }));
+    yield* play.expect(Locator.text("opened:popout:bringBack")).toExist();
   }).pipe(
     Effect.provide(
       LayersFixtures.makeTestWith(

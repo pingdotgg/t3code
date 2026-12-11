@@ -32,6 +32,7 @@ import { LinkResolution } from "../panel/openChangeRequest.ts";
 import { AttachmentTarget, LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { RelatedThreadOpen } from "../../services/ThreadApi.ts";
 import { SideThreadIntent } from "./sideThreadOpen.ts";
+import { PoppedOutThreadAction } from "./PoppedOutThreadState.ts";
 import { DeviceTabTarget } from "../device/deviceTarget.ts";
 import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
 import { MessageFind } from "../sidebar/messageFind.ts";
@@ -257,6 +258,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     draft: Schema.optional(AskDraft),
   },
   ForwardedOpenThread: { thread: ScopedThreadRef },
+  ForwardedPoppedOutThread: { threadId: ThreadId, action: PoppedOutThreadAction },
   /** A pull request's ask from the right panel, for this thread's composer. */
   ForwardedAddToComposer: { handoff: PullRequestHandoff },
   ForwardedCheckoutThread: {

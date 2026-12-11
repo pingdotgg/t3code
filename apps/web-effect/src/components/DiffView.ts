@@ -69,6 +69,7 @@ import {
 
 import { Button, Empty, LucideIcon, Menu, Spinner, TabStrip, Tooltip } from "../ui/index.ts";
 import { SideThreadIntent } from "./thread/sideThreadOpen.ts";
+import { PoppedOutThreadAction } from "./thread/PoppedOutThreadState.ts";
 import { TabStripScroller } from "../ui/TabStrip.ts";
 import { isElectron } from "../lib/desktop.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
@@ -195,6 +196,8 @@ export const DiffViewProps = Schema.Struct({
   threadId: ThreadId,
   /** `threadId` is a new-thread draft's, which the server does not have until its first send. */
   draft: Schema.optional(Schema.Boolean),
+  /** This environment's threads open in their own windows, whose side chat tabs say so. */
+  poppedOutThreads: Schema.optional(Schema.Array(ThreadId)),
   /** Completed turns with checkpoints, newest last, for the Turn scopes. */
   turnCount: Schema.optional(Schema.Number),
   /** Changes when the agent may have changed the workspace, so open files read again. */
@@ -388,6 +391,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ReceivedSubagentsSummary: { summary: SubagentsSummary },
   /** A side thread's header: its thread on the main screen, or back to the Subagents tab. */
   PressedOpenSideThreadInMain: { id: Schema.String },
+  PressedPoppedOutThread: { threadId: ThreadId, action: PoppedOutThreadAction },
   PressedBackToSubagents: {},
   /** A remote task on a machine this client is connected to opens there. */
   PressedRemoteSubagentRow: { thread: ScopedThreadRef },
@@ -525,6 +529,8 @@ export type DiffViewMessage = typeof DiffViewMessage.Type;
 
 export const DiffViewEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
+  /** A side chat tab's thread is in its own window: bring it back here, or raise that window. */
+  RequestedPoppedOutThread: { threadId: ThreadId, action: PoppedOutThreadAction },
   RequestedOpenTerminal: {},
   RequestedToggleTerminal: {},
   RequestedToggleDetails: {},
@@ -1669,6 +1675,7 @@ export const DiffViewNoDeps = Html.component({
     PressedSubagentRow: ($, { threadId, intent }) =>
       $.emit(DiffViewEvents.RequestedOpenSideThread({ threadId, intent })),
     ReceivedSubagentsSummary: ($, { summary }) => $.evolve({ subagents: summary }),
+    PressedPoppedOutThread: ($, event) => $.emit(DiffViewEvents.RequestedPoppedOutThread(event)),
     PressedOpenSideThreadInMain: ($, { id }) => {
       const surface = $.model.surfaces.find((entry) => entry.id === id);
       return (surface && openInMainView($, surface)) ?? $;
@@ -3077,9 +3084,15 @@ export const DiffViewNoDeps = Html.component({
               cwd: props.cwd,
               theme: props.theme,
               subagentsTab: offersSubagents(props),
+              poppedOut: props.poppedOutThreads?.includes(surface.path) === true,
             },
             onEmit: (event) => {
               switch (event._tag) {
+                case "RequestedPoppedOutThread":
+                  return DiffViewMessage.PressedPoppedOutThread({
+                    threadId: surface.path,
+                    action: event.action,
+                  });
                 case "ChangedTab":
                   return DiffViewMessage.ChangedSideChatTab({
                     id: surface.id,

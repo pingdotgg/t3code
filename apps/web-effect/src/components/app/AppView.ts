@@ -57,11 +57,11 @@ import { issueCopyTarget, pullRequestCopyTarget } from "../../lib/copyReference.
 import { keptDiffSelection, panelSurfaceCopy, rightPanelFrontSurface } from "../panel/panelCopy.ts";
 import { AppearanceShortcut } from "./AppearanceShortcut.ts";
 import { ThreadViews } from "./ThreadViews.ts";
+import { ThreadPopoutWindow, type ThreadPopoutResult } from "./threadPopout.ts";
 import {
+  type PoppedOutThreadAction,
   PoppedOutThreadState,
-  ThreadPopoutWindow,
-  type ThreadPopoutResult,
-} from "./threadPopout.ts";
+} from "../thread/PoppedOutThreadState.ts";
 import { ThreadAsk } from "../thread/messages.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import {
@@ -259,6 +259,19 @@ const ConnectDeviceNotices = Component.lazy("ConnectDeviceNotices", () =>
 );
 
 type LinkedRows = typeof PaletteLinkedThreads.Type;
+/** The threads open in their own windows on `environmentId`, only while one is out. */
+const poppedOutIn = (model: Pick<AppState, "threadPopouts">, environmentId: EnvironmentId) => {
+  const threads = model.threadPopouts.flatMap((item) =>
+    item.thread.environmentId === environmentId ? [item.thread.threadId] : [],
+  );
+  return threads.length === 0 ? {} : { poppedOutThreads: threads };
+};
+
+const poppedOutMessageOf = (thread: ScopedThreadRef, action: PoppedOutThreadAction) =>
+  action === "bringBack"
+    ? AppMessage.RequestedThreadPopout({ thread, open: false })
+    : AppMessage.PressedShowThreadPopout({ thread });
+
 const visibleLinked = new WeakMap<TagFilter, WeakMap<LinkedRows, LinkedRows>>();
 
 /**
@@ -613,6 +626,7 @@ export function AppView(
       terminalOpen: terminalOpenIn(model.panels, key),
       terminalMounted: terminalOpenedIn(model.panels, key),
       theme: model.theme,
+      ...poppedOutIn(model, ref.environmentId),
       request:
         request?.ask._tag === "Thread" && request.ask.threadKey === key
           ? { seq: request.seq, ask: request.ask.ask }
@@ -624,6 +638,11 @@ export function AppView(
     switch (event._tag) {
       case "RequestedOpenThreadRef":
         return AppMessage.SelectedThread({ thread: event.thread });
+      case "RequestedPoppedOutThread":
+        return poppedOutMessageOf(
+          { environmentId: ref.environmentId, threadId: event.threadId },
+          event.action,
+        );
       case "RequestedNextThread":
         return AppMessage.RequestedNextThread({ thread: ref });
       case "SnoozedThread":
@@ -988,8 +1007,8 @@ export function AppView(
               loadFailure === null &&
               poppedOut(activeThread) &&
               PoppedOutThreadState(h, m, {
-                bringBack: AppMessage.RequestedThreadPopout({ thread: activeThread, open: false }),
-                show: AppMessage.PressedShowThreadPopout({ thread: activeThread }),
+                bringBack: poppedOutMessageOf(activeThread, "bringBack"),
+                show: poppedOutMessageOf(activeThread, "show"),
               }),
             ThreadViews(h, {
               props: {
@@ -1583,9 +1602,12 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
               environments: page.connectedEnvironments,
               away: starting ? null : awayEnvironment(route.search.env),
               starting,
+              ...poppedOutIn(model, environmentId),
             },
             onEmit: (event) => {
               switch (event._tag) {
+                case "RequestedPoppedOutThread":
+                  return poppedOutMessageOf(event.thread, event.action);
                 case "RequestedOpenThread":
                   return event.via === null
                     ? AppMessage.SelectedThread({ thread: event.thread })

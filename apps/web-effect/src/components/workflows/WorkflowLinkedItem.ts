@@ -15,6 +15,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { AppRoute } from "../../routes.ts";
 import { LinkButton, LucideIcon } from "../../ui/index.ts";
 import { SideChatPane } from "../sideChat/SideChatPane.ts";
+import { PoppedOutThreadAction } from "../thread/PoppedOutThreadState.ts";
 import { WorkflowPaneTabSchema } from "./paneTabs.ts";
 import { WorkflowReferenceMark } from "./workflowUi.ts";
 
@@ -79,15 +80,20 @@ export const WorkflowLinkedItemProps = Schema.Struct({
   /** The link names no run, or one that is not here: nothing it opens belongs to anything. */
   runProblem: Schema.NullOr(Schema.String),
   theme: Schema.Literals(["dark", "light"]),
+  /** This environment's threads open in their own windows. */
+  poppedOutThreads: Schema.optional(Schema.Array(ThreadId)),
 });
 export type WorkflowLinkedItemProps = typeof WorkflowLinkedItemProps.Type;
 
 const WorkflowLinkedItemMessage = UiSchema.TaggedEnum({
   RequestedOpenThreadFromPanel: { thread: ScopedThreadRef },
+  PressedPoppedOutThread: { thread: ScopedThreadRef, action: PoppedOutThreadAction },
 });
 
 export const WorkflowLinkedItemEvents = UiSchema.TaggedEnum({
   RequestedOpenThread: { thread: ScopedThreadRef },
+  /** The agent's thread is in its own window: bring it back here, or raise that window. */
+  RequestedPoppedOutThread: { thread: ScopedThreadRef, action: PoppedOutThreadAction },
 });
 export type WorkflowLinkedItemEvents = typeof WorkflowLinkedItemEvents.Type;
 
@@ -107,6 +113,8 @@ export const WorkflowLinkedItem = Html.component({
   update: {
     RequestedOpenThreadFromPanel: ($, { thread }) =>
       $.emit(WorkflowLinkedItemEvents.RequestedOpenThread({ thread })),
+    PressedPoppedOutThread: ($, event) =>
+      $.emit(WorkflowLinkedItemEvents.RequestedPoppedOutThread(event)),
   },
   view: (h) => {
     const m = messagesFor(h.reads.i18n.locale);
@@ -135,7 +143,15 @@ export const WorkflowLinkedItem = Html.component({
           cwd: "",
           theme: props.theme,
           embedded: true,
+          poppedOut: props.poppedOutThreads?.includes(threadId) === true,
         },
+        onEmit: (event) =>
+          event._tag === "RequestedPoppedOutThread"
+            ? WorkflowLinkedItemMessage.PressedPoppedOutThread({
+                thread: { environmentId: props.environmentId, threadId },
+                action: event.action,
+              })
+            : undefined,
       });
     }
     const reference = props.reference;

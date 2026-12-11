@@ -167,6 +167,7 @@ import {
 import { OpenExternal } from "./pullRequest/listShared.ts";
 import { Icons } from "./Icons.ts";
 import { ThreadAsk, ThreadRequest, ThreadViewMessage } from "./thread/messages.ts";
+import { PoppedOutThreadAction } from "./thread/PoppedOutThreadState.ts";
 import {
   CiteSelectionToolbar,
   FocusOnEnter,
@@ -423,6 +424,8 @@ export const ThreadViewProps = Schema.Struct({
   request: Schema.optional(Schema.NullOr(ThreadRequest)),
   /** False while App keeps this view bound but shows another thread. */
   onScreen: Schema.optional(Schema.Boolean),
+  /** This environment's threads open in their own windows, for the right panel's side chats. */
+  poppedOutThreads: Schema.optional(Schema.Array(ThreadId)),
   /**
    * apps/web's composer context strip on a started thread, for a thread in a project. `machine`
    * names its machine when another one could run it (shouldShowEnvironmentIndicator).
@@ -681,6 +684,8 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
     draft: Schema.optional(AskDraft),
   },
   RequestedOpenThreadRef: { thread: ScopedThreadRef },
+  /** A side chat's thread is in its own window: bring it back here, or raise that window. */
+  RequestedPoppedOutThread: { threadId: ThreadId, action: PoppedOutThreadAction },
   /** "Continue on another machine…" and a failed move's "Try again": App's handoff dialog. */
   RequestedThreadHandoff: {},
   /** "Move to project…" and the missing-workspace recovery, for this thread. */
@@ -2359,6 +2364,8 @@ const ThreadViewBase = Html.component({
       ForwardedLaunchThread: ($, event) => $.emit(ThreadViewEvents.RequestedLaunchThread(event)),
       ForwardedOpenThread: ($, { thread }) =>
         $.emit(ThreadViewEvents.RequestedOpenThreadRef({ thread })),
+      ForwardedPoppedOutThread: ($, event) =>
+        $.emit(ThreadViewEvents.RequestedPoppedOutThread(event)),
       ForwardedAddToComposer: ($, { handoff }) =>
         $.run(
           AddHandoff.make({
@@ -4718,6 +4725,9 @@ const ThreadViewBase = Html.component({
                   terminalOpen: h.props.terminalOpen,
                   detailsOpen: detailsPopover,
                   environmentId: h.props.environmentId,
+                  ...(h.props.poppedOutThreads === undefined
+                    ? {}
+                    : { poppedOutThreads: h.props.poppedOutThreads }),
                   previewUrls: (h.props.scripts ?? []).flatMap((script) =>
                     script.previewUrl === undefined ? [] : [script.previewUrl],
                   ),
@@ -4769,6 +4779,8 @@ const ThreadViewBase = Html.component({
                       return ThreadViewMessage.ForwardedLaunchThread(event);
                     case "RequestedOpenThread":
                       return ThreadViewMessage.ForwardedOpenThread(event);
+                    case "RequestedPoppedOutThread":
+                      return ThreadViewMessage.ForwardedPoppedOutThread(event);
                     case "RequestedAddToComposer":
                       return ThreadViewMessage.ForwardedAddToComposer(event);
                     case "RequestedCheckoutThread":

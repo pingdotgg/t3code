@@ -25,6 +25,7 @@ import {
   EnvironmentId,
   ScopedThreadRef,
   type ServerConfig,
+  ThreadId,
   WorkflowRequestError,
   WorkflowRunDetail,
   WorkflowRunsSnapshot,
@@ -69,6 +70,7 @@ import { RowContextMenu } from "./pullRequest/listShared.ts";
 import * as FilesApi from "../services/FilesApi.ts";
 import { WorkflowFilterSelect } from "./workflows/WorkflowFilterSelect.ts";
 import { WorkflowLinkedItem, workflowReferencePage } from "./workflows/WorkflowLinkedItem.ts";
+import { PoppedOutThreadAction } from "./thread/PoppedOutThreadState.ts";
 import {
   activeWorkflowPaneTab,
   toggleWorkflowPaneTab,
@@ -183,6 +185,8 @@ export const WorkflowsProps = Schema.Struct({
   ),
   /** The environment the address names is still making its first connection. */
   starting: Schema.optional(Schema.Boolean),
+  /** This environment's threads open in their own windows, which an agent's pane says. */
+  poppedOutThreads: Schema.optional(Schema.Array(ThreadId)),
 });
 export type WorkflowsProps = typeof WorkflowsProps.Type;
 
@@ -355,6 +359,7 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
   PressedLayerKey: { layer: Schema.Literals(["run", "viewer"]), key: Schema.String },
   ReadiedFocus: {},
   SelectedEnvironment: { environmentId: EnvironmentId },
+  PressedPoppedOutThread: { thread: ScopedThreadRef, action: PoppedOutThreadAction },
 });
 export type WorkflowsMessage = typeof WorkflowsMessage.Type;
 
@@ -364,6 +369,8 @@ export const WorkflowsEvents = UiSchema.TaggedEnum({
   /** An issue or pull request on its own page. */
   RequestedOpenRoute: { route: AppRoute },
   RequestedEnvironment: { environmentId: EnvironmentId },
+  /** An agent's thread is in its own window: bring it back here, or raise that window. */
+  RequestedPoppedOutThread: { thread: ScopedThreadRef, action: PoppedOutThreadAction },
   /** Asks for the address to name what is open now; "push" for a level Back should step out of. */
   RequestedSearch: { search: WorkflowsSearch, history: Schema.Literals(["push", "replace"]) },
 });
@@ -1594,6 +1601,7 @@ const WorkflowsViewBase = Html.component({
     },
     SelectedEnvironment: ($, { environmentId }) =>
       $.emit(WorkflowsEvents.RequestedEnvironment({ environmentId })),
+    PressedPoppedOutThread: ($, event) => $.emit(WorkflowsEvents.RequestedPoppedOutThread(event)),
   },
   subscriptions: ({ model: stored, props, queries }) => {
     const r = resolve(stored, props, queries);
@@ -2035,9 +2043,14 @@ const WorkflowsViewBase = Html.component({
                           problem: viewerProblem,
                           runProblem,
                           theme,
+                          ...(h.props.poppedOutThreads === undefined
+                            ? {}
+                            : { poppedOutThreads: h.props.poppedOutThreads }),
                         },
                         onEmit: (event) =>
-                          WorkflowsMessage.RequestedOpenThreadPane({ thread: event.thread }),
+                          event._tag === "RequestedPoppedOutThread"
+                            ? WorkflowsMessage.PressedPoppedOutThread(event)
+                            : WorkflowsMessage.RequestedOpenThreadPane({ thread: event.thread }),
                       }),
                     ),
                 ),

@@ -85,6 +85,7 @@ import {
   threadFindResults,
 } from "../thread/threadFind.ts";
 import { ServerFindMatch } from "../thread/messages.ts";
+import { PoppedOutThreadAction, PoppedOutThreadState } from "../thread/PoppedOutThreadState.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { QueuedMessages } from "../thread/queuedMessages.ts";
 import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
@@ -122,6 +123,8 @@ export const SideChatPaneProps = Schema.Struct({
   embedded: Schema.optional(Schema.Boolean),
   /** The panel offers a Subagents tab, which a subagent's header goes back to. */
   subagentsTab: Schema.optional(Schema.Boolean),
+  /** The thread is open in its own window, so this pane says so instead of drawing it. */
+  poppedOut: Schema.optional(Schema.Boolean),
 });
 
 /** What the pane last told its parent the tab shows, so it reports only a change. */
@@ -217,6 +220,7 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   ReceivedSubagentPane: { pane: Schema.NullOr(SubagentPane) },
   PressedBackToSubagents: {},
   PressedOpenInMainView: {},
+  PressedPoppedOutThread: { action: PoppedOutThreadAction },
   PressedStopSubagent: {},
   SettledStopSubagent: { failed: Schema.NullOr(Schema.Literals(["workflow", "subagent"])) },
   FailedAction: { message: Schema.String },
@@ -257,6 +261,8 @@ export const SideChatPaneEvents = UiSchema.TaggedEnum({
   /** A subagent's header: back to the panel's Subagents tab, or the thread on the main screen. */
   RequestedBackToSubagents: {},
   RequestedOpenInMainView: {},
+  /** The pane's thread is in its own window: bring it back here, or raise that window. */
+  RequestedPoppedOutThread: { action: PoppedOutThreadAction },
   /** The pane deleted its side chat; the tab closes without another delete. */
   Deleted: {},
   RequestedAddToChat: { threadId: ThreadId, title: Schema.String },
@@ -745,6 +751,8 @@ const SideChatPaneBase = Html.component({
     ReceivedSubagentPane: ($, { pane }) => $.evolve({ subagentPane: pane }),
     PressedBackToSubagents: ($) => $.emit(SideChatPaneEvents.RequestedBackToSubagents()),
     PressedOpenInMainView: ($) => $.emit(SideChatPaneEvents.RequestedOpenInMainView()),
+    PressedPoppedOutThread: ($, { action }) =>
+      $.emit(SideChatPaneEvents.RequestedPoppedOutThread({ action })),
     PressedStopSubagent: ($) => {
       const stop = $.model.subagentPane?.stop ?? null;
       if (stop === null || $.model.stoppingSubagent === true || $.model.operateGranted === false) {
@@ -1063,6 +1071,18 @@ const SideChatPaneBase = Html.component({
       );
     const header = snapshot?.meta.parentLink === "sideChat" ? sideChatHeader : subagentHeader;
 
+    const poppedOutState = () =>
+      PoppedOutThreadState(h, m, {
+        bringBack: SideChatPaneMessage.PressedPoppedOutThread({ action: "bringBack" }),
+        show: SideChatPaneMessage.PressedPoppedOutThread({ action: "show" }),
+      });
+    if (props.poppedOut === true && props.embedded === true) {
+      return h.div
+        .attr("data-side-chat-pane", props.threadId)
+        .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
+        .children(poppedOutState());
+    }
+
     if (snapshot === null && props.embedded === true) {
       return h.p
         .attr("role", "status")
@@ -1103,6 +1123,13 @@ const SideChatPaneBase = Html.component({
                   : m(msg("Could not load this thread")),
               ),
         );
+    }
+
+    if (props.poppedOut === true) {
+      return h.div
+        .attr("data-side-chat-pane", props.threadId)
+        .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
+        .children(header, poppedOutState());
     }
 
     return (
