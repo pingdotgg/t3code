@@ -141,6 +141,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly getTurnItem?: (input: {
     readonly itemId: TurnItemId;
   }) => Effect.Effect<{ readonly item: OrchestrationV2TurnItem | null }>;
+  readonly getThreadProjection?: (input: {
+    readonly subagentId?: NodeId;
+  }) => Effect.Effect<OrchestrationV2ThreadProjection>;
   readonly streamFor?: (
     subscription: number,
   ) => Stream.Stream<OrchestrationV2ThreadStreamItem> | undefined;
@@ -197,6 +200,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       ),
     [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input: { readonly itemId: TurnItemId }) =>
       options?.getTurnItem?.(input) ?? Effect.die("Unexpected getTurnItem request"),
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input: { readonly subagentId?: NodeId }) =>
+      options?.getThreadProjection?.(input) ?? Effect.die("Unexpected getThreadProjection request"),
   } as unknown as WsRpcProtocolClient;
   const sessionConfig =
     options?.initialConfig ??
@@ -740,7 +745,7 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("opens a cached live subagent with a snapshot instead of resuming (#44183)", () =>
+  it.effect("resumes a cached live subagent and settles it from the server (#44183)", () =>
     Effect.gen(function* () {
       const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
       const waiting: OrchestrationV2Subagent = {
@@ -765,25 +770,28 @@ describe("EnvironmentThreads", () => {
         updatedAt: at,
       };
       const completed = { ...waiting, status: "completed" as const, completedAt: at };
+      const asked: Array<NodeId | undefined> = [];
       const harness = yield* makeHarness({
         cached: { ...BASE_PROJECTION, subagents: [waiting] },
         completionMarker: true,
+        getThreadProjection: ({ subagentId }) =>
+          Effect.sync(() => {
+            asked.push(subagentId);
+            return { ...BASE_PROJECTION, subagents: [completed] };
+          }),
       });
 
-      yield* Queue.offer(
-        harness.inputs,
-        snapshot({ ...BASE_PROJECTION, subagents: [completed] }, CACHED_SNAPSHOT_SEQUENCE),
-      );
       yield* Queue.offer(harness.inputs, synchronized());
-      const live = yield* awaitThreadState(
+      const settled = yield* awaitThreadState(
         harness.observed,
-        (value) => value.status === "live" && Option.isSome(value.data),
+        (value) =>
+          value.status === "live" &&
+          Option.exists(value.data, (data) => data.subagents[0]?.status === "completed"),
       );
 
-      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
-      expect(Option.getOrThrow(live.data).subagents.map((subagent) => subagent.status)).toEqual([
-        "completed",
-      ]);
+      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      expect(asked).toEqual([waiting.id]);
+      expect(Option.getOrThrow(settled.data).subagents).toEqual([completed]);
     }),
   );
 
