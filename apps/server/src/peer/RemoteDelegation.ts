@@ -170,11 +170,12 @@ export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(fun
   options: {
     readonly failed?: boolean;
     readonly probeSuccess?: boolean;
-    /** Stops reading a long reply past this many characters. */
+    /** Reads and returns at most this many characters of the reply. */
     readonly maxChars?: number;
   } = {},
 ) {
   const { failed = false, probeSuccess = true, maxChars = Infinity } = options;
+  const pageChars = Math.min(maxChars, 20_000);
   let reply: OrchestratorMcpThreadTimelineItem | undefined;
   let error: OrchestratorMcpThreadTimelineItem | undefined;
   // Linked peers read newest first without a cursor, so this scan runs forward. It starts
@@ -192,7 +193,7 @@ export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(fun
       runLimit: 50,
       // Keep the first and expected final activity pages whole. A result on a
       // middle page then needs an extra text read after the scan.
-      maxCharsPerItem: failed && remainingItems > 100 ? 1 : 20_000,
+      maxCharsPerItem: failed && remainingItems > 100 ? 1 : pageChars,
       afterPosition,
     });
     run ??= read.recentRuns.find((candidate) => candidate.runId === runId);
@@ -215,7 +216,7 @@ export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(fun
           threadId: remote.threadId,
           view: "messages",
           limit: 100,
-          maxCharsPerItem: 20_000,
+          maxCharsPerItem: pageChars,
           afterPosition: tailPosition,
         });
         const tailReply = tail.items.findLast(
@@ -240,7 +241,7 @@ export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(fun
       threadId: remote.threadId,
       itemId: reply.itemId,
       textOffset,
-      maxCharsPerItem: 20_000,
+      maxCharsPerItem: Math.min(maxChars - text.length, 20_000),
       runLimit: 1,
     });
     const part = rest.items[0];
@@ -249,7 +250,10 @@ export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(fun
     textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
   }
   return {
-    text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
+    text: (run === undefined
+      ? text
+      : withExecutedModelNote(text, run.model, run.executedModel)
+    ).slice(0, maxChars),
     executedModel,
   };
 });

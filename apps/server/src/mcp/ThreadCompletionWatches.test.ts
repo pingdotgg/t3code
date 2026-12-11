@@ -480,18 +480,19 @@ it.live("a watch survives a restart and still reports what settled while the ser
   Effect.gen(function* () {
     const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
     const target = ThreadId.make("thread:migration");
-    const runId = yield* Effect.scoped(
+    yield* Effect.scoped(
       Effect.gen(function* () {
         const env = yield* makeHere(database);
         yield* seedCaller(env);
         yield* createThread(env, target, "Migration");
-        return (yield* sendWatched(env, target, "Run the migration.")).runId;
+        const { runId } = yield* sendWatched(env, target, "Run the migration.");
+        // Settled, but the caller is still busy, so no notice goes before the server stops.
+        yield* finishRun(env, target, runId, "Migration applied.");
       }),
     );
     yield* Effect.scoped(
       Effect.gen(function* () {
         const env = yield* makeHere(database);
-        yield* finishRun(env, target, runId, "Migration applied.");
         yield* endCallerTurn(env);
         const [notice] = yield* noticesWhen(env, 1);
         expect(notice?.notification).toMatchObject({ outcome: "completed" });

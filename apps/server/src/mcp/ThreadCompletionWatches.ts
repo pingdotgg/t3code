@@ -146,14 +146,14 @@ export class ThreadCompletionWatches extends Context.Service<
   {
     /**
      * Watches `target` for the calling thread, unless `taskId` is the caller's own task, whose
-     * completion already wakes it. Watching the same run again changes nothing. Whether a wake
-     * is still owed: false once the watch's notice was sent or dropped, or the task's result
-     * was delivered.
+     * completion already wakes it. Watching a run again changes nothing, but a late wait (`again`)
+     * revives one cancelled or dropped unsent. Whether a wake is still owed: false once its notice
+     * was sent, cancelled or dropped, or the task's result was delivered.
      */
     readonly watch: (
       scope: McpInvocationContext.McpInvocationScope,
       target: WatchTarget,
-      taskId?: NodeId,
+      options?: { readonly taskId?: NodeId | undefined; readonly again?: boolean },
     ) => Effect.Effect<boolean, OrchestratorMcpFailure>;
     /** For a late `t3_thread_wait`: the settled work now, or a watch until it settles, as `watch`. */
     readonly watchUnlessSettled: (
@@ -231,7 +231,7 @@ export const watchStarted = Effect.fnUntraced(function* <
     return yield* watches.watch(
       scope,
       { environmentId: environmentId ?? scope.environmentId, threadId: started.threadId, runId },
-      started.taskId,
+      { taskId: started.taskId },
     );
   }).pipe(
     Effect.tapError((error) =>
@@ -335,7 +335,7 @@ export const finishWait = Effect.fnUntraced(function* (
   };
   // Unsettled even by its run and delegates: no need to look again before watching.
   const settled = now.timedOut
-    ? yield* watches.watch(scope, watched)
+    ? yield* watches.watch(scope, watched, { again: true })
     : yield* watches.watchUnlessSettled(scope, watched);
   if (settled === true) return { ...now, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
   // Its one notice was already sent or dropped.
@@ -531,8 +531,20 @@ const make = Effect.gen(function* () {
   const readRow = (key: WatchKey) =>
     selectRows(keyIs(key)).pipe(Effect.map((found) => Option.fromNullishOr(found[0])));
 
-  const deleteRows = (where: Statement.Fragment) =>
-    sql`DELETE FROM thread_completion_watches WHERE delivered_at IS NULL AND ${where}`;
+  /**
+   * Ends unsent watches matching `where`, kept as markers so a retried launch or send stays
+   * ended. One whose notice `landed` keeps its command id: that marks it sent.
+   */
+  const closeRows = (where: Statement.Fragment, landed = false) =>
+    Effect.flatMap(
+      DateTime.now,
+      (now) => sql`
+        UPDATE thread_completion_watches
+        SET delivered_at = ${DateTime.formatIso(now)}, notice_json = NULL
+          ${landed ? sql`` : sql`, delivery_command_id = NULL`}
+        WHERE delivered_at IS NULL AND ${where}
+      `,
+    );
 
   /** Which of these notices landed on the caller: its message exists. */
   const landedNotices = (callerThreadId: ThreadId, commandIds: ReadonlyArray<CommandId | null>) => {
@@ -688,17 +700,26 @@ const make = Effect.gen(function* () {
   });
 
   /** A linked wait's settled runs, or undefined while its work still runs. */
-  const settledThere = (waited: OrchestratorMcpThreadWaitResult) => {
+  const settledThere = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+    waited: OrchestratorMcpThreadWaitResult,
+  ) {
     if (waited.timedOut || waited.runId === null || !isTerminal(waited.status)) return undefined;
-    // An older peer names no result run; its own run is then the answer.
-    const resultRun = waited.resultRun ?? { runId: waited.runId, status: waited.status };
+    // An older peer names no result run, or the thread's latest, which may be a later unrelated
+    // send: its own run is then the answer. A failed lookup is tried again, not read as older.
+    const resultRun =
+      waited.resultRun === undefined ||
+      (waited.resultRun.runId !== waited.runId &&
+        (yield* links.resolve(environmentId)).capabilities.runScopedThreadWait !== true)
+        ? { runId: waited.runId, status: waited.status }
+        : waited.resultRun;
     return isTerminal(resultRun.status)
       ? {
           run: { id: waited.runId, status: waited.status },
           resultRun: { id: resultRun.runId, status: resultRun.status },
         }
       : undefined;
-  };
+  });
 
   const lookThere = Effect.fnUntraced(function* (row: WatchRow, timeoutMs: number) {
     const caller = yield* threads.getThreadShell(row.callerThreadId);
@@ -717,7 +738,7 @@ const make = Effect.gen(function* () {
       const waited = yield* wait(timeoutMs);
       if (waited.timedOut) return { state: "running" } as const;
       // A wait that ended early without a settled run is looked at again later, never in a loop.
-      const settled = settledThere(waited);
+      const settled = yield* settledThere(row.environmentId, waited);
       if (settled === undefined) return later;
       const read = yield* forwarding.readThread(scope, row.environmentId, {
         threadId: row.threadId,
@@ -725,7 +746,8 @@ const make = Effect.gen(function* () {
       });
       if (heldByPullRequestChecks(read.thread.pendingBackgroundTasks)) return later;
       // As here: a checks wake queued with the end of its hold moves the result.
-      if (settledThere(yield* wait(1))?.resultRun.id !== settled.resultRun.id) {
+      const confirmed = yield* settledThere(row.environmentId, yield* wait(1));
+      if (confirmed?.resultRun.id !== settled.resultRun.id) {
         return { state: "running" } as const;
       }
       const reply = yield* readLinkedReply(forwarding, scope, row, settled.resultRun.id, {
@@ -756,7 +778,7 @@ const make = Effect.gen(function* () {
     });
     return yield* attempt.pipe(
       Effect.catchIf(
-        (error) => isFinal(error),
+        (error) => isMcpFailure(error) && isFinal(error),
         (error) =>
           Effect.succeed({
             state: "gone",
@@ -766,7 +788,7 @@ const make = Effect.gen(function* () {
       ),
       // A link removed here only reads as a bad request there.
       Effect.catchIf(
-        (error) => error.code === "invalid_request",
+        (error) => isMcpFailure(error) && error.code === "invalid_request",
         (error) =>
           links.get(row.environmentId).pipe(
             Effect.orElseSucceed(() => Option.some(null)),
@@ -844,7 +866,7 @@ const make = Effect.gen(function* () {
                   `
                 : caller.takes(row)
                   ? Effect.void
-                  : deleteRows(keyIs(row)),
+                  : closeRows(keyIs(row)),
             { discard: true },
           ),
         );
@@ -863,12 +885,16 @@ const make = Effect.gen(function* () {
     commandId: CommandId,
   ) {
     const claimed = sql`delivery_command_id = ${commandId}`;
+    // Its notice may have landed before a failed write said so, then a Stop came.
+    const finish = landedNotices(callerThreadId, [commandId]).pipe(
+      Effect.flatMap((landed) => closeRows(claimed, landed.size > 0)),
+    );
     const ready = yield* lockFor(callerThreadId)(
       Effect.gen(function* () {
         const rows = yield* selectRows(claimed);
         const caller = yield* callerTakes(callerThreadId, rows);
         if (!rows.some(caller.takes)) {
-          yield* deleteRows(claimed);
+          yield* finish;
           return undefined;
         }
         sending.add(commandId);
@@ -897,18 +923,6 @@ const make = Effect.gen(function* () {
       dispatchMode: { type: "queue_after_active" },
       createdBy: "agent",
       creationSource: "server",
-    });
-    // Kept as a small marker, so a retried launch or send stays one notice. A notice the
-    // orchestrator dropped for a Stop or archive keeps no command id: nothing was sent.
-    const finish = Effect.gen(function* () {
-      const sent = (yield* landedNotices(callerThreadId, [commandId])).size > 0;
-      const now = DateTime.formatIso(yield* DateTime.now);
-      yield* sql`
-        UPDATE thread_completion_watches
-        SET delivered_at = ${now}, notice_json = NULL
-          ${sent ? sql`` : sql`, delivery_command_id = NULL`}
-        WHERE delivered_at IS NULL AND ${claimed}
-      `;
     });
     return yield* dispatched.pipe(
       Effect.as(true),
@@ -1000,7 +1014,7 @@ const make = Effect.gen(function* () {
         if (row.notice === null) {
           if (!(yield* callerTakes(row.callerThreadId, [row])).takes(row)) {
             const unsent = sql`${keyIs(row)} AND delivery_command_id IS NULL`;
-            yield* lockFor(row.callerThreadId)(deleteRows(unsent));
+            yield* lockFor(row.callerThreadId)(closeRows(unsent));
             return;
           }
           const seen = yield* look(row, FOLLOW_WAIT_MS);
@@ -1082,15 +1096,16 @@ const make = Effect.gen(function* () {
 
   const watch: ThreadCompletionWatches["Service"]["watch"] = Effect.fn(
     "ThreadCompletionWatches.watch",
-  )(function* (scope, target, taskId) {
+  )(function* (scope, target, options) {
     const { callerThreadId, callerRunId, callerSequence } = yield* callerOf(scope, target);
     return yield* Effect.gen(function* () {
+      const taskId = options?.taskId;
       const owed =
         taskId === undefined ? undefined : yield* ownTaskWake(callerThreadId, target, taskId);
       if (owed !== undefined) return owed;
       const createdAt = DateTime.formatIso(yield* DateTime.now);
       const key = { ...target, callerThreadId };
-      // A retried launch or send names a run already watched, maybe already delivered: kept as is.
+      // A retried launch or send names a run already watched, maybe already closed: kept as is.
       const [row] = yield* lockFor(callerThreadId)(
         sql`
           INSERT INTO thread_completion_watches (
@@ -1101,7 +1116,14 @@ const make = Effect.gen(function* () {
             ${callerThreadId}, ${target.environmentId}, ${target.threadId}, ${target.runId},
             ${callerRunId}, ${callerSequence}, ${createdAt}
           )
-          ON CONFLICT DO NOTHING
+          ON CONFLICT ${
+            options?.again === true
+              ? sql`(caller_thread_id, environment_id, thread_id, run_id) DO UPDATE
+                  SET delivered_at = NULL, caller_run_id = excluded.caller_run_id,
+                    caller_sequence = excluded.caller_sequence
+                  WHERE delivered_at IS NOT NULL AND delivery_command_id IS NULL`
+              : sql`DO NOTHING`
+          }
         `.pipe(
           Effect.andThen(
             sql<{ readonly delivered: number; readonly deliveryCommandId: string | null }>`
@@ -1138,7 +1160,7 @@ const make = Effect.gen(function* () {
     ).pipe(storageFailure);
     if (seen.state === "settled") return seen;
     if (seen.state === "gone") return yield* notifyFailure(`Nothing to watch: ${seen.reason}`);
-    return yield* watch(scope, target);
+    return yield* watch(scope, target, { again: true });
   });
 
   const cancel: ThreadCompletionWatches["Service"]["cancel"] = Effect.fn(
@@ -1174,7 +1196,7 @@ const make = Effect.gen(function* () {
           else if (commandId !== null && landed.has(noticeMessageId(commandId))) sent += 1;
           else {
             cancelled += 1;
-            yield* deleteRows(keyIs(row));
+            yield* closeRows(keyIs(row));
             // Only a follower yet to report is stopped: one past that may be sending other notices.
             if (row.notice === null) yield* FiberMap.remove(followers, keyOf(row));
           }

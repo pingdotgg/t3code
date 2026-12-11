@@ -3738,12 +3738,13 @@ const make = Effect.gen(function* () {
                     ),
                   );
               }
-              const projection = yield* loadThreadRecords(threadId, ["runs"]);
-              // A retry names the run its prompt started, not whatever ran on the thread since.
-              const run =
-                initialMessage === undefined
-                  ? undefined
-                  : projection.runs.find((run) => run.userMessageId === initialMessage.messageId);
+              // A retry names the run its prompt started, even one a steer restarted since.
+              const projection = yield* loadThreadRecords(
+                threadId,
+                ["runs"],
+                initialMessage && { runForMessageId: initialMessage.messageId },
+              );
+              const run = initialMessage === undefined ? undefined : projection.runs[0];
               yield* threadManagement
                 .dispatch({
                   type: "thread.created.record",
