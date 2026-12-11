@@ -74,11 +74,12 @@ const watch = Effect.gen(function* () {
   const store = yield* SlackStore;
   const queue = yield* Stream.toQueue(store.changes, { capacity: "unbounded" });
   yield* Effect.yieldNow;
-  const next = (count: number) =>
-    Effect.all(Array.from({ length: count }, () => Queue.take(queue)));
+  // The change stream never ends, so a Done here is a bug in the test.
+  const take = Queue.take(queue).pipe(Effect.orDie);
+  const next = (count: number) => Effect.all(Array.from({ length: count }, () => take));
   const nothingBeforeMarker = Effect.gen(function* () {
     yield* store.upsertPeople([person("MARKER")]);
-    assert.deepEqual(yield* Queue.take(queue), { _tag: "People" });
+    assert.deepEqual(yield* take, { _tag: "People" });
   });
   return { store, next, nothingBeforeMarker };
 });
@@ -256,12 +257,12 @@ test("publishes nothing when a message is written again with the same content", 
 test("publishes nothing and stores nothing when a batch fails", () =>
   Effect.gen(function* () {
     const { store, nothingBeforeMarker } = yield* watch;
-    const failure = yield* Effect.flip(
-      store.upsertMessages([
+    const failure = yield* store
+      .upsertMessages([
         message({ ts: "1700000001.000001" }),
         message({ ts: "1700000002.000001", fetchedAt: Number.NaN }),
-      ]),
-    );
+      ])
+      .pipe(Effect.flip, Effect.orDie);
 
     assert.strictEqual(failure._tag, "PersistenceSqlError");
     assert.deepEqual(yield* store.messages({ channelId: "C1", threadTs: null, limit: 10 }), []);
