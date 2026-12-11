@@ -9232,11 +9232,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
               if (!(yield* drain())) return;
               // The coordinator sends no more frames; wait out the transcript flush before using the excerpt.
+              // A reused reply waits without an excerpt too: only its transcript carries the closing block.
               const waitLeft = flushWindowLeft(lastReadAt);
               if (
                 input.coordinator.task.status !== "running" &&
                 awaitingReply() &&
-                member.result !== undefined &&
+                (member.result !== undefined || !ownsTranscript) &&
                 waitLeft > 0
               ) {
                 yield* Effect.sleep(waitLeft);
@@ -9281,12 +9282,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
             }
 
+            // A reused reply is final only at its turn end, so a block written after this read is still taken.
             const finalTranscriptRead =
               (!restarted && previous?.finalTranscriptRead === true) ||
               (readTranscript &&
                 transcriptRead &&
                 transcriptDrained &&
                 textShown &&
+                (ownsTranscript || turnEnded) &&
                 input.coordinator.task.status !== "running");
             yield* Ref.update(workflowMemberStates, (current) =>
               new Map(current).set(memberKey, {
