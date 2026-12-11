@@ -623,8 +623,11 @@ function QueuedMessage(props: {
                 }}
               />
             }
-            label={props.thumbnails.map((image) => image.name).join("\n")}
-            className="whitespace-pre-wrap"
+            label={
+              <span className="whitespace-pre-wrap">
+                {props.thumbnails.map((image) => image.name).join("\n")}
+              </span>
+            }
           >
             <span className="size-5 shrink-0 overflow-hidden rounded-sm border border-border/70 bg-background">
               {thumbnail.previewUrl ? (
