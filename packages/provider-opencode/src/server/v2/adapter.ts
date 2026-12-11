@@ -745,6 +745,7 @@ const whileAlive = <A, E, R>(
   processExit === undefined
     ? effect
     : effect.pipe(
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- the race with processExit below ends it
         Effect.retry(OWNED_RECOVERY_RETRY),
         Effect.raceFirst(
           processExit.pipe(Effect.andThen(Effect.fail(new OpenCode2ServerExitedError()))),
@@ -865,6 +866,16 @@ const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["s
         hasSubagents: turn.usedSubagents,
       };
 };
+
+const stepTokenUsage = (step: Tokens, maxTokens: number | undefined, updatedAt: DateTime.Utc) => ({
+  usedTokens: step.input + step.cache.read + step.cache.write + step.output,
+  maxTokens: maxTokens ?? null,
+  inputTokens: step.input + step.cache.read + step.cache.write,
+  cachedInputTokens: step.cache.read,
+  outputTokens: step.output,
+  reasoningOutputTokens: step.reasoning,
+  updatedAt: DateTime.formatIso(updatedAt),
+});
 
 export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
   const server = yield* OpenCode2Server.OpenCode2Server;
@@ -2528,18 +2539,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         turnTokenUsage: turnTokenUsage(turn, terminal.status),
         ...(lastStep === undefined
           ? {}
-          : {
-              tokenUsage: {
-                usedTokens:
-                  lastStep.input + lastStep.cache.read + lastStep.cache.write + lastStep.output,
-                maxTokens: window ?? null,
-                inputTokens: lastStep.input + lastStep.cache.read + lastStep.cache.write,
-                cachedInputTokens: lastStep.cache.read,
-                outputTokens: lastStep.output,
-                reasoningOutputTokens: lastStep.reasoning,
-                updatedAt: DateTime.formatIso(completedAt),
-              },
-            }),
+          : { tokenUsage: stepTokenUsage(lastStep, window, completedAt) }),
       });
       // Subagent turns are runless; their calls own settlement.
       if (state.subagent !== undefined) {
@@ -3120,7 +3120,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.usage.cacheWrite += tokens.cache.write;
           turn.usage.output += tokens.output + tokens.reasoning;
           turn.usage.reasoning += tokens.reasoning;
-          return;
+          // A long turn, like a subagent's only one, would otherwise show no context usage until it ends.
+          return yield* emitProviderTurn(turn, {
+            ...turn.providerTurn,
+            tokenUsage: stepTokenUsage(
+              tokens,
+              windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model),
+              yield* DateTime.now,
+            ),
+          });
         }
         case "session.retry.scheduled":
           return yield* updateRetry(state, turn, event.data, event.data.at - event.created);
@@ -5765,6 +5773,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               })
               .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT), Effect.ignore({ log: true }));
           }
+          const hasFormAnswer =
+            answers !== undefined && decision !== "decline" && decision !== "cancel";
           const delivered = yield* native.type === "permission"
             ? deliver(
                 client.permission
@@ -5777,7 +5787,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   .pipe(Effect.catchTags(permissionGone)),
               )
             : deliver(
-                (answers === undefined || decision === "decline" || decision === "cancel"
+                (!hasFormAnswer
                   ? client.session.form.cancel({
                       sessionID: entry.sessionId,
                       formID: Form.ID.make(native.id),
@@ -5792,7 +5802,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 ).pipe(Effect.catchTags(formGone)),
               );
           yield* forgetRequest(entry);
-          if (!delivered) yield* abandonRequest(asker, "answer not delivered");
+          if (!delivered) {
+            yield* abandonRequest(asker, "answer not delivered");
+            if (native.type === "form" && hasFormAnswer) {
+              return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
+                driver,
+                requestId: requestInput.requestId,
+              });
+            }
+          }
         },
         (effect, requestInput) =>
           effect.pipe(

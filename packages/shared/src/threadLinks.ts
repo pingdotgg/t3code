@@ -65,13 +65,16 @@ const titleChars = (forbidden: string) =>
 const LINK_TITLE = String.raw`(?:"${titleChars('"')}"|'${titleChars("'")}'|\(${titleChars("()")}\))`;
 const TITLE_SEPARATOR = String.raw`(?=[ \t\r\n])${DESTINATION_PADDING}`;
 const LINK_TITLE_END = new RegExp(`^${TITLE_SEPARATOR}${LINK_TITLE}${DESTINATION_END}`);
+// GFM autolinks drop these after a URL, so a `?` followed only by them ends a sentence.
+const TRAILING_PUNCTUATION = String.raw`?!.,:;*_~'")`;
 const LINK_PATTERNS = [
   String.raw`\[(?<label>${LABEL})\]\(${DESTINATION_PADDING}${THREAD_DESTINATION}`,
   // A bare destination is read by readDestination, which balances nested parentheses and escapes.
   String.raw`\[${LABEL}\]\((?:${DESTINATION_PADDING}(?:<[^<>\r\n]*>(?:${TITLE_SEPARATOR}${LINK_TITLE})?${DESTINATION_END}|${LINK_TITLE}${DESTINATION_END}|(?<siteHref>(?=[^\s)])))|${DESTINATION_END})`,
   String.raw`<(?<autolink>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>`,
-  // After a URL character the hosted link is part of a longer URL, such as a redirect target.
-  String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?<bare>${HOSTED_LINK})(?!\.*[\w%/?#-])`,
+  // After a URL character the hosted link is part of a longer URL, such as a redirect target. Before
+  // one, even past trailing punctuation or an entity GFM drops, the URL runs on past the thread ID.
+  String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?<bare>${HOSTED_LINK})(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$-]|&(?![A-Za-z]+;)))`,
 ].join("|");
 const THREAD_LINK = new RegExp(`${ESCAPED_CHARACTER}|${LINK_PATTERNS}`, "gm");
 const THREAD_LINK_OUTSIDE_CODE = new RegExp(
@@ -289,7 +292,7 @@ const linkLabel = (label: string | undefined) =>
   label
     ?.replace(/\s+/g, " ")
     .trim()
-    .replace(/[[\]\\*_`~<&]/g, (character, index: number, text: string) =>
+    .replace(/[[\]\\*_`~<&|$]/g, (character, index: number, text: string) =>
       UNFINISHED_DRIVE_PATH.test(text.slice(text.lastIndexOf(" ", index) + 1, index))
         ? `&#${character.charCodeAt(0)};`
         : `\\${character}`,
@@ -434,8 +437,7 @@ const HTML_TAG_SCAN = new RegExp(
   "gm",
 );
 
-// Masks whole tags, keeping offsets and line breaks. `;` is not a URL character to `bare`, so a
-// bare URL touching a masked tag still matches.
+// Masks whole tags, keeping offsets, line breaks, and the `<` that ends a bare URL touching one.
 function maskHtmlTags(markdown: string) {
   if (!/<[A-Za-z][A-Za-z0-9-]*\s/.test(markdown)) return markdown;
   const pattern = new RegExp(HTML_TAG_SCAN);
@@ -452,7 +454,7 @@ function maskHtmlTags(markdown: string) {
       const spanEnd = findCodeSpanEnd(markdown, match.index, ticks.length, lines, lineIndex);
       if (spanEnd !== -1) pattern.lastIndex = spanEnd;
     } else if (match[0].startsWith("<") && (match[0].includes("`") || hasThreadLinks(match[0]))) {
-      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, ";");
+      masked += markdown.slice(cursor, match.index) + match[0].replace(/(?!^)[^\r\n]/g, ";");
       cursor = pattern.lastIndex;
     }
   }

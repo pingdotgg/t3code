@@ -7,7 +7,9 @@ import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/e
 import {
   findMessagePhrase,
   findSearchTokenRanges,
+  isMessagePhraseMatch,
   isMessageWordAt,
+  isMessageWordStartAt,
   messageSearchTokens,
 } from "@t3tools/shared/paletteSearch";
 import { create } from "zustand";
@@ -189,25 +191,26 @@ export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boole
 
 /**
  * The find a message search result opens, on the snippet's hit: the whole query
- * when the snippet holds it as typed ("vp run dev"), else its longest word
+ * when the snippet holds it as typed ("vp run dev"), else its longest word in the snippet
  * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café").
  */
 export function findForMessageMatch(
-  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId">,
+  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "quality">,
   query: string,
 ): PendingThreadFind {
-  const { snippet, messageId } = match;
-  const word =
-    messageSearchTokens(query).long.reduce(
-      (longest, token) => (token.length > longest.length ? token : longest),
-      "",
-    ) || query;
+  const { snippet, messageId, quality } = match;
+  // The snippet collapses paragraph breaks, which find does not search across.
+  const together = quality === undefined || isMessagePhraseMatch(quality);
+  const tokens = messageSearchTokens(query);
+  const long = tokens.long.toSorted((a, b) => b.length - a.length);
+  const word = long.find((token) => findSearchTokenRanges(snippet, token)[0]) ?? long[0] ?? query;
   const words = findSearchTokenRanges(snippet, word);
   const shown =
-    (messageSearchTokens(query).exact ? findSearchTokenRanges(snippet, query)[0] : undefined) ??
-    findMessagePhrase(snippet, query) ??
-    // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria" or "decafe".
+    (tokens.exact ? findSearchTokenRanges(snippet, query)[0] : undefined) ??
+    (together ? findMessagePhrase(snippet, query) : null) ??
+    // As search ranked it: a whole word ("Café"), then a word start ("Cafeteria"), then "decafe".
     words.find((range) => isMessageWordAt(snippet, range)) ??
+    words.find((range) => isMessageWordStartAt(snippet, range)) ??
     words[0];
   if (!shown)
     return { query: word, ...(messageId ? { start: { entryId: messageId, occurrence: 0 } } : {}) };

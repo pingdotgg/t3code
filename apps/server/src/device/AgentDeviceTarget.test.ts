@@ -267,7 +267,11 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
           ],
           { env: { ...process.env, AGENT_DEVICE_DAEMON_BASE_URL: "http://wrong-host" } },
         ).then((result) => JSON.parse(result.stdout));
-      expect(yield* Effect.promise(() => Promise.all(files.map(invoke)))).toEqual([
+      expect(
+        yield* Effect.forEach(files, (file) => Effect.promise(() => invoke(file)), {
+          concurrency: "unbounded",
+        }),
+      ).toEqual([
         { daemonBaseUrl: `http://127.0.0.1:${ports[0]}`, daemonAuthToken: "token-0" },
         { daemonBaseUrl: `http://127.0.0.1:${ports[1]}`, daemonAuthToken: "token-1" },
       ]);
