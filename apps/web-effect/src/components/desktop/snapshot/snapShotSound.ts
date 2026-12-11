@@ -6,8 +6,10 @@ import * as Stream from "effect/Stream";
 
 import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
 import type { SnapShotArrival } from "../../../services/desktop/SnapShots.ts";
-import clickUrl from "./assets/snap-shot-click.mp3";
-import whooshUrl from "./assets/snap-shot-whoosh.mp3";
+
+// Emit as external assets via URL rather than inlining ~28 KB of base64 audio into boot JS.
+const clickUrl = new URL("./assets/snap-shot-click.mp3", import.meta.url).href;
+const whooshUrl = new URL("./assets/snap-shot-whoosh.mp3", import.meta.url).href;
 
 /** apps/web's playSnapShotSound: plays a capture sound once, ignoring a refused autoplay. */
 const playSnapShotSound = (sound: SnapShotSound) =>

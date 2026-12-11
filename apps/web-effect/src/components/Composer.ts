@@ -4131,22 +4131,30 @@ const ComposerDef = Html.component({
     },
   },
   queries: {
-    settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    settings: {
+      query: LiveClientSettings,
+      args: ({ props }) => (props.onScreen === false ? undefined : {}),
+      restore: false,
+    },
     // apps/web's autoUpdateEnvironments: only while load balancing picks a draft's machine.
     updateMachines: {
       query: LiveUpdateMachines,
       args: ({ props }) =>
-        (props.autoBalanceUpdateEnvironments ?? []).length > 0 ? {} : undefined,
+        props.onScreen !== false && (props.autoBalanceUpdateEnvironments ?? []).length > 0
+          ? {}
+          : undefined,
       restore: false,
     },
     catalog: {
       query: LiveComposerCatalog,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
+      args: ({ props }) =>
+        props.onScreen === false ? undefined : { environmentId: props.environmentId },
       restore: false,
     },
     notices: {
       query: LiveComposerNotices,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
+      args: ({ props }) =>
+        props.onScreen === false ? undefined : { environmentId: props.environmentId },
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? ComposerMessage.ChangedNotices() : undefined,
@@ -4155,7 +4163,8 @@ const ComposerDef = Html.component({
     serverConfig: {
       query: LiveServerConfig,
       args: ({ model, props }) =>
-        model.usageLimits !== null || model.draft.trimStart().startsWith("/")
+        props.onScreen !== false &&
+        (model.usageLimits !== null || model.draft.trimStart().startsWith("/"))
           ? { environmentId: props.environmentId }
           : undefined,
       restore: false,
@@ -4164,8 +4173,10 @@ const ComposerDef = Html.component({
     environments: {
       query: LiveMentionableEnvironments,
       args: ({ model, props }) =>
-        activeTrigger(model.draft, model.cursor, model.dismissedTrigger, model.caretClosedTrigger)
-          ?.kind === "path" || model.annotations.some((record) => record.kind === "environment")
+        props.onScreen !== false &&
+        (activeTrigger(model.draft, model.cursor, model.dismissedTrigger, model.caretClosedTrigger)
+          ?.kind === "path" ||
+          model.annotations.some((record) => record.kind === "environment"))
           ? { environmentId: props.environmentId }
           : undefined,
       restore: false,
@@ -4175,6 +4186,7 @@ const ComposerDef = Html.component({
     runtimeModeLimits: {
       query: GetProviderRuntimeModeLimits,
       args: ({ model, props }) =>
+        props.onScreen !== false &&
         props.cwd.length > 0 &&
         (effectiveRuntimeMode(model, props) === "full-access" ||
           model.panel === "runtime" ||
@@ -4188,6 +4200,7 @@ const ComposerDef = Html.component({
       query: ListMentionablePullRequests,
       debounce: "180 millis",
       args: ({ model, props }) => {
+        if (props.onScreen === false) return undefined;
         const trigger = activeTrigger(
           model.draft,
           model.cursor,
@@ -9406,6 +9419,7 @@ export const ComposerNoDeps = ComposerDef.make({
   },
   subscriptions: ({ props, model: stored, queries }) => {
     const model = withData(stored, queries);
+    const onScreen = props.onScreen !== false;
     return [
       persistDraftContext(model.replacing === null ? storageKeyOf(props) : null, {
         annotations: model.annotations,
@@ -9463,7 +9477,9 @@ export const ComposerNoDeps = ComposerDef.make({
         Subscription.make("question-arrival", props.pendingQuestion.requestId, (requestId) =>
           Stream.succeed(ComposerMessage.ArrivedQuestion({ requestId })),
         ),
+      // Only hold incoming questions while a turn is running or a question is already pending/held.
       model.typingEdits > 0 &&
+        (props.isRunning || props.pendingQuestion != null || model.heldQuestion !== null) &&
         Subscription.make("typing-idle", String(model.typingEdits), () =>
           Stream.fromEffect(
             Effect.sleep(TYPING_IDLE).pipe(Effect.as(ComposerMessage.ElapsedTypingIdle())),
@@ -9487,8 +9503,8 @@ export const ComposerNoDeps = ComposerDef.make({
             ),
           ),
       ),
-      // apps/web's SnapShotCoordinator: desktop window captures land in the main draft, not a side chat pane's.
-      props.sideChat !== true && Subscription.make("snap-shots", snapShotMessages),
+      // apps/web's SnapShotCoordinator: desktop window captures land in the active main draft.
+      onScreen && props.sideChat !== true && Subscription.make("snap-shots", snapShotMessages),
       props.threadId !== undefined &&
         Subscription.make("preview-deliveries", props.threadId, (threadId) =>
           Stream.unwrap(
@@ -9739,9 +9755,10 @@ export const ComposerNoDeps = ComposerDef.make({
           }),
         ),
       // Tailwind's `max-sm`, which apps/web's useMediaQuery reads.
-      HtmlSubscription.onMediaQuery("(width < 40rem)", (mobile) =>
-        ComposerMessage.ChangedMobileViewport({ mobile }),
-      ),
+      onScreen &&
+        HtmlSubscription.onMediaQuery("(width < 40rem)", (mobile) =>
+          ComposerMessage.ChangedMobileViewport({ mobile }),
+        ),
       // A window has one blur listener per instance, so a held restore key, dictation chord and
       // alternate modifier all let go through one message.
       (model.holdingRestoreKey || model.voicePress !== null || model.alternateHeld) &&
@@ -9769,7 +9786,7 @@ export const ComposerNoDeps = ComposerDef.make({
         ),
       model.voiceSetup?.step === "microphone" &&
         Subscription.make("voice-microphone-changes", microphoneChanges),
-      Subscription.make("voice-destination", voiceDestinationChanges),
+      onScreen && Subscription.make("voice-destination", voiceDestinationChanges),
       model.attachments.some((attachment) => attachment.type === "image") &&
         Subscription.make(
           "image-drawings",
@@ -9822,10 +9839,12 @@ export const ComposerNoDeps = ComposerDef.make({
         : previewFileSubscriptions(props.previewFiles, previewFileTarget(stored, props))),
       // apps/web reads the composer for every chat shortcut, and the chat's panels for the
       // composer's: each side publishes its part under the chat's scope.
-      ...shortcutScopeSubscriptions(props, composerShortcutValues(model, props)),
+      ...(onScreen ? shortcutScopeSubscriptions(props, composerShortcutValues(model, props)) : []),
     ];
   },
   view: (h, stored) => {
+    // Kept-alive background threads retain Composer's model/draft but skip TipTap + toolbar DOM.
+    if (h.props.onScreen === false) return h.div.attr("data-composer-hidden", "");
     const model = withData(stored, h.queries);
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
@@ -10048,7 +10067,10 @@ export const ComposerNoDeps = ComposerDef.make({
                 open: model.panel === "stash",
                 pulseKey: model.stashPulse,
               }),
-              ReadAloudBar(h, { key: "read-aloud", props: {} }),
+              (Option.getOrNull(AsyncResult.value(h.queries.settings))?.readAloud.provider ??
+                "off") !== "off"
+                ? ReadAloudBar(h, { key: "read-aloud", props: {} })
+                : null,
             )?.key("banners"),
             h.div
               .key("surface")

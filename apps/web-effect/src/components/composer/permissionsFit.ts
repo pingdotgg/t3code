@@ -35,12 +35,14 @@ const naturalWidth = (element: HTMLElement) => {
 };
 
 /** The row's flex items: a `display: contents` wrapper (a keyed model picker) lays out its children. */
-const laidOutChildren = (element: Element): ReadonlyArray<HTMLElement> =>
+const laidOutChildren = (element: Element, readStyle: boolean): ReadonlyArray<HTMLElement> =>
   [...element.children].flatMap((child) =>
     !(child instanceof HTMLElement)
       ? []
-      : getComputedStyle(child).display === "contents"
-        ? laidOutChildren(child)
+      : child.classList.contains("contents") ||
+          child.style.display === "contents" ||
+          (readStyle && getComputedStyle(child).display === "contents")
+        ? laidOutChildren(child, readStyle)
         : [child],
   );
 
@@ -94,7 +96,7 @@ export const MeasurePermissionsFit = Mount.makeStream(
             const gap = Number.parseFloat(getComputedStyle(node).columnGap) || 0;
             let fixed = 0;
             let count = 0;
-            for (const child of laidOutChildren(node)) {
+            for (const child of laidOutChildren(node, true)) {
               if (child === chip || child === menu) continue;
               const childWidth = naturalWidth(child);
               if (childWidth === 0) continue;
@@ -121,7 +123,7 @@ export const MeasurePermissionsFit = Mount.makeStream(
             resize.disconnect();
             resize.observe(host);
             resize.observe(node);
-            for (const child of laidOutChildren(node)) resize.observe(child);
+            for (const child of laidOutChildren(node, false)) resize.observe(child);
             const label = node.querySelector("[data-chat-provider-model-picker-label]");
             if (label !== null) resize.observe(label);
             const chipLabel = node.querySelector("[data-composer-control-label]");

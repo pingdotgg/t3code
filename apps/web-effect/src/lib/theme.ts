@@ -72,6 +72,8 @@ const storedPaintedTheme = storedJson(
 );
 let contextChips: ContextChips | null = null;
 let applyRequests = 0;
+let lastPaintedSignature: string | null = null;
+let lastPaintedFollowsSystem: boolean | null = null;
 
 const loadContextChips = (): Promise<ContextChips> =>
   contextChips !== null
@@ -172,6 +174,33 @@ function paintTheme(
 ): void {
   const root = document.documentElement;
   const variables: Record<string, string> = {};
+  if (themeId !== null) {
+    for (const [role, variable] of Object.entries(APP_THEME_VARIABLES) as Array<
+      [ThemeColorRole, string]
+    >) {
+      const value = colors[role];
+      if (value !== undefined) variables[variable] = value;
+    }
+  }
+  for (const [variable, value] of Object.entries(chips)) {
+    variables[variable] = value;
+  }
+  const signature = JSON.stringify({ appearance, themeId, syntax: syntax ?? null, variables });
+  const rootMatches =
+    root.classList.contains(appearance) &&
+    (root.dataset.themeId ?? null) === themeId &&
+    root.style.colorScheme === appearance;
+  // Startup paints before mount and again once settings arrive; skip redundant full-document recalcs.
+  if (lastPaintedSignature === signature && rootMatches) {
+    if (lastPaintedFollowsSystem !== followsSystem) {
+      lastPaintedFollowsSystem = followsSystem;
+      storedPaintedTheme.write({ appearance, themeId, followsSystem, variables });
+    }
+    return;
+  }
+  lastPaintedSignature = signature;
+  lastPaintedFollowsSystem = followsSystem;
+
   // apps/web's applyTheme: a switch repaints at once instead of animating every transition.
   root.classList.add("no-transitions");
   root.classList.toggle("dark", appearance === "dark");
@@ -190,15 +219,11 @@ function paintTheme(
     >) {
       const value = colors[role];
       if (value === undefined) root.style.removeProperty(variable);
-      else {
-        root.style.setProperty(variable, value);
-        variables[variable] = value;
-      }
+      else root.style.setProperty(variable, value);
     }
   }
   for (const [variable, value] of Object.entries(chips)) {
     root.style.setProperty(variable, value);
-    variables[variable] = value;
   }
   syncBrowserChrome();
   void root.offsetHeight;

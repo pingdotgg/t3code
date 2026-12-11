@@ -754,9 +754,6 @@ describe("ThreadView", () => {
 
         const hidden = yield* Story.make(ThreadView, { ...props, onScreen: false });
         hidden
-          .loaded("worktreeSetup", null)
-          .loaded("childInputs", [])
-          .keepPending("config")
           .loaded("thread", snapshot([["m-1", "hello"]]))
           .loaded("settings", DEFAULT_CLIENT_SETTINGS)
           .send(ThreadViewMessage.ResolvedRelatedThread({ threadId: child, open: "side" }))

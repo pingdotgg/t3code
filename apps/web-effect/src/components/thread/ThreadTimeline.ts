@@ -20,8 +20,11 @@ import { ThreadRow } from "../../domain/thread/timeline.ts";
 import {
   assistantShowsMeta,
   formatTime,
-  TimelineRow,
+  needsTimelineRowQueries,
+  SimpleTimelineRowCore,
+  TimelineRowCore,
   TimelineRowEvents,
+  TimelineRowLayers,
   timelineRowEventFields,
 } from "./TimelineRow.ts";
 
@@ -82,6 +85,8 @@ export const ThreadTimelineProps = Schema.Struct({
   scrollContainer: Schema.optional(Schema.String),
   /** Model display names by slug, from the environment's catalog, for model dividers. */
   modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** False while Read Aloud is off so assistant replies skip ReadAloud mounts. */
+  readAloudEnabled: Schema.optional(Schema.Boolean),
 });
 export type ThreadTimelineProps = typeof ThreadTimelineProps.Type;
 
@@ -370,7 +375,8 @@ function row(
 ) {
   const layout = timelineLayout(props.rows);
   const continuesSteer = layout.continuesSteer.has(value.id);
-  return TimelineRow(h, {
+  const RowComponent = needsTimelineRowQueries(value) ? TimelineRowCore : SimpleTimelineRowCore;
+  return RowComponent(h, {
     key: value.id,
     props: {
       row: value,
@@ -393,6 +399,10 @@ function row(
       // Only a model divider reads them, so a catalog change re-renders no other row.
       ...(value._tag === "Divider" && value.models !== undefined && props.modelNames !== undefined
         ? { modelNames: props.modelNames }
+        : {}),
+      // Only an assistant reply mounts ReadAloud controls.
+      ...(value._tag === "AssistantMessage" && props.readAloudEnabled === false
+        ? { readAloudEnabled: false }
         : {}),
       ...(continuesSteer ? { continuesSteer: true } : {}),
       ...(layout.groupedWithNext.has(value.id) ? { groupedWithNext: true } : {}),
@@ -911,7 +921,7 @@ export const ThreadTimeline = Html.component({
       );
     },
   })
-  .pipe(Component.provide(LoadThreadFindText.layer));
+  .pipe(Component.provide([LoadThreadFindText.layer, ...TimelineRowLayers]));
 
 function historyDivider(
   h: H,

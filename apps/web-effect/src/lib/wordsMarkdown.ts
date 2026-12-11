@@ -45,7 +45,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 
@@ -152,7 +151,7 @@ const HIGHLIGHT_THEMES = {
 } as const;
 
 const highlightedHtmlCache = new Map<string, string>();
-const MAX_HIGHLIGHT_CACHE = 400;
+const MAX_HIGHLIGHT_CACHE = 600;
 
 function ensureWordsInitialized(): boolean {
   if (wordsInitialized) return true;
@@ -225,7 +224,7 @@ function tagSpeechMath(node: HTMLElement, markdown: string) {
 
 // A virtualized row remounts as it scrolls back in; its markdown is parsed and sanitized once.
 const renderedHtmlCache = new Map<string, string>();
-const MAX_RENDERED_CACHE = 300;
+const MAX_RENDERED_CACHE = 600;
 
 /**
  * `sourcePositions` adds Words' `data-sourcepos`, which editable task lists read. `userMessage`
@@ -494,6 +493,13 @@ function getPierreHighlighter(language: string): Effect.Effect<
   );
 }
 
+function sanitizeHighlightedHtml(shikiHtml: string): string {
+  return DOMPurify.sanitize(shikiHtml, {
+    USE_PROFILES: { html: true },
+    ADD_ATTR: ["style", "class", "tabindex"],
+  });
+}
+
 /** Highlights `pre` now when its colours are cached or its language's highlighter has loaded. */
 function highlightCodeElementNow(
   pre: HTMLPreElement,
@@ -515,7 +521,9 @@ function highlightCodeElementNow(
   const themeName = resolveSyntaxThemeName(loaded.diffs, theme, HIGHLIGHT_THEMES[theme]);
   let html: string;
   try {
-    html = loaded.highlighter.codeToHtml(code, { lang: loaded.lang, theme: themeName });
+    html = sanitizeHighlightedHtml(
+      loaded.highlighter.codeToHtml(code, { lang: loaded.lang, theme: themeName }),
+    );
   } catch {
     return false;
   }
@@ -564,7 +572,9 @@ function highlightCodeElement(
   return getPierreHighlighter(lang).pipe(
     Effect.map(({ diffs, highlighter, lang: resolvedLang }) => {
       const themeName = resolveSyntaxThemeName(diffs, theme, HIGHLIGHT_THEMES[theme]);
-      const html = highlighter.codeToHtml(code, { lang: resolvedLang, theme: themeName });
+      const html = sanitizeHighlightedHtml(
+        highlighter.codeToHtml(code, { lang: resolvedLang, theme: themeName }),
+      );
       // Until the syntax palette loads, the base palette's HTML is cached under its own name.
       return { html, cacheKey: `${themeName}:${lang}:${code}` };
     }),
@@ -594,13 +604,13 @@ interface CodeFrameInput {
   readonly isStale: () => boolean;
 }
 
-function applyHighlightedHtml(pre: HTMLPreElement, shikiHtml: string, frame: CodeFrameInput): void {
-  const sanitized = DOMPurify.sanitize(shikiHtml, {
-    USE_PROFILES: { html: true },
-    ADD_ATTR: ["style", "class", "tabindex"],
-  });
+function applyHighlightedHtml(
+  pre: HTMLPreElement,
+  sanitizedHtml: string,
+  frame: CodeFrameInput,
+): void {
   const template = document.createElement("template");
-  template.innerHTML = sanitized;
+  template.innerHTML = sanitizedHtml;
   const highlightedPre = template.content.querySelector("pre");
   if (!highlightedPre) return;
   highlightedPre.classList.add("t3-highlights-pre");
@@ -657,13 +667,16 @@ const LANGUAGE_EXTENSIONS: Readonly<Record<string, string>> = {
   typescript: "ts",
   yaml: "yml",
 };
-const GENERIC_ICON_STYLE = fileTypeIconStyle("file.t3-no-such-language");
+let genericIconStyle: string | null | undefined;
 
 /** The language's Pierre icon, or null where Pierre only has the generic file icon. */
 function languageIconStyle(lang: string): string | null {
   const name = lang === "dockerfile" ? "Dockerfile" : `file.${LANGUAGE_EXTENSIONS[lang] ?? lang}`;
   const style = fileTypeIconStyle(name);
-  return style === GENERIC_ICON_STYLE ? null : style;
+  if (genericIconStyle === undefined) {
+    genericIconStyle = fileTypeIconStyle("file.t3-no-such-language");
+  }
+  return style === genericIconStyle ? null : style;
 }
 
 /** apps/web MarkdownCodeBlockFrame: a language header with icon actions above the code. */
@@ -1435,8 +1448,12 @@ function fileChips(node: HTMLElement, cwd: string | undefined, mode: ChipMode, r
  * `<li>`, loose ones in its first `<p>`) drops its bullet for the checkbox, which stays read-only
  * unless `editable` names the source: then it records its `[ ]` marker's offset for a toggle.
  */
-function taskLists(node: HTMLElement, editable: { markdown: string; resolve: M } | null) {
+function taskLists(
+  node: HTMLElement,
+  editable: { markdown: string; resolve: M } | null,
+): Array<{ readonly input: HTMLInputElement; readonly offset: number }> {
   const offsetOf = editable === null ? null : utf16Offsets(editable.markdown);
+  const pending: Array<{ readonly input: HTMLInputElement; readonly offset: number }> = [];
   for (const input of node.querySelectorAll<HTMLInputElement>(
     "li > input, li > p:first-child > input",
   )) {
@@ -1449,19 +1466,12 @@ function taskLists(node: HTMLElement, editable: { markdown: string; resolve: M }
     item.classList.add("task-list-item");
     item.parentElement?.classList.add("contains-task-list");
     const start = Number(item.getAttribute("data-sourcepos")?.split("-")[0]);
-    const marker =
-      editable === null || offsetOf === null || !Number.isSafeInteger(start)
-        ? null
-        : taskListMarkerOffset(editable.markdown, offsetOf(start));
-    if (editable === null || marker === null) {
-      input.disabled = true;
-      continue;
+    input.disabled = true;
+    if (editable !== null && offsetOf !== null && Number.isSafeInteger(start)) {
+      pending.push({ input, offset: offsetOf(start) });
     }
-    input.disabled = false;
-    input.name = "markdown-task";
-    input.setAttribute("aria-label", editable.resolve(msg("Toggle task")));
-    input.dataset.taskMarker = String(marker);
   }
+  return pending;
 }
 
 interface RenderHandlers {
@@ -1535,7 +1545,10 @@ function renderMarkdown(
     }
     fileChips(node, input.cwd, handlers.chips, resolve);
     decorateLinks(node, input, resolve);
-    taskLists(node, input.editableTasks === true ? { markdown: input.markdown, resolve } : null);
+    const pendingTasks = taskLists(
+      node,
+      input.editableTasks === true ? { markdown: input.markdown, resolve } : null,
+    );
     for (const table of node.querySelectorAll("table")) {
       tableFrame(table, resolve, handlers.onTableCopy);
     }
@@ -1552,13 +1565,36 @@ function renderMarkdown(
         blocks.push({ pre, code });
       }
     }
-    return blocks;
+    return { blocks, pendingTasks };
   })();
-  return Effect.forEach(
-    blocks,
-    ({ pre, code }) =>
-      highlightCodeElement(pre, code, input.theme, isStale, resolve, handlers.onRun),
-    { concurrency: "unbounded", discard: true },
+  const enableTasks =
+    blocks.pendingTasks.length === 0
+      ? Effect.void
+      : Effect.promise(() => import("@t3tools/shared/markdownTaskEdits")).pipe(
+          Effect.tap(({ taskListMarkerOffset }) =>
+            Effect.sync(() => {
+              if (isStale()) return;
+              for (const { input: checkbox, offset } of blocks.pendingTasks) {
+                const marker = taskListMarkerOffset(input.markdown, offset);
+                if (marker === null) continue;
+                checkbox.disabled = false;
+                checkbox.name = "markdown-task";
+                checkbox.setAttribute("aria-label", resolve(msg("Toggle task")));
+                checkbox.dataset.taskMarker = String(marker);
+              }
+            }),
+          ),
+          Effect.asVoid,
+        );
+  return enableTasks.pipe(
+    Effect.andThen(
+      Effect.forEach(
+        blocks.blocks,
+        ({ pre, code }) =>
+          highlightCodeElement(pre, code, input.theme, isStale, resolve, handlers.onRun),
+        { concurrency: "unbounded", discard: true },
+      ),
+    ),
   );
 }
 

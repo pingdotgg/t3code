@@ -942,16 +942,8 @@ export const TrackChatCanvas = Mount.makeStream(
             const width = node.clientWidth;
             // A kept-alive thread in the background measures 0; its last layout stands.
             if (width === 0) return;
-            // Written only on change: the style observer below would otherwise see every write.
-            const write = (name: string, value: string) => {
-              if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
-            };
-            write("--chat-canvas-width", `${width}px`);
             const timeline = node.querySelector<HTMLElement>("[data-thread-timeline]");
-            write(
-              "--chat-timeline-gutter",
-              `${timeline ? (timeline.offsetWidth - timeline.clientWidth) / 2 : 0}px`,
-            );
+            const gutter = timeline ? (timeline.offsetWidth - timeline.clientWidth) / 2 : 0;
             const styles = view.getComputedStyle(node);
             const card = remPx(view, styles.getPropertyValue("--thread-details-panel-width"));
             const pad = remPx(
@@ -970,6 +962,12 @@ export const TrackChatCanvas = Mount.makeStream(
             const below = node.clientHeight - top - 12;
             const tall =
               (Number.isFinite(preview) ? Math.min(below, preview - top - 12) : below) >= 160;
+            // Batch all writes after reads so measuring doesn't force extra layouts.
+            const write = (name: string, value: string) => {
+              if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
+            };
+            write("--chat-canvas-width", `${width}px`);
+            write("--chat-timeline-gutter", `${gutter}px`);
             const key = `${fits}:${tall}`;
             if (key !== reported) {
               reported = key;
@@ -1072,7 +1070,7 @@ export const TrackTimelineNavigation = Mount.makeStream(
           // A selection dragged past the top scrolls with no wheel, key or touch event, so that
           // scroll counts while the mouse button that started the selection is held.
           let mouseHeld = false;
-          let lastTop = scroller.scrollTop;
+          let lastTop = 0;
           const release = () => {
             mouseHeld = false;
           };
@@ -1086,12 +1084,14 @@ export const TrackTimelineNavigation = Mount.makeStream(
             );
           };
           const scrolled = () => {
+            if (!mouseHeld) return;
             const top = scroller.scrollTop;
             if (top < lastTop && selectingText()) navigated();
             lastTop = top;
           };
           const pointer = (event: PointerEvent) => {
             mouseHeld = event.button === 0 && event.pointerType === "mouse";
+            if (mouseHeld) lastTop = scroller.scrollTop;
             const onScrollbar =
               event.target === scroller &&
               scroller.getBoundingClientRect().right - event.clientX <=
@@ -1171,6 +1171,9 @@ export const PrefetchEarlierHistory = Mount.makeStream(
         let args = initial;
         let state = INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE;
         let frame: number | null = null;
+        let pendingType: "scroll" | "sync" | null = null;
+        const canSkipIdleRead = () =>
+          !args.edge.hasEarlier && args.edge.gaps.length === 0 && state.phase === "idle";
         const gapOffset = (seamItemId: string, atEnd: boolean) => {
           const gap = [...scroller.querySelectorAll<HTMLElement>("[data-history-gap]")].find(
             (element) => element.dataset["historyGap"] === seamItemId,
@@ -1184,6 +1187,7 @@ export const PrefetchEarlierHistory = Mount.makeStream(
         };
         const dispatch = (type: "scroll" | "intent-up" | "sync" | "layout-settled") => {
           const { edge } = args;
+          if ((type === "scroll" || type === "sync") && canSkipIdleRead()) return;
           const next = transitionThreadHistoryAutoLoad(state, {
             type,
             viewport: {
@@ -1210,25 +1214,46 @@ export const PrefetchEarlierHistory = Mount.makeStream(
             Queue.offerUnsafe(queue, target.kind === "top" ? null : target.seamItemId);
           }
         };
-        const cancelSettle = () => {
+        const cancelFrame = () => {
           if (frame !== null) cancelAnimationFrame(frame);
           frame = null;
+          pendingType = null;
         };
         // A landed page settles once the list has laid it out, the frame after.
         const settleLater = () => {
-          cancelSettle();
           if (state.phase !== "settling") return;
+          if (frame !== null) cancelAnimationFrame(frame);
+          pendingType = null;
           frame = requestAnimationFrame(() => {
             frame = null;
             if (state.phase === "settling") dispatch("layout-settled");
           });
         };
+        // Reads run in rAF so scroll and prop updates never force layout mid-patch.
+        const scheduleDispatch = (type: "scroll" | "sync") => {
+          if (canSkipIdleRead()) return;
+          if (pendingType === "scroll" && type === "sync") {
+            // Keep scroll priority if both arrive before the next frame.
+          } else {
+            pendingType = type;
+          }
+          if (frame !== null) return;
+          frame = requestAnimationFrame(() => {
+            const nextType = pendingType ?? "sync";
+            frame = null;
+            pendingType = null;
+            dispatch(nextType);
+            settleLater();
+          });
+        };
         const atTop = () => scroller.scrollTop <= 1;
-        const onScroll = () => dispatch("scroll");
+        const onScroll = () => scheduleDispatch("scroll");
         const onWheel = (event: WheelEvent) => {
+          if (canSkipIdleRead()) return;
           if (!event.ctrlKey && event.deltaY < 0 && atTop()) dispatch("intent-up");
         };
         const onKey = (event: KeyboardEvent) => {
+          if (canSkipIdleRead()) return;
           if (scrollsUp(event) && !event.defaultPrevented && atTop()) dispatch("intent-up");
         };
         yield* Effect.acquireRelease(
@@ -1239,27 +1264,22 @@ export const PrefetchEarlierHistory = Mount.makeStream(
           }),
           () =>
             Effect.sync(() => {
-              cancelSettle();
+              cancelFrame();
               scroller.removeEventListener("scroll", onScroll);
               scroller.removeEventListener("wheel", onWheel);
               scroller.ownerDocument.removeEventListener("keydown", onKey);
             }),
         );
         // A frame later, once the new view is laid out, so the mount doesn't force that layout.
-        frame = requestAnimationFrame(() => {
-          frame = null;
-          dispatch("sync");
-          settleLater();
-        });
+        scheduleDispatch("sync");
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
             if (next.threadId !== args.threadId) {
-              cancelSettle();
+              cancelFrame();
               state = transitionThreadHistoryAutoLoad(state, { type: "reset" }).state;
             }
             args = next;
-            dispatch("sync");
-            settleLater();
+            scheduleDispatch("sync");
           }),
         ).pipe(Effect.forkScoped);
       }),

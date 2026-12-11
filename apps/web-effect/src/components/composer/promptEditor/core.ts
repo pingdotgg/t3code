@@ -721,8 +721,13 @@ export function createPromptEditor(
   const richText = initial.richText;
   let pasteAsTextUntil = 0;
 
+  let lastReportedTransaction: Transaction | null = null;
+
   const report = (current: Editor, transaction: Transaction) => {
     if (applying || transaction.getMeta(SILENT_SELECTION_META)) return;
+    // Tiptap fires both onUpdate and onSelectionUpdate for one typing transaction.
+    if (transaction === lastReportedTransaction) return;
+    lastReportedTransaction = transaction;
     const map = serializeEditorDoc(current.state.doc);
     const offset = (position: number) =>
       Math.max(0, Math.min(map.value.length, flatToMarkdown(map, pmToFlat(map, position))));

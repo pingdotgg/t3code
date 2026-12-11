@@ -1,8 +1,9 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 
-import { ThreadView, ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
+import { ThreadView, ThreadViewEvents, ThreadViewInEnv, ThreadViewProps } from "../ThreadView.ts";
 
 const ThreadViewsMessage = UiSchema.TaggedEnum({
   EmittedFromThread: { key: Schema.String, event: ThreadViewEvents },
@@ -11,6 +12,11 @@ const ThreadViewsMessage = UiSchema.TaggedEnum({
 export const ThreadViewsEvents = UiSchema.TaggedEnum({
   EmittedFromThread: { key: Schema.String, event: ThreadViewEvents },
 });
+
+const isPrimaryThread = (
+  primaryEnvironmentId: EnvironmentId | undefined,
+  view: ThreadViewProps | undefined,
+) => primaryEnvironmentId !== undefined && view?.environmentId === primaryEnvironmentId;
 
 /**
  * The recent threads' views, bound and placed hidden so a thread switched away from keeps its
@@ -23,17 +29,33 @@ export const ThreadViews = Html.component({
     /** Each kept thread's props, by `threadKey`. */
     views: Schema.Record(Schema.String, ThreadViewProps),
     shown: Schema.NullOr(Schema.String),
+    /** Threads on the primary environment reuse App's root Env so child layers stay cached. */
+    primaryEnvironmentId: Schema.optional(EnvironmentId),
   }),
   model: Schema.Null,
   message: ThreadViewsMessage,
   events: ThreadViewsEvents,
-  children: ($) => ({
-    threads: Component.childMany(ThreadView, {
-      keys: Object.keys($.props.views),
-      props: (key) => ({ ...$.props.views[key]!, onScreen: key === $.props.shown }),
-      onEmit: (event, key) => ThreadViewsMessage.EmittedFromThread({ key, event }),
-    }),
-  }),
+  children: ($) => {
+    const keys = Object.keys($.props.views);
+    const primaryKeys: Array<string> = [];
+    const remoteKeys: Array<string> = [];
+    for (const key of keys) {
+      if (isPrimaryThread($.props.primaryEnvironmentId, $.props.views[key])) primaryKeys.push(key);
+      else remoteKeys.push(key);
+    }
+    return {
+      primary: Component.childMany(ThreadViewInEnv, {
+        keys: primaryKeys,
+        props: (key) => ({ ...$.props.views[key]!, onScreen: key === $.props.shown }),
+        onEmit: (event, key) => ThreadViewsMessage.EmittedFromThread({ key, event }),
+      }),
+      remote: Component.childMany(ThreadView, {
+        keys: remoteKeys,
+        props: (key) => ({ ...$.props.views[key]!, onScreen: key === $.props.shown }),
+        onEmit: (event, key) => ThreadViewsMessage.EmittedFromThread({ key, event }),
+      }),
+    };
+  },
 }).make({
   init: () => null,
   update: ($, { key, event }) => $.emit(ThreadViewsEvents.EmittedFromThread({ key, event })),
@@ -51,7 +73,11 @@ export const ThreadViews = Html.component({
             // `hidden` also takes it out of the accessibility tree and find-in-page.
             .attr("hidden", key === h.props.shown ? undefined : "")
             .class("contents")
-            .children(h.children.threads(key)),
+            .children(
+              isPrimaryThread(h.props.primaryEnvironmentId, h.props.views[key])
+                ? h.children.primary(key)
+                : h.children.remote(key),
+            ),
         ),
     ),
 });

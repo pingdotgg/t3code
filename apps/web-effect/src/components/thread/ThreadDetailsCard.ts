@@ -14,6 +14,7 @@ import {
   ProjectScript,
   ResolvedKeybindingsConfig,
   RunId,
+  ServerSettings,
   type ScopedThreadRef,
   ThreadIssueLink,
   VcsRef,
@@ -30,6 +31,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
@@ -100,7 +102,7 @@ import {
 import { readDiffSelection } from "../panel/diffSelection.ts";
 import { LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { LiveLinkedThreadOpen, linkedThreadOpenOf } from "./sideThreadOpen.ts";
-import { ScriptIcon } from "../settings/DataProjects.ts";
+import { ScriptIcon } from "../scriptIcon.ts";
 import { EditorIcon, MENU_EDITOR_ICON } from "../editorIcons.ts";
 import {
   detailsActionCause,
@@ -139,7 +141,6 @@ import { RepositoriesSection } from "./details/RepositoriesSection.ts";
 import { ServersSection } from "./details/ServersSection.ts";
 import { TasksSection } from "./details/TasksSection.ts";
 import { DetailsPullRequest, DetailsPullRequestProps } from "./detailsPullRequest.ts";
-import { DetailsScriptEditor, ScriptSettings } from "./detailsScriptEditor.ts";
 import {
   HOVER_REVEAL,
   icon,
@@ -190,6 +191,18 @@ const CommitDialog = Component.lazy("CommitDialog", () =>
 );
 const PublishRepositoryDialog = Component.lazy("PublishRepositoryDialog", () =>
   import("./PublishRepositoryDialog.ts").then((module) => module.PublishRepositoryDialog),
+);
+const DetailsScriptEditor = Component.lazy("DetailsScriptEditor", () =>
+  import("./detailsScriptEditor.ts").then((module) => module.DetailsScriptEditor),
+);
+
+const ScriptSettings = ServerSettings.mapFields(
+  Struct.pick([
+    "defaultProjectScripts",
+    "projectScriptOverrides",
+    "projectSettingsFolded",
+    "projectSettingsOverrides",
+  ]),
 );
 
 // apps/web ThreadDetailsPanel, OpenInPicker, ProjectScriptsControl, BranchToolbar,
@@ -1740,38 +1753,34 @@ export const ThreadDetailsCard = Html.component({
     },
   })
   .pipe(
-    Component.provide(LoadBranchChanges.layer.pipe(Layer.provide(DiffQueries.GitDiffQuery.layer))),
-    Component.provide(RunVcsAction.layer),
-    Component.provide(OpenRemoteEditorUrl.layer),
-    Component.provide(RunGitAction.layer),
-    Component.provide(OpenChangedFile.layer),
-    Component.provide(ExpireGitSuccess.layer),
-    Component.provide(GetGitAccess.layer),
-    Component.provide(SwitchThreadRef.layer),
-    Component.provide(RefreshVcsStatus.layer),
-    Component.provide(FollowBranch.layer),
-    Component.provide(UpdateItemSettings.layer),
-    Component.provide(RunLineageAction.layer),
-    // Built under the thread's environment Layer: each query's args name that same environment,
-    // so the router reaches it whether it is the primary or another.
-    Component.provide(
-      Layer.mergeAll(
-        LiveVcsStatus.layer,
-        LiveServerConfig.layer,
-        LiveRemoteOpen.layer,
-        GetRemoteCapableEditors.layer,
-        LiveClientSettings.layer,
-        LiveThreadRelations.layer,
-        LiveLinkedThreadOpen.layer,
-        LiveThreadFacts.layer,
-        LiveThreadTaskList.layer,
-        LivePreviewServers.layer,
-        GetTaskFolder.layer,
-        ListProjectFolders.layer,
-        LiveShells.layer,
-        LiveProjectTracksFolders.layer,
-      ),
-    ),
+    Component.provide([
+      LoadBranchChanges.layer.pipe(Layer.provide(DiffQueries.GitDiffQuery.layer)),
+      RunVcsAction.layer,
+      OpenRemoteEditorUrl.layer,
+      RunGitAction.layer,
+      OpenChangedFile.layer,
+      ExpireGitSuccess.layer,
+      GetGitAccess.layer,
+      SwitchThreadRef.layer,
+      RefreshVcsStatus.layer,
+      FollowBranch.layer,
+      UpdateItemSettings.layer,
+      RunLineageAction.layer,
+      LiveVcsStatus.layer,
+      LiveServerConfig.layer,
+      LiveRemoteOpen.layer,
+      GetRemoteCapableEditors.layer,
+      LiveClientSettings.layer,
+      LiveThreadRelations.layer,
+      LiveLinkedThreadOpen.layer,
+      LiveThreadFacts.layer,
+      LiveThreadTaskList.layer,
+      LivePreviewServers.layer,
+      GetTaskFolder.layer,
+      ListProjectFolders.layer,
+      LiveShells.layer,
+      LiveProjectTracksFolders.layer,
+    ]),
   );
 
 const hasVisibleItem = (visible: ThreadDetailsVisibility) =>

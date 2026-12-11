@@ -31,9 +31,7 @@ import { HttpClient } from "effect/http";
 import type { M } from "gt-i18n";
 
 import { currentLocale, messagesFor } from "../i18n/messages.ts";
-import { prepareReadAloudMath } from "../lib/readAloud/math.ts";
 import { createReadAloudHighlight, type ReadAloudAway } from "../lib/readAloud/highlight.ts";
-import { audioPlayback, systemPlayback } from "../lib/readAloud/playback.ts";
 import * as Environments from "./Environments.ts";
 import * as SettingsCoreApi from "./SettingsCoreApi.ts";
 
@@ -194,16 +192,22 @@ const make = Effect.gen(function* () {
       ),
   });
 
-  const prepareMath = (markdown: string) =>
-    prepareReadAloudMath(markdown, {
-      mathRenderingEnabled,
-      locale: currentLocale(),
+  const prepareMath = (markdown: string) => {
+    if (!mathRenderingEnabled || !markdown.includes("$")) return undefined;
+    return import("../lib/readAloud/math.ts").then(({ prepareReadAloudMath }) => {
+      const pending = prepareReadAloudMath(markdown, {
+        mathRenderingEnabled,
+        locale: currentLocale(),
+      });
+      return pending ? pending : () => undefined;
     });
+  };
 
   // The controller's own errors follow the app's language as it changes.
   const resolve: M = (message, values) => messagesFor(currentLocale())(message, values);
   const controller = createReadAloudController(
     async (text, settings, signal, from) => {
+      const { audioPlayback, systemPlayback } = await import("../lib/readAloud/playback.ts");
       if (settings.provider === "system")
         return systemPlayback(text, settings.voice, settings.speed, settings.language);
       if (settings.environmentId !== null) await runPromise(connect(settings.environmentId));

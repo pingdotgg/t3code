@@ -814,6 +814,8 @@ const make = Effect.gen(function* () {
     yield* threads.changes(yield* refOf(threadId)).pipe(
       Stream.filter((state) => Option.isSome(state.data)),
       Stream.take(1),
+      // Hold the live subscription briefly so an immediate click attaches without re-subscribing.
+      Stream.mapEffect(() => Effect.sleep("300 millis")),
       Stream.runDrain,
       Effect.timeout("30 seconds"),
       Effect.ignore,

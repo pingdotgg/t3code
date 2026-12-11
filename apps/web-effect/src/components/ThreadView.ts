@@ -120,8 +120,12 @@ import {
 } from "./composer/noticeDismissals.ts";
 import { CustomSnoozeDialog } from "./CustomSnoozeDialog.ts";
 import { FileDropOverlay } from "./composer/FileDropOverlay.ts";
-import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
-import { DeviceMiniPlayer } from "./preview/DeviceMiniPlayer.ts";
+const PreviewMiniPlayer = Component.lazy("PreviewMiniPlayer", () =>
+  import("./preview/PreviewMiniPlayer.ts").then((module) => module.PreviewMiniPlayer),
+);
+const DeviceMiniPlayer = Component.lazy("DeviceMiniPlayer", () =>
+  import("./preview/DeviceMiniPlayer.ts").then((module) => module.DeviceMiniPlayer),
+);
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   CloseFloatingDevice,
@@ -1845,17 +1849,24 @@ const ThreadViewBase = Html.component({
     },
     config: {
       query: LiveServerConfig,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
+      args: ({ props }) =>
+        props.onScreen === false ? undefined : { environmentId: props.environmentId },
       restore: false,
     },
     worktreeSetup: {
       query: LiveWorktreeSetup,
-      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      args: ({ props }) =>
+        props.onScreen === false
+          ? undefined
+          : { environmentId: props.environmentId, threadId: props.threadId },
       restore: false,
     },
     childInputs: {
       query: LiveChildThreadInputs,
-      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      args: ({ props }) =>
+        props.onScreen === false
+          ? undefined
+          : { environmentId: props.environmentId, threadId: props.threadId },
       restore: false,
     },
     // A workflow thread's opening reads the parent's coordinator row; other threads never
@@ -1863,6 +1874,7 @@ const ThreadViewBase = Html.component({
     workflowParent: {
       query: LiveThreadSubagents,
       args: ({ props, queries }) => {
+        if (props.onScreen === false) return undefined;
         const opening = snapshotOf(queries.thread)?.meta.workflowOpening ?? null;
         return opening === null
           ? undefined
@@ -1875,6 +1887,7 @@ const ThreadViewBase = Html.component({
     checkout: {
       query: LiveVcsStatus,
       args: ({ props, queries }) => {
+        if (props.onScreen === false) return undefined;
         const local = localCheckoutOf(props, snapshotOf(queries.thread));
         return local === null ? undefined : { environmentId: props.environmentId, cwd: local.cwd };
       },
@@ -1884,6 +1897,7 @@ const ThreadViewBase = Html.component({
     gitAccess: {
       query: GetGitAccess,
       args: ({ props, queries }) =>
+        props.onScreen === false ||
         branchMismatchOf(props, snapshotOf(queries.thread), queries.checkout) === null
           ? undefined
           : { environmentId: props.environmentId },
@@ -3134,18 +3148,20 @@ const ThreadViewBase = Html.component({
     subscriptions: ({ props, model, queries }) => {
       const snapshot = snapshotOf(queries.thread);
       const keybindings = keybindingsOf(queries.config);
+      const onScreen = props.onScreen !== false;
       return [
-        Subscription.make("floating-device", threadKeyOf(props), (key) =>
-          Stream.unwrap(
-            Effect.map(AtomRegistry.AtomRegistry, (registry) =>
-              AtomRegistry.toStream(registry, floatingDevicesAtom),
+        onScreen &&
+          Subscription.make("floating-device", threadKeyOf(props), (key) =>
+            Stream.unwrap(
+              Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+                AtomRegistry.toStream(registry, floatingDevicesAtom),
+              ),
+            ).pipe(
+              Stream.map((floating) => floating[key] ?? null),
+              Stream.changesWith((a, b) => a?.hostId === b?.hostId && a?.deviceId === b?.deviceId),
+              Stream.map((target) => ThreadViewMessage.ChangedFloatingDevice({ target })),
             ),
-          ).pipe(
-            Stream.map((floating) => floating[key] ?? null),
-            Stream.changesWith((a, b) => a?.hostId === b?.hostId && a?.deviceId === b?.deviceId),
-            Stream.map((target) => ThreadViewMessage.ChangedFloatingDevice({ target })),
           ),
-        ),
         // apps/web keeps a thread's "never" answer for every thread on the provider.
         snapshot?.meta.resumeCompactionDismissed === true &&
           Subscription.make(
@@ -3156,52 +3172,59 @@ const ThreadViewBase = Html.component({
                 resumeCompactionDismissal(props.environmentId, snapshot.detail.provider).set(true),
               ).pipe(Stream.drain),
           ),
-        Subscription.make("workspace-access", props.environmentId, (environmentId) =>
-          workspaceMoveAccess(environmentId).pipe(
-            Stream.map((access) => ThreadViewMessage.ReceivedWorkspaceAccess(access)),
-          ),
-        ),
-        workspaceCheckSubscription(model, snapshot, props),
-        Subscription.make("operate-access", props.environmentId, (environmentId) =>
-          Stream.fromEffect(
-            Environments.sessionGrantsScopeOnceConnected(
-              environmentId,
-              AuthOrchestrationOperateScope,
-            ).pipe(Effect.map((granted) => ThreadViewMessage.ReceivedOperateAccess({ granted }))),
-          ).pipe(Stream.catchCause(() => Stream.empty)),
-        ),
-        Subscription.make("shortcut-context", props.threadId, (threadId) =>
-          Stream.unwrap(
-            Effect.map(ThreadShortcutContext, (context) =>
-              context
-                .watch(threadId)
-                .pipe(Stream.map((values) => ThreadViewMessage.ChangedShortcutContext({ values }))),
+        onScreen &&
+          Subscription.make("workspace-access", props.environmentId, (environmentId) =>
+            workspaceMoveAccess(environmentId).pipe(
+              Stream.map((access) => ThreadViewMessage.ReceivedWorkspaceAccess(access)),
             ),
           ),
-        ),
+        onScreen && workspaceCheckSubscription(model, snapshot, props),
+        onScreen &&
+          Subscription.make("operate-access", props.environmentId, (environmentId) =>
+            Stream.fromEffect(
+              Environments.sessionGrantsScopeOnceConnected(
+                environmentId,
+                AuthOrchestrationOperateScope,
+              ).pipe(Effect.map((granted) => ThreadViewMessage.ReceivedOperateAccess({ granted }))),
+            ).pipe(Stream.catchCause(() => Stream.empty)),
+          ),
+        onScreen &&
+          Subscription.make("shortcut-context", props.threadId, (threadId) =>
+            Stream.unwrap(
+              Effect.map(ThreadShortcutContext, (context) =>
+                context
+                  .watch(threadId)
+                  .pipe(
+                    Stream.map((values) => ThreadViewMessage.ChangedShortcutContext({ values })),
+                  ),
+              ),
+            ),
+          ),
         // apps/web's getShortcutContext: the chat's terminal drawer, right panel and turn, which the
         // composer's and panels' shortcuts read too.
-        (() => {
-          const threadId = props.threadId;
-          const values = threadShortcutValues(props, snapshot);
-          return Subscription.make(
-            "shortcut-publish",
-            `${threadId}:${shortcutValuesKey(values)}`,
-            () =>
-              Stream.unwrap(
-                Effect.map(ThreadShortcutContext, (context) =>
-                  context.publish(threadId, "thread", values),
+        onScreen &&
+          (() => {
+            const threadId = props.threadId;
+            const values = threadShortcutValues(props, snapshot);
+            return Subscription.make(
+              "shortcut-publish",
+              `${threadId}:${shortcutValuesKey(values)}`,
+              () =>
+                Stream.unwrap(
+                  Effect.map(ThreadShortcutContext, (context) =>
+                    context.publish(threadId, "thread", values),
+                  ),
                 ),
-              ),
-          );
-        })(),
-        Subscription.make("citation-location", props.threadId, () =>
-          citationLocations.pipe(
-            Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
+            );
+          })(),
+        onScreen &&
+          Subscription.make("citation-location", props.threadId, () =>
+            citationLocations.pipe(
+              Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
+            ),
           ),
-        ),
         // Kept thread views stay bound while another is shown; only the one on screen takes the keys.
-        props.onScreen !== false &&
+        onScreen &&
           HtmlSubscription.onDocument("keydown", (press) => {
             if (press.defaultPrevented || press.repeat || press.composing) return undefined;
             // apps/web useChatShortcuts: Escape closes find from anywhere in the thread, after
@@ -3239,7 +3262,8 @@ const ThreadViewBase = Html.component({
                 return undefined;
             }
           }),
-        snapshot?.meta.contextUsage?.driver === "claudeAgent" &&
+        onScreen &&
+          snapshot?.meta.contextUsage?.driver === "claudeAgent" &&
           Subscription.make("idle-clock", props.threadId, () =>
             Stream.tick("1 minute").pipe(
               Stream.mapEffect(() => Clock.currentTimeMillis),
@@ -3302,6 +3326,13 @@ const ThreadViewBase = Html.component({
       const timestampFormat = Option.getOrElse(
         Option.map(AsyncResult.value(h.queries.settings), (settings) => settings.timestampFormat),
         (): TimestampFormat => "locale",
+      );
+      const readAloudEnabled = Option.getOrElse(
+        Option.map(
+          AsyncResult.value(h.queries.settings),
+          (settings) => settings.readAloud.provider !== "off",
+        ),
+        () => false,
       );
       const detail = snapshot?.detail ?? null;
       const heldModel = appliedHeldModel(model.heldModel, snapshot, h.props.fallbackThread);
@@ -3501,37 +3532,38 @@ const ThreadViewBase = Html.component({
             TrackChatCanvas({}).pipe(Mount.map((fit) => ThreadViewMessage.ChangedCanvasFit(fit))),
           )
           .children(
-            renderHeader(h, m, model, {
-              // apps/web ChatHeader: a scratch project reads as "No project".
-              projectTitle: isScratchProject(
-                { workspaceRoot: h.props.cwd },
-                model.workspaceAccess?.scratchRoot,
-              )
-                ? m(msg("No project"))
-                : h.props.projectTitle,
-              projectIcon: h.props.projectIcon ?? null,
-              projectFaviconUrl: model.faviconUrl,
-              cwd: h.props.cwd,
-              title: detail?.title ?? h.props.fallbackThread?.title ?? m(msg("New thread")),
-              // Built only while open: each entry resolves snooze times and copy.
-              menuItems: model.titleMenuOpen
-                ? threadMenuEntries(
-                    h.props.fallbackThread ?? placeholderThread(detail?.title ?? ""),
-                    new Date(model.nowMs ?? Date.now()),
-                    m,
-                    menuAccess(model, snapshot, h.props, h.queries.config),
-                  )
-                : [],
-              parentThreadId: meta?.parentThreadId ?? null,
-              parentTitle: model.parentTitle,
-              linkOrigin: h.props.fallbackThread?.linkOrigin ?? null,
-              detailsOpen,
-              terminalOpen: h.props.terminalOpen,
-              rightPanelOpen: h.props.diffPanelOpen,
-              guestShare: meta?.guestShare ?? null,
-              nowMs: model.nowMs ?? Date.now(),
-              keybindings: keybindingsOf(h.queries.config),
-            }),
+            !hidden &&
+              renderHeader(h, m, model, {
+                // apps/web ChatHeader: a scratch project reads as "No project".
+                projectTitle: isScratchProject(
+                  { workspaceRoot: h.props.cwd },
+                  model.workspaceAccess?.scratchRoot,
+                )
+                  ? m(msg("No project"))
+                  : h.props.projectTitle,
+                projectIcon: h.props.projectIcon ?? null,
+                projectFaviconUrl: model.faviconUrl,
+                cwd: h.props.cwd,
+                title: detail?.title ?? h.props.fallbackThread?.title ?? m(msg("New thread")),
+                // Built only while open: each entry resolves snooze times and copy.
+                menuItems: model.titleMenuOpen
+                  ? threadMenuEntries(
+                      h.props.fallbackThread ?? placeholderThread(detail?.title ?? ""),
+                      new Date(model.nowMs ?? Date.now()),
+                      m,
+                      menuAccess(model, snapshot, h.props, h.queries.config),
+                    )
+                  : [],
+                parentThreadId: meta?.parentThreadId ?? null,
+                parentTitle: model.parentTitle,
+                linkOrigin: h.props.fallbackThread?.linkOrigin ?? null,
+                detailsOpen,
+                terminalOpen: h.props.terminalOpen,
+                rightPanelOpen: h.props.diffPanelOpen,
+                guestShare: meta?.guestShare ?? null,
+                nowMs: model.nowMs ?? Date.now(),
+                keybindings: keybindingsOf(h.queries.config),
+              }),
             model.customSnoozeOpen &&
               CustomSnoozeDialog(h, {
                 key: "custom-snooze",
@@ -3574,9 +3606,10 @@ const ThreadViewBase = Html.component({
                 currentRowId: minimapTurnAt(snapshot.rows, model.firstVisibleRowId),
               }),
 
-            // Mounted once the thread's checkout is known: keyed by it, an early mount at the
-            // project's cwd would fetch git state twice.
-            detailsOpen &&
+            // Mounted only while this thread is on screen so hidden kept threads don't retain
+            // 14 details-card queries, observers, and tooltips in the background.
+            !hidden &&
+              detailsOpen &&
               snapshot !== null &&
               workspaceCwd.length > 0 &&
               inPopover(
@@ -3853,6 +3886,9 @@ const ThreadViewBase = Html.component({
                                                     },
                                                   }),
                                               timestampFormat,
+                                              ...(!readAloudEnabled
+                                                ? { readAloudEnabled: false }
+                                                : {}),
                                               modelNames: modelNamesOf(
                                                 Option.getOrNull(
                                                   AsyncResult.value(h.queries.config),
@@ -4299,35 +4335,40 @@ const ThreadViewBase = Html.component({
     },
   })
   .pipe(
-    Component.provide([CloseFloatingDevice.layer, ExpandFloatingDevice.layer]),
-    Component.provide(SendMessage.layer),
-    Component.provide(StopThread.layer),
-    Component.provide(RunProjectScript.layer),
     Component.provide([
+      CloseFloatingDevice.layer,
+      ExpandFloatingDevice.layer,
+      SendMessage.layer,
+      StopThread.layer,
+      RunProjectScript.layer,
       OpenPath.layer,
       StartNativeFileDrag.layer,
       OpenFileInPreview.layer,
       ResolveRelatedThread.layer,
-    ]),
-    Component.provide(RenameThread.layer),
-    Component.provide(SetThreadModel.layer),
-    Component.provide(SetThreadRuntimeMode.layer),
-    Component.provide(RespondApproval.layer),
-    Component.provide(RespondUserInput.layer),
-    Component.provide(DismissUserInput.layer),
-    Component.provide([
+      RenameThread.layer,
+      SetThreadModel.layer,
+      SetThreadRuntimeMode.layer,
+      RespondApproval.layer,
+      RespondUserInput.layer,
+      DismissUserInput.layer,
       ForkFromRun.layer,
       RetryWorkspacePreparation.layer,
       StartSideChatDraft.layer,
-    ]),
-    Component.provide([RewindThread.layer, CountRewindAttachments.layer, LoadQueuedEdit.layer]),
-    Component.provide([UpdateQueuedRun.layer, ResumeThread.layer]),
-    Component.provide(GuestShareAction.layer),
-    Component.provide([LoadEarlier.layer, LoadCitedPage.layer, RetryThreadStream.layer]),
-    Component.provide([SearchThreadFind.layer, RestoreThreadBranch.layer, RunHandoffAction.layer]),
-    Component.provide([LoadFoldWork.layer, RefreshCheckoutStatus.layer]),
-    Component.provide(RunThreadAction.layer),
-    Component.provide([
+      RewindThread.layer,
+      CountRewindAttachments.layer,
+      LoadQueuedEdit.layer,
+      UpdateQueuedRun.layer,
+      ResumeThread.layer,
+      GuestShareAction.layer,
+      LoadEarlier.layer,
+      LoadCitedPage.layer,
+      RetryThreadStream.layer,
+      SearchThreadFind.layer,
+      RestoreThreadBranch.layer,
+      RunHandoffAction.layer,
+      LoadFoldWork.layer,
+      RefreshCheckoutStatus.layer,
+      RunThreadAction.layer,
       RunThreadMenuOp.layer,
       ShowNativeMenu.layer,
       ResolveChangeRequestLink.layer,
@@ -4335,6 +4376,23 @@ const ThreadViewBase = Html.component({
       OpenUnavailableCommitLink.layer,
     ]),
   );
+
+/**
+ * ThreadView bound to the enclosing Env (used directly for primary-environment threads so every
+ * ThreadView and its children hit effect/ui's sharedLayer cache instead of rebuilding layers).
+ */
+export const ThreadViewInEnv = ThreadViewBase.pipe(
+  Component.provide([
+    LiveThreadSnapshot.layer,
+    LiveServerConfig.layer,
+    LiveClientSettings.layer,
+    LiveWorktreeSetup.layer,
+    LiveChildThreadInputs.layer,
+    LiveThreadSubagents.layer,
+    LiveVcsStatus.layer,
+    GetGitAccess.layer,
+  ]),
+);
 
 /**
  * Every Command and child below runs against the thread's environment. The queries name their

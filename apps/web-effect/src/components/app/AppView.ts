@@ -63,8 +63,6 @@ import { environmentUnreachable } from "./appRouting.ts";
 import { historyProjectKeyOf, projectDisplayTitle } from "../../lib/projectGroups.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { isElectron } from "../../lib/desktop.ts";
-import { DesktopWindowChrome } from "./DesktopWindowChrome.ts";
-import { SshPasswordPromptDialog } from "../desktop/SshPasswordPromptDialog.ts";
 import { promptLinkSearch } from "../promptLinks/promptLinkSearch.ts";
 import type { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
 
@@ -76,6 +74,12 @@ const hereOr = (environmentId: EnvironmentId | typeof LINK_HERE, primaryId: Envi
   environmentId === LINK_HERE ? primaryId : environmentId;
 
 // Pages most visits never open load as their own chunks; the import() is Component.lazy's API.
+const SshPasswordPromptDialog = Component.lazy("SshPasswordPromptDialog", () =>
+  import("../desktop/SshPasswordPromptDialog.ts").then((module) => module.SshPasswordPromptDialog),
+);
+const DesktopWindowChrome = Component.lazy("DesktopWindowChrome", () =>
+  import("./DesktopWindowChrome.ts").then((module) => module.DesktopWindowChrome),
+);
 const ConnectAgentView = Component.lazy("ConnectAgentView", () =>
   import("../auth/ConnectAgentView.ts").then((module) => module.ConnectAgentView),
 );
@@ -744,6 +748,7 @@ export function AppView(
                   shownThread !== null && !unreachable && loadFailure === null
                     ? threadKey(shownThread)
                     : null,
+                ...(primaryId !== null ? { primaryEnvironmentId: primaryId } : {}),
               },
               onEmit: ({ key, event }) => {
                 const ref = threadViewRefs.find((candidate) => threadKey(candidate) === key);

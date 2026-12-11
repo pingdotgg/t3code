@@ -206,6 +206,15 @@ export function observeSelectionActions({
       if (pointerDown || gestureActive) {
         onDismiss("cancel");
       } else if (!dismissed && timer === null && frame === null) {
+        // Check containment and anchor/focus before `isCollapsed`, which forces layout in Blink.
+        const selection = view.getSelection();
+        const anchor = selection?.anchorNode ?? null;
+        const collapsed =
+          selection === null ||
+          anchor === null ||
+          (anchor === selection.focusNode && selection.anchorOffset === selection.focusOffset);
+        const inside = !collapsed && element.contains(anchor) && !selection.isCollapsed;
+        if (!inside && !getActionElement?.()) return;
         schedule(0);
       }
     },

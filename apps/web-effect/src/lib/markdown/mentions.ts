@@ -12,7 +12,30 @@ import * as Schema from "effect/Schema";
 import { Html } from "effect/ui/html";
 
 import { providerLogoColor } from "../../components/composer/providerIcons.ts";
-import { contextChipAccentWithHueOf } from "../contextChips.ts";
+
+const linearizeSrgb = (channel: number) =>
+  channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+
+const formatNumber = (value: number, digits: number) => Number(value.toFixed(digits)).toString();
+
+// Pure hex-to-OKLCH avoids pulling culori into boot via contextChips.ts.
+function modelChipAccentWithHueOf(hex: string): string | null {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) return null;
+  const raw = match[1]!;
+  const full = raw.length === 3 ? `${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}` : raw;
+  const r = linearizeSrgb(Number.parseInt(full.slice(0, 2), 16) / 255);
+  const g = linearizeSrgb(Number.parseInt(full.slice(2, 4), 16) / 255);
+  const b = linearizeSrgb(Number.parseInt(full.slice(4, 6), 16) / 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const bLab = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  const C = Math.hypot(a, bLab);
+  const h = C < 1e-7 ? 0 : ((((Math.atan2(bLab, a) * 180) / Math.PI) % 360) + 360) % 360;
+  return `oklch(from var(--context-chip-model) l ${formatNumber(C, 4)} ${formatNumber(h, 2)})`;
+}
 
 // apps/web SkillInlineText and ModelMentionChip: `$skill` and `model:<instance>/<model>` in a
 // message's paragraphs, list items and table cells draw as chips, outside code and links.
@@ -62,7 +85,7 @@ const modelMentionsOf = (providers: ReadonlyArray<ServerProvider>) =>
   providers.flatMap((provider) => {
     const providerDisplayName = resolveProviderInstanceDisplayName(provider);
     const color = providerLogoColor(provider.driver);
-    const accent = (color && contextChipAccentWithHueOf("model", color)) || "";
+    const accent = (color && modelChipAccentWithHueOf(color)) || "";
     const iconUrl =
       provider.driver === "acpRegistry"
         ? (resolveOfficialAcpRegistryIconUrl(provider.iconUrl) ?? "")

@@ -1897,6 +1897,166 @@ index 0000000000000000000000000000000000000000..4e2871ae8167a42350e8afce77f9bcd3
 +  grantTtl,
 +  make
 +};
+diff --git a/dist/ui/Virtualizer.js b/dist/ui/Virtualizer.js
+index 9be1f8d2b251ca69c3a5692333eebc56943141cc..1a88e6c18ccc828907d5b3e2ef9c8f110ab93a1b 100644
+--- a/dist/ui/Virtualizer.js
++++ b/dist/ui/Virtualizer.js
+@@ -593,9 +593,23 @@ const windowOf = (model, props, layout, band, lead) => {
+     start: band.start + Math.min(0, lead),
+     end: band.end + Math.max(0, lead)
+   });
++  const initial = props.initialCount === undefined ? overscan + 1 : Math.ceil(props.initialCount / layout.lanes);
+   let startRow = 0;
+-  let endRow = ahead === null ? props.initialCount === undefined ? overscan + 1 : Math.ceil(props.initialCount / layout.lanes) : ahead[1] + overscan + 1;
+-  if (ahead !== null) startRow = Math.max(0, ahead[0] - overscan);
++  let endRow = initial;
++  if (ahead !== null) {
++    startRow = Math.max(0, ahead[0] - overscan);
++    endRow = ahead[1] + overscan + 1;
++  } else if (props.scrollTo?.target._tag === "End") {
++    startRow = Math.max(0, layout.rows - initial);
++    endRow = layout.rows;
++  } else if (props.scrollTo?.target._tag === "Key") {
++    const targetIndex = props.keys.indexOf(props.scrollTo.target.key);
++    if (targetIndex >= 0) {
++      const targetRow = rowOf(layout, targetIndex);
++      startRow = Math.max(0, Math.min(layout.rows - initial, targetRow - Math.floor(initial / 2)));
++      endRow = startRow + initial;
++    }
++  }
+   endRow = Math.min(layout.rows, endRow);
+   startRow = Math.min(startRow, endRow);
+   const rows = [[startRow, endRow]];
+diff --git a/dist/ui/html/HtmlScheduler.js b/dist/ui/html/HtmlScheduler.js
+index 4d126f7ffca26f7aaa8711f0e83250edd9e33117..efc822c06a0245340b5a3640143d883a36783091 100644
+--- a/dist/ui/html/HtmlScheduler.js
++++ b/dist/ui/html/HtmlScheduler.js
+@@ -178,23 +178,28 @@ class HtmlScheduler {
+   };
+   drain(deadline, lowest = 1) {
+     const outer = this.active;
+-    const batch = this.queue;
+-    this.queue = [];
+     this.deadline = deadline;
++    let batch = [];
+     let b = 0;
+     let i = 0;
+     try {
+-      for (; b < batch.length; b++, i = 0) {
+-        if (Math.sign(batch[b].priority) > lowest) return;
+-        const tasks = batch[b].tasks;
+-        while (i < tasks.length) {
+-          const task = tasks[i];
+-          if (task.priority > 0 && this.queue.length > 0 && this.queue[0].priority <= 0) return;
+-          this.active = task;
+-          i++;
+-          task.run();
+-          if (now() >= deadline) return;
++      while (this.queue.length > 0 && Math.sign(this.queue[0].priority) <= lowest) {
++        batch = this.queue;
++        this.queue = [];
++        for (b = 0; b < batch.length; b++, i = 0) {
++          if (Math.sign(batch[b].priority) > lowest) return;
++          const tasks = batch[b].tasks;
++          while (i < tasks.length) {
++            const task = tasks[i];
++            if (task.priority > 0 && this.queue.length > 0 && this.queue[0].priority <= 0) return;
++            this.active = task;
++            i++;
++            task.run();
++            if (now() >= deadline) return;
++          }
+         }
++        batch = [];
++        if (now() >= deadline) return;
+       }
+     } finally {
+       this.active = outer;
+diff --git a/dist/ui/internal/sharedRun.js b/dist/ui/internal/sharedRun.js
+index f76e42cb3407d5e87b9cd4377ed7b751871a7442..661d8001f6cffb6474ba6f9106b2d297cc321c6a 100644
+--- a/dist/ui/internal/sharedRun.js
++++ b/dist/ui/internal/sharedRun.js
+@@ -9,6 +9,7 @@ const sharedOf = tree => {
+   if (shared === undefined) {
+     const made = shared = {
+       owners: new Set(),
++      ownersByKey: new Map(),
+       readers: new Set(),
+       hidden: new WeakSet(),
+       rounds: [],
+@@ -56,20 +57,29 @@ const within = (inst, top) => {
+   }
+   return false;
+ };
+-const above = (inst, test) => {
++const aboveIn = (inst, owners, test) => {
+   let found;
+-  const paths = [inst.path];
+-  for (let at = inst.parent; at !== undefined; at = at.parent) {
+-    if (at.under !== undefined) paths.push(at.under + "/");
+-  }
+-  if (inst.under !== undefined) paths.push(inst.under + "/");
+-  for (const owner of sharedOf(inst.tree).owners) {
++  let paths;
++  for (const owner of owners) {
++    if (owner.closed) continue;
++    if (test !== undefined && !test(owner)) continue;
++    if (paths === undefined) {
++      paths = [inst.path];
++      for (let at = inst.parent; at !== undefined; at = at.parent) {
++        if (at.under !== undefined) paths.push(at.under + "/");
++      }
++      if (inst.under !== undefined) paths.push(inst.under + "/");
++    }
+     const prefix = owner.path + "/";
+-    if (!owner.closed && paths.some(path => path.startsWith(prefix)) && test(owner) && (found === undefined || owner.path.length > found.path.length)) found = owner;
++    if (paths.some(path => path.startsWith(prefix)) && (found === undefined || owner.path.length > found.path.length)) found = owner;
+   }
+   return found;
+ };
+-const nearest = (inst, key) => above(inst, owner => keyOf(definitionOf(owner)) === key);
++const above = (inst, test) => aboveIn(inst, sharedOf(inst.tree).owners, test);
++const nearest = (inst, key) => {
++  const candidates = sharedOf(inst.tree).ownersByKey.get(key);
++  return candidates === undefined || candidates.size === 0 ? undefined : aboveIn(inst, candidates);
++};
+ const absent = (inst, key) => {
+   const other = above(inst, owner => definitionOf(owner).name === key.name);
+   return other === undefined ? "and no " + key.name + " is above it" : "but a different component with the same name is above it at " + other.path;
+@@ -133,7 +143,15 @@ export const first = inst => {
+       held: saved?.held ?? false
+     };
+     inst.owning = owning;
+-    sharedOf(inst.tree).owners.add(inst);
++    const shared = sharedOf(inst.tree);
++    shared.owners.add(inst);
++    const ownerKey = keyOf(definition);
++    let bucket = shared.ownersByKey.get(ownerKey);
++    if (bucket === undefined) {
++      bucket = new Set();
++      shared.ownersByKey.set(ownerKey, bucket);
++    }
++    bucket.add(inst);
+     refresh(inst, undefined);
+     if (saved?.collected !== undefined && !saved.held) due(inst);
+   }
+@@ -163,7 +181,15 @@ const leave = inst => {
+   }
+   const shared = sharedOf(inst.tree);
+   shared.readers.delete(inst);
+-  if (inst.owning !== undefined) shared.owners.delete(inst);
++  if (inst.owning !== undefined) {
++    shared.owners.delete(inst);
++    const ownerKey = keyOf(definitionOf(inst));
++    const bucket = shared.ownersByKey.get(ownerKey);
++    if (bucket !== undefined) {
++      bucket.delete(inst);
++      if (bucket.size === 0) shared.ownersByKey.delete(ownerKey);
++    }
++  }
+ };
+ /** @internal */
+ export const sync = (inst, next, seq) => {
 diff --git a/dist/ui/kit/Toast.d.ts b/dist/ui/kit/Toast.d.ts
 index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..f607c47022fddae912bba1a9ee28a5ae126dbbd1 100644
 --- a/dist/ui/kit/Toast.d.ts
@@ -2502,6 +2662,33 @@ index a03842273c6b0e710fd89ac2647969e29fa006e0..c04436a81ae51b2c043adee887fc8e8c
          _tag: "RequestedClose",
          id
        }),
+diff --git a/dist/ui/kit/VirtualList.js b/dist/ui/kit/VirtualList.js
+index f04004e02bde30d2c860938e397ecd386f7a4db6..16a7cb705851446fd69c27506920499c48771d1e 100644
+--- a/dist/ui/kit/VirtualList.js
++++ b/dist/ui/kit/VirtualList.js
+@@ -455,12 +455,19 @@ const TrackVirtualList = /*#__PURE__*/Mount.makeStream("TrackVirtualList", {
+     const top = scrollTop();
+     const max = extent();
+     const user = !Virtualizer.same(top, seen) && (max >= range || top > seen || top < max - 1.5);
+-    if (!user) look();
++    if (!user && !hidden()) {
++      seen = top;
++      range = max;
++    }
+     return user;
+   };
+   const movedByUser = () => {
+-    const user = moved();
+-    look();
++    if (hidden()) return false;
++    const top = scrollTop();
++    const max = extent();
++    const user = !Virtualizer.same(top, seen) && (max >= range || top > seen || top < max - 1.5);
++    seen = top;
++    range = max;
+     return user;
+   };
+   const toEnd = () => {
 diff --git a/src/ai/McpSchema.ts b/src/ai/McpSchema.ts
 index 79f496ca310cc4c5967edc8a1f79d5adc9ab5b3c..d55048518ab7e96affe854479e358137be8e8b20 100644
 --- a/src/ai/McpSchema.ts
@@ -4688,6 +4875,200 @@ index 0000000000000000000000000000000000000000..5b53d083faeb83730bff57940aafce72
 +    size: Effect.sync(() => subscriptions.size)
 +  } satisfies Webhooks
 +})
+diff --git a/src/ui/Virtualizer.ts b/src/ui/Virtualizer.ts
+index 0171c60c1de36ffa3c44bb85f21db9ddffb8e858..c7dac8d7b001de449b32c3503e550482c61cd683 100644
+--- a/src/ui/Virtualizer.ts
++++ b/src/ui/Virtualizer.ts
+@@ -841,13 +841,25 @@ const windowOf = (
+     start: band.start + Math.min(0, lead),
+     end: band.end + Math.max(0, lead)
+   })
++  const initial = props.initialCount === undefined
++    ? overscan + 1
++    : Math.ceil(props.initialCount / layout.lanes)
+   let startRow = 0
+-  let endRow = ahead === null
+-    ? props.initialCount === undefined
+-      ? overscan + 1
+-      : Math.ceil(props.initialCount / layout.lanes)
+-    : ahead[1] + overscan + 1
+-  if (ahead !== null) startRow = Math.max(0, ahead[0] - overscan)
++  let endRow = initial
++  if (ahead !== null) {
++    startRow = Math.max(0, ahead[0] - overscan)
++    endRow = ahead[1] + overscan + 1
++  } else if (props.scrollTo?.target._tag === "End") {
++    startRow = Math.max(0, layout.rows - initial)
++    endRow = layout.rows
++  } else if (props.scrollTo?.target._tag === "Key") {
++    const targetIndex = props.keys.indexOf(props.scrollTo.target.key)
++    if (targetIndex >= 0) {
++      const targetRow = rowOf(layout, targetIndex)
++      startRow = Math.max(0, Math.min(layout.rows - initial, targetRow - Math.floor(initial / 2)))
++      endRow = startRow + initial
++    }
++  }
+   endRow = Math.min(layout.rows, endRow)
+   startRow = Math.min(startRow, endRow)
+ 
+diff --git a/src/ui/html/HtmlScheduler.ts b/src/ui/html/HtmlScheduler.ts
+index cb110aea6cea688088cd07cb149d18c3e39f2b34..8f7d0d826865633e0fefa66632d3e79a03b317ef 100644
+--- a/src/ui/html/HtmlScheduler.ts
++++ b/src/ui/html/HtmlScheduler.ts
+@@ -243,26 +243,31 @@ class HtmlScheduler implements Scheduler.Scheduler, Scheduler.SchedulerDispatche
+ 
+   private drain(deadline: number, lowest = 1): void {
+     const outer = this.active
+-    const batch = this.queue
+-    this.queue = []
+     this.deadline = deadline
++    let batch: Array<Bucket> = []
+     let b = 0
+     let i = 0
+     try {
+-      for (; b < batch.length; b++, i = 0) {
+-        if (Math.sign(batch[b]!.priority) > lowest) return
+-        const tasks = batch[b]!.tasks
+-        while (i < tasks.length) {
+-          const task = tasks[i]!
+-          if (
+-            task.priority > 0 && this.queue.length > 0 &&
+-            this.queue[0]!.priority <= 0
+-          ) return
+-          this.active = task
+-          i++
+-          task.run()
+-          if (now() >= deadline) return
++      while (this.queue.length > 0 && Math.sign(this.queue[0]!.priority) <= lowest) {
++        batch = this.queue
++        this.queue = []
++        for (b = 0; b < batch.length; b++, i = 0) {
++          if (Math.sign(batch[b]!.priority) > lowest) return
++          const tasks = batch[b]!.tasks
++          while (i < tasks.length) {
++            const task = tasks[i]!
++            if (
++              task.priority > 0 && this.queue.length > 0 &&
++              this.queue[0]!.priority <= 0
++            ) return
++            this.active = task
++            i++
++            task.run()
++            if (now() >= deadline) return
++          }
+         }
++        batch = []
++        if (now() >= deadline) return
+       }
+     } finally {
+       this.active = outer
+diff --git a/src/ui/internal/sharedRun.ts b/src/ui/internal/sharedRun.ts
+index 5e3b9e29963d8b39e469f78292b26cc9f1994377..7646c2f30b69526634fb8923c923cc5581e9da9f 100644
+--- a/src/ui/internal/sharedRun.ts
++++ b/src/ui/internal/sharedRun.ts
+@@ -22,6 +22,7 @@ interface Reading {
+ 
+ interface Shared {
+   readonly owners: Set<Inst>
++  readonly ownersByKey: Map<Component.SharedKey.Any, Set<Inst>>
+   readonly readers: Set<Inst>
+   readonly hidden: WeakSet<Inst>
+   readonly rounds: Array<Inst>
+@@ -37,6 +38,7 @@ const sharedOf = (tree: Kernel.Tree): Shared => {
+   if (shared === undefined) {
+     const made: Shared = shared = {
+       owners: new Set(),
++      ownersByKey: new Map(),
+       readers: new Set(),
+       hidden: new WeakSet(),
+       rounds: [],
+@@ -95,28 +97,41 @@ const within = (inst: Inst, top: Inst): boolean => {
+   return false
+ }
+ 
+-const above = (
++const aboveIn = (
+   inst: Inst,
+-  test: (owner: Inst) => boolean
++  owners: Iterable<Inst>,
++  test?: (owner: Inst) => boolean
+ ): Inst | undefined => {
+   let found: Inst | undefined
+-  const paths = [inst.path]
+-  for (let at = inst.parent; at !== undefined; at = at.parent) {
+-    if (at.under !== undefined) paths.push(at.under + "/")
+-  }
+-  if (inst.under !== undefined) paths.push(inst.under + "/")
+-  for (const owner of sharedOf(inst.tree).owners) {
++  let paths: Array<string> | undefined
++  for (const owner of owners) {
++    if (owner.closed) continue
++    if (test !== undefined && !test(owner)) continue
++    if (paths === undefined) {
++      paths = [inst.path]
++      for (let at = inst.parent; at !== undefined; at = at.parent) {
++        if (at.under !== undefined) paths.push(at.under + "/")
++      }
++      if (inst.under !== undefined) paths.push(inst.under + "/")
++    }
+     const prefix = owner.path + "/"
+     if (
+-      !owner.closed && paths.some((path) => path.startsWith(prefix)) &&
+-      test(owner) &&
++      paths.some((path) => path.startsWith(prefix)) &&
+       (found === undefined || owner.path.length > found.path.length)
+     ) found = owner
+   }
+   return found
+ }
+ 
+-const nearest = (inst: Inst, key: Component.SharedKey.Any) => above(inst, (owner) => keyOf(definitionOf(owner)) === key)
++const above = (
++  inst: Inst,
++  test: (owner: Inst) => boolean
++): Inst | undefined => aboveIn(inst, sharedOf(inst.tree).owners, test)
++
++const nearest = (inst: Inst, key: Component.SharedKey.Any) => {
++  const candidates = sharedOf(inst.tree).ownersByKey.get(key)
++  return candidates === undefined || candidates.size === 0 ? undefined : aboveIn(inst, candidates)
++}
+ 
+ const absent = (inst: Inst, key: Component.SharedKey.Any): string => {
+   const other = above(inst, (owner) => definitionOf(owner).name === key.name)
+@@ -191,7 +206,15 @@ export const first = (inst: Inst): void => {
+       held: saved?.held ?? false
+     }
+     inst.owning = owning
+-    sharedOf(inst.tree).owners.add(inst)
++    const shared = sharedOf(inst.tree)
++    shared.owners.add(inst)
++    const ownerKey = keyOf(definition)
++    let bucket = shared.ownersByKey.get(ownerKey)
++    if (bucket === undefined) {
++      bucket = new Set()
++      shared.ownersByKey.set(ownerKey, bucket)
++    }
++    bucket.add(inst)
+     refresh(inst, undefined)
+     if (saved?.collected !== undefined && !saved.held) due(inst)
+   }
+@@ -223,7 +246,15 @@ const leave = (inst: Inst): void => {
+   }
+   const shared = sharedOf(inst.tree)
+   shared.readers.delete(inst)
+-  if (inst.owning !== undefined) shared.owners.delete(inst)
++  if (inst.owning !== undefined) {
++    shared.owners.delete(inst)
++    const ownerKey = keyOf(definitionOf(inst))
++    const bucket = shared.ownersByKey.get(ownerKey)
++    if (bucket !== undefined) {
++      bucket.delete(inst)
++      if (bucket.size === 0) shared.ownersByKey.delete(ownerKey)
++    }
++  }
+ }
+ 
+ /** @internal */
 diff --git a/src/ui/kit/Toast.ts b/src/ui/kit/Toast.ts
 index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175c97ebe5a 100644
 --- a/src/ui/kit/Toast.ts
@@ -5122,3 +5503,31 @@ index 3b85c4f2041971eba0a0c37f9c99f427c539ba66..8836dd463803a302f0c24ac0501ae3cb
          requests: Stream.fromQueue(queue)
        })
      })
+diff --git a/src/ui/kit/VirtualList.ts b/src/ui/kit/VirtualList.ts
+index a2d6a7c5258790761a3559317e57f20d45ed11b7..c431df466cc653e4c8d9fc40b7e857a1037cd390 100644
+--- a/src/ui/kit/VirtualList.ts
++++ b/src/ui/kit/VirtualList.ts
+@@ -563,12 +563,20 @@ const TrackVirtualList = Mount.makeStream(
+           const max = extent()
+           const user = !Virtualizer.same(top, seen) &&
+             (max >= range || top > seen || top < max - 1.5)
+-          if (!user) look()
++          if (!user && !hidden()) {
++            seen = top
++            range = max
++          }
+           return user
+         }
+         const movedByUser = () => {
+-          const user = moved()
+-          look()
++          if (hidden()) return false
++          const top = scrollTop()
++          const max = extent()
++          const user = !Virtualizer.same(top, seen) &&
++            (max >= range || top > seen || top < max - 1.5)
++          seen = top
++          range = max
+           return user
+         }
+         const toEnd = () => {
