@@ -2079,6 +2079,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
+  const promptCallbacks = yield* Queue.unbounded<void>();
   const instanceId = ProviderInstanceId.make("antigravity-wake-test");
   const threadId = ThreadId.make("thread-antigravity-wake");
   const selfInvocation = yield* resolveSelfInvocation();
@@ -2251,6 +2252,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             ? {}
             : { continuationRequests: adapterOptions.continuationRequests }),
           testHooks: {
+            afterPromptCallback: () => Queue.offer(promptCallbacks, undefined),
             onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
             afterPromptSettledWithBackgroundWork: () =>
               Queue.offer(promptSettledWithBackgroundWork, undefined),
@@ -2341,6 +2343,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     offers,
     scheduledFinalizes,
     promptSettledWithBackgroundWork,
+    promptCallbacks,
     send,
     events,
     startTurn,
@@ -5154,6 +5157,8 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           throughTerminal,
           cancels,
           prompts,
+          releaseSteer,
+          promptCallbacks,
         } = yield* openSessionWithRunningCommand(
           { WaitMsBeforeAsync: 10000 },
           undefined,
@@ -5308,6 +5313,10 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
             : undefined,
           [],
         );
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+        yield* releaseSteer;
+        yield* Queue.take(promptCallbacks);
+        yield* Queue.take(promptCallbacks);
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
   );
