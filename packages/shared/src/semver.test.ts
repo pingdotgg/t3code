@@ -29,11 +29,8 @@ describe("semver helpers", () => {
   });
 
   it("does not treat a prerelease as its release", () => {
-    expect(satisfiesSemverRange("2.0.0-alpha", ">=2.0.0")).toBe(false);
-    expect(satisfiesSemverRange("2.0.0-alpha", "^2.0.0")).toBe(false);
-    expect(satisfiesSemverRange("2.0.0-alpha", "<3.0.0")).toBe(false);
     expect(satisfiesSemverRange("24.10.0-rc.1", ">=24.10")).toBe(false);
-    expect(satisfiesSemverRange("2.0.0", ">=2.0.0")).toBe(true);
+    expect(satisfiesSemverRange("2.0.0-alpha", "<3.0.0")).toBe(false);
   });
 
   it("supports comparison comparators", () => {

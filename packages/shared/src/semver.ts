@@ -152,8 +152,7 @@ export const satisfiesSemverRange: (rawVersion: string, range: string) => boolea
     if (!versionMatch) {
       return false;
     }
-    // npm-style ranges match a prerelease only when the range names one with the same
-    // major.minor.patch (semver 2.0.0 section 11.4); this grammar never names one.
+    // Like node-semver, a prerelease matches only ranges that name a prerelease, which this grammar cannot.
     if (versionMatch[4] !== undefined) {
       return false;
     }
