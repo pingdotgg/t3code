@@ -584,6 +584,8 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
   executedModel: Schema.optional(OrchestratorMcpExecutedModel),
+  /** The run a restart cut and this one continues. Absent otherwise, and from linked environments that predate it. */
+  restartContinuationOfRunId: Schema.optional(RunId),
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),

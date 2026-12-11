@@ -295,6 +295,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
       const sent = yield* Ref.get(thread.sent);
       const laterEnded = yield* Deferred.isDone(thread.laterFinished);
       const blockedOn = yield* Ref.get(thread.blockedOn);
+      const restart = yield* Ref.get(thread.restart);
       return shell === null
         ? (null as never)
         : {
@@ -310,6 +311,8 @@ const boxToolkitLayer = (thread: BoxThread) => {
                           ...runOf(laterEnded ? "completed" : "running"),
                           id: boxLaterRunId,
                           ordinal: 2,
+                          // Once the task's run restarted, the later run continues it.
+                          ...(restart?.of === runId ? { restartContinuationOfRunId: runId } : {}),
                         },
                       ]),
                 ],
@@ -829,8 +832,9 @@ const makeLaptop = (
         },
       ),
     );
+    const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
     const layerThreads = ThreadManagement.layer.pipe(
-      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+      Layer.provide(layerReceipts),
       Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
@@ -885,6 +889,7 @@ const makeLaptop = (
                 ),
             }),
           ),
+          Layer.provide(layerReceipts),
         ),
       ),
       Layer.provide(Layer.succeedContext(linking)),
@@ -1214,6 +1219,17 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       const behindLater = yield* a.call("task_status", { taskId: delegated.taskId });
       expect(behindLater.structuredContent).toMatchObject({ status: "running" });
       expect(behindLater.structuredContent).not.toHaveProperty("remoteChild.pendingRequestCount");
+      // Restarted there, the task's run continues as the later one, whose question is its own.
+      yield* Ref.set(thread.blockedOn, "question");
+      yield* Ref.set(thread.status, "interrupted");
+      yield* Ref.set(thread.restart, { of: boxRunId, reply: "" });
+      const restarted = yield* a.call("task_status", { taskId: delegated.taskId });
+      expect(restarted.structuredContent).toMatchObject({
+        status: "waiting",
+        remoteChild: { pendingQuestionRequestIds: ["request:box"] },
+      });
+      expect(restarted.structuredContent).not.toHaveProperty("next");
+      yield* Ref.set(thread.restart, null);
       yield* Ref.set(thread.sent, []);
       yield* Ref.set(thread.status, "running");
       yield* Ref.set(thread.blockedOn, null);
@@ -2580,7 +2596,10 @@ it.effect("cancels a queued remote follow-up beyond the recent runs page", () =>
       expect(target.status).toBe("queued");
       expect(before.runs.filter((run) => run.ordinal > target.ordinal)).toHaveLength(50);
 
-      yield* a.call("task_cancel", { taskId: queued });
+      const cancel = { taskId: queued, clientRequestId: "cancel-queued" };
+      yield* a.call("task_cancel", cancel);
+      // Sent again, the cancel stops nothing more: the thread there now runs another task's turn.
+      yield* a.call("task_cancel", cancel);
 
       const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
       expect({

@@ -4113,25 +4113,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ownership.taskIds.every((taskId) => delivery.taskIds.includes(taskId))
           )
             return true;
-          const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
-            subagentIds: delivery.taskIds,
-          });
-          const now = yield* DateTime.now;
-          yield* writeSystemEvents([
+          // The cohort is read whole, as the wake's notice counts it; both name what is still carried.
+          const { subagents, turnItems } = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["subagents", "turnItems"],
             {
-              type: "message.updated",
-              threadId,
-              runId: steeredRun.id,
-              ...(steeredRun.rootNodeId === null ? {} : { nodeId: steeredRun.rootNodeId }),
-              providerInstanceId: steeredRun.providerInstanceId,
-              occurredAt: now,
-              payload: {
-                ...message,
-                text: delegatedCompletionWakeDetail(delivery.taskIds, subagents),
-                delegatedCompletion: { ...ownership, taskIds: delivery.taskIds },
-                updatedAt: now,
-              },
+              subagentRunIds: [ownership.parentRunId],
+              turnItemTypes: ["notification"],
+              turnItemRunIds: [steeredRun.id],
             },
+          );
+          const noticeId = idAllocator.derive.userTurnItem({ messageId });
+          const notice = turnItems.find((item) => item.id === noticeId);
+          const now = yield* DateTime.now;
+          const wake = {
+            ...message,
+            text: delegatedCompletionWakeDetail(delivery.taskIds, subagents),
+            delegatedCompletion: { ...ownership, taskIds: delivery.taskIds },
+            updatedAt: now,
+          };
+          const envelope = {
+            threadId,
+            runId: steeredRun.id,
+            ...(steeredRun.rootNodeId === null ? {} : { nodeId: steeredRun.rootNodeId }),
+            providerInstanceId: steeredRun.providerInstanceId,
+            occurredAt: now,
+          };
+          yield* writeSystemEvents([
+            { ...envelope, type: "message.updated", payload: wake },
+            ...(notice === undefined
+              ? []
+              : [
+                  {
+                    ...envelope,
+                    type: "turn-item.updated" as const,
+                    payload: { ...notificationTurnItem(notice, wake, subagents), updatedAt: now },
+                  },
+                ]),
           ]);
           return true;
         }),

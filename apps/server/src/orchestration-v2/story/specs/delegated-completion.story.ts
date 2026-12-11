@@ -253,6 +253,12 @@ describe("Spec: Delegated Completion Delivery", () => {
           assert.equal(wake?.text.includes("RESULT_TWO"), sent);
           assert.include(wake?.text, "RESULT_THREE");
           assert.deepEqual(wake?.delegatedCompletion?.taskIds, carried);
+          // Its notice in the timeline names the same results.
+          const notice = p.turnItems.findLast((item) => item.type === "notification");
+          assert.deepInclude(notice?.type === "notification" ? notice.source : {}, {
+            kind: "delegated_task",
+            taskIds: carried,
+          });
           assert.deepEqual(
             p.subagents.map((task) => task.completionDelivery?.state),
             ["delivered", "disposed", "delivered"],

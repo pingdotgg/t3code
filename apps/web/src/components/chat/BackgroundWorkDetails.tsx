@@ -9,6 +9,7 @@ import {
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { pendingTaskRemoteChild } from "@t3tools/client-runtime/state/thread-subagents";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
@@ -61,6 +62,7 @@ export function BackgroundWorkDetails(props: {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
+  readonly subagents: Parameters<typeof pendingTaskRemoteChild>[1];
   readonly onOpenThread: (
     threadId: ThreadId,
     environmentId?: EnvironmentId,
@@ -105,8 +107,7 @@ export function BackgroundWorkDetails(props: {
     const itemId = task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
     const outputItemId = itemId && streamsOutput && item?.status === "running" ? itemId : undefined;
     const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
-    const remoteChild =
-      task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
+    const remoteChild = pendingTaskRemoteChild(task, props.subagents, props.turnItems);
     const addsToLine =
       (describedApart && description !== props.lineLabel) ||
       (!!command && command.trim() !== props.lineLabel) ||

@@ -88,6 +88,41 @@ it("offers to open a subagent running in a linked environment", async () => {
             result: null,
           },
         ],
+        subagents: undefined,
+        stopDisabled: false,
+        stopping: false,
+        onStop: async () => undefined,
+        onOpenThread: () => undefined,
+      })}
+    />,
+  );
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  await expect
+    .element(page.getByRole("dialog").getByRole("button", { name: "Open subagent" }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  // A long thread loads without the item that launched the task; its task row names the thread.
+  await screen.rerender(
+    <ThreadNow
+      attention={null}
+      goal={null}
+      work={backgroundWorkNowItem({
+        environmentId: EnvironmentId.make("mac"),
+        threadId: ThreadId.make("parent"),
+        tasks: [{ taskId: "remote-task", kind: "subagent", description: "Implement Anzen" }],
+        turnItems: [],
+        subagents: [
+          {
+            id: NodeId.make("remote-task"),
+            origin: "app_owned",
+            remoteChild: {
+              environmentId: EnvironmentId.make("boat"),
+              threadId: ThreadId.make("remote-child"),
+              label: "Boat",
+            },
+          },
+        ],
         stopDisabled: false,
         stopping: false,
         onStop: async () => undefined,
@@ -141,6 +176,7 @@ it("offers Details for a task the line already shows only when the line is cut o
               input: "sleep 600 && echo done",
             },
           ],
+          subagents: undefined,
           stopDisabled: false,
           stopping: false,
           onStop: async () => undefined,
