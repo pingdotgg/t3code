@@ -410,7 +410,7 @@ describe("ACP Registry probe", () => {
           invalidateIndex: () => Effect.void,
           inspect: () => Effect.die("unused inspect"),
           uninstallManagedBinary: () => Effect.die("unused uninstall"),
-          resolve: () =>
+          resolve: (_settings, cwd) =>
             failResolution
               ? Effect.fail(
                   new AcpRegistrySupport.AcpRegistryError({
@@ -432,13 +432,29 @@ describe("ACP Registry probe", () => {
                       T3_ACP_OMIT_MODEL_OPTIONS: omitModelOptions ? "1" : "0",
                     },
                   },
-                }),
+                }).pipe(
+                  Effect.tap(() =>
+                    fs.realPath(cwd).pipe(
+                      Effect.orDie,
+                      Effect.map((canonicalCwd) => expect(cwd).toBe(canonicalCwd)),
+                    ),
+                  ),
+                ),
         });
         const textGeneration = yield* makeAcpRegistryTextGeneration({
           instanceId,
           settings: decodeSettings({ agentId: "mock-agent", customModels }),
           environment: process.env,
-        }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            makeTempDirectoryScoped: (options) =>
+              fs
+                .makeTempDirectoryScoped(options)
+                .pipe(Effect.map((scratch) => `${scratch}${NodePath.sep}.`)),
+          }),
+        );
 
         const result = yield* textGeneration.generateThreadTitle({
           cwd: process.cwd(),
