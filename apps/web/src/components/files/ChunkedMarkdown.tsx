@@ -155,18 +155,17 @@ export function renderedMarkdownText(
     }
     const meta = chips.get(node);
     if (meta) {
-      const chip = chipLabel(meta);
       if (tag === "code" || tag === "img") {
-        text += chip;
+        text += chipLabel(meta);
         return;
       }
       const href = node.type === "element" ? String(node.properties.href) : "";
-      // A link labelled with its own path shows only the chip; any other label precedes it.
-      if (!isMarkdownFileLinkLabel(plainText(node), normalizeMarkdownLinkHrefKey(href))) {
+      // Path, blank, and image-only labels are a chip; any other label is the link itself.
+      if (isMarkdownFileLinkLabel(plainText(node), normalizeMarkdownLinkHrefKey(href))) {
+        text += chipLabel(meta);
+      } else {
         for (const child of node.children) visit(child, inPre);
-        text += " ";
       }
-      text += chip;
       return;
     }
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
