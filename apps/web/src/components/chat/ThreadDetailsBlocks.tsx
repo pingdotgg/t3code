@@ -11,17 +11,27 @@ import {
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { useGT, useMessages } from "gt-react";
-import { GripVerticalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, GripVerticalIcon } from "lucide-react";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { updateClientSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import {
   moveThreadDetailsBlock,
+  resolveThreadDetailsCollapsedGroups,
+  resolveThreadDetailsGroupCounts,
+  resolveThreadDetailsVisibility,
+  setThreadDetailsCollapsedGroup,
   THREAD_DETAILS_BLOCKS,
+  THREAD_DETAILS_CARD_GROUP_BLOCKS,
+  THREAD_DETAILS_GROUPS,
   type ThreadDetailsBlockId,
 } from "./threadDetailsItems";
 
@@ -54,16 +64,24 @@ export function ThreadDetailsBlocks(props: {
   const listRef = useRef<HTMLDivElement>(null);
   const [hiddenWhileDragging, setHiddenWhileDragging] = useState<ReadonlySet<string>>(new Set());
   const [dragged, setDragged] = useState<Block | null>(null);
+  const collapsedByGroup = useClientSettings(resolveThreadDetailsCollapsedGroups);
+  const visibility = useClientSettings(resolveThreadDetailsVisibility);
+  const groupCounts = resolveThreadDetailsGroupCounts(visibility);
   const shown = props.order
     .filter((id) => props.blocks[id] !== null)
     .map((id) => THREAD_DETAILS_BLOCKS.find((block) => block.id === id)!);
-  // Neighbors of one group share a section, as the card laid them out before blocks could move.
-  const runs: Block[][] = [];
-  for (const block of shown) {
-    const last = runs.at(-1);
-    if (last && block.group !== null && last[0]!.group === block.group) last.push(block);
-    else runs.push([block]);
-  }
+  // Blocks render inside their card group, in saved order within the group. A block dragged
+  // across groups lands in its own group on drop; collapsed groups stay mounted but hidden,
+  // so the drag layer's zero-size skip keeps them out of the way.
+  const groups = THREAD_DETAILS_GROUPS.map((group) => ({
+    group,
+    blocks: shown.filter((block) =>
+      (THREAD_DETAILS_CARD_GROUP_BLOCKS[group.id] as ReadonlyArray<string>).includes(block.id),
+    ),
+  }))
+    // Keep the header when a group has visible items even if density hides their blocks, so
+    // its collapse control stays reachable and the expanded state can be undone in place.
+    .filter((entry) => entry.blocks.length > 0 || groupCounts[entry.group.id].on > 0);
   // A block that renders nothing is hidden by CSS. Left in the list, its zero-size box throws
   // its neighbors' drag offsets off the card, so a drag skips it. Content can come and go mid-drag.
   const syncHiddenBlocks = () => {
@@ -89,7 +107,6 @@ export function ThreadDetailsBlocks(props: {
       ),
     });
   };
-  const groupTitles = { workspace: gt`Workspace`, versionControl: gt`Version Control` };
   const sortableIds = sameIdsAsBefore(
     shown.map((block) => block.id).filter((id) => !hiddenWhileDragging.has(id)),
   );
@@ -142,9 +159,10 @@ export function ThreadDetailsBlocks(props: {
         strategy={() => null}
       >
         <div ref={listRef} className="contents">
-          {runs.map((run, index) => {
-            const group = run[0]!.group;
-            const rows = run.map((block) => (
+          {groups.map((entry, index) => {
+            const { group, blocks } = entry;
+            const collapsed = collapsedByGroup[group.id];
+            const rows = blocks.map((block, blockIndex) => (
               // Plain DOM around the block: a wrapper component would re-render with every card render,
               // since the block's content is a new element each time. Only the grip uses the drag state.
               <div
@@ -154,7 +172,7 @@ export function ThreadDetailsBlocks(props: {
               >
                 <BlockGrip
                   block={block}
-                  inset={group === null ? "section" : "row"}
+                  inset={blockIndex === 0 ? "section" : "row"}
                   disabled={hiddenWhileDragging.has(block.id)}
                 />
                 <div data-thread-details-block>{props.blocks[block.id]}</div>
@@ -162,32 +180,54 @@ export function ThreadDetailsBlocks(props: {
             ));
             return (
               <div
-                // Stable while blocks move within a run, so the section keeps its children's state.
-                key={
-                  group === null
-                    ? run[0]!.id
-                    : `${group}-${runs.slice(0, index).filter((other) => other[0]!.group === group).length}`
-                }
+                key={group.id}
                 data-thread-details-unit
-                // A unit hides when its blocks render nothing; a divider follows only a unit that shows.
-                className={cn(
-                  "not-has-[[data-thread-details-block]:not(:empty)]:hidden",
-                  (group !== "versionControl" || props.density === "full") &&
-                    "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]:not(:empty))~&]:border-t",
-                )}
+                // A divider follows only a group that shows; the inner section hides itself when
+                // density leaves it empty, while this header stays reachable (see filter above).
+                className={cn(index > 0 && "border-t border-border/65")}
               >
-                {group === null ? (
-                  rows
-                ) : (
+                <button
+                  type="button"
+                  aria-expanded={!collapsed}
+                  onClick={() =>
+                    updateClientSettings({
+                      threadDetailsCollapsedGroups: setThreadDetailsCollapsedGroup(
+                        getClientSettings(),
+                        group.id,
+                        !collapsed,
+                      ),
+                    })
+                  }
+                  className="flex w-full items-center gap-1.5 px-4 pt-2.5 pb-1 text-left"
+                >
+                  {collapsed ? (
+                    <ChevronRightIcon
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                  ) : (
+                    <ChevronDownIcon
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-xs font-semibold">
+                    {m(group.label)}
+                  </span>
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {groupCounts[group.id].on}/{groupCounts[group.id].total}
+                  </span>
+                </button>
+                <div hidden={collapsed}>
                   <ThreadDetailsSection
-                    headingId={`thread-details-${run[0]!.id}-group-heading`}
-                    title={groupTitles[group]}
+                    headingId={`thread-details-${group.id}-group-heading`}
+                    title={m(group.label)}
                     showHeading={false}
                     separated={false}
                   >
                     <div className="flex flex-col">{rows}</div>
                   </ThreadDetailsSection>
-                )}
+                </div>
               </div>
             );
           })}
