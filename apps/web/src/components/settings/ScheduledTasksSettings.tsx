@@ -570,6 +570,7 @@ function ScheduledTaskEnvironmentList({
       environment,
       connected: index >= 0,
       timeZone: data?.timeZone,
+      hasAnyTask: (data?.tasks.length ?? 0) > 0,
       tasks: data?.tasks.filter((task) =>
         matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
       ),
@@ -606,6 +607,7 @@ function ScheduledTaskEnvironmentList({
   }
 
   const templateEnvironment = states[0];
+  const hiddenBySelection = loaded.some((state) => state.hasAnyTask);
   return (
     <>
       <SettingsSection title={gt`Scheduled tasks`} headerAction={headerAction}>
@@ -694,6 +696,7 @@ function ScheduledTaskEnvironmentList({
       templateEnvironment?.connected &&
       templateEnvironment.error === null &&
       templateEnvironment.tasks?.length === 0 &&
+      !hiddenBySelection &&
       onUseTemplate ? (
         <ScheduledTaskTemplates onUseTemplate={onUseTemplate} />
       ) : null}
@@ -749,8 +752,9 @@ function ScheduledTaskEnvironmentSection({
   const tasks = tasksQuery.data?.tasks.filter((task) =>
     matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
   );
+  const hasAnyTask = (tasksQuery.data?.tasks.length ?? 0) > 0;
   const linkedTask = tasks?.find((task) => task.id === taskId);
-  const empty = connected && !tasksQuery.error && tasks?.length === 0;
+  const empty = connected && !tasksQuery.error && tasks?.length === 0 && !hasAnyTask;
   return (
     <>
       <SettingsSection
@@ -781,7 +785,12 @@ function ScheduledTaskEnvironmentSection({
                 role="status"
               />
             ) : null}
-            {tasks.length === 0 ? (
+            {tasks.length === 0 && hasAnyTask ? (
+              <SettingsRow
+                title={gt`No scheduled tasks`}
+                description={gt`No tasks match this environment and project selection.`}
+              />
+            ) : tasks.length === 0 ? (
               <div className="py-8">
                 <SettingsEmptyState
                   icon={<CalendarClockIcon />}
