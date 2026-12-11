@@ -13,9 +13,9 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { lazy, Suspense, useRef, useState } from "react";
-import { CopyIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { isWebUrl } from "../../browser/webUrl";
@@ -29,10 +29,10 @@ import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Spinner } from "../ui/spinner";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
 import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
@@ -233,6 +233,28 @@ export function ProviderAuthenticationSection({
     }
   }
 
+  function copySignInLink(link: string) {
+    // Copy during the click to retain clipboard activation; consent must still be recorded before use.
+    const copied = writeTextToClipboard(link, {
+      target: "Provider sign-in link",
+      unavailableMessage: msg("Clipboard API is unavailable while copying Provider sign-in link."),
+      failureMessage: msg("Failed to copy Provider sign-in link to the clipboard."),
+    });
+    void (async () => {
+      await copied;
+      if (interaction?.type === "browser" && interaction.requiresConsent)
+        await send({ type: "browser", action: "accept" });
+    })().catch(() => setError(gt`Could not copy the sign-in link.`));
+  }
+
+  function copyUserCode(code: string) {
+    void writeTextToClipboard(code, {
+      target: "Sign-in code",
+      unavailableMessage: msg("Clipboard API is unavailable while copying Sign-in code."),
+      failureMessage: msg("Failed to copy Sign-in code to the clipboard."),
+    }).catch(() => setError(gt`Could not copy the sign-in code.`));
+  }
+
   function updateDraft(name: string, value: string) {
     setDraft({ id: draftId, values: { ...values, [name]: value } });
   }
@@ -261,12 +283,220 @@ export function ProviderAuthenticationSection({
     </T>
   ) : null;
 
-  const step = (
-    <div className="grid gap-2">
+  const linkActions = url ? (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" disabled={disabled} onClick={() => void openBrowser()}>
+        <ExternalLinkIcon aria-hidden />
+        <T>Open browser</T>
+      </Button>
+      <Button
+        aria-label={gt`Copy sign-in link`}
+        size="sm"
+        variant="outline"
+        disabled={disabled}
+        onClick={() => copySignInLink(url)}
+      >
+        <CopyIcon aria-hidden />
+        <T>Copy link</T>
+      </Button>
+    </div>
+  ) : null;
+
+  const step = showSignedIn ? (
+    <div className="flex items-start gap-3">
+      <CheckIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-success-foreground" />
+      <div className="min-w-0">
+        <p role="status" className="text-sm font-medium text-foreground">
+          {gt`Signed in.`}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {email ?? gt`Connected on ${{ environment: environmentLabel }}.`}
+        </p>
+      </div>
+    </div>
+  ) : (pending && !active) || auth?.phase === "starting" || auth?.phase === "verifying" ? (
+    <div role="status" className="flex items-start gap-3">
+      <Spinner size="md" tone="muted" className="mt-0.5 shrink-0" />
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-foreground">
+          {auth?.phase === "verifying"
+            ? usesCredentials
+              ? gt`Checking credentials and loading models…`
+              : gt`Checking your account…`
+            : usesCredentials
+              ? gt`Connecting…`
+              : gt`Starting sign-in…`}
+        </p>
+        {auth?.message && active ? (
+          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{auth.message}</p>
+        ) : null}
+      </div>
+    </div>
+  ) : active && interaction?.type === "terminal" ? (
+    <div className="grid gap-3">
       <p role="status" className="text-sm text-muted-foreground">
-        {showSignedIn ? (email ?? accountDescription) : accountDescription}
+        <T>Complete sign-in in the terminal below.</T>
       </p>
-      {!active && hasMethodChoice ? (
+      {linkActions}
+      <Suspense
+        fallback={
+          <p className="text-xs text-muted-foreground">
+            <T>Loading sign-in terminal…</T>
+          </p>
+        }
+      >
+        <ProviderAuthTerminal
+          key={`${auth?.flowId}:${interaction.id}`}
+          output={interaction.output}
+          outputOffset={interaction.outputOffset}
+          onResponse={(response) => {
+            if (readOnly || !auth?.flowId) return;
+            for (let offset = 0; offset < Math.max(1, response.data.length); offset += 4_096) {
+              terminalQueue.current.push({
+                instanceId,
+                flowId: auth.flowId,
+                interactionId: interaction.id,
+                response: { ...response, data: response.data.slice(offset, offset + 4_096) },
+              });
+            }
+            if (terminalSending.current) return;
+            terminalSending.current = true;
+            void (async () => {
+              while (terminalQueue.current.length > 0) {
+                const input = terminalQueue.current.shift()!;
+                const result = await respond({ environmentId, input });
+                if (result._tag !== "Success") {
+                  terminalQueue.current = [];
+                  if (!isAtomCommandInterrupted(result))
+                    setError(gt`The provider sign-in terminal is no longer available.`);
+                  break;
+                }
+              }
+            })()
+              .catch(() => {
+                terminalQueue.current = [];
+                setError(gt`Could not send input to the provider sign-in terminal.`);
+              })
+              .finally(() => {
+                terminalSending.current = false;
+              });
+          }}
+        />
+      </Suspense>
+    </div>
+  ) : active && interaction?.type === "credentials" ? (
+    <div className="grid gap-3">
+      {url ? (
+        <>
+          <p role="status" className="text-sm text-muted-foreground">
+            <T>Approve access in your browser, then return here to continue.</T>
+          </p>
+          {linkActions}
+        </>
+      ) : (
+        <p role="status" className="text-sm text-muted-foreground">
+          {auth?.message ?? <T>Enter your credentials below.</T>}
+        </p>
+      )}
+      <ProviderAuthCredentialsForm
+        key={draftId}
+        fields={interaction.fields}
+        disabled={disabled}
+        onSubmit={(credentials) => send({ type: "credentials", values: credentials })}
+      />
+    </div>
+  ) : active && interaction?.type === "deviceCode" ? (
+    <div className="grid gap-3">
+      <p role="status" className="text-sm text-muted-foreground">
+        <T>Enter this code in your browser to finish signing in.</T>
+      </p>
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
+        <code className="select-all font-mono text-xl tracking-widest text-foreground">
+          {interaction.userCode}
+        </code>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={disabled}
+          onClick={() => copyUserCode(interaction.userCode)}
+        >
+          <CopyIcon aria-hidden />
+          <T>Copy code</T>
+        </Button>
+      </div>
+      {linkActions}
+    </div>
+  ) : active && url ? (
+    <div className="grid gap-3">
+      <div>
+        <p role="status" className="text-sm font-medium text-foreground">
+          {gt`Finish signing in in your browser.`}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          <T>Approve access in your browser, then return here to continue.</T>
+        </p>
+      </div>
+      {linkActions}
+      {(interaction?.type === "browser" ? interaction.acceptsCallback : !interaction) ? (
+        <form
+          className="grid gap-1.5 border-t border-border/50 pt-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!auth?.flowId || !values.callback?.trim()) return;
+            void run(() =>
+              complete({
+                environmentId,
+                input: { instanceId, flowId: auth.flowId!, callbackUrl: values.callback! },
+              }),
+            ).then((sent) => {
+              if (sent) setDraft({ id: "", values: {} });
+            });
+          }}
+        >
+          <label
+            htmlFor={`provider-callback-${instanceId}`}
+            className="text-xs text-muted-foreground"
+          >
+            {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
+            {provider.driver === "claudeAgent" ? (
+              gt`Paste the code`
+            ) : (
+              <T>If the final localhost page does not load, paste its full URL here.</T>
+            )}
+          </label>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Input
+              size="sm"
+              id={`provider-callback-${instanceId}`}
+              className="min-w-0 flex-1"
+              type={provider.driver === "claudeAgent" ? "password" : "url"}
+              autoComplete="off"
+              value={values.callback ?? ""}
+              disabled={disabled}
+              maxLength={16_384}
+              onChange={(event) => updateDraft("callback", event.target.value)}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              disabled={disabled || !values.callback?.trim()}
+            >
+              <T>Continue</T>
+            </Button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  ) : (
+    <div className="grid gap-3">
+      <div>
+        <p className="text-sm font-medium text-foreground">{gt`Account`}</p>
+        <p role="status" className="text-xs text-muted-foreground">
+          {accountDescription}
+        </p>
+      </div>
+      {hasMethodChoice ? (
         <label className="grid gap-1.5 text-sm text-foreground">
           <T>Sign-in method</T>
           <Select
@@ -292,167 +522,6 @@ export function ProviderAuthenticationSection({
             </SelectPopup>
           </Select>
         </label>
-      ) : null}
-      {url ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={disabled}
-            onClick={() => void openBrowser()}
-          >
-            <T>Open browser</T>
-          </Button>
-          <SharedTooltipTrigger
-            render={
-              <Button
-                aria-label={gt`Copy sign-in link`}
-                size="icon-sm"
-                variant="ghost-muted"
-                disabled={disabled}
-                onClick={() => {
-                  // Copy during the click to retain clipboard activation; consent must still be
-                  // recorded before use.
-                  const copied = writeTextToClipboard(url, {
-                    target: "Provider sign-in link",
-                    unavailableMessage: msg(
-                      "Clipboard API is unavailable while copying Provider sign-in link.",
-                    ),
-                    failureMessage: msg("Failed to copy Provider sign-in link to the clipboard."),
-                  });
-                  void (async () => {
-                    await copied;
-                    if (interaction?.type === "browser" && interaction.requiresConsent)
-                      await send({ type: "browser", action: "accept" });
-                  })().catch(() => setError(gt`Could not copy the sign-in link.`));
-                }}
-              >
-                <CopyIcon />
-              </Button>
-            }
-            label={
-              <>
-                <T>Copy sign-in link</T>
-              </>
-            }
-          />
-        </div>
-      ) : null}
-      {interaction?.type === "deviceCode" ? (
-        <p className="py-2 text-sm text-muted-foreground">
-          <T>
-            Enter code{" "}
-            <code className="select-all font-mono text-foreground">
-              <Var>{interaction.userCode}</Var>
-            </code>{" "}
-            in your browser.
-          </T>
-        </p>
-      ) : null}
-      {interaction?.type === "terminal" ? (
-        <div className="py-2">
-          <Suspense
-            fallback={
-              <p className="text-xs text-muted-foreground">
-                <T>Loading sign-in terminal…</T>
-              </p>
-            }
-          >
-            <ProviderAuthTerminal
-              key={`${auth?.flowId}:${interaction.id}`}
-              output={interaction.output}
-              outputOffset={interaction.outputOffset}
-              onResponse={(response) => {
-                if (readOnly || !auth?.flowId) return;
-                for (let offset = 0; offset < Math.max(1, response.data.length); offset += 4_096) {
-                  terminalQueue.current.push({
-                    instanceId,
-                    flowId: auth.flowId,
-                    interactionId: interaction.id,
-                    response: {
-                      ...response,
-                      data: response.data.slice(offset, offset + 4_096),
-                    },
-                  });
-                }
-                if (terminalSending.current) return;
-                terminalSending.current = true;
-                void (async () => {
-                  while (terminalQueue.current.length > 0) {
-                    const input = terminalQueue.current.shift()!;
-                    const result = await respond({ environmentId, input });
-                    if (result._tag !== "Success") {
-                      terminalQueue.current = [];
-                      if (!isAtomCommandInterrupted(result))
-                        setError(gt`The provider sign-in terminal is no longer available.`);
-                      break;
-                    }
-                  }
-                })()
-                  .catch(() => {
-                    terminalQueue.current = [];
-                    setError(gt`Could not send input to the provider sign-in terminal.`);
-                  })
-                  .finally(() => {
-                    terminalSending.current = false;
-                  });
-              }}
-            />
-          </Suspense>
-        </div>
-      ) : null}
-      {interaction?.type === "credentials" ? (
-        <ProviderAuthCredentialsForm
-          key={draftId}
-          fields={interaction.fields}
-          disabled={disabled}
-          onSubmit={(credentials) => send({ type: "credentials", values: credentials })}
-        />
-      ) : null}
-      {url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction) ? (
-        <form
-          className="grid gap-2 py-2 text-sm leading-normal"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!auth?.flowId || !values.callback?.trim()) return;
-            void run(() =>
-              complete({
-                environmentId,
-                input: { instanceId, flowId: auth.flowId!, callbackUrl: values.callback! },
-              }),
-            ).then((sent) => {
-              if (sent) setDraft({ id: "", values: {} });
-            });
-          }}
-        >
-          <label className="grid gap-1">
-            {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
-            {provider.driver === "claudeAgent" ? (
-              gt`Paste the code`
-            ) : (
-              <T>If the final localhost page does not load, paste its full URL here.</T>
-            )}
-            <Input
-              size="sm"
-              id={`provider-callback-${instanceId}`}
-              type={provider.driver === "claudeAgent" ? "password" : "url"}
-              autoComplete="off"
-              value={values.callback ?? ""}
-              disabled={disabled}
-              maxLength={16_384}
-              onChange={(event) => updateDraft("callback", event.target.value)}
-            />
-          </label>
-          <Button
-            type="submit"
-            size="sm"
-            variant="outline"
-            className="w-fit"
-            disabled={disabled || !values.callback?.trim()}
-          >
-            <T>Continue</T>
-          </Button>
-        </form>
       ) : null}
     </div>
   );

@@ -18032,23 +18032,8 @@
   ],
   "f507d41f66760d83": "Predeterminado del proveedor",
   "366e370da9d8b04c": "Abrir navegador",
-  "50c877d9fa8db3ec": "Copiar enlace de inicio de sesión",
   "663df6ba60de573b": "Abrir documentación",
   "78a1a02732fc74e8": "Cerrar sesión",
-  "cc3ba9e67fbfaf2b": [
-    "Introduce el código",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "en tu navegador."
-  ],
   "a11d2816a2b3106c": "Cargando la terminal de inicio de sesión…",
   "b2f7638eb3def111": "Si la última página de localhost no carga, pega aquí su URL completa.",
   "c47139011d99f0e2": "Actualizando",
@@ -23338,5 +23323,13 @@
   "0f76020eb2fe072e": ["Iniciar sesión en ", ["provider"]],
   "879a3c0a70f2aa5e": "Método de inicio de sesión",
   "22942b9942375098": "Continuar inicio de sesión",
-  "ba58f96850068f18": "Cancelar inicio de sesión"
+  "ba58f96850068f18": "Cancelar inicio de sesión",
+  "5e2cb91cb9c14d53": "La API del portapapeles no está disponible al copiar el código de inicio de sesión.",
+  "322a341dda9b9155": "No se pudo copiar el código de inicio de sesión al portapapeles.",
+  "e98ebd11ebec2476": "No se pudo copiar el código de inicio de sesión.",
+  "6c86e26724a99441": ["Conectado en ", ["environment"], "."],
+  "c0f63af3ae9fdbd3": "Completa el inicio de sesión en la terminal de abajo.",
+  "7e4fdc0b903457a6": "Aprueba el acceso en tu navegador y luego vuelve aquí para continuar.",
+  "6116ff8c803b19a0": "Introduce tus credenciales abajo.",
+  "13726afc309fe46b": "Introduce este código en tu navegador para terminar de iniciar sesión."
 }

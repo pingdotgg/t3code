@@ -18119,23 +18119,8 @@
   ],
   "f507d41f66760d83": "Anbieterstandard",
   "366e370da9d8b04c": "Browser öffnen",
-  "50c877d9fa8db3ec": "Anmeldelink kopieren",
   "663df6ba60de573b": "Dokumentation öffnen",
   "78a1a02732fc74e8": "Abmelden",
-  "cc3ba9e67fbfaf2b": [
-    "Gib den Code",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "in deinem Browser ein."
-  ],
   "a11d2816a2b3106c": "Anmeldeterminal wird geladen…",
   "b2f7638eb3def111": "Falls die abschließende localhost-Seite nicht lädt, füge hier ihre vollständige URL ein.",
   "c47139011d99f0e2": "Wird aktualisiert",
@@ -23408,5 +23393,13 @@
   "0f76020eb2fe072e": ["Bei ", ["provider"], " anmelden"],
   "879a3c0a70f2aa5e": "Anmeldemethode",
   "22942b9942375098": "Anmeldung fortsetzen",
-  "ba58f96850068f18": "Anmeldung abbrechen"
+  "ba58f96850068f18": "Anmeldung abbrechen",
+  "5e2cb91cb9c14d53": "Die Zwischenablage-API ist beim Kopieren des Anmeldecodes nicht verfügbar.",
+  "322a341dda9b9155": "Der Anmeldecode konnte nicht in die Zwischenablage kopiert werden.",
+  "e98ebd11ebec2476": "Der Anmeldecode konnte nicht kopiert werden.",
+  "6c86e26724a99441": ["Auf ", ["environment"], " verbunden."],
+  "c0f63af3ae9fdbd3": "Schließe die Anmeldung im Terminal unten ab.",
+  "7e4fdc0b903457a6": "Bestätige den Zugriff im Browser und kehre dann hierher zurück, um fortzufahren.",
+  "6116ff8c803b19a0": "Gib unten deine Anmeldedaten ein.",
+  "13726afc309fe46b": "Gib diesen Code in deinem Browser ein, um die Anmeldung abzuschließen."
 }

@@ -17820,23 +17820,8 @@
   ],
   "f507d41f66760d83": "Provider default",
   "366e370da9d8b04c": "Open browser",
-  "50c877d9fa8db3ec": "Copy sign-in link",
   "663df6ba60de573b": "Open docs",
   "78a1a02732fc74e8": "Sign out",
-  "cc3ba9e67fbfaf2b": [
-    "Enter code",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "in your browser."
-  ],
   "a11d2816a2b3106c": "Loading sign-in terminal…",
   "b2f7638eb3def111": "If the final localhost page does not load, paste its full URL here.",
   "c47139011d99f0e2": "Updating",
@@ -23038,5 +23023,13 @@
   "0f76020eb2fe072e": ["Sign in to ", ["provider"]],
   "879a3c0a70f2aa5e": "Sign-in method",
   "22942b9942375098": "Continue sign-in",
-  "ba58f96850068f18": "Cancel sign-in"
+  "ba58f96850068f18": "Cancel sign-in",
+  "5e2cb91cb9c14d53": "Clipboard API is unavailable while copying Sign-in code.",
+  "322a341dda9b9155": "Failed to copy Sign-in code to the clipboard.",
+  "e98ebd11ebec2476": "Could not copy the sign-in code.",
+  "6c86e26724a99441": ["Connected on ", ["environment"], "."],
+  "c0f63af3ae9fdbd3": "Complete sign-in in the terminal below.",
+  "7e4fdc0b903457a6": "Approve access in your browser, then return here to continue.",
+  "6116ff8c803b19a0": "Enter your credentials below.",
+  "13726afc309fe46b": "Enter this code in your browser to finish signing in."
 }

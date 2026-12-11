@@ -17936,23 +17936,8 @@
   ],
   "f507d41f66760d83": "Leverantörens standard",
   "366e370da9d8b04c": "Öppna webbläsare",
-  "50c877d9fa8db3ec": "Kopiera inloggningslänk",
   "663df6ba60de573b": "Öppna dokumentation",
   "78a1a02732fc74e8": "Logga ut",
-  "cc3ba9e67fbfaf2b": [
-    "Ange koden",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "i din webbläsare."
-  ],
   "a11d2816a2b3106c": "Läser in inloggningsterminalen…",
   "b2f7638eb3def111": "Om den sista localhost-sidan inte laddas klistrar du in dess fullständiga URL här.",
   "c47139011d99f0e2": "Uppdaterar",
@@ -23179,5 +23164,13 @@
   "0f76020eb2fe072e": ["Logga in på ", ["provider"]],
   "879a3c0a70f2aa5e": "Inloggningsmetod",
   "22942b9942375098": "Fortsätt inloggning",
-  "ba58f96850068f18": "Avbryt inloggning"
+  "ba58f96850068f18": "Avbryt inloggning",
+  "5e2cb91cb9c14d53": "Urklipps-API:t är inte tillgängligt vid kopiering av inloggningskoden.",
+  "322a341dda9b9155": "Kunde inte kopiera inloggningskoden till urklipp.",
+  "e98ebd11ebec2476": "Kunde inte kopiera inloggningskoden.",
+  "6c86e26724a99441": ["Ansluten på ", ["environment"], "."],
+  "c0f63af3ae9fdbd3": "Slutför inloggningen i terminalen nedan.",
+  "7e4fdc0b903457a6": "Godkänn åtkomst i webbläsaren och återvänd sedan hit för att fortsätta.",
+  "6116ff8c803b19a0": "Ange dina autentiseringsuppgifter nedan.",
+  "13726afc309fe46b": "Ange den här koden i webbläsaren för att slutföra inloggningen."
 }

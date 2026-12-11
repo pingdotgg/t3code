@@ -18070,23 +18070,8 @@
   ],
   "f507d41f66760d83": "Padrão do provedor",
   "366e370da9d8b04c": "Abrir navegador",
-  "50c877d9fa8db3ec": "Copiar link de login",
   "663df6ba60de573b": "Abrir documentação",
   "78a1a02732fc74e8": "Sair",
-  "cc3ba9e67fbfaf2b": [
-    "Digite o código",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "no seu navegador."
-  ],
   "a11d2816a2b3106c": "Carregando terminal de login…",
   "b2f7638eb3def111": "Se a página final em localhost não carregar, cole a URL completa dela aqui.",
   "c47139011d99f0e2": "Atualizando",
@@ -23346,5 +23331,13 @@
   "0f76020eb2fe072e": ["Entrar no ", ["provider"]],
   "879a3c0a70f2aa5e": "Método de login",
   "22942b9942375098": "Continuar login",
-  "ba58f96850068f18": "Cancelar login"
+  "ba58f96850068f18": "Cancelar login",
+  "5e2cb91cb9c14d53": "A API da área de transferência não está disponível ao copiar o código de login.",
+  "322a341dda9b9155": "Falha ao copiar o código de login para a área de transferência.",
+  "e98ebd11ebec2476": "Não foi possível copiar o código de login.",
+  "6c86e26724a99441": ["Conectado em ", ["environment"], "."],
+  "c0f63af3ae9fdbd3": "Conclua o login no terminal abaixo.",
+  "7e4fdc0b903457a6": "Aprove o acesso no navegador e volte aqui para continuar.",
+  "6116ff8c803b19a0": "Informe suas credenciais abaixo.",
+  "13726afc309fe46b": "Digite este código no navegador para concluir o login."
 }

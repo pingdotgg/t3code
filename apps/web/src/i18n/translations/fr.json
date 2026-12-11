@@ -18122,23 +18122,8 @@
   ],
   "f507d41f66760d83": "Valeur par défaut du fournisseur",
   "366e370da9d8b04c": "Ouvrir le navigateur",
-  "50c877d9fa8db3ec": "Copier le lien de connexion",
   "663df6ba60de573b": "Ouvrir la documentation",
   "78a1a02732fc74e8": "Se déconnecter",
-  "cc3ba9e67fbfaf2b": [
-    "Saisissez le code",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "dans votre navigateur."
-  ],
   "a11d2816a2b3106c": "Chargement du terminal de connexion…",
   "b2f7638eb3def111": "Si la dernière page localhost ne se charge pas, collez son URL complète ici.",
   "c47139011d99f0e2": "Mise à jour",
@@ -23445,5 +23430,13 @@
   "0f76020eb2fe072e": ["Se connecter à ", ["provider"]],
   "879a3c0a70f2aa5e": "Méthode de connexion",
   "22942b9942375098": "Continuer la connexion",
-  "ba58f96850068f18": "Annuler la connexion"
+  "ba58f96850068f18": "Annuler la connexion",
+  "5e2cb91cb9c14d53": "L’API Presse-papiers n’est pas disponible pour copier le code de connexion.",
+  "322a341dda9b9155": "Impossible de copier le code de connexion dans le presse-papiers.",
+  "e98ebd11ebec2476": "Impossible de copier le code de connexion.",
+  "6c86e26724a99441": ["Connecté sur ", ["environment"], "."],
+  "c0f63af3ae9fdbd3": "Terminez la connexion dans le terminal ci-dessous.",
+  "7e4fdc0b903457a6": "Approuvez l’accès dans votre navigateur, puis revenez ici pour continuer.",
+  "6116ff8c803b19a0": "Saisissez vos identifiants ci-dessous.",
+  "13726afc309fe46b": "Saisissez ce code dans votre navigateur pour terminer la connexion."
 }

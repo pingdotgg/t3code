@@ -19466,23 +19466,8 @@
   ],
   "f507d41f66760d83": "Domyślne dostawcy",
   "366e370da9d8b04c": "Otwórz przeglądarkę",
-  "50c877d9fa8db3ec": "Skopiuj link logowania",
   "663df6ba60de573b": "Otwórz dokumentację",
   "78a1a02732fc74e8": "Wyloguj się",
-  "cc3ba9e67fbfaf2b": [
-    "Wpisz kod",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "w przeglądarce."
-  ],
   "a11d2816a2b3106c": "Ładowanie terminala logowania…",
   "b2f7638eb3def111": "Jeśli końcowa strona localhost się nie ładuje, wklej jej pełny adres URL tutaj.",
   "c47139011d99f0e2": "Aktualizowanie",
@@ -24978,5 +24963,13 @@
   "0f76020eb2fe072e": ["Zaloguj się do ", ["provider"]],
   "879a3c0a70f2aa5e": "Metoda logowania",
   "22942b9942375098": "Kontynuuj logowanie",
-  "ba58f96850068f18": "Anuluj logowanie"
+  "ba58f96850068f18": "Anuluj logowanie",
+  "5e2cb91cb9c14d53": "Schowek jest niedostępny podczas kopiowania kodu logowania.",
+  "322a341dda9b9155": "Nie udało się skopiować kodu logowania do schowka.",
+  "e98ebd11ebec2476": "Nie udało się skopiować kodu logowania.",
+  "6c86e26724a99441": ["Połączono na ", ["environment"], "."],
+  "c0f63af3ae9fdbd3": "Dokończ logowanie w terminalu poniżej.",
+  "7e4fdc0b903457a6": "Zatwierdź dostęp w przeglądarce, a następnie wróć tutaj, aby kontynuować.",
+  "6116ff8c803b19a0": "Wpisz swoje poświadczenia poniżej.",
+  "13726afc309fe46b": "Wpisz ten kod w przeglądarce, aby dokończyć logowanie."
 }
