@@ -60,7 +60,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
-import { isOutcomeUnknown, transportFailure } from "./PeerMcpClient.ts";
+import { isOutcomeUnknown, isReturnedThere, transportFailure } from "./PeerMcpClient.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -159,6 +159,14 @@ const decodeLaunch = Schema.decodeUnknownEffect(LaunchJson);
 /** What a task ends with when nothing can say any more what its launch started there. */
 const unconfirmed = (label: string, why: string) =>
   `${why} Its launch in ${label} was never confirmed, so a thread it started there may still be running and cannot be followed or stopped from here.`;
+
+/**
+ * Why a launch is unconfirmed once the tool there returned `orchestration_error` for a later
+ * send. An older version repeats a refusal that way on every send, and the same code can follow
+ * a launch that started. Its message is the other side's detail, so this is kept instead.
+ */
+const answeredWithError =
+  "Asked again, the linked environment answered the launch with an error that does not say whether it started.";
 
 const notRecorded = new OrchestratorMcpFailure({
   code: "orchestration_error",
@@ -997,23 +1005,27 @@ const make = Effect.gen(function* () {
       }
       const refusal = asked.failure;
       if (refusal === endedBeforeSend) return false;
-      // No answer, or links are off here for now: asked again later.
+      // No answer, or links are off here for now: asked again later. An `orchestration_error`
+      // is an answer only when the tool there returned it.
+      const unspecific = refusal.code === "orchestration_error";
       if (
-        refusal.code === "orchestration_error" ||
+        (unspecific && !isReturnedThere(refusal)) ||
         refusal === PeerForwarding.linkedEnvironmentsOff
       ) {
         return yield* notSettledYet;
       }
       // Refused, which a restart must not forget: an earlier send may still arrive and start
-      // its thread. A link gone or replaced, or modes lowered here since, says nothing about
-      // that send. Any other refusal is the other side's answer to this launch.
+      // its thread. A link gone or replaced, modes lowered here since, or a bare error from the
+      // tool there says nothing about that send. Any other refusal is the other side's answer
+      // to this launch.
       launch = {
         // Read again: this ask may have bound it.
         ...((yield* storedLaunch(launch.taskId)) ?? launch),
         refused: {
           at: yield* DateTime.now,
-          reason:
-            refusal.code === "capability_denied" || isModeRefusal(refusal)
+          reason: unspecific
+            ? unconfirmed(launch.label, answeredWithError)
+            : refusal.code === "capability_denied" || isModeRefusal(refusal)
               ? unconfirmed(launch.label, refusal.message)
               : refusal.message,
         },

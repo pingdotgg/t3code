@@ -53,9 +53,12 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   task that ended meanwhile, or whose launch was refused when asked again, is never launched
   again. Stop therefore ends a task that is still launching in its own commit, not in the effect
   that stops its other tasks, which would leave the launch open to be asked again until it runs.
-  Asked again, `orchestration_error` means no answer yet, and any other code is the receiving
-  side's answer. A refusal that every retry would repeat must not be reported there as
-  `orchestration_error`. The refusal is stored with the launch, so a restart keeps it, and the
+  Asked again, an `orchestration_error` from this side or the route means no answer yet, and any
+  code the tool there returns is the receiving side's answer. Returned as `orchestration_error`,
+  that answer does not say whether the launch started, since an older version repeats a refusal
+  that way on every send: the launch is not sent again, and its task fails as unconfirmed if no
+  thread arrives. A refusal that every retry would repeat is therefore reported there under
+  another code. The refusal is stored with the launch, so a restart keeps it, and the
   launch is forgotten only after its task has failed with that refusal. Its thread
   is only looked for, by the id the receiving side derives from the link session and the key, for
   as long as an earlier send may still arrive, then followed or stopped.
