@@ -596,6 +596,7 @@ function ScheduledTaskEnvironmentList({
       environment,
       connected: index >= 0,
       timeZone: data?.timeZone,
+      hasAnyTask: (data?.tasks.length ?? 0) > 0,
       tasks: data?.tasks.filter((task) =>
         matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
       ),
@@ -632,6 +633,7 @@ function ScheduledTaskEnvironmentList({
   }
 
   const empty = populated.length === 0 && loaded.length > 0 && !loading;
+  const hiddenBySelection = loaded.some((state) => state.hasAnyTask);
   return (
     <>
       <SettingsGroup>
@@ -704,8 +706,10 @@ function ScheduledTaskEnvironmentList({
           );
         })}
       </SettingsGroup>
-      {empty && onUseTemplate ? <ScheduledTaskTemplates onUseTemplate={onUseTemplate} /> : null}
-      {empty ? <ScheduledTaskRunTiles /> : null}
+      {empty && !hiddenBySelection && onUseTemplate ? (
+        <ScheduledTaskTemplates onUseTemplate={onUseTemplate} />
+      ) : null}
+      {empty && !hiddenBySelection ? <ScheduledTaskRunTiles /> : null}
     </>
   );
 }
@@ -755,6 +759,7 @@ function ScheduledTaskEnvironmentSection({
   const tasks = tasksQuery.data?.tasks.filter((task) =>
     matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
   );
+  const hasAnyTask = (tasksQuery.data?.tasks.length ?? 0) > 0;
   const linkedTask = tasks?.find((task) => task.id === taskId);
   return (
     <>
@@ -786,7 +791,12 @@ function ScheduledTaskEnvironmentSection({
                 role="status"
               />
             ) : null}
-            {tasks.length === 0 ? (
+            {tasks.length === 0 && hasAnyTask ? (
+              <SettingsRow
+                title={gt`No scheduled tasks`}
+                description={gt`No tasks match this environment and project selection.`}
+              />
+            ) : tasks.length === 0 ? (
               <PageEmptyState
                 className="py-8"
                 icon={<CalendarClockIcon />}
@@ -807,10 +817,12 @@ function ScheduledTaskEnvironmentSection({
           </>
         )}
       </SettingsSection>
-      {connected && !tasksQuery.error && tasks?.length === 0 && onUseTemplate ? (
+      {connected && !tasksQuery.error && tasks?.length === 0 && !hasAnyTask && onUseTemplate ? (
         <ScheduledTaskTemplates onUseTemplate={onUseTemplate} />
       ) : null}
-      {connected && !tasksQuery.error && tasks?.length === 0 ? <ScheduledTaskRunTiles /> : null}
+      {connected && !tasksQuery.error && tasks?.length === 0 && !hasAnyTask ? (
+        <ScheduledTaskRunTiles />
+      ) : null}
     </>
   );
 }
