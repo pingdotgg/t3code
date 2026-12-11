@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synchronous hashing keeps env values out of cache keys.
+// oxlint-disable effecttsgo/node-builtin-import -- Synchronous hashing keeps env values out of cache keys.
 import * as NodeCrypto from "node:crypto";
 export type {
   ProviderMaintenanceCapabilities,
@@ -13,6 +13,7 @@ import {
   type ServerProvider,
   type ServerProviderVersionAdvisory,
 } from "@t3tools/contracts";
+import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { compareSemverVersions, satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { causeErrorTag } from "@t3tools/shared/observability";
@@ -363,6 +364,7 @@ export function npmGlobalPrefixFromCommandPath(
 }
 
 const HOMEBREW_KEG_PATTERN = /^(.*)\/(cellar|caskroom)\/([^/]+)\/[^/]+\//i;
+export const HOMEBREW_UPDATE_LOCK_KEY = "homebrew";
 
 export interface HomebrewOwnership {
   readonly kind: "formula" | "cask";
@@ -421,12 +423,14 @@ const runProbe = Effect.fn("runProbe")(function* (
   timeoutMs: number | null = PROBE_TIMEOUT_MS,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // Callers may pass only PATH, so the server's AppImage runtime is removed here.
+  const probeEnv = { ...stripAppImageRuntimeEnv(yield* HostProcess.Environment), ...env };
   const collect = Effect.gen(function* () {
     // Windows package managers are `.cmd` shims that need the shell.
-    const resolved = yield* resolveSpawnCommand(command, args, { env, extendEnv: true });
+    const resolved = yield* resolveSpawnCommand(command, args, { env: probeEnv, extendEnv: true });
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, {
-        env,
+        env: probeEnv,
         extendEnv: true,
         shell: resolved.shell,
       }),
@@ -1157,7 +1161,7 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
       packageName: input.packageName,
       updateExecutable: brewPath,
       updateArgs: args,
-      updateLockKey: "homebrew",
+      updateLockKey: HOMEBREW_UPDATE_LOCK_KEY,
       updateCommand: ["brew", ...args].join(" "),
       // Brew's release can lag npm; only its own channel can say what upgrade installs.
       latestVersion: null,
@@ -1327,7 +1331,10 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
   if (!packageName || capabilities.latestVersion !== undefined) {
     return capabilities;
   }
-  const env = { ...(yield* HostProcess.Environment), ...capabilities.update?.env };
+  const env = {
+    ...stripAppImageRuntimeEnv(yield* HostProcess.Environment),
+    ...capabilities.update?.env,
+  };
   const npmPath = yield* resolveCommandPath("npm", { env });
   if (!npmPath) return capabilities;
   const services = yield* Effect.context<ProviderMaintenanceResolverServices>();

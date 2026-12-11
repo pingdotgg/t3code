@@ -16,6 +16,7 @@ import {
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
+  readAntigravityProfileMcpNames,
 } from "./AntigravityAcpSupport.ts";
 
 const modelConfig = {
@@ -38,6 +39,7 @@ function makeModelRuntime(
     if (failure) return yield* failure;
     selections.push(model);
   });
+  // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful runtime method that only records the call; Effect.fn keeps the same traced shape as setModel above
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
@@ -525,5 +527,30 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
         errorMessage: "Could not read attachment 'screen.png'.",
       });
     }),
+  );
+});
+
+describe("readAntigravityProfileMcpNames", () => {
+  it.effect("waits only for servers of plugins agy loads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const plugins = path.join(profile, "config", "plugins");
+      const mcpConfig = JSON.stringify({ mcpServers: { srv: { command: "x" } } });
+      const addPlugin = Effect.fn("addPlugin")(function* (name: string, manifest?: object) {
+        const directory = path.join(plugins, name);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(path.join(directory, "mcp_config.json"), mcpConfig);
+        if (manifest !== undefined) {
+          yield* fs.writeFileString(path.join(directory, "plugin.json"), JSON.stringify(manifest));
+        }
+      });
+      yield* addPlugin("on", { name: "on" });
+      yield* addPlugin("shipoff", { name: "shipoff", disabled: true });
+      yield* addPlugin("nomanifest");
+
+      expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["on_srv"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

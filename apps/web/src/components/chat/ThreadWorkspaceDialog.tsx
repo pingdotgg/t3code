@@ -3,7 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
-import { foldLatinDiacritics } from "@t3tools/shared/path";
+import { foldSearchText } from "@t3tools/shared/path";
 import { T, useGT } from "gt-react";
 import { FolderXIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -98,13 +98,6 @@ export function ThreadWorkspaceDialogHost() {
   );
 }
 
-function foldSearchText(text: string) {
-  return text
-    .toLowerCase()
-    .normalize("NFC")
-    .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
-}
-
 function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceDialogRequest }) {
   const { thread, mode } = request;
   const gt = useGT();
@@ -191,13 +184,26 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
               <InputGroupAddon>
                 <SearchIcon aria-hidden="true" />
               </InputGroupAddon>
+              {/* Native search inputs clear on Escape even during IME composition. */}
               <InputGroupInput
                 ref={searchInputRef}
-                type="search"
+                type="text"
+                role="searchbox"
+                enterKeyHint="search"
                 aria-label={searchLabel}
                 placeholder={searchLabel}
                 value={search}
                 onValueChange={setSearch}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape" || event.defaultPrevented) return;
+                  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                  const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+                  if (!composing && !search && !event.repeat) return;
+                  event.stopPropagation();
+                  if (composing) return;
+                  event.preventDefault();
+                  setSearch("");
+                }}
                 disabled={pending}
               />
             </InputGroup>

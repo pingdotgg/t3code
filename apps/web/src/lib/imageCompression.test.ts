@@ -343,6 +343,26 @@ describe("attachment max edge", () => {
       expect(decode).not.toHaveBeenCalled();
     },
   );
+
+  it.each([false, true])(
+    "attaches a file with no image header only if it decodes: %s",
+    async (decodes) => {
+      const { decode } = stubDecoder({ width: 800, height: 600 });
+      if (!decodes)
+        decode.mockRejectedValueOnce(new Error("The source image could not be decoded."));
+      const original = new File(["<!doctype html><title>404</title>"], "shot.png", {
+        type: "image/png",
+      });
+
+      const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
+
+      expect(result).toEqual(
+        decodes
+          ? { ok: true, file: original, recompressed: false }
+          : { ok: false, reason: "unreadable" },
+      );
+    },
+  );
 });
 
 describe("snapshot coordinates after compression", () => {
