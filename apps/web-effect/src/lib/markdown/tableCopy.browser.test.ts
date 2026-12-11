@@ -7,15 +7,13 @@ const copyTable = (markdown: string) => {
   const root = document.body.appendChild(document.createElement("div"));
   root.innerHTML = renderWordsHtml(markdown);
   const table = root.querySelector("table");
-  let copied: TableCopy | null = null;
+  const copied: Array<TableCopy> = [];
   if (table !== null) {
-    tableFrame(table, messagesFor("en"), (copy) => {
-      copied = copy;
-    });
+    tableFrame(table, messagesFor("en"), (copy) => copied.push(copy));
   }
   root.querySelector<HTMLButtonElement>("[data-table-copy]")?.click();
   root.remove();
-  return copied;
+  return copied[0];
 };
 
 it("Copy as Markdown keeps a column's left alignment, as apps/web (#53316)", () => {
