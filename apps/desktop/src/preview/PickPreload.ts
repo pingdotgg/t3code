@@ -734,7 +734,7 @@ function startAnnotation(
     ]),
   );
   voiceCancel.className += " h-7 w-7 shrink-0 rounded-full p-0";
-  const voiceFinish = createButton("", "Finish voice input");
+  const voiceFinish = createButton("", "Stop voice input");
   voiceFinish.className +=
     " h-7 w-7 shrink-0 rounded-full border-primary bg-primary p-0 text-primary-foreground hover:bg-primary/90";
   const voiceSkip = createButton("Skip", "Skip transcript cleanup");
@@ -905,7 +905,7 @@ function startAnnotation(
     voiceSkip.hidden = state.phase !== "post-processing";
     voiceFinish.hidden = !active || state.phase === "post-processing";
     voiceFinish.disabled = !recording;
-    voiceFinish.title = recording ? "Finish voice input" : (state.status ?? "Voice input is busy");
+    voiceFinish.title = recording ? "Stop voice input" : (state.status ?? "Voice input is busy");
     if (recording && state.shortcutLabel) voiceFinish.title += ` (${state.shortcutLabel})`;
     voiceFinish.setAttribute("aria-label", voiceFinish.title);
     if (phaseChanged)
@@ -918,12 +918,8 @@ function startAnnotation(
               "path",
               recording
                 ? {
-                    d: "m5 12 4 4L19 6",
-                    fill: "none",
-                    stroke: "currentColor",
-                    "stroke-width": "2",
-                    "stroke-linecap": "round",
-                    "stroke-linejoin": "round",
+                    d: "M9 7h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z",
+                    fill: "currentColor",
                   }
                 : {
                     d: "M12 2a10 10 0 1 0 10 10",
