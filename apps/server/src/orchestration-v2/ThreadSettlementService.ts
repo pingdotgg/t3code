@@ -889,9 +889,11 @@ export const make = Effect.gen(function* () {
       // off the worktree while its terminals close.
       if (settledAt !== null) yield* pendingSettleScripts.enqueue(threadId, settledAt);
       yield* terminals.closeOnSettle({ threadId });
+      if (settledAt !== null) {
+        yield* runSettleScript(threadId, settledAt).pipe(FiberSet.run(settleScriptRuns));
+      }
+      // Last, so a slow page unload or a failed close cannot hold back or skip the settle script.
       yield* previews.close({ threadId });
-      if (settledAt === null) return;
-      yield* runSettleScript(threadId, settledAt).pipe(FiberSet.run(settleScriptRuns));
     },
     (effect, threadId) =>
       effect.pipe(
