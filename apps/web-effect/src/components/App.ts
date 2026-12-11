@@ -1221,6 +1221,23 @@ export const AppNoDeps = Html.component({
           Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
         );
       },
+      RequestedShowSubagents: ($, { thread }) => {
+        const key = scopedThreadKey(thread);
+        return $.evolve({
+          commandPaletteOpen: false,
+          lastActiveThread: thread,
+          ...ask(
+            $.model,
+            PageAsk.Thread({
+              threadKey: key,
+              ask: ThreadAsk.Panel({ ask: PanelAsk.OpenSurface({ kind: "subagents" }) }),
+            }),
+          ),
+        }).run(
+          RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)),
+          Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
+        );
+      },
       // apps/web's ThreadTerminalStatusButton: the thread opens with that terminal showing.
       RequestedRevealThreadTerminal: ($, { thread, terminalId }) =>
         $.evolve({

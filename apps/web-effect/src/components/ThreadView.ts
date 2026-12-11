@@ -2998,6 +2998,8 @@ const ThreadViewBase = Html.component({
       RequestedComposerThreadMention: ($, { threadId, title }) =>
         askComposer($, ComposerAsk.Insert({ text: "", thread: { threadId, title } })),
       PressedOpenChanges: ($) => askPanel($, PanelAsk.OpenChanges(), $.props.diffPanelOpen),
+      PressedOpenSubagentsPanel: ($) =>
+        askPanel($, PanelAsk.OpenSurface({ kind: "subagents" }), $.props.diffPanelOpen),
       RequestedOpenChangeRequest: ($, { url, ask, external }) => {
         const pullRequestsInApp = Option.match(AsyncResult.value($.queries.settings), {
           onNone: () => true,
@@ -3962,6 +3964,8 @@ const ThreadViewBase = Html.component({
                         });
                       case "RequestedOpenSideChat":
                         return ThreadViewMessage.PressedSideChat({ threadId: event.threadId });
+                      case "RequestedOpenSubagentsPanel":
+                        return ThreadViewMessage.PressedOpenSubagentsPanel();
                       case "RequestedShowPreview":
                         return ThreadViewMessage.RequestedShowPreview({ tabId: event.tabId });
                       case "RequestedOpenChangeRequest":
@@ -4602,6 +4606,7 @@ const ThreadViewBase = Html.component({
                     ? {}
                     : { historyProjectKey: h.props.historyProjectKey }),
                   besideComposer: true,
+                  subagents: true,
                   ...(meta?.startsSideChats === true
                     ? {
                         sideChats: {
@@ -4649,6 +4654,11 @@ const ThreadViewBase = Html.component({
                       return ThreadViewMessage.ForwardedAddToComposer(event);
                     case "RequestedCheckoutThread":
                       return ThreadViewMessage.ForwardedCheckoutThread(event);
+                    case "RequestedOpenSideThread":
+                      return ThreadViewMessage.PressedOpenSideThread({
+                        threadId: event.threadId,
+                        intent: event.intent,
+                      });
                   }
                 },
               }),

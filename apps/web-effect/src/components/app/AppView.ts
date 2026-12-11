@@ -925,6 +925,8 @@ export function AppView(
                   return AppMessage.RequestedNavigateWorkspace({ target: event.target });
                 case "RequestedShowLinkedItems":
                   return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
+                case "RequestedShowSubagents":
+                  return AppMessage.RequestedShowSubagents({ thread: event.thread });
                 case "RequestedMoveThreadWorkspace":
                   return AppMessage.RequestedThreadWorkspace({
                     thread: event.thread,

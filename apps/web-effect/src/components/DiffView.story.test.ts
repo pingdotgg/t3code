@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
@@ -18,6 +18,7 @@ import {
   DiffViewMessage,
   DiffViewNoDeps,
   FocusSurface,
+  StopPanelSubagent,
 } from "./DiffView.ts";
 import { dismissedDevicesIn, withDismissedDevices } from "./device/agentOpenedDevices.ts";
 
@@ -310,6 +311,76 @@ it("a side chat's Open in main view closes its tab and keeps the side chat", () 
     name: "t3/panel/FinishTabClose",
     args: { discardSideChats: [], closePanel: true },
   });
+});
+
+it("a thread's Subagents tab lists its subagents, opens one where the Main view setting says, and stops a running one, as apps/web (#49751, #52117)", () => {
+  const running = ThreadId.make("thread-sub-running");
+  const done = ThreadId.make("thread-sub-done");
+  const agent = { startedAt: "2026-12-10T00:00:00.000Z", completedAt: null };
+  const row = {
+    title: null,
+    kind: "subagent" as const,
+    workflow: null,
+    remote: null,
+  };
+  const s = Story.start(DiffViewNoDeps, { ...props, subagents: true })
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(
+      DiffViewMessage.ReceivedRelations({
+        relations: {
+          projectId: ProjectId.make("project-1"),
+          current: null,
+          others: [],
+          issues: [],
+          runningCount: 1,
+          lineage: [
+            {
+              ...row,
+              threadId: done,
+              status: "completed",
+              group: "previous",
+              stop: null,
+              agent: { ...agent, status: "completed", completedAt: "2026-12-10T00:01:00.000Z" },
+            },
+            {
+              ...row,
+              threadId: running,
+              status: "running",
+              group: "active",
+              stop: { threadId: props.threadId, subagentId: NodeId.make("node-1") },
+              agent: { ...agent, status: "running" },
+            },
+          ],
+        },
+      }),
+    )
+    .send(DiffViewMessage.PickedAddSurface({ kind: "subagents" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true);
+  assert.deepInclude(s.current.model.surfaces, {
+    id: "subagents",
+    kind: "subagents",
+    path: "",
+    revealLine: 0,
+  });
+  s.send(DiffViewMessage.PressedSubagentRow({ threadId: running, intent: "primary" })).emitted(
+    DiffViewEvents.RequestedOpenSideThread({ threadId: running, intent: "primary" }),
+  );
+  s.send(DiffViewMessage.PressedStopSubagentRow({ threadId: running }));
+  assert.deepInclude(pendingOf(s), {
+    name: "t3/panel/StopSubagent",
+    args: { workflow: false, threadId: props.threadId, subagentId: "node-1" },
+  });
+  s.resolve(StopPanelSubagent, DiffViewMessage.SettledStopSubagent({ message: null }));
+  assert.strictEqual(s.current.model.subagentStopping, null);
+  // A row with nothing to stop does nothing.
+  s.send(DiffViewMessage.PressedStopSubagentRow({ threadId: done }));
+  assert.notDeepInclude(
+    pendingOf(s).map(({ name }) => name),
+    "t3/panel/StopSubagent",
+  );
 });
 
 const linkedTabId = (target: { readonly environmentId: string; readonly threadId: string }) =>

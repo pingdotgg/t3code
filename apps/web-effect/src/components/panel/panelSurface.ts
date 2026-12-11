@@ -18,6 +18,7 @@ export const PanelSurface = Schema.Union([
       "browser-new",
       "device",
       "linked-items",
+      "subagents",
       "pull-request",
       "issue",
     ]),

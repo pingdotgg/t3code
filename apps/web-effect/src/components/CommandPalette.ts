@@ -539,6 +539,8 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedNavigate: { target: NavigateTarget },
   /** Opens the thread's right panel on its linked pull requests and issues. */
   RequestedShowLinkedItems: { thread: ScopedThreadRef },
+  /** Opens the thread's right panel on its Subagents tab. */
+  RequestedShowSubagents: { thread: ScopedThreadRef },
   /** "Move to project…" on the open thread. */
   RequestedMoveThreadWorkspace: { thread: ScopedThreadRef },
   /** "Continue on another machine…" on the open thread. */
@@ -1792,6 +1794,8 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
       return { kind: "without-project" };
     case "ShowLinkedItems":
       return events(CommandPaletteEvents.RequestedShowLinkedItems({ thread: action.thread }));
+    case "ShowSubagents":
+      return events(CommandPaletteEvents.RequestedShowSubagents({ thread: action.thread }));
     case "LinkPullRequest":
       return { kind: "link-pull-request", thread: action.thread };
     case "ThreadAction":

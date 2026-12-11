@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import {
+  Bot,
   ChevronDown,
   FileDiff,
   Files,
@@ -28,6 +29,7 @@ export const SurfaceKind = Schema.Literals([
   "pullRequest",
   "pullRequests",
   "device",
+  "subagents",
   "sideChat",
 ]);
 export type SurfaceKind = typeof SurfaceKind.Type;
@@ -59,13 +61,16 @@ const SHORTCUTS: Readonly<Record<SurfaceKind, string>> = {
   pullRequest: "P",
   pullRequests: "L",
   device: "M",
+  subagents: "A",
   sideChat: "S",
 };
 
 export const surfaceActions = (
   m: Messages,
-  available: Readonly<Record<Exclude<SurfaceKind, "sideChat">, boolean>>,
+  available: Readonly<Record<Exclude<SurfaceKind, "sideChat" | "subagents">, boolean>>,
   sideChat?: SideChatOffer,
+  /** Given on a thread's panel: whether the thread has subagents to show. */
+  subagents?: { readonly available: boolean },
 ): ReadonlyArray<SurfaceAction> => [
   {
     kind: "browser",
@@ -130,6 +135,19 @@ export const surfaceActions = (
     hint: m(msg("Available from a thread.")),
     reason: m(msg("Devices are only available from a thread.")),
   },
+  ...(subagents === undefined
+    ? []
+    : [
+        {
+          kind: "subagents" as const,
+          label: m(msg("Subagents")),
+          icon: Bot,
+          shortcut: SHORTCUTS.subagents,
+          available: subagents.available,
+          hint: m(msg("No subagents in this thread yet.")),
+          reason: m(msg("This thread has no subagents yet.")),
+        },
+      ]),
   ...(sideChat === undefined
     ? []
     : [

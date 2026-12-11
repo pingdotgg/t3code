@@ -150,6 +150,7 @@ export type PaletteAction =
   | { readonly _tag: "StartTriage" }
   | { readonly _tag: "StartWithoutProject" }
   | { readonly _tag: "ShowLinkedItems"; readonly thread: ScopedThreadRef }
+  | { readonly _tag: "ShowSubagents"; readonly thread: ScopedThreadRef }
   | { readonly _tag: "LinkPullRequest"; readonly thread: ScopedThreadRef }
   | { readonly _tag: "ThreadAction"; readonly thread: ScopedThreadRef; readonly action: string }
   | { readonly _tag: "Operation"; readonly operation: SidebarOperation }
@@ -920,6 +921,12 @@ function currentThreadLeadItems(input: PaletteContext): ReadonlyArray<PaletteIte
       keywords: ["pull requests", "issues", "linked", "stack", "prs"],
       disabled: (thread.pullRequests?.length ?? 0) === 0 && (thread.issues?.length ?? 0) === 0,
       action: { _tag: "ShowLinkedItems", thread: thread.ref },
+    },
+    {
+      id: "action:open-thread-subagents",
+      label: input.m(msg("Show subagents")),
+      keywords: ["subagents", "agents", "lineage", "delegated", "children", "panel"],
+      action: { _tag: "ShowSubagents", thread: thread.ref },
     },
     input.caps.guestSharing && {
       id: "action:share-thread-with-guest",

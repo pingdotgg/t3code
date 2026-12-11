@@ -276,6 +276,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedWorkspaceFocusKey: { backward: Schema.Boolean },
   /** Opens the thread with its right panel showing; the palette's "Show linked items". */
   RequestedShowLinkedItems: { thread: ScopedThreadRef },
+  RequestedShowSubagents: { thread: ScopedThreadRef },
   /** A sidebar row's running-terminal badge: the thread opens with that terminal showing. */
   RequestedRevealThreadTerminal: { thread: ScopedThreadRef, terminalId: Schema.String },
   /** A sidebar badge's pull request: the thread opens with it in the right panel. */

@@ -54,6 +54,7 @@ import {
   SquareArrowOutUpRight,
   Unplug,
   Laptop,
+  PanelRight,
   Plus,
   type IconNode,
 } from "lucide";
@@ -300,6 +301,7 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
     title: Schema.String,
   },
   PressedSideChatRow: { threadId: ThreadId },
+  PressedOpenSubagentsPanel: {},
   CompletedAction: {},
   FailedAction: { message: Schema.String },
   RequestedComposerInsert: { text: Schema.String },
@@ -343,6 +345,8 @@ export const ThreadDetailsCardEvents = UiSchema.TaggedEnum({
   RequestedOpenLinkedThread: { target: LinkedThreadTarget },
   /** A side chat opens in the right panel, as apps/web's details card opens it. */
   RequestedOpenSideChat: { threadId: ThreadId },
+  /** apps/web's Lineage "Open subagents in panel": the right panel's Subagents tab. */
+  RequestedOpenSubagentsPanel: {},
   FailedAction: { message: Schema.String },
   RequestedComposerInsert: { text: Schema.String },
   /** The draft's branch, picked in this card's branch menu (apps/web's shared branch selector). */
@@ -1261,6 +1265,8 @@ export const ThreadDetailsCard = Html.component({
             [group]: (shown[group] ?? LINEAGE_INITIAL_COUNT) + LINEAGE_PAGE_COUNT,
           }),
         }),
+      PressedOpenSubagentsPanel: ($) =>
+        $.emit(ThreadDetailsCardEvents.RequestedOpenSubagentsPanel()),
       PressedLineageRow: ($, { threadId }) =>
         $.emit(ThreadDetailsCardEvents.RequestedOpenThread({ threadId })),
       PressedRemoteLineageRow: ($, { environmentId, threadId, label, title }) => {
@@ -2959,6 +2965,9 @@ function lineageSection(
     rows: relations.lineage.filter((row) => row.group === group.id),
   }));
   const canDetach = facts?.canDetach === true;
+  const hasSubagents = relations.lineage.some(
+    (row) => row.kind === "subagent" && row.group !== "sideChats",
+  );
   const hasSideChats = relations.lineage.some((row) => row.group === "sideChats");
   if (
     groups.every((group) => group.rows.length === 0) &&
@@ -2970,6 +2979,7 @@ function lineageSection(
   }
   // A lone "Previous agents" row names itself; the heading returns for status or actions.
   const showHeading =
+    hasSubagents ||
     relations.runningCount > 0 ||
     canDetach ||
     groups[0]!.rows.length > 0 ||
@@ -2995,7 +3005,16 @@ function lineageSection(
                 ? m(msg`Lineage · ${{ runningCount: relations.runningCount }} running`)
                 : m(msg({ context: "thread details section: parent and child agents" })`Lineage`),
             ),
-          canDetach && disconnectMenu(h, m, model),
+          (hasSubagents || canDetach) &&
+            h.div.class("flex items-center gap-0.5").children(
+              hasSubagents &&
+                PlainButton(h, { onPress: ThreadDetailsCardMessage.PressedOpenSubagentsPanel() })
+                  .attr("aria-label", m(msg("Open subagents in panel")))
+                  .attr("title", m(msg("Open subagents in panel")))
+                  .class(ICON_ACTION)
+                  .children(LucideIcon(h, PanelRight, { size: 14 }).attr("class", "size-3.5")),
+              canDetach && disconnectMenu(h, m, model),
+            ),
         ),
       groups.map((group) => {
         if (group.rows.length === 0) return null;

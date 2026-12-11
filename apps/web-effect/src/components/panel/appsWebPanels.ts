@@ -19,7 +19,10 @@ import { type PanelSurface, pullRequestTab } from "./panelSurface.ts";
 const OptionalString = Schema.optional(Schema.String);
 
 const AppsWebSurface = Schema.Union([
-  Schema.Struct({ id: Schema.String, kind: Schema.Literals(["diff", "files", "pull-requests"]) }),
+  Schema.Struct({
+    id: Schema.String,
+    kind: Schema.Literals(["diff", "files", "pull-requests", "subagents"]),
+  }),
   Schema.Struct({
     id: Schema.String,
     kind: Schema.Literal("preview"),
@@ -91,6 +94,8 @@ const toSurface = (surface: AppsWebSurface): PanelSurface | null => {
     case "pull-requests":
       // apps/web's thread "Linked items" list.
       return { ...blank, id: "linked-items", kind: "linked-items" };
+    case "subagents":
+      return { ...blank, id: "subagents", kind: "subagents" };
     case "preview":
       return surface.resourceId === null || surface.resourceId === ""
         ? { ...blank, id: "browser:new", kind: "browser-new" }
