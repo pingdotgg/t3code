@@ -1879,7 +1879,11 @@ export const ProviderAdvancedSettings = Html.component({
                     }),
                   ),
               }),
-              h.span.class("text-xs text-muted-foreground").children(m(msg("seconds"))),
+              h.span
+                .class("text-xs text-muted-foreground")
+                .children(
+                  m(msg`${plural({ count: seconds }, { one: "second", other: "seconds" })}`),
+                ),
             ),
           }),
           EnvironmentRow(h, m, projectScopeMembers(h.props).length > 0, {

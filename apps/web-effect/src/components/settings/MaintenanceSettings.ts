@@ -34,7 +34,7 @@ import {
   Switch,
   Tooltip,
 } from "../../ui/index.ts";
-import { msg } from "gt-i18n";
+import { msg, plural } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -494,7 +494,11 @@ export const MaintenanceSettings = Html.component({
                               }),
                               h.span
                                 .class("text-xs text-muted-foreground")
-                                .children(m(msg("seconds"))),
+                                .children(
+                                  m(
+                                    msg`${plural({ count: Math.round(Duration.toSeconds(resolved[entry.key])) }, { one: "second", other: "seconds" })}`,
+                                  ),
+                                ),
                             ),
                           ),
                       ),
