@@ -18,11 +18,10 @@ import {
 import {
   ProjectSearchContentsError,
   PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
-  THREAD_SEARCH_QUERY_MAX_LENGTH,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
-import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
+import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
@@ -107,22 +106,6 @@ export function useDebouncedValue<A>(value: A, delayMs: number): A {
   }, [delayMs, value]);
 
   return debounced;
-}
-
-function normalizeThreadSearchQuery(query: string): string {
-  const trimmed = query.trim();
-  if (trimmed.length <= THREAD_SEARCH_QUERY_MAX_LENGTH) return trimmed;
-  const characters: string[] = [];
-  let units = 0;
-  let end = 0;
-  for (const character of trimmed) {
-    characters.push(character);
-    if (units + character.length > THREAD_SEARCH_QUERY_MAX_LENGTH) break;
-    units += character.length;
-    end += 1;
-  }
-  end = graphemeCutIndex(characters, end);
-  return trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
 }
 
 /**
