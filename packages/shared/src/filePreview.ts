@@ -115,7 +115,7 @@ export function filePreviewKind(
     (extension === ".tsx" && mime === "application/x-tiled-tsx") ||
     // Windows labels .csv files as Excel sheets when Excel is installed.
     (extension === ".csv" && mime === "application/vnd.ms-excel") ||
-    /^(application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql|typescript|x-shellscript|x-ruby|x-php|x-perl|x-awk|x-csh|x-fishscript|x-powershell|x-bat|vnd\.dart))$/.test(
+    /^(application\/(json|.*\+json|x-ndjson|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql|typescript|x-shellscript|x-ruby|x-php|x-perl|x-awk|x-csh|x-fishscript|x-powershell|x-bat|vnd\.dart))$/.test(
       mime,
     )
   )

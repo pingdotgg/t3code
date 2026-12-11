@@ -1124,6 +1124,11 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
     { action: "read", threadId, requestId },
     PendingQuestions,
   );
+  if (questions.length > 1) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in T3 Code.`,
+    });
+  }
   yield* tools.call(
     "t3_pending_request",
     {
