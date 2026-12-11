@@ -2624,6 +2624,58 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // Reconciliation adopts an earlier child still at work; that is not the agent moving on.
+  it.effect("keeps a silent command open past an earlier subagent that reconciliation adopts", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-adopt-" });
+      const { terminal, reply, send, inactivityChecks, opened } = yield* steerPastSilentCommand(
+        { WaitMsBeforeAsync: 10000 },
+        profile,
+      );
+      const generated = (conversationId: string, kind: string) =>
+        path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+      const write = (conversationId: string, kind: string, name: string, value: unknown) =>
+        fileSystem
+          .makeDirectory(generated(conversationId, kind), { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fileSystem.writeFileString(
+                path.join(generated(conversationId, kind), name),
+                JSON.stringify(value),
+              ),
+            ),
+          );
+      yield* reply;
+      yield* send({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_build",
+        kind: "execute",
+        title: "npm run build",
+        rawInput: { CommandLine: "npm run build" },
+        status: "in_progress",
+      });
+      yield* write("mock-session-1", "subagents", "child-1.json", {});
+      yield* write("child-1", "messages", "launch.json", {
+        sender: "mock-session-1",
+        sourceMetadata: { tool: { toolCall: { id: "call_child", name: "invoke_subagent" } } },
+      });
+      yield* send(opened.usage);
+      yield* fileSystem.remove(path.join(generated("mock-session-1", "subagents"), "child-1.json"));
+      yield* send(opened.usage);
+      for (const minutes of [15, 30, 45]) {
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(
+          yield* Queue.take(inactivityChecks),
+          "rearm",
+          `the agent may still wait on the later command at ${minutes} minutes`,
+        );
+      }
+      assert.isUndefined(terminal.pollUnsafe());
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // The restart kills a released command, so it must not outlive the turn as background work.
   it.effect.each([
     { case: "awaited", released: false, endStatus: "completed" },
