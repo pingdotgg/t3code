@@ -7528,6 +7528,7 @@
   ],
   "e0e454ea066773e1": "Ocorreu um erro inesperado.",
   "8e4277cf7192b12d": "Algo deu errado.",
+  "986a47a9a75b3176": "Usar o frontend incluído",
   "97237408326a5e37": "Relatório de erro",
   "cdf3e0b86fa4f6c9": ["Mantenha ", ["shortcut"], " pressionado ou pressione duas vezes para sair"],
   "d71dae2d1974f886": ["Pressione ", ["shortcut"], " de novo para sair"],
@@ -12330,6 +12331,7 @@
     " deste dispositivo?\nIsso esquece o pareamento, as credenciais e as threads em cache dele aqui. Desative-o em vez disso para mantê-lo salvo."
   ],
   "4187799b9263e070": "Não foi possível copiar o diagnóstico",
+  "d26940b4c84bc412": "Não foi possível parear diretamente",
   "98bf1d8f67015315": "Não foi possível copiar o ID do trace",
   "db1e3734340dd332": "Não foi possível salvar a permissão de roteamento de pull requests",
   "eb9b861bbe2728a8": [["label"], " vinculado"],
@@ -13354,7 +13356,7 @@
       }
     ]
   ],
-  "10a85bb6ce4c7947": [
+  "4982cc81f15d2b83": [
     [
       "count",
       "plural",
@@ -13456,6 +13458,16 @@
   "d3f2820b22c3cd5c": [["label"], " em dias"],
   "95e2dbc011342486": ["Diminuir ", ["label"]],
   "878dfa56ffa95ed2": ["Aumentar ", ["label"]],
+  "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "dia",
+        "other": "dias"
+      }
+    ]
+  ],
   "e2965944edd98775": "Não foi possível instalar o t3",
   "53d25c6a8148e181": "Não foi possível remover o t3",
   "c5e4d388ae5d901d": "Não foi possível adicionar o t3 ao PATH",
@@ -14219,6 +14231,7 @@
   "d8506254b2ca66a2": "Segredo",
   "0f9749e966e8230f": "Inalterado",
   "b0ffaf688e9721b9": "Segredo compartilhado",
+  "9834b62d4d7016b7": "Executar em",
   "c0cc9a2ed837134d": "Executar às",
   "701f1364020d856d": "em",
   "62d0df8d35434fb6": "Dias de execução",
@@ -14648,6 +14661,7 @@
   "4002faa867fe7d20": "Emissor, se não for o do servidor",
   "deaf1b124c99ccdb": "Endpoint de token, se não estiver no endereço do emissor",
   "a09e9567c6f08d66": ["O T3 Code não mantém estas configurações: ", ["settings"], "."],
+  "e5898d81e5421df5": "Este servidor MCP não existe mais.",
   "2c9fe5d16838766f": "Adicionar servidor",
   "247271111f0b1553": ["Entrar em ", ["server"]],
   "26b95e1b582381ed": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
@@ -16515,8 +16529,8 @@
   "6dfeed3b8aa0cb30": "restante",
   "54d6b8ebe225dca9": [["refill"], " em ", ["duration"]],
   "6bbf019322d4310a": "Limite de $0",
+  "037d6ace9d40e193": "O T3 Code não consegue mostrar os limites das conexões do ChatGPT. Veja seu uso no ChatGPT ou use um login de assinatura do Codex CLI para ver os limites aqui.",
   "51aa0219340d940c": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
-  "7d957f2ff319043e": "Veja o uso no ChatGPT com sua conta conectada.",
   "d57eef71f53204b9": "Custo",
   "794c799ae95f95cd": "Sem preço",
   "f22f04439026c7a9": "Tokens",
@@ -17845,8 +17859,13 @@
   "f02f66f20c568082": "Adicionar rota direta",
   "2f45714dd2e114a0": ["Rotas para ", ["environment"], ", preferida primeiro"],
   "e0714695efb14842": "encontrada automaticamente",
+  "58e50732a57c3e94": "Removido quando você sai do T3 Connect ou troca de conta.",
+  "7277ba8fdbec9bf4": "pareado diretamente",
   "9baafd679777cbfd": "O host recusou o login deste dispositivo. Pareie este endereço novamente com Adicionar rota.",
   "e61af87abfb993fc": ["Reordenar ", ["route"], ", posição ", ["position"]],
+  "0072ba2f2b2c96af": "Pareie este endereço para que ele continue funcionando sem o T3 Connect. O host lista este dispositivo em Compartilhamento e acesso.",
+  "ef47854ab3206640": "Pareando…",
+  "38d7dab5d4d934bd": "Parear diretamente",
   "85f16f3c405029e1": "Remover rota",
   "95634e58e3d06733": ["Remover a rota ", ["route"], "?"],
   "3403172ce10beda5": ["Remover a rota ", ["route"], "?\n", ["address"]],

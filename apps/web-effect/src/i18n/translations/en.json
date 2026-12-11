@@ -7300,6 +7300,7 @@
   ],
   "e0e454ea066773e1": "An unexpected error occurred.",
   "8e4277cf7192b12d": "Something went wrong.",
+  "986a47a9a75b3176": "Use bundled frontend",
   "97237408326a5e37": "Error report",
   "cdf3e0b86fa4f6c9": ["Hold ", ["shortcut"], " or press twice to quit"],
   "d71dae2d1974f886": ["Press ", ["shortcut"], " again to quit"],
@@ -11999,6 +12000,7 @@
     " from this device?\nThis forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved."
   ],
   "4187799b9263e070": "Could not copy diagnostics",
+  "d26940b4c84bc412": "Could not pair directly",
   "98bf1d8f67015315": "Could not copy trace ID",
   "db1e3734340dd332": "Could not save pull request routing permission",
   "eb9b861bbe2728a8": ["Linked ", ["label"]],
@@ -13022,7 +13024,7 @@
       }
     ]
   ],
-  "10a85bb6ce4c7947": [
+  "4982cc81f15d2b83": [
     [
       "count",
       "plural",
@@ -13113,6 +13115,16 @@
   "d3f2820b22c3cd5c": [["label"], " in days"],
   "95e2dbc011342486": ["Decrease ", ["label"]],
   "878dfa56ffa95ed2": ["Increase ", ["label"]],
+  "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "day",
+        "other": "days"
+      }
+    ]
+  ],
   "e2965944edd98775": "Could not install t3",
   "53d25c6a8148e181": "Could not remove t3",
   "c5e4d388ae5d901d": "Could not add t3 to PATH",
@@ -13828,6 +13840,7 @@
   "d8506254b2ca66a2": "Secret",
   "0f9749e966e8230f": "Unchanged",
   "b0ffaf688e9721b9": "Shared secret",
+  "9834b62d4d7016b7": "Run on",
   "c0cc9a2ed837134d": "Run at",
   "701f1364020d856d": "on",
   "62d0df8d35434fb6": "Days to run",
@@ -14253,6 +14266,7 @@
   "4002faa867fe7d20": "Issuer, if not the server's own",
   "deaf1b124c99ccdb": "Token endpoint, if not on the issuer's address",
   "a09e9567c6f08d66": ["T3 Code doesn't keep these settings: ", ["settings"], "."],
+  "e5898d81e5421df5": "This MCP server no longer exists.",
   "2c9fe5d16838766f": "Add server",
   "247271111f0b1553": ["Sign in to ", ["server"]],
   "26b95e1b582381ed": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
@@ -16037,8 +16051,8 @@
   "6dfeed3b8aa0cb30": "left",
   "54d6b8ebe225dca9": [["refill"], " in ", ["duration"]],
   "6bbf019322d4310a": "$0 cap",
+  "037d6ace9d40e193": "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "51aa0219340d940c": "No provider on the selected environments reports subscription limits.",
-  "7d957f2ff319043e": "View usage in ChatGPT with your connected account.",
   "d57eef71f53204b9": "Cost",
   "794c799ae95f95cd": "Unpriced",
   "f22f04439026c7a9": "Tokens",
@@ -17328,8 +17342,13 @@
   "f02f66f20c568082": "Add direct route",
   "2f45714dd2e114a0": ["Routes to ", ["environment"], ", preferred first"],
   "e0714695efb14842": "found automatically",
+  "58e50732a57c3e94": "Removed when you sign out of T3 Connect or switch accounts.",
+  "7277ba8fdbec9bf4": "paired directly",
   "9baafd679777cbfd": "The host refused this device's sign-in. Pair this address again with Add route.",
   "e61af87abfb993fc": ["Reorder ", ["route"], ", position ", ["position"]],
+  "0072ba2f2b2c96af": "Pair this address so it keeps working without T3 Connect. The host lists this device under Sharing & access.",
+  "ef47854ab3206640": "Pairing…",
+  "38d7dab5d4d934bd": "Pair directly",
   "85f16f3c405029e1": "Remove route",
   "95634e58e3d06733": ["Remove ", ["route"], " route?"],
   "3403172ce10beda5": ["Remove ", ["route"], " route?\n", ["address"]],

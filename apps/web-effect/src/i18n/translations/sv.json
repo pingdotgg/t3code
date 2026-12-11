@@ -7466,6 +7466,7 @@
   ],
   "e0e454ea066773e1": "Ett oväntat fel uppstod.",
   "8e4277cf7192b12d": "Något gick fel.",
+  "986a47a9a75b3176": "Använd det medföljande gränssnittet",
   "97237408326a5e37": "Felrapport",
   "cdf3e0b86fa4f6c9": ["Håll ned ", ["shortcut"], " eller tryck två gånger för att avsluta"],
   "d71dae2d1974f886": ["Tryck på ", ["shortcut"], " igen för att avsluta"],
@@ -12250,6 +12251,7 @@
     " från den här enheten?\nDet här glömmer dess parkoppling, autentiseringsuppgifter och cachade trådar här. Stäng av den i stället för att behålla den sparad."
   ],
   "4187799b9263e070": "Kunde inte kopiera diagnostiken",
+  "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "98bf1d8f67015315": "Kunde inte kopiera spårnings-id",
   "db1e3734340dd332": "Kunde inte spara behörigheten för routning av pull requests",
   "eb9b861bbe2728a8": ["Länkade ", ["label"]],
@@ -13276,7 +13278,7 @@
       }
     ]
   ],
-  "10a85bb6ce4c7947": [
+  "4982cc81f15d2b83": [
     [
       "count",
       "plural",
@@ -13370,6 +13372,16 @@
   "d3f2820b22c3cd5c": [["label"], " i dagar"],
   "95e2dbc011342486": ["Minska ", ["label"]],
   "878dfa56ffa95ed2": ["Öka ", ["label"]],
+  "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "dag",
+        "other": "dagar"
+      }
+    ]
+  ],
   "e2965944edd98775": "Kunde inte installera t3",
   "53d25c6a8148e181": "Kunde inte ta bort t3",
   "c5e4d388ae5d901d": "Kunde inte lägga till t3 i PATH",
@@ -14122,6 +14134,7 @@
   "d8506254b2ca66a2": "Hemlighet",
   "0f9749e966e8230f": "Oförändrad",
   "b0ffaf688e9721b9": "Delad hemlighet",
+  "9834b62d4d7016b7": "Kör på",
   "c0cc9a2ed837134d": "Kör kl.",
   "701f1364020d856d": "på",
   "62d0df8d35434fb6": "Dagar att köra",
@@ -14551,6 +14564,7 @@
   "4002faa867fe7d20": "Utfärdare, om det inte är serverns egen",
   "deaf1b124c99ccdb": "Tokenslutpunkt, om den inte finns på utfärdarens adress",
   "a09e9567c6f08d66": ["T3 Code behåller inte de här inställningarna: ", ["settings"], "."],
+  "e5898d81e5421df5": "MCP-servern finns inte längre.",
   "2c9fe5d16838766f": "Lägg till server",
   "247271111f0b1553": ["Logga in på ", ["server"]],
   "26b95e1b582381ed": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
@@ -16384,8 +16398,8 @@
   "6dfeed3b8aa0cb30": "kvar",
   "54d6b8ebe225dca9": [["refill"], " om ", ["duration"]],
   "6bbf019322d4310a": "Tak på 0 $",
+  "037d6ace9d40e193": "T3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "51aa0219340d940c": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
-  "7d957f2ff319043e": "Visa användning i ChatGPT med ditt anslutna konto.",
   "d57eef71f53204b9": "Kostnad",
   "794c799ae95f95cd": "Utan pris",
   "f22f04439026c7a9": "Token",
@@ -17697,8 +17711,13 @@
   "f02f66f20c568082": "Lägg till direkt rutt",
   "2f45714dd2e114a0": ["Rutter till ", ["environment"], ", föredragen först"],
   "e0714695efb14842": "hittad automatiskt",
+  "58e50732a57c3e94": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
+  "7277ba8fdbec9bf4": "parkopplad direkt",
   "9baafd679777cbfd": "Värden nekade den här enhetens inloggning. Parkoppla adressen igen med Lägg till rutt.",
   "e61af87abfb993fc": ["Ändra ordning på ", ["route"], ", position ", ["position"]],
+  "0072ba2f2b2c96af": "Parkoppla adressen så att den fortsätter fungera utan T3 Connect. Värden listar enheten under Delning och åtkomst.",
+  "ef47854ab3206640": "Parkopplar…",
+  "38d7dab5d4d934bd": "Parkoppla direkt",
   "85f16f3c405029e1": "Ta bort rutt",
   "95634e58e3d06733": ["Ta bort rutten ", ["route"], "?"],
   "3403172ce10beda5": ["Ta bort rutten ", ["route"], "?\n", ["address"]],

@@ -7592,6 +7592,7 @@
   ],
   "e0e454ea066773e1": "Ein unerwarteter Fehler ist aufgetreten.",
   "8e4277cf7192b12d": "Etwas ist schiefgelaufen.",
+  "986a47a9a75b3176": "Mitgeliefertes Frontend verwenden",
   "97237408326a5e37": "Fehlerbericht",
   "cdf3e0b86fa4f6c9": ["Halte ", ["shortcut"], " gedrückt oder drücke zweimal zum Beenden"],
   "d71dae2d1974f886": ["Drücke ", ["shortcut"], " erneut zum Beenden"],
@@ -12412,6 +12413,7 @@
     " von diesem Gerät entfernen?\nDadurch werden Kopplung, Anmeldedaten und zwischengespeicherte Threads hier vergessen. Schalte es stattdessen aus, um es gespeichert zu lassen."
   ],
   "4187799b9263e070": "Diagnosedaten konnten nicht kopiert werden",
+  "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "98bf1d8f67015315": "Trace-ID konnte nicht kopiert werden",
   "db1e3734340dd332": "Berechtigung für Pull-Request-Routing konnte nicht gespeichert werden",
   "eb9b861bbe2728a8": [["label"], " verknüpft"],
@@ -13434,13 +13436,13 @@
       }
     ]
   ],
-  "10a85bb6ce4c7947": [
+  "4982cc81f15d2b83": [
     [
       "count",
       "plural",
       {
         "one": "Tag",
-        "other": "Tage"
+        "other": "Tagen"
       }
     ]
   ],
@@ -13532,6 +13534,16 @@
   "d3f2820b22c3cd5c": [["label"], " in Tagen"],
   "95e2dbc011342486": [["label"], " verringern"],
   "878dfa56ffa95ed2": [["label"], " erhöhen"],
+  "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tag",
+        "other": "Tage"
+      }
+    ]
+  ],
   "e2965944edd98775": "t3 konnte nicht installiert werden",
   "53d25c6a8148e181": "t3 konnte nicht entfernt werden",
   "c5e4d388ae5d901d": "t3 konnte nicht zu PATH hinzugefügt werden",
@@ -14312,6 +14324,7 @@
   "d8506254b2ca66a2": "Geheimnis",
   "0f9749e966e8230f": "Unverändert",
   "b0ffaf688e9721b9": "Gemeinsames Geheimnis",
+  "9834b62d4d7016b7": "Ausführen auf",
   "c0cc9a2ed837134d": "Ausführen um",
   "701f1364020d856d": "am",
   "62d0df8d35434fb6": "Ausführungstage",
@@ -14745,6 +14758,7 @@
   "4002faa867fe7d20": "Aussteller, falls nicht der des Servers",
   "deaf1b124c99ccdb": "Token-Endpunkt, falls nicht unter der Adresse des Ausstellers",
   "a09e9567c6f08d66": ["Diese Einstellungen übernimmt T3 Code nicht: ", ["settings"], "."],
+  "e5898d81e5421df5": "Dieser MCP-Server existiert nicht mehr.",
   "2c9fe5d16838766f": "Server hinzufügen",
   "247271111f0b1553": ["Bei ", ["server"], " anmelden"],
   "26b95e1b582381ed": "Erlaube den Zugriff in deinem Browser. Danach öffnet er eine Seite, die vielleicht nicht lädt: Kopiere die Adresse dieser Seite und füge sie hier ein.",
@@ -16596,8 +16610,8 @@
   "6dfeed3b8aa0cb30": "übrig",
   "54d6b8ebe225dca9": [["refill"], " in ", ["duration"]],
   "6bbf019322d4310a": "0-$-Limit",
+  "037d6ace9d40e193": "T3 Code kann für ChatGPT-Verbindungen keine Limits anzeigen. Sieh dir deine Nutzung in ChatGPT an oder verwende ein Codex-CLI-Abo-Login, um die Limits hier zu sehen.",
   "51aa0219340d940c": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
-  "7d957f2ff319043e": "Nutzung in ChatGPT mit deinem verbundenen Konto ansehen.",
   "d57eef71f53204b9": "Kosten",
   "794c799ae95f95cd": "Ohne Preis",
   "f22f04439026c7a9": "Tokens",
@@ -17951,8 +17965,13 @@
   "f02f66f20c568082": "Direkte Route hinzufügen",
   "2f45714dd2e114a0": ["Routen zu ", ["environment"], ", bevorzugte zuerst"],
   "e0714695efb14842": "automatisch gefunden",
+  "58e50732a57c3e94": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
+  "7277ba8fdbec9bf4": "direkt gekoppelt",
   "9baafd679777cbfd": "Der Host hat die Anmeldung dieses Geräts abgelehnt. Kopple diese Adresse erneut über „Route hinzufügen“.",
   "e61af87abfb993fc": [["route"], " verschieben, Position ", ["position"]],
+  "0072ba2f2b2c96af": "Kopple diese Adresse, damit sie ohne T3 Connect weiter funktioniert. Der Host listet dieses Gerät unter „Freigabe & Zugriff“.",
+  "ef47854ab3206640": "Wird gekoppelt…",
+  "38d7dab5d4d934bd": "Direkt koppeln",
   "85f16f3c405029e1": "Route entfernen",
   "95634e58e3d06733": ["Route ", ["route"], " entfernen?"],
   "3403172ce10beda5": ["Route ", ["route"], " entfernen?\n", ["address"]],

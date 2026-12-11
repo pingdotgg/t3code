@@ -7584,6 +7584,7 @@
   ],
   "e0e454ea066773e1": "Une erreur inattendue s’est produite.",
   "8e4277cf7192b12d": "Une erreur s’est produite.",
+  "986a47a9a75b3176": "Utiliser le frontend intégré",
   "97237408326a5e37": "Rapport d’erreur",
   "cdf3e0b86fa4f6c9": ["Maintenez ", ["shortcut"], " ou appuyez deux fois pour quitter"],
   "d71dae2d1974f886": ["Appuyez à nouveau sur ", ["shortcut"], " pour quitter"],
@@ -12410,6 +12411,7 @@
     " de cet appareil ?\nCela oublie ici son appairage, ses identifiants et ses fils en cache. Désactivez-le plutôt pour le garder enregistré."
   ],
   "4187799b9263e070": "Impossible de copier les diagnostics",
+  "d26940b4c84bc412": "Impossible d’associer directement",
   "98bf1d8f67015315": "Impossible de copier l’ID de trace",
   "db1e3734340dd332": "Impossible d’enregistrer l’autorisation de routage des pull requests",
   "eb9b861bbe2728a8": [["label"], " associé"],
@@ -13442,7 +13444,7 @@
       }
     ]
   ],
-  "10a85bb6ce4c7947": [
+  "4982cc81f15d2b83": [
     [
       "count",
       "plural",
@@ -13540,6 +13542,16 @@
   "d3f2820b22c3cd5c": [["label"], " en jours"],
   "95e2dbc011342486": ["Diminuer ", ["label"]],
   "878dfa56ffa95ed2": ["Augmenter ", ["label"]],
+  "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "jour",
+        "other": "jours"
+      }
+    ]
+  ],
   "e2965944edd98775": "Impossible d’installer t3",
   "53d25c6a8148e181": "Impossible de supprimer t3",
   "c5e4d388ae5d901d": "Impossible d’ajouter t3 au PATH",
@@ -14323,6 +14335,7 @@
   "d8506254b2ca66a2": "Secret",
   "0f9749e966e8230f": "Inchangé",
   "b0ffaf688e9721b9": "Secret partagé",
+  "9834b62d4d7016b7": "Exécuter sur",
   "c0cc9a2ed837134d": "Exécuter à",
   "701f1364020d856d": "le",
   "62d0df8d35434fb6": "Jours d’exécution",
@@ -14756,6 +14769,7 @@
   "4002faa867fe7d20": "Émetteur, s’il n’est pas celui du serveur",
   "deaf1b124c99ccdb": "Point de terminaison des jetons, s’il n’est pas à l’adresse de l’émetteur",
   "a09e9567c6f08d66": ["T3 Code ne conserve pas ces réglages : ", ["settings"], "."],
+  "e5898d81e5421df5": "Ce serveur MCP n’existe plus.",
   "2c9fe5d16838766f": "Ajouter un serveur",
   "247271111f0b1553": ["Se connecter à ", ["server"]],
   "26b95e1b582381ed": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
@@ -16590,8 +16604,8 @@
   "6dfeed3b8aa0cb30": "restant",
   "54d6b8ebe225dca9": [["refill"], " dans ", ["duration"]],
   "6bbf019322d4310a": "Plafond de 0 $",
+  "037d6ace9d40e193": "T3 Code ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
   "51aa0219340d940c": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
-  "7d957f2ff319043e": "Consultez l’utilisation dans ChatGPT avec votre compte connecté.",
   "d57eef71f53204b9": "Coût",
   "794c799ae95f95cd": "Sans prix",
   "f22f04439026c7a9": "Jetons",
@@ -17938,8 +17952,13 @@
   "f02f66f20c568082": "Ajouter une route directe",
   "2f45714dd2e114a0": ["Routes vers ", ["environment"], ", par ordre de préférence"],
   "e0714695efb14842": "trouvée automatiquement",
+  "58e50732a57c3e94": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
+  "7277ba8fdbec9bf4": "associé directement",
   "9baafd679777cbfd": "L’hôte a refusé la connexion de cet appareil. Appairez à nouveau cette adresse avec Ajouter une route.",
   "e61af87abfb993fc": ["Réordonner ", ["route"], ", position ", ["position"]],
+  "0072ba2f2b2c96af": "Associez cette adresse pour qu’elle continue de fonctionner sans T3 Connect. L’hôte affiche cet appareil dans Partage et accès.",
+  "ef47854ab3206640": "Association…",
+  "38d7dab5d4d934bd": "Associer directement",
   "85f16f3c405029e1": "Supprimer la route",
   "95634e58e3d06733": ["Supprimer la route ", ["route"], " ?"],
   "3403172ce10beda5": ["Supprimer la route ", ["route"], " ?\n", ["address"]],
