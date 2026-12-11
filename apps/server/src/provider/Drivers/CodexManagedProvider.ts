@@ -16,7 +16,9 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { ProviderDriverError } from "../Errors.ts";
-import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { makeLazyProviderAdapterV2 } from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2Support.ts";
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
@@ -246,21 +248,22 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // Launch settings bind the refresh command to the signed-in profile. The registry
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
-  const orchestrationAdapter = yield* createCodexAdapterV2(input, {
-    onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-    models,
-    resolveRuntime: runtime.resolve,
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProviderDriverError({
-          driver: DRIVER,
-          instanceId,
-          detail: "Failed to build Codex orchestration adapter.",
-          cause,
+  const orchestrationAdapter = yield* makeLazyProviderAdapterV2({
+    instanceId,
+    driver: DRIVER,
+    checksVersionAtHandshake: false,
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+    load: Effect.promise(() => import("../../orchestration-v2/Adapters/CodexAdapterV2.ts")).pipe(
+      Effect.flatMap(({ createCodexAdapterV2 }) =>
+        createCodexAdapterV2(input, {
+          onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+          models,
+          resolveRuntime: runtime.resolve,
         }),
+      ),
     ),
-  );
+  });
   const nativeGeneration = yield* makeCodexTextGeneration(
     config,
     undefined,

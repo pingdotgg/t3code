@@ -24,15 +24,14 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as LaunchedChild from "../process/launchedChild.ts";
 import * as SpawnWorker from "../process/SpawnWorker.ts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import {
-  query as claudeQuery,
-  type ModelInfo as ClaudeModelInfo,
-  type Options as ClaudeQueryOptions,
-  type SlashCommand as ClaudeSlashCommand,
-  type SDKControlGetUsageResponse,
-  type SDKUserMessage,
-  type SettingSource,
-  type SpawnOptions as ClaudeSpawnOptions,
+import type {
+  ModelInfo as ClaudeModelInfo,
+  Options as ClaudeQueryOptions,
+  SlashCommand as ClaudeSlashCommand,
+  SDKControlGetUsageResponse,
+  SDKUserMessage,
+  SettingSource,
+  SpawnOptions as ClaudeSpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
 
 import {
@@ -58,7 +57,7 @@ import {
   discoverClaudeSkills,
   readClaudeSettingsEnv,
 } from "./Drivers/ClaudeSkills.ts";
-import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2Support.ts";
 import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
@@ -599,6 +598,11 @@ const probeClaudeCapabilities = (
         : platform === "linux"
           ? LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner)
           : undefined;
+    // Load before calling the SDK: a timeout here interrupts the probe before any CLI spawns.
+    const { query: claudeQuery } = yield* Effect.tryPromise({
+      try: () => import("@anthropic-ai/claude-agent-sdk"),
+      catch: (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "initialize", cause }),
+    });
     return yield* Effect.tryPromise({
       try: async () => {
         const q = claudeQuery({

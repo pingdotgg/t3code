@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2Support.ts";
 import type { Calls } from "./Calls.ts";
 
 export interface StoryProviderConfig {

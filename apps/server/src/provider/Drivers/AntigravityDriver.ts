@@ -45,11 +45,21 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
+import {
+  makeLazyProviderAdapterV2,
+  makeLazyProviderTextGeneration,
+} from "@t3tools/provider-core/server/lazyAdapter";
+import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
+  antigravityModelOptions,
+  AntigravityProviderCapabilitiesV2,
+  antigravityServesT3Code,
+  antigravitySessionMode,
   isAntigravityTextGenerationAvailable,
-  makeAntigravityTextGeneration,
-} from "../../textGeneration/AntigravityTextGeneration.ts";
+  legacyAntigravityFamily,
+  OPEN_MODEL_ACCESS_RELEASE,
+} from "../acp/AntigravityConfig.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { isLauncherExecutable } from "../localBinaryProbe.ts";
@@ -65,16 +75,7 @@ import {
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
-import {
-  antigravityModelOptions,
-  antigravityServesT3Code,
-  antigravitySessionMode,
-  legacyAntigravityFamily,
-  makeAntigravityAcpRuntime,
-  OPEN_MODEL_ACCESS_RELEASE,
-  readAntigravityProfileMcpNames,
-  type AntigravityAcpRuntimeInput,
-} from "../acp/AntigravityAcpSupport.ts";
+import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import {
@@ -83,11 +84,7 @@ import {
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import {
-  makeAntigravityAdapterV2,
-  type AntigravityAdapterV2RuntimeInput,
-} from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
-import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
+import type { AntigravityAdapterV2RuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
@@ -410,7 +407,6 @@ export const AntigravityDriver: ProviderDriver<
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER);
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-    const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
     const settings = { ...config, enabled } satisfies AntigravitySettings;
     const auth: AntigravityAuthConfig = {
       authMethod: settings.authMethod,
@@ -656,7 +652,12 @@ export const AntigravityDriver: ProviderDriver<
         ),
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
-      const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+      const profileMcpNames = yield* Effect.promise(
+        () => import("../acp/AntigravityAcpSupport.ts"),
+      ).pipe(
+        Effect.flatMap(({ readAntigravityProfileMcpNames }) =>
+          readAntigravityProfileMcpNames(profileDirectory),
+        ),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
@@ -751,6 +752,9 @@ export const AntigravityDriver: ProviderDriver<
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+      );
+      const { makeAntigravityAcpRuntime } = yield* Effect.promise(
+        () => import("../acp/AntigravityAcpSupport.ts"),
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
@@ -1172,47 +1176,81 @@ export const AntigravityDriver: ProviderDriver<
             ?.slug ?? catalog?.defaultChatModel,
       ),
     );
-    const orchestrationAdapter = yield* makeAntigravityAdapterV2({
+    const supportsNativeGoals = provider.snapshot.getSnapshot.pipe(
+      Effect.map(
+        (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
+      ),
+    );
+    const orchestrationAdapter = yield* makeLazyProviderAdapterV2({
       instanceId,
-      selfInvocation,
-      makeRuntime,
-      withProcess: authFlow.withProcess,
-      defaultModel,
-      supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
-        Effect.map(
-          (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
+      driver: DRIVER,
+      checksVersionAtHandshake: true,
+      getCapabilities: () =>
+        supportsNativeGoals.pipe(
+          Effect.map((nativeGoals) => ({
+            ...AntigravityProviderCapabilitiesV2,
+            turns: {
+              ...AntigravityProviderCapabilitiesV2.turns,
+              supportsNativeGoals: nativeGoals,
+            },
+          })),
+        ),
+      planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
+      load: Effect.gen(function* () {
+        const [{ makeAntigravityAdapterV2 }, { makeAcpNativeLoggerFactory }] = yield* Effect.all(
+          [
+            Effect.promise(() => import("../../orchestration-v2/Adapters/AntigravityAdapterV2.ts")),
+            Effect.promise(() => import("@t3tools/provider-acp/server/nativeLogging")),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+        return yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation,
+          makeRuntime,
+          withProcess: authFlow.withProcess,
+          defaultModel,
+          supportsNativeGoals,
+          profileDirectory,
+          onSessionStarted: (started, cwd, session) =>
+            provider
+              .onSessionStarted(started, cwd, session)
+              .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+          onSessionEvent: (event, cwd) => {
+            if (event._tag === "ConfigOptionsUpdated") {
+              return provider.onConfigOptionsUpdated(event.configOptions);
+            }
+            return event._tag === "AvailableCommandsUpdated"
+              ? provider.onAvailableCommands(event.availableCommands, cwd)
+              : Effect.void;
+          },
+          continuationRequests,
+          nativeLogging: (threadId) =>
+            makeNativeLogger({
+              nativeEventLogger: loggers.native,
+              provider: DRIVER,
+              threadId,
+            }),
+        });
+      }),
+    });
+    const textGeneration = yield* makeLazyProviderTextGeneration({
+      driver: DRIVER,
+      load: Effect.promise(() => import("../../textGeneration/AntigravityTextGeneration.ts")).pipe(
+        Effect.flatMap(({ makeAntigravityTextGeneration }) =>
+          makeAntigravityTextGeneration({
+            profileDirectory,
+            defaultModel,
+            withProcess: authFlow.withProcess,
+            makeRuntime: (cwd) =>
+              makeRuntime({
+                cwd,
+                mcpServers: [],
+              }),
+          }),
         ),
       ),
-      profileDirectory,
-      onSessionStarted: (started, cwd, session) =>
-        provider
-          .onSessionStarted(started, cwd, session)
-          .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
-      onSessionEvent: (event, cwd) => {
-        if (event._tag === "ConfigOptionsUpdated") {
-          return provider.onConfigOptionsUpdated(event.configOptions);
-        }
-        return event._tag === "AvailableCommandsUpdated"
-          ? provider.onAvailableCommands(event.availableCommands, cwd)
-          : Effect.void;
-      },
-      continuationRequests,
-      nativeLogging: (threadId) =>
-        makeNativeLogger({
-          nativeEventLogger: loggers.native,
-          provider: DRIVER,
-          threadId,
-        }),
-    });
-    const textGeneration = yield* makeAntigravityTextGeneration({
-      profileDirectory,
-      defaultModel,
-      withProcess: authFlow.withProcess,
-      makeRuntime: (cwd) =>
-        makeRuntime({
-          cwd,
-          mcpServers: [],
-        }),
     });
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(

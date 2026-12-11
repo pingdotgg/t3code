@@ -1,10 +1,5 @@
 import type * as EffectAcpSchema from "effect-acp/compat";
-import {
-  type ModelSelection,
-  type ProviderOptionDescriptor,
-  ProviderDriverKind,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts";
 import type { FxSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -24,42 +19,27 @@ import {
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-export const FX_DRIVER_KIND = ProviderDriverKind.make("fx");
-/** T3's slug for "Default": the model `fx status` reports, never an fx model id. */
-export const FX_DEFAULT_MODEL_SLUG = "default";
-const FX_PROVIDER_CONFIG_ID = "provider";
-const FX_MODEL_CONFIG_ID = "model";
-export const FX_MODE_CONFIG_ID = "mode";
-const FX_EFFORT_CONFIG_ID = "effort";
-const FX_DEFAULT_EFFORT = "medium";
+import {
+  FX_DEFAULT_EFFORT,
+  FX_DEFAULT_MODEL_SLUG,
+  FX_DRIVER_KIND,
+  FX_EFFORT_CONFIG_ID,
+  FX_FULL_ACCESS_MODE_ID,
+  FX_MODE_CONFIG_ID,
+  FX_SUPPORTED_RUNTIME_MODES,
+  type FxModelChoice,
+} from "./constants.ts";
 
-const FX_EFFORT_LABELS = {
-  auto: "Auto",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "Extra High",
-  max: "Max",
-} as const;
-
-export const FX_EFFORT_OPTION_DESCRIPTOR: ProviderOptionDescriptor = {
-  id: FX_EFFORT_CONFIG_ID,
-  label: "Effort",
-  type: "select",
-  options: Object.entries(FX_EFFORT_LABELS).map(([id, label]) => ({
-    id,
-    label,
-    ...(id === FX_DEFAULT_EFFORT ? { isDefault: true } : {}),
-  })),
+export {
+  FX_DRIVER_KIND,
+  FX_FULL_ACCESS_MODE_ID,
+  FX_MODE_CONFIG_ID,
+  FX_SUPPORTED_RUNTIME_MODES,
+  type FxModelChoice,
 };
 
-/** Every fx offers these; the provider snapshot adds Full access where `fx status` lists `full-access`. */
-export const FX_SUPPORTED_RUNTIME_MODES = [
-  "approval-required",
-  "auto",
-] as const satisfies ReadonlyArray<RuntimeMode>;
-/** fx 0.0.14+; fx 0.0.13 has no such mode. */
-export const FX_FULL_ACCESS_MODE_ID = "full-access";
+const FX_PROVIDER_CONFIG_ID = "provider";
+const FX_MODEL_CONFIG_ID = "model";
 /** fx 0.0.13 answers a cancelled prompt with `stopReason: cancelled`. */
 export const FX_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
 /** fx inherits the user's `~/.fx/mcp.json` servers only when session setup asks for them. */
@@ -229,15 +209,6 @@ export function withFxSessionMode(
     }),
   };
 }
-
-/** A model on one fx backend (`gateway`, `google`, `codex`, `grok`, or a configured endpoint's id). */
-export interface FxModelChoice {
-  readonly backend: string | undefined;
-  readonly model: string;
-}
-
-/** fx backend ids never contain `:`, so the first one ends the backend. */
-export const fxModelSlug = (backend: string, model: string) => `${backend}:${model}`;
 
 /** A slug without a known backend is a model id for the session's current backend. */
 function parseFxModelSlug(slug: string, backends: ReadonlyArray<string>): FxModelChoice {

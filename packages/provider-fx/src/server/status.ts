@@ -24,7 +24,7 @@ import {
   FX_SUPPORTED_RUNTIME_MODES,
   type FxModelChoice,
   fxModelSlug,
-} from "./acpSupport.ts";
+} from "./constants.ts";
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,

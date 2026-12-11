@@ -11,6 +11,10 @@
       "types": "./src/server/adapter.ts",
       "import": "./src/server/adapter.ts"
     },
+    "./server/capabilities": {
+      "types": "./src/server/capabilities.ts",
+      "import": "./src/server/capabilities.ts"
+    },
     "./server/clientPolicy": {
       "types": "./src/server/clientPolicy.ts",
       "import": "./src/server/clientPolicy.ts"
@@ -30,6 +34,10 @@
     "./server/nativeLogging": {
       "types": "./src/server/nativeLogging.ts",
       "import": "./src/server/nativeLogging.ts"
+    },
+    "./server/posixProcessTree": {
+      "types": "./src/server/posixProcessTree.ts",
+      "import": "./src/server/posixProcessTree.ts"
     },
     "./server/runtimeModel": {
       "types": "./src/server/runtimeModel.ts",

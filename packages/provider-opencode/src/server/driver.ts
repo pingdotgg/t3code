@@ -24,16 +24,19 @@ import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as OpenCode2TextGeneration from "./v2/textGeneration.ts";
-import { makeOpenCodeTextGeneration } from "./textGeneration.ts";
+import {
+  makeLazyProviderAdapterV2,
+  makeLazyProviderTextGeneration,
+} from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import * as OpenCodeAdapterV2 from "./adapter.ts";
-import * as OpenCode2AdapterV2 from "./v2/adapter.ts";
+import type * as OpenCodeAdapterV2 from "./adapter.ts";
+import { OpenCode2ProviderCapabilities, OpenCodeProviderCapabilitiesV2 } from "./capabilities.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
@@ -67,9 +70,8 @@ import {
   type ProbedOpenCode,
 } from "./versionProbe.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
-import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
+import * as OpenCode2Client from "./v2/OpenCode2ClientService.ts";
 import * as OpenCode2Server from "./v2/OpenCode2Server.ts";
-import { replaceOutdatedService } from "./v2/OpenCode2Service.ts";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -370,24 +372,24 @@ export const OpenCodeDriver: ProviderDriver<
               Effect.andThen(cachedMaintenance({ fresh: true })),
             )
           : cachedMaintenance();
-    const openCodeV1Adapter = yield* OpenCodeAdapterV2.OpenCodeAdapterV2Driver.create({
+    const openCodeV1Adapter = yield* makeLazyProviderAdapterV2({
       instanceId,
-      displayName,
-      accentColor,
-      environment,
-      enabled,
-      config: effectiveConfig,
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
+      driver: DRIVER_KIND,
+      getCapabilities: () => Effect.succeed(OpenCodeProviderCapabilitiesV2),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      load: Effect.promise(() => import("./adapter.ts")).pipe(
+        Effect.flatMap(({ OpenCodeAdapterV2Driver }) =>
+          OpenCodeAdapterV2Driver.create({
             instanceId,
-            detail: "Failed to build OpenCode orchestration adapter.",
-            cause,
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config: effectiveConfig,
           }),
+        ),
       ),
-    );
+    });
     const openCode2Server = yield* OpenCode2Server.make({
       binaryPath: effectiveConfig.binaryPath,
       serverUrl: effectiveConfig.serverUrl,
@@ -398,16 +400,29 @@ export const OpenCodeDriver: ProviderDriver<
       Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
       Effect.provideService(
         OpenCode2Client.OpenCode2Client,
-        yield* OpenCode2Client.make.pipe(Effect.provideService(HttpClient.HttpClient, httpClient)),
+        yield* OpenCode2Client.makeLazy.pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+        ),
       ),
     );
+    const openCodeV2Adapter = yield* makeLazyProviderAdapterV2({
+      instanceId,
+      driver: DRIVER_KIND,
+      getCapabilities: () => Effect.succeed(OpenCode2ProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      load: Effect.promise(() => import("./v2/adapter.ts")).pipe(
+        Effect.flatMap(({ make }) =>
+          make(instanceId).pipe(
+            Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
+          ),
+        ),
+      ),
+    });
     const orchestrationAdapter = selectOpenCodeRuntimeAdapter({
       probe: runtimeProbe,
       resolve: resolveRuntime,
       v1: openCodeV1Adapter,
-      v2: yield* OpenCode2AdapterV2.make(instanceId).pipe(
-        Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
-      ),
+      v2: openCodeV2Adapter,
     });
     const catalogWatch = yield* makeOpenCode2CatalogWatch(processEnv);
     // An external server may not have the host's cwd; without a location it uses its own default.
@@ -555,12 +570,24 @@ export const OpenCodeDriver: ProviderDriver<
     });
     const textGeneration = selectOpenCodeRuntimeTextGeneration(
       resolveRuntime,
-      yield* makeOpenCodeTextGeneration(effectiveConfig).pipe(
-        Effect.provideService(OpenCodeServerOwner.OpenCodeServerOwner, serverOwner),
-      ),
-      yield* OpenCode2TextGeneration.make().pipe(
-        Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
-      ),
+      yield* makeLazyProviderTextGeneration({
+        driver: DRIVER_KIND,
+        load: Effect.promise(() => import("./textGeneration.ts")).pipe(
+          Effect.flatMap(({ makeOpenCodeTextGeneration }) =>
+            makeOpenCodeTextGeneration(effectiveConfig).pipe(
+              Effect.provideService(OpenCodeServerOwner.OpenCodeServerOwner, serverOwner),
+            ),
+          ),
+        ),
+      }),
+      yield* makeLazyProviderTextGeneration({
+        driver: DRIVER_KIND,
+        load: Effect.promise(() => import("./v2/textGeneration.ts")).pipe(
+          Effect.flatMap(({ make }) =>
+            make().pipe(Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server)),
+          ),
+        ),
+      }),
     );
 
     // Reads OpenCode's auth.json and credential table for the Go key.
@@ -698,7 +725,7 @@ export const OpenCodeDriver: ProviderDriver<
                   : {}),
                 environment: processEnv,
               });
-              const client = openCodeRuntime.createOpenCodeSdkClient({
+              const client = yield* openCodeRuntime.createOpenCodeSdkClient({
                 baseUrl: server.url,
                 directory: cwd,
                 ...(effectiveConfig.serverPassword
@@ -709,25 +736,28 @@ export const OpenCodeDriver: ProviderDriver<
             }),
           )
         : serverOwner.withServer((server) =>
-            loadWorkspaceInventory(
-              openCodeRuntime.createOpenCodeSdkClient({
+            openCodeRuntime
+              .createOpenCodeSdkClient({
                 baseUrl: server.url,
                 directory: cwd,
                 ...(server.serverPassword !== undefined
                   ? { serverPassword: server.serverPassword }
                   : {}),
-              }),
-            ),
+              })
+              .pipe(Effect.flatMap(loadWorkspaceInventory)),
           );
 
     const serverUrl = effectiveConfig.serverUrl.trim();
     const afterUpdate =
       serverUrl.length > 0
-        ? replaceOutdatedService({
-            binaryPath: effectiveConfig.binaryPath,
-            serverUrl,
-            environment: processEnv,
-          }).pipe(
+        ? Effect.promise(() => import("./v2/OpenCode2Service.ts")).pipe(
+            Effect.flatMap(({ replaceOutdatedService }) =>
+              replaceOutdatedService({
+                binaryPath: effectiveConfig.binaryPath,
+                serverUrl,
+                environment: processEnv,
+              }),
+            ),
             Effect.ensuring(openCode2Server.forget),
             Effect.mapError(
               (cause) =>
