@@ -1,4 +1,4 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
+import type { AgentFeedbackMode, DelegateRoleDescriptor } from "@t3tools/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
@@ -14,7 +14,10 @@ export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 export interface T3CodeToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
-  readonly nativeSubagents?: boolean;
+  /** Whether the environment or project configured a default or per-role delegation target. */
+  readonly configuredDelegationTarget?: boolean;
+  /** Enabled delegation roles for this thread's project. */
+  readonly delegateRoles?: ReadonlyArray<DelegateRoleDescriptor>;
 }
 
 const normalizeAvailability = (
@@ -48,7 +51,10 @@ export function buildCodexAdditionalContext(
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
-      t3CodeOrchestrationSections(availability.nativeSubagents).map((section, index) => [
+      t3CodeOrchestrationSections(
+        availability.configuredDelegationTarget,
+        availability.delegateRoles,
+      ).map((section, index) => [
         `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
         { kind: "application" as const, value: section },
       ]),

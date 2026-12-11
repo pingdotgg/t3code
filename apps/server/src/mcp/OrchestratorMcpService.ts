@@ -75,6 +75,12 @@ import {
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  isDelegateRoleDisabled,
+  listAllDelegateRoles,
+  resolveDelegateRoleModelSelection,
+  resolveDelegateRolePrompt,
+} from "@t3tools/shared/delegateRoles";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
@@ -3180,14 +3186,88 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
-        parent,
-        target: input.target,
-        providers,
-        cwd: yield* parentWorkspaceCwd(parent),
-        skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
-        skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-      });
+      const hasExplicitTarget =
+        input.target?.providerInstanceId !== undefined ||
+        input.target?.driverKind !== undefined ||
+        input.target?.model !== undefined;
+      // A receipt replay starts no work: dispatch replays the committed command,
+      // so it must not depend on current settings or the parent's provider catalog.
+      const { roleDisabled, roleUnknown, resolvedDelegateDefault, rolePrefix } =
+        isRetryOfAcceptedDelegation
+          ? {
+              roleDisabled: false,
+              roleUnknown: false,
+              resolvedDelegateDefault: null,
+              rolePrefix: null,
+            }
+          : yield* serverSettings.getSettings.pipe(
+              Effect.map((settings) => {
+                const resolved = resolveProjectSettings(settings, parent.thread.projectId).settings;
+                return {
+                  roleDisabled: isDelegateRoleDisabled(resolved, input.role),
+                  roleUnknown:
+                    input.role !== undefined &&
+                    !listAllDelegateRoles(resolved).some((role) => role.id === input.role),
+                  resolvedDelegateDefault: hasExplicitTarget
+                    ? null
+                    : resolveDelegateRoleModelSelection(resolved, input.role),
+                  rolePrefix: resolveDelegateRolePrompt(
+                    settings,
+                    parent.thread.projectId,
+                    input.role,
+                  ),
+                };
+              }),
+              Effect.mapError(() =>
+                failure("orchestration_error", "Unable to read server settings."),
+              ),
+            );
+      if (roleDisabled) {
+        return yield* failure("invalid_request", `Delegation role "${input.role}" is disabled.`);
+      }
+      if (roleUnknown) {
+        return yield* failure(
+          "invalid_request",
+          `Delegation role "${input.role}" is not configured.`,
+        );
+      }
+      const configuredOptions = resolvedDelegateDefault?.options;
+      const callerOptions = input.target?.options;
+      const hasDuplicateCallerOptions =
+        callerOptions !== undefined &&
+        new Set(callerOptions.map((option) => option.id)).size !== callerOptions.length;
+      const mergedOptions =
+        callerOptions === undefined
+          ? configuredOptions
+          : hasDuplicateCallerOptions ||
+              callerOptions.length === 0 ||
+              configuredOptions === undefined
+            ? callerOptions
+            : [
+                ...new Map(
+                  [...configuredOptions, ...callerOptions].map((option) => [option.id, option]),
+                ).values(),
+              ];
+      const effectiveTarget =
+        isRetryOfAcceptedDelegation || hasExplicitTarget || !resolvedDelegateDefault
+          ? input.target
+          : {
+              ...input.target,
+              providerInstanceId: resolvedDelegateDefault.instanceId,
+              model: resolvedDelegateDefault.model,
+              ...(mergedOptions === undefined ? {} : { options: mergedOptions }),
+            };
+      const target = isRetryOfAcceptedDelegation
+        ? {
+            modelSelection: parent.thread.modelSelection,
+            supportedRuntimeModes: undefined,
+          }
+        : yield* resolveTargetRechecking({
+            parent,
+            target: effectiveTarget,
+            providers,
+            cwd: yield* parentWorkspaceCwd(parent),
+          });
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3284,7 +3364,7 @@ const make = Effect.gen(function* () {
               parentThreadId: scope.thread.threadId,
               parentRunId: parentRun.id,
               parentNodeId,
-              task: taskPrompt(input),
+              task: taskPrompt(input, rolePrefix),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,

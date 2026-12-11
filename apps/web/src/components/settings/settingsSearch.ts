@@ -354,6 +354,13 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
+    id: "delegation",
+    title: msg("Delegation"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("subagent delegate role prompt provider model custom")],
+  },
+  {
     id: "default-permissions",
     title: msg("Permissions"),
     to: "/settings/threads",

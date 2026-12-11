@@ -2,6 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   ClientSettingsSchema,
   type ClientSettingsPatch,
+  type DelegateRole,
   type EnvironmentId,
   globalIdleCompaction,
   idleCompactionPatch,
@@ -17,6 +18,8 @@ import {
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import { isBuiltinDelegateRole, listAllDelegateRoles } from "@t3tools/shared/delegateRoles";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
@@ -228,6 +231,116 @@ export function scopedSettingsAreMixed(
   );
 }
 
+export interface ScopedDelegateRole {
+  readonly role: DelegateRole;
+  readonly missingFromSomeTarget: boolean;
+}
+
+/** The representative labels a role; every selected target decides which custom roles exist. */
+export function listScopedDelegateRoles(
+  representative: Pick<ScopedSettingsTarget, "settings">,
+  targets: readonly Pick<ScopedSettingsTarget, "settings">[],
+): readonly ScopedDelegateRole[] {
+  const representativeRoles = listAllDelegateRoles(representative.settings);
+  if (targets.length <= 1) {
+    return representativeRoles.map((role) => ({ role, missingFromSomeTarget: false }));
+  }
+
+  const rolesById = new Map<string, DelegateRole>(
+    representativeRoles.map((role) => [role.id, role]),
+  );
+  for (const target of targets) {
+    for (const role of listAllDelegateRoles(target.settings)) {
+      if (!rolesById.has(role.id)) rolesById.set(role.id, role);
+    }
+  }
+  const roles = [...rolesById.values()];
+  const customs = roles
+    .filter((role) => !isBuiltinDelegateRole(role.id))
+    .sort((left, right) => left.id.localeCompare(right.id));
+  return [...roles.filter((role) => isBuiltinDelegateRole(role.id)), ...customs].map((role) => ({
+    role,
+    missingFromSomeTarget:
+      !isBuiltinDelegateRole(role.id) &&
+      targets.some((target) => !Object.hasOwn(target.settings.delegateRoles, role.id)),
+  }));
+}
+
+export interface ScopedDelegateRoleState {
+  readonly enabledMixed: boolean;
+  readonly modelMixed: boolean;
+  readonly promptMixed: boolean;
+  readonly detailsMixed: boolean;
+  readonly hasAnyModelOverride: boolean;
+}
+
+function ownDelegateRoleConfig(
+  record: ServerSettings["delegateRoles"] | undefined,
+  roleId: string,
+) {
+  return record !== undefined && Object.hasOwn(record, roleId) ? record[roleId] : undefined;
+}
+
+export function resolveScopedDelegateRoleState(
+  representative: Pick<ScopedSettingsTarget, "settings">,
+  targets: readonly Pick<ScopedSettingsTarget, "settings">[],
+  scopedRole: ScopedDelegateRole,
+): ScopedDelegateRoleState {
+  const { role, missingFromSomeTarget } = scopedRole;
+  const ownConfig = ownDelegateRoleConfig(representative.settings.delegateRoles, role.id);
+  const roleSelection = role.modelSelection;
+
+  const enabledMixed =
+    missingFromSomeTarget ||
+    (targets.length > 1 &&
+      targets.some(
+        (candidate) =>
+          (ownDelegateRoleConfig(candidate.settings.delegateRoles, role.id)?.enabled ?? true) !==
+          role.enabled,
+      ));
+  const modelMixed =
+    missingFromSomeTarget ||
+    (targets.length > 1 &&
+      targets.some((candidate) => {
+        const candidateSelection =
+          ownDelegateRoleConfig(candidate.settings.delegateRoles, role.id)?.modelSelection ?? null;
+        if (candidateSelection === null && roleSelection === null) return false;
+        if (candidateSelection === null || roleSelection === null) return true;
+        return !modelSelectionsEqual(candidateSelection, roleSelection);
+      }));
+  const promptMixed =
+    missingFromSomeTarget ||
+    (targets.length > 1 &&
+      targets.some(
+        (candidate) =>
+          (ownDelegateRoleConfig(candidate.settings.delegateRoles, role.id)?.prompt ?? null) !==
+          (ownConfig?.prompt ?? null),
+      ));
+  const detailsMixed =
+    promptMixed ||
+    (targets.length > 1 &&
+      targets.some(
+        (candidate) =>
+          (ownDelegateRoleConfig(candidate.settings.delegateRoles, role.id)?.description ??
+            null) !== (ownConfig?.description ?? null),
+      ));
+  const hasAnyModelOverride =
+    roleSelection !== null ||
+    targets.some(
+      (candidate) =>
+        (ownDelegateRoleConfig(candidate.settings.delegateRoles, role.id)?.modelSelection ??
+          null) !== null,
+    );
+
+  return {
+    enabledMixed,
+    modelMixed,
+    promptMixed,
+    detailsMixed,
+    hasAnyModelOverride,
+  };
+}
+
 /**
  * Servers store the idle compaction mode differently by version, so selected
  * environments are compared by the mode each resolves to, and "Never" is offered
@@ -307,6 +420,44 @@ function forDestination(previous: ServerSettings, patch: ServerSettingsPatch): S
   return { ...rest, ...idleCompactionPatch(previous, idleCompaction) };
 }
 
+function mergeScopedDelegateRoles(
+  currentOverride: unknown,
+  patchValue: Record<string, unknown>,
+  environmentRoles: ServerSettings["delegateRoles"] | undefined,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = isPlainObject(currentOverride)
+    ? { ...currentOverride }
+    : {};
+  for (const [role, roleValue] of Object.entries(patchValue)) {
+    if (roleValue === undefined) continue;
+    if (roleValue === null) {
+      if (environmentRoles !== undefined && Object.hasOwn(environmentRoles, role)) {
+        merged[role] = null;
+      } else {
+        delete merged[role];
+      }
+      continue;
+    }
+    if (!isPlainObject(roleValue)) continue;
+    const mergedRole = Object.hasOwn(merged, role) ? merged[role] : undefined;
+    const nextRole: Record<string, unknown> = isPlainObject(mergedRole) ? { ...mergedRole } : {};
+
+    if (roleValue.enabled !== undefined) nextRole.enabled = roleValue.enabled;
+    if (roleValue.description !== undefined) nextRole.description = roleValue.description;
+    if (roleValue.prompt !== undefined) nextRole.prompt = roleValue.prompt;
+    if (roleValue.modelSelection !== undefined) {
+      if (roleValue.modelSelection === null) {
+        // Explicit inheritance blocks an environment role model, including one added later.
+        nextRole.modelSelection = null;
+      } else if (isPlainObject(roleValue.modelSelection)) {
+        nextRole.modelSelection = roleValue.modelSelection;
+      }
+    }
+    merged[role] = nextRole;
+  }
+  return merged;
+}
+
 export function planScopedSettingsPatch(
   scope: ResolvedSettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
@@ -366,12 +517,26 @@ export function planScopedSettingsPatch(
                   delete next[key];
                   continue;
                 }
+                if (key === "delegateRoles" && isPlainObject(value)) {
+                  const merged = mergeScopedDelegateRoles(
+                    current[key],
+                    value,
+                    settings.delegateRoles,
+                  );
+                  if (Object.keys(merged).length === 0) {
+                    delete next[key];
+                  } else {
+                    next[key] = merged;
+                  }
+                  continue;
+                }
                 const base: unknown = effective[key as keyof ServerSettings];
                 // A new model must not inherit the previous model's options.
                 if (
                   isPlainObject(value) &&
                   isPlainObject(base) &&
                   (key === "defaultModelSelection" ||
+                    key === "defaultDelegateModelSelection" ||
                     key === "sourceControlWriterModelSelection" ||
                     key === "reviewGuideModelSelection" ||
                     key === "textGenerationModelSelection") &&
@@ -586,13 +751,107 @@ export function planProjectOverridesClear(
   };
 }
 
-function writeWasDropped(value: unknown, before: unknown, saved: unknown): boolean {
+/**
+ * Resets a role's model override only on targets where the role exists, so a
+ * mixed custom role is never created on targets that do not define it.
+ */
+export function planDelegateRoleModelReset(
+  scope: ResolvedSettingsScope,
+  environments: readonly ScopedSettingsEnvironment[],
+  roleId: string,
+) {
+  const builtin = isBuiltinDelegateRole(roleId);
+  const { connectedEnvironments } = selectScopedSettingsEnvironments(scope, environments, null);
+  let serverWrites: ScopedServerWrite[];
+  if (scope.kind === "project" || scope.kind === "checkout") {
+    const byId = new Map(
+      environments.map((environment) => [environment.environmentId, environment]),
+    );
+    const writes = new Map<EnvironmentId, ScopedServerWrite>();
+    for (const member of scope.members) {
+      const environment = byId.get(member.environmentId);
+      if (!environment?.serverConfig || environment.connection.phase !== "connected") continue;
+      const settings = environment.serverConfig.settings;
+      const effective = resolveProjectSettings(settings, member.id).settings;
+      if (!builtin && !Object.hasOwn(effective.delegateRoles, roleId)) continue;
+      const effectiveRole = Object.hasOwn(effective.delegateRoles, roleId)
+        ? effective.delegateRoles[roleId]
+        : undefined;
+      if ((effectiveRole?.modelSelection ?? null) === null) continue;
+      const current = settings.projectSettingsOverrides[member.id] ?? {};
+      const nextDelegateRoles = mergeScopedDelegateRoles(
+        current.delegateRoles,
+        { [roleId]: { modelSelection: null } },
+        settings.delegateRoles,
+      );
+      const { delegateRoles: _prevDelegateRoles, ...currentWithoutDelegateRoles } = current;
+      const entry: ProjectSettingsOverrides = {
+        ...currentWithoutDelegateRoles,
+        ...(nextDelegateRoles !== undefined
+          ? {
+              delegateRoles: nextDelegateRoles as NonNullable<
+                ProjectSettingsOverrides["delegateRoles"]
+              >,
+            }
+          : {}),
+      };
+      const existing = writes.get(member.environmentId);
+      writes.set(member.environmentId, {
+        environmentId: member.environmentId,
+        label: environment.label,
+        previous: settings,
+        patch: {
+          projectSettingsOverrides: {
+            ...existing?.patch.projectSettingsOverrides,
+            [member.id]: entry,
+          },
+        },
+      });
+    }
+    serverWrites = [...writes.values()];
+  } else {
+    serverWrites = connectedEnvironments.flatMap((environment) => {
+      if (!environment.serverConfig) return [];
+      const settings = environment.serverConfig.settings;
+      if (!builtin && !Object.hasOwn(settings.delegateRoles, roleId)) return [];
+      return [
+        {
+          environmentId: environment.environmentId,
+          label: environment.label,
+          previous: settings,
+          patch: { delegateRoles: { [roleId]: { modelSelection: null } } },
+        },
+      ];
+    });
+  }
+  return {
+    clientPatch: {} as ClientSettingsPatch,
+    hasClientWrite: false,
+    serverWrites,
+    unavailableReason:
+      connectedEnvironments.length > 0
+        ? null
+        : m(msg("Connect the selected environments to change these settings.")),
+  };
+}
+
+function writeWasDropped(
+  value: unknown,
+  before: unknown,
+  saved: unknown,
+  currentKey?: string,
+  parentKey?: string,
+): boolean {
   if (value === null) return before != null && Equal.equals(saved, before);
   if (isPlainObject(value) && !Array.isArray(before) && !Array.isArray(saved)) {
+    const entries = Object.entries(value);
+    if (parentKey === "delegateRoles" && entries.length === 0) {
+      return before === undefined && saved === undefined;
+    }
     const field = (source: unknown, key: string) =>
-      isPlainObject(source) ? source[key] : undefined;
-    return Object.entries(value).some(([key, next]) =>
-      writeWasDropped(next, field(before, key), field(saved, key)),
+      isPlainObject(source) && Object.hasOwn(source, key) ? source[key] : undefined;
+    return entries.some(([key, next]) =>
+      writeWasDropped(next, field(before, key), field(saved, key), key, currentKey),
     );
   }
   const unchanged =
@@ -628,6 +887,7 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
       value,
       write.previous[key as keyof ServerSettings],
       saved[key as keyof ServerSettings],
+      key,
     )
       ? [key]
       : [];

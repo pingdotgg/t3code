@@ -152,6 +152,44 @@ describe("CodexAdapterV2 assistant message streaming", () => {
 });
 
 describe("CodexAdapterV2 runtime policy", () => {
+  it.effect("routes subagents through T3 delegation and prefers role when configured", () =>
+    Effect.gen(function* () {
+      const build = (subscriptionSharing: boolean) =>
+        CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-delegation",
+          codexInput: [{ type: "text", text: "Ask a subagent to review this change." }],
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          hasT3Mcp: true,
+          subscriptionSharing,
+        });
+
+      const sharing = yield* build(true);
+      const sharingInstructions = sharing.additionalContext?.["t3_code_orchestration_01"]?.value;
+      assert.include(sharingInstructions, "delegate_task({ task, role })");
+      assert.include(sharingInstructions, "Never use built-in/native subagent tools");
+
+      const local = yield* build(false);
+      const localInstructions = local.additionalContext?.["t3_code_orchestration_01"]?.value;
+      assert.include(localInstructions, "delegate_task({ task, role })");
+      assert.include(localInstructions, "Never use built-in/native subagent tools");
+
+      const configuredTarget = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        nativeThreadId: "native-delegation-target",
+        codexInput: [{ type: "text", text: "Delegate this review." }],
+        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        hasT3Mcp: true,
+        configuredDelegationTarget: true,
+      });
+      assert.include(
+        configuredTarget.additionalContext?.["t3_code_orchestration_01"]?.value,
+        "Prefer `role` over an explicit `target`",
+      );
+      assert.notInclude(localInstructions, "Prefer `role` over an explicit `target`");
+    }),
+  );
+
   it.effect.each([false, true])(
     "selects native collaboration modes without prompt overrides with hasT3Mcp=%s",
     (hasT3Mcp) =>
@@ -4039,11 +4077,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         modelSelection,
         hasT3Mcp: true,
+        configuredDelegationTarget: true,
         cyberAccess: { defaultProgram: "daybreakBlue" },
       });
       assert.include(
         params.additionalContext?.t3_code_orchestration_01?.value ?? "",
         "delegate_task",
+      );
+      assert.include(
+        params.additionalContext?.t3_code_orchestration_01?.value ?? "",
+        "Prefer `role` over an explicit `target`",
       );
       const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
       const transcript = makeCodexReplayTranscript({
@@ -4148,6 +4191,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer test",
         browserToolsAvailable: true,
+        configuredDelegationTarget: true,
       });
       yield* harness.runtime.startTurn({
         ...makeCodexTestTurnInput({

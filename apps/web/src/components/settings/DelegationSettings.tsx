@@ -1,0 +1,909 @@
+import {
+  isManagedSettingPath,
+  type DelegateRole,
+  type DelegateRoleConfig,
+  type ProviderInstanceId,
+  type UnifiedSettings,
+} from "@t3tools/contracts";
+import {
+  getBuiltinDelegateRole,
+  isBuiltinDelegateRole,
+  isValidDelegateRoleName,
+  normalizeDelegateRoleName,
+} from "@t3tools/shared/delegateRoles";
+import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
+import { useNavigate } from "@tanstack/react-router";
+import { T, useGT, useMessages } from "gt-react";
+import { InfoIcon, MinusIcon, PencilIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
+import { type FormEvent, useState } from "react";
+
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import { providerInstanceEntriesFor } from "../../providerInstances";
+import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { cn } from "../../lib/utils";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { TraitsPicker } from "../chat/TraitsPicker";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import {
+  BUILTIN_DELEGATE_ROLE_LABELS,
+  DelegateRoleDialog,
+  type DelegateRoleSaveResult,
+} from "./DelegateRoleDialog";
+import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
+import { useSearchableSetting } from "./settingsSearch";
+import { useSettingsScope } from "./SettingsScopeContext";
+import {
+  SETTINGS_PICKER_TRIGGER_CLASSNAME,
+  SettingResetButton,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
+import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { listScopedDelegateRoles, resolveScopedDelegateRoleState } from "./scopedSettings";
+import {
+  useResetDelegateRoleModel,
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useScopedSettingsWriteAllowed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
+
+function ownRoleConfig(
+  record: Readonly<Record<string, DelegateRoleConfig>> | undefined,
+  role: string,
+): DelegateRoleConfig | undefined {
+  return record !== undefined && Object.hasOwn(record, role) ? record[role] : undefined;
+}
+
+function delegateRoleConfigForRename(
+  role: DelegateRole,
+  ownConfig: DelegateRoleConfig | undefined,
+): DelegateRoleConfig {
+  if (ownConfig !== undefined) return { ...ownConfig };
+  return {
+    ...(role.enabled === false ? { enabled: false } : {}),
+    ...(role.description !== null ? { description: role.description } : {}),
+    ...(role.prompt !== null ? { prompt: role.prompt } : {}),
+    ...(role.modelSelection !== null ? { modelSelection: role.modelSelection } : {}),
+  };
+}
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest("button, input, textarea, select, [role='switch'], [role='combobox']") !== null
+  );
+}
+
+interface RoleDetailsSavePayload {
+  readonly newRoleId?: string;
+  readonly patch: Pick<DelegateRoleConfig, "description" | "prompt">;
+}
+
+interface RoleDetailsEditorProps {
+  readonly role: DelegateRole;
+  readonly roleLabel: string;
+  readonly existingRoles: ReadonlySet<string>;
+  readonly canRename: boolean;
+  readonly hasCustomDescription: boolean;
+  readonly promptMixed: boolean;
+  readonly disabled: boolean;
+  readonly onSave: (payload: RoleDetailsSavePayload) => Promise<boolean>;
+  readonly onClose: () => void;
+}
+
+function RoleDetailsEditor({
+  role,
+  roleLabel,
+  existingRoles,
+  canRename,
+  hasCustomDescription,
+  promptMixed,
+  disabled,
+  onSave,
+  onClose,
+}: RoleDetailsEditorProps) {
+  const gt = useGT();
+  const savedDescription = role.description ?? "";
+  const savedPrompt = role.prompt ?? "";
+  const builtinDefaultDescription = getBuiltinDelegateRole(role.id)?.description ?? "";
+  const [rawName, setRawName] = useState(role.id);
+  const [draftDescription, setDraftDescription] = useState(savedDescription);
+  const [draftPrompt, setDraftPrompt] = useState(savedPrompt);
+  // Compare against mount-time baselines so a background refresh to one field does not make
+  // an untouched field look edited and overwrite the newer value on save.
+  const [initialDescription, setInitialDescription] = useState(savedDescription);
+  const [initialPrompt, setInitialPrompt] = useState(savedPrompt);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  const normalizedName = normalizeDelegateRoleName(rawName);
+  const nameValid = isValidDelegateRoleName(normalizedName);
+  const nameDuplicate = normalizedName !== role.id && existingRoles.has(normalizedName);
+  const nameDirty = !role.builtin && normalizedName !== role.id;
+  const showNameError = !role.builtin && rawName.trim().length > 0 && (!nameValid || nameDuplicate);
+  const nameError = !role.builtin && (!nameValid || nameDuplicate);
+  const descriptionDirty = draftDescription !== initialDescription;
+  const promptDirty = draftPrompt !== initialPrompt;
+  const dirty = nameDirty || descriptionDirty || promptDirty;
+  const canSave = dirty && (!nameDirty || canRename) && !nameError && !saving;
+
+  const saveDetails = async () => {
+    if (!canSave) return;
+    const patch: { description?: string | null; prompt?: string | null } = {};
+    if (descriptionDirty) {
+      const trimmed = draftDescription.trim();
+      if (role.builtin && trimmed === builtinDefaultDescription) {
+        patch.description = null;
+      } else {
+        patch.description = trimmed === "" ? (role.builtin ? "" : null) : trimmed;
+      }
+    }
+    if (promptDirty) {
+      const trimmed = draftPrompt.trim();
+      patch.prompt = trimmed === "" ? null : draftPrompt;
+    }
+    setSaving(true);
+    setSaveFailed(false);
+    const saved = await onSave({
+      ...(nameDirty ? { newRoleId: normalizedName } : {}),
+      patch,
+    });
+    setSaving(false);
+    if (saved) {
+      onClose();
+    } else {
+      setSaveFailed(true);
+    }
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void saveDetails();
+  };
+
+  const resetDescription = async () => {
+    setSaving(true);
+    setSaveFailed(false);
+    const saved = await onSave({ patch: { description: null } });
+    setSaving(false);
+    if (saved) {
+      setDraftDescription(builtinDefaultDescription);
+      setInitialDescription(builtinDefaultDescription);
+    } else {
+      setSaveFailed(true);
+    }
+  };
+
+  const clearPrompt = async () => {
+    setSaving(true);
+    setSaveFailed(false);
+    const saved = await onSave({ patch: { prompt: null } });
+    setSaving(false);
+    if (saved) {
+      setDraftPrompt("");
+      setInitialPrompt("");
+    } else {
+      setSaveFailed(true);
+    }
+  };
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="space-y-3 border-t border-border/50 bg-background/60 px-3 py-2.5"
+    >
+      {!role.builtin ? (
+        <div className="space-y-1.5">
+          <Label htmlFor={`delegate-role-name-${role.id}`}>
+            <T>Role name</T>
+          </Label>
+          <Input
+            id={`delegate-role-name-${role.id}`}
+            aria-label={gt`${{ role: roleLabel }} role name`}
+            value={rawName}
+            disabled={disabled || saving || !canRename}
+            onChange={(event) => {
+              setRawName(event.target.value);
+              setSaveFailed(false);
+            }}
+            placeholder={gt`e.g. security, docs, qa`}
+            aria-invalid={showNameError || undefined}
+            spellCheck={false}
+          />
+          {!canRename ? (
+            <p className="text-xs text-muted-foreground">
+              <T>Select a single target to rename this role.</T>
+            </p>
+          ) : showNameError ? (
+            <p className="text-xs text-destructive-foreground">
+              {nameDuplicate
+                ? gt`A role named "${{ name: normalizedName }}" already exists.`
+                : gt`Use lowercase letters, numbers, hyphens, or underscores, starting with a letter or number.`}
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {normalizedName && normalizedName !== rawName.trim()
+                ? gt`Will be saved as "${{ name: normalizedName }}".`
+                : gt`Identifier passed to delegate_task({ role }). Lowercase letters, numbers, hyphens, or underscores.`}
+            </p>
+          )}
+        </div>
+      ) : null}
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor={`delegate-role-desc-${role.id}`}>
+            <T>When to use</T>
+          </Label>
+          {role.builtin &&
+          (hasCustomDescription || draftDescription !== builtinDefaultDescription) ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={disabled || saving}
+              onClick={() => void resetDescription()}
+            >
+              <RotateCcwIcon className="size-3" />
+              <T>Reset to default</T>
+            </Button>
+          ) : null}
+        </div>
+        <Input
+          id={`delegate-role-desc-${role.id}`}
+          aria-label={gt`${{ role: roleLabel }} description`}
+          value={draftDescription}
+          disabled={disabled || saving}
+          onChange={(event) => {
+            setDraftDescription(event.target.value);
+            setSaveFailed(false);
+          }}
+          placeholder={gt`Short description shown to the orchestrator when picking a role.`}
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor={`delegate-role-prompt-${role.id}`}>
+            <T>Prompt (optional)</T>
+          </Label>
+          {draftPrompt.trim() !== "" || savedPrompt.trim() !== "" || promptMixed ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={disabled || saving}
+              onClick={() => void clearPrompt()}
+            >
+              <T>Clear</T>
+            </Button>
+          ) : null}
+        </div>
+        <Textarea
+          id={`delegate-role-prompt-${role.id}`}
+          aria-label={gt`${{ role: roleLabel }} prompt`}
+          value={draftPrompt}
+          disabled={disabled || saving}
+          onChange={(event) => {
+            setDraftPrompt(event.target.value);
+            setSaveFailed(false);
+          }}
+          rows={3}
+          placeholder={gt`Optional instructions prepended to tasks delegated to this role.`}
+        />
+      </div>
+
+      {saveFailed ? (
+        <p role="alert" className="text-xs text-destructive-foreground">
+          <T>Could not save changes. Try again.</T>
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">
+          <T>Leave prompt empty to pass the delegated task without extra role instructions.</T>
+        </p>
+        <div className="flex items-center gap-1.5">
+          <Button type="button" size="xs" variant="ghost" disabled={saving} onClick={onClose}>
+            <T>Cancel</T>
+          </Button>
+          <Button type="submit" size="xs" disabled={disabled || !canSave}>
+            <T>Save</T>
+          </Button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+export function DelegationSettings() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const { scope, target, targets, connectedEnvironments } = useSettingsScope();
+  const settings: UnifiedSettings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const resetRoleModel = useResetDelegateRoleModel();
+  const canWriteSettings = useScopedSettingsWriteAllowed();
+  const navigate = useNavigate();
+  const { environments } = useEnvironments();
+  const providersByEnvironment = useEnvironmentProviders();
+  const [addDialogOpen, setAddDialogOpen] = useState(false);
+  const [selectedRole, setSelectedRole] = useState<string | null>(null);
+  const [expandedRole, setExpandedRole] = useState<string | null>(null);
+
+  const representative = target
+    ? environments.find((environment) => environment.environmentId === target.environmentId)
+    : undefined;
+  const providers =
+    (representative?.serverConfig
+      ? providersByEnvironment.get(representative.environmentId)
+      : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  const entries = providerInstanceEntriesFor(providers, settings, target?.projectId ?? null);
+  const presentation = resolveDefaultModelSettingsPresentation(
+    {
+      entries,
+      providers,
+      settings,
+      projectId: target?.projectId ?? null,
+    },
+    m,
+  );
+  const fallbackSelection = presentation.selection;
+  const modelDisabledReason = useScopedModelDisabledReason(settings, entries);
+  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+  const unavailable = connectedEnvironments.length === 0 || !canWriteSettings;
+  const rolesManagedBy = connectedEnvironments
+    .map((environment) => environment.serverConfig?.managedPolicy)
+    .find(
+      (policy) => policy !== undefined && isManagedSettingPath(policy, "delegateRoles"),
+    )?.organization;
+  const rolesReadOnly = unavailable || rolesManagedBy !== undefined;
+  const canRenameRoles = targets.length <= 1;
+
+  const mixedDelegate = useScopedSettingsMixed(["defaultDelegateModelSelection"]);
+  const delegateSelection = settings.defaultDelegateModelSelection ?? fallbackSelection;
+  const delegateEntry = entries.find((entry) => entry.instanceId === delegateSelection?.instanceId);
+  const delegateModelOptions = getCustomModelOptionsByInstance(
+    settings,
+    providers,
+    delegateSelection?.instanceId,
+    delegateSelection?.model,
+  );
+
+  const scopedRoles = listScopedDelegateRoles({ settings }, targets);
+  const existingRoleSet = new Set(scopedRoles.map(({ role }) => role.id));
+  const reservedRoleSet = new Set(existingRoleSet);
+  if (isProjectScope) {
+    for (const environment of connectedEnvironments) {
+      const envRoles = environment.serverConfig?.settings.delegateRoles;
+      if (!envRoles) continue;
+      for (const roleId of Object.keys(envRoles)) {
+        reservedRoleSet.add(roleId);
+      }
+    }
+  }
+  const activeSelectedRole =
+    selectedRole !== null && existingRoleSet.has(selectedRole) ? selectedRole : null;
+  const canRemoveSelectedRole =
+    !rolesReadOnly && activeSelectedRole !== null && !isBuiltinDelegateRole(activeSelectedRole);
+
+  const openProviderSetup = (instanceId: ProviderInstanceId) => {
+    if (representative) {
+      void navigate({
+        to: "/settings/providers",
+        search: { environmentId: representative.environmentId, instanceId },
+      });
+    }
+  };
+
+  const toggleRoleSelection = (roleId: string) => {
+    setSelectedRole((current) => (current === roleId ? null : roleId));
+  };
+
+  const toggleRoleEnabled = (roleId: string, enabled: boolean) => {
+    updateSettings({
+      delegateRoles: { [roleId]: { enabled } },
+    });
+  };
+
+  const deleteCustomRole = (roleId: string) => {
+    updateSettings({
+      delegateRoles: { [roleId]: null },
+    });
+    if (selectedRole === roleId) setSelectedRole(null);
+    if (expandedRole === roleId) setExpandedRole(null);
+  };
+
+  const saveRoleDetails = async (
+    role: DelegateRole,
+    { newRoleId, patch }: RoleDetailsSavePayload,
+  ): Promise<boolean> => {
+    if (newRoleId !== undefined && newRoleId !== role.id) {
+      if (isBuiltinDelegateRole(role.id) || reservedRoleSet.has(newRoleId) || !canRenameRoles) {
+        return false;
+      }
+      const baseConfig = delegateRoleConfigForRename(
+        role,
+        ownRoleConfig(settings.delegateRoles, role.id),
+      );
+      const { description: baseDescription, prompt: basePrompt, ...restConfig } = baseConfig;
+      const nextDescription =
+        patch.description === undefined
+          ? baseDescription
+          : patch.description === null
+            ? undefined
+            : patch.description;
+      const nextPrompt =
+        patch.prompt === undefined ? basePrompt : patch.prompt === null ? undefined : patch.prompt;
+      const nextConfig: DelegateRoleConfig = {
+        ...restConfig,
+        ...(nextDescription !== undefined ? { description: nextDescription } : {}),
+        ...(nextPrompt !== undefined ? { prompt: nextPrompt } : {}),
+      };
+      const saved = await updateSettings({
+        delegateRoles: {
+          [role.id]: null,
+          [newRoleId]: nextConfig,
+        },
+      });
+      if (!saved) return false;
+      setSelectedRole((current) => (current === role.id ? newRoleId : current));
+      return true;
+    }
+
+    return updateSettings({
+      delegateRoles: { [role.id]: patch },
+    });
+  };
+
+  const handleAddRole = async (result: DelegateRoleSaveResult): Promise<boolean> => {
+    const patch = { delegateRoles: { [result.role]: result.config } };
+    const saved =
+      connectedEnvironments.length > 1 || result.excludeEnvironmentIds !== undefined
+        ? await updateSettings(patch, {
+            ...(result.excludeEnvironmentIds !== undefined
+              ? { excludeEnvironmentIds: result.excludeEnvironmentIds }
+              : {}),
+            ...(result.onSavedEnvironments !== undefined
+              ? { onSavedEnvironments: result.onSavedEnvironments }
+              : {}),
+          })
+        : await updateSettings(patch);
+    if (saved) {
+      setSelectedRole(result.role);
+    }
+    return saved;
+  };
+
+  return (
+    <>
+      <SettingsSection {...searchableSetting("delegation")}>
+        <SettingsRow
+          serverScoped
+          settingKeys={["defaultDelegateModelSelection"]}
+          mixed={mixedDelegate}
+          id="default-delegate-model"
+          title={gt`Default model`}
+          description={
+            isProjectScope
+              ? gt`Provider and model used for delegated tasks when a role does not set its own.`
+              : gt`Provider and model used for delegated tasks when a role does not set its own. Projects can override it.`
+          }
+          resetAction={
+            mixedDelegate || settings.defaultDelegateModelSelection !== null ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset default delegation model to inherit from parent thread`}
+                onClick={() => updateSettings({ defaultDelegateModelSelection: null })}
+              />
+            ) : null
+          }
+          control={
+            delegateSelection ? (
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                <ProviderModelPicker
+                  environmentId={representative?.environmentId ?? null}
+                  activeInstanceId={delegateSelection.instanceId}
+                  model={delegateSelection.model}
+                  lockedProvider={null}
+                  instanceEntries={entries}
+                  modelOptionsByInstance={delegateModelOptions}
+                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                  triggerAriaLabel={gt`Default delegation model`}
+                  {...(mixedDelegate
+                    ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
+                    : settings.defaultDelegateModelSelection === null
+                      ? {
+                          triggerLabel: gt({
+                            context: "inherit from parent thread",
+                          })`Inherit from parent thread`,
+                        }
+                      : {})}
+                  getModelDisabledReason={modelDisabledReason}
+                  onOpenProviderSetup={openProviderSetup}
+                  onInstanceModelChange={(instanceId, model) => {
+                    const reason = modelDisabledReason(instanceId, model);
+                    if (reason) {
+                      toastManager.add({
+                        type: "error",
+                        title: gt`Default delegation model not saved`,
+                        description: reason,
+                      });
+                      return;
+                    }
+                    updateSettings({
+                      defaultDelegateModelSelection: pickModelSelection(
+                        mixedDelegate ? null : settings.defaultDelegateModelSelection,
+                        instanceId,
+                        model,
+                      ),
+                    });
+                  }}
+                />
+                {settings.defaultDelegateModelSelection !== null &&
+                delegateEntry &&
+                !mixedDelegate ? (
+                  <TraitsPicker
+                    provider={delegateEntry.driverKind}
+                    models={delegateEntry.models}
+                    model={delegateSelection.model}
+                    modelOptions={delegateSelection.options ?? []}
+                    allowPromptInjectedEffort={false}
+                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                    onModelOptionsChange={(options) =>
+                      updateSettings({
+                        defaultDelegateModelSelection: createModelSelection(
+                          delegateSelection.instanceId,
+                          delegateSelection.model,
+                          options,
+                        ),
+                      })
+                    }
+                  />
+                ) : null}
+              </div>
+            ) : (
+              <span className="text-sm text-muted-foreground">
+                <T>No providers available</T>
+              </span>
+            )
+          }
+        />
+
+        <SettingsRow
+          serverScoped
+          settingKeys={["delegateRoles"]}
+          id="delegation-roles"
+          title={gt`Roles`}
+          description={gt`Configure each role's description, provider, model, thinking level, or optional prompt.`}
+        >
+          {rolesManagedBy !== undefined ? (
+            <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+              <InfoIcon className="size-3.5 shrink-0 text-warning" />
+              <p>{gt`Managed by ${{ organization: rolesManagedBy }}.`}</p>
+            </div>
+          ) : null}
+          <div
+            inert={rolesManagedBy !== undefined ? true : undefined}
+            className={cn(
+              "overflow-hidden rounded-lg border border-border/70 bg-muted/20",
+              rolesManagedBy !== undefined && "opacity-60",
+            )}
+          >
+            <div className="divide-y divide-border/60">
+              {scopedRoles.map(({ role, missingFromSomeTarget }) => {
+                const roleLabel = isBuiltinDelegateRole(role.id)
+                  ? m(BUILTIN_DELEGATE_ROLE_LABELS[role.id])
+                  : role.id;
+                const isDisabled = !role.enabled;
+                const isSelected = activeSelectedRole === role.id;
+                const isDetailsOpen = expandedRole === role.id;
+                const ownConfig = ownRoleConfig(settings.delegateRoles, role.id);
+                const roleSelection = role.modelSelection;
+                const customPromptConfigured = role.prompt !== null;
+                const hasCustomDescription = ownConfig?.description !== undefined;
+                const hasCustomDetails =
+                  customPromptConfigured || (role.builtin && hasCustomDescription);
+
+                const {
+                  enabledMixed: roleEnabledMixed,
+                  modelMixed: roleModelMixed,
+                  promptMixed: rolePromptMixed,
+                  detailsMixed: roleDetailsMixed,
+                  hasAnyModelOverride,
+                } = resolveScopedDelegateRoleState({ settings }, targets, {
+                  role,
+                  missingFromSomeTarget,
+                });
+
+                const effectiveRoleSelection = roleSelection ?? delegateSelection;
+                const roleEntry = entries.find(
+                  (entry) => entry.instanceId === effectiveRoleSelection?.instanceId,
+                );
+                const roleModelOptions = getCustomModelOptionsByInstance(
+                  settings,
+                  providers,
+                  effectiveRoleSelection?.instanceId,
+                  effectiveRoleSelection?.model,
+                );
+
+                return (
+                  <div
+                    key={role.id}
+                    id={`delegate-role-${role.id}`}
+                    data-selected={isSelected ? "true" : undefined}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
+                    aria-labelledby={`delegate-role-label-${role.id}`}
+                    onClick={(event) => {
+                      if (isInteractiveTarget(event.target)) return;
+                      toggleRoleSelection(role.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return;
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.preventDefault();
+                      toggleRoleSelection(role.id);
+                    }}
+                    className={cn(
+                      "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring transition-colors first:rounded-t-lg",
+                      isSelected
+                        ? "bg-primary/15 ring-1 ring-inset ring-primary/45"
+                        : "hover:bg-accent/40",
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <Switch
+                          aria-label={gt`Enable ${{ role: roleLabel }} role`}
+                          aria-describedby={
+                            roleEnabledMixed ? `delegate-role-enabled-mixed-${role.id}` : undefined
+                          }
+                          mixed={roleEnabledMixed}
+                          checked={roleEnabledMixed ? false : role.enabled}
+                          disabled={rolesReadOnly}
+                          onCheckedChange={(enabled) => toggleRoleEnabled(role.id, enabled)}
+                        />
+                        {roleEnabledMixed ? (
+                          <span id={`delegate-role-enabled-mixed-${role.id}`} className="sr-only">
+                            {gt`This role is enabled on some targets and disabled on others. Toggle to enable it on all targets.`}
+                          </span>
+                        ) : null}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              id={`delegate-role-label-${role.id}`}
+                              className={cn(
+                                "truncate text-sm font-medium text-foreground",
+                                isDisabled && "text-muted-foreground",
+                              )}
+                            >
+                              {roleLabel}
+                            </span>
+                            {!role.builtin ? (
+                              <Badge variant="secondary" size="sm">
+                                <T>Custom</T>
+                              </Badge>
+                            ) : null}
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant={isDetailsOpen || hasCustomDetails ? "secondary" : "ghost"}
+                              disabled={rolesReadOnly}
+                              aria-expanded={isDetailsOpen}
+                              aria-label={gt`Edit ${{ role: roleLabel }} role`}
+                              title={gt`Edit ${{ role: roleLabel }} role`}
+                              className="relative"
+                              onClick={() =>
+                                setExpandedRole((current) => (current === role.id ? null : role.id))
+                              }
+                            >
+                              <PencilIcon className="size-3" aria-hidden="true" />
+                              {hasCustomDetails ? (
+                                <span
+                                  className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary"
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                            </Button>
+                            {roleDetailsMixed ? (
+                              <Badge variant="outline" size="sm">
+                                <T context="values differ across targets">Mixed</T>
+                              </Badge>
+                            ) : null}
+                          </div>
+                          {role.description !== null ? (
+                            <p className="truncate text-xs text-muted-foreground">
+                              {role.description}
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div
+                        className={cn(
+                          "flex min-w-0 flex-wrap items-center justify-end gap-1.5",
+                          isDisabled && "opacity-60",
+                        )}
+                      >
+                        {hasAnyModelOverride && !rolesReadOnly ? (
+                          <SettingResetButton
+                            ariaLabel={gt`Reset ${{ role: roleLabel }} model to inherit from default`}
+                            onClick={() => void resetRoleModel(role.id)}
+                          />
+                        ) : null}
+                        {effectiveRoleSelection ? (
+                          <>
+                            <ProviderModelPicker
+                              environmentId={representative?.environmentId ?? null}
+                              activeInstanceId={effectiveRoleSelection.instanceId}
+                              model={effectiveRoleSelection.model}
+                              lockedProvider={null}
+                              disabled={rolesReadOnly}
+                              instanceEntries={entries}
+                              modelOptionsByInstance={roleModelOptions}
+                              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                              triggerAriaLabel={gt`${{ role: roleLabel }} model`}
+                              {...(roleModelMixed
+                                ? {
+                                    triggerLabel: gt({
+                                      context: "values differ across targets",
+                                    })`Mixed`,
+                                  }
+                                : roleSelection === null
+                                  ? {
+                                      triggerLabel: gt({
+                                        context: "use the default delegation model",
+                                      })`Inherit from default`,
+                                    }
+                                  : {})}
+                              getModelDisabledReason={modelDisabledReason}
+                              onOpenProviderSetup={openProviderSetup}
+                              onInstanceModelChange={(instanceId, model) => {
+                                const reason = modelDisabledReason(instanceId, model);
+                                if (reason) {
+                                  toastManager.add({
+                                    type: "error",
+                                    title: gt`Model not selected`,
+                                    description: reason,
+                                  });
+                                  return;
+                                }
+                                updateSettings({
+                                  delegateRoles: {
+                                    [role.id]: {
+                                      modelSelection: pickModelSelection(
+                                        roleModelMixed ? null : roleSelection,
+                                        instanceId,
+                                        model,
+                                      ),
+                                    },
+                                  },
+                                });
+                              }}
+                            />
+                            {roleSelection !== null && roleEntry && !roleModelMixed ? (
+                              <TraitsPicker
+                                provider={roleEntry.driverKind}
+                                models={roleEntry.models}
+                                model={roleSelection.model}
+                                modelOptions={roleSelection.options ?? []}
+                                allowPromptInjectedEffort={false}
+                                disabled={rolesReadOnly}
+                                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                                onModelOptionsChange={(options) =>
+                                  updateSettings({
+                                    delegateRoles: {
+                                      [role.id]: {
+                                        modelSelection: createModelSelection(
+                                          roleSelection.instanceId,
+                                          roleSelection.model,
+                                          options,
+                                        ),
+                                      },
+                                    },
+                                  })
+                                }
+                              />
+                            ) : null}
+                          </>
+                        ) : (
+                          <span className="text-sm text-muted-foreground">
+                            <T>No providers available</T>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {isDetailsOpen ? (
+                      <RoleDetailsEditor
+                        // Field-specific saves must not remount and discard the other draft.
+                        key={role.id}
+                        role={role}
+                        roleLabel={roleLabel}
+                        existingRoles={reservedRoleSet}
+                        canRename={canRenameRoles}
+                        hasCustomDescription={hasCustomDescription}
+                        promptMixed={rolePromptMixed}
+                        disabled={rolesReadOnly}
+                        onSave={(payload) => saveRoleDetails(role, payload)}
+                        onClose={() =>
+                          setExpandedRole((current) => (current === role.id ? null : current))
+                        }
+                      />
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center border-t border-border/60 bg-muted/35 px-2 py-1.5">
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  disabled={rolesReadOnly}
+                  aria-label={gt`Add role`}
+                  title={gt`Add role`}
+                  onClick={() => setAddDialogOpen(true)}
+                >
+                  <PlusIcon className="size-3.5" />
+                </Button>
+                <Tooltip>
+                  <TooltipTrigger delay={200} render={<span className="inline-flex" />}>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={!canRemoveSelectedRole}
+                      aria-label={gt`Remove selected role`}
+                      onClick={() => {
+                        if (activeSelectedRole && !isBuiltinDelegateRole(activeSelectedRole)) {
+                          deleteCustomRole(activeSelectedRole);
+                        }
+                      }}
+                    >
+                      <MinusIcon className="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">
+                    {canRemoveSelectedRole
+                      ? gt`Remove ${{ role: activeSelectedRole }} role`
+                      : activeSelectedRole !== null && isBuiltinDelegateRole(activeSelectedRole)
+                        ? gt`Built-in roles cannot be removed; toggle off to disable.`
+                        : gt`Select a custom role to remove`}
+                  </TooltipPopup>
+                </Tooltip>
+              </div>
+            </div>
+          </div>
+        </SettingsRow>
+      </SettingsSection>
+
+      <DelegateRoleDialog
+        open={addDialogOpen}
+        onOpenChange={setAddDialogOpen}
+        existingRoles={reservedRoleSet}
+        fallbackSelection={fallbackSelection}
+        entries={entries}
+        providers={providers}
+        settings={settings}
+        environmentId={representative?.environmentId ?? null}
+        modelDisabledReason={modelDisabledReason}
+        onOpenProviderSetup={openProviderSetup}
+        onSave={handleAddRole}
+      />
+    </>
+  );
+}

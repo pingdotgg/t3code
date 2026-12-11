@@ -720,7 +720,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     };
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
-    assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
+    assert.include(systemPrompt.append ?? "", "delegate_task({ task, role })");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
     assert.notInclude(systemPrompt.append ?? "", "## T3 Code devices");
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
@@ -773,11 +773,33 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
   it("gives a session with device or browser access that block, and the ToolSearch line for devices", () => {
     const text = append({ mcp: true, deviceToolsAvailable: true });
     assert.include(text, T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
-    assert.include(text, "Use `delegate_task`");
+    assert.include(text, "delegate_task({ task, role })");
     assert.include(
       append({ mcp: true, deviceToolsAvailable: false, browserToolsAvailable: true }),
       `${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,
     );
+  });
+
+  it("includes configuredDelegationTarget guidance in makeClaudeQueryOptions when true", () => {
+    const withTarget =
+      (
+        ClaudeAdapterV2.makeClaudeQueryOptions({
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus-5-5",
+          },
+          nativeThreadId: "native-thread-claude-delegation",
+          resume: false,
+          cwd: "/workspace",
+          mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+          configuredDelegationTarget: true,
+          environment: {},
+        }).systemPrompt as { readonly append?: string }
+      ).append ?? "";
+    assert.include(withTarget, "Prefer `role` over an explicit `target`");
+
+    const withoutTarget = append({ mcp: true, deviceToolsAvailable: false });
+    assert.notInclude(withoutTarget, "Prefer `role` over an explicit `target`");
   });
 
   it("leaves the device and browser blocks out without that access or without T3 tools", () => {
@@ -1552,6 +1574,7 @@ describe("ClaudeAdapterV2 user tools", () => {
             disabledSkills: ["grill-me"],
             fingerprint: "a",
           },
+          configuredDelegationTarget: true,
         });
         const runtime = yield* adapter.openSession({
           threadId,
@@ -1583,6 +1606,10 @@ describe("ClaudeAdapterV2 user tools", () => {
         assert.deepEqual(typeof settings === "object" ? settings.skillOverrides : undefined, {
           "grill-me": "off",
         });
+        assert.include(
+          (openedOptions?.systemPrompt as { readonly append?: string } | undefined)?.append ?? "",
+          "Prefer `role` over an explicit `target`",
+        );
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

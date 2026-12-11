@@ -923,6 +923,7 @@ describe("CursorAdapterV2", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
           browserToolsAvailable: true,
+          configuredDelegationTarget: true,
           capabilities: new Set(device ? ["device", "preview"] : []),
         });
       const modelSelection = { instanceId, model: "composer-2.5" };
@@ -1124,6 +1125,7 @@ describe("CursorAdapterV2", () => {
         told(true, true, true),
         "compaction drops what the conversation was told",
       );
+      assert.include(sentMessages.at(-1)!, "Prefer `role` over an explicit `target`");
       yield* setDeviceAccess(false);
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* setDeviceAccess(true);

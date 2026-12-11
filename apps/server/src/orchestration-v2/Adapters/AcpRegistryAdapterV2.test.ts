@@ -1640,6 +1640,47 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("propagates mcpSession.configuredDelegationTarget into ACP session/prompt", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment-acp-delegation-target"),
+        threadId: ThreadId.make("thread-claude-lifecycle"),
+        providerSessionId: "mcp-session-acp-delegation-target",
+        providerInstanceId: ProviderInstanceId.make("acp-claude-lifecycle"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer acp-delegation-token",
+        browserToolsAvailable: false,
+        configuredDelegationTarget: true,
+      });
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          claudeFrames.idle("end_turn"),
+          claudeFrames.closeRequest,
+          claudeFrames.closed,
+        ],
+        undefined,
+        false,
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      yield* session.until((event) => event.type === "turn.terminal");
+      const sentPrompts = yield* Queue.takeAll(session.outgoing).pipe(
+        Effect.map((messages) =>
+          [...messages].filter(
+            (message): message is { readonly method?: string; readonly params?: unknown } =>
+              typeof message === "object" &&
+              message !== null &&
+              Reflect.get(message, "method") === "session/prompt",
+          ),
+        ),
+      );
+      const promptText = JSON.stringify(sentPrompts[0]?.params ?? {});
+      assert.include(promptText, "Prefer `role` over an explicit `target`");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["before", "after"] as const)(
     "reconciles a full prompt echo %s acknowledgment",
     (ordering) =>

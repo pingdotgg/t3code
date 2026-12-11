@@ -10,6 +10,7 @@ import {
   NodeId,
   type OrchestrationV2Run,
   type OrchestratorMcpThreadReadInput,
+  OrchestratorMcpFailure,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -42,6 +43,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -784,6 +786,8 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  /** Laptop-only test hook: when true, a launch's reply is lost after the peer accepts it. */
+  lostLaunchReply?: Ref.Ref<boolean>,
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -808,6 +812,35 @@ const makeLaptop = (
       Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
     );
+    const layerForwarding = Layer.effect(
+      PeerForwarding.PeerForwarding,
+      Effect.gen(function* () {
+        const forwarding = yield* PeerForwarding.PeerForwarding;
+        return PeerForwarding.PeerForwarding.of({
+          ...forwarding,
+          call: ((scope, tool, environmentId, params) =>
+            forwarding.call(scope, tool, environmentId, params).pipe(
+              Effect.tap(() =>
+                lostLaunchReply !== undefined &&
+                tool.name === ProjectToolkit.tools.t3_thread_launch.name
+                  ? Ref.getAndSet(lostLaunchReply, false).pipe(
+                      Effect.flatMap((lost) =>
+                        lost
+                          ? Effect.fail(
+                              new OrchestratorMcpFailure({
+                                code: "orchestration_error",
+                                message: "Lost launch reply.",
+                              }),
+                            )
+                          : Effect.void,
+                      ),
+                    )
+                  : Effect.void,
+              ),
+            )) as typeof forwarding.call,
+        });
+      }),
+    ).pipe(Layer.provide(PeerForwarding.layer));
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
@@ -825,7 +858,7 @@ const makeLaptop = (
               }),
             ),
           ),
-          Layer.provideMerge(PeerForwarding.layer),
+          Layer.provideMerge(layerForwarding),
           Layer.provide(
             Layer.mock(ProjectService.ProjectService)({
               // A cold enrichment cache: the project itself reports no identity yet.
@@ -1226,6 +1259,141 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect.each([
+  {
+    name: "custom prompt",
+    prompt: "Review on the laptop's terms.",
+    expected: "Review on the laptop's terms.\n\nRun the full suite on the box.",
+  },
+  {
+    name: "blank prompt",
+    prompt: "   ",
+    expected: "Run the full suite on the box.",
+  },
+] as const)(
+  "resolves the peer's message from the LOCAL parent project's prompts: %s",
+  ({ name, prompt, expected }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        yield* a.settings.updateSettings({
+          delegateRoles: { review: { prompt: "Use the environment-wide rules." } },
+          projectSettingsOverrides: {
+            [ProjectId.make("project:laptop")]: { delegateRoles: { review: { prompt } } },
+          },
+        });
+
+        const result = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          role: "review",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          mode: "async",
+          clientRequestId: `local-prompt-${name.replace(" ", "-")}`,
+        });
+        expect(result.isError, JSON.stringify(result.content)).toBe(false);
+        expect(yield* Ref.get(thread.message)).toBe(expected);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "recovers a lost remote-launch reply with a disabled role and rejects new disabled roles",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const lostLaunchReply = yield* Ref.make(true);
+        const a = yield* makeLaptop(database, offers, undefined, undefined, lostLaunchReply);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        yield* a.settings.updateSettings({ delegateRoles: { review: {} } });
+
+        const accepted = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          role: "review",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          mode: "async",
+          clientRequestId: "remote-retry-role",
+        });
+        // The peer accepted the launch, but its reply never reached this side: no local receipt.
+        expect(accepted.isError).toBe(true);
+        expect(yield* Ref.get(thread.launched)).not.toBeNull();
+
+        yield* a.settings.updateSettings({ delegateRoles: { review: { enabled: false } } });
+
+        const retry = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          role: "review",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          mode: "async",
+          clientRequestId: "remote-retry-role",
+        });
+        expect(retry.isError, JSON.stringify(retry.content)).toBe(false);
+        const retryTaskId = (retry.structuredContent as { taskId: NodeId }).taskId;
+        expect(retryTaskId).toBeDefined();
+
+        const result = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          role: "review",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          mode: "async",
+          clientRequestId: "remote-disabled-role",
+        });
+        expect(result.isError).toBe(true);
+        const firstBlock = result.content[0];
+        expect(firstBlock?.type === "text" ? firstBlock.text : "").toContain(
+          'Delegation role \\"review\\" is disabled.',
+        );
+
+        const unknown = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          role: "typo-role",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          mode: "async",
+          clientRequestId: "remote-unknown-role",
+        });
+        expect(unknown.isError).toBe(true);
+        const unknownBlock = unknown.content[0];
+        expect(unknownBlock?.type === "text" ? unknownBlock.text : "").toContain(
+          'Delegation role \\"typo-role\\" is not configured.',
+        );
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect.each(["no active parent run"] as const)(
   "preserves remote observation guards with %s",
   (observer) =>
@@ -1552,16 +1720,14 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
 
       const result = yield* a.call("delegate_task", {
         task: "Review the diff.",
-        role: "review",
+        role: "reviewer",
         target: { environmentId: box.environmentId },
         clientRequestId: "review-on-box",
       });
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
       const { taskId } = result.structuredContent as { taskId: NodeId };
-      // The role reaches the thread there, as it does a child here.
-      expect(yield* Ref.get(thread.message)).toBe(
-        "Act as the review sub-agent for this task.\n\nReview the diff.",
-      );
+      // A built-in role with no configured prompt passes the task verbatim.
+      expect(yield* Ref.get(thread.message)).toBe("Review the diff.");
 
       // A reply longer than one read, then a later run's reply on the same thread.
       const long = "x".repeat(45_000);
