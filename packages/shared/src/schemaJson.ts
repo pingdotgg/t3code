@@ -56,13 +56,38 @@ export const fromLenientJson = <S extends Schema.Top>(schema: S) =>
 
 const decodeLenientUnknown = Schema.decodeExit(fromLenientJson(Schema.Unknown));
 
+// Prose can quote a brace (`Use the "{" placeholder`): a scan starting there takes the closing
+// quote for an opener and swallows the object that follows. Prefer the first brace outside
+// quoted text, and keep the first brace when every one is quoted.
+function firstObjectStart(text: string): number {
+  let inString = false;
+  let escaping = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escaping) {
+        escaping = false;
+      } else if (char === "\\") {
+        escaping = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+    } else if (char === '"') {
+      inString = true;
+    } else if (char === "{") {
+      return index;
+    }
+  }
+  return text.indexOf("{");
+}
+
 export function extractJsonObject(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     return trimmed;
   }
 
-  let start = trimmed.indexOf("{");
+  let start = firstObjectStart(trimmed);
   if (start < 0) {
     return trimmed;
   }

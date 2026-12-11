@@ -26,6 +26,9 @@ Done.`),
     expect(extractJsonObject('Use the "{key}" placeholder, then {"subject":"x"}')).toBe(
       '{"subject":"x"}',
     );
+    expect(extractJsonObject('Use the "{" placeholder, then {"subject":"x"}')).toBe(
+      '{"subject":"x"}',
+    );
     expect(extractJsonObject("loaded nvm {default}\n{oops} {")).toBe("{default}");
   });
 
