@@ -1002,6 +1002,8 @@ function SpeechModelSummaryRow({
         ? "downloading"
         : (listed?.state ?? (status.state === "missing-model" ? "downloadable" : "installed")),
   };
+  // The offered model can already be on disk while the environment still points at a missing one.
+  const needsSelection = model.state === "installed" && listed !== undefined && !listed.active;
   const stateLabel =
     model.state === "verifying"
       ? gt`Verifying download…`
@@ -1009,13 +1011,21 @@ function SpeechModelSummaryRow({
         ? gt`${{ percent: speechModelDownloadPercent(model.downloaded, model.size) }}% downloaded`
         : model.state === "downloadable"
           ? gt`Not downloaded`
-          : gt`Ready`;
+          : needsSelection
+            ? null
+            : gt`Ready`;
   return (
     <SettingsRow
       title={title}
       description={
         <span aria-live="polite">
-          {model.name} · {formatSize(model.size)} · <span>{stateLabel}</span>
+          {model.name} · {formatSize(model.size)}
+          {stateLabel ? (
+            <>
+              {" · "}
+              <span>{stateLabel}</span>
+            </>
+          ) : null}
         </span>
       }
       control={
@@ -1034,6 +1044,19 @@ function SpeechModelSummaryRow({
           >
             <DownloadIcon />
             <T>Download</T>
+          </Button>
+        ) : needsSelection ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={controlsDisabled}
+            onClick={() =>
+              void run(gt`Could not select the model`, () =>
+                runEnvironmentSpeech(selectEnvironmentSpeechModel(prepared, model.id)),
+              )
+            }
+          >
+            <T>Use model</T>
           </Button>
         ) : null
       }
