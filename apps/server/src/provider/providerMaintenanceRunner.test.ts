@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, it, assert } from "@effect/vitest";
 import {
   ProviderDriverKind,
@@ -12,14 +13,16 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -280,6 +283,16 @@ const makeTestRunner = (
   ).pipe(Effect.map(Context.get(ProviderMaintenanceRunner.ProviderMaintenanceRunner)));
 };
 
+// Effect's spawner extends the real process.env, so a case sets it and returns what was there.
+function replaceServerEnv(values: Record<string, string | undefined>) {
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  return previous;
+}
+
 describe("providerMaintenanceRunner", () => {
   it.effect("runs the allowlisted provider update command and records success", () => {
     const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
@@ -319,6 +332,62 @@ describe("providerMaintenanceRunner", () => {
       ),
     );
   });
+
+  it.live("runs the update command without the server's AppImage runtime", () =>
+    Effect.gen(function* () {
+      const appDir = "/tmp/.mount_T3-CodXXXX";
+      const runtime = {
+        APPIMAGE: "/home/ada/T3-Code.AppImage",
+        APPDIR: appDir,
+        ARGV0: "/home/ada/T3-Code.AppImage",
+        OWD: "/home/ada",
+        LD_LIBRARY_PATH: `${appDir}/usr/lib`,
+      };
+      const keys = Object.keys(runtime);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => replaceServerEnv(runtime)),
+        (previous) => Effect.sync(() => replaceServerEnv(previous)),
+      );
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const seenPath = path.join(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-update-env-" }),
+        "seen",
+      );
+      const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      // The real spawner builds the child's environment; only the executable is swapped for one that reports it.
+      const reportingSpawner = ChildProcessSpawner.make((command) =>
+        nodeSpawner.spawn(
+          ChildProcess.make(
+            process.execPath,
+            [
+              "-e",
+              `require("node:fs").appendFileSync(process.argv[1], JSON.stringify(${JSON.stringify(keys)}.filter((key) => key in process.env)) + "\\n")`,
+              seenPath,
+            ],
+            command._tag === "StandardCommand" ? command.options : {},
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const { registry } = yield* makeRegistry(baseNativeCliProvider);
+        const updater = yield* makeTestRunner(registry);
+        yield* updater.updateProvider(NATIVE_CLI_DRIVER);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("1.0.0"),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, reportingSpawner),
+          ),
+        ),
+      );
+
+      const seen = (yield* fileSystem.readFileString(seenPath)).trim().split("\n");
+      assert.deepStrictEqual(seen, ["[]"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it.effect.each([
     { name: "succeeds", failure: undefined, status: "succeeded", message: "Provider updated." },
@@ -768,7 +837,7 @@ describe("providerMaintenanceRunner", () => {
       );
       assert.deepEqual(call.args, []);
       assert.strictEqual(call.shell, true);
-      assert.deepStrictEqual(call.env, { PATH: "C:\\fake\\npm" });
+      assert.strictEqual(call.env?.PATH, "C:\\fake\\npm");
       assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
     }).pipe(
       Effect.provide(

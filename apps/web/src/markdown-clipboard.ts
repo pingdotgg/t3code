@@ -1,6 +1,8 @@
 import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
 import { parseUrl } from "@t3tools/shared/url";
 
+import { markdownMathRanges } from "./markdown/wordsHast";
+
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
 export const MARKDOWN_CHROME_SELECTOR = SKIPPED_CLASS_NAMES.map(
@@ -124,6 +126,7 @@ function tableSeparatorFor(headerCells: Array<Element | undefined>): string {
   const markers = headerCells.map((cell) => {
     const align =
       (cell as HTMLElement | undefined)?.style?.textAlign ?? cell?.getAttribute("align") ?? "";
+    if (align === "left") return ":---";
     if (align === "center") return ":---:";
     if (align === "right") return "---:";
     return "---";
@@ -257,8 +260,9 @@ function serializeDetails(details: Element): string {
 // `\[…\]` would read as display math.
 const INLINE_MARKDOWN =
   /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
+const PROSE_MARKERS = new RegExp(`${INLINE_MARKDOWN.source}|\\$`, "g");
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
-const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
+export const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
 const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
 /** Where a word's unfinished drive path starts, after which backslashes and brackets read literally. */
@@ -270,12 +274,17 @@ function driveStartOf(word: string): number {
 
 /** Escapes rendered prose so it parses back to the same text, leaving runs that cannot open or close. */
 function escapeProse(text: string): string {
+  const formulas = markdownMathRanges(text);
+  const inFormula = (index: number) =>
+    formulas.some(({ start, end }) => index >= start && index < end);
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     const driveStart = driveStartOf(word);
     let bypassDrive = false;
     let prefix = "";
     let prefixCursor = 0;
-    const escaped = word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
+    const escaped = word.replace(PROSE_MARKERS, (match: string, offset: number) => {
+      // Only dollars that pair into a formula need escaping; a lone `$` stays bare.
+      if (match === "$" && !inFormula(wordOffset + offset)) return match;
       const before = text[wordOffset + offset - 1];
       const after = text[wordOffset + offset + match.length];
       if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
@@ -418,14 +427,27 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   const content = serializeChildren(anchor, inTableCell);
   const href = anchor.getAttribute("href") ?? "";
   if (anchor.hasAttribute("data-footnote-ref")) return `[^${footnoteLabel(href) ?? content}]`;
-  if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
+  // A fragment jumps to a heading in the same message, so it stays meaningful when pasted.
+  const fragment = href.startsWith("#");
+  if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
   const label = content.trim();
   if (!label) return content;
   // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
-  if (label !== content) return markdownAnchor(content, href, inTableCell);
+  // GFM never autolinks a bare fragment.
+  if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
   const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
+  if (bare && /^https?:/i.test(href)) {
+    let next = anchor.nextSibling;
+    while (next && (next.nodeType === Node.COMMENT_NODE || next.nodeType === Node.TEXT_NODE)) {
+      const token = serializeNode(next, inTableCell);
+      // GFM can absorb a following escape into a bare web URL.
+      if (token.startsWith("\\")) return markdownAnchor(label, href, inTableCell);
+      if (token) break;
+      next = next.nextSibling;
+    }
+  }
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
@@ -446,7 +468,7 @@ function serializeChildren(node: Node, inTableCell = false): string {
   for (const child of node.childNodes) {
     const next = serializeNode(child, inTableCell);
     // Text ending in an unescaped `!` would turn a following link into an image.
-    if (next.startsWith("[") && out.endsWith("!")) {
+    if ((next.startsWith("[") || next.startsWith(`${CODE_BOUNDARY}[`)) && out.endsWith("!")) {
       let backslashes = 0;
       while (out[out.length - 2 - backslashes] === "\\") backslashes += 1;
       if (backslashes % 2 === 0) out = out.slice(0, -1) + "\\!";
