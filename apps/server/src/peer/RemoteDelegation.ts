@@ -1381,8 +1381,8 @@ const make = Effect.gen(function* () {
     scope: ThreadScope,
     remote: OrchestrationV2RemoteTaskChild,
     key: string,
-    reason?: string,
-    runOnly?: ReturnType<typeof runOnlyStop>,
+    reason: string | undefined,
+    runOnly: ReturnType<typeof runOnlyStop>,
   ) => {
     const runId = remote.runId;
     if (runId === undefined) return stopThere(scope, remote, key, reason);
@@ -1408,14 +1408,10 @@ const make = Effect.gen(function* () {
               !read.recentRuns.some((run) => run.runId === runId)),
         ),
         Effect.flatMap((runScoped) =>
-          runScoped
-            ? Effect.andThen(runOnly?.keep ?? Effect.void, stopRun)
-            : stopThere(scope, remote, key, reason),
+          runScoped ? Effect.andThen(runOnly.keep, stopRun) : stopThere(scope, remote, key, reason),
         ),
       );
-    return runOnly === undefined
-      ? look
-      : runOnly.chosen.pipe(Effect.flatMap((chosen) => (chosen ? stopRun : look)));
+    return runOnly.chosen.pipe(Effect.flatMap((chosen) => (chosen ? stopRun : look)));
   };
 
   /**
@@ -1928,17 +1924,16 @@ const make = Effect.gen(function* () {
       }
       // An open task has no stop count, so "stop" names the stop its follower sends when this
       // one's answer is lost. A run-only choice made here is kept for it: looking again, it would
-      // read the run this stop cancelled as ended and stop the whole thread. A receipt that
-      // cannot be read or kept does not hold this stop back, which then leaves as it always did.
+      // read the run this stop cancelled as ended and stop the whole thread. A choice that cannot
+      // be read or kept fails this cancel before anything leaves, and the task stays open.
       const handoff = runOnlyStop(task.threadId, task.id, "stop");
       // A link that is gone or a machine that is down still cancels the task
       // here; its follower keeps trying to stop it there, across restarts.
-      const unstopped = yield* stopTaskThere(there, remote, key, reason, {
-        chosen: handoff.chosen.pipe(Effect.orElseSucceed(() => false)),
-        keep: handoff.keep.pipe(Effect.ignore),
-      }).pipe(
+      const unstopped = yield* stopTaskThere(there, remote, key, reason, handoff).pipe(
         Effect.as(undefined),
-        Effect.catch((error) => Effect.succeed(error.message)),
+        Effect.catch((error) =>
+          error === notRecorded ? recordFailed(Effect.fail(error)) : Effect.succeed(error.message),
+        ),
       );
       yield* complete(
         task.threadId,
