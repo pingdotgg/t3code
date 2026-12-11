@@ -121,6 +121,7 @@ describe("PairingClientsList", () => {
     render(
       <PairingClientsList
         servedByEnvironment={false}
+        kind="links"
         endpointUrl={options.endpointUrl}
         endpoints={[]}
         defaultEndpointKey={null}
