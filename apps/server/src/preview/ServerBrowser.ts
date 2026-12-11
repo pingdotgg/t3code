@@ -1045,6 +1045,12 @@ const make = Effect.gen(function* () {
           worldName: TITLE_WORLD,
         }),
       )
+      // Without Runtime.enable, a binding reaches only the worlds that exist when it is added.
+      .then((world) =>
+        tab.cdp
+          .send("Runtime.addBinding", { name: TITLE_BINDING, executionContextName: TITLE_WORLD })
+          .then(() => world),
+      )
       .catch(() => null);
     if (!world) return;
     const watch = { contextId: world.executionContextId, title };
@@ -1493,10 +1499,6 @@ const make = Effect.gen(function* () {
     if (!desktop) await recordCopies(cdp);
     cdp.on("Runtime.bindingCalled", ({ name, executionContextId }) => {
       if (name === TITLE_BINDING) return titleChanged(tab, executionContextId);
-    });
-    await cdp.send("Runtime.addBinding", {
-      name: TITLE_BINDING,
-      executionContextName: TITLE_WORLD,
     });
     if (!desktop) {
       await page.setViewportSize(fixedViewportSize(tab.setting) ?? UNATTACHED_FILL_VIEWPORT);
