@@ -1,17 +1,17 @@
 import type { Plugin, ViteDevServer } from "vite-plus";
 
-// What the first page load pulls in: the app, the managed-auth shell, the chat
-// layout and its landing routes, and the sidebar's project icons.
+// What the first page load pulls in: the app, the managed-auth shell, and the chat
+// layout and its landing routes. Omit lucideIconByName (~1,900 Lucide icon files).
 const STARTUP_LAZY_ENTRIES = [
   "src/main.tsx",
   "src/components/clerk/BrowserManagedAuthShell.tsx",
   "src/routes/_chat.tsx",
   "src/routes/_chat.index.tsx",
   "src/routes/_chat.$environmentId.$threadId.tsx",
-  "src/lib/lucideIconByName.ts",
-];
+] as const;
 
 const WARMUP_CLIENT_ID = "t3code-startup-warmup";
+const WATCHER_ABORT_EVENTS = ["change", "add", "unlink"] as const;
 
 // Bundled dev keeps these private and untyped. A Vite upgrade that moves them
 // skips the warmup or logs a warning, never breaks dev; bundledDev.test.ts
@@ -29,6 +29,7 @@ interface BundledDevInternals {
       getModuleInfo(id: string): { readonly dynamicallyImportedIds: readonly string[] } | null;
     };
     removeClient(clientId: string): Promise<void>;
+    ensureLatestBuildOutput?(): Promise<void>;
   };
 }
 
@@ -45,6 +46,13 @@ function hasBundledDevInternals(value: unknown): value is BundledDevInternals {
   );
 }
 
+function resolveWarmupEntries(raw: string | undefined): readonly string[] {
+  const mode = raw?.trim().toLowerCase();
+  if (mode === "0" || mode === "false" || mode === "off") return [];
+  if (mode === "main") return ["src/main.tsx"];
+  return STARTUP_LAZY_ENTRIES;
+}
+
 /**
  * Compiles `entries` as lazy chunks once, for a throwaway client, and returns
  * the lazy module ids it compiled. The browser's own requests then reuse
@@ -57,36 +65,60 @@ async function warmLazyEntries(
   // Widened so the guard narrows to the internals, not to Vite's public class.
   const bundledDev: unknown = server.environments.client.bundledDev;
   if (!hasBundledDevInternals(bundledDev)) return [];
-  await bundledDev.waitForInitialBuildFinish();
 
-  const { moduleGraph } = bundledDev.devEngine;
-  // Vite's root and Rolldown's module ids are both absolute, slash-separated paths.
-  const wanted = new Set(entries.map((entry) => `${server.config.root}/${entry}`));
+  const controller = new AbortController();
+  const abort = () => {
+    controller.abort();
+  };
+  for (const event of WATCHER_ABORT_EVENTS) server.watcher.on(event, abort);
+  server.environments.client.hot.on("vite:client:connect", abort);
+  server.httpServer?.on("close", abort);
+
   const warmed = new Set<string>();
-  // A lazy entry is only in the graph after its parent compiled, so walk in
-  // passes. Each pass compiles at least one new wanted id, so it ends.
-  const nextLazyIds = () =>
-    new Set(
-      moduleGraph
-        .getModuleIds()
-        .flatMap((id) => moduleGraph.getModuleInfo(id)?.dynamicallyImportedIds ?? [])
-        .filter(
-          (id) =>
-            id.includes("rolldown-lazy") && !warmed.has(id) && wanted.has(id.split("?")[0] ?? id),
-        ),
-    );
-
   try {
-    for (let pending = nextLazyIds(); pending.size > 0; pending = nextLazyIds()) {
-      for (const id of pending) {
-        warmed.add(id);
-        const result = await bundledDev.triggerLazyBundling(id, WARMUP_CLIENT_ID);
-        // Acked so the engine drops the pending payload instead of holding the chunk.
-        if (result) bundledDev.markPayloadDelivered(result.filename);
+    await bundledDev.waitForInitialBuildFinish();
+    if (controller.signal.aborted) return [];
+
+    const { moduleGraph } = bundledDev.devEngine;
+    // Vite's root and Rolldown's module ids are both absolute, slash-separated paths.
+    const wanted = new Set(entries.map((entry) => `${server.config.root}/${entry}`));
+    // A lazy entry is only in the graph after its parent compiled, so walk in
+    // passes. Each pass compiles at least one new wanted id, so it ends.
+    const nextLazyIds = () =>
+      new Set(
+        moduleGraph
+          .getModuleIds()
+          .flatMap((id) => moduleGraph.getModuleInfo(id)?.dynamicallyImportedIds ?? [])
+          .filter(
+            (id) =>
+              id.includes("rolldown-lazy") && !warmed.has(id) && wanted.has(id.split("?")[0] ?? id),
+          ),
+      );
+
+    try {
+      for (let pending = nextLazyIds(); pending.size > 0; pending = nextLazyIds()) {
+        for (const id of pending) {
+          if (controller.signal.aborted) break;
+          warmed.add(id);
+          const result = await bundledDev.triggerLazyBundling(id, WARMUP_CLIENT_ID);
+          // Acked so the engine drops the pending payload instead of holding the chunk.
+          if (result) bundledDev.markPayloadDelivered(result.filename);
+        }
+        if (controller.signal.aborted) break;
       }
+    } finally {
+      await bundledDev.devEngine.removeClient(WARMUP_CLIENT_ID);
+    }
+
+    // triggerLazyBundling marks the output stale; flush before the first GET /
+    // so the browser does not hit the spinner fallback and trigger a full reload.
+    if (!controller.signal.aborted && warmed.size > 0) {
+      await bundledDev.devEngine.ensureLatestBuildOutput?.();
     }
   } finally {
-    await bundledDev.devEngine.removeClient(WARMUP_CLIENT_ID);
+    for (const event of WATCHER_ABORT_EVENTS) server.watcher.off(event, abort);
+    server.environments.client.hot.off("vite:client:connect", abort);
+    server.httpServer?.off("close", abort);
   }
   return [...warmed];
 }
@@ -99,9 +131,11 @@ export function warmBundledDevPlugin(): Plugin {
     apply: "serve",
     configureServer(server) {
       if (!server.config.experimental.bundledDev) return;
+      const entries = resolveWarmupEntries(process.env.T3CODE_BUNDLED_DEV_WARMUP);
+      if (entries.length === 0) return;
       server.httpServer?.once("listening", () => {
         const startedAt = performance.now();
-        warmLazyEntries(server, STARTUP_LAZY_ENTRIES).then(
+        warmLazyEntries(server, entries).then(
           (warmed) => {
             if (warmed.length === 0) return;
             const seconds = ((performance.now() - startedAt) / 1000).toFixed(1);

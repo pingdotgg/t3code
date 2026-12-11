@@ -12205,6 +12205,7 @@
   "425f9f82dc893730": "Wake & open",
   "7745768b62abc859": "Sleep",
   "36e7143abc5b6039": "Stops the sandbox and keeps its files. Waking it brings it back.",
+  "44059d6218146185": "Open URL",
   "5ebeda0c50a8bf91": "Copy SSH command",
   "bd0120dfa7e34f57": "Chats",
   "780bcf1e035295fc": "Remove sandbox",

@@ -11,6 +11,7 @@ import {
   type SandboxProfileInfo,
   type SandboxProfileSetting,
   type SandboxProfileSettingChange,
+  type SandboxPublishedUrl,
   type SandboxTeamMember,
   type SandboxTeamProgram,
   type SandboxTeamResult,
@@ -502,6 +503,11 @@ export function parseProfileListOutput(stdout: string): {
   };
 }
 
+const JsonSandboxUrlSchema = Schema.Struct({
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  url: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
 const JsonSandboxEntrySchema = Schema.Struct({
   name: Schema.String,
   profile: Schema.String,
@@ -517,6 +523,8 @@ const JsonSandboxEntrySchema = Schema.Struct({
   provider: Schema.optional(Schema.NullOr(Schema.String)),
   s3EnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
   tags: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  gateway: Schema.optional(Schema.NullOr(Schema.Array(JsonSandboxUrlSchema))),
+  urls: Schema.optional(Schema.NullOr(Schema.Array(JsonSandboxUrlSchema))),
 });
 
 const decodeSandboxListJson = decodeJsonResult(
@@ -539,6 +547,49 @@ function formatSinceTimestamp(value: string | number | null | undefined): string
 
 const present = (value: string | null | undefined) => (value && value !== "-" ? value : null);
 
+/** Keeps only valid `http:` / `https:` sandbox URLs, merged and deduplicated by normalized URL. */
+export function normalizeSandboxPublishedUrls(
+  ...lists: ReadonlyArray<
+    | ReadonlyArray<{
+        readonly name?: string | null | undefined;
+        readonly url?: string | null | undefined;
+      }>
+    | null
+    | undefined
+  >
+): ReadonlyArray<SandboxPublishedUrl> {
+  const seen = new Set<string>();
+  const urls: SandboxPublishedUrl[] = [];
+  for (const list of lists) {
+    if (!list) continue;
+    for (const item of list) {
+      if (!item.url) continue;
+      const parsed = parseUrl(item.url.trim());
+      if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) continue;
+      if (seen.has(parsed.href)) continue;
+      seen.add(parsed.href);
+      const url =
+        parsed.pathname === "/" &&
+        !parsed.search &&
+        !parsed.hash &&
+        !parsed.username &&
+        !parsed.password
+          ? parsed.origin
+          : parsed.href;
+      urls.push({
+        name: item.name?.trim() || parsed.hostname,
+        url,
+      });
+    }
+  }
+  return urls;
+}
+
+/** Strips the scheme and trailing slash from a published sandbox URL for compact UI labels. */
+export function formatSandboxUrlDisplayHost(url: string): string {
+  return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+}
+
 /** `sbx ls --json`: the sandboxes, with what their profiles say about them. */
 export function parseSandboxListOutput(
   stdout: string,
@@ -552,6 +603,7 @@ export function parseSandboxListOutput(
     const profileInfo = profiles.find((profile) => profile.name === entry.profile);
     const hasSshPlugin = profileInfo?.hasSshPlugin ?? false;
     const hasS3Plugin = Boolean(profileInfo?.hasS3Plugin || entry.s3EnvironmentId);
+    const urls = normalizeSandboxPublishedUrls(entry.gateway, entry.urls);
     return {
       name: entry.name,
       profile: entry.profile,
@@ -571,6 +623,7 @@ export function parseSandboxListOutput(
       ...(entry.provider ? { provider: entry.provider } : {}),
       ...(entry.s3EnvironmentId ? { s3EnvironmentId: entry.s3EnvironmentId } : {}),
       ...(entry.tags && Object.keys(entry.tags).length > 0 ? { tags: { ...entry.tags } } : {}),
+      ...(urls.length > 0 ? { urls } : {}),
     };
   });
 }

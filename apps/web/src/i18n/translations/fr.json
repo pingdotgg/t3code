@@ -23968,5 +23968,9 @@
   "3c5ace0dc3d6b24a": "Continue on another machine…",
   "48991bc51e471953": "Collez l’URL de redirection",
   "a52ac8ccc8ecce75": "Impossible de terminer la connexion automatiquement. Ouvrez le lien et collez l’URL de redirection ici.",
-  "a7aa7cc8ea64b579": "Impossible de terminer la connexion automatiquement. Collez l’URL de redirection ci-dessous."
+  "a7aa7cc8ea64b579": "Impossible de terminer la connexion automatiquement. Collez l’URL de redirection ci-dessous.",
+  "2095977dd8ab219e": "Impossible de copier l’URL",
+  "4d941e5a53e82a93": ["Ouvrir ", ["url"]],
+  "b3c6d6405b384d8e": [["url"], " copié"],
+  "d41a3dde48850362": ["Copier ", ["url"]]
 }

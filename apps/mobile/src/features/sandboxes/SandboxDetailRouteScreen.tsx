@@ -1,4 +1,8 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import {
+  formatSandboxUrlDisplayHost,
+  normalizeSandboxPublishedUrls,
+} from "@t3tools/shared/sandbox/controlPlane";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,6 +12,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { relativeTime } from "../../lib/time";
 import { useThreadShells } from "../../state/entities";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -51,6 +56,7 @@ export function SandboxDetailRouteScreen({ route }: StaticScreenProps<{ readonly
     .slice(0, VISIBLE_CHATS);
   const disabled = !actions.canOperate || actions.busy;
   const awake = sandbox?.status === "awake";
+  const urls = normalizeSandboxPublishedUrls(sandbox?.urls);
 
   return (
     <SettingsScreen title={name}>
@@ -108,6 +114,15 @@ export function SandboxDetailRouteScreen({ route }: StaticScreenProps<{ readonly
                   onPress={() => void actions.sleep(sandbox)}
                 />
               ) : null}
+              {urls.map((entry) => (
+                <ListActionRow
+                  key={entry.url}
+                  icon="safari"
+                  label={urls.length > 1 ? gt`Open ${{ name: entry.name }}` : gt`Open URL`}
+                  description={formatSandboxUrlDisplayHost(entry.url)}
+                  onPress={() => void tryOpenExternalUrl(entry.url, "external-link")}
+                />
+              ))}
               {sandbox.sshHost ? (
                 <ListActionRow
                   icon="doc.on.doc"

@@ -5,6 +5,7 @@ import {
   type ControlPlaneFetch,
   extractPairingUrl,
   extractWorkdirFromUpOutput,
+  parseSandboxListOutput,
   parseUntrustedRepoConfig,
 } from "./controlPlane.ts";
 import * as ControlPlaneSandboxes from "./controlPlaneSandboxes.ts";
@@ -644,5 +645,66 @@ describe("control plane sandboxes", () => {
       ),
     ).toEqual({ file: ".sbxctl/config.toml", changed: false });
     expect(parseUntrustedRepoConfig("all good")).toBeNull();
+  });
+
+  it("merges, deduplicates, and validates http(s) published URLs from gateway and urls fields", () => {
+    const sandboxes = parseSandboxListOutput(
+      JSON.stringify({
+        sandboxes: [
+          {
+            name: "web-box",
+            profile: "team",
+            status: "awake",
+            gateway: [
+              { name: "web", url: "https://web-box.dev.example.com" },
+              { name: "api", url: "https://api-web-box.dev.example.com/v1" },
+            ],
+            urls: [
+              { name: "web-dup", url: "https://web-box.dev.example.com/" },
+              { name: "local", url: "http://127.0.0.1:3773/" },
+              { name: "note", url: null },
+              { name: "missing-url" },
+              { name: "xss", url: "javascript:alert(1)" },
+              { name: "file", url: "file:///etc/passwd" },
+              { name: "ftp", url: "ftp://example.com" },
+              { name: "bad", url: "not a url" },
+            ],
+          },
+          {
+            name: "asleep-box",
+            profile: "team",
+            status: "asleep",
+            gateway: [{ name: "web", url: "https://asleep-box.dev.example.com" }],
+          },
+          {
+            name: "invalid-only",
+            profile: "team",
+            status: "awake",
+            gateway: [{ name: "bad", url: "javascript:void(0)" }],
+            urls: [],
+          },
+          {
+            name: "no-urls",
+            profile: "team",
+            status: "awake",
+          },
+        ],
+      }),
+      [],
+    );
+
+    expect(sandboxes[0]?.urls).toEqual([
+      { name: "web", url: "https://web-box.dev.example.com" },
+      { name: "api", url: "https://api-web-box.dev.example.com/v1" },
+      { name: "local", url: "http://127.0.0.1:3773" },
+    ]);
+    expect(sandboxes[1]?.status).toBe("asleep");
+    expect(sandboxes[1]?.urls).toEqual([
+      { name: "web", url: "https://asleep-box.dev.example.com" },
+    ]);
+    expect(sandboxes[2]?.urls).toBeUndefined();
+    expect("urls" in (sandboxes[2] ?? {})).toBe(false);
+    expect(sandboxes[3]?.urls).toBeUndefined();
+    expect("urls" in (sandboxes[3] ?? {})).toBe(false);
   });
 });

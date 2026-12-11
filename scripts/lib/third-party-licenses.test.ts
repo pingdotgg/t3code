@@ -1,12 +1,16 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests exercise the Node filesystem build boundary.
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - Tests exercise the Node filesystem and Vite dev server build boundary.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { createServer } from "vite-plus";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { generateThirdPartyLicenseManifest } from "./third-party-licenses.js";
+import {
+  generateThirdPartyLicenseManifest,
+  thirdPartyLicensesPlugin,
+} from "./third-party-licenses.js";
 
 const tempDirectories: string[] = [];
 
@@ -110,5 +114,58 @@ describe("third-party license generation", () => {
         packageManifests: [{ bundle: "web", path: fixture.appManifest }],
       }),
     ).rejects.toThrow("does not include a license or notice file");
+  });
+
+  it("skips generateBundle in serve mode while serving the manifest lazily on request", async () => {
+    const fixture = await createFixture();
+    await NodeFSP.writeFile(
+      NodePath.join(fixture.root, "index.html"),
+      '<!doctype html><html><body><script type="module" src="/main.js"></script></body></html>',
+      "utf8",
+    );
+    await NodeFSP.writeFile(NodePath.join(fixture.root, "main.js"), "export {};\n", "utf8");
+    const bundled = Promise.withResolvers<void>();
+    const server = await createServer({
+      configFile: false,
+      root: fixture.root,
+      logLevel: "silent",
+      experimental: { bundledDev: true },
+      plugins: [
+        thirdPartyLicensesPlugin({
+          bundleName: "web",
+          configFile: fixture.configFile,
+          packageManifests: [{ bundle: "web", path: fixture.appManifest }],
+        }),
+        {
+          name: "capture-bundle-complete",
+          generateBundle() {
+            bundled.resolve();
+          },
+        },
+      ],
+      server: { host: "127.0.0.1", port: 0 },
+    });
+
+    try {
+      await server.listen();
+      await bundled.promise;
+      expect(
+        server.environments.client.bundledDev?.memoryFiles.has("third-party-licenses.json"),
+      ).toBe(false);
+      const address = server.httpServer?.address();
+      expect(address && typeof address === "object").toBe(true);
+      const port = address && typeof address === "object" ? address.port : 0;
+      const response = await fetch(`http://127.0.0.1:${String(port)}/third-party-licenses.json`);
+      expect(response.status).toBe(200);
+      const manifest = (await response.json()) as {
+        readonly entries: ReadonlyArray<{ name: string }>;
+      };
+      expect(manifest.entries.map((entry) => entry.name)).toEqual([
+        "demo-asset",
+        "demo-dependency",
+      ]);
+    } finally {
+      await server.close();
+    }
   });
 });

@@ -23935,5 +23935,9 @@
   "3c5ace0dc3d6b24a": "Continue on another machine…",
   "48991bc51e471953": "Weiterleitungs-URL einfügen",
   "a52ac8ccc8ecce75": "Die Anmeldung konnte nicht automatisch abgeschlossen werden. Öffne den Link und füge hier die Weiterleitungs-URL ein.",
-  "a7aa7cc8ea64b579": "Die Anmeldung konnte nicht automatisch abgeschlossen werden. Füge die Weiterleitungs-URL unten ein."
+  "a7aa7cc8ea64b579": "Die Anmeldung konnte nicht automatisch abgeschlossen werden. Füge die Weiterleitungs-URL unten ein.",
+  "2095977dd8ab219e": "URL konnte nicht kopiert werden",
+  "4d941e5a53e82a93": [["url"], " öffnen"],
+  "b3c6d6405b384d8e": [["url"], " kopiert"],
+  "d41a3dde48850362": [["url"], " kopieren"]
 }

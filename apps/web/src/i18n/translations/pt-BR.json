@@ -23860,5 +23860,9 @@
   "3c5ace0dc3d6b24a": "Continue on another machine…",
   "48991bc51e471953": "Cole a URL de redirecionamento",
   "a52ac8ccc8ecce75": "Não foi possível concluir o login automaticamente. Abra o link e cole a URL de redirecionamento aqui.",
-  "a7aa7cc8ea64b579": "Não foi possível concluir o login automaticamente. Cole a URL de redirecionamento abaixo."
+  "a7aa7cc8ea64b579": "Não foi possível concluir o login automaticamente. Cole a URL de redirecionamento abaixo.",
+  "2095977dd8ab219e": "Não foi possível copiar a URL",
+  "4d941e5a53e82a93": ["Abrir ", ["url"]],
+  "b3c6d6405b384d8e": ["Copiado ", ["url"]],
+  "d41a3dde48850362": ["Copiar ", ["url"]]
 }

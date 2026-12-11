@@ -175,6 +175,10 @@ const EnvServerConfig = Config.all({
     Config.map(Option.getOrUndefined),
   ),
   lan: Config.Boolean("T3CODE_LAN").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  shellEnvironmentPrepared: Config.Boolean("T3CODE_SHELL_ENVIRONMENT_PREPARED").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
   sharedSessionsDir: Config.String("T3CODE_SHARED_SESSIONS_DIR").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
@@ -396,7 +400,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const desktopBootstrapToken = bootstrap?.desktopBootstrapToken;
   const desktopBootstrapSecret = bootstrap?.desktopBootstrapSecret;
   const desktopReadinessSecret = bootstrap?.desktopReadinessSecret;
-  const shellEnvironmentPrepared = bootstrap?.shellEnvironmentPrepared;
+  const shellEnvironmentPrepared =
+    bootstrap?.shellEnvironmentPrepared ?? env.shellEnvironmentPrepared;
   const desktopTelemetryFd = bootstrap?.desktopTelemetryFd;
   const desktopTelemetryControlFd = bootstrap?.desktopTelemetryControlFd;
   const desktopAppUpdate = bootstrap?.desktopAppUpdate;

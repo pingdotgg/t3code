@@ -631,4 +631,52 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       });
     }),
   );
+
+  it.effect(
+    "honors T3CODE_SHELL_ENVIRONMENT_PREPARED as a fallback while keeping bootstrap precedence",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-cli-config-shell-prepared-",
+        });
+        const resolvePrepared = (input: {
+          readonly env?: Record<string, string>;
+          readonly bootstrapFd?: number;
+        }) =>
+          resolveServerConfig(
+            {
+              ...minimalWebFlags(baseDir),
+              bootstrapFd: Option.fromUndefinedOr(input.bootstrapFd),
+            },
+            Option.none(),
+          ).pipe(
+            Effect.map((config) => config.shellEnvironmentPrepared),
+            Effect.provide(
+              Layer.mergeAll(
+                ConfigProvider.layer(ConfigProvider.fromEnv({ env: input.env ?? {} })),
+                NetService.layer,
+              ),
+            ),
+          );
+
+        expect(yield* resolvePrepared({})).toBeUndefined();
+        expect(yield* resolvePrepared({ env: { T3CODE_SHELL_ENVIRONMENT_PREPARED: "1" } })).toBe(
+          true,
+        );
+        expect(
+          yield* resolvePrepared({ env: { T3CODE_SHELL_ENVIRONMENT_PREPARED: "false" } }),
+        ).toBe(false);
+
+        const fd = yield* openBootstrapFd(
+          makeDesktopBootstrap({ shellEnvironmentPrepared: false }),
+        );
+        expect(
+          yield* resolvePrepared({
+            bootstrapFd: fd,
+            env: { T3CODE_SHELL_ENVIRONMENT_PREPARED: "true" },
+          }),
+        ).toBe(false);
+      }),
+  );
 });

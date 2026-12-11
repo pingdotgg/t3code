@@ -76,6 +76,9 @@ const builtDev = process.env.T3CODE_BUILT_DEV === "1";
 const bundledDevEnv = process.env.T3CODE_BUNDLED_DEV?.trim().toLowerCase();
 const bundledDev = bundledDevEnv === "1" || bundledDevEnv === "true";
 
+const reactCompilerEnv = process.env.T3CODE_WEB_REACT_COMPILER?.trim().toLowerCase();
+const devReactCompiler = reactCompilerEnv !== "0" && reactCompilerEnv !== "false";
+
 // Bundled dev and `build --watch` pass Rolldown `exclude` but not Vite's default `ignored`, so
 // they watch node_modules. Those files are pnpm-store hardlinks shared by every worktree, so each
 // `vp i` or worktree removal elsewhere rebuilds every long-running server and leaks native memory.
@@ -221,7 +224,7 @@ const devProxyTarget = resolveDevProxyTarget(
   configuredWsUrl,
 );
 
-// Brotli quality 5 encodes in hundreds of ms; default quality 11 would replace transfer stalls with encode stalls.
+// Brotli quality 2 keeps main.tsx encode fast in dev; threshold skips tiny HMR patches.
 function devCompressionPlugin(): Plugin {
   return {
     name: "t3code:dev-compression",
@@ -229,7 +232,8 @@ function devCompressionPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use(
         compression({
-          brotli: { params: { [NodeZlib.constants.BROTLI_PARAM_QUALITY]: 5 } },
+          threshold: 16_384,
+          brotli: { params: { [NodeZlib.constants.BROTLI_PARAM_QUALITY]: 2 } },
         }) as unknown as Connect.NextHandleFunction,
       );
     },
@@ -361,6 +365,7 @@ function bundledDevStableNamesPlugin(): Plugin {
       ...options,
       chunkFileNames: "assets/[name].js",
       assetFileNames: "assets/[name][extname]",
+      ...(buildSourcemap === false ? { sourcemap: false } : {}),
     }),
   };
 }
@@ -434,7 +439,7 @@ export default defineConfig(({ command, mode }) => {
       tanstackRouter({ autoCodeSplitting: true }),
       // Hashes each <T> and message template before React Compiler reads the file. Builds only until generaltranslation/gt#3093: it doubles dev start, and the runtime computes the same hashes.
       { ...gtCompiler(), apply: "build" },
-      react({ compiler: true }),
+      react({ compiler: command === "serve" && mode !== "test" ? devReactCompiler : true }),
       tailwindPlugins(bundledDev),
       warmBundledDevPlugin(),
       bundledDev ? bundledDevStableNamesPlugin() : undefined,
@@ -505,7 +510,10 @@ export default defineConfig(({ command, mode }) => {
       warmup: {
         clientFiles: ["./src/main.tsx"],
       },
-      watch: { exclude: rolldownWatchExclude },
+      watch: {
+        exclude: rolldownWatchExclude,
+        ...(bundledDev ? { watcher: { debounceDelay: 2 } } : {}),
+      },
       // Tests render against an in-process fake environment; a session's T3CODE_PORT would route them to a live server.
       ...(devProxyTarget && mode !== "test"
         ? {

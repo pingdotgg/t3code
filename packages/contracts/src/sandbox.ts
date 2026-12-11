@@ -32,6 +32,13 @@ export const SandboxProfileInfo = Schema.Struct({
 });
 export type SandboxProfileInfo = typeof SandboxProfileInfo.Type;
 
+/** A published HTTP(S) URL served by a sandbox (e.g. a gateway route). */
+export const SandboxPublishedUrl = Schema.Struct({
+  name: Schema.String,
+  url: Schema.String,
+});
+export type SandboxPublishedUrl = typeof SandboxPublishedUrl.Type;
+
 export const SandboxEntry = Schema.Struct({
   name: Schema.String,
   profile: Schema.String,
@@ -48,6 +55,7 @@ export const SandboxEntry = Schema.Struct({
   provider: Schema.optional(Schema.NullOr(Schema.String)),
   s3EnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
   tags: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  urls: Schema.optional(Schema.Array(SandboxPublishedUrl)),
 });
 export type SandboxEntry = typeof SandboxEntry.Type;
 

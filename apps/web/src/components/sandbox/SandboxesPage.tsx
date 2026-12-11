@@ -12,6 +12,10 @@ import type {
   SandboxEntry,
   SandboxStatusResult,
 } from "@t3tools/contracts";
+import {
+  formatSandboxUrlDisplayHost,
+  normalizeSandboxPublishedUrls,
+} from "@t3tools/shared/sandbox/controlPlane";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -27,6 +31,7 @@ import {
   ChevronUpIcon,
   CopyIcon,
   GitBranchIcon,
+  GlobeIcon,
   LoaderCircleIcon,
   MessageSquareIcon,
   MoonIcon,
@@ -172,6 +177,7 @@ function SandboxCard({
 }) {
   const gt = useGT();
   const sshCommand = sandbox.sshHost ? `ssh ${sandbox.sshHost}` : null;
+  const urls = normalizeSandboxPublishedUrls(sandbox.urls);
   const visibleChats = isExpandedChats
     ? connectedChats
     : connectedChats.slice(0, DEFAULT_VISIBLE_CONNECTED_CHATS);
@@ -356,7 +362,7 @@ function SandboxCard({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5">
-        <div className="flex items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           {sshCommand ? (
             <Button
               size="xs"
@@ -371,6 +377,24 @@ function SandboxCard({
               <span className="font-mono text-2xs">{sshCommand}</span>
             </Button>
           ) : null}
+          {urls.map((entry) => {
+            const host = formatSandboxUrlDisplayHost(entry.url);
+            const label = urls.length > 1 ? `${entry.name} · ${host}` : host;
+            return (
+              <Button
+                key={entry.url}
+                size="xs"
+                variant="ghost-muted"
+                title={entry.url}
+                aria-label={gt`Open ${{ url: label }}`}
+                render={<a href={entry.url} target="_blank" rel="noopener noreferrer" />}
+              >
+                <GlobeIcon className="size-3" aria-hidden="true" />
+                <span className="max-w-48 truncate font-mono text-2xs">{label}</span>
+                <ArrowUpRightIcon className="size-3" aria-hidden="true" />
+              </Button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-1">
