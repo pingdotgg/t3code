@@ -16,6 +16,7 @@ import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client
 import {
   FREE_START_IDLE,
   freeModelsUnavailable,
+  freeStartModel,
   freeStartProvider,
   freeStartTransition,
   HOST_PREREQUISITE_NAMES,
@@ -114,7 +115,6 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useProjectScans } from "../../onboarding/useProjectScans";
 import { useEnvironmentQuery } from "../../state/query";
 import { useScratchProject } from "../../hooks/useScratchProject";
-import { getDefaultProviderInstanceModel } from "../../providerInstances";
 import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import {
@@ -311,22 +311,19 @@ export function WelcomePage({
   // Without import permission, or while the projects are hidden, starting skips them.
   const selected = projectImport.canWrite && projectsOpen ? projectImport.selected : [];
   const newCount = selected.filter(projectImport.isNew).length;
-  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
-  // Start free lands in a thread without a project on this computer, on OpenCode's default model.
-  // Resolves false when setup could not finish.
+  const { openScratchProject } = useScratchProject();
+  // Start free lands in a thread without a project on this computer, on a free OpenCode model, and
+  // imports nothing, so saved picks stay. Resolves false when it could not land there.
   const startFree = async (provider: ServerProvider) => {
-    const project =
-      scratchEnvironmentId(environmentId) === environmentId
-        ? await openScratchProject(environmentId)
-        : null;
-    const providers = appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId));
-    const model = getDefaultProviderInstanceModel(providers ?? [], provider.instanceId);
-    return finish(
-      project === null ? undefined : scopeProjectRef(project.environmentId, project.id),
-      undefined,
-      0,
-      model === undefined ? undefined : { instanceId: provider.instanceId, model },
-    );
+    const model = freeStartModel(provider);
+    if (model === null || isImporting) return false;
+    keepChoicesRef.current = true;
+    const project = await openScratchProject(environmentId);
+    if (project === null) return false;
+    return finish(scopeProjectRef(project.environmentId, project.id), undefined, 0, {
+      instanceId: provider.instanceId,
+      model,
+    });
   };
   const start = () => {
     keepChoicesRef.current =
@@ -358,6 +355,7 @@ export function WelcomePage({
               isPrimary={isPrimary}
               setupInstanceId={setupInstanceId}
               onImportSourceEnabled={() => scans[0]?.refresh()}
+              importing={isImporting}
               onStartFree={startFree}
             />
             {projectsOpen ? (
@@ -570,6 +568,8 @@ function PrerequisitesSection({
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const [fixing, setFixing] = useState<HostPrerequisite | null>(null);
+  // One fix runs at a time: opening another terminal would stop the running one.
+  const [fixEnded, setFixEnded] = useState(false);
   const recheck = useEffectEvent(prerequisites.refresh);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an installer that runs in its own window ends unseen, so returning to this window checks again
   useEffect(() => {
@@ -603,7 +603,11 @@ function PrerequisitesSection({
           fix={item.fix}
           canRun={canOperateTerminal && serverConfig !== null}
           running={fixing?.kind === item.kind}
-          onRun={() => setFixing(item)}
+          blocked={fixing !== null && !fixEnded}
+          onRun={() => {
+            setFixing(item);
+            setFixEnded(false);
+          }}
           onSkip={() => prerequisites.skip(item.kind)}
         />
       ))}
@@ -631,7 +635,10 @@ function PrerequisitesSection({
             keybindings: serverConfig.keybindings,
             run: true,
           }}
-          onCommandFinished={() => recheck()}
+          onCommandFinished={() => {
+            setFixEnded(true);
+            recheck();
+          }}
           onClose={() => {
             setFixing(null);
             recheck();
@@ -648,6 +655,7 @@ function PrerequisiteRow({
   fix,
   canRun,
   running,
+  blocked,
   onRun,
   onSkip,
 }: {
@@ -657,6 +665,8 @@ function PrerequisiteRow({
   // Whether this connection can run the fix in a terminal on the computer.
   readonly canRun: boolean;
   readonly running: boolean;
+  // Another tool's fix is running.
+  readonly blocked: boolean;
   readonly onRun: () => void;
   readonly onSkip: () => void;
 }) {
@@ -694,7 +704,7 @@ function PrerequisiteRow({
             <T>Download</T>
           </Button>
         ) : runnable ? (
-          <Button size="xs" variant="outline" disabled={running} onClick={onRun}>
+          <Button size="xs" variant="outline" disabled={running || blocked} onClick={onRun}>
             {running ? gt`Installing…` : gt`Install`}
           </Button>
         ) : (
@@ -762,6 +772,7 @@ function AgentsSection({
   isPrimary,
   setupInstanceId,
   onImportSourceEnabled,
+  importing,
   onStartFree,
 }: {
   readonly environmentId: EnvironmentId;
@@ -770,6 +781,8 @@ function AgentsSection({
   readonly setupInstanceId: ProviderInstanceId | undefined;
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled: () => void;
+  // An import is running; Start free would leave the page before it ends.
+  readonly importing: boolean;
   // Opens the first thread once Start free's agent is ready; false when that failed.
   readonly onStartFree: (provider: ServerProvider) => Promise<boolean>;
 }) {
@@ -965,14 +978,15 @@ function AgentsSection({
         ? freeStartProvider(firstClass)
         : null;
   const freeShown = freeStart.phase !== "idle" || freeProvider !== null;
-  // OpenCode installed but offering no free models: the normal setup stays, with a note.
+  // OpenCode ready with no free model, such as none offered or a connected paid account: the
+  // normal setup stays, with a note.
   const freeEmpty =
     freeStart.phase !== "idle" && freeProvider !== null && freeModelsUnavailable(freeProvider);
   const freeReady =
     freeStart.phase === "starting" &&
     freeProvider !== null &&
     isProviderReadyForPrompt(freeProvider) &&
-    !freeEmpty;
+    freeStartModel(freeProvider) !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the first thread once the server reports Start free's agent ready, which can be minutes after the click
   useEffect(() => {
     const { attempt } = freeStart;
@@ -1115,7 +1129,7 @@ function AgentsSection({
             <StartFreeRow
               state={freeStart}
               empty={freeEmpty}
-              disabled={!canSetUp || freeProvider === null}
+              disabled={!canSetUp || freeProvider === null || importing}
               onStart={() => {
                 if (freeProvider !== null) void startFree(freeProvider);
               }}

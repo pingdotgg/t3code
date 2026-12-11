@@ -40,9 +40,32 @@ export function freeStartProvider(providers: ReadonlyArray<ServerProvider>): Ser
   );
 }
 
-/** Ready on free models with nothing to pick from means OpenCode is offering none right now. */
+/**
+ * The model Start free opens a thread on, or null when there is no free one. Only OpenCode with no
+ * account connected is on free models, and then it lists nothing else; a connected account can make
+ * any listed model paid.
+ */
+export function freeStartModel(provider: ServerProvider): string | null {
+  if (provider.auth.type !== "opencode-free") return null;
+  const models = provider.models.filter((model) => !model.isCustom);
+  return (models.find((model) => model.isDefault) ?? models[0])?.slug ?? null;
+}
+
+/** Ready and signed in or free, yet with no free model to open a thread on. */
 export function freeModelsUnavailable(provider: ServerProvider): boolean {
-  return isProviderReadyForPrompt(provider) && provider.models.length === 0;
+  return (
+    isProviderReadyForPrompt(provider) &&
+    provider.auth.status === "authenticated" &&
+    freeStartModel(provider) === null
+  );
+}
+
+/** Ready for a prompt with a model to take it on: OpenCode's free models can be none at all. */
+export function canStartChat(provider: ServerProvider): boolean {
+  return (
+    isProviderReadyForPrompt(provider) &&
+    !(provider.auth.type === "opencode-free" && freeStartModel(provider) === null)
+  );
 }
 
 /**

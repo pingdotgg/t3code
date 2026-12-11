@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  canStartChat,
   freeModelsUnavailable,
   freeStartProvider,
   HOST_PREREQUISITE_NAMES,
-  isProviderReadyForPrompt,
 } from "@t3tools/client-runtime/state/first-agent";
 import {
   isAtomCommandInterrupted,
@@ -163,7 +163,7 @@ function FirstAgentNotice(props: {
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const noAgentReady = !providers.some(isProviderReadyForPrompt);
+  const noAgentReady = !providers.some(canStartChat);
   const free = noAgentReady ? freeStartProvider(providers) : null;
   const missing = AsyncResult.getOrElse(prerequisites, () => null)?.missing ?? [];
   if (!noAgentReady && missing.length === 0) return null;

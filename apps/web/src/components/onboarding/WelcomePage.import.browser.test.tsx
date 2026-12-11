@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthTerminalOperateScope,
   EnvironmentId,
   ProjectId,
@@ -11,6 +12,7 @@ import {
   type AuthEnvironmentScope,
   type AuthSessionState,
   type EnvironmentCloudLinkStateResult,
+  type HostPrerequisitesResult,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -51,6 +53,8 @@ const state = vi.hoisted(() => ({
   openTerminal: vi.fn(),
   writeTerminal: vi.fn(),
   closeTerminal: vi.fn(),
+  openScratchProject: vi.fn(),
+  prerequisites: null as unknown,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
@@ -110,6 +114,7 @@ vi.mock(import("../../state/server"), async (original) => {
       ...actual.serverEnvironment,
       providersValueAtom: (() => state.providers) as never,
       configValueAtom: (() => state.config) as never,
+      hostPrerequisites: (() => state.prerequisites) as never,
       refreshProviders: "refreshProviders" as never,
       mutateProviderInstance: "mutateProviderInstance" as never,
     },
@@ -153,6 +158,10 @@ vi.mock(import("../../onboarding/useProjectScans"), async (original) => {
     },
   };
 });
+vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
+  ...(await original()),
+  useScratchProject: (() => ({ openScratchProject: state.openScratchProject })) as never,
+}));
 vi.mock(import("../../state/terminal"), async (original) => {
   const actual = await original();
   return {
@@ -316,12 +325,16 @@ async function click(label: string) {
 }
 
 // Agent history is read only after "Find my projects", so most cases press it right away.
-async function mountWelcome({ findProjects = true } = {}) {
+async function mountWelcome({ findProjects = true, reviewProjects = false } = {}) {
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(
     await render(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <WelcomePage environmentId={primaryId} onDone={state.onDone} />
+        <WelcomePage
+          environmentId={primaryId}
+          onDone={state.onDone}
+          reviewProjects={reviewProjects}
+        />
       </RegistryContext.Provider>,
     ),
   );
@@ -374,6 +387,12 @@ function setup() {
   for (const command of [state.openTerminal, state.writeTerminal, state.closeTerminal]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
+  state.openScratchProject
+    .mockReset()
+    .mockResolvedValue({ id: ProjectId.make("scratch"), environmentId: primaryId });
+  state.prerequisites = Atom.make(
+    AsyncResult.success<HostPrerequisitesResult>({ missing: [] }),
+  ).pipe(Atom.keepAlive);
   localStorage.removeItem(welcomeImportSelectionKey(primaryId));
   return now;
 }
@@ -469,4 +488,176 @@ it("checks an agent again once its install command finishes in the setup termina
   await act(async () => appAtomRegistry.set(runningTerminalIds, []));
   expect(state.refreshProviders).toHaveBeenCalledWith(recheck);
   expect(state.closeTerminal).not.toHaveBeenCalled();
+});
+
+const openCodeOff: ServerProvider = {
+  instanceId: ProviderInstanceId.make("opencode"),
+  driver: ProviderDriverKind.make("opencode"),
+  enabled: false,
+  installed: true,
+  version: "2.0.0",
+  status: "disabled",
+  auth: { status: "unknown" },
+  checkedAt: "2026-01-01T00:00:00.000Z",
+  models: [],
+  slashCommands: [],
+  skills: [],
+  setup: { canInstall: true, canAuthenticate: true },
+};
+const freeModel = {
+  slug: "opencode/big-pickle",
+  name: "Big Pickle",
+  isCustom: false,
+  capabilities: null,
+};
+
+// OpenCode is off on a computer with no ready agent, so Welcome offers Start free.
+function setupFreeStart() {
+  const now = setup();
+  appAtomRegistry.set(
+    sessionAtom(primaryId),
+    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthProvidersManageScope])),
+  );
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "/Users/dev",
+    environment: { platform: { os: "darwin" } },
+    keybindings: [],
+    settings: {
+      providerInstances: { opencode: { driver: "opencode", enabled: false } },
+      projectSettingsOverrides: {},
+    },
+  });
+  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
+    openCodeOff,
+  ]);
+  return now;
+}
+
+// The server turns OpenCode on and reports it ready with the given account and catalog.
+async function openCodeReady(provider: Partial<ServerProvider>) {
+  await act(async () => {
+    appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
+      { ...openCodeOff, enabled: true, status: "ready", ...provider },
+    ]);
+    appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+      cwd: "/Users/dev",
+      environment: { platform: { os: "darwin" } },
+      keybindings: [],
+      settings: {
+        providerInstances: { opencode: { driver: "opencode", enabled: true } },
+        projectSettingsOverrides: {},
+      },
+    });
+  });
+}
+
+const freeAuth = { status: "authenticated", type: "opencode-free", label: "Free models" } as const;
+
+it("Start free opens a thread on a free OpenCode model and keeps saved import picks", async () => {
+  using _now = setupFreeStart();
+  const saved = { knownKeys: ["/projects/first"], keys: ["/projects/first"], optedOut: false };
+  localStorage.setItem(welcomeImportSelectionKey(primaryId), JSON.stringify(saved));
+  state.scanPending = true;
+  await using _screen = await mountWelcome({ findProjects: false });
+
+  await click("Start free");
+  await openCodeReady({
+    auth: freeAuth,
+    models: [
+      { ...freeModel, slug: "opencode/other-free" },
+      { ...freeModel, isDefault: true },
+    ],
+  });
+  await vi.waitFor(() =>
+    expect(state.onDone).toHaveBeenCalledWith(
+      { environmentId: primaryId, projectId: ProjectId.make("scratch") },
+      { instanceId: openCodeOff.instanceId, model: "opencode/big-pickle" },
+    ),
+  );
+  expect(JSON.parse(localStorage.getItem(welcomeImportSelectionKey(primaryId))!)).toEqual(saved);
+});
+
+it("Start free never opens a thread on an OpenCode account's paid models", async () => {
+  using _now = setupFreeStart();
+  await using _screen = await mountWelcome({ findProjects: false });
+
+  await click("Start free");
+  await openCodeReady({
+    auth: { status: "authenticated", type: "opencode", label: "Anthropic" },
+    models: [
+      { slug: "anthropic/claude-opus", name: "Claude Opus", isCustom: false, capabilities: null },
+    ],
+  });
+  await vi.waitFor(() => expect(pageText()).toContain("OpenCode has no free models right now."));
+  expect(state.openScratchProject).not.toHaveBeenCalled();
+  expect(state.completeOnboarding).not.toHaveBeenCalled();
+  expect(state.onDone).not.toHaveBeenCalled();
+});
+
+it("Start free stays on Welcome with Try again when the thread cannot open", async () => {
+  using _now = setupFreeStart();
+  state.openScratchProject.mockResolvedValueOnce(null);
+  await using _screen = await mountWelcome({ findProjects: false });
+
+  await click("Start free");
+  await openCodeReady({ auth: freeAuth, models: [freeModel] });
+  await vi.waitFor(() => button("Try again"));
+  expect(pageText()).toContain("Could not start OpenCode.");
+  expect(state.completeOnboarding).not.toHaveBeenCalled();
+  expect(state.onDone).not.toHaveBeenCalled();
+
+  await click("Try again");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.openScratchProject).toHaveBeenCalledTimes(2);
+});
+
+it("turns Start free off while an import from Settings runs", async () => {
+  using _now = setupFreeStart();
+  const imported = deferred<{ importedCount: number; skippedCount: number }>();
+  state.importThreads.mockImplementation(async () => AsyncResult.success(await imported.promise));
+  await using _screen = await mountWelcome({ reviewProjects: true });
+  expect(button("Start free").disabled).toBe(false);
+
+  await click("Start without an agent");
+  await vi.waitFor(() => expect(button("Start free").disabled).toBe(true));
+  await act(async () => {
+    imported.resolve({ importedCount: 1, skippedCount: 0 });
+    await imported.promise;
+  });
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+});
+
+it("runs one missing tool's install at a time", async () => {
+  using _now = setup();
+  appAtomRegistry.set(
+    sessionAtom(primaryId),
+    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthTerminalOperateScope])),
+  );
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "/Users/dev",
+    environment: { platform: { os: "linux" } },
+    keybindings: [],
+    settings: { providerInstances: {}, projectSettingsOverrides: {} },
+  });
+  // Created, not set, so a recheck reads the same missing tools.
+  state.prerequisites = Atom.make(
+    AsyncResult.success<HostPrerequisitesResult>({
+      missing: [
+        { kind: "git", fix: { type: "command", command: "brew install git", needsAdmin: false } },
+        { kind: "curl", fix: { type: "command", command: "brew install curl", needsAdmin: false } },
+      ],
+    }),
+  ).pipe(Atom.keepAlive);
+  await using _screen = await mountWelcome({ findProjects: false });
+
+  await click("Install");
+  expect(button("Installing…").disabled).toBe(true);
+  // Opening curl's terminal now would stop git's install.
+  expect(button("Install").disabled).toBe(true);
+  await vi.waitFor(() => expect(state.writeTerminal).toHaveBeenCalledOnce());
+  const { terminalId } = state.openTerminal.mock.calls[0]![0].input;
+  const runningTerminalIds = state.runningTerminalIds as Atom.Writable<ReadonlyArray<string>>;
+  await act(async () => appAtomRegistry.set(runningTerminalIds, [terminalId]));
+  await act(async () => appAtomRegistry.set(runningTerminalIds, []));
+  expect(button("Install").disabled).toBe(false);
 });
