@@ -2754,15 +2754,24 @@ export const layer: Layer.Layer<
               ? ""
               : activeSideChatHandoff.summaryText;
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
+          const restoredSideChatHandoff =
+            sideChatContext === "" || activeSideChatHandoff === undefined
+              ? undefined
+              : (() => {
+                  const { delivery: _delivery, ...pending } = activeSideChatHandoff;
+                  return {
+                    ...pending,
+                    targetRunId: run.id,
+                    toProviderThreadId: targetThread.id,
+                  };
+                })();
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>
               retryHandoffIds.has(handoff.id)
                 ? { ...handoff, status: "superseded" as const }
                 : handoff,
             ),
-            ...(sideChatContext === "" || activeSideChatHandoff === undefined
-              ? []
-              : [activeSideChatHandoff]),
+            ...(restoredSideChatHandoff === undefined ? [] : [restoredSideChatHandoff]),
           ];
           const context = [delivery.context, sideChatContext, restartNote]
             .filter((part) => part !== "")
@@ -2810,7 +2819,16 @@ export const layer: Layer.Layer<
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
               refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
-                ? delivery.unsent.pipe(
+                ? Effect.all(
+                    [
+                      delivery.unsent,
+                      ...(restoredSideChatHandoff !== undefined &&
+                      activeSideChatHandoff?.delivery !== undefined
+                        ? [persistHandoff(restoredSideChatHandoff)]
+                        : []),
+                    ],
+                    { discard: true },
+                  ).pipe(
                     Effect.catchCause(() =>
                       Effect.logWarning("Failed to restore unsent context handoffs", {
                         runId: run.id,

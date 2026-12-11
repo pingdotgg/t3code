@@ -1785,6 +1785,21 @@ it.effect(
         sideBeforeSwitch.visibleTurnItems.some((row) => row.visibility === "inherited"),
       );
 
+      // Rewinding the parent after the side chat forked must not drop inherited history on switch.
+      const parentRun = (yield* orchestrator.getThreadProjection(parentId)).runs[0]!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("side-chat-switch-parent-run-rolled-back"),
+            type: "run.updated",
+            threadId: parentId,
+            runId: parentRunId,
+            occurredAt: now,
+            payload: { ...parentRun, status: "rolled_back" },
+          },
+        ],
+      });
+
       yield* askSideChat(
         sideChatId,
         "side-chat-switch-provider-turn",

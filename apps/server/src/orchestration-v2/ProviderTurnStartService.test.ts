@@ -2459,6 +2459,16 @@ effectIt.effect(
         toProviderThreadId: "new-provider-thread",
         delivery: { nativeThreadId: "side-chat-native", status: "inline" },
       });
+      const droppedHandoffs =
+        yield* switched.startRootRun.mock.calls[0]![0].loadDroppedInlineHandoffs!();
+      const restoredSideChat = droppedHandoffs.find(
+        (handoff) => handoff.id === "side-chat-context",
+      );
+      expect(restoredSideChat).toMatchObject({
+        targetRunId: "run-native-account-command",
+        toProviderThreadId: "new-provider-thread",
+      });
+      expect(restoredSideChat?.delivery).toBeUndefined();
 
       const cleared = makeLocalCommandHarness({
         text: "Fresh start after clear",
