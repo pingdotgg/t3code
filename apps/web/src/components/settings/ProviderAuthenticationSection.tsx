@@ -76,6 +76,8 @@ export function ProviderAuthenticationSection({
   const interaction = auth?.interaction;
   const active =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
+  // The server only replays the last 16,384 characters of terminal output.
+  const keepTerminal = active && interaction?.type === "terminal";
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && auth?.phase === "succeeded");
@@ -531,14 +533,14 @@ export function ProviderAuthenticationSection({
           </div>
         }
       />
-      {session !== null ? (
+      {session !== null || keepTerminal ? (
         <Dialog
-          open
+          open={session !== null}
           onOpenChange={(open) => {
             if (!open) setSession(null);
           }}
         >
-          <WizardPopup size={interaction?.type === "terminal" ? "wide" : "default"}>
+          <WizardPopup keepMounted={keepTerminal} size={keepTerminal ? "wide" : "default"}>
             <WizardHeader
               title={
                 <span className="flex min-w-0 items-center gap-2">
