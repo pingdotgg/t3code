@@ -210,12 +210,11 @@ async function odfHtml(
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
       boundedMarkup,
     );
-  if (node.name === "text:s" || node.name === "text:tab")
-    return boundedMarkup(
-      decorate(
-        `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
-      ),
-    );
+  if (node.name === "text:s" || node.name === "text:tab") {
+    const space =
+      node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100, 0));
+    return space && boundedMarkup(decorate(`<span data-odf-whitespace>${space}</span>`));
+  }
   if (node.name === "text:line-break") return boundedMarkup("<br>");
   if (node.name === "text:hidden-text") {
     const value = node.attrs["text:string-value"];
@@ -311,7 +310,7 @@ async function odfHtml(
       : node.name === "text:list-item" || node.name === "text:list-header"
         ? list
         : ["", 0];
-  const numberingLevel =
+  const numberStyle =
     node.name === "text:list"
       ? listStyles
           .get(nextList[0])
@@ -319,9 +318,10 @@ async function odfHtml(
             (level) =>
               level.name === "text:list-level-style-number" &&
               level.attrs["text:level"] === String(nextList[1]) &&
-              !!level.attrs["style:num-format"],
+              level.attrs["style:num-format"] !== undefined,
           )
       : undefined;
+  const numberingLevel = numberStyle?.attrs["style:num-format"] ? numberStyle : undefined;
   const style =
     node.name === "text:span" || paragraph
       ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
@@ -438,6 +438,7 @@ async function odfHtml(
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
   if (normalStyle) attributes += " data-odf-normal-style";
+  if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
   // Spans on repeated cells or rows would multiply past the preview's table limits.

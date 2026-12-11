@@ -22,7 +22,7 @@ const INDIC_CONJUNCTS = [
   ["Malayalam", "\u0D4D[\u0D15-\u0D3A]"],
 ] as const;
 const STACKED_CONJUNCT =
-  "\u0DCA\u200D[\u0D9A-\u0DC6]|\u1039[\u1000-\u1021]|\u1B44[\u1B0B\u1B0C\u1B13-\u1B33\u1B45-\u1B4C]|\u1BAB\u200D?[\u1B8A-\u1BA0\u1BAE\u1BAF\u1BBB-\u1BBD]|\uA9C0[\uA989-\uA98B\uA98F-\uA9B2]|\uAAF6\u200D?[\uAAE0-\uAAEA\uABC0-\uABDA]|(?<=\\p{sc=Chakma})\u{11133}\u200D?[\u{11107}-\u{11126}\u{11144}\u{11147}]";
+  "\u0DCA\u200D[\u0D9A-\u0DC6]|\u1039[\u1000-\u1021]|\u1B44[\u1B0B\u1B0C\u1B13-\u1B33\u1B45-\u1B4C]|\u1BAB\u200D?[\u1B8A-\u1BA0\u1BAE\u1BAF\u1BBB-\u1BBD]|\uA9C0[\uA989-\uA98B\uA98F-\uA9B2]|\uAAF6\u200D?[\uAAE0-\uAAEA\uABC0-\uABDA]|(?<=\\p{sc=Chakma})\u{11133}\u200D?[\u{11107}-\u{11126}\u{11144}\u{11147}]|(?<=\\p{sc=Newa})\u{11442}\u200D?[\u{1140E}-\u{11434}]";
 const INDIC_CONJUNCT = INDIC_CONJUNCTS.map(([, pattern]) => pattern).join("|");
 const CONJUNCT = `${INDIC_CONJUNCT}|\u17D2[\u1780-\u17A2]|${STACKED_CONJUNCT}`;
 const LONE_INDIC_CONJUNCT = INDIC_CONJUNCTS.map(
@@ -53,7 +53,9 @@ export function countProjectMonogramGraphemes(text: string, segmenter: Intl.Segm
       text
         .replace(taiThamStack, "$1")
         .replace(CONJUNCT_CLUSTER, "$1")
-        .replace(EXCLUDED_SPACING_MARKS, ""),
+        .replace(EXCLUDED_SPACING_MARKS, "")
+        // NFKC spells Thai ำ and Lao ຳ as nikhahit plus aa, still one vowel of the letter.
+        .replace(/(?<=[\u0E4D\u0ECD])[\u0E32\u0EB2]/gu, ""),
     ),
   ).length;
 }
@@ -63,7 +65,9 @@ function splitGlyphs(value: string) {
 }
 
 export function projectMonogram(projectName: string): string {
-  const words = projectName.normalize("NFKC").trim().match(WORD) ?? [];
+  // NFKC splits Thai ำ and Lao ຳ into a combining nikhahit plus aa (สำ → สํา), so leave them whole.
+  const normalized = projectName.replace(/[^\u0E33\u0EB3]+/gu, (part) => part.normalize("NFKC"));
+  const words = normalized.trim().match(WORD) ?? [];
   const firstWord = words[0];
   if (!firstWord) return "PR";
 

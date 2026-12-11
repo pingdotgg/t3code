@@ -138,6 +138,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     const wordBefore = WORD_CHARACTER_BEFORE.test(text.slice(Math.max(0, index - 2), index));
     const canClose = before !== "" && !/\s/.test(before) && (char !== "_" || !wordAfter);
     const canOpen = after !== "" && !/\s/.test(after) && (char !== "_" || !wordBefore);
+    const runStart = index;
     while (index < end) {
       const top = stack.at(-1);
       const below = stack.at(-2);
@@ -166,6 +167,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
         !opensNestedBold &&
         canClose &&
         top &&
+        top.start < runStart &&
         text.startsWith(top.delimiter, index) &&
         index + top.delimiter.length <= end
       ) {
