@@ -159,8 +159,9 @@ export function resolveAddressBarInput(
   const address = protocolRelative ? trimmed.slice(2) : trimmed;
   if (/\s/.test(address)) {
     // Text with spaces is a search unless it starts with localhost or an IP address, a port and a
-    // path. A bare IP is not enough ("10.0.0.0/8 vs 172.16.0.0/12"), nor a port ("16:9/4:3 ratio").
-    const [, host] = /^([^/?#:@]+|\[[^/?#@]+\]):\d+\//.exec(address) ?? [];
+    // path, query or fragment. A bare IP is not enough ("10.0.0.0/8 vs 172.16.0.0/12"), nor a
+    // port ("16:9/4:3 ratio").
+    const [, host] = /^([^/?#:@]+|\[[^/?#@]+\]):\d+[/?#]/.exec(address) ?? [];
     if (host !== undefined && ADDRESS_HOST_PATTERN.test(host)) {
       try {
         return normalizePreviewUrl(trimmed);

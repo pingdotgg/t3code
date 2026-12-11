@@ -60,6 +60,8 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("cnn.com")).toBe("https://cnn.com/");
     expect(resolveAddressBarInput("devbox:8080")).toBe("https://devbox:8080/");
     expect(resolveAddressBarInput(" https://example.com/a b ")).toBe("https://example.com/a%20b");
+    expect(resolveAddressBarInput("localhost:3000?q=a b")).toBe("http://localhost:3000/?q=a%20b");
+    expect(resolveAddressBarInput("127.0.0.1:3000#a b")).toBe("http://127.0.0.1:3000/#a%20b");
     expect(resolveAddressBarInput("example.com:8080")).toBe("https://example.com:8080/");
     expect(resolveAddressBarInput("[::1]:3000")).toBe("http://[::1]:3000/");
     expect(resolveAddressBarInput("app.localhost:5173")).toBe("http://app.localhost:5173/");
