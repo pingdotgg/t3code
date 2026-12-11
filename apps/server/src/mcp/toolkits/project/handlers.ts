@@ -334,16 +334,38 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
-      const workspaceStrategy =
-        project !== undefined && input.workspaceStrategy?.type === "existing_worktree"
-          ? {
-              ...input.workspaceStrategy,
-              worktreePath: yield* projectWorktreePath(
-                project.workspaceRoot,
-                input.workspaceStrategy.worktreePath,
-              ),
-            }
-          : input.workspaceStrategy;
+      let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+      if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
+        workspaceStrategy = {
+          ...input.workspaceStrategy,
+          worktreePath: yield* projectWorktreePath(
+            project.workspaceRoot,
+            input.workspaceStrategy.worktreePath,
+          ),
+        };
+      } else if (input.workspaceStrategy?.type === "worktree") {
+        if (input.workspaceStrategy.baseRef !== undefined) {
+          workspaceStrategy = {
+            ...input.workspaceStrategy,
+            baseRef: input.workspaceStrategy.baseRef,
+          };
+        } else if (project !== undefined) {
+          const fallback = yield* defaultWorktreeStrategy(project.workspaceRoot);
+          if (fallback?.type !== "worktree") {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "Could not resolve a default branch for the new worktree. Pass workspaceStrategy.baseRef.",
+            });
+          }
+          workspaceStrategy = {
+            ...input.workspaceStrategy,
+            baseRef: fallback.baseRef,
+          };
+        }
+      } else {
+        workspaceStrategy = input.workspaceStrategy;
+      }
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;
