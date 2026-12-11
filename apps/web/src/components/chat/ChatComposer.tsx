@@ -137,6 +137,8 @@ import {
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
+import { LinearComposerButton } from "~/linearTasks/LinearComposerButton";
+import { useRegisterLinearComposerTarget } from "~/linearTasks/composerBridge";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
@@ -1353,6 +1355,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const backgroundThread = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
+  useRegisterLinearComposerTarget(composerDraftTarget, !backgroundThread && !hiddenThread);
   const hiddenThreadRef = useRef(hiddenThread);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed visibility flag so background KeepAlive dictation does not steal focus
   useLayoutEffect(() => {
@@ -4896,6 +4899,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                <LinearComposerButton hasPrompt={prompt.trim().length > 0} />
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
