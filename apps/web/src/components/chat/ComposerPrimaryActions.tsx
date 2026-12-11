@@ -103,7 +103,7 @@ const formatPendingPrimaryActionLabel = (
 
 const STOP_PENDING_MAX_MS = 10_000;
 // The action that takes Stop's place ignores clicks this long, so repeat Stop clicks can't resume.
-const STOP_LANDED_CLICK_GUARD_MS = 500;
+export const STOP_LANDED_CLICK_GUARD_MS = 500;
 
 // The pending-question Submit action shares the send button's message-action pill,
 // so it is a composer-owned button rather than a restyled Button.

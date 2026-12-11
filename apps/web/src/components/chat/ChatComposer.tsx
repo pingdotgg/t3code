@@ -270,7 +270,7 @@ import {
   ComposerQueuedAttachmentRow,
   ComposerRestingImagePreviews,
 } from "./ComposerAttachmentStrip";
-import { CollapsedComposerStopAction } from "./ComposerPrimaryActions";
+import { CollapsedComposerStopAction, STOP_LANDED_CLICK_GUARD_MS } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -2439,7 +2439,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const dictationActiveRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes dictation activity to the asynchronous blur check
   useEffect(() => {
-    dictationActiveRef.current = speechInput.state.phase !== "idle";
+    dictationActiveRef.current = speechInput.freezesEditor;
   });
   const speechUnavailableReason = useSpeechUnavailableReason(speechInput);
   // The level row stands in for an empty draft from the first sound until the transcript lands, so
@@ -2930,8 +2930,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
     },
   });
+  const ignoreDictationClickUntil = useRef(0);
   const handleSubmitMessage = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
+    if (event.detail > 0 && performance.now() < ignoreDictationClickUntil.current) return;
     const running = phase === "running" || phase === "connecting";
     const alternateModifier = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
     submitComposer(
@@ -3045,7 +3047,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       />
     ) : null;
   // While recording, the send slot becomes Stop and finishes the recording.
-  const stopDictationStable = useStableCallback(() => void speechInput.stop());
+  const stopDictationStable = useStableCallback(() => {
+    ignoreDictationClickUntil.current = performance.now() + STOP_LANDED_CLICK_GUARD_MS;
+    void speechInput.stop();
+  });
   const onStopDictation = speechInput.state.phase === "recording" ? stopDictationStable : undefined;
 
   // Escape dismisses the suggestion so Tab moves focus again.
@@ -4768,6 +4773,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         onPointerDown={(event) => event.preventDefault()}
                         onClick={(event) => {
                           event.stopPropagation();
+                          if (
+                            event.detail > 0 &&
+                            performance.now() < ignoreDictationClickUntil.current
+                          )
+                            return;
                           if (onStopDictation) onStopDictation();
                           else if (showResumeAction) onResume();
                           else if (props.resumeCompactionTokens !== null && !props.keepFullHistory)
