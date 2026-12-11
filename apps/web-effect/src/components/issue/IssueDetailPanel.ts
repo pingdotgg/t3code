@@ -1414,45 +1414,6 @@ export const IssueDetailPanel = Html.component({
                   item: workflowRunsAboutIssue(h.props.reference, detail),
                 },
               }),
-              h.div.class("mt-4 space-y-2").children(
-                metaRow(Tag, m(msg("Labels")), [
-                  h.span.class("flex min-w-0 flex-wrap items-center gap-1").children(
-                    detail.labels.length === 0
-                      ? h.span
-                          .class("text-muted-foreground")
-                          .children(m(msg({ context: "no labels" })`None`))
-                      : h.span.class("contents").children(
-                          detail.labels.map((label) =>
-                            LabelChip(h, label, {
-                              size: "default",
-                              wide: true,
-                            }).key(label.name),
-                          ),
-                        ),
-                    detail.capabilities.labels && access.labels ? pickerButton("labels") : null,
-                  ),
-                ]),
-                metaRow(Users, m(msg("Assignees")), [
-                  h.span
-                    .class("flex min-w-0 flex-wrap items-center gap-1.5")
-                    .children(
-                      detail.assignees.length === 0
-                        ? h.span
-                            .class("text-muted-foreground")
-                            .children(m(msg({ context: "no assignees" })`None`))
-                        : h.span
-                            .class("contents")
-                            .children(
-                              detail.assignees.map((person) =>
-                                h.span.key(person.login).children(ActorLabel(h, person)),
-                              ),
-                            ),
-                      detail.capabilities.assignees && access.assignees
-                        ? pickerButton("assignees")
-                        : null,
-                    ),
-                ]),
-              ),
             ),
 
             section(
@@ -1510,6 +1471,46 @@ export const IssueDetailPanel = Html.component({
                     : null,
                 ),
               ],
+            ),
+
+            h.div.class("space-y-2 px-4 pb-3").children(
+              metaRow(Tag, m(msg("Labels")), [
+                h.span.class("flex min-w-0 flex-wrap items-center gap-1").children(
+                  detail.labels.length === 0
+                    ? h.span
+                        .class("text-muted-foreground")
+                        .children(m(msg({ context: "no labels" })`None`))
+                    : h.span.class("contents").children(
+                        detail.labels.map((label) =>
+                          LabelChip(h, label, {
+                            size: "default",
+                            wide: true,
+                          }).key(label.name),
+                        ),
+                      ),
+                  detail.capabilities.labels && access.labels ? pickerButton("labels") : null,
+                ),
+              ]),
+              metaRow(Users, m(msg("Assignees")), [
+                h.span
+                  .class("flex min-w-0 flex-wrap items-center gap-1.5")
+                  .children(
+                    detail.assignees.length === 0
+                      ? h.span
+                          .class("text-muted-foreground")
+                          .children(m(msg({ context: "no assignees" })`None`))
+                      : h.span
+                          .class("contents")
+                          .children(
+                            detail.assignees.map((person) =>
+                              h.span.key(person.login).children(ActorLabel(h, person)),
+                            ),
+                          ),
+                    detail.capabilities.assignees && access.assignees
+                      ? pickerButton("assignees")
+                      : null,
+                  ),
+              ]),
             ),
 
             detail.linkedPullRequests.length > 0
