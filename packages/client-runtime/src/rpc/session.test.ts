@@ -1439,7 +1439,10 @@ describe("RpcSessionFactory", () => {
         }
         expect(received[2]?.type).toBe("keybindingsUpdated");
         if (received[2]?.type === "keybindingsUpdated") {
-          expect(received[2].payload.keybindings).toHaveLength(DEFAULT_RESOLVED_KEYBINDINGS.length);
+          expect(received[2].payload.keybindings).toHaveLength(
+            DEFAULT_RESOLVED_KEYBINDINGS.filter((rule) => rule.command !== "terminal.toggle")
+              .length + overrideRule.length,
+          );
           expect(
             received[2].payload.keybindings.filter((rule) => rule.command === "terminal.toggle"),
           ).toEqual(overrideRule);
