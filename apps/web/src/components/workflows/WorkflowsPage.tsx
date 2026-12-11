@@ -48,12 +48,12 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   readonly env?: string | undefined;
   readonly run?: string | undefined;
   /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
-  readonly definitions?: boolean;
+  readonly definitions?: boolean | undefined;
   readonly file?: string | undefined;
   /** Only what needs you, worked through as a queue, instead of every run. */
-  readonly view?: "queue";
+  readonly view?: "queue" | undefined;
   /** The picked question's run shows in place of the question. */
-  readonly detail?: "run";
+  readonly detail?: "run" | undefined;
 }
 
 export function WorkflowsPage() {
