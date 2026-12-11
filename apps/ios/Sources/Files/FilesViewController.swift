@@ -69,8 +69,14 @@ struct WorkspaceFiles {
 
     func relativePath(_ path: String) -> String {
         let prefix = cwd + (cwd.hasSuffix("/") ? "" : "/")
-        return path.utf8.starts(with: prefix.utf8)
+        let relative = path.utf8.starts(with: prefix.utf8)
             ? String(decoding: path.utf8.dropFirst(prefix.utf8.count), as: UTF8.self) : path
+        // Markdown commonly spells a file as ./Sources/Main.swift. Keep parent
+        // components intact since the host may resolve them through a symlink.
+        var name = relative[...]
+        while name.hasPrefix("./") { name = name.dropFirst(2) }
+        let result = String(name)
+        return result.isEmpty || Self.isAbsolute(result) ? relative : result
     }
 
     @MainActor fileprivate func destination(path: String, line: Int?, column: DiagnosticColumn? = nil, resumeEdit: Bool) -> Destination {

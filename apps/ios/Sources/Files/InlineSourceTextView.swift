@@ -232,11 +232,12 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             let index = max(1, number) - 1
             range = NSRange(location: index < lineStarts.count ? lineStarts[index] : textStorage.length, length: 0)
         }
-        revealLine(range, column: column, countsBytes: countsBytes)
+        beginReadingScroll()
+        revealLine(range, column: column, countsBytes: countsBytes, inPlace: true)
     }
 
     // Only a matching compiler diagnostic can select text for the first keystroke to replace.
-    func revealLine(_ range: NSRange, column: DiagnosticColumn? = nil, countsBytes: Bool = true) {
+    func revealLine(_ range: NSRange, column: DiagnosticColumn? = nil, countsBytes: Bool = true, inPlace: Bool = false) {
         guard NSMaxRange(range) <= textStorage.length else { return }
         var selection = NSRange(location: range.location, length: 0)
         var end = range.location
@@ -247,11 +248,20 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             selection.location += range.location
         }
         selectedRange = selection
-        // TextKit can revise line heights after the marker fades. Keep the linked
-        // insertion point until the reader scrolls or selects something else.
         reading = nil
+        if inPlace {
+            // Relocating TextKit's viewport directly can leave the previous
+            // paragraphs under the new highlight. Let UITextView scroll first.
+            repairedViewport = false
+            UIView.performWithoutAnimation {
+                scrollRangeToVisible(selection)
+                layoutIfNeeded()
+            }
+        } else {
+            revealPosition(at: selection.location)
+        }
+        // Keep the insertion point through later changes to estimated line heights.
         followedSelection = (selection, false, bounds.inset(by: adjustedContentInset).height / 3)
-        revealPosition(at: selection.location)
         let marker = UIView()
         marker.isUserInteractionEnabled = false
         marker.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.2)
