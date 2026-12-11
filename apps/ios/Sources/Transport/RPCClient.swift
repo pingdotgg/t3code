@@ -126,8 +126,9 @@ actor RPCClient: ReviewConnection {
         throw CancellationError()
     }
 
-    func stream(_ method: String, _ payload: JSON = [:]) async throws -> AsyncThrowingStream<JSON, Error> {
-        try stream(method, payload) { value, _ in value }
+    func stream(_ method: String, _ payload: JSON = [:], on socketID: Int? = nil) async throws -> AsyncThrowingStream<JSON, Error> {
+        if let socketID, connectedSocketID != socketID { throw RPCSubscription.changed }
+        return try stream(method, payload) { value, _ in value }
     }
 
     func stream<Value: Sendable>(_ method: String, _ payload: JSON,

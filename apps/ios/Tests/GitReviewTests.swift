@@ -11,7 +11,7 @@ final class GitReviewTests: XCTestCase, UINavigationControllerDelegate {
         let files = paths.enumerated().map { GitCommitFile(path: $1, version: String(repeating: String($0), count: 64)) }
         let page = GitCommitViewController(
             destination: "Build Mac · Alpine", branch: "retry-cap", files: files, action: .commit,
-            isDefault: false, canCreateBranch: true, draft: nil, submit: { _ in })
+            isDefault: false, canCreateBranch: true, draft: nil, submit: { _, _ in })
         page.loadViewIfNeeded()
         let last = IndexPath(row: paths.count, section: 1)
         page.tableView(page.tableView, didSelectRowAt: last)

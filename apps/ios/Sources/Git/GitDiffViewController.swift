@@ -28,6 +28,7 @@ struct GitDiffBookmark: Codable, Sendable {
 
 final class GitDiffViewController: UITableViewController {
     var revisionLabel: String?
+    var onVersionMismatch: (() -> Void)?
     var review: DiffReview?
     var onQuote: ((String) -> Void)?
     private var canQuote: Bool { review != nil || onQuote != nil }
@@ -288,6 +289,10 @@ final class GitDiffViewController: UITableViewController {
                 files = []
                 tableView.reloadData()
                 setDiffAction(nil)
+                if error is GitCommitFile.Changed, let onVersionMismatch {
+                    onVersionMismatch()
+                    return
+                }
                 var config = UIContentUnavailableConfiguration.empty()
                 config.text = String(localized: "Could not load changes")
                 config.secondaryText = error.localizedDescription

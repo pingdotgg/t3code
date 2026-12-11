@@ -744,20 +744,41 @@ extension GitViewController {
             destination: destination, branch: branch, files: files, action: action,
             isDefault: local["isDefaultRef"].bool == true, canCreateBranch: canSwitch,
             draft: draft
-        ) { [weak self, branch, cwd] draft in
-            guard let self, self.cwd.utf8.elementsEqual(cwd.utf8) else { return }
+        ) { [weak self, branch, cwd] draft, picker in
+            guard let self, self.cwd.utf8.elementsEqual(cwd.utf8), canWrite, activity == nil else {
+                picker.dismiss(animated: true)
+                return
+            }
             failedCommit = (branch, draft)
             guard enclosingWorkspace?.socketID == socket, self.branch == branch, !draft.newBranch || canSwitch else {
                 result = String(localized: "The connection or checkout changed. Review your draft before committing.")
                 render()
+                picker.dismiss(animated: true)
                 return
             }
-            runGitAction(action.rawValue, branch: branch, draft: draft)
+            runGitAction(action.rawValue, branch: branch, draft: draft, picker: picker, socket: socket)
+        }
+        picker.onStale = { [weak self, branch, cwd] draft in
+            guard let self, self.cwd.utf8.elementsEqual(cwd.utf8) else { return }
+            failedCommit = (branch, draft)
+        }
+        picker.reloadFiles = { [weak self, rpc, cwd, branch] in
+            let status = try await rpc.call("vcs.refreshStatus", ["cwd": .string(cwd), "localOnly": true], on: socket)
+            guard let self, self.cwd.utf8.elementsEqual(cwd.utf8), status["isRepo"] == true,
+                  status["refName"].string == branch, canWrite else {
+                throw RPCError(String(localized: "The checkout changed. Reopen Changes to check the branch."))
+            }
+            let paths = (status["workingTree"]["files"].array ?? []).compactMap { $0["path"].string }
+            guard !paths.isEmpty else { return [] }
+            let response = try await rpc.call("git.getCommitFiles", [
+                "cwd": .string(cwd), "filePaths": .array(paths.map(JSON.string)),
+            ], on: socket)
+            return try GitCommitFile.checked(response)
         }
         if files.first?.version != nil, permissions.contains("filesystem:read") {
             picker.preview = { [rpc, cwd, destination] file in
                 let page = GitDiffViewController(title: (file.path as NSString).lastPathComponent) {
-                    try await file.patch(rpc: rpc, cwd: cwd)
+                    try await file.patch(rpc: rpc, cwd: cwd, socket: socket)
                 }
                 if #available(iOS 26, *) { page.navigationItem.subtitle = destination }
                 else { page.navigationItem.prompt = destination }
@@ -769,12 +790,13 @@ extension GitViewController {
     }
 
     private func presentPicker(_ picker: UIViewController) {
-        let nav = UINavigationController(rootViewController: picker)
+        let nav = HorizontalNavigation(rootViewController: picker)
         (navigationController as? ThreadTools)?.placeSheet(nav)
         present(nav, animated: true)
     }
 
-    private func runGitAction(_ action: String, branch: String?, draft: GitCommitDraft? = nil) {
+    private func runGitAction(_ action: String, branch: String?, draft: GitCommitDraft? = nil,
+                              picker: GitCommitViewController? = nil, socket: Int? = nil) {
         var input: JSON = ["cwd": .string(cwd), "action": .string(action), "actionId": .string(UUID().uuidString)]
         if let branch { input["expectedBranch"] = .string(branch) }
         if let threadID { input["threadId"] = .string(threadID) }
@@ -786,14 +808,15 @@ extension GitViewController {
             if !draft.message.isEmpty { input["commitMessage"] = .string(draft.message) }
         }
         // A draft can receive its thread ID while this operation is running.
-        run(String(localized: "Working…")) { [cwd, threadID] in
-            let progress = try await self.rpc.stream("git.runStackedAction", input)
+        run(String(localized: "Working…"), picker: picker) { [cwd, threadID, weak picker] in
+            let progress = try await self.rpc.stream("git.runStackedAction", input, on: socket)
             // The server links the pull request to the thread after the final progress event.
             var outcome: String?
             for try await event in progress {
                 switch event["kind"].string {
                 case "phase_started":
                     self.activity = event["label"].string ?? self.activity
+                    if let label = self.activity { picker?.showProgress(label) }
                     self.render()
                 case "action_failed":
                     outcome = event["message"].string ?? String(localized: "Git action failed")
@@ -816,19 +839,23 @@ extension GitViewController {
         }
     }
 
-    private func run(_ label: String, operation: @escaping () async throws -> String) {
+    private func run(_ label: String, picker: GitCommitViewController? = nil, operation: @escaping () async throws -> String) {
         guard canWrite, activity == nil else { return }
         activity = label
         result = nil
         render()
-        Task {
+        Task { [weak picker] in
+            var stale = false
             do { result = try await operation() }
             catch let error as RPCError where error.detail["reason"] == "selection_changed" {
+                stale = true
                 result = String(localized: "The selected files changed. Nothing was committed. Review the changes and try again.")
             } catch { result = (error as? RPCError)?.detail["detail"].string ?? error.localizedDescription }
             activity = nil
             render()
             refresh()
+            if stale { picker?.selectionChanged() }
+            else { picker?.dismiss(animated: true) }
         }
     }
 }
