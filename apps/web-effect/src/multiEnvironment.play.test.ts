@@ -407,7 +407,7 @@ it.effect(
       yield* play.expect(tools).toHaveAttribute("aria-current", "page");
       assert.strictEqual(router.location().url, "/settings/tools");
 
-      yield* play.type(HtmlLocator.label("Search settings"), "mcp servers");
+      yield* play.type(HtmlLocator.role("combobox", { name: "Search settings" }), "mcp servers");
       yield* play.expect(Locator.text("MCP servers")).toExist();
     }).pipe(Effect.provide(gatewayOnBuildBox)),
 );

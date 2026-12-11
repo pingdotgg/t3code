@@ -72,7 +72,7 @@ it.effect("a section named like an Object property opens General", () =>
 it.effect("search finds a setting on another page; settings there save and reset", () =>
   Effect.gen(function* () {
     const search = yield* HtmlPlay.make(SettingsHarness, props("general"));
-    const field = HtmlLocator.label("Search settings");
+    const field = HtmlLocator.role("combobox", { name: "Search settings" });
     yield* search.type(field, "send shortcut");
     yield* search.expect(Locator.text("Send shortcut")).toExist();
     yield* search.keydown(field, "Enter");
@@ -88,6 +88,35 @@ it.effect("search finds a setting on another page; settings there save and reset
     yield* chat.expect(reset).toExist();
     yield* chat.click(reset);
     yield* chat.expect(reset).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "settings search keeps its query after a result opens, and Escape on Clear clears it",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(SettingsHarness, props("general"));
+      const field = HtmlLocator.role("combobox", { name: "Search settings" });
+      yield* play.type(field, "send shortcut");
+      yield* play.keydown(field, "Enter");
+      yield* play.expect(field).toHaveValue("send shortcut");
+
+      const clear = HtmlLocator.role("button", { name: "Clear settings search" });
+      yield* play.keydown(clear, "Escape");
+      yield* play.expect(field).toHaveValue("");
+      yield* play.expect(field).toBeFocused();
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("the narrow search button opens the search, and a section clicked there opens", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("general"));
+    yield* play.click(HtmlLocator.role("button", { name: "Search settings" }));
+    yield* play.expect(HtmlLocator.role("combobox", { name: "Search settings" })).toBeFocused();
+    yield* play.expect(HtmlLocator.role("button", { name: "Search settings" })).toBeAbsent();
+    yield* play.click(Locator.inside(HtmlLocator.role("navigation"), Locator.text("Chat")));
+    assert.deepStrictEqual(play.root.emitted.at(-1), { _tag: "SelectedSection", section: "chat" });
+    yield* play.expect(HtmlLocator.role("button", { name: "Search settings" })).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -175,10 +204,10 @@ it.effect("labs writes server settings; the rail and search follow server capabi
 
     // The memory server enables secret providers, so Secrets is in the rail and searchable.
     yield* play.expect(Locator.text("Secrets")).toExist();
-    yield* play.type(HtmlLocator.label("Search settings"), "secret providers");
+    yield* play.type(HtmlLocator.role("combobox", { name: "Search settings" }), "secret providers");
     yield* play.expect(Locator.text("Secret providers")).toExist();
     // T3 Connect rows need a cloud sign-in the browser build doesn't have.
-    yield* play.type(HtmlLocator.label("Search settings"), "managed tunnel");
+    yield* play.type(HtmlLocator.role("combobox", { name: "Search settings" }), "managed tunnel");
     yield* play.expect(Locator.text("No settings found")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
@@ -210,7 +239,7 @@ it.effect("labs' MCP gateway switch saves the server setting and is searchable",
     yield* play.click(HtmlLocator.label("MCP gateway"));
     assert.strictEqual(yield* saved(), true);
 
-    yield* play.type(HtmlLocator.label("Search settings"), "mcp gateway");
+    yield* play.type(HtmlLocator.role("combobox", { name: "Search settings" }), "mcp gateway");
     yield* play.expect(Locator.text("MCP gateway")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
@@ -222,7 +251,7 @@ it.effect("Tools shows in the rail and search once the MCP gateway is on", () =>
     yield* play.expect(tools).toBeAbsent();
     yield* play.click(HtmlLocator.label("MCP gateway"));
     yield* play.expect(tools).toExist();
-    yield* play.type(HtmlLocator.label("Search settings"), "mcp servers");
+    yield* play.type(HtmlLocator.role("combobox", { name: "Search settings" }), "mcp servers");
     yield* play.expect(Locator.text("MCP servers")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
@@ -593,7 +622,10 @@ it.effect("General's Language row switches the app's language live", () =>
     yield* play.click(Locator.text("Deutsch"));
     yield* play.expect(Locator.text("Benachrichtigungen")).toExist();
     // Search matches the German titles too.
-    yield* play.type(HtmlLocator.label("Einstellungen durchsuchen"), "Tastenkürzel zum Senden");
+    yield* play.type(
+      HtmlLocator.role("combobox", { name: "Einstellungen durchsuchen" }),
+      "Tastenkürzel zum Senden",
+    );
     yield* play.expect(Locator.text("Chat")).toExist();
     yield* play.expect(Locator.text("Tastenkürzel zum Senden")).toExist();
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/settings/general" }))),

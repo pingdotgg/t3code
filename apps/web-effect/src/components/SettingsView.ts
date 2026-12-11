@@ -3,7 +3,7 @@ import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import { ProjectsImportRow } from "./settings/ProjectsImportRow.ts";
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { AsyncResult } from "effect/reactivity";
-import { Html, HtmlCommand } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
   EnvironmentCloudLinkStateResult,
   resolveEnvironmentMachineKind,
@@ -318,6 +318,10 @@ export const SettingsModel = Schema.Struct({
   availability: SettingsAvailabilityModel,
   search: Schema.String,
   searchResultIndex: Schema.Number,
+  /** Below md the nav is an icon rail; searching expands it over the page. */
+  compactSearchOpen: Schema.Boolean,
+  /** Below md, where the nav is an icon rail. */
+  narrow: Schema.Boolean,
   /** The row a search or palette jump brings into view; cleared once it is in view. */
   scrollTarget: Schema.String,
   serverSettings: Schema.NullOr(ServerSettings),
@@ -360,6 +364,12 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { value: Schema.String },
   PressedKeyInSearch: { key: Schema.String },
   PressedClearSearch: {},
+  PressedCompactSearch: {},
+  FocusedSearch: {},
+  /** Focus left the nav for somewhere outside it. */
+  LeftNav: {},
+  PressedEscapeInNav: {},
+  ChangedNarrow: { narrow: Schema.Boolean },
   HoveredSearchResult: { index: Schema.Number },
   /** The pointer entered, or focus reached, a section's nav item. */
   IndicatedSection: { section: Schema.String },
@@ -672,6 +682,7 @@ function searchTargetNotice(
 }
 
 const SettingsSearchInput = Html.ref("SettingsSearch", "input");
+const CompactSearchButton = Html.ref("SettingsCompactSearch", "button");
 /** `/` and the find shortcut select the search field's text, as apps/web's does. */
 const focusSearch = [
   HtmlCommand.focus(SettingsSearchInput, () => Component.noop),
@@ -798,9 +809,10 @@ const prefetchSection = (props: SettingsProps, section: string) => {
 
 const jumpToSearchResult = (picked: CoreSettingsSearchEntry) =>
   SettingsDef.update(($) => {
+    // The narrow nav collapses to an icon strip with no room for results.
     const step = $.evolve({
-      search: "",
-      searchResultIndex: 0,
+      ...($.model.narrow ? { search: "", searchResultIndex: 0 } : {}),
+      compactSearchOpen: false,
       scrollTarget: picked.targetId ?? picked.id,
     });
     return resolveActiveSection($.props.section) === picked.to
@@ -820,6 +832,8 @@ const SettingsViewBase = SettingsDef.make({
       availability: NO_ENVIRONMENT_AVAILABILITY,
       search: "",
       searchResultIndex: 0,
+      compactSearchOpen: false,
+      narrow: false,
       scrollTarget: "",
       serverSettings: null,
       favicons: {},
@@ -902,7 +916,6 @@ const SettingsViewBase = SettingsDef.make({
         availableSettingsSearchItems(availabilityOf($.model, $.queries)),
         messagesFor($.reads.i18n.locale),
       );
-      if (key === "Escape") return $.evolve({ search: "", searchResultIndex: 0 });
       if (results.length === 0) return $;
       const index = Math.min($.model.searchResultIndex, results.length - 1);
       if (key === "ArrowDown" || key === "ArrowUp") {
@@ -919,6 +932,22 @@ const SettingsViewBase = SettingsDef.make({
         search: "",
         searchResultIndex: 0,
       }).run(...focusSearch),
+    PressedCompactSearch: ($) => $.evolve({ compactSearchOpen: true }).run(...focusSearch),
+    FocusedSearch: ($) => ($.model.compactSearchOpen ? $ : $.evolve({ compactSearchOpen: true })),
+    LeftNav: ($) =>
+      $.model.compactSearchOpen && $.model.search.trim() === ""
+        ? $.evolve({ compactSearchOpen: false })
+        : $,
+    PressedEscapeInNav: ($) =>
+      $.model.search.trim() !== ""
+        ? $.evolve({ search: "", searchResultIndex: 0 }).run(...focusSearch)
+        : $.evolve({ compactSearchOpen: false }).run(
+            HtmlCommand.focus(CompactSearchButton, () => Component.noop),
+          ),
+    ChangedNarrow: ($, { narrow }) =>
+      narrow && !$.model.compactSearchOpen && $.model.search !== ""
+        ? $.evolve({ narrow, search: "", searchResultIndex: 0 })
+        : $.evolve({ narrow }),
     // Content still showing the old environment leaves a notice's jump for its remount.
     ReceivedJump: ($, { seq, targetId, checkout, environmentId }) =>
       environmentId !== undefined && environmentId !== ($.props.scope ?? null)
@@ -987,6 +1016,7 @@ const SettingsViewBase = SettingsDef.make({
             statusMessage: null,
             error: null,
             scrollTarget: "",
+            compactSearchOpen: false,
           }).emit(SettingsEvents.SelectedSection({ section })),
     ReceivedAvailability: ($, { availability }) => {
       const next = $.evolve({ availability });
@@ -1016,6 +1046,9 @@ const SettingsViewBase = SettingsDef.make({
     FailedAction: ($, { message }) => $.evolve({ error: message }),
   },
   subscriptions: ($) => [
+    HtmlSubscription.onMediaQuery("(width < 48rem)", (narrow) =>
+      SettingsMessage.ChangedNarrow({ narrow }),
+    ),
     Subscription.make(
       "settings-hash-target",
       Stream.unwrap(Effect.map(Router.Router, (router) => router.changes)).pipe(
@@ -1135,6 +1168,7 @@ const SettingsViewBase = SettingsDef.make({
     const results =
       query.length > 0 ? searchSettings(query, availableSettingsSearchItems(availability), m) : [];
     const resultIndex = Math.min(model.searchResultIndex, Math.max(results.length - 1, 0));
+    const compactOpen = model.compactSearchOpen || query.length > 0;
     const changedDefaults = changedDeviceSettingLabels({
       client: loaded(h.queries.client),
       server: model.serverSettings,
@@ -1249,9 +1283,22 @@ const SettingsViewBase = SettingsDef.make({
       h.nav
         .attrs(workspaceAreaAttrs("settings-nav", 0))
         .attr("aria-label", m(msg("Settings sections")))
+        // Escape clears a search from anywhere in the nav (its Clear button too), then closes the
+        // narrow search, before it would reach the dialog and close Settings.
+        .on(
+          "keydown",
+          ({ key, composing }) =>
+            key === "Escape" &&
+            !composing &&
+            (query.length > 0 || (model.compactSearchOpen && model.narrow))
+              ? SettingsMessage.PressedEscapeInNav()
+              : undefined,
+          { preventDefault: true },
+        )
+        .on("focusout", ({ within }) => (within ? undefined : SettingsMessage.LeftNav()))
         .class(
           "flex w-60 shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground max-md:w-14",
-          query.length > 0
+          compactOpen
             ? "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full"
             : "",
         )
@@ -1266,6 +1313,8 @@ const SettingsViewBase = SettingsDef.make({
               h.div
                 .class(
                   "flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover",
+                  // Kept focusable, so the "/" shortcut can open the narrow search.
+                  compactOpen ? "" : "max-md:sr-only",
                 )
                 .children(
                   Icons.search(h, 16),
@@ -1291,16 +1340,13 @@ const SettingsViewBase = SettingsDef.make({
                     )
                     .attr("data-settings-search", "")
                     .ref(SettingsSearchInput)
+                    .on("focus", () => SettingsMessage.FocusedSearch())
                     .value(model.search)
                     .on("input", ({ value }) => SettingsMessage.UpdatedSearch({ value }))
                     .on(
                       "keydown",
                       ({ key, composing }) =>
-                        !composing &&
-                        (key === "ArrowDown" ||
-                          key === "ArrowUp" ||
-                          key === "Enter" ||
-                          (key === "Escape" && model.search.length > 0))
+                        !composing && (key === "ArrowDown" || key === "ArrowUp" || key === "Enter")
                           ? SettingsMessage.PressedKeyInSearch({ key })
                           : undefined,
                       { preventDefault: true },
@@ -1378,7 +1424,16 @@ const SettingsViewBase = SettingsDef.make({
                       ),
                     )
                 : h.div.class("flex flex-col gap-4").children(
-                    settingsNavGroups(availability).map((group, groupIndex) =>
+                    compactOpen
+                      ? null
+                      : PlainButton(h, { onPress: SettingsMessage.PressedCompactSearch() })
+                          .ref(CompactSearchButton)
+                          .attr("aria-label", m(msg("Search settings")))
+                          .class(
+                            "flex h-8 w-full items-center rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground md:hidden",
+                          )
+                          .children(Icons.search(h, 16)),
+                    ...settingsNavGroups(availability).map((group, groupIndex) =>
                       h.div
                         .key(group.heading)
                         .class("flex flex-col gap-1")
@@ -1387,7 +1442,7 @@ const SettingsViewBase = SettingsDef.make({
                             .attr("id", `settings-nav-group-${groupIndex}`)
                             .class(
                               "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
-                              group.headingHidden ? "sr-only" : "max-md:sr-only",
+                              group.headingHidden ? "sr-only" : compactOpen ? "" : "max-md:sr-only",
                             )
                             .children(m(group.heading)),
                           h.div
@@ -1399,32 +1454,41 @@ const SettingsViewBase = SettingsDef.make({
                                 const isActive = navSection === section;
                                 const label = sectionLabel(section, m, SETTINGS_NAV_LABELS);
                                 const indicated = SettingsMessage.IndicatedSection({ section });
-                                return PlainButton(h, {
-                                  onPress: SettingsMessage.SelectedSection({ section }),
-                                })
-                                  .key(section)
-                                  .on("pointerenter", indicated)
-                                  .on("focus", indicated)
-                                  .attr("aria-current", isActive ? "page" : undefined)
-                                  .attr("data-settings-section", section)
-                                  .attr("title", label)
-                                  .class(
-                                    "group/nav-item flex h-8 w-full items-center gap-2 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] text-left text-sm font-medium transition",
-                                    isActive
-                                      ? `bg-sidebar-row-selected text-sidebar-foreground ${FORCED_COLORS_SELECTED}`
-                                      : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                                  )
-                                  .children(
-                                    h.span
-                                      .class(
-                                        "flex shrink-0",
-                                        isActive
-                                          ? "text-sidebar-foreground"
-                                          : "text-(--sidebar-icon-color) group-hover/nav-item:text-sidebar-foreground",
-                                      )
-                                      .children(SettingsSectionIcon(h, section, 16)),
-                                    h.span.class("truncate max-md:sr-only").children(label),
-                                  );
+                                return (
+                                  PlainButton(h, {
+                                    onPress: SettingsMessage.SelectedSection({ section }),
+                                  })
+                                    .key(section)
+                                    .on("pointerenter", indicated)
+                                    .on("focus", indicated)
+                                    // Safari and macOS Firefox don't focus a clicked button, so the
+                                    // search's blur would close the overlay before the click lands.
+                                    .on("mousedown", () => undefined, {
+                                      preventDefault: compactOpen ? "always" : false,
+                                    })
+                                    .attr("aria-current", isActive ? "page" : undefined)
+                                    .attr("data-settings-section", section)
+                                    .attr("title", label)
+                                    .class(
+                                      "group/nav-item flex h-8 w-full items-center gap-2 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] text-left text-sm font-medium transition",
+                                      isActive
+                                        ? `bg-sidebar-row-selected text-sidebar-foreground ${FORCED_COLORS_SELECTED}`
+                                        : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                                    )
+                                    .children(
+                                      h.span
+                                        .class(
+                                          "flex shrink-0",
+                                          isActive
+                                            ? "text-sidebar-foreground"
+                                            : "text-(--sidebar-icon-color) group-hover/nav-item:text-sidebar-foreground",
+                                        )
+                                        .children(SettingsSectionIcon(h, section, 16)),
+                                      h.span
+                                        .class("truncate", compactOpen ? "" : "max-md:sr-only")
+                                        .children(label),
+                                    )
+                                );
                               }),
                             ),
                         ),
