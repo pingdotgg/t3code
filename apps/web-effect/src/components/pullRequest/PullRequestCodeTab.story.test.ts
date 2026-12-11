@@ -23,6 +23,10 @@ import { TrackCodeTop, type CodeTop } from "./codeViewTop.ts";
 import { PullRequestDetailPanelMessage } from "./pullRequestDetailSchema.ts";
 import { ReviewThreadId } from "./pullRequestWrites.ts";
 import { RenderAnnotatedReviewDiff } from "../../lib/pierreDiff.ts";
+import {
+  PullRequestMarkdownTextarea,
+  PullRequestMarkdownTextareaEvents,
+} from "./PullRequestMarkdownTextarea.ts";
 
 it("what a conversation card under a line sends goes to the panel that holds its state", () => {
   const s = Story.start(PullRequestCodeTab, {
@@ -95,13 +99,16 @@ it.effect(
       s.expectMount(TrackCodeTop({ restore: null }));
       s.click(HtmlLocator.role("button", { name: "Comment on a line of src/a.ts" }));
       s.type(HtmlLocator.label("Line number"), "2");
-      const field = HtmlLocator.label("Comment on lines src/a.ts");
-      s.type(field, "Check this")
-        .keydown(field, "Enter", { meta: true, shift: true })
-        .expectIgnored()
-        .keydown(field, "Enter", { ctrl: true, alt: true })
-        .expectIgnored()
-        .keydown(field, "Enter", { meta: true })
+      s.childEmit(
+        PullRequestMarkdownTextarea,
+        "line-draft",
+        PullRequestMarkdownTextareaEvents.ChangedValue({ value: "Check this" }),
+      )
+        .childEmit(
+          PullRequestMarkdownTextarea,
+          "line-draft",
+          PullRequestMarkdownTextareaEvents.PressedSend(),
+        )
         .emitted(
           PullRequestCodeTabEvents.AddedPendingComment({
             comment: {

@@ -1,5 +1,4 @@
 import type { View } from "effect/ui";
-import { isCommentSendKey } from "../../lib/keybindings.ts";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
@@ -59,7 +58,6 @@ import {
   PlainButton,
   Popover,
   type LucideIconNode,
-  Textarea,
 } from "../../ui/index.ts";
 import { identity } from "effect/Function";
 import * as ToggleGroup from "../../ui/ToggleGroup.ts";
@@ -87,6 +85,7 @@ import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
 import type { PullRequestRefArgs } from "./pullRequestRef.ts";
+import { PullRequestMarkdownTextarea } from "./PullRequestMarkdownTextarea.ts";
 
 const VERDICT_LABEL: Record<PullRequestReviewVerdict, Marked> = {
   comment: msg({ context: "review verdict" })`Comment`,
@@ -214,22 +213,23 @@ export function CommentCard(
       ),
       editing && editableKind
         ? h.div.class("flex flex-col gap-2").children(
-            Textarea(h, { size: "sm" })
-              .attr("rows", "4")
-              .attr("aria-label", m(msg("Edit comment")))
-              .attr("dir", markdownProseDirection(model.editingCommentBody))
-              .value(model.editingCommentBody)
-              .on("input", ({ value }) => Msg.UpdatedEditCommentBody({ value }))
-              .on(
-                "keydown",
-                (press) =>
-                  isCommentSendKey(press) &&
-                  model.pending !== "edit-comment" &&
-                  comment.kind !== "review"
+            PullRequestMarkdownTextarea(h, {
+              key: `edit-comment:${comment.id}`,
+              props: {
+                id: `pr-edit-comment-${comment.id}`,
+                value: model.editingCommentBody,
+                scope: model.completionScope ?? null,
+                label: m(msg("Edit comment")),
+                rows: 4,
+                size: "sm",
+              },
+              onEmit: (event) =>
+                event._tag === "ChangedValue"
+                  ? Msg.UpdatedEditCommentBody({ value: event.value })
+                  : model.pending !== "edit-comment" && comment.kind !== "review"
                     ? Msg.PressedSaveComment({ kind: comment.kind })
                     : undefined,
-                { preventDefault: true },
-              ),
+            }),
             h.div.class("flex justify-end gap-2").children(
               Button(h, {
                 variant: "outline",
@@ -397,7 +397,7 @@ export type ThreadCardState = Pick<
   | "editingCommentBody"
   | "reactionPickerFor"
 > &
-  Partial<Pick<DetailState, "environmentId">>;
+  Partial<Pick<DetailState, "environmentId" | "completionScope">>;
 
 /**
  * A review conversation: its comments, Resolve, more replies and a reply form. Generic in its
@@ -510,20 +510,23 @@ export function ThreadCard<Out>(
                 ),
                 model.editingCommentId === comment.id
                   ? h.div.class("flex flex-col gap-2").children(
-                      Textarea(h, { size: "sm" })
-                        .attr("rows", "4")
-                        .attr("aria-label", m(msg("Edit comment")))
-                        .attr("dir", markdownProseDirection(model.editingCommentBody))
-                        .value(model.editingCommentBody)
-                        .on("input", ({ value }) => wrap(Msg.UpdatedEditCommentBody({ value })))
-                        .on(
-                          "keydown",
-                          (press) =>
-                            isCommentSendKey(press) && model.pending !== "edit-comment"
+                      PullRequestMarkdownTextarea(h, {
+                        key: `edit-comment:${comment.id}`,
+                        props: {
+                          id: `pr-edit-comment-${comment.id}`,
+                          value: model.editingCommentBody,
+                          scope: model.completionScope ?? null,
+                          label: m(msg("Edit comment")),
+                          rows: 4,
+                          size: "sm",
+                        },
+                        onEmit: (event) =>
+                          event._tag === "ChangedValue"
+                            ? wrap(Msg.UpdatedEditCommentBody({ value: event.value }))
+                            : model.pending !== "edit-comment"
                               ? wrap(Msg.PressedSaveComment({ kind: "review-comment" }))
                               : undefined,
-                          { preventDefault: true },
-                        ),
+                      }),
                       h.div.class("flex justify-end gap-2").children(
                         Button(h, {
                           variant: "outline",
@@ -581,23 +584,24 @@ export function ThreadCard<Out>(
       detail.capabilities.review.reply && detail.viewerPermissions.comment
         ? replying
           ? h.div.class("mt-3 flex flex-col gap-2").children(
-              Textarea(h, { size: "sm" })
-                .attr("rows", "3")
-                .attr("aria-label", m(msg("Reply to this conversation")))
-                .attr("placeholder", m(msg({ context: "noun, placeholder" })`Reply`))
-                .attr("dir", markdownProseDirection(model.replyDraft))
-                .value(model.replyDraft)
-                .on("input", ({ value }) => wrap(Msg.UpdatedReplyDraft({ value })))
-                .on(
-                  "keydown",
-                  (press) =>
-                    isCommentSendKey(press) &&
-                    model.pending !== "reply" &&
-                    model.replyDraft.trim().length > 0
+              PullRequestMarkdownTextarea(h, {
+                key: `reply:${thread.id}`,
+                props: {
+                  id: `pr-reply-${thread.id}`,
+                  value: model.replyDraft,
+                  scope: model.completionScope ?? null,
+                  label: m(msg("Reply to this conversation")),
+                  placeholder: m(msg({ context: "noun, placeholder" })`Reply`),
+                  rows: 3,
+                  size: "sm",
+                },
+                onEmit: (event) =>
+                  event._tag === "ChangedValue"
+                    ? wrap(Msg.UpdatedReplyDraft({ value: event.value }))
+                    : model.pending !== "reply" && model.replyDraft.trim().length > 0
                       ? wrap(Msg.PressedSendReply())
                       : undefined,
-                  { preventDefault: true },
-                ),
+              }),
               h.div.class("flex justify-end gap-2").children(
                 Button(h, {
                   variant: "outline",
@@ -1027,17 +1031,23 @@ export function SummaryTab(
       [
         model.editingBody !== null
           ? h.div.class("flex flex-col gap-2").children(
-              Textarea(h, { monospace: true })
-                .attr("rows", "10")
-                .attr(
-                  "aria-label",
-                  m(
+              PullRequestMarkdownTextarea(h, {
+                key: "edit-body",
+                props: {
+                  id: `pr-edit-body-${detail.repository}-${detail.number}`,
+                  value: model.editingBody,
+                  scope: model.completionScope ?? null,
+                  label: m(
                     msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} description`,
                   ),
-                )
-                .attr("dir", markdownProseDirection(model.editingBody))
-                .value(model.editingBody)
-                .on("input", ({ value }) => Msg.UpdatedBodyDraft({ value })),
+                  rows: 10,
+                  monospace: true,
+                },
+                onEmit: (event) =>
+                  event._tag === "ChangedValue"
+                    ? Msg.UpdatedBodyDraft({ value: event.value })
+                    : undefined,
+              }),
               h.div.class("flex justify-end gap-2").children(
                 Button(h, {
                   variant: "ghost",
@@ -1342,33 +1352,30 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
           ),
         )
       : null,
-    Textarea(h, { size: "sm" })
-      .attr("rows", "3")
-      .attr(
-        "placeholder",
-        mode === "review"
-          ? model.reviewVerdict === "request-changes"
-            ? m(msg("Summarize your review (required to request changes)"))
-            : model.reviewVerdict === "approve"
-              ? m(msg("Summarize your review (optional)"))
-              : m(msg("Summarize your review or add line comments"))
-          : m(msg("Leave a comment")),
-      )
-      .attr(
-        "aria-label",
-        mode === "review" ? m(msg("Review summary")) : m(msg("Pull request comment")),
-      )
-      .attr("dir", markdownProseDirection(draftText))
-      .value(draftText)
-      .on("input", ({ value }) =>
-        mode === "review"
-          ? Msg.UpdatedReviewSummary({ value })
-          : Msg.UpdatedCommentDraft({ value }),
-      )
-      .on(
-        "keydown",
-        (press) =>
-          !isCommentSendKey(press) || pending !== null
+    PullRequestMarkdownTextarea(h, {
+      key: "composer",
+      props: {
+        id: `pr-composer-${detail.repository}-${detail.number}`,
+        value: draftText,
+        scope: model.completionScope ?? null,
+        label: mode === "review" ? m(msg("Review summary")) : m(msg("Pull request comment")),
+        placeholder:
+          mode === "review"
+            ? model.reviewVerdict === "request-changes"
+              ? m(msg("Summarize your review (required to request changes)"))
+              : model.reviewVerdict === "approve"
+                ? m(msg("Summarize your review (optional)"))
+                : m(msg("Summarize your review or add line comments"))
+            : m(msg("Leave a comment")),
+        rows: 3,
+        size: "sm",
+      },
+      onEmit: (event) =>
+        event._tag === "ChangedValue"
+          ? mode === "review"
+            ? Msg.UpdatedReviewSummary({ value: event.value })
+            : Msg.UpdatedCommentDraft({ value: event.value })
+          : pending !== null
             ? undefined
             : mode === "review"
               ? reviewNeedsBody && draftEmpty
@@ -1377,8 +1384,7 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
               : draftEmpty
                 ? undefined
                 : Msg.PressedSubmitComment(),
-        { preventDefault: true },
-      ),
+    }),
     h.div.class("mt-2 flex flex-wrap items-center justify-end gap-2").children(
       mode === "review"
         ? [

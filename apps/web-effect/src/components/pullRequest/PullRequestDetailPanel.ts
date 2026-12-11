@@ -21,7 +21,7 @@ import {
   SavePullRequestCommentDraft,
   SavePullRequestReviewSummary,
 } from "./pullRequestReviewDrafts.ts";
-import type { DetailTab } from "./pullRequestRef.ts";
+import { pullRequestCompletionScope, type DetailTab } from "./pullRequestRef.ts";
 import {
   addSelectionToAgentHandoff,
   askAboutGuideStopHandoff,
@@ -1373,6 +1373,7 @@ export const PullRequestDetailPanel = Html.component({
         refreshing: h.queries.detail.waiting || h.queries.stack.waiting || h.queries.linked.waiting,
         error,
         besideComposer: h.props.besideComposer === true,
+        completionScope: pullRequestCompletionScope(detail.capabilities, h.props.reference),
       };
       // An unavailable tab falls back without overwriting the saved choice, as in apps/web.
       const tab = model.tab === "guide" && !loaded.guidesEnabled ? "summary" : model.tab;
@@ -1482,6 +1483,7 @@ export const PullRequestDetailPanel = Html.component({
                 },
                 canInlineComment:
                   detail.capabilities.review.inlineComment && detail.viewerPermissions.comment,
+                completionScope: state.completionScope ?? null,
                 canRangeComment: detail.capabilities.review.rangeComment === true,
                 canMarkViewed: detail.capabilities.viewedFiles !== undefined,
                 canResolve: detail.capabilities.review.resolve && detail.viewerPermissions.resolve,
@@ -1545,6 +1547,7 @@ export const PullRequestDetailPanel = Html.component({
                               detail.capabilities.review.inlineComment &&
                               detail.viewerPermissions.comment,
                             canRangeComment: detail.capabilities.review.rangeComment === true,
+                            completionScope: state.completionScope ?? null,
                             pendingCount: state.pendingComments.length,
                           },
                           onEmit: (event) =>

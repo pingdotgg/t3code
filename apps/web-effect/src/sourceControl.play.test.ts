@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
@@ -614,6 +615,53 @@ it.effect("an unsent pull request comment survives leaving the pull request", ()
     yield* play.click(HtmlLocator.role("button", { name: "Comment on pull request" }));
     yield* play.expect(comment).toHaveValue("Half a thought");
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "a pull request comment completes @ users and # pull requests from the host, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+      const comment = HtmlLocator.label("Pull request comment");
+      const typed = (value: string) =>
+        play.fire(comment, "input", {
+          value,
+          selectionStart: value.length,
+          selectionEnd: value.length,
+          composing: false,
+          inputType: "insertText",
+        });
+      yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
+      yield* play.click(HtmlLocator.role("button", { name: "Comment on pull request" }));
+
+      yield* typed("Thanks @th");
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(HtmlLocator.role("option", { name: /theo/ })).toExist();
+      yield* play.expect(HtmlLocator.role("option", { name: /julius/ })).toBeAbsent();
+      yield* play.keydown(comment, "Enter");
+      yield* play.expect(comment).toHaveValue("Thanks @theo ");
+
+      yield* typed("Thanks @theo, see #13");
+      yield* TestClock.adjust("200 millis");
+      const option = HtmlLocator.role("option", { name: /#138/ });
+      yield* play.expect(option).toExist();
+      // Each title lays itself out in its own direction.
+      yield* play
+        .expect(
+          Locator.inside(option, Locator.text("fix(server): retry flaky provider handshakes")),
+        )
+        .toHaveAttribute("dir", "ltr");
+      yield* play.click(option);
+      yield* play.expect(comment).toHaveValue("Thanks @theo, see #138 ");
+
+      // Escape closes the list for the token being typed, without leaving the box.
+      yield* typed("Thanks @theo, see #138 and @");
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(HtmlLocator.role("option", { name: /julius/ })).toExist();
+      yield* play.keydown(comment, "Escape");
+      yield* play.expect(HtmlLocator.role("option", { name: /julius/ })).toBeAbsent();
+      yield* play.expect(comment).toExist();
+    }).pipe(Effect.provide(testLayer)),
 );
 
 const decodeShellSnapshot = Schema.decodeUnknownSync(OrchestrationV2ShellSnapshot);

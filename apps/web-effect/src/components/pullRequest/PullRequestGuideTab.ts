@@ -1,5 +1,4 @@
 import { Command, Component, Mount, UiSchema } from "effect/ui";
-import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import {
   letterStopNotes,
@@ -45,7 +44,6 @@ import {
   LucideIcon,
   PlainButton,
   Spinner,
-  Textarea,
   Toast,
   Tooltip,
 } from "../../ui/index.ts";
@@ -59,8 +57,13 @@ import {
 import { DiffStat, MUTED } from "./presentation.ts";
 import { toReviewComment } from "./PullRequestCodeTab.ts";
 import { findReviewPosition } from "./pullRequestRef.ts";
+import { PullRequestMarkdownTextarea } from "./PullRequestMarkdownTextarea.ts";
 import { PendingReviewComment } from "./pullRequestDetailSchema.ts";
-import { PullRequestRefArgs, toPullRequestRef } from "./pullRequestRef.ts";
+import {
+  PullRequestCompletionScope,
+  PullRequestRefArgs,
+  toPullRequestRef,
+} from "./pullRequestRef.ts";
 
 export const PullRequestGuideTabProps = Schema.Struct({
   reference: PullRequestRefArgs,
@@ -73,6 +76,8 @@ export const PullRequestGuideTabProps = Schema.Struct({
   /** apps/web's ExcerptCommenting: the viewer may comment on lines, and on line ranges. */
   canInlineComment: Schema.optional(Schema.Boolean),
   canRangeComment: Schema.optional(Schema.Boolean),
+  /** What `@`, `#` and `!` complete in its comment box; null completes nothing. */
+  completionScope: Schema.optional(Schema.NullOr(PullRequestCompletionScope)),
   /** How many comments the review holds, for a new comment's id. */
   pendingCount: Schema.optional(Schema.Number),
 });
@@ -497,6 +502,8 @@ function ExcerptDraftForm(
   body: string,
   error: string | null,
   canComment: boolean,
+  completionScope: PullRequestCompletionScope | null,
+  id: string,
   m: M,
 ) {
   const empty = body.trim().length === 0;
@@ -508,16 +515,24 @@ function ExcerptDraftForm(
       onPress: PullRequestGuideTabMessage.PressedAskAgent(),
     }).children(m(msg("Ask agent")));
   return h.div.class("flex flex-col gap-2 rounded-lg border border-border/60 p-2").children(
-    Textarea(h, { size: "sm" })
-      .attr("rows", "3")
-      .attr("aria-label", m(msg("Comment")))
-      .attr(
-        "placeholder",
-        canComment ? m(msg("Leave a comment")) : m(msg("Ask the agent about these lines…")),
-      )
-      .attr("dir", markdownProseDirection(body))
-      .value(body)
-      .on("input", ({ value }) => PullRequestGuideTabMessage.UpdatedDraftBody({ value })),
+    PullRequestMarkdownTextarea(h, {
+      key: "excerpt-draft",
+      props: {
+        id,
+        value: body,
+        scope: completionScope,
+        label: m(msg("Comment")),
+        placeholder: canComment
+          ? m(msg("Leave a comment"))
+          : m(msg("Ask the agent about these lines…")),
+        rows: 3,
+        size: "sm",
+      },
+      onEmit: (event) =>
+        event._tag === "ChangedValue"
+          ? PullRequestGuideTabMessage.UpdatedDraftBody({ value: event.value })
+          : undefined,
+    }),
     error === null ? null : Alert(h, { variant: "error", size: "sm" }).children(error),
     h.div.class("flex justify-end gap-2").children(
       Button(h, {
@@ -684,6 +699,8 @@ function GuideStop(
                           draft.body,
                           model.commentError,
                           props.canInlineComment === true,
+                          props.canInlineComment === true ? (props.completionScope ?? null) : null,
+                          `pr-guide-excerpt-draft-${props.reference.repository}-${props.reference.number}`,
                           m,
                         ),
                   );

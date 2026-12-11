@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
+import { textDirection } from "@t3tools/shared/textDirection";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -34,7 +34,6 @@ import {
   TriangleAlert,
 } from "lucide";
 
-import { isCommentSendKey } from "../../lib/keybindings.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
@@ -62,7 +61,6 @@ import {
   NativeSelect,
   PlainButton,
   Spinner,
-  Textarea,
   Toast,
   Toggle,
   Tooltip,
@@ -89,12 +87,14 @@ import { ThreadCard } from "./PullRequestConversation.ts";
 import {
   findReviewPosition,
   hideWhitespaceChanges,
+  PullRequestCompletionScope,
   PullRequestFile,
   pullRequestRefKey,
   PullRequestRefArgs,
   splitPullRequestPatch,
   toPullRequestRef,
 } from "./pullRequestRef.ts";
+import { PullRequestMarkdownTextarea } from "./PullRequestMarkdownTextarea.ts";
 
 export const PullRequestCodeTabProps = Schema.Struct({
   reference: PullRequestRefArgs,
@@ -127,6 +127,8 @@ export const PullRequestCodeTabProps = Schema.Struct({
   pendingComments: Schema.Array(PendingReviewComment),
   canInlineComment: Schema.Boolean,
   canRangeComment: Schema.Boolean,
+  /** What `@`, `#` and `!` complete in its comment boxes; null completes nothing. */
+  completionScope: Schema.optional(Schema.NullOr(PullRequestCompletionScope)),
   canMarkViewed: Schema.Boolean,
   /** The viewer may resolve review conversations here. */
   canResolve: Schema.optional(Schema.Boolean),
@@ -1677,8 +1679,14 @@ export const PullRequestCodeTab = Html.component({
                         .key(thread.id)
                         .class("flex flex-col gap-1")
                         .children(
-                          ThreadCard(h, state, state.detail, thread, h.props.theme, m, (message) =>
-                            PullRequestCodeTabMessage.ForwardedToPanel({ message }),
+                          ThreadCard(
+                            h,
+                            { ...state, completionScope: h.props.completionScope ?? null },
+                            state.detail,
+                            thread,
+                            h.props.theme,
+                            m,
+                            (message) => PullRequestCodeTabMessage.ForwardedToPanel({ message }),
                           ),
                           thread.isResolved
                             ? null
@@ -1738,28 +1746,28 @@ export const PullRequestCodeTab = Html.component({
                     .attr("aria-label", m(msg("Line number"))),
                 ],
           ),
-          Textarea(h, { size: "sm" })
-            .attr("rows", "3")
-            .attr("placeholder", m(msg("Add a comment…")))
-            .attr(
-              "aria-label",
-              m(
+          PullRequestMarkdownTextarea(h, {
+            key: "line-draft",
+            props: {
+              id: `pr-code-line-draft-${h.props.reference.repository}-${h.props.reference.number}`,
+              value: draft.body,
+              scope: h.props.canInlineComment ? (h.props.completionScope ?? null) : null,
+              label: m(
                 msg`Comment on lines ${{ rangeLabel: draft.end > 0 ? `${draft.path}:${draft.end}` : draft.path }}`,
               ),
-            )
-            .attr("dir", markdownProseDirection(draft.body))
-            .value(draft.body)
-            .on("input", ({ value }) => PullRequestCodeTabMessage.UpdatedDraftBody({ value }))
-            .on(
-              "keydown",
-              (press) =>
-                isCommentSendKey(press) && !model.posting && draft.body.trim().length > 0
+              placeholder: m(msg("Add a comment…")),
+              rows: 3,
+              size: "sm",
+            },
+            onEmit: (event) =>
+              event._tag === "ChangedValue"
+                ? PullRequestCodeTabMessage.UpdatedDraftBody({ value: event.value })
+                : !model.posting && draft.body.trim().length > 0
                   ? h.props.canInlineComment
                     ? PullRequestCodeTabMessage.PressedAddToReview()
                     : PullRequestCodeTabMessage.PressedAddToAgent()
                   : undefined,
-              { preventDefault: true },
-            ),
+          }),
           model.commentError !== null
             ? h.p.class("text-[11px] text-destructive").children(model.commentError)
             : null,

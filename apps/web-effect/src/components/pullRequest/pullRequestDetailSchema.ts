@@ -18,7 +18,11 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { DetailTab, PullRequestRefArgs } from "./pullRequestRef.ts";
+import {
+  DetailTab,
+  PullRequestRefArgs,
+  type PullRequestCompletionScope,
+} from "./pullRequestRef.ts";
 import { AskDraft, PullRequestHandoff } from "./pullRequestHandoff.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import {
@@ -151,6 +155,8 @@ export interface DetailState extends PullRequestDetailPanelModel {
   /** Why the last read failed, while the previous detail stays on screen. */
   readonly error: string | null;
   readonly besideComposer: boolean;
+  /** What `@`, `#` and `!` complete in the panel's comment boxes; null completes nothing. */
+  readonly completionScope?: PullRequestCompletionScope | null;
 }
 
 /** The body of the pull request itself reacts under this id. */

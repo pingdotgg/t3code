@@ -1,4 +1,10 @@
-import { EnvironmentId, ProjectId, type PullRequestRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  PullRequestReferenceSigil,
+  type PullRequestCapabilities,
+  type PullRequestRef,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import type { InEnvironment } from "../../services/SourceControlApi.ts";
@@ -230,4 +236,29 @@ export function hideWhitespaceChanges(patch: string): string {
   }
   flush();
   return out.join("\n");
+}
+
+/** The repository whose users `@` completes and whose issues and change requests `#` does. */
+export const PullRequestCompletionScope = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  mentions: Schema.optional(Schema.Boolean),
+  referenceSigils: Schema.optional(Schema.Array(PullRequestReferenceSigil)),
+});
+export type PullRequestCompletionScope = typeof PullRequestCompletionScope.Type;
+
+/** apps/web's pullRequestCompletionScope: null on hosts that complete nothing. */
+export function pullRequestCompletionScope(
+  capabilities: Pick<PullRequestCapabilities, "mentions" | "referenceSigils">,
+  reference: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+): PullRequestCompletionScope | null {
+  const { mentions, referenceSigils } = capabilities;
+  return mentions === true || (referenceSigils?.length ?? 0) > 0
+    ? {
+        environmentId: reference.environmentId,
+        projectId: reference.projectId,
+        ...(mentions === undefined ? {} : { mentions }),
+        ...(referenceSigils === undefined ? {} : { referenceSigils }),
+      }
+    : null;
 }

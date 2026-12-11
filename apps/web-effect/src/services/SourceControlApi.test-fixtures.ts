@@ -60,6 +60,8 @@ const memoryCapabilities: PullRequestDetail["capabilities"] = {
   labels: true,
   stacks: true,
   stackActions: true,
+  mentions: true,
+  referenceSigils: ["#"],
 };
 
 function toggleReaction(
@@ -590,7 +592,13 @@ export const makeMemory = (environmentId: EnvironmentId) =>
                   ),
                 ).values(),
               ],
-              references: [],
+              references: prs.map((pr) => ({
+                reference: `#${pr.entry.number}`,
+                kind: "change-request" as const,
+                number: pr.entry.number,
+                title: pr.entry.title,
+                state: pr.entry.state,
+              })),
               truncated: false,
             })),
           ),

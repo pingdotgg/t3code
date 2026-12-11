@@ -11,6 +11,7 @@ import {
   PullRequestListFilters,
   PullRequestListState,
   PullRequestProviderSummary,
+  PullRequestReferenceSigil,
   type ScopedProjectRef,
   EnvironmentId,
 } from "@t3tools/contracts";
@@ -413,6 +414,39 @@ export class ListMentionablePullRequests extends Query.Service<ListMentionablePu
           })
           .pipe(Effect.map((result) => result.entries));
     }),
+  );
+}
+
+/**
+ * apps/web's PullRequestMarkdownTextarea search: one repository's users for `@`, or its issues and
+ * change requests for `#` and GitLab's `!`, searched on the host by what was typed.
+ */
+export class SearchPullRequestCompletions extends Query.Service<SearchPullRequestCompletions>()(
+  "pullRequests/SearchPullRequestCompletions",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      projectId: ProjectId,
+      sigil: Schema.Literals(["@", ...PullRequestReferenceSigil.literals]),
+      query: Schema.String,
+    },
+    success: PullRequestFilterOptions,
+    error: SourceControlApi.SourceControlError,
+    staleTime: "5 minutes",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SourceControlApi.SourceControlApi,
+      (api) =>
+        ({ environmentId, projectId, sigil, query }) =>
+          api.pullRequestFilterOptions({
+            environmentId,
+            projectId,
+            ...(sigil === "@" ? { kind: "authors" } : { kind: "references", sigil }),
+            ...(query.length === 0 ? {} : { query }),
+          }),
+    ),
   );
 }
 
