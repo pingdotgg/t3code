@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fresh ids come from the platform cryptographic generator.
+// oxlint-disable effecttsgo/node-builtin-import -- fresh ids come from the platform cryptographic generator.
 import * as NodeCrypto from "node:crypto";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
@@ -176,17 +176,40 @@ export const restorePageRevision = Effect.fn("SpacesService.restorePageRevision"
   if (page.root_order === null) yield* Liveness.assertPageLive(page.page_id);
   if (page.revision !== input.expectedRevision)
     return yield* new C.SpaceCursorStaleError({ revision: page.revision });
+  const through = input.throughRevision ?? page.revision;
   const states = yield* pageStatesBetween({
     pageId: page.page_id,
     from: input.revision,
-    to: page.revision,
+    to: through,
     nowMs,
+    ...(input.blockIds ? { only: new Set<string>(input.blockIds) } : {}),
   });
   if (states.status === "unavailable")
     return yield* new C.SpaceValidationError({ reason: "invalid_recovery_state" });
-  const planned = yield* plan(page.page_id, states.changes);
+  let changes = states.changes;
+  // A block changed again after `through` is later work, so it is skipped rather than overwritten.
+  if (through < page.revision && changes.length > 0) {
+    const later = yield* pageStatesBetween({
+      pageId: page.page_id,
+      from: through,
+      to: page.revision,
+      nowMs,
+      only: new Set<string>(changes.map((change) => change.blockId)),
+    });
+    if (later.status === "unavailable")
+      return yield* new C.SpaceValidationError({ reason: "invalid_recovery_state" });
+    const changedLater = new Set<string>(later.changes.map((change) => change.blockId));
+    changes = changes.filter((change) => !changedLater.has(change.blockId));
+  }
+  const conflicts = states.changes.length - changes.length;
+  const planned = yield* plan(page.page_id, changes);
   if (planned.mutations.length === 0)
-    return { pageId: page.page_id, revision: page.revision, restored: 0, skipped: planned.skipped };
+    return {
+      pageId: page.page_id,
+      revision: page.revision,
+      restored: 0,
+      skipped: planned.skipped + conflicts,
+    };
   const applied = yield* applyBatch({
     page,
     mutations: planned.mutations,
@@ -198,6 +221,6 @@ export const restorePageRevision = Effect.fn("SpacesService.restorePageRevision"
     pageId: page.page_id,
     revision: applied.revision,
     restored: planned.mutations.length,
-    skipped: planned.skipped,
+    skipped: planned.skipped + conflicts,
   };
 });

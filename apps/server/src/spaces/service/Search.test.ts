@@ -594,6 +594,7 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
             bookmarks: true,
             backlinks: true,
             pageHistory: true,
+            agentReview: true,
           });
           const value = {
             ...block("search-moving"),

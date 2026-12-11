@@ -82,6 +82,7 @@ export const make = (rt: Runtime) => {
               bookmarks: true,
               backlinks: true,
               pageHistory: true,
+              agentReview: true,
             },
           } satisfies C.SpaceCapability;
         }),
