@@ -114,6 +114,31 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     );
   });
 
+  it.effect("unsettles a settled native child when the parent resumes its task", () => {
+    const story = Story.make({ name: "lifecycle-native-child-resume" });
+    const parent = Thread.ref("native-resume-parent");
+    const child = Thread.ref("native-resume-child");
+    return story(
+      Story.runningTurn(parent, "spawn a subagent"),
+      Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+      Story.emit(Provider.nativeChild(parent, { child, status: "completed", result: "done" })),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.settle(child)),
+      Story.projection(child, (p) => {
+        assert.equal(p.thread.settledOverride, "settled");
+      }),
+
+      // Claude's SendMessage continues the same native task on a later parent turn.
+      Story.when(Thread.send(parent, "continue that subagent")),
+      Story.turnStarts(parent, "continue that subagent"),
+      Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+      Story.projection(child, (p) => {
+        assert.isNull(p.thread.settledOverride);
+        assert.isNull(p.thread.settledAt);
+      }),
+    );
+  });
+
   it.effect("settles past held automatic messages but preserves a held user queue", () => {
     const story = Story.make({ name: "lifecycle-settle-held-queue" });
     const t1 = Thread.ref("settle-held");
