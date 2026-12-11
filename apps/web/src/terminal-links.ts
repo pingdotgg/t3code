@@ -54,9 +54,9 @@ const FILE_PATH_PATTERN = new RegExp(
 // Its first segment keeps ' or ’ between letters or digits, as a bare path does. A name or first
 // folder may end in the `(1)` or `[draft]` that makes ls quote it, as in `'Project (1)/Report.pdf'`.
 const QUOTED_CHAR = /(?:[\p{L}\p{M}\p{N}._ -]|(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}]))/u.source;
-const QUOTED_SUFFIX = /(?:\([\p{L}\p{M}\p{N} _-]*\)|\[[\p{L}\p{M}\p{N} _-]*\])?/u.source;
+const QUOTED_SUFFIX = /(?:\([\p{L}\p{M}\p{N} _-]*\)|\[[\p{L}\p{M}\p{N} _-]*\])/u.source;
 const QUOTED_PATH_CONTENT_PATTERN = new RegExp(
-  String.raw`^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|${QUOTED_CHAR}+${QUOTED_SUFFIX}[\\/])[^\r\n]*|${QUOTED_CHAR}+${QUOTED_SUFFIX}\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$`,
+  String.raw`^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|${QUOTED_CHAR}+${QUOTED_SUFFIX}?[\\/])[^\r\n]*|${QUOTED_CHAR}+(?:${QUOTED_SUFFIX}(?:\.[\p{L}\p{M}\p{N}_-]+)*)?\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$`,
   "u",
 );
 const POSITION_AFTER_QUOTE_PATTERN = /(?::\d+){0,2}/uy;
