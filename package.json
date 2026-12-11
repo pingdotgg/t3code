@@ -67,7 +67,7 @@
   },
   "devDependencies": {
     "@coderabbitai/config": "1.2.0",
-    "@effect/tsgo": "0.67.1",
+    "@effect/tsgo": "0.76.2",
     "@shadcn/lint": "0.1.5",
     "@types/node": "catalog:",
     "knip": "6.53.0",

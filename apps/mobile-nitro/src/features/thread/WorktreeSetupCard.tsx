@@ -284,8 +284,8 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps) {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
-        marginLeft: 8,
+        gap: 4,
+        flexShrink: 1,
         paddingLeft: 8,
         paddingRight: 8,
         paddingTop: 4,
@@ -294,8 +294,15 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps) {
       }}
       style={{ borderColor: theme.border, cornerRadius: 999 }}
     >
-      <ActivityIndicator />
-      <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+      <ActivityIndicator layout={{ width: 12, height: 12 }} />
+      <Text
+        fontSize={12}
+        lineHeight={16}
+        color={theme.secondary}
+        numberOfLines={1}
+        layout={{ flexShrink: 1 }}
+        iosRenderer="label"
+      >
         {m(msg("Background setup"))}
       </Text>
     </Pressable>
