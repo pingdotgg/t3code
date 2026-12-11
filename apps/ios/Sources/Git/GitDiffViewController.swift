@@ -233,6 +233,9 @@ final class GitDiffViewController: UITableViewController {
 
     private func menuActions() -> [UIMenuElement] {
         var actions: [UIMenuElement] = []
+        if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
+            actions.append(action)
+        }
         if canSelectLines, files.contains(where: { $0.lines.contains { $0.number != nil } }) {
             actions.append(selectLines())
         }

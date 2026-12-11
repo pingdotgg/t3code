@@ -808,7 +808,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return "\(machine) · \(folder)"
     }
 
-    private var fileIdentity: String { "\(machine) · \(fileLocation) · \(checkoutName)/\(displayPath)" }
+    private var fileIdentity: String {
+        let location = fileLocation
+        let file = displayPath
+        if WorkspaceFiles.isAbsolute(file) { return "\(machine) · \(file)" }
+        let root = checkoutName
+        return location == root ? "\(machine) · \(root)/\(file)" : "\(machine) · \(location) · \(root)/\(file)"
+    }
 
     private var savePolicy: FileEdits.SavePolicy {
         FileEdits.savePolicy(environment: files.environment.id, cwd: files.cwd, path: path)

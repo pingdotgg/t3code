@@ -244,12 +244,15 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     func updateCloseButton() {
-        guard let file = topViewController, file is SourceFileViewController || file is FileComparisonViewController,
-              let window = viewIfLoaded?.window, let close = file.navigationItem.leftBarButtonItem,
+        guard let page = topViewController,
+              page is SourceFileViewController || page is FileComparisonViewController || page is GitDiffViewController,
+              let window = viewIfLoaded?.window, let close = page.navigationItem.leftBarButtonItem,
               close.accessibilityIdentifier == "tools.close" else { return }
-        // Keep Close in the filename menu when Back already takes a slot.
+        // Keep Close in the file or diff menu when Back already takes a slot.
         let narrow = view.bounds.width < 560 || window.traitCollection.horizontalSizeClass == .compact
-        let compact = narrow && viewControllers.count > 1 && file.navigationItem.titleMenuProvider != nil
+        let hasMenu = page.navigationItem.titleMenuProvider != nil
+            || (page is GitDiffViewController && page.navigationItem.rightBarButtonItem?.menu != nil)
+        let compact = narrow && viewControllers.count > 1 && hasMenu
         if close.isHidden != compact { close.isHidden = compact }
     }
 

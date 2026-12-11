@@ -553,8 +553,8 @@ final class GitViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
         row(at: indexPath).action?()
+        tableView.deselectRow(at: indexPath, animated: true)
     }
 }
 
@@ -616,13 +616,12 @@ extension GitViewController {
         }
         if canSwitch { add(String(localized: "Branches and worktrees…")) { self.chooseBranch() } }
         sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        if let path = tableView.indexPathForSelectedRow,
-            let cell = tableView.cellForRow(at: path)
-        {
-            sheet.popoverPresentationController?.sourceView = cell
-            sheet.popoverPresentationController?.sourceRect = cell.bounds
-        } else {
-            sheet.popoverPresentationController?.sourceView = view
+        if let popover = sheet.popoverPresentationController {
+            // Using the whole table as the source leaves no room for actions on the cover.
+            popover.sourceView = tableView
+            popover.sourceRect = tableView.indexPathForSelectedRow.map(tableView.rectForRow(at:))
+                ?? CGRect(x: tableView.bounds.midX, y: tableView.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = [.up, .down]
         }
         present(sheet, animated: true)
     }
@@ -646,7 +645,7 @@ extension GitViewController {
             guard let self, canSwitch, self.cwd == cwd, self.threadID == threadID else { return }
             run(String(localized: "Changing checkout…")) { try await self.changeCheckout(choice, threadID: threadID) }
         }
-        present(UINavigationController(rootViewController: picker), animated: true)
+        presentPicker(picker)
     }
 
     private func changeCheckout(_ choice: GitBranchChoice, threadID: String?) async throws -> String {
@@ -711,7 +710,13 @@ extension GitViewController {
             failedCommit = (branch, draft)
             runGitAction(action.rawValue, branch: branch, draft: draft)
         }
-        present(UINavigationController(rootViewController: picker), animated: true)
+        presentPicker(picker)
+    }
+
+    private func presentPicker(_ picker: UIViewController) {
+        let nav = UINavigationController(rootViewController: picker)
+        (navigationController as? ThreadTools)?.placeSheet(nav)
+        present(nav, animated: true)
     }
 
     private func runGitAction(_ action: String, branch: String?, draft: GitCommitDraft? = nil) {
