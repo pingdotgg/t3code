@@ -536,6 +536,7 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
+  threadsGenerateSnippetTitle: "threads.generateSnippetTitle",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
   shellOpenInEditor: "shell.openInEditor",
@@ -1847,6 +1848,16 @@ export const ThreadWorkspaceDestination = Schema.Union([
 ]);
 export type ThreadWorkspaceDestination = typeof ThreadWorkspaceDestination.Type;
 
+const WsThreadsGenerateSnippetTitleRpc = Rpc.make(WS_METHODS.threadsGenerateSnippetTitle, {
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    text: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+    heading: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  }),
+  success: Schema.Struct({ title: TrimmedNonEmptyString }),
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
   payload: Schema.Struct({
     threadId: ThreadId,
@@ -2930,6 +2941,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsEnsureScratchRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
+  WsThreadsGenerateSnippetTitleRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,

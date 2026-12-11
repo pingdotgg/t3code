@@ -38,6 +38,7 @@ export type AssistantCitationSpeechTarget = {
 
 export function AssistantCitationCommentEditor({
   citation,
+  footerStart,
   inputRef,
   speechTarget,
   onSubmit,
@@ -48,6 +49,7 @@ export function AssistantCitationCommentEditor({
   editorRef,
 }: {
   citation: AssistantCitation;
+  footerStart?: import("react").ReactNode;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   speechTarget?: AssistantCitationSpeechTarget | undefined;
   onSubmit: (comment: string) => boolean;
@@ -213,6 +215,9 @@ export function AssistantCitationCommentEditor({
             <T>Discard your comment?</T>
           </p>
         ) : null}
+        {!confirmingDiscard && footerStart ? (
+          <div className="me-auto min-w-0 flex-1">{footerStart}</div>
+        ) : null}
         <TextFieldSpeechControls speech={speech} />
         {/* Wrap as a pair so the recording pill never pushes Save alone onto a new row under Cancel. */}
         {confirmingDiscard ? (
@@ -239,7 +244,9 @@ export function AssistantCitationCommentEditor({
             <Button
               size="xs"
               disabled={speech.preparing || (commentTooLong && !speech.blocksSubmission)}
-              onPointerDown={(event) => event.preventDefault()}
+              onPointerDown={(event) => {
+                if (!footerStart) event.preventDefault();
+              }}
               onClick={submit}
             >
               {commentTooLong

@@ -104,7 +104,7 @@ it("clears the sent prompt when an empty citation comment sends it", async () =>
 
 it("keeps the following word whole when typing after a citation saved mid-text", async () => {
   const editorRef = createRef<ComposerPromptEditorHandle>();
-  const promptMidText = `See ${serializeAssistantCitation(citation)} world`;
+  const promptMidText = `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "n"))} world`;
   await using screen = await render(
     <Composer question={false} editorRef={editorRef} initialPrompt={promptMidText} />,
   );
@@ -122,7 +122,8 @@ it("keeps the following word whole when typing after a citation saved mid-text",
   );
   const comment = page.getByLabelText("Comment on selected text");
   await expect.element(comment).toHaveFocus();
-  await userEvent.keyboard("note{Enter}");
+  await expect.element(comment).toHaveValue("n");
+  await userEvent.keyboard("ote{Enter}");
   await expect.element(comment).not.toBeInTheDocument();
   await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   await userEvent.keyboard("x");

@@ -31,7 +31,8 @@ export function observeAssistantCitationCommentSource({
   onUnavailable: () => void;
 }): () => void {
   const { source, range, viewport } = anchor;
-  const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
+  const owner = source.ownerDocument;
+  const registry = owner.defaultView?.CSS?.highlights;
   let highlight: Highlight | null = null;
   let stopped = false;
   const observer = new MutationObserver((records) => {
@@ -47,7 +48,7 @@ export function observeAssistantCitationCommentSource({
     highlight.delete(range);
     if (highlight.size === 0 && registry?.get(COMMENT_HIGHLIGHT_NAME) === highlight) {
       registry.delete(COMMENT_HIGHLIGHT_NAME);
-      document.documentElement.removeAttribute(COMMENT_HIGHLIGHT_MARKER);
+      owner.documentElement.removeAttribute(COMMENT_HIGHLIGHT_MARKER);
     }
   };
   const unavailable = () => {
@@ -84,7 +85,7 @@ export function observeAssistantCitationCommentSource({
     highlight.add(range);
     if (!existing) {
       registry.set(COMMENT_HIGHLIGHT_NAME, highlight);
-      document.documentElement.setAttribute(COMMENT_HIGHLIGHT_MARKER, "");
+      owner.documentElement.setAttribute(COMMENT_HIGHLIGHT_MARKER, "");
     }
   }
   observer.observe(viewport, { childList: true, subtree: true, characterData: true });

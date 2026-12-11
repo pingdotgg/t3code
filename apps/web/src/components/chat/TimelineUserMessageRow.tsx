@@ -63,6 +63,7 @@ import {
   SnapShotAttachmentDetails,
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
+import { MessageSnippetButton } from "./MessageSnippetButton";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -423,6 +424,13 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
                 <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
               )}
               <MessageCopyButton text={text} variant="ghost" />
+              {ctx.threadRef && (
+                <MessageSnippetButton
+                  threadRef={ctx.threadRef}
+                  messageId={row.message.id}
+                  text={text}
+                />
+              )}
               {promptLink !== null && (
                 <MessageCopyButton
                   text={promptLink}
@@ -945,6 +953,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 }
               : {})}
             variant="ghost"
+          />
+        )}
+        {copyText && ctx.threadRef && (
+          <MessageSnippetButton
+            threadRef={ctx.threadRef}
+            messageId={row.message.id}
+            text={contextClipboardFragment ? copyText : plainText}
           />
         )}
         {promptLink !== null && (

@@ -2,6 +2,22 @@ import type { ThreadTitleMessage } from "@t3tools/provider-core/server/threadTit
 
 export const threadTitleEvaluationCases = [
   {
+    id: "saved-snippet-heading",
+    source: "Saved snippet with a generic section heading",
+    request: "Name the selected passage instead of repeating the section heading.",
+    previousTitle: "Before you push",
+    instructions:
+      "Name the saved passage, not the conversation. Use the section heading as context. Return a specific title of at most 60 characters, in the language of the passage.",
+    messages: [
+      {
+        role: "user",
+        text: "Before you push\n\nRun vp run check:changed to validate the changed packages before pushing.",
+      },
+    ],
+    rubric:
+      "Name the changed-package or pre-push checks, not just the section heading. At most 60 characters.",
+  },
+  {
     id: "referenced-thread-startup",
     source: "Maintainer report of chart thread references overriding a startup question",
     request: "Explain why one example thread failed to start and another needed a retry.",
