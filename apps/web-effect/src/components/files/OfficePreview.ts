@@ -1,6 +1,7 @@
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -391,7 +392,7 @@ export class OpenOffice extends Command.Service<OpenOffice>()("t3/files/OpenOffi
  * A request of the open file. The worker renders only the newest chapter it was asked for, so
  * a newer request of the same kind replaces a waiting one.
  */
-class AskOffice extends Command.Service<AskOffice>()("t3/files/AskOffice", {
+export class AskOffice extends Command.Service<AskOffice>()("t3/files/AskOffice", {
   args: { kind: Schema.Literals(["unlock", "epub-page", "sheet-page"]), request: WorkerRequest },
   success: Schema.Union([OfficePreviewMessage, Component.Noop]),
   mode: "switch",
@@ -671,6 +672,7 @@ export const OfficePreviewNoDeps = Html.component({
       ].sort((a, b) => a.index - b.index);
       const optionValue = (option: EpubLocation) => `${option.index}#${option.anchor ?? ""}`;
       const selected = selectedContentsOption(options, model.location);
+      const title = selected?.title;
       const previous = book.chapters.findLastIndex((item, i) => i < index && item.linear);
       const next = book.chapters.findIndex((item, i) => i > index && item.linear);
       const narration =
@@ -695,6 +697,7 @@ export const OfficePreviewNoDeps = Html.component({
                     label: m(msg({ context: "noun, book chapter picker" })`Chapter`),
                     value: selected === undefined ? `${index}#` : optionValue(selected),
                     size: "compact",
+                    dir: title && hasRightToLeftLetter(title) ? textDirection(title) : undefined,
                     options: [
                       ...(selected === undefined
                         ? [{ value: `${index}#`, label: chapterLabel(index) }]

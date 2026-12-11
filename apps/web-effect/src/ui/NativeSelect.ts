@@ -20,7 +20,7 @@ const SIZES: Record<InputSize, string> = {
 };
 
 const CHEVRON =
-  "appearance-none native-select-chevron bg-[length:12px] bg-[position:right_0.5rem_center] bg-no-repeat";
+  "appearance-none native-select-chevron bg-[length:12px] bg-[position:right_0.5rem_center] rtl:bg-[position:left_0.5rem_center] bg-no-repeat";
 
 /**
  * A native `<select>` drawn like the inputs, for forms where a full `Select` popup is more than
@@ -36,10 +36,12 @@ export const NativeSelect = <M, V extends string>(
     readonly size?: InputSize | undefined;
     readonly width?: FieldWidth | undefined;
     readonly disabled?: boolean | undefined;
+    readonly dir?: "ltr" | "rtl" | undefined;
   },
 ) =>
   h.select
     .attr("aria-label", options.label)
+    .attr("dir", options.dir)
     .attr("data-slot", "select")
     .disabled(options.disabled ?? false)
     .class(
