@@ -1,4 +1,5 @@
 import type { SpeechBenchmarkTier } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 import { recommendSpeechModels } from "@t3tools/shared/speech";
 
 import type { CoreSpeechModel } from "../../domain/settings/CoreSettingsDomain.ts";
@@ -83,18 +84,18 @@ export function orderSpeechLanguages(
   );
 }
 
-/** The languages whose code or name in the UI locale holds the search, in either Unicode form. */
+/** The languages whose code or name in the UI locale holds the search, accents optional. */
 export function searchSpeechLanguages(
   languages: ReadonlyArray<string>,
   search: string,
   locale = "en",
 ): ReadonlyArray<string> {
-  const needle = search.trim().normalize("NFC").toLocaleLowerCase();
+  const needle = foldSearchText(search.trim());
   if (!needle) return languages;
   return languages.filter(
     (code) =>
-      code.includes(needle) ||
-      languageLabel(code, locale).normalize("NFC").toLocaleLowerCase().includes(needle),
+      code.toLowerCase().includes(needle) ||
+      foldSearchText(languageLabel(code, locale)).includes(needle),
   );
 }
 

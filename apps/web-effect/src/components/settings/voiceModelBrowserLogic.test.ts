@@ -112,6 +112,7 @@ describe("Voice model browser, as apps/web's", () => {
   it("finds French with decomposed accents in the language search", () => {
     assert.deepStrictEqual(searchSpeechLanguages(["de", "en", "fr"], "français", "fr"), ["fr"]);
     assert.deepStrictEqual(searchSpeechLanguages(["de", "fr"], " ", "fr"), ["de", "fr"]);
+    assert.deepStrictEqual(searchSpeechLanguages(["de", "en", "fr"], "francais", "fr"), ["fr"]);
   });
 });
 
