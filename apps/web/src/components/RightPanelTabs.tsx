@@ -1835,7 +1835,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                     }
                     label={
                       addSurfaceShortcutLabel
-                        ? `${gt`Add panel surface`} · ${addSurfaceShortcutLabel}`
+                        ? gt`Add panel surface (${{ shortcut: addSurfaceShortcutLabel }})`
                         : gt`Add panel surface`
                     }
                     side="bottom"
