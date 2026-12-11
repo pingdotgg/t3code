@@ -28,7 +28,7 @@ export function ComposerBannerDrawer({
         aria-expanded={expanded}
         aria-controls={id}
         onClick={() => setExpanded(!expanded)}
-        className={`absolute left-1/2 z-10 flex w-16 -translate-x-1/2 cursor-pointer justify-center rounded-full text-muted-foreground transition-opacity focus-visible:outline-ring motion-reduce:transition-none ${expanded ? "-top-5 h-7 items-start pt-1 opacity-0 group-hover/banner:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100" : "bottom-[calc(1rem+1px)] h-6 items-end"}`}
+        className={`absolute left-1/2 z-10 flex w-16 -translate-x-1/2 cursor-pointer justify-center rounded-full text-muted-foreground opacity-0 group-hover/banner:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity focus-visible:outline-ring motion-reduce:transition-none ${expanded ? "-top-5 h-7 items-start pt-1" : "bottom-[calc(1rem+1px)] h-6 items-end"}`}
       >
         <span className="flex h-3.5 w-11 items-center justify-center rounded-full border border-border bg-card">
           <Chevron className="size-3" />
