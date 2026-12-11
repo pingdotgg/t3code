@@ -6,6 +6,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { msg, select, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -1344,6 +1345,7 @@ export function PullRequestDetailHeader(
                   "min-w-0 flex-1 truncate text-base font-semibold leading-snug text-foreground",
                 )
                 .attr("title", model.savingTitle ?? detail.title)
+                .attr("dir", textDirection(model.savingTitle ?? detail.title))
                 .children(model.savingTitle ?? detail.title),
               canEditPr
                 ? Button(h, {
