@@ -15838,7 +15838,11 @@
   "27c561953cf60eb0": "Não foi possível carregar as threads arquivadas",
   "e15dec65e9af7991": "Nenhuma thread arquivada",
   "d0091af66f464127": "Verificando os ambientes conectados.",
-  "733f2678bd120c7e": "As threads arquivadas aparecerão aqui.",
+  "8236217d6803a116": "As threads que você arquiva continuam pesquisáveis aqui e podem ser restauradas a qualquer momento.",
+  "478049513e5dde48": "Arquive uma thread",
+  "f0e943bdf993c7da": "Pelo menu dela na barra lateral.",
+  "96e36e0333af5535": "Threads concluídas",
+  "ce399c8daf2eb57c": "Removida de Concluídas.",
   "5792186af998d39a": [
     "Arquivada ",
     {
