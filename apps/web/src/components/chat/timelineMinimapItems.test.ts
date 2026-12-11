@@ -56,4 +56,13 @@ describe("resolveTimelineMinimapPreview", () => {
     expect(preview?.userText).toBe("Run the tests first.");
     expect(preview?.assistantText).toBe("Done. The cache is cold. [!TIP] Keep this.");
   });
+  it("runs the text inside inline HTML together, as the reply shows it", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "Press <kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd>, then <b>`vp test`.</b>",
+    });
+    expect(preview?.assistantText).toBe("Press Ctrl+C, then vp test.");
+  });
 });
