@@ -1,4 +1,4 @@
-import { Command, Component, UiSchema, type View } from "effect/ui";
+import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -16,6 +16,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { Building, Check, Ellipsis, Globe, Plus, Terminal, X } from "lucide";
 
@@ -92,6 +93,8 @@ const Form = Schema.Struct({
   attempted: Schema.Boolean,
   saving: Schema.Boolean,
   failure: Schema.NullOr(Schema.String),
+  /** The edited server went away while this was open; a replacement with its name isn't it. */
+  removed: Schema.Boolean,
 });
 type Form = typeof Form.Type;
 
@@ -121,6 +124,7 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   PressedSubmitForm: {},
   ClosedForm: {},
   CompletedSaveForm: { error: Schema.NullOr(Schema.String) },
+  NoticedEditedServerRemoved: { name: Schema.String },
   CheckedSignInNext: { server: Schema.NullOr(Schema.String) },
   PressedSignIn: { server: Schema.String },
   StartedSignIn: { server: Schema.String, url: Schema.String },
@@ -294,9 +298,10 @@ const updateVariable = (
 const takenNames = (form: Form, configs: McpServerSettings["configs"]) =>
   new Set(Object.keys(configs).filter((name) => form.kind !== "edit" || name !== form.name));
 
-// Another client or an agent can remove the server while this is open, and saving would add it back.
+// Another client or an agent can remove the server while this is open, and saving would add it
+// back. Once gone it stays gone, so a replacement with the same name is never overwritten.
 const removedWhileEditing = (form: Form, configs: McpServerSettings["configs"]) =>
-  form.kind === "edit" && !Object.hasOwn(configs, form.name);
+  form.kind === "edit" && (form.removed || !Object.hasOwn(configs, form.name));
 
 const agentServerKey = (server: AgentMcpServer) =>
   `${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`;
@@ -1106,6 +1111,21 @@ export const ToolsSettings = Html.component({
   reads: { i18n: I18n },
 })
   .make({
+    subscriptions: ({ model, queries }) => {
+      const form = model.form;
+      const configs = Option.getOrNull(AsyncResult.value(queries.settings))?.configs;
+      return [
+        form !== null &&
+          form.kind === "edit" &&
+          !form.removed &&
+          configs !== undefined &&
+          !Object.hasOwn(configs, form.name) &&
+          Subscription.make(
+            `edited-server-removed:${form.name}`,
+            Stream.succeed(ToolsSettingsMessage.NoticedEditedServerRemoved({ name: form.name })),
+          ),
+      ];
+    },
     init: () => ({
       form: null,
       signIn: null,
@@ -1127,6 +1147,7 @@ export const ToolsSettings = Html.component({
             attempted: false,
             saving: false,
             failure: null,
+            removed: false,
           },
         }),
       PressedImport: ($, { key }) => {
@@ -1145,6 +1166,7 @@ export const ToolsSettings = Html.component({
             attempted: false,
             saving: false,
             failure: null,
+            removed: false,
           },
         });
       },
@@ -1219,6 +1241,13 @@ export const ToolsSettings = Html.component({
         );
       },
       ClosedForm: ($) => $.evolve({ form: null }),
+      NoticedEditedServerRemoved: ($, { name }) =>
+        $.evolve({
+          form: (form) =>
+            form !== null && form.kind === "edit" && form.name === name
+              ? { ...form, removed: true }
+              : form,
+        }),
       CompletedSaveForm: ($, { error }) => {
         const form = $.model.form;
         if (form === null) return $.model;
@@ -1337,6 +1366,7 @@ export const ToolsSettings = Html.component({
             attempted: false,
             saving: false,
             failure: null,
+            removed: false,
           },
         });
       },
