@@ -345,9 +345,10 @@ async function shutdown(exitCode) {
   process.exit(exitCode);
 }
 
-startWatchers();
+// Watchers start after the startup cleanup, so a rebuild's cleanup can't overlap it and kill the app it launched.
 await terminateDevApps();
 startApp();
+startWatchers();
 
 process.once("SIGINT", () => {
   void shutdown(130);

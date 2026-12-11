@@ -9,6 +9,7 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import { afterAll, beforeEach, vi } from "vite-plus/test";
 
@@ -223,8 +224,12 @@ describe("DesktopClerk", () => {
           listeners.set(eventName, listener);
         }),
     } as unknown as ElectronApp.ElectronApp["Service"];
+    let windowLookups = 0;
     const electronWindow = {
-      currentMainOrFirst: Effect.succeedSome(window),
+      currentMainOrFirst: Effect.sync(() => {
+        windowLookups += 1;
+        return Option.some(window);
+      }),
       reveal: (value: unknown) =>
         Effect.sync(() => {
           reveals += 1;
@@ -236,11 +241,12 @@ describe("DesktopClerk", () => {
       const clerk = yield* DesktopClerk.DesktopClerk;
       yield* clerk.configure;
 
+      // The supervised launch is dispatched first, so any lookup it started runs before the
+      // plain launch's reveal resolves.
       listeners.get("second-instance")!({}, ["t3", "--t3code-dev-supervised"]);
       listeners.get("second-instance")!({}, ["t3"]);
       yield* Effect.promise(() => revealed.promise);
-      // Let any reveal the supervised launch queued run before counting.
-      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+      assert.equal(windowLookups, 1);
       assert.equal(reveals, 1);
     }).pipe(
       Effect.scoped,
