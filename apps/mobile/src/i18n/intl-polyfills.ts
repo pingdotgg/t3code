@@ -49,7 +49,8 @@ Intl.PluralRules.prototype.select = function (this: Intl.PluralRules, value: num
 // Hermes on Android builds a fresh collator across JNI for every localeCompare, so sorting a few
 // hundred labels took a quarter second; one shared collator compares the same way ~17x faster.
 if (Platform.OS === "android") {
-  const collator = new Intl.Collator();
+  // Created on first use: building it crosses JNI, which launch need not wait on.
+  let collator: Intl.Collator | undefined;
   const localeCompare = String.prototype.localeCompare;
   String.prototype.localeCompare = function (
     this: string,
@@ -58,7 +59,7 @@ if (Platform.OS === "android") {
     options?: Intl.CollatorOptions,
   ) {
     return locales === undefined && options === undefined
-      ? collator.compare(this, that)
+      ? (collator ??= new Intl.Collator()).compare(this, that)
       : localeCompare.call(this, that, locales, options);
   };
 

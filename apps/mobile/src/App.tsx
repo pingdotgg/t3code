@@ -24,7 +24,8 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
-import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
+import { ThreadArrangementSheet } from "./features/threads/ThreadArrangementSheet";
+import { threadArrangementOpenAtom } from "./state/thread-order";
 import * as Dialog from "./components/ui/Dialog";
 import { useAuth } from "@clerk/expo";
 import { environmentCatalog } from "./connection/catalog";
@@ -349,6 +350,14 @@ function QuickActionsLanguage() {
     republishAppShortcuts();
   }, [locale]);
   return null;
+}
+
+/** Lives outside the sheet's module so launch does not load the sheet until it opens. */
+function ThreadArrangementHost() {
+  const open = useAtomValue(threadArrangementOpenAtom);
+  return open ? (
+    <ThreadArrangementSheet onClose={() => appAtomRegistry.set(threadArrangementOpenAtom, false)} />
+  ) : null;
 }
 
 export default function App() {
