@@ -54,9 +54,11 @@ const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 const CitationJumpBody = memo(function CitationJumpBody({
   citation,
   hasTitle,
+  wrap = false,
 }: {
   readonly citation: AssistantCitation;
   readonly hasTitle: boolean;
+  readonly wrap?: boolean;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -89,7 +91,9 @@ const CitationJumpBody = memo(function CitationJumpBody({
           </span>
           <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
             <CornerDownRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="truncate">{comment}</span>
+            <span className={wrap ? "whitespace-pre-wrap break-words min-w-0" : "truncate"}>
+              {comment}
+            </span>
           </span>
         </>
       ) : (
@@ -273,7 +277,7 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
                     <XIcon />
                   </Button>
                 </div>
-                <CitationJumpBody citation={citation} hasTitle />
+                <CitationJumpBody citation={citation} hasTitle wrap />
               </article>
             ))}
           </div>

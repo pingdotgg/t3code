@@ -435,9 +435,13 @@ export function AssistantSelectionToolbar({
                 ? saveSnippet
                 : (comment) => {
                     if (!editor) return false;
-                    usePassageFeedbackStore
+                    const saved = usePassageFeedbackStore
                       .getState()
                       .save(withAssistantCitationComment(selection.citation, comment), editor);
+                    if (!saved) {
+                      toastManager.add({ type: "error", title: gt`Could not save feedback` });
+                      return false;
+                    }
                     view.getSelection()?.removeAllRanges();
                     dismiss();
                     return true;
