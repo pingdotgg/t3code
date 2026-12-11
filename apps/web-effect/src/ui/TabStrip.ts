@@ -23,6 +23,8 @@ import * as Tooltip from "./Tooltip.ts";
 export interface TabStripTab<M> {
   readonly id: string;
   readonly title: string;
+  /** The tab's accessible name where it says more than the title, such as "Explorer, running". */
+  readonly label?: string | undefined;
   readonly icon?: View.Input<M> | undefined;
   readonly closable?: boolean | undefined;
   /** Shows a dot in the close slot that becomes the close button on hover. */
@@ -324,6 +326,7 @@ export const TabStrip = <M>(
                         tabs
                           .tab({
                             element: trigger(h.button)
+                              .attr("aria-label", tab.label)
                               .class(
                                 "flex min-w-0 cursor-pointer items-center gap-1 outline-none focus-visible:underline disabled:cursor-default disabled:opacity-64",
                                 // The whole panel tab is its hit area, as apps/web's RightPanelTab.

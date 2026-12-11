@@ -219,26 +219,30 @@ describe("DiffView browser tab favicon", () => {
 });
 
 describe("DiffView Subagents tab", () => {
-  it.effect("marks the tab while a subagent asks for approval, as apps/web (#49751)", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(DiffViewNoDeps, { ...props, subagents: true });
-      s.shared(RightPanelStore, emptyStore("rightPanel"))
-        .given((model) => ({
-          ...model,
-          surfaces: [
-            { id: "subagents", kind: "subagents", path: "", revealLine: 0 },
-            { id: "diff", kind: "diff", path: "", revealLine: 0 },
-          ],
-          activeId: "diff",
-          subagents: { available: true, tab: "approval", key: null, activeKey: null },
-        }))
-        .keepPending("config")
-        .keepPending("diffContext")
-        .expectMount(resizeDrag)
-        .expectMount(TrackFullscreen({}))
-        // The tab's icon carries the dot, beside its button.
-        .expect(Locator.className("bg-info"))
-        .toHaveCount(1);
-    }),
+  it.effect(
+    "marks the tab while a subagent asks for approval and says so in its name, as apps/web (#49751)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(DiffViewNoDeps, { ...props, subagents: true });
+        s.shared(RightPanelStore, emptyStore("rightPanel"))
+          .given((model) => ({
+            ...model,
+            surfaces: [
+              { id: "subagents", kind: "subagents", path: "", revealLine: 0 },
+              { id: "diff", kind: "diff", path: "", revealLine: 0 },
+            ],
+            activeId: "diff",
+            subagents: { available: true, tab: "approval", key: null, activeKey: null },
+          }))
+          .keepPending("config")
+          .keepPending("diffContext")
+          .expectMount(resizeDrag)
+          .expectMount(TrackFullscreen({}))
+          // The tab's icon carries the dot, beside its button.
+          .expect(Locator.className("bg-info"))
+          .toHaveCount(1)
+          .expect(Locator.attr("aria-label", "Subagents, needs approval"))
+          .toExist();
+      }),
   );
 });

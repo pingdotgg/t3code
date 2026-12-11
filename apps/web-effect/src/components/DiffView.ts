@@ -2467,6 +2467,28 @@ export const DiffViewNoDeps = Html.component({
         }
       }
     };
+    // apps/web RightPanelTab: a side chat's or the Subagents tab's dot, said in its name.
+    const tabState = (surface: Surface) => {
+      if (surface.kind === "thread") return model.sideChatTabs[surface.id]?.state ?? null;
+      if (surface.kind !== "subagents" || model.subagents.tab === null) return null;
+      return model.subagents.tab === "approval"
+        ? "needs approval"
+        : model.subagents.tab === "user_input"
+          ? "needs input"
+          : "running";
+    };
+    const tabLabel = (surface: Surface) => {
+      const state = tabState(surface);
+      if (state === null) return undefined;
+      const title = tabTitle(surface);
+      const label =
+        state === "needs approval"
+          ? m(msg("needs approval"))
+          : state === "needs input"
+            ? m(msg("needs input"))
+            : m(msg({ context: "side chat status" })`running`);
+      return m(msg`${{ title }}, ${{ state: label }}`);
+    };
     const tabTitle = (surface: Surface) =>
       surface.kind === "thread"
         ? (model.sideChatTabs[surface.id]?.title ?? m(msg("Side chat")))
@@ -2655,6 +2677,7 @@ export const DiffViewNoDeps = Html.component({
                 tabs: shown.map((surface) => ({
                   id: surface.id,
                   title: tabTitle(surface),
+                  label: tabLabel(surface),
                   icon: surfaceIcon(surface),
                   closable: true,
                   hint:
