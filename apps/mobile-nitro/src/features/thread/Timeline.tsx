@@ -887,6 +887,8 @@ function tail(text: string): string {
 function DetailText(props: {
   readonly text: string;
   readonly tone?: "muted" | "foreground" | "danger";
+  /** A patch is read from its first hunk; only output keeps just its tail. */
+  readonly whole?: boolean;
 }) {
   const theme = useTheme();
   const color =
@@ -897,7 +899,7 @@ function DetailText(props: {
         : theme.muted;
   return (
     <Text fontSize={12} lineHeight={17} color={color}>
-      {tail(props.text)}
+      {props.whole ? props.text : tail(props.text)}
     </Text>
   );
 }
@@ -1018,7 +1020,7 @@ function WorkRowDetail(props: {
               </Text>
             </View>
           ) : null}
-          {fileChangeDiff ? <DetailText text={fileChangeDiff} tone="foreground" /> : null}
+          {fileChangeDiff ? <DetailText text={fileChangeDiff} tone="foreground" whole /> : null}
         </>
       ) : null}
       {fullDetail ? <DetailText text={fullDetail} /> : null}
