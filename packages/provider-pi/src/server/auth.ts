@@ -120,13 +120,17 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
       PI_ACCOUNT_LOGINS,
       (login) =>
         check(login.id).pipe(
+          // Pi prints `invalid` when it cannot read its credentials, which proves nothing is gone.
+          Effect.map(
+            Option.filter((check) => check.status === "ready" || check.status === "not_ready"),
+          ),
           Effect.flatMap((result) =>
             Option.isNone(result)
               ? Effect.fail(
                   new ProviderSetupError({
                     instanceId: options.instanceId,
                     operation: "logout",
-                    detail: `Pi could not read whether ${login.name} is signed in, so it was not signed out.`,
+                    detail: `Pi could not read whether ${login.name} is signed in, so it was not signed out. Run pi auth check --provider ${login.id} to see why.`,
                   }),
                 )
               : result.value.authType === "oauth"

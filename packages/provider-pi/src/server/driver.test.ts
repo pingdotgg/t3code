@@ -254,9 +254,13 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       }),
   );
 
-  it.effect("signs out of the profile --agent-dir selects and fails when Pi cannot answer", () =>
+  it.effect.each([
+    "not json",
+    // What Pi prints when it cannot read auth.json or models.json.
+    JSON.stringify({ status: "invalid", provider: "openai-codex", reason: "invalid_state" }),
+  ])("signs out of the profile --agent-dir selects and fails when Pi answers %s", (authCheck) =>
     Effect.gen(function* () {
-      const { spawner, launches } = yield* makePiSpawner({ authCheck: "not json" });
+      const { spawner, launches } = yield* makePiSpawner({ authCheck });
       const instance = yield* create({ launchArgs: "--agent-dir /profile-b" }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
