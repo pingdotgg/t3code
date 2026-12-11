@@ -6206,68 +6206,9 @@
   "835eef455a42162d": "Disconnected here, but T3 Connect still lists it. Remove it in Account.",
   "05b23bfec4b2894d": "Sign in to T3 Connect before enabling this.",
   "36d30c17a8318d98": "This connection needs the relay configuration permission to configure T3 Connect.",
-  "4dab407e4b5bb516": "Choose a folder on the other machine.",
   "36ece9a6a959f73c": "Could not start the clone.",
   "26ae99e654c28a70": "This machine",
-  "33571d2ca388952b": "no files",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["+ ", ["count"], " file"],
-        "other": ["+ ", ["count"], " files"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Machine to add the project to",
-  "43679dd7aa6c6db3": "No machine available",
-  "6406dacecc1569d7": "Clone protocol",
-  "b704172cf66b46a4": ["Folder on ", ["machine"]],
-  "e8e0c22eaa1306d4": "Folder on the other machine",
-  "e713386e51caeebe": [["selected"], " of ", ["total"]],
-  "9af8c46d11370074": "None",
-  "cbc314e77b79f760": "All",
-  "fb0893d6d8c80398": "Search ignored files",
-  "5ca5c561a62a5daf": "Finding ignored files…",
-  "1332d1f048ab4a23": "No ignored files match.",
-  "6f7e44be914c0df1": "No ignored files to copy.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Showing the first ", ["count"], " files. Search to find the rest."],
-        "other": ["Showing the first ", ["count"], " files. Search to find the rest."]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Showing the first ", ["count"], " files."],
-        "other": ["Showing the first ", ["count"], " files."]
-      }
-    ]
-  ],
   "3d7a303d3e2151e2": "Starting…",
-  "e49538809b0d2537": ["Clone to ", ["machine"]],
-  "302c4be415537a44": "Clone to machine",
-  "db8a12ebaa37d796": "Over 1 MB",
-  "dbb08d8033f0a1a8": "Add to another machine",
-  "4ce53b9fc5d1a8ac": [
-    "Clone ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " and bring the local files git does not track."
-  ],
-  "77494a56d6315a2e": "Clone over",
-  "1c7a3992dd8e38af": "Copy ignored files",
-  "7d4bb884e519b298": "Files are copied after the clone finishes. Folders git ignores whole, like node_modules, are left out.",
   "10da7d087cc8511f": "Close",
   "68c3fc91482c027e": "Close (Esc)",
   "cfbdf75fdb0c8102": "Custom frontend",
@@ -6353,7 +6294,6 @@
     "\""
   ],
   "d4b2f7ee5a355f8b": "Workspace",
-  "52fe31800606ec22": "Add to another machine",
   "73aa44f35aa128cb": "Insight",
   "2336aeedb9bb9c14": "Note",
   "721ed4a6fdc2fd3a": "Tip",
@@ -9600,7 +9540,6 @@
   ],
   "053874d81eaeaa89": "Usage limits",
   "3cf5edff32d8b019": "Dismiss usage limits",
-  "08f979c38ed4282d": ["Using ", ["model"]],
   "895bec2dd692227a": [["provider"], " is out of usage · resets ", ["time"]],
   "617eacd73691e907": [["provider"], " is out of usage"],
   "8e06c110d8bdbf7b": ["Use ", ["model"]],
@@ -17431,7 +17370,6 @@
   "cba32673d613be50": "Off",
   "7cbf6648fc51999c": "Automatically balance load",
   "0437f14dc850d81d": [["environment"], " load preference"],
-  "a49a651079f9664d": "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference.",
   "eee9cceb562f819c": "Couldn't change this setting.",
   "d05c902c7595fac6": "Run agents on this computer. Turn off to use T3 Code only with remote environments.",
   "6dae9abc78e31699": "Turned off. Agents only run in remote environments.",
@@ -23007,5 +22945,95 @@
   "906ff163a619191c": "Use a pairing code instead",
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate script",
-  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0."
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
+  "897bd183292fee75": "Clone here",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread is moving to another machine."],
+        "other": [["count"], " threads are moving to other machines."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread moves once its turn ends."],
+        "other": [["count"], " threads move once their turns end."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread stays: no other machine available for Auto can take it."],
+        "other": [["count"], " threads stay: no other machine available for Auto can take them."]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread could not move."],
+        "other": [["count"], " threads could not move."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Moving Auto threads off ", ["machine"]],
+  "d78f8a5899b5fa86": ["Moving ", ["thread"], " to ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " stays on ", ["machine"]],
+  "867c76cfbe1c4f99": "No other machine available for Auto can take it.",
+  "cf3de2fac97e66b9": ["Using ", ["model"], " on ", ["provider"]],
+  "64e89360436e3b17": "Messages you queue go with it and run there.",
+  "ea7757dea8751393": "Public link copied",
+  "ffe2a1b67e10a9ea": "Could not copy the public link",
+  "dad4aa1a4acf21c0": ["Could not share localhost:", ["port"]],
+  "850ba6fd38377f70": "Could not stop sharing",
+  "0a06bc4362679bf2": ["Public at ", ["host"]],
+  "dae6f31022758d0d": ["Copy the public link of localhost:", ["port"]],
+  "37081c858d970959": ["Stop sharing localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Share localhost:", ["port"], " publicly"],
+  "56165ac6a361e78b": "Copy public link",
+  "7bb29b555038c859": "Share publicly through NetBird, until the server stops",
+  "08f17fda8df39e08": [
+    "Public at ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Click to stop sharing."
+  ],
+  "90b17f20363bfb5f": "Could not hand the thread back to Auto balance",
+  "baef6ea15dbe8221": "Could not pin the thread to this machine",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
+  "434efb7f70521f75": ["Use ", ["environment"], " for Auto machine selection"],
+  "a0c7af8a419328b4": "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference. Turning a machine's switch off makes it manual only and moves the threads Auto started there to another machine; threads you started there yourself stay.",
+  "b34bb790e2673ed6": "Profile",
+  "9da6536d88c81f79": "Add profile",
+  "f22bb8631f47ffde": "The selected environments have different profiles. Saving replaces them all with the profiles shown here.",
+  "0bc83b390a8f41f5": "Threads in a profile run on its first account with usage left and move to the next one when it runs out. Each environment schedules its own threads.",
+  "39937882067f12f9": ["Delete profile ", ["profile"]],
+  "970b485c0df86bbd": "Profile name",
+  "6e183ae25789105c": "Pick a profile in the model picker, or pass it to a delegated task.",
+  "7e467df0d3bba2de": "Tried from the top. A profile in the list stands for its own providers at that place. Profiles cannot list each other in a loop.",
+  "88ce0bd78f578838": ["Open profile ", ["profile"]],
+  "a68895c86816f620": ["Account ", ["position"]],
+  "7eeff150da8f7623": ["Move account ", ["position"], " up"],
+  "9b8f90bcd32e99fd": ["Move account ", ["position"], " down"],
+  "50b71ec6e1ff3c06": ["Remove account ", ["position"]],
+  "d3e45c2eafa4337b": ["Use account ", ["position"]],
+  "1e765590279b89b4": "Add a provider",
+  "02e2a7c04488e413": "No profiles yet",
+  "c1686e1830394685": "Profiles",
+  "95b9b6a1920371ac": "Placement profiles",
+  "2e6eb08ec0f16c16": "accounts order usage limit switch move quota scheduler rotate",
+  "d77588ea7765c64b": ["Could not clone to ", ["machine"], "; sending here"]
 }

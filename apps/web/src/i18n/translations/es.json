@@ -6332,72 +6332,9 @@
   "835eef455a42162d": "Desconectado aquí, pero T3 Connect aún lo muestra. Quítalo en Cuenta.",
   "05b23bfec4b2894d": "Inicia sesión en T3 Connect antes de activar esto.",
   "36d30c17a8318d98": "Esta conexión necesita permiso para configurar el relé antes de configurar T3 Connect.",
-  "4dab407e4b5bb516": "Elige una carpeta en la otra máquina.",
   "36ece9a6a959f73c": "No se pudo iniciar la clonación.",
   "26ae99e654c28a70": "Esta máquina",
-  "33571d2ca388952b": "sin archivos",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["+ ", ["count"], " archivo"],
-        "other": ["+ ", ["count"], " archivos"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Máquina a la que añadir el proyecto",
-  "43679dd7aa6c6db3": "No hay ninguna máquina disponible",
-  "6406dacecc1569d7": "Protocolo de clonación",
-  "b704172cf66b46a4": ["Carpeta en ", ["machine"]],
-  "e8e0c22eaa1306d4": "Carpeta en la otra máquina",
-  "e713386e51caeebe": [["selected"], " de ", ["total"]],
-  "9af8c46d11370074": "Ninguno",
-  "cbc314e77b79f760": "Todos",
-  "fb0893d6d8c80398": "Buscar archivos ignorados",
-  "5ca5c561a62a5daf": "Buscando archivos ignorados…",
-  "1332d1f048ab4a23": "Ningún archivo ignorado coincide.",
-  "6f7e44be914c0df1": "No hay archivos ignorados para copiar.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Se muestra solo ", ["count"], " archivo. Busca para encontrar el resto."],
-        "other": [
-          "Se muestran los primeros ",
-          ["count"],
-          " archivos. Busca para encontrar el resto."
-        ]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Se muestra solo ", ["count"], " archivo."],
-        "other": ["Se muestran los primeros ", ["count"], " archivos."]
-      }
-    ]
-  ],
   "3d7a303d3e2151e2": "Iniciando…",
-  "e49538809b0d2537": ["Clonar en ", ["machine"]],
-  "302c4be415537a44": "Clonar en una máquina",
-  "db8a12ebaa37d796": "Más de 1 MB",
-  "dbb08d8033f0a1a8": "Añadir a otra máquina",
-  "4ce53b9fc5d1a8ac": [
-    "Clona ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " y trae los archivos locales que git no rastrea."
-  ],
-  "77494a56d6315a2e": "Clonar por",
-  "1c7a3992dd8e38af": "Copiar archivos ignorados",
-  "7d4bb884e519b298": "Los archivos se copian cuando termina la clonación. Las carpetas que git ignora por completo, como node_modules, se omiten.",
   "10da7d087cc8511f": "Cerrar",
   "68c3fc91482c027e": "Cerrar (Esc)",
   "cfbdf75fdb0c8102": "Frontend personalizado",
@@ -6482,7 +6419,6 @@
     "\""
   ],
   "d4b2f7ee5a355f8b": "Espacio de trabajo",
-  "52fe31800606ec22": "Añadir a otra máquina",
   "73aa44f35aa128cb": "Observación",
   "2336aeedb9bb9c14": "Nota",
   "721ed4a6fdc2fd3a": "Consejo",
@@ -9755,7 +9691,6 @@
   ],
   "053874d81eaeaa89": "Límites de uso",
   "3cf5edff32d8b019": "Descartar límites de uso",
-  "08f979c38ed4282d": ["Usando ", ["model"]],
   "895bec2dd692227a": [["provider"], " se quedó sin uso · se restablece ", ["time"]],
   "617eacd73691e907": [["provider"], " se quedó sin uso"],
   "8e06c110d8bdbf7b": ["Usar ", ["model"]],
@@ -17638,7 +17573,6 @@
   "cba32673d613be50": "Desactivado",
   "7cbf6648fc51999c": "Equilibrar la carga automáticamente",
   "0437f14dc850d81d": ["Preferencia de carga de ", ["environment"]],
-  "a49a651079f9664d": "Los nuevos hilos de los proyectos compartidos empiezan en la máquina con más CPU y memoria libres, ponderado por la preferencia de cada máquina.",
   "eee9cceb562f819c": "No se pudo cambiar este ajuste.",
   "d05c902c7595fac6": "Ejecuta agentes en este equipo. Desactívalo para usar T3 Code solo con entornos remotos.",
   "6dae9abc78e31699": "Desactivado. Los agentes solo se ejecutan en entornos remotos.",
@@ -23307,5 +23241,101 @@
   "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de control",
-  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "897bd183292fee75": "Clonar aquí",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo se está moviendo a otra máquina."],
+        "other": [["count"], " hilos se están moviendo a otras máquinas."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo se moverá cuando termine su turno."],
+        "other": [["count"], " hilos se moverán cuando terminen sus turnos."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " hilo se queda: ninguna otra máquina disponible para Automático puede recibirlo."
+        ],
+        "other": [
+          ["count"],
+          " hilos se quedan: ninguna otra máquina disponible para Automático puede recibirlos."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo no se pudo mover."],
+        "other": [["count"], " hilos no se pudieron mover."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Moviendo hilos automáticos fuera de ", ["machine"]],
+  "d78f8a5899b5fa86": ["Moviendo ", ["thread"], " a ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " se queda en ", ["machine"]],
+  "867c76cfbe1c4f99": "Ninguna otra máquina disponible para Automático puede recibirlo.",
+  "cf3de2fac97e66b9": ["Usando ", ["model"], " en ", ["provider"]],
+  "64e89360436e3b17": "Los mensajes que pongas en cola se van con él y se ejecutan allí.",
+  "ea7757dea8751393": "Enlace público copiado",
+  "ffe2a1b67e10a9ea": "No se pudo copiar el enlace público",
+  "dad4aa1a4acf21c0": ["No se pudo compartir localhost:", ["port"]],
+  "850ba6fd38377f70": "No se pudo dejar de compartir",
+  "0a06bc4362679bf2": ["Público en ", ["host"]],
+  "dae6f31022758d0d": ["Copiar el enlace público de localhost:", ["port"]],
+  "37081c858d970959": ["Dejar de compartir localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Compartir localhost:", ["port"], " públicamente"],
+  "56165ac6a361e78b": "Copiar enlace público",
+  "7bb29b555038c859": "Compartir públicamente a través de NetBird hasta que el servidor se detenga",
+  "08f17fda8df39e08": [
+    "Público en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Haz clic para dejar de compartir."
+  ],
+  "90b17f20363bfb5f": "No se pudo devolver el hilo al equilibrio automático",
+  "baef6ea15dbe8221": "No se pudo fijar el hilo a esta máquina",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
+  "434efb7f70521f75": ["Usar ", ["environment"], " en la selección automática de máquina"],
+  "a0c7af8a419328b4": "Los nuevos hilos de los proyectos compartidos empiezan en la máquina con más CPU y memoria libres, ponderado por la preferencia de cada máquina. Al desactivar una máquina, pasa a ser solo manual y los hilos que Automático inició allí se mueven a otra máquina; los hilos que iniciaste tú allí se quedan.",
+  "b34bb790e2673ed6": "Perfil",
+  "9da6536d88c81f79": "Añadir perfil",
+  "f22bb8631f47ffde": "Los entornos seleccionados tienen perfiles distintos. Al guardar, todos se sustituyen por los perfiles que se muestran aquí.",
+  "0bc83b390a8f41f5": "Los hilos de un perfil se ejecutan en su primera cuenta con uso disponible y pasan a la siguiente cuando se agota. Cada entorno programa sus propios hilos.",
+  "39937882067f12f9": ["Eliminar el perfil ", ["profile"]],
+  "970b485c0df86bbd": "Nombre del perfil",
+  "6e183ae25789105c": "Elige un perfil en el selector de modelos o pásalo a una tarea delegada.",
+  "7e467df0d3bba2de": "Se prueban de arriba abajo. Un perfil de la lista representa sus propios proveedores en esa posición. Los perfiles no pueden incluirse entre sí en bucle.",
+  "88ce0bd78f578838": ["Abrir el perfil ", ["profile"]],
+  "a68895c86816f620": ["Cuenta ", ["position"]],
+  "7eeff150da8f7623": ["Subir la cuenta ", ["position"]],
+  "9b8f90bcd32e99fd": ["Bajar la cuenta ", ["position"]],
+  "50b71ec6e1ff3c06": ["Quitar la cuenta ", ["position"]],
+  "d3e45c2eafa4337b": ["Usar la cuenta ", ["position"]],
+  "1e765590279b89b4": "Añadir un proveedor",
+  "02e2a7c04488e413": "Aún no hay perfiles",
+  "c1686e1830394685": "Perfiles",
+  "95b9b6a1920371ac": "Perfiles de asignación",
+  "2e6eb08ec0f16c16": "cuentas orden uso límite cambiar mover cuota planificador rotar placement",
+  "d77588ea7765c64b": ["No se pudo clonar en ", ["machine"], "; se envía aquí"]
 }

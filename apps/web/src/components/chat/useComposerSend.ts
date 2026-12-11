@@ -1531,6 +1531,14 @@ export function useComposerSend(input: ComposerSendInput) {
     const sentDraftThreadRef = isLocalDraftThread
       ? scopeThreadRef(environmentId, threadIdForSend)
       : null;
+    // Read before the draft is finalized away: whether Auto machine selection chose this machine.
+    const sentDraftSession =
+      sentDraftThreadRef && draftId !== null
+        ? useComposerDraftStore.getState().getDraftSession(draftId)
+        : null;
+    const sentToAutoPlacedMachine =
+      sentDraftSession?.environmentSelection !== "manual" &&
+      sentDraftSession?.loadBalancedEnvironmentId === environmentId;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
     clearComposerDraftContent(composerDraftTarget);
@@ -1622,6 +1630,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
+                      ...(sentToAutoPlacedMachine ? { autoPlaced: true } : {}),
                       ...(sendGroup ? { group: sendGroup } : {}),
                     },
                   }

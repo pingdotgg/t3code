@@ -4,6 +4,7 @@ import {
   CodexSettings,
   defaultInstanceIdForDriver,
   disallowedProviderMessage,
+  isPlacementPick,
   type ManagedProviderInstance,
   type ManagedProviderLimits,
   type ManagedPolicySummary,
@@ -378,6 +379,7 @@ export function makeManagedProviders(
     selection: { readonly instanceId: ProviderInstanceId } | null | undefined,
   ) =>
     selection == null ||
+    isPlacementPick(selection) ||
     isDriverAllowed(
       settings.providerInstances[selection.instanceId]?.driver ??
         ProviderDriverKind.make(selection.instanceId),

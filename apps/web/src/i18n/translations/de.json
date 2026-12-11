@@ -6401,71 +6401,9 @@
   "835eef455a42162d": "Hier getrennt, aber T3 Connect führt sie noch. Entferne sie unter Konto.",
   "05b23bfec4b2894d": "Melde dich bei T3 Connect an, bevor du dies aktivierst.",
   "36d30c17a8318d98": "Diese Verbindung benötigt die Berechtigung zur Relay-Konfiguration, um T3 Connect einzurichten.",
-  "4dab407e4b5bb516": "Wähle einen Ordner auf dem anderen Rechner.",
   "36ece9a6a959f73c": "Das Klonen konnte nicht gestartet werden.",
   "26ae99e654c28a70": "Dieser Rechner",
-  "33571d2ca388952b": "keine Dateien",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["+ ", ["count"], " Datei"],
-        "other": ["+ ", ["count"], " Dateien"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Rechner, dem das Projekt hinzugefügt wird",
-  "43679dd7aa6c6db3": "Kein Rechner verfügbar",
-  "6406dacecc1569d7": "Klon-Protokoll",
-  "b704172cf66b46a4": ["Ordner auf ", ["machine"]],
-  "e8e0c22eaa1306d4": "Ordner auf dem anderen Rechner",
-  "e713386e51caeebe": [["selected"], " von ", ["total"]],
-  "9af8c46d11370074": "Keine",
-  "cbc314e77b79f760": "Alle",
-  "fb0893d6d8c80398": "Ignorierte Dateien durchsuchen",
-  "5ca5c561a62a5daf": "Ignorierte Dateien werden gesucht…",
-  "1332d1f048ab4a23": "Keine passenden ignorierten Dateien.",
-  "6f7e44be914c0df1": "Keine ignorierten Dateien zum Kopieren.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Die erste Datei wird angezeigt. Suche, um die übrigen zu finden.",
-        "other": [
-          "Die ersten ",
-          ["count"],
-          " Dateien werden angezeigt. Suche, um die übrigen zu finden."
-        ]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Die erste Datei wird angezeigt.",
-        "other": ["Die ersten ", ["count"], " Dateien werden angezeigt."]
-      }
-    ]
-  ],
   "3d7a303d3e2151e2": "Wird gestartet…",
-  "e49538809b0d2537": ["Auf ", ["machine"], " klonen"],
-  "302c4be415537a44": "Auf Rechner klonen",
-  "db8a12ebaa37d796": "Über 1 MB",
-  "dbb08d8033f0a1a8": "Zu einem anderen Rechner hinzufügen",
-  "4ce53b9fc5d1a8ac": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " klonen und die lokalen Dateien mitnehmen, die git nicht verfolgt."
-  ],
-  "77494a56d6315a2e": "Klonen über",
-  "1c7a3992dd8e38af": "Ignorierte Dateien kopieren",
-  "7d4bb884e519b298": "Dateien werden nach dem Klonen kopiert. Ordner, die git komplett ignoriert, etwa node_modules, werden ausgelassen.",
   "10da7d087cc8511f": "Schließen",
   "68c3fc91482c027e": "Schließen (Esc)",
   "cfbdf75fdb0c8102": "Eigenes Frontend",
@@ -6550,7 +6488,6 @@
     "“ erstellen"
   ],
   "d4b2f7ee5a355f8b": "Arbeitsbereich",
-  "52fe31800606ec22": "Zu einem anderen Rechner hinzufügen",
   "73aa44f35aa128cb": "Erkenntnis",
   "2336aeedb9bb9c14": "Hinweis",
   "721ed4a6fdc2fd3a": "Tipp",
@@ -9845,7 +9782,6 @@
   ],
   "053874d81eaeaa89": "Nutzungslimits",
   "3cf5edff32d8b019": "Nutzungslimits ausblenden",
-  "08f979c38ed4282d": ["Verwendet ", ["model"]],
   "895bec2dd692227a": [
     ["provider"],
     " hat kein Kontingent mehr · wird ",
@@ -17721,7 +17657,6 @@
   "cba32673d613be50": "Aus",
   "7cbf6648fc51999c": "Last automatisch verteilen",
   "0437f14dc850d81d": ["Lastpräferenz für ", ["environment"]],
-  "a49a651079f9664d": "Neue Threads in gemeinsamen Projekten starten auf dem Rechner mit der meisten freien CPU und dem meisten freien Speicher, gewichtet nach der Präferenz jedes Rechners.",
   "eee9cceb562f819c": "Diese Einstellung konnte nicht geändert werden.",
   "d05c902c7595fac6": "Agenten auf diesem Computer ausführen. Ausschalten, um T3 Code nur mit Remote-Umgebungen zu nutzen.",
   "6dae9abc78e31699": "Ausgeschaltet. Agenten laufen nur in Remote-Umgebungen.",
@@ -23377,5 +23312,95 @@
   "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate-Skript",
-  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet."
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
+  "897bd183292fee75": "Hier klonen",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread wird auf einen anderen Rechner verschoben."],
+        "other": [["count"], " Threads werden auf andere Rechner verschoben."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread wird verschoben, sobald sein Turn endet."],
+        "other": [["count"], " Threads werden verschoben, sobald ihre Turns enden."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread bleibt: Kein anderer Rechner für Auto kann ihn übernehmen."],
+        "other": [["count"], " Threads bleiben: Kein anderer Rechner für Auto kann sie übernehmen."]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht verschoben werden."],
+        "other": [["count"], " Threads konnten nicht verschoben werden."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Verschiebe Auto-Threads von ", ["machine"]],
+  "d78f8a5899b5fa86": ["Verschiebe ", ["thread"], " nach ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " bleibt auf ", ["machine"]],
+  "867c76cfbe1c4f99": "Kein anderer Rechner für Auto kann ihn übernehmen.",
+  "cf3de2fac97e66b9": [["model"], " auf ", ["provider"], " wird verwendet"],
+  "64e89360436e3b17": "Nachrichten, die du in die Warteschlange stellst, ziehen mit um und laufen dort.",
+  "ea7757dea8751393": "Öffentlicher Link kopiert",
+  "ffe2a1b67e10a9ea": "Der öffentliche Link konnte nicht kopiert werden",
+  "dad4aa1a4acf21c0": ["localhost:", ["port"], " konnte nicht geteilt werden"],
+  "850ba6fd38377f70": "Teilen konnte nicht beendet werden",
+  "0a06bc4362679bf2": ["Öffentlich unter ", ["host"]],
+  "dae6f31022758d0d": ["Öffentlichen Link von localhost:", ["port"], " kopieren"],
+  "37081c858d970959": ["Teilen von localhost:", ["port"], " beenden"],
+  "b9ece7cadf9f0349": ["localhost:", ["port"], " öffentlich teilen"],
+  "56165ac6a361e78b": "Öffentlichen Link kopieren",
+  "7bb29b555038c859": "Über NetBird öffentlich teilen, bis der Server stoppt",
+  "08f17fda8df39e08": [
+    "Öffentlich unter ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Klicke, um das Teilen zu beenden."
+  ],
+  "90b17f20363bfb5f": "Der Thread konnte nicht an „Automatisch verteilen“ zurückgegeben werden",
+  "baef6ea15dbe8221": "Der Thread konnte nicht an diesen Rechner angeheftet werden",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
+  "434efb7f70521f75": [["environment"], " für die automatische Rechnerauswahl verwenden"],
+  "a0c7af8a419328b4": "Neue Threads in gemeinsamen Projekten starten auf dem Rechner mit der meisten freien CPU und dem meisten freien Speicher, gewichtet nach der Präferenz jedes Rechners. Schaltest du einen Rechner aus, ist er nur noch manuell wählbar, und die Threads, die Auto dort gestartet hat, ziehen auf einen anderen Rechner um; Threads, die du selbst dort gestartet hast, bleiben.",
+  "b34bb790e2673ed6": "Profil",
+  "9da6536d88c81f79": "Profil hinzufügen",
+  "f22bb8631f47ffde": "Die ausgewählten Umgebungen haben unterschiedliche Profile. Beim Speichern werden alle durch die hier gezeigten Profile ersetzt.",
+  "0bc83b390a8f41f5": "Threads in einem Profil laufen auf dessen erstem Konto mit verbleibendem Kontingent und wechseln zum nächsten, wenn es aufgebraucht ist. Jede Umgebung plant ihre eigenen Threads.",
+  "39937882067f12f9": ["Profil ", ["profile"], " löschen"],
+  "970b485c0df86bbd": "Profilname",
+  "6e183ae25789105c": "Wähle ein Profil in der Modellauswahl oder gib es einer delegierten Aufgabe mit.",
+  "7e467df0d3bba2de": "Von oben nach unten versucht. Ein Profil in der Liste steht an dieser Stelle für seine eigenen Provider. Profile können sich nicht gegenseitig in einer Schleife auflisten.",
+  "88ce0bd78f578838": ["Profil ", ["profile"], " öffnen"],
+  "a68895c86816f620": ["Konto ", ["position"]],
+  "7eeff150da8f7623": ["Konto ", ["position"], " nach oben verschieben"],
+  "9b8f90bcd32e99fd": ["Konto ", ["position"], " nach unten verschieben"],
+  "50b71ec6e1ff3c06": ["Konto ", ["position"], " entfernen"],
+  "d3e45c2eafa4337b": ["Konto ", ["position"], " verwenden"],
+  "1e765590279b89b4": "Provider hinzufügen",
+  "02e2a7c04488e413": "Noch keine Profile",
+  "c1686e1830394685": "Profile",
+  "95b9b6a1920371ac": "Platzierungsprofile",
+  "2e6eb08ec0f16c16": "konten reihenfolge nutzung limit wechseln verschieben kontingent planer rotieren placement",
+  "d77588ea7765c64b": ["Klonen auf ", ["machine"], " fehlgeschlagen; wird hier gesendet"]
 }

@@ -3,14 +3,48 @@ import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments
 import {
   AuthProvidersManageScope,
   type ChatAttachment,
+  CommandId,
+  IDLE_COMPACTION_TEXT,
+  isCompactionCommandMessage,
+  MessageId,
+  type ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationV2Run,
+  type ProjectId,
+  type ProviderThreadId,
+  resolveIdleCompaction,
 } from "@t3tools/contracts";
+import { COMPACTION_ACCOUNT_SWITCH_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  placementAdmission,
+  placementProfileOfTags,
+  placementReturnTarget,
+  placementSelectionOutOfUsage,
+  sameEntry,
+} from "@t3tools/shared/placement";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
+import {
+  decideProfile,
+  PlacementBookRef,
+  placementLimitedUntil,
+} from "../placement/PlacementBook.ts";
+import {
+  noPlacementCapacity,
+  placementTagCommands,
+  resolvePlacementPick,
+  pickLeavesProfile,
+  staysInProfile,
+} from "../placement/placementPick.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
@@ -125,20 +159,330 @@ export const withQueuedAttachmentsOnSignOutText = Effect.fn(
 });
 
 /**
+ * For a thread tagged `placement:<id>`: the account its next turn should run on. The send's
+ * account (an explicit pick inside the profile, else the thread's) stays until it must be left,
+ * or, for the thread's own account after `idleMs` without a run, until the profile's pick ranks
+ * above it again (`placementReturnTarget`).
+ */
+const placementSelection = Effect.fn("ThreadMessageIntake.placementSelection")(function* (input: {
+  readonly profileId: string | null;
+  readonly current: ModelSelection;
+  readonly requested: ModelSelection | undefined;
+  readonly projectId: ProjectId;
+  readonly idleMs: number;
+}) {
+  const none = { inProfile: false, selection: null, error: null } as const;
+  if (input.profileId === null) return none;
+  const settings = yield* ServerSettings.ServerSettingsService.pipe(
+    Effect.flatMap((service) => service.getSettings),
+    Effect.orElseSucceed(() => null),
+  );
+  if (settings === null || settings.placementProfiles[input.profileId] === undefined) return none;
+  const providers = yield* ProviderRegistry.ProviderRegistry.pipe(
+    Effect.flatMap((registry) => registry.getProviders),
+  );
+  const book = yield* PlacementBookRef;
+  const decision = decideProfile(book, {
+    profileId: input.profileId,
+    settings,
+    providers,
+    now: DateTime.toEpochMillis(yield* DateTime.now),
+    projectId: input.projectId,
+  });
+  const ownAccount = input.requested === undefined || sameEntry(input.requested, input.current);
+  if (decision === null) return none;
+  const selection =
+    (ownAccount ? placementReturnTarget(decision, input.current, input.idleMs)?.to : null) ??
+    placementAdmission(decision, input.requested ?? input.current);
+  return {
+    inProfile: true,
+    selection,
+    error: selection === null ? noPlacementCapacity(decision.label) : null,
+  } as const;
+});
+
+const BUSY_RUN_STATUSES: ReadonlyArray<OrchestrationV2Run["status"]> = [
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+];
+
+/**
+ * Whether a send that placement moves off `from` should compact there first. The new account
+ * cannot read `from`'s prompt cache, so an idle thread with a large context compacts while that
+ * cache is warm, as a live run does at its handover (PlacementWorker).
+ */
+const compactsBeforePlacementSwitch = Effect.fn(
+  "ThreadMessageIntake.compactsBeforePlacementSwitch",
+)(function* (input: {
+  readonly command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+  readonly from: ModelSelection;
+  readonly providerThreadId: ProviderThreadId | null;
+}) {
+  const { command, from } = input;
+  if (input.providerThreadId === null || isCompactionCommandMessage({ role: "user", ...command })) {
+    return false;
+  }
+  const settings = yield* ServerSettings.ServerSettingsService.pipe(
+    Effect.flatMap((service) => service.getSettings),
+  );
+  if (resolveIdleCompaction(settings, from.instanceId) === "off") return false;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  // A retried send replays its receipt and must not compact again.
+  if (yield* threads.hasReceipt(command.commandId)) return false;
+  const providers = yield* ProviderRegistry.ProviderRegistry.pipe(
+    Effect.flatMap((registry) => registry.getProviders),
+  );
+  const provider = providers.find((entry) => entry.instanceId === from.instanceId);
+  if (!provider?.slashCommands.some((slash) => slash.name === "compact")) return false;
+  const book = yield* PlacementBookRef;
+  const now = DateTime.toEpochMillis(yield* DateTime.now);
+  if (
+    placementLimitedUntil(book, from, now) !== null ||
+    placementSelectionOutOfUsage(from, providers, book.sources, now)
+  ) {
+    return false;
+  }
+  const { runs, providerTurns } = yield* threads.getThreadRecords(
+    command.threadId,
+    ["runs", "providerTurns"],
+    {
+      runStatuses: BUSY_RUN_STATUSES,
+      includeLatestExecutedRun: true,
+      providerTurnThreadIds: [input.providerThreadId],
+      latestProviderTurnUsageOnly: true,
+    },
+  );
+  // A busy thread moves at the worker's handover, which compacts behind the live run.
+  if (runs.some((run) => BUSY_RUN_STATUSES.includes(run.status))) return false;
+  const latest = latestExecutedRun(runs);
+  if (latest?.status !== "completed" || latest.providerThreadId !== input.providerThreadId) {
+    return false;
+  }
+  const usedTokens = providerTurns.find((turn) => turn.tokenUsage !== undefined)?.tokenUsage
+    ?.usedTokens;
+  if ((usedTokens ?? 0) < COMPACTION_ACCOUNT_SWITCH_MIN_TOKENS) return false;
+  const latestMessage = (yield* threads.getMessagesById(command.threadId, [
+    latest.userMessageId,
+  ])).get(latest.userMessageId);
+  return latestMessage !== undefined && !isCompactionCommandMessage(latestMessage);
+});
+
+const dispatchPlacementSwitchCompaction = Effect.fn(
+  "ThreadMessageIntake.dispatchPlacementSwitchCompaction",
+)(function* (
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+  from: ModelSelection,
+) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  return yield* threads
+    .dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${command.commandId}:placement-switch-compact`),
+      messageId: MessageId.make(`placement-switch-compact:${command.commandId}`),
+      threadId: command.threadId,
+      modelSelection: from,
+      text: IDLE_COMPACTION_TEXT,
+      attachments: [],
+      idleCompaction: "onReturn",
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "server",
+    })
+    .pipe(
+      Effect.as(true),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement.switch-compaction-failed", {
+          threadId: command.threadId,
+          cause,
+        }).pipe(Effect.as(false)),
+      ),
+    );
+});
+
+/** A send in a placement profile runs on the account the profile picks now. */
+const withPlacementAccount = Effect.fn("ThreadMessageIntake.withPlacementAccount")(function* (
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+) {
+  // Steering stays on the active run's account; server continuations validate their own.
+  if (
+    command.dispatchMode.type === "steer_active" ||
+    command.dispatchMode.type === "restart_active" ||
+    command.manualContinuationOfRunId !== undefined ||
+    command.usageLimitContinuationOfRunId !== undefined ||
+    command.restartContinuationOfRunId !== undefined
+  ) {
+    return { command };
+  }
+  const current = yield* ServerSettings.ServerSettingsService.pipe(
+    Effect.flatMap((service) => service.getSettings),
+    Effect.orElseSucceed(() => null),
+  );
+  if (current === null || Object.keys(current.placementProfiles).length === 0) {
+    return { command };
+  }
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const records = yield* threads
+    .getThreadRecords(command.threadId, [])
+    .pipe(Effect.orElseSucceed(() => null));
+  if (records === null) return { command };
+  const { thread } = records;
+  const selection = command.modelSelection ?? thread.modelSelection;
+  const profileId = placementProfileOfTags(thread.tags);
+  // Only a profile thread needs to know how long it has been idle.
+  const shell =
+    profileId === null
+      ? null
+      : yield* threads.getThreadShell(command.threadId).pipe(Effect.orElseSucceed(() => null));
+  const lastActive = shell?.latestRunCompletedAt ?? shell?.updatedAt ?? thread.updatedAt;
+  const now = DateTime.toEpochMillis(yield* DateTime.now);
+  const placed = yield* placementSelection({
+    profileId,
+    current: thread.modelSelection,
+    requested: command.modelSelection,
+    projectId: thread.projectId,
+    // Unknown: treat the thread as active, so it keeps its account.
+    idleMs: lastActive === undefined ? 0 : now - DateTime.toEpochMillis(lastActive),
+  });
+  if (placed.error !== null) {
+    if (yield* threads.hasReceipt(command.commandId)) return { command };
+    return yield* placed.error;
+  }
+  if (!placed.inProfile) return { command };
+  const next = placed.selection ?? selection;
+  // Clients send the composer's model with every message. In a profile thread that is the
+  // thread's own account, and a copy of it would pin a queued message there: when placement
+  // moves the thread before the message starts, it would still run on the account left.
+  if (command.modelSelection !== undefined && modelSelectionsEqual(next, thread.modelSelection)) {
+    const { modelSelection: _ownAccount, ...followsThread } = command;
+    return { command: followsThread };
+  }
+  const compactOn =
+    !sameEntry(next, thread.modelSelection) &&
+    (yield* compactsBeforePlacementSwitch({
+      command,
+      from: thread.modelSelection,
+      providerThreadId: thread.activeProviderThreadId,
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement.switch-compaction-check-failed", {
+          threadId: command.threadId,
+          cause,
+        }).pipe(Effect.as(false)),
+      ),
+    ))
+      ? thread.modelSelection
+      : undefined;
+  return {
+    compactOn,
+    command: next === selection ? command : { ...command, modelSelection: next },
+  };
+});
+
+/**
  * `sender.managesProviders` is whether the caller holds `providers:manage`. RPC authorization
  * has already checked every command whose payload shows a provider sign-out; a queued edit
  * that keeps its attachments is the one case decided here.
  */
-export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (
+/**
+ * A pick of the placement provider becomes the account its profile chooses, and the thread
+ * joins that profile; an account outside the thread's profile takes it out of the profile.
+ * Tag changes on an existing thread land before the command, so the send sees them; a new
+ * thread is tagged once it exists.
+ */
+const withPlacementPick = Effect.fn("ThreadMessageIntake.withPlacementPick")(function* (
+  command: OrchestrationV2Command,
+) {
+  const none = { command, after: Effect.void, blockedProfile: null };
+  if (command.type === "thread.create") {
+    const picked = yield* resolvePlacementPick({
+      selection: command.modelSelection,
+      projectId: command.projectId,
+    });
+    if (picked === null) return none;
+    if (picked.selection === null) return { ...none, blockedProfile: picked.profileId };
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    return {
+      command: { ...command, modelSelection: picked.selection },
+      blockedProfile: null,
+      after: Effect.forEach(
+        placementTagCommands({
+          threadId: command.threadId,
+          tags: [],
+          profileId: picked.profileId,
+          commandId: command.commandId,
+        }),
+        (tag) => threads.dispatch(tag),
+        { discard: true },
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("placement.tag-failed", { threadId: command.threadId, cause }),
+        ),
+      ),
+    };
+  }
+  if (command.type !== "message.dispatch" && command.type !== "thread.model-selection.set") {
+    return none;
+  }
+  const requested = command.modelSelection;
+  if (requested === undefined) return none;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const records = yield* threads
+    .getThreadRecords(command.threadId, [])
+    .pipe(Effect.orElseSucceed(() => null));
+  if (records === null) return none;
+  const { thread } = records;
+  const tags = thread.tags ?? [];
+  const profileId = placementProfileOfTags(tags);
+  const picked = yield* resolvePlacementPick({
+    selection: requested,
+    projectId: thread.projectId,
+    current: thread.modelSelection,
+  });
+  if (picked !== null && picked.selection === null)
+    return { ...none, blockedProfile: picked.profileId };
+  const nextProfile =
+    picked !== null
+      ? picked.profileId
+      : pickLeavesProfile(command.type, requested, thread.modelSelection)
+        ? null
+        : profileId !== null && !(yield* staysInProfile(profileId, requested))
+          ? null
+          : profileId;
+  yield* Effect.forEach(
+    placementTagCommands({
+      threadId: thread.id,
+      tags,
+      profileId: nextProfile,
+      commandId: command.commandId,
+    }),
+    (tag) => threads.dispatch(tag),
+    { discard: true },
+  );
+  return {
+    command: picked?.selection ? { ...command, modelSelection: picked.selection } : command,
+    after: Effect.void,
+    blockedProfile: null,
+  };
+});
+
+const dispatchPrepared = Effect.fn("ThreadMessageIntake.dispatchPrepared")(function* (
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
-  const command =
+  const prepared =
     incoming.type === "message.dispatch"
-      ? yield* withGuestAttachments(incoming)
-      : incoming.type === "queued-run.edit" && !sender.managesProviders
-        ? yield* withQueuedAttachmentsOnSignOutText(incoming)
-        : incoming;
+      ? yield* withPlacementAccount(yield* withGuestAttachments(incoming))
+      : {
+          command:
+            incoming.type === "queued-run.edit" && !sender.managesProviders
+              ? yield* withQueuedAttachmentsOnSignOutText(incoming)
+              : incoming,
+          compactOn: undefined,
+        };
+  const { command } = prepared;
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
@@ -250,9 +594,15 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     threadId: command.threadId,
     attachments: command.attachments ?? [],
   });
+  // The message waits behind the compaction, since steering into it is rejected.
+  const queuesBehindCompaction =
+    command.type === "message.dispatch" &&
+    prepared.compactOn !== undefined &&
+    (yield* dispatchPlacementSwitchCompaction(command, prepared.compactOn));
   return yield* threads
     .dispatch({
       ...command,
+      ...(queuesBehindCompaction ? { dispatchMode: { type: "queue_after_active" as const } } : {}),
       attachments: claimed.attachments,
       ...(command.context
         ? {
@@ -279,6 +629,23 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
           : Effect.void,
       ),
     );
+});
+
+export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (
+  incoming: OrchestrationV2Command,
+  sender: { readonly managesProviders: boolean },
+) {
+  const picked = yield* withPlacementPick(incoming).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("placement.pick-failed", { commandId: incoming.commandId, cause }).pipe(
+        Effect.as({ command: incoming, after: Effect.void, blockedProfile: null }),
+      ),
+    ),
+  );
+  if (picked.blockedProfile !== null) return yield* noPlacementCapacity(picked.blockedProfile);
+  const result = yield* dispatchPrepared(picked.command, sender);
+  yield* picked.after;
+  return result;
 });
 
 export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
@@ -338,7 +705,11 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
         ),
       ),
       Effect.tapError((error) => {
-        if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
+        // No account could take the launch: nothing was dispatched.
+        if (
+          error._tag === "ThreadManagementProviderInstanceDisabledError" ||
+          error._tag === "PlacementCapacityError"
+        ) {
           return AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths);
         }
         // Project/receipt reads precede dispatch; create-thread errors can wrap post-message reads and prove nothing alone.

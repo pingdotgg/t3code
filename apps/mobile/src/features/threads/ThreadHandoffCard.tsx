@@ -170,7 +170,9 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           : gt`Could not move to ${{ machine }}`;
   const detail =
     handoff.state === "pending"
-      ? gt`Sending a message keeps it here instead.`
+      ? handoff.idle === true
+        ? gt`Messages you queue go with it and run there.`
+        : gt`Sending a message keeps it here instead.`
       : handoff.state === "departed"
         ? gt`This copy is read-only.`
         : handoff.state === "failed"

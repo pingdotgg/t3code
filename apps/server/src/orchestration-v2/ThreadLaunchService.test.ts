@@ -1203,6 +1203,41 @@ it.effect("records the checkout's branch on a root launch that names none", () =
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("records whether Auto machine selection placed a launched thread", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const auto = yield* launches.launch({
+      ...launchInput({ command: "command:launch:auto", thread: "thread:launch:auto" }),
+      autoPlaced: true,
+    });
+    assert.isTrue((yield* threads.getThreadProjection(auto.threadId)).thread.autoPlaced);
+    assert.isTrue((yield* threads.getThreadShell(auto.threadId))?.autoPlaced);
+
+    const pinned = yield* launches.launch(
+      launchInput({ command: "command:launch:pinned", thread: "thread:launch:pinned" }),
+    );
+    assert.isUndefined((yield* threads.getThreadShell(pinned.threadId))?.autoPlaced);
+
+    // The host picker pins a started thread where it is, or hands it back to Auto.
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:launch:pin-auto"),
+      threadId: auto.threadId,
+      autoPlaced: false,
+    });
+    assert.isUndefined((yield* threads.getThreadShell(auto.threadId))?.autoPlaced);
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:launch:unpin"),
+      threadId: pinned.threadId,
+      autoPlaced: true,
+    });
+    assert.isTrue((yield* threads.getThreadShell(pinned.threadId))?.autoPlaced);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("launches a worktree request for Scratch at the root, in its own folder", () => {
   const harness = scratchHarness();
   return Effect.gen(function* () {

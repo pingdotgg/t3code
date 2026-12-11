@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  PLACEMENT_INSTANCE_ID,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -14,6 +15,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
 import { createModelSelection } from "./model.ts";
+import { withPlacementInstanceSetting } from "./placement.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
   applyServerSettingsPatch,
@@ -321,6 +323,39 @@ describe("serverSettings helpers", () => {
     );
   });
 
+  it("routes text tasks to a placement profile while it exists, and falls back once removed", () => {
+    const pick = createModelSelection(PLACEMENT_INSTANCE_ID, "work");
+    const present = withPlacementInstanceSetting({
+      ...DEFAULT_SERVER_SETTINGS,
+      placementProfiles: {
+        work: { label: "Work", entries: [] },
+        other: { label: "Other", entries: [] },
+      },
+      sourceControlWriterModelSelection: pick,
+      reviewGuideModelSelection: pick,
+      speechPostProcessingModelSelection: pick,
+    });
+    expect(isModelSelectionProviderEnabled(present, pick)).toBe(true);
+    expect(resolveSourceControlWriterModelSelection(present, [], null)).toBe(pick);
+    expect(resolveReviewGuideModelSelection(present, [], null)).toBe(pick);
+    expect(resolveSpeechPostProcessingModelSelection(present, [])).toBe(pick);
+
+    const removed = withPlacementInstanceSetting({
+      ...present,
+      placementProfiles: { other: { label: "Other", entries: [] } },
+    });
+    expect(isModelSelectionProviderEnabled(removed, pick)).toBe(false);
+    expect(resolveSourceControlWriterModelSelection(removed, [], null)).toBe(
+      removed.textGenerationModelSelection,
+    );
+    expect(resolveReviewGuideModelSelection(removed, [], null)).toBe(
+      removed.textGenerationModelSelection,
+    );
+    expect(resolveSpeechPostProcessingModelSelection(removed, [])).toBe(
+      removed.textGenerationModelSelection,
+    );
+  });
+
   it("falls back from a writer provider a project turned off, keeping it for other projects", () => {
     const instanceId = ProviderInstanceId.make("codex_writer");
     const projectId = ProjectId.make("project-a");
@@ -561,6 +596,62 @@ describe("serverSettings helpers", () => {
     expect(next.backgroundActivityProfile).toBe("performance");
     expect(Duration.toMillis(next.automaticGitFetchInterval)).toBe(7_000);
     expect(Duration.toMillis(next.providerHealthRefreshInterval)).toBe(240_000);
+  });
+});
+
+describe("placement settings patches", () => {
+  const claude = (model: string) => ({ instanceId: ProviderInstanceId.make("claudeAgent"), model });
+
+  it("replaces the whole profile inventory and policy, so removals stick", () => {
+    const current = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      placementProfiles: {
+        coding: {
+          label: "Coding",
+          entries: [{ selection: claude("claude-a/opus"), enabled: true }],
+        },
+        review: {
+          label: "Review",
+          entries: [{ selection: claude("claude-b/opus"), enabled: true }],
+        },
+      },
+      placementPolicy: {
+        ...DEFAULT_SERVER_SETTINGS.placementPolicy,
+        activeHours: { start: 8, end: 20 },
+      },
+    });
+    const next = applyServerSettingsPatch(current, {
+      placementProfiles: { coding: current.placementProfiles.coding! },
+      placementPolicy: DEFAULT_SERVER_SETTINGS.placementPolicy,
+    });
+    expect(Object.keys(next.placementProfiles)).toEqual(["coding"]);
+    expect(next.placementPolicy.activeHours).toBeUndefined();
+  });
+
+  it("refuses profiles that include each other in a loop", () => {
+    const profile = (includes: ReadonlyArray<string>) => ({
+      label: "Profile",
+      entries: [
+        { selection: claude("claude-a/opus"), enabled: true },
+        ...includes.map((included) => ({ profile: included, enabled: true })),
+      ],
+    });
+    const decode = Schema.decodeUnknownExit(ServerSettingsPatch);
+    expect(
+      decode({ placementProfiles: { all: profile(["coding"]), coding: profile([]) } })._tag,
+    ).toBe("Success");
+    expect(decode({ placementProfiles: { all: profile(["all"]) } })._tag).toBe("Failure");
+    expect(
+      decode({
+        placementProfiles: { a: profile(["b"]), b: profile(["c"]), c: profile(["a"]) },
+      })._tag,
+    ).toBe("Failure");
+  });
+
+  it("reads a settings file that still names a Prism placement source", () => {
+    const decoded = decodeServerSettings({
+      placementSource: { url: "https://prism.example.test", tokenFile: "/t", enabled: true },
+    });
+    expect(decoded).not.toHaveProperty("placementSource");
   });
 });
 

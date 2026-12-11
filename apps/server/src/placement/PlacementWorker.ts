@@ -1,0 +1,1004 @@
+import {
+  CommandId,
+  EventId,
+  isPlacementProfileEntry,
+  MessageId,
+  type ModelSelection,
+  type OrchestrationV2ThreadShell,
+  PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX,
+  type RunId,
+  type ServerProvider,
+  type ServerSettings as ServerSettingsData,
+  type ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import {
+  placementAcceptsNewWork,
+  placementEntryKey,
+  placementMoveTarget,
+  placementProfileOfTags,
+  placementSelectionOutOfUsage,
+  placementWaitsForReset,
+  placementWindows,
+  sameEntry,
+} from "@t3tools/shared/placement";
+import { isUsageSpent } from "@t3tools/shared/usageLimits";
+import { MODEL_NOT_FOUND_FAILURE_CODE } from "@t3tools/provider-core/server/failure";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { queuedRunsInDeliveryOrder } from "../orchestration-v2/QueuedRunOrder.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
+import {
+  type DelegateRestartOutcome,
+  evaluateDelegateRestart,
+  isRestartableDelegate,
+  RESTART_MAX_AGE_MS,
+  type RestartRecord,
+} from "./delegateRestart.ts";
+import {
+  decideProfile,
+  type PlacementBook,
+  PlacementBookRef,
+  placementCooldownKey,
+  placementLimitedUntil,
+  recordPlacementLimit,
+  recordSessionSample,
+  recordUnroutableEntry,
+} from "./PlacementBook.ts";
+
+const SWEEP_EVERY_MS = 30_000;
+const encodeSettingsFingerprint = (value: unknown) => JSON.stringify(value);
+/** A usage-limit failure this recent is moved; older ones are left to limit recovery. */
+const LIMIT_FAILURE_WINDOW_MS = 10 * 60_000;
+const MAX_CAPACITY_WAIT_MS = 5 * 60 * 60_000;
+
+interface Move {
+  readonly runId: RunId;
+  readonly from: ModelSelection;
+  readonly to: ModelSelection;
+  readonly reason: string;
+  readonly at: string;
+}
+
+/** A move carried by the thread's queue: `/compact` on `from`, then the continuation on `to`. */
+interface QueuedMove extends Move {
+  readonly compactMessageId: MessageId | null;
+  readonly continueMessageId: MessageId;
+}
+
+const label = (selection: ModelSelection) => selection.model;
+
+export function shortAccountLabel(selection: ModelSelection) {
+  const slash = selection.model.indexOf("/");
+  return slash > 0 ? selection.model.slice(0, slash) : selection.model;
+}
+
+/** A move onto the account the thread is on: compact there and keep going, before a limit the account runs into on purpose. */
+const inPlace = (move: { readonly from: ModelSelection; readonly to: ModelSelection }) =>
+  sameEntry(move.from, move.to);
+
+export function continuationText(from: ModelSelection, to: ModelSelection, reason: string) {
+  if (inPlace({ from, to })) {
+    return `Continue where you left off. Placement compacted this thread on ${label(to)}: ${reason.replace(/\.$/, "")}. Your earlier progress is above; check what the last step finished before you repeat it.`;
+  }
+  return `Continue where you left off. Your work moved from ${label(from)} to ${label(to)}: ${reason.replace(/\.$/, "")}. Your earlier progress is above; check what the last step finished before you repeat it.`;
+}
+
+export function parentNoticeText(
+  child: ThreadId,
+  from: ModelSelection,
+  to: ModelSelection,
+  reason: string,
+) {
+  return `Placement moved delegated thread ${child} from ${label(from)} to ${label(to)} (${reason.replace(/\.$/, "")}). It continues on its own with its context handed over; no action is needed. Its result arrives as usual.`;
+}
+
+const isUnroutable = (thread: OrchestrationV2ThreadShell) =>
+  thread.status === "failed" && thread.lastErrorCode === MODEL_NOT_FOUND_FAILURE_CODE;
+
+/** A failed run placement continues elsewhere: its account ran out of usage or could not route its model. */
+const failedOnItsAccount = (thread: OrchestrationV2ThreadShell) =>
+  (thread.status === "failed" && thread.lastErrorClass === "usage_limit") || isUnroutable(thread);
+
+// The shell's status is its newest unheld run's: a message queued behind the active run takes it
+// over while that run still works. The active run's own status says whether it is live.
+const isLive = (thread: OrchestrationV2ThreadShell) => {
+  const status = thread.activityRunStatus ?? thread.status;
+  return (
+    thread.activeRunId !== null &&
+    (status === "running" || status === "starting" || status === "waiting")
+  );
+};
+
+function profileThreadFingerprint(threads: ReadonlyArray<OrchestrationV2ThreadShell>): string {
+  const parts: string[] = [];
+  for (const thread of threads) {
+    if (thread.archivedAt !== null) continue;
+    const profileId = placementProfileOfTags(thread.tags);
+    if (profileId === null) continue;
+    const { instanceId, model } = thread.modelSelection;
+    const delegateState = isRestartableDelegate(thread)
+      ? `:d:${thread.status}:${thread.latestRunId ?? ""}:${thread.latestRunStopRequested === true ? "1" : "0"}:${thread.pendingRuntimeRequest === null ? "0" : "1"}:${thread.pendingGuestMessageCount ?? 0}:${thread.hasActionableProposedPlan === true ? "1" : "0"}:${thread.settledOverride ?? ""}:${thread.snoozedUntil == null ? "" : DateTime.toEpochMillis(thread.snoozedUntil)}:${thread.pendingBackgroundTasks?.length ?? 0}:${thread.lastErrorClass ?? ""}:${thread.usageLimitResetAt ?? ""}`
+      : "";
+    parts.push(
+      `${thread.id}:${profileId}:${isLive(thread) ? "1" : "0"}:${instanceId}/${model}${delegateState}`,
+    );
+  }
+  return parts.join("|");
+}
+
+export interface PlacementWorkerOptions {
+  readonly nowMs?: (() => number) | undefined;
+}
+
+export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
+  options?: PlacementWorkerOptions,
+) {
+  const settingsService = yield* ServerSettings.ServerSettingsService;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const usageSources = yield* UsageLimitSources.UsageLimitSources;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const engine = yield* Orchestrator.OrchestratorV2;
+  const eventSink = yield* Effect.serviceOption(EventSink.EventSinkV2);
+  const book: PlacementBook = yield* PlacementBookRef;
+  const queuedMoves = new Map<ThreadId, QueuedMove>();
+  const lock = yield* Semaphore.make(1);
+  const handledFailures = new Set<string>();
+  /** Automatic restarts per delegate, oldest first; in memory, so a server restart starts over. */
+  const restartHistory = new Map<ThreadId, RestartRecord[]>();
+  let lastSweepMs = 0;
+  let lastProfileFingerprint = "";
+
+  const recordMoveNotice = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    move: {
+      readonly kind?: "move" | "restart" | "gave_up" | undefined;
+      readonly runId: RunId | null;
+      readonly from: ModelSelection;
+      readonly to: ModelSelection;
+      readonly reason: string;
+      readonly at: string;
+    },
+  ) {
+    if (Option.isNone(eventSink)) return;
+    const now = DateTime.makeUnsafe(move.at);
+    const key = `${thread.id}:${move.runId ?? "idle"}:${move.at}`;
+    const title =
+      move.kind === "gave_up"
+        ? `Stopped restarting on ${shortAccountLabel(move.from)}`
+        : move.kind === "restart"
+          ? inPlace(move)
+            ? `Restarted on ${shortAccountLabel(move.to)}`
+            : `Restarted ${shortAccountLabel(move.from)} → ${shortAccountLabel(move.to)}`
+          : inPlace(move)
+            ? `Compacted on ${shortAccountLabel(move.to)}`
+            : `${shortAccountLabel(move.from)} → ${shortAccountLabel(move.to)}`;
+    yield* eventSink.value
+      .write({
+        events: [
+          {
+            id: EventId.make(`event:placement-move-notice:${key}`),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            ...(move.runId === null ? {} : { runId: move.runId }),
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`item:placement-move-notice:${key}`),
+              threadId: thread.id,
+              runId: move.runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed",
+              title,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "system_notice",
+              message: move.reason,
+            },
+          },
+        ],
+      })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("placement.move-notice-failed", { threadId: thread.id, cause }),
+        ),
+      );
+  });
+
+  const restartRefusalReason = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    nowMs: number,
+  ) {
+    if (!isRestartableDelegate(thread)) return "thread is not a restartable delegate";
+    if (isLive(thread)) return "thread is already running";
+    if (thread.latestRunId === null) return "thread has no run to continue";
+    if (
+      thread.status === "completed" ||
+      thread.status === "idle" ||
+      thread.status === "rolled_back"
+    ) {
+      return `thread is ${thread.status}`;
+    }
+    if (thread.latestRunStopRequested === true) return "the run was stopped by a user";
+    if (
+      thread.pendingRuntimeRequest !== null ||
+      (thread.pendingGuestMessageCount ?? 0) > 0 ||
+      thread.hasActionableProposedPlan === true
+    ) {
+      return "thread is waiting for owner input";
+    }
+    if (thread.settledOverride === "settled") return "thread is settled";
+    if (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) {
+      return "thread is snoozed";
+    }
+    if ((thread.pendingBackgroundTasks?.length ?? 0) > 0) {
+      return "thread has pending background work";
+    }
+    const parentId = thread.lineage.parentThreadId;
+    if (parentId !== null) {
+      const parent = yield* projections
+        .getThreadRecords(parentId, ["subagents"])
+        .pipe(Effect.option);
+      if (Option.isNone(parent) || parent.value.thread === undefined) {
+        return "parent thread could not be verified";
+      }
+      if (
+        parent.value.thread.archivedAt !== null ||
+        parent.value.thread.deletedAt !== null ||
+        parent.value.thread.settledOverride === "settled"
+      ) {
+        return "parent thread is no longer active";
+      }
+      const task = parent.value.subagents?.find(
+        (candidate) => candidate.origin === "app_owned" && candidate.childThreadId === thread.id,
+      );
+      if (task?.cancelledRunId !== undefined && task.cancelledRunId === thread.latestRunId) {
+        return "delegated task was cancelled";
+      }
+    }
+    return null;
+  });
+
+  const notifyParent = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    move: Move,
+  ) {
+    const parentId = thread.lineage.parentThreadId;
+    if (inPlace(move)) return;
+    if (parentId === null || thread.lineage.relationshipToParent !== "subagent") return;
+    const parent = yield* projections.getThreadRecords(parentId, ["subagents"]);
+    const task = parent.subagents.find(
+      (candidate) => candidate.origin === "app_owned" && candidate.childThreadId === thread.id,
+    );
+    if (task === undefined || parent.thread.archivedAt !== null) return;
+    const key = `${thread.id}:${move.runId}`;
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`server:placement-parent-notice:${key}`),
+      threadId: parentId,
+      messageId: MessageId.make(`message:placement-parent-notice:${key}`),
+      text: parentNoticeText(thread.id, move.from, move.to, move.reason),
+      notification: {
+        source: { kind: "delegated_task", taskIds: [task.id], childThreadId: thread.id },
+        outcome: "updated",
+        summary: `Delegated task moved to ${label(move.to)}`,
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+  });
+
+  const continueOn = Effect.fnUntraced(function* (thread: OrchestrationV2ThreadShell, move: Move) {
+    const key = `${thread.id}:${move.runId}`;
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`placement-move:${key}`),
+      messageId: MessageId.make(`placement-move:${key}`),
+      threadId: thread.id,
+      expectedLatestRunId: move.runId,
+      modelSelection: move.to,
+      text: continuationText(move.from, move.to, move.reason),
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "server",
+    });
+    yield* recordMoveNotice(thread, move);
+    yield* notifyParent(thread, move).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement.parent-notice-failed", { threadId: thread.id, cause }),
+      ),
+    );
+  });
+
+  /** Queues `messages` behind the active run, ahead of every message already waiting that may be passed. */
+  const queueAhead = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    messages: ReadonlyArray<{
+      readonly messageId: MessageId;
+      readonly modelSelection: ModelSelection;
+      readonly text: string;
+    }>,
+  ) {
+    const queued = yield* projections.getThreadRecords(thread.id, ["runs", "messages"]).pipe(
+      Effect.map(queuedRunsInDeliveryOrder),
+      Effect.orElseSucceed(() => []),
+    );
+    for (const message of messages) {
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(message.messageId),
+        threadId: thread.id,
+        ...message,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "server",
+      });
+    }
+    if (queued.length === 0) return;
+    const runs = (yield* projections.getThreadRecords(thread.id, ["runs"])).runs;
+    for (const message of messages) {
+      const run = runs.find(
+        (candidate) =>
+          candidate.userMessageId === message.messageId && candidate.status === "queued",
+      );
+      if (run === undefined) continue;
+      // Ahead of the first queued message that may be passed (completions may not be).
+      for (const before of queued) {
+        const placed = yield* threads
+          .dispatch({
+            type: "queued-run.reorder",
+            commandId: CommandId.make(`placement-reorder:${message.messageId}:${before.id}`),
+            threadId: thread.id,
+            runId: run.id,
+            beforeRunId: before.id,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catchCause(() => Effect.succeed(false)),
+          );
+        if (placed) break;
+      }
+    }
+  });
+
+  // A live run moves through its thread's queue: `/compact` on the account it leaves, then the
+  // continuation on the new one, both queued ahead of any message already waiting, and only then
+  // the interrupt. The thread runs them the moment the interrupt ends the run, with nothing left
+  // for placement to wait for. Returns true once queued, or why the move was not made.
+  const startMove = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    move: Move,
+    compactOnFrom: boolean,
+  ) {
+    if (inPlace(move) && !compactOnFrom) return "its account has no usage left to compact with";
+    const key = `${thread.id}:${move.runId}`;
+    const compactMessageId = compactOnFrom
+      ? MessageId.make(`${PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX}${key}`)
+      : null;
+    const continueMessageId = MessageId.make(`placement-move:${key}`);
+    yield* queueAhead(thread, [
+      ...(compactMessageId === null
+        ? []
+        : [{ messageId: compactMessageId, modelSelection: move.from, text: "/compact" }]),
+      {
+        messageId: continueMessageId,
+        modelSelection: move.to,
+        text: continuationText(move.from, move.to, move.reason),
+      },
+    ]);
+    queuedMoves.set(thread.id, { ...move, compactMessageId, continueMessageId });
+    // A run that ended on its own meanwhile cannot be interrupted; its queue starts anyway.
+    yield* threads
+      .dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make(`placement-interrupt:${thread.id}:${move.runId}`),
+        threadId: thread.id,
+        runId: move.runId,
+        reason: inPlace(move)
+          ? `Placement: compacting before the limit. ${move.reason}`
+          : `Placement: moving to ${label(move.to)}. ${move.reason}`,
+      })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logInfo("placement.interrupt-skipped", { threadId: thread.id, cause }),
+        ),
+      );
+    yield* recordMoveNotice(thread, move);
+    yield* notifyParent(thread, move).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement.parent-notice-failed", { threadId: thread.id, cause }),
+      ),
+    );
+    return true as const;
+  });
+
+  // Watches the moves the queue carries until their continuation starts. A run that fails on its
+  // usage limit stops the queue behind it while that provider is limited (the `/compact` on the
+  // spent account would fail the same way), so the continuation is taken out of the queue and
+  // started on its own.
+  const settleQueuedMoves = Effect.fnUntraced(function* (
+    shellThreads: ReadonlyArray<OrchestrationV2ThreadShell>,
+    settings: ServerSettingsData,
+    nowMs: number,
+    loadedProviders?: ReadonlyArray<ServerProvider>,
+  ) {
+    if (queuedMoves.size === 0) return;
+    const providers = loadedProviders ?? (yield* registry.getProviders);
+    if (loadedProviders === undefined) {
+      book.sources = yield* usageSources.current;
+    }
+    const byId = new Map(shellThreads.map((thread) => [thread.id, thread]));
+    for (const [threadId, move] of queuedMoves) {
+      const thread = byId.get(threadId);
+      if (thread === undefined || thread.archivedAt !== null) {
+        queuedMoves.delete(threadId);
+        continue;
+      }
+      const records = yield* projections.getThreadRecords(threadId, ["runs"]).pipe(Effect.option);
+      // A failed read says nothing about the queue; look again next sweep.
+      if (Option.isNone(records)) continue;
+      const runs = records.value.runs;
+      const continuation = runs.find((run) => run.userMessageId === move.continueMessageId);
+      if (continuation === undefined || continuation.status !== "queued") {
+        // Started, or the owner took it out of the queue.
+        queuedMoves.delete(threadId);
+        continue;
+      }
+      // A provider out of usage stops the queue without marking it held.
+      const stopped =
+        continuation.queueHeld === true ||
+        (thread.status === "failed" && thread.lastErrorClass === "usage_limit");
+      if (isLive(thread) || !stopped) continue;
+      queuedMoves.delete(threadId);
+      for (const run of runs) {
+        if (
+          run.status !== "queued" ||
+          (run.userMessageId !== move.continueMessageId &&
+            run.userMessageId !== move.compactMessageId)
+        ) {
+          continue;
+        }
+        yield* threads
+          .dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make(`placement-unqueue:${run.id}`),
+            threadId,
+            runId: run.id,
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("placement.unqueue-failed", { threadId, cause }),
+            ),
+          );
+      }
+      const profileId = placementProfileOfTags(thread.tags);
+      const decision =
+        profileId === null
+          ? null
+          : decideProfile(book, {
+              profileId,
+              settings,
+              providers,
+              now: nowMs,
+              projectId: thread.projectId,
+            });
+      const target = decision?.ranked.find((entry) => sameEntry(entry.selection, move.to));
+      if (
+        decision === null ||
+        target === undefined ||
+        !placementAcceptsNewWork(target) ||
+        placementLimitedUntil(book, move.to, nowMs) !== null
+      ) {
+        continue;
+      }
+      if (thread.latestRunId !== null) handledFailures.add(`${threadId}:${thread.latestRunId}`);
+      const key = `${threadId}:${move.runId}`;
+      yield* threads
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`placement-move-held:${key}`),
+          messageId: MessageId.make(`placement-move-held:${key}`),
+          threadId,
+          ...(thread.latestRunId === null ? {} : { expectedLatestRunId: thread.latestRunId }),
+          modelSelection: move.to,
+          text: continuationText(move.from, move.to, move.reason),
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("placement.held-continue-failed", { threadId, cause }),
+          ),
+        );
+    }
+  });
+
+  /**
+   * A stopped delegate in a profile: restarts it on the profile's next account that can take
+   * work, after a backoff and at most RESTART_MAX_ATTEMPTS_PER_HOUR times an hour.
+   */
+  const restartDelegate = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    profileId: string,
+    settings: ServerSettingsData,
+    providers: ReadonlyArray<ServerProvider>,
+    nowMs: number,
+  ) {
+    if (thread.latestRunId === null) return;
+    const failureKey = `${thread.id}:${thread.latestRunId}`;
+    if (handledFailures.has(failureKey)) return;
+    if ((yield* restartRefusalReason(thread, nowMs)) !== null) return;
+    const decision = decideProfile(book, {
+      profileId,
+      settings,
+      providers,
+      now: nowMs,
+      projectId: thread.projectId,
+    });
+    if (decision === null) return;
+    const history = restartHistory.get(thread.id) ?? [];
+    const outcome: DelegateRestartOutcome = evaluateDelegateRestart({
+      thread,
+      failedAt: DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
+      usageLimitResetAt: Date.parse(thread.usageLimitResetAt ?? ""),
+      decision,
+      policy: settings.placementPolicy,
+      history,
+      now: nowMs,
+    });
+    const at = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+    if (outcome.type === "gave_up") {
+      restartHistory.set(thread.id, [
+        ...history,
+        { runId: thread.latestRunId, at: nowMs, state: "gave_up" },
+      ]);
+      yield* Effect.logInfo("placement.delegate-restart-gave-up", {
+        threadId: thread.id,
+        reason: outcome.reason,
+      });
+      yield* recordMoveNotice(thread, {
+        kind: "gave_up",
+        runId: thread.latestRunId,
+        from: thread.modelSelection,
+        to: thread.modelSelection,
+        reason: outcome.reason,
+        at,
+      });
+      return;
+    }
+    if (outcome.type !== "restart") return;
+    // Re-read right before dispatch: the thread may have moved on since the snapshot.
+    const fresh = (yield* projections.getShellSnapshot({ location: "active" })).threads.find(
+      (candidate) => candidate.id === thread.id,
+    );
+    if (
+      fresh === undefined ||
+      fresh.archivedAt !== null ||
+      fresh.latestRunId !== thread.latestRunId ||
+      !sameEntry(fresh.modelSelection, thread.modelSelection) ||
+      placementProfileOfTags(fresh.tags) !== profileId ||
+      (yield* restartRefusalReason(fresh, nowMs)) !== null
+    ) {
+      return;
+    }
+    const runId = thread.latestRunId;
+    handledFailures.add(failureKey);
+    yield* threads
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`placement-restart:${failureKey}`),
+        messageId: MessageId.make(`placement-restart:${failureKey}`),
+        threadId: thread.id,
+        expectedLatestRunId: runId,
+        modelSelection: outcome.to,
+        text: outcome.prompt,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "server",
+      })
+      .pipe(Effect.tapError(() => Effect.sync(() => handledFailures.delete(failureKey))));
+    restartHistory.set(thread.id, [...history, { runId, at: nowMs, state: "continued" }]);
+    const move = { runId, from: thread.modelSelection, to: outcome.to, reason: outcome.reason, at };
+    yield* recordMoveNotice(fresh, { kind: "restart", ...move });
+    yield* notifyParent(fresh, move).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement.parent-notice-failed", { threadId: thread.id, cause }),
+      ),
+    );
+  });
+
+  const waitingForCapacity = new Map<ThreadId, RunId>();
+  /** Runs whose account takes no next turn and that already have a `/compact` queued behind them. */
+  const handedOver = new Set<RunId>();
+  const compactedWindow = new Map<ThreadId, { model: string; reset: string }>();
+
+  const sweepOnce = Effect.fn("PlacementWorker.sweep")(function* () {
+    const nowMs = options?.nowMs ? options.nowMs() : DateTime.toEpochMillis(yield* DateTime.now);
+    const settings = yield* settingsService.getSettings;
+    const shell = yield* projections.getShellSnapshot({ location: "active" });
+    // Share provider rejections across all profile paths.
+    for (const thread of shell.threads) {
+      if (waitingForCapacity.get(thread.id) !== thread.latestRunId) {
+        waitingForCapacity.delete(thread.id);
+      }
+      const failedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+      if (isUnroutable(thread)) recordUnroutableEntry(book, thread.modelSelection, failedAt);
+      if (thread.status !== "failed" || thread.lastErrorClass !== "usage_limit") continue;
+      recordPlacementLimit(
+        book,
+        thread.modelSelection,
+        failedAt,
+        Date.parse(thread.usageLimitResetAt ?? ""),
+      );
+    }
+
+    // A change to the profile threads is acted on at once; otherwise every 30 seconds.
+    const fingerprint = `${profileThreadFingerprint(shell.threads)}\n${encodeSettingsFingerprint({
+      profiles: settings.placementProfiles,
+      policy: settings.placementPolicy,
+    })}`;
+    if (fingerprint === lastProfileFingerprint && nowMs - lastSweepMs < SWEEP_EVERY_MS) {
+      yield* settleQueuedMoves(shell.threads, settings, nowMs);
+      return;
+    }
+    lastSweepMs = nowMs;
+    lastProfileFingerprint = fingerprint;
+
+    if (Object.keys(settings.placementProfiles).length === 0) {
+      queuedMoves.clear();
+      return;
+    }
+    const providers = yield* registry.getProviders;
+    book.sources = yield* usageSources.current;
+
+    yield* settleQueuedMoves(shell.threads, settings, nowMs, providers);
+
+    // Load: every live run counts against its account, whatever started it.
+    book.running.clear();
+    for (const thread of shell.threads) {
+      if (!isLive(thread)) continue;
+      const key = placementEntryKey(thread.modelSelection);
+      book.running.set(key, (book.running.get(key) ?? 0) + 1);
+    }
+    const entries = new Map<string, ModelSelection>();
+    for (const profile of Object.values(settings.placementProfiles)) {
+      for (const entry of profile.entries) {
+        if (!isPlacementProfileEntry(entry)) {
+          entries.set(placementEntryKey(entry.selection), entry.selection);
+        }
+      }
+    }
+    const spent = new Map<string, number>();
+    for (const [key, selection] of entries) {
+      const windows = placementWindows(selection, providers, book.sources, nowMs);
+      const session = windows?.find((window) => window.kind === "session");
+      if (session !== undefined) {
+        recordSessionSample(book, key, {
+          at: nowMs,
+          used: session.usedPercent,
+          running: book.running.get(key) ?? 0,
+        });
+      }
+      // Linked environments hear of an account this host reads as spent, until it resets.
+      if (!placementSelectionOutOfUsage(selection, providers, book.sources, nowMs)) continue;
+      const resets = (windows ?? []).flatMap((window) => {
+        const reset = Date.parse(window.resetsAt ?? "");
+        return isUsageSpent(window.usedPercent) && reset > nowMs ? [reset] : [];
+      });
+      if (resets.length === 0) continue;
+      const cooldownKey = placementCooldownKey(selection);
+      spent.set(cooldownKey, Math.max(spent.get(cooldownKey) ?? 0, ...resets));
+    }
+    book.spentUntilByAccount = spent;
+
+    for (const [threadId, records] of restartHistory) {
+      const kept = records.filter((record) => nowMs - record.at <= RESTART_MAX_AGE_MS);
+      if (kept.length === 0) restartHistory.delete(threadId);
+      else restartHistory.set(threadId, kept);
+    }
+    for (const thread of shell.threads) {
+      if (thread.archivedAt !== null || isLive(thread) || !isRestartableDelegate(thread)) continue;
+      const profileId = placementProfileOfTags(thread.tags);
+      if (profileId === null || queuedMoves.has(thread.id)) continue;
+      yield* restartDelegate(thread, profileId, settings, providers, nowMs).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("placement.delegate-restart-failed", { threadId: thread.id, cause }),
+        ),
+      );
+    }
+
+    for (const thread of shell.threads) {
+      if (!isLive(thread) && !failedOnItsAccount(thread)) continue;
+      const profileId = placementProfileOfTags(thread.tags);
+      if (profileId === null || thread.archivedAt !== null || queuedMoves.has(thread.id)) continue;
+      // Stopped delegates follow the restart policy below, whatever stopped them.
+      if (!isLive(thread) && isRestartableDelegate(thread)) continue;
+      const decision = decideProfile(book, {
+        profileId,
+        settings,
+        providers,
+        now: nowMs,
+        projectId: thread.projectId,
+      });
+      if (decision === null) continue;
+
+      // A limit that resets soon is waited for on the same account, which keeps its prompt
+      // cache, unless another account must take work before its weekly allowance is wasted
+      // or the current account is no longer an active profile entry.
+      const currentTarget = decision.ranked.find((entry) =>
+        sameEntry(entry.selection, thread.modelSelection),
+      );
+      if (
+        !isLive(thread) &&
+        thread.status === "failed" &&
+        thread.lastErrorClass === "usage_limit" &&
+        thread.latestRunId !== null &&
+        thread.pendingRuntimeRequest === null &&
+        thread.settledOverride !== "settled" &&
+        (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs) &&
+        currentTarget !== undefined &&
+        currentTarget.state !== "disabled" &&
+        currentTarget.state !== "unavailable" &&
+        placementWaitsForReset({
+          decision,
+          policy: settings.placementPolicy,
+          current: thread.modelSelection,
+          failedAtMs: DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
+          resetAtMs: Date.parse(thread.usageLimitResetAt ?? ""),
+        })
+      ) {
+        const resetAtMs = Date.parse(thread.usageLimitResetAt ?? "");
+        if (nowMs < resetAtMs || nowMs - resetAtMs > LIMIT_FAILURE_WINDOW_MS) continue;
+        if (
+          !placementAcceptsNewWork(currentTarget) ||
+          placementLimitedUntil(book, thread.modelSelection, nowMs) !== null
+        ) {
+          continue;
+        }
+        const failureKey = `${thread.id}:${thread.latestRunId}`;
+        if (handledFailures.has(failureKey)) continue;
+        handledFailures.add(failureKey);
+        yield* threads
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`placement-resume:${failureKey}`),
+            messageId: MessageId.make(`placement-resume:${failureKey}`),
+            threadId: thread.id,
+            expectedLatestRunId: thread.latestRunId,
+            usageLimitContinuationOfRunId: thread.latestRunId,
+            modelSelection: thread.modelSelection,
+            text: "Continue where you left off. Your usage limit has reset.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "server",
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("placement.limit-resume-failed", { threadId: thread.id, cause }),
+            ),
+          );
+        continue;
+      }
+
+      // A run that just failed on its account continues on the next one straight away.
+      if (
+        !isLive(thread) &&
+        failedOnItsAccount(thread) &&
+        thread.latestRunId !== null &&
+        thread.pendingRuntimeRequest === null &&
+        thread.settledOverride !== "settled" &&
+        (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs) &&
+        nowMs - DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt) <=
+          (waitingForCapacity.get(thread.id) === thread.latestRunId
+            ? MAX_CAPACITY_WAIT_MS
+            : LIMIT_FAILURE_WINDOW_MS)
+      ) {
+        const failureKey = `${thread.id}:${thread.latestRunId}`;
+        if (handledFailures.has(failureKey)) continue;
+        const unroutable = isUnroutable(thread);
+        const failed = {
+          ...decision,
+          ranked: decision.ranked.map((entry) =>
+            sameEntry(entry.selection, thread.modelSelection)
+              ? unroutable
+                ? {
+                    ...entry,
+                    state: "unavailable" as const,
+                    reason: `Its provider could not route ${thread.modelSelection.model}.`,
+                  }
+                : { ...entry, state: "exhausted" as const, reason: "It hit its usage limit." }
+              : entry,
+          ),
+        };
+        const target = placementMoveTarget(failed, thread.modelSelection);
+        if (target === null) {
+          waitingForCapacity.set(thread.id, thread.latestRunId);
+          continue;
+        }
+        waitingForCapacity.delete(thread.id);
+        handledFailures.add(failureKey);
+        yield* continueOn(thread, {
+          runId: thread.latestRunId,
+          from: thread.modelSelection,
+          to: target.to,
+          reason: target.reason,
+          at: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("placement.limit-move-failed", { threadId: thread.id, cause }),
+          ),
+        );
+        continue;
+      }
+
+      // A live run on an account past its switch point is stopped mid-turn and continued.
+      if (!isLive(thread) || thread.activeRunId === null) continue;
+      const own = decision.ranked.find((entry) =>
+        sameEntry(entry.selection, thread.modelSelection),
+      );
+      const compactReason =
+        own?.compactBeforeLimit ?? (own?.state === "over_threshold" ? own.reason : undefined);
+      const window = {
+        model: placementEntryKey(thread.modelSelection),
+        reset: own?.session?.resetsAt ?? "",
+      };
+      const previous = compactedWindow.get(thread.id);
+      const canCompact =
+        placementLimitedUntil(book, thread.modelSelection, nowMs) === null &&
+        !placementSelectionOutOfUsage(thread.modelSelection, providers, book.sources, nowMs);
+      const target =
+        placementMoveTarget(decision, thread.modelSelection) ??
+        (canCompact && compactReason !== undefined && !Equal.equals(previous, window)
+          ? { to: thread.modelSelection, reason: compactReason }
+          : null);
+      if (target === null) {
+        // The account finishes this turn but takes no new one, so the next turn moves. Compact
+        // right after this answer, while the prompt cache is warm, so the next account starts small.
+        const next = decision.next;
+        const runId = thread.activeRunId;
+        if (
+          own === undefined ||
+          placementAcceptsNewWork(own) ||
+          own.compactBeforeLimit !== undefined ||
+          next == null ||
+          sameEntry(next, thread.modelSelection) ||
+          !canCompact ||
+          handedOver.has(runId)
+        ) {
+          continue;
+        }
+        handedOver.add(runId);
+        yield* queueAhead(thread, [
+          {
+            // No interrupt, so a plain `/compact` (see PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX).
+            messageId: MessageId.make(`placement-handover-compact:${thread.id}:${runId}`),
+            modelSelection: thread.modelSelection,
+            text: "/compact",
+          },
+        ]).pipe(
+          Effect.andThen(
+            recordMoveNotice(thread, {
+              runId,
+              from: thread.modelSelection,
+              to: next,
+              reason: `Compacting after this turn, so the next one starts small on ${label(next)}. ${own.reason}`,
+              at: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+            }),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("placement.handover-compact-failed", { threadId: thread.id, cause }),
+          ),
+        );
+        continue;
+      }
+      const move: Move = {
+        runId: thread.activeRunId,
+        from: thread.modelSelection,
+        to: target.to,
+        reason: target.reason,
+        at: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+      };
+      const started = yield* startMove(thread, move, canCompact).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("placement.move-start-failed", { threadId: thread.id, cause }).pipe(
+            Effect.as(false),
+          ),
+        ),
+      );
+      if (started === true && inPlace(move)) compactedWindow.set(thread.id, window);
+    }
+  });
+
+  return {
+    /** Sweeps never overlap. */
+    sweep: () => lock.withPermits(1)(sweepOnce()),
+    heartbeat: lock.withPermits(1)(
+      Effect.gen(function* () {
+        const now = options?.nowMs?.() ?? DateTime.toEpochMillis(yield* DateTime.now);
+        if (lastSweepMs === 0 || now - lastSweepMs >= SWEEP_EVERY_MS) yield* sweepOnce();
+      }),
+    ),
+  };
+});
+
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const worker = yield* makePlacementWorker();
+    const scheduler = yield* Scheduler.Scheduler;
+    yield* scheduler.register("placement", worker.heartbeat);
+    const registry = yield* ProviderRegistry.ProviderRegistry;
+    const usage = yield* UsageLimitSources.UsageLimitSources;
+    const events = yield* EventSink.EventSinkV2;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const settingsChanges = yield* settings.subscribeChanges;
+    yield* forkParked(
+      Stream.mergeAll(
+        [
+          events.stream().pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.created" ||
+                event.type === "run.updated" ||
+                event.type === "thread.created" ||
+                event.type === "thread.archived" ||
+                event.type === "thread.unarchived" ||
+                event.type === "thread.deleted" ||
+                event.type === "thread.tags-updated" ||
+                event.type === "thread.metadata-updated" ||
+                event.type === "thread.model-selection-updated",
+            ),
+            Stream.as(undefined),
+            Stream.catchCause((cause) =>
+              Stream.fromEffect(
+                Effect.logWarning("placement.thread-observation-failed", { cause }),
+              ),
+            ),
+          ),
+          registry.streamChanges.pipe(Stream.as(undefined)),
+          usage.streamChanges.pipe(Stream.as(undefined)),
+          settingsChanges.pipe(Stream.as(undefined)),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(
+        Stream.groupedWithin(25, "100 millis"),
+        Stream.runForEach(() =>
+          worker
+            .sweep()
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("placement.triggered-sweep-failed", { cause }),
+              ),
+            ),
+        ),
+      ),
+    );
+  }),
+);

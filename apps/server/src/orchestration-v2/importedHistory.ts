@@ -14,6 +14,7 @@ export interface ImportedHistoryMessage {
   readonly role: "user" | "assistant" | "reasoning";
   readonly text: string;
   readonly createdAt: string;
+  readonly phase?: "final_answer" | undefined;
 }
 
 /**
@@ -91,6 +92,7 @@ export function importedMessageEvents(input: {
           messageId,
           text: input.message.text,
           streaming: false,
+          ...(input.message.phase === undefined ? {} : { phase: input.message.phase }),
         };
   return [
     {

@@ -31,12 +31,14 @@ import { useHandoffProject } from "./useHandoffProject";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
-  const threadRef = useAtomValue(threadHandoffDialogThreadAtom);
-  if (threadRef === null) return null;
+  const dialog = useAtomValue(threadHandoffDialogThreadAtom);
+  if (dialog === null) return null;
+  const { threadRef } = dialog;
   return (
     <ThreadHandoffDialog
-      key={`${threadRef.environmentId}:${threadRef.threadId}`}
+      key={`${threadRef.environmentId}:${threadRef.threadId}:${dialog.target ?? ""}`}
       threadRef={threadRef}
+      initialTarget={dialog.target ?? null}
       onClose={() => appAtomRegistry.set(threadHandoffDialogThreadAtom, null)}
     />
   );
@@ -44,9 +46,11 @@ export function ThreadHandoffDialogHost() {
 
 function ThreadHandoffDialog({
   threadRef,
+  initialTarget,
   onClose,
 }: {
   readonly threadRef: ScopedThreadRef;
+  readonly initialTarget: EnvironmentId | null;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -58,7 +62,7 @@ function ThreadHandoffDialog({
     }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
-  const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [picked, setPicked] = useState<EnvironmentId | null>(initialTarget);
   const options = targets.data?.options ?? [];
   const chosen = defaultHandoffTarget(options, picked);
   const needsProject = chosen?.projectSelectionRequired === true;
@@ -173,8 +177,11 @@ function ThreadHandoffDialog({
           <Button
             size="sm"
             onClick={() => {
-              if (project.clone) project.clone(move);
-              else move(project.projectId);
+              if (project.clone) {
+                // The clone shows its progress in a toast; the thread moves once it is set up.
+                project.clone(move);
+                onClose();
+              } else move(project.projectId);
             }}
             disabled={
               chosen === undefined || (needsProject && !project.projectId && !project.clone)

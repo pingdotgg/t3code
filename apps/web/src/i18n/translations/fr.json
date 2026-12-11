@@ -6373,72 +6373,9 @@
   "835eef455a42162d": "Déconnecté ici, mais T3 Connect le liste toujours. Supprimez-le dans Compte.",
   "05b23bfec4b2894d": "Connectez-vous à T3 Connect avant d’activer cette option.",
   "36d30c17a8318d98": "Cette connexion nécessite l’autorisation de configurer le relais pour configurer T3 Connect.",
-  "4dab407e4b5bb516": "Choisissez un dossier sur l’autre machine.",
   "36ece9a6a959f73c": "Impossible de lancer le clonage.",
   "26ae99e654c28a70": "Cette machine",
-  "33571d2ca388952b": "aucun fichier",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["+ ", ["count"], " fichier"],
-        "other": ["+ ", ["count"], " fichiers"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Machine à laquelle ajouter le projet",
-  "43679dd7aa6c6db3": "Aucune machine disponible",
-  "6406dacecc1569d7": "Protocole de clonage",
-  "b704172cf66b46a4": ["Dossier sur ", ["machine"]],
-  "e8e0c22eaa1306d4": "Dossier sur l’autre machine",
-  "e713386e51caeebe": [["selected"], " sur ", ["total"]],
-  "9af8c46d11370074": "Aucun",
-  "cbc314e77b79f760": "Tous",
-  "fb0893d6d8c80398": "Rechercher dans les fichiers ignorés",
-  "5ca5c561a62a5daf": "Recherche des fichiers ignorés…",
-  "1332d1f048ab4a23": "Aucun fichier ignoré ne correspond.",
-  "6f7e44be914c0df1": "Aucun fichier ignoré à copier.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Affichage du premier fichier. Recherchez pour trouver les autres.",
-        "other": [
-          "Affichage des ",
-          ["count"],
-          " premiers fichiers. Recherchez pour trouver les autres."
-        ]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Affichage du premier fichier.",
-        "other": ["Affichage des ", ["count"], " premiers fichiers."]
-      }
-    ]
-  ],
   "3d7a303d3e2151e2": "Démarrage…",
-  "e49538809b0d2537": ["Cloner sur ", ["machine"]],
-  "302c4be415537a44": "Cloner sur une machine",
-  "db8a12ebaa37d796": "Plus de 1 Mo",
-  "dbb08d8033f0a1a8": "Ajouter à une autre machine",
-  "4ce53b9fc5d1a8ac": [
-    "Cloner ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " et apporter les fichiers locaux que git ne suit pas."
-  ],
-  "77494a56d6315a2e": "Cloner via",
-  "1c7a3992dd8e38af": "Copier les fichiers ignorés",
-  "7d4bb884e519b298": "Les fichiers sont copiés une fois le clonage terminé. Les dossiers entièrement ignorés par git, comme node_modules, sont exclus.",
   "10da7d087cc8511f": "Fermer",
   "68c3fc91482c027e": "Fermer (Esc)",
   "cfbdf75fdb0c8102": "Frontend personnalisé",
@@ -6524,7 +6461,6 @@
     " »"
   ],
   "d4b2f7ee5a355f8b": "Espace de travail",
-  "52fe31800606ec22": "Ajouter à une autre machine",
   "73aa44f35aa128cb": "Analyse",
   "2336aeedb9bb9c14": "Remarque",
   "721ed4a6fdc2fd3a": "Astuce",
@@ -9825,7 +9761,6 @@
   ],
   "053874d81eaeaa89": "Limites d’utilisation",
   "3cf5edff32d8b019": "Masquer les limites d’utilisation",
-  "08f979c38ed4282d": ["Utilisation de ", ["model"]],
   "895bec2dd692227a": [["provider"], " a épuisé son quota · réinitialisation ", ["time"]],
   "617eacd73691e907": [["provider"], " a épuisé son quota"],
   "8e06c110d8bdbf7b": ["Utiliser ", ["model"]],
@@ -17728,7 +17663,6 @@
   "cba32673d613be50": "Désactivé",
   "7cbf6648fc51999c": "Répartir automatiquement la charge",
   "0437f14dc850d81d": ["Préférence de charge de ", ["environment"]],
-  "a49a651079f9664d": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine.",
   "eee9cceb562f819c": "Impossible de modifier ce paramètre.",
   "d05c902c7595fac6": "Exécute des agents sur cet ordinateur. Désactivez l’option pour utiliser T3 Code uniquement avec des environnements distants.",
   "6dae9abc78e31699": "Désactivé. Les agents ne s’exécutent que dans des environnements distants.",
@@ -23414,5 +23348,101 @@
   "906ff163a619191c": "Utiliser plutôt un code d’appairage",
   "fd57ce952a2aa416": "facultatif",
   "22061727f95c9104": "Script de contrôle",
-  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
+  "897bd183292fee75": "Cloner ici",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil est en cours de déplacement vers une autre machine."],
+        "other": [["count"], " fils sont en cours de déplacement vers d'autres machines."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil sera déplacé à la fin de son tour."],
+        "other": [["count"], " fils seront déplacés à la fin de leurs tours."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " fil reste : aucune autre machine disponible pour Auto ne peut le reprendre."
+        ],
+        "other": [
+          ["count"],
+          " fils restent : aucune autre machine disponible pour Auto ne peut les reprendre."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil n'a pas pu être déplacé."],
+        "other": [["count"], " fils n'ont pas pu être déplacés."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Déplacement des fils Auto hors de ", ["machine"]],
+  "d78f8a5899b5fa86": ["Déplacement de ", ["thread"], " vers ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " reste sur ", ["machine"]],
+  "867c76cfbe1c4f99": "Aucune autre machine disponible pour Auto ne peut le reprendre.",
+  "cf3de2fac97e66b9": ["Utilisation de ", ["model"], " sur ", ["provider"]],
+  "64e89360436e3b17": "Les messages mis en file d'attente partent avec lui et s'exécutent là-bas.",
+  "ea7757dea8751393": "Lien public copié",
+  "ffe2a1b67e10a9ea": "Impossible de copier le lien public",
+  "dad4aa1a4acf21c0": ["Impossible de partager localhost:", ["port"]],
+  "850ba6fd38377f70": "Impossible d'arrêter le partage",
+  "0a06bc4362679bf2": ["Public sur ", ["host"]],
+  "dae6f31022758d0d": ["Copier le lien public de localhost:", ["port"]],
+  "37081c858d970959": ["Arrêter de partager localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Partager localhost:", ["port"], " publiquement"],
+  "56165ac6a361e78b": "Copier le lien public",
+  "7bb29b555038c859": "Partager publiquement via NetBird jusqu'à l'arrêt du serveur",
+  "08f17fda8df39e08": [
+    "Public sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Cliquez pour arrêter le partage."
+  ],
+  "90b17f20363bfb5f": "Impossible de rendre le fil à la répartition automatique",
+  "baef6ea15dbe8221": "Impossible d’épingler le fil à cette machine",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
+  "434efb7f70521f75": ["Utiliser ", ["environment"], " pour le choix automatique de la machine"],
+  "a0c7af8a419328b4": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine. Désactiver une machine la rend manuelle uniquement et déplace vers une autre machine les fils qu'Auto y a démarrés ; les fils que vous y avez démarrés vous-même restent.",
+  "b34bb790e2673ed6": "Profil",
+  "9da6536d88c81f79": "Ajouter un profil",
+  "f22bb8631f47ffde": "Les environnements sélectionnés ont des profils différents. L’enregistrement les remplace tous par les profils affichés ici.",
+  "0bc83b390a8f41f5": "Les fils d’un profil s’exécutent sur son premier compte avec du quota disponible et passent au suivant quand il est épuisé. Chaque environnement planifie ses propres fils.",
+  "39937882067f12f9": ["Supprimer le profil ", ["profile"]],
+  "970b485c0df86bbd": "Nom du profil",
+  "6e183ae25789105c": "Choisissez un profil dans le sélecteur de modèle, ou passez-le à une tâche déléguée.",
+  "7e467df0d3bba2de": "Essayés de haut en bas. Un profil de la liste représente ses propres fournisseurs à cet endroit. Les profils ne peuvent pas s’inclure mutuellement en boucle.",
+  "88ce0bd78f578838": ["Ouvrir le profil ", ["profile"]],
+  "a68895c86816f620": ["Compte ", ["position"]],
+  "7eeff150da8f7623": ["Monter le compte ", ["position"]],
+  "9b8f90bcd32e99fd": ["Descendre le compte ", ["position"]],
+  "50b71ec6e1ff3c06": ["Retirer le compte ", ["position"]],
+  "d3e45c2eafa4337b": ["Utiliser le compte ", ["position"]],
+  "1e765590279b89b4": "Ajouter un fournisseur",
+  "02e2a7c04488e413": "Aucun profil pour l’instant",
+  "c1686e1830394685": "Profils",
+  "95b9b6a1920371ac": "Profils de placement",
+  "2e6eb08ec0f16c16": "comptes ordre utilisation limite changer déplacer quota planificateur rotation placement",
+  "d77588ea7765c64b": ["Impossible de cloner sur ", ["machine"], " ; envoi ici"]
 }

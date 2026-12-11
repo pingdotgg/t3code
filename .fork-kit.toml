@@ -1,0 +1,132 @@
+# fork-kit (https://github.com/BierDav/fork-kit) keeps this fork merged with
+# upstream through one sync pull request. See docs/custom-fork.md.
+#
+# main is the fork branch and the default branch, where the central sync
+# (BierDav/fork-kit, sync-forks.yml) and Prism read this file. Between central
+# runs, Prism dispatches .github/workflows/fork-kit.yml here.
+
+[upstream]
+url = "https://github.com/pingdotgg/t3code.git"
+# Every upstream nightly, newest first: v0.1.12-nightly.20261124.5209.
+track = 'tag:v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+'
+
+[fork]
+branch = "main"
+# Upstream edits .github/ in most nightlies, and its pull_request workflows run
+# on the sync PR anyway. Secrets live only in the fork-kit and
+# prism-android-signing environments, which a job reaches only by naming them.
+workflow_changes = "push"
+
+[ledger]
+ignore = [".github/**", "docs/custom-fork.md"]
+
+[[patch]]
+id = "usage-windows"
+summary = "Read usage windows per model and count 99.5% as spent, as placement ranks them"
+paths = [
+  "apps/server/src/serverSettings*.ts",
+  "packages/contracts/src/settings.ts",
+  "packages/shared/src/serverSettings.ts",
+  "packages/shared/src/usageLimits*.ts",
+  "apps/web/src/components/chat/ComposerUsageLimits.tsx",
+]
+tests = ["packages/shared/src/usageLimits.test.ts"]
+
+[[patch]]
+id = "placement-profiles"
+summary = "Schedule tagged threads across profile accounts and linked machines"
+paths = [
+  "apps/server/src/placement/**",
+  "apps/server/src/mcp/**",
+  "apps/server/src/ws.ts",
+  "apps/server/src/orchestration-v2/**",
+  "apps/server/src/provider/acp/AntigravityTurnOutcome*.ts",
+  "packages/provider-core/src/server/failure.ts",
+  "packages/contracts/src/placement.ts",
+  "packages/contracts/src/orchestratorMcp.ts",
+  "packages/contracts/src/index.ts",
+  "packages/contracts/src/settings.ts",
+  "packages/shared/src/placement*.ts",
+  "packages/shared/package.json",
+  "packages/client-runtime/src/**",
+  "apps/web/src/components/**",
+  "apps/web/src/i18n/translations/*.json",
+  "apps/mobile/src/**",
+  "docs/user/usage.md",
+  "knip.jsonc",
+]
+tests = [
+  "apps/server/src/placement/placement.test.ts",
+  "packages/shared/src/placement.test.ts",
+  "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts",
+]
+
+[[patch]]
+id = "antigravity-hub-limits"
+summary = "Read Antigravity usage limits through a CLIProxy hub, which upstream stopped doing"
+paths = [
+  "apps/server/src/usage/antigravityHubLimits.ts",
+  "apps/server/src/usage/cliproxyApi*.ts",
+  "apps/server/src/usage/UsageLimitSources.ts",
+  "packages/shared/src/usageLimits*.ts",
+  "apps/web/src/components/chat/ThreadDetailsUsage.logic.ts",
+]
+tests = ["apps/server/src/usage/cliproxyApi.test.ts", "packages/shared/src/usageLimits.test.ts"]
+
+[[patch]]
+id = "prism-android"
+summary = "Build the Prism Android app: its own package, the Netbird CA and pairing links from device policy"
+paths = [
+  "apps/mobile/app.config.ts",
+  "apps/mobile/plugins/prism-netbird-ca.crt",
+  "apps/mobile/plugins/withPrismAndroid.cjs",
+  "apps/mobile/modules/prism-pairing/**",
+  "apps/mobile/src/App.tsx",
+  "apps/mobile/src/features/connection/prismPairing.ts",
+]
+tests = []
+
+[[patch]]
+id = "public-share"
+summary = "Share a thread's local server publicly through NetBird"
+paths = [
+  "apps/server/src/preview/PublicShare.ts",
+  "apps/server/src/server.ts",
+  "apps/server/src/auth/RpcAuthorization.ts",
+  "apps/server/src/observability/RpcInstrumentation.ts",
+  "apps/server/src/environment/ServerEnvironment.ts",
+  "packages/contracts/src/preview.ts",
+  "packages/contracts/src/rpc.ts",
+  "packages/contracts/src/clientRpcPermissions.ts",
+  "packages/contracts/src/environment.ts",
+  "apps/web/src/components/chat/ThreadServersPanel.tsx",
+]
+tests = []
+
+[[patch]]
+id = "ssh-clone"
+summary = "Clone a missing project onto another machine over SSH, from the machine picker or a move"
+paths = [
+  "apps/web/src/lib/addProjectToMachine*.ts",
+  "apps/web/src/components/BranchToolbar*.ts",
+  "apps/web/src/components/BranchToolbar*.tsx",
+  "apps/web/src/components/chat/useDraftEnvironmentRouting*",
+  "apps/web/src/components/chat/useHandoffProject.tsx",
+  "apps/mobile/src/features/threads/useHandoffProject.tsx",
+]
+tests = [
+  "apps/web/src/lib/addProjectToMachine.test.ts",
+  "apps/web/src/components/chat/useDraftEnvironmentRouting.browser.test.tsx",
+]
+
+[[patch]]
+id = "handoff"
+summary = "Move a running thread to a linked machine when its turn ends, with its queued messages"
+paths = [
+  "apps/server/src/peer/handoff/**",
+  "apps/server/src/orchestration-v2/ThreadImportService*.ts",
+]
+tests = [
+  "apps/server/src/peer/handoff/ThreadHandoff.test.ts",
+  "apps/server/src/orchestration-v2/ThreadImportService.test.ts",
+]

@@ -1,0 +1,984 @@
+import {
+  DEFAULT_PLACEMENT_POLICY,
+  DEFAULT_SERVER_SETTINGS,
+  type OrchestrationV2ThreadShell,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  type ServerProvider,
+  type ServerSettings,
+  ThreadId,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { describe, expect, it } from "@effect/vitest";
+
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
+import {
+  classifyRestartCause,
+  evaluateDelegateRestart,
+  RESTART_BACKOFF_MS,
+  type RestartRecord,
+} from "./delegateRestart.ts";
+import {
+  decideProfile,
+  forgetUnlinkedPeerCooldowns,
+  makePlacementBook,
+  type PlacementBook,
+  PlacementBookRef,
+  recordPeerCooldowns,
+  recordPlacementLimit,
+  recordSessionSample,
+  shareablePlacementCooldowns,
+} from "./PlacementBook.ts";
+import {
+  answerPeerCooldowns,
+  exchangePeerCooldowns,
+  localCooldownFingerprint,
+} from "./PlacementPeerCooldowns.ts";
+import { launchProfileId } from "./placementLaunch.ts";
+import { pickLeavesProfile, placementTagCommands } from "./placementPick.ts";
+import {
+  continuationText,
+  makePlacementWorker,
+  parentNoticeText,
+  shortAccountLabel,
+} from "./PlacementWorker.ts";
+
+const claude = (model: string) => ({ instanceId: ProviderInstanceId.make("claudeAgent"), model });
+
+const settings: ServerSettings = {
+  ...DEFAULT_SERVER_SETTINGS,
+  placementProfiles: {
+    coding: { label: "Coding", entries: [{ selection: claude("claude-david/x"), enabled: true }] },
+    review: { label: "Review", entries: [{ selection: claude("claude-1/x"), enabled: true }] },
+  },
+  placementPolicy: DEFAULT_PLACEMENT_POLICY,
+};
+
+describe("launchProfileId", () => {
+  it("prefers the requested profile, then the parent's", () => {
+    const pinned = false;
+    expect(
+      launchProfileId({ settings, requested: "review", parentProfile: "coding", pinned }),
+    ).toBe("review");
+    expect(launchProfileId({ settings, parentProfile: "coding", pinned })).toBe("coding");
+    expect(launchProfileId({ settings, pinned })).toBeNull();
+  });
+
+  it("puts a pinned model in no profile, even one that lists it", () => {
+    expect(
+      launchProfileId({ settings, requested: "review", parentProfile: "coding", pinned: true }),
+    ).toBeNull();
+    expect(
+      launchProfileId({ settings, requested: "", parentProfile: "coding", pinned: false }),
+    ).toBeNull();
+  });
+
+  it("ignores a profile that is not configured", () => {
+    expect(launchProfileId({ settings, requested: "gone", pinned: false })).toBeNull();
+  });
+});
+
+describe("recordSessionSample", () => {
+  const minute = 60_000;
+
+  it("measures percent per running thread per hour", () => {
+    const book = makePlacementBook();
+    recordSessionSample(book, "k", { at: 0, used: 10, running: 2 });
+    recordSessionSample(book, "k", { at: 15 * minute, used: 15, running: 2 });
+    // 5% in 15 minutes with two threads: 10% per thread per hour.
+    expect(recordSessionSample(book, "k", { at: 30 * minute, used: 20, running: 2 })).toBeCloseTo(
+      10,
+    );
+  });
+
+  it("detects a quota spike after a quiet stretch", () => {
+    const book = makePlacementBook();
+    for (const [offset, used] of [
+      [0, 18],
+      [20, 24],
+      [27, 49],
+      [34, 68],
+    ] as const) {
+      recordSessionSample(book, "k", { at: offset * minute, used, running: 2 });
+    }
+    expect(book.burn.get("k")).toBeCloseTo((44 * 60) / (14 * 2));
+  });
+
+  it("starts over when the window resets", () => {
+    const book = makePlacementBook();
+    recordSessionSample(book, "k", { at: 0, used: 80, running: 1 });
+    recordSessionSample(book, "k", { at: 20 * minute, used: 90, running: 1 });
+    recordSessionSample(book, "k", { at: 25 * minute, used: 2, running: 1 });
+    expect(book.samples.get("k")).toHaveLength(1);
+    expect(book.burn.get("k")).toBeUndefined();
+  });
+
+  it("learns nothing while no thread runs", () => {
+    const book = makePlacementBook();
+    recordSessionSample(book, "k", { at: 0, used: 10, running: 0 });
+    expect(recordSessionSample(book, "k", { at: 30 * minute, used: 12, running: 0 })).toBe(
+      undefined,
+    );
+  });
+});
+
+describe("move messages", () => {
+  it("tell the moved thread and its parent what happened", () => {
+    const from = claude("claude-david/x");
+    const to = claude("claude-1/x");
+    expect(continuationText(from, to, "A limit is at 96%.")).toContain(
+      "moved from claude-david/x to claude-1/x: A limit is at 96%",
+    );
+    expect(parentNoticeText("thread-1" as never, from, to, "A limit is at 96%.")).toContain(
+      "no action is needed",
+    );
+  });
+});
+
+describe("placementTagCommands", () => {
+  const base = { threadId: "thread-1" as never, commandId: "cmd" };
+
+  it("swaps the thread's placement tag and keeps its other tags", () => {
+    const commands = placementTagCommands({
+      ...base,
+      tags: ["mine", "placement:coding"],
+      profileId: "review",
+    });
+    expect(commands.map((command) => [command.tag, command.tagged])).toEqual([
+      ["placement:coding", false],
+      ["placement:review", true],
+    ]);
+  });
+
+  it("does nothing when the thread already has the tag, and clears it for no profile", () => {
+    expect(
+      placementTagCommands({ ...base, tags: ["placement:coding"], profileId: "coding" }),
+    ).toEqual([]);
+    expect(
+      placementTagCommands({ ...base, tags: ["placement:coding"], profileId: null }).map(
+        (command) => command.tagged,
+      ),
+    ).toEqual([false]);
+  });
+});
+
+describe("pickLeavesProfile", () => {
+  const david = claude("claude-david/claude-opus-5-5");
+  const one = claude("claude-1/claude-opus-5-5");
+
+  it("takes a thread out of its profile on an explicit pick, even of its own account", () => {
+    expect(pickLeavesProfile("thread.model-selection.set", david, david)).toBe(true);
+    expect(pickLeavesProfile("thread.model-selection.set", one, david)).toBe(true);
+    expect(pickLeavesProfile("message.dispatch", one, david)).toBe(true);
+  });
+
+  it("keeps the profile for a message on the thread's own account, whatever its options", () => {
+    expect(
+      pickLeavesProfile(
+        "message.dispatch",
+        { ...david, options: [{ id: "effort", value: "max" }] },
+        david,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("shortAccountLabel", () => {
+  it("extracts the account prefix before slash or falls back to the model slug", () => {
+    expect(shortAccountLabel(claude("claude-david/claude-opus-5-5"))).toBe("claude-david");
+    expect(shortAccountLabel(claude("gpt-6-astra"))).toBe("gpt-6-astra");
+  });
+});
+
+const provider: ServerProvider = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  driver: ProviderDriverKind.make("claudeAgent"),
+  displayName: "Claude",
+  supportsTextGeneration: true,
+  enabled: true,
+  installed: true,
+  version: "1.0.0",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-11-21T18:00:00.000Z",
+  models: [
+    {
+      slug: "claude-david/claude-opus-5-5",
+      name: "Opus 5.5 · claude-david",
+      isCustom: false,
+      supportsTextGeneration: true,
+      capabilities: null,
+    },
+    {
+      slug: "claude-1/claude-opus-5-5",
+      name: "Opus 5.5 · claude-1",
+      isCustom: false,
+      supportsTextGeneration: true,
+      capabilities: null,
+    },
+  ],
+  slashCommands: [],
+  skills: [],
+};
+
+const david = claude("claude-david/claude-opus-5-5");
+const one = claude("claude-1/claude-opus-5-5");
+
+const codingSettings = (davidEnabled = true): ServerSettings => ({
+  ...DEFAULT_SERVER_SETTINGS,
+  placementProfiles: {
+    coding: {
+      label: "Coding",
+      entries: [
+        { selection: david, enabled: davidEnabled },
+        { selection: one, enabled: true },
+      ],
+    },
+  },
+});
+
+const profileThread = (overrides: Record<string, unknown>) =>
+  ({
+    id: ThreadId.make("thr-q"),
+    projectId: "proj-1" as never,
+    title: "Long task",
+    modelSelection: david,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    status: "running",
+    activityRunStatus: "running",
+    activeRunId: RunId.make("run-active"),
+    latestRunId: RunId.make("run-active"),
+    latestRunCompletedAt: null,
+    lastErrorClass: null,
+    pendingRuntimeRequest: null,
+    tags: ["placement:coding"],
+    archivedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-11-21T18:00:00.000Z"),
+    lineage: { parentThreadId: null, relationshipToParent: null },
+    ...overrides,
+  }) as unknown as OrchestrationV2ThreadShell;
+
+/** A worker against one profile thread, with the queue's runs kept as dispatches change them. */
+const harness = (input: {
+  readonly thread: OrchestrationV2ThreadShell;
+  readonly settings: ServerSettings;
+  readonly nowMs: () => number;
+  readonly queued?: ReadonlyArray<{ readonly id: string; readonly userMessageId: string }>;
+  readonly sources?: ReadonlyArray<UsageLimitSourceSnapshot>;
+  readonly parentRecord?:
+    | {
+        readonly archivedAt?: DateTime.Utc | null;
+        readonly settledOverride?: "settled" | null;
+        readonly cancelledRunId?: RunId;
+      }
+    | null
+    | undefined;
+}) =>
+  Effect.gen(function* () {
+    const dispatched: Array<Record<string, unknown> & { readonly type: string }> = [];
+    const parentNotices: Array<Record<string, unknown>> = [];
+    const state = {
+      thread: input.thread,
+      runs: (input.queued ?? []).map((run, index) => ({
+        ...run,
+        status: "queued",
+        ordinal: 10 + index,
+        queuePosition: index + 1,
+        requestedAt: DateTime.makeUnsafe("2026-11-21T18:00:00.000Z"),
+      })) as Array<Record<string, unknown>>,
+    };
+    const layer = Layer.mergeAll(
+      ServerSettingsService.layerTest(input.settings),
+      Layer.succeed(ProviderRegistry.ProviderRegistry, {
+        getProviders: Effect.succeed([provider]),
+      } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+      Layer.succeed(UsageLimitSources.UsageLimitSources, {
+        current: Effect.succeed(input.sources ?? []),
+      } as unknown as UsageLimitSources.UsageLimitSources["Service"]),
+      Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+        getShellSnapshot: () => Effect.sync(() => ({ threads: [state.thread] })),
+        getThreadRecords: () => {
+          if (input.parentRecord === null) return Effect.fail({ _tag: "ParentLookupError" });
+          const parent = input.parentRecord ?? {};
+          return Effect.sync(() => ({
+            thread: {
+              archivedAt: parent.archivedAt ?? null,
+              deletedAt: null,
+              settledOverride: parent.settledOverride ?? null,
+            },
+            subagents: [
+              {
+                id: "task-1",
+                origin: "app_owned",
+                childThreadId: state.thread.id,
+                ...(parent.cancelledRunId === undefined
+                  ? {}
+                  : { cancelledRunId: parent.cancelledRunId }),
+              },
+            ],
+            runs: state.runs,
+            messages: [],
+          }));
+        },
+      } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+      Layer.succeed(ThreadManagement.ThreadManagementService, {
+        dispatch: (cmd: Record<string, unknown> & { readonly type: string }) =>
+          Effect.sync(() => {
+            dispatched.push(cmd);
+            const mode = cmd.dispatchMode as { readonly type: string } | undefined;
+            if (cmd.type === "message.dispatch" && mode?.type === "queue_after_active") {
+              state.runs = [
+                ...state.runs,
+                {
+                  id: `run-for-${String(cmd.messageId)}`,
+                  userMessageId: cmd.messageId,
+                  status: "queued",
+                  ordinal: 10 + state.runs.length,
+                  queuePosition: state.runs.length + 1,
+                  requestedAt: DateTime.makeUnsafe("2026-11-21T18:30:00.000Z"),
+                },
+              ];
+            }
+            if (cmd.type === "queued-run.cancel") {
+              state.runs = state.runs.map((run) =>
+                run.id === cmd.runId ? { ...run, status: "cancelled" } : run,
+              );
+            }
+          }),
+      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      Layer.succeed(Orchestrator.OrchestratorV2, {
+        dispatch: (cmd: Record<string, unknown>) =>
+          Effect.sync(() => {
+            parentNotices.push(cmd);
+          }),
+      } as unknown as Orchestrator.OrchestratorV2["Service"]),
+    );
+    const book = makePlacementBook();
+    const worker = yield* makePlacementWorker({ nowMs: input.nowMs }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(PlacementBookRef, book),
+    );
+    return { book, worker, dispatched, parentNotices, state };
+  });
+
+describe("local placement decisions", () => {
+  it("blocks an account across model variants after a provider rejection", () => {
+    const book = makePlacementBook();
+    const t0 = 1_000_000;
+    const reset = t0 + 60_000;
+    const input = { profileId: "coding", settings: codingSettings(), providers: [provider] };
+    expect(decideProfile(book, { ...input, now: t0 })?.next).toEqual(david);
+    recordPlacementLimit(book, claude("claude-david/claude-sonnet"), t0, reset);
+    const limited = decideProfile(book, { ...input, now: t0 + 1 });
+    expect(limited?.ranked.find((entry) => entry.selection === david)?.state).toBe("exhausted");
+    expect(limited?.next).toEqual(one);
+    expect(decideProfile(book, { ...input, now: reset })?.next).toEqual(david);
+  });
+
+  it("skips an account a linked environment reports spent, until its reset", () => {
+    const book = makePlacementBook();
+    const t0 = 1_000_000;
+    recordPeerCooldowns(
+      book,
+      { environmentId: "env-a" },
+      [{ key: "claudeAgent/claude-david", until: DateTime.makeUnsafe(t0 + 60_000) }],
+      t0,
+    );
+    const input = { profileId: "coding", settings: codingSettings(), providers: [provider] };
+    const decision = decideProfile(book, { ...input, now: t0 + 1 });
+    expect(decision?.ranked[0]).toMatchObject({
+      state: "exhausted",
+      reason: "A linked environment reports this account is out of usage until its reset.",
+    });
+    expect(decision?.next).toEqual(one);
+    expect(decideProfile(book, { ...input, now: t0 + 60_000 })?.next).toEqual(david);
+  });
+});
+
+describe("placement cooldowns across linked environments", () => {
+  const t0 = 1_000_000;
+  const at = (ms: number) => DateTime.makeUnsafe(ms);
+
+  /** The latest end any live peer report gives an account, as the book holds it. */
+  const peerUntil = (book: PlacementBook, key: string) =>
+    Math.max(
+      0,
+      ...[...book.peerCooldownsBySource.values()].map(
+        (peer) => peer.byAccount.get(key)?.until ?? 0,
+      ),
+    ) || undefined;
+
+  it("shares its own rejections and spent readings, never peers' or expired ones", () => {
+    const book = makePlacementBook();
+    recordPlacementLimit(book, david, t0, t0 + 60_000);
+    recordPlacementLimit(book, claude("guess/x"), t0, Number.NaN);
+    book.spentUntilByAccount = new Map([
+      ["codex/work", t0 + 120_000],
+      ["claudeAgent/gone", t0 - 1],
+    ]);
+    recordPeerCooldowns(
+      book,
+      { environmentId: "env-a" },
+      [
+        { key: "claudeAgent/claude-david", until: at(t0 + 90_000) },
+        { key: "claudeAgent/claude-1", until: at(t0 + 90_000) },
+      ],
+      t0,
+    );
+    expect(shareablePlacementCooldowns(book, t0)).toEqual([
+      { key: "claudeAgent/claude-david", until: at(t0 + 60_000) },
+      { key: "claudeAgent/guess", until: at(t0 + 10 * 60_000), guessed: true },
+      { key: "codex/work", until: at(t0 + 120_000) },
+    ]);
+  });
+
+  it("shares at most what one exchange may carry, the latest-ending first", () => {
+    const book = makePlacementBook();
+    book.spentUntilByAccount = new Map(
+      Array.from({ length: 600 }, (_, index) => [`codex/a${index}`, t0 + 1_000 + index] as const),
+    );
+    const shared = shareablePlacementCooldowns(book, t0);
+    expect(shared).toHaveLength(500);
+    expect(shared.some(({ key }) => key === "codex/a99")).toBe(false);
+    expect(shared.some(({ key }) => key === "codex/a100")).toBe(true);
+  });
+
+  it("ignores resets that drift by milliseconds when deciding to tell peers", () => {
+    const book = makePlacementBook();
+    book.spentUntilByAccount = new Map([["codex/work", t0 + 3_600_000 + 12]]);
+    const before = localCooldownFingerprint(book, t0);
+    book.spentUntilByAccount = new Map([["codex/work", t0 + 3_600_000 + 987]]);
+    expect(localCooldownFingerprint(book, t0)).toBe(before);
+    book.spentUntilByAccount = new Map([["codex/work", t0 + 7_200_000]]);
+    expect(localCooldownFingerprint(book, t0)).not.toBe(before);
+  });
+
+  it("caps a cooldown a peer reports at eight days", () => {
+    const book = makePlacementBook();
+    recordPeerCooldowns(
+      book,
+      { environmentId: "env-a" },
+      [{ key: "claudeAgent/x", until: at(t0 + 365 * 86_400_000) }],
+      t0,
+    );
+    expect(peerUntil(book, "claudeAgent/x")).toBe(t0 + 8 * 86_400_000);
+  });
+
+  it("drops a peer's cooldown once it stops reporting it, and never echoes it back", () => {
+    const book = makePlacementBook();
+    const input = { profileId: "coding", settings: codingSettings(), providers: [provider] };
+    const spent = [{ key: "claudeAgent/claude-david", until: at(t0 + 3_600_000) }];
+    recordPeerCooldowns(book, { environmentId: "env-a" }, spent, t0);
+    recordPeerCooldowns(book, { linkSessionId: "session-b" }, spent, t0);
+    // Neither peer hears its own cooldown back.
+    expect(shareablePlacementCooldowns(book, t0)).toEqual([]);
+    expect(decideProfile(book, { ...input, now: t0 + 1 })?.next).toEqual(one);
+    // env-a cleared it; session-b still reports it.
+    recordPeerCooldowns(book, { environmentId: "env-a" }, [], t0 + 60_000);
+    expect(decideProfile(book, { ...input, now: t0 + 60_001 })?.next).toEqual(one);
+    recordPeerCooldowns(book, { linkSessionId: "session-b" }, [], t0 + 60_000);
+    expect(peerUntil(book, "claudeAgent/claude-david")).toBeUndefined();
+    expect(decideProfile(book, { ...input, now: t0 + 60_001 })?.next).toEqual(david);
+  });
+
+  it("forgets an unlinked peer's reports, and a silent peer's after ten minutes", () => {
+    const book = makePlacementBook();
+    const spent = (key: string) => [{ key, until: at(t0 + 3_600_000) }];
+    recordPeerCooldowns(book, { environmentId: "env-a" }, spent("codex/a"), t0);
+    recordPeerCooldowns(book, { environmentId: "env-b" }, spent("codex/b"), t0);
+    recordPeerCooldowns(book, { linkSessionId: "session-c" }, spent("codex/c"), t0);
+    forgetUnlinkedPeerCooldowns(book, ["env-b"]);
+    expect(peerUntil(book, "codex/a")).toBeUndefined();
+    expect(peerUntil(book, "codex/b")).toBe(t0 + 3_600_000);
+    expect(peerUntil(book, "codex/c")).toBe(t0 + 3_600_000);
+    recordPeerCooldowns(book, { environmentId: "env-b" }, spent("codex/b"), t0 + 11 * 60_000);
+    expect(peerUntil(book, "codex/c")).toBeUndefined();
+    expect(peerUntil(book, "codex/b")).toBe(t0 + 3_600_000);
+  });
+
+  it("does not wait on a reset a peer only guessed", () => {
+    const input = { profileId: "coding", settings: codingSettings(), providers: [provider] };
+    const thread = profileThread({
+      id: ThreadId.make("thr-del"),
+      status: "failed",
+      activityRunStatus: undefined,
+      activeRunId: null,
+      latestRunId: RunId.make("run-fail-1"),
+      latestRunCompletedAt: DateTime.makeUnsafe(t0),
+      lastErrorClass: "usage_limit",
+      lastError: null,
+    });
+    const restart = (guessed: boolean) => {
+      const book = makePlacementBook();
+      recordPeerCooldowns(
+        book,
+        { environmentId: "env-a" },
+        [
+          {
+            key: "claudeAgent/claude-david",
+            until: at(t0 + 10 * 60_000),
+            ...(guessed ? { guessed: true } : {}),
+          },
+        ],
+        t0,
+      );
+      const decision = decideProfile(book, { ...input, now: t0 + 1 })!;
+      const own = decision.ranked.find((entry) => entry.selection === david);
+      return {
+        own,
+        outcome: evaluateDelegateRestart({
+          thread,
+          failedAt: t0,
+          usageLimitResetAt: Number.NaN,
+          decision,
+          policy: DEFAULT_PLACEMENT_POLICY,
+          history: [],
+          now: t0 + 60_000,
+        }),
+      };
+    };
+    const guessed = restart(true);
+    expect(guessed.own?.state).toBe("exhausted");
+    expect(guessed.own?.session).toBeUndefined();
+    expect(guessed.outcome.type).not.toBe("waiting_for_reset");
+    const reported = restart(false);
+    expect(reported.own?.session?.resetsAt).toBe(
+      DateTime.formatIso(DateTime.makeUnsafe(t0 + 10 * 60_000)),
+    );
+    expect(reported.outcome).toEqual({ type: "waiting_for_reset" });
+  });
+
+  it("takes cooldowns only from a full-access link, and answers every link", () => {
+    const book = makePlacementBook();
+    recordPlacementLimit(book, one, t0, t0 + 60_000);
+    const exchange = { cooldowns: [{ key: "claudeAgent/claude-david", until: at(t0 + 5_000) }] };
+    const supervised = answerPeerCooldowns({
+      book,
+      caller: { access: "approve-changes" as never, sessionId: "session-b" as never },
+      exchange,
+      now: t0,
+    });
+    expect(supervised.cooldowns.map((cooldown) => cooldown.key)).toEqual(["claudeAgent/claude-1"]);
+    expect(book.peerCooldownsBySource.size).toBe(0);
+    const full = answerPeerCooldowns({
+      book,
+      caller: { access: "full-access", sessionId: "session-b" as never },
+      exchange,
+      now: t0,
+    });
+    // What the caller reported counts here, and is not echoed back.
+    expect(full.cooldowns.map((cooldown) => cooldown.key)).toEqual(["claudeAgent/claude-1"]);
+    expect(peerUntil(book, "claudeAgent/claude-david")).toBe(t0 + 5_000);
+  });
+
+  it.effect("sends its cooldowns to every link and keeps what they answer", () =>
+    Effect.gen(function* () {
+      const book = makePlacementBook();
+      recordPlacementLimit(book, david, t0, t0 + 60_000);
+      const sent: Array<{ readonly peer: string; readonly keys: ReadonlyArray<string> }> = [];
+      yield* exchangePeerCooldowns({
+        book,
+        peers: ["env-a", "env-b"] as never,
+        now: () => t0,
+        send: (environmentId, exchange) =>
+          Effect.sync(() => {
+            sent.push({ peer: environmentId, keys: exchange.cooldowns.map(({ key }) => key) });
+            return environmentId === "env-a"
+              ? { cooldowns: [{ key: "codex/work", until: at(t0 + 30_000) }] }
+              : null;
+          }),
+      });
+      expect(sent).toEqual([
+        { peer: "env-a", keys: ["claudeAgent/claude-david"] },
+        { peer: "env-b", keys: ["claudeAgent/claude-david"] },
+      ]);
+      expect(peerUntil(book, "codex/work")).toBe(t0 + 30_000);
+    }),
+  );
+});
+
+describe("local placement worker", () => {
+  it.effect("moves a running thread off a turned-off entry through its queue", () =>
+    Effect.gen(function* () {
+      const { worker, dispatched } = yield* harness({
+        // The queued follow-up is the shell's newest run, so its status is "queued".
+        thread: profileThread({ status: "queued", latestRunId: RunId.make("run-queued") }),
+        settings: codingSettings(false),
+        nowMs: () => 1_000_000,
+        queued: [{ id: "run-queued", userMessageId: "msg-user" }],
+      });
+      yield* worker.sweep();
+      expect(dispatched.map((cmd) => cmd.type)).toEqual([
+        "message.dispatch",
+        "message.dispatch",
+        "queued-run.reorder",
+        "queued-run.reorder",
+        "run.interrupt",
+      ]);
+      expect(dispatched[0]).toMatchObject({ text: "/compact", modelSelection: david });
+      expect(dispatched[1]).toMatchObject({
+        modelSelection: one,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      expect(dispatched[2]).toMatchObject({ beforeRunId: "run-queued" });
+      expect(dispatched[4]).toMatchObject({ runId: "run-active" });
+    }),
+  );
+
+  it.effect("compacts right after a turn whose account takes no next turn, once", () =>
+    Effect.gen(function* () {
+      const nowMs = Date.parse("2026-11-21T18:00:00.000Z");
+      // At the switch point, but the session resets soon: the run finishes here, the next moves.
+      const { worker, dispatched } = yield* harness({
+        thread: profileThread({ status: "queued", latestRunId: RunId.make("run-queued") }),
+        settings: codingSettings(),
+        nowMs: () => nowMs,
+        queued: [{ id: "run-queued", userMessageId: "msg-user" }],
+        sources: [
+          {
+            id: UsageLimitSourceId.make("hub"),
+            kind: "cliproxy",
+            label: "hub",
+            checkedAt: "2026-11-21T18:00:00.000Z",
+            accounts: [
+              {
+                id: "claude-david",
+                driver: ProviderDriverKind.make("claudeAgent"),
+                models: [david.model],
+                usageLimits: {
+                  checkedAt: "2026-11-21T18:00:00.000Z",
+                  windows: [
+                    {
+                      id: "five_hour",
+                      kind: "session",
+                      label: "Session",
+                      usedPercent: 97,
+                      resetsAt: "2026-11-21T18:10:00.000Z",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+      yield* worker.sweep();
+      expect(dispatched.map((cmd) => cmd.type)).toEqual(["message.dispatch", "queued-run.reorder"]);
+      expect(dispatched[0]).toMatchObject({
+        text: "/compact",
+        modelSelection: david,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      expect(dispatched[1]).toMatchObject({ beforeRunId: "run-queued" });
+      yield* worker.sweep();
+      expect(dispatched).toHaveLength(2);
+    }),
+  );
+
+  it.effect("starts the continuation on its own when the run before it hit its limit", () =>
+    Effect.gen(function* () {
+      const { worker, dispatched, state } = yield* harness({
+        thread: profileThread({}),
+        settings: codingSettings(false),
+        nowMs: () => 1_000_000,
+      });
+      yield* worker.sweep();
+      expect(dispatched).toHaveLength(3);
+      state.thread = profileThread({
+        status: "failed",
+        activityRunStatus: undefined,
+        activeRunId: null,
+        lastErrorClass: "usage_limit",
+        latestRunCompletedAt: DateTime.makeUnsafe(999_000),
+      });
+      yield* worker.sweep();
+      expect(dispatched.slice(3).map((cmd) => cmd.type)).toEqual([
+        "queued-run.cancel",
+        "queued-run.cancel",
+        "message.dispatch",
+      ]);
+      expect(dispatched[5]).toMatchObject({
+        modelSelection: one,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* worker.sweep();
+      expect(dispatched).toHaveLength(6);
+    }),
+  );
+
+  it.effect("continues a top-level run that hit its usage limit on the next account, once", () =>
+    Effect.gen(function* () {
+      const now = 1_000_000;
+      const { worker, dispatched } = yield* harness({
+        thread: profileThread({
+          status: "failed",
+          activityRunStatus: undefined,
+          activeRunId: null,
+          lastErrorClass: "usage_limit",
+          latestRunCompletedAt: DateTime.makeUnsafe(now - 60_000),
+        }),
+        settings: codingSettings(),
+        nowMs: () => now,
+      });
+      yield* worker.sweep();
+      yield* worker.sweep();
+      expect(dispatched).toHaveLength(1);
+      expect(dispatched[0]).toMatchObject({
+        type: "message.dispatch",
+        modelSelection: one,
+        expectedLatestRunId: "run-active",
+      });
+    }),
+  );
+
+  it.effect(
+    "moves a run whose model its provider could not route, and skips that entry a while",
+    () =>
+      Effect.gen(function* () {
+        const now = 1_000_000;
+        const { book, worker, dispatched } = yield* harness({
+          thread: profileThread({
+            status: "failed",
+            activityRunStatus: undefined,
+            activeRunId: null,
+            lastErrorClass: "provider_error",
+            lastErrorCode: "model_not_found",
+            latestRunCompletedAt: DateTime.makeUnsafe(now - 60_000),
+          }),
+          settings: codingSettings(),
+          nowMs: () => now,
+        });
+        yield* worker.sweep();
+        yield* worker.sweep();
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0]).toMatchObject({
+          type: "message.dispatch",
+          modelSelection: one,
+          expectedLatestRunId: "run-active",
+        });
+        expect(String(dispatched[0]!.text)).toContain(`could not route ${david.model}`);
+        // A new turn in the profile skips the entry too, until it is tried again.
+        const next = (at: number) =>
+          decideProfile(book, {
+            profileId: "coding",
+            settings: codingSettings(),
+            providers: [provider],
+            now: at,
+          })?.next;
+        expect(next(now)).toEqual(one);
+        expect(next(now + 10 * 60_000)).toEqual(david);
+      }),
+  );
+});
+
+describe("delegate auto-restart", () => {
+  const failedAt = 1_000_000;
+  const parentId = ThreadId.make("thr-parent");
+  const delegate = (overrides: Record<string, unknown> = {}) =>
+    profileThread({
+      id: ThreadId.make("thr-del"),
+      status: "failed",
+      activityRunStatus: undefined,
+      activeRunId: null,
+      latestRunId: RunId.make("run-fail-1"),
+      latestRunCompletedAt: DateTime.makeUnsafe(failedAt),
+      lastErrorClass: "provider_error",
+      lastError: "upstream 502 gateway timeout",
+      creationSource: "mcp",
+      lineage: { parentThreadId: parentId, relationshipToParent: "subagent" },
+      ...overrides,
+    });
+  /** The coding profile as ranked at the failure, with some entries' states overridden. */
+  const decision = (states: Record<string, "exhausted"> = {}) => {
+    const base = decideProfile(makePlacementBook(), {
+      profileId: "coding",
+      settings: codingSettings(),
+      providers: [provider],
+      now: failedAt,
+    })!;
+    const ranked = base.ranked.map((entry) => {
+      const state = states[entry.selection.model];
+      return state === undefined ? entry : { ...entry, state };
+    });
+    return {
+      ...base,
+      ranked,
+      next: ranked.find((entry) => entry.state === "ok")?.selection ?? null,
+    };
+  };
+
+  it("restarts only runs a retry can fix", () => {
+    expect(classifyRestartCause({ status: "failed", lastErrorClass: "usage_limit" })).toBe(
+      "usage_limit",
+    );
+    expect(
+      classifyRestartCause({
+        status: "failed",
+        lastErrorClass: "provider_error",
+        lastError: "HTTP 401 Unauthorized",
+      }),
+    ).toBeNull();
+    // Another account can run a model one provider could not route, though it reads as a bad request.
+    expect(
+      classifyRestartCause({
+        status: "failed",
+        lastErrorClass: "provider_error",
+        lastErrorCode: "model_not_found",
+        lastError:
+          'API Error: 400 {"error":{"type":"invalid_request_error","code":"model_not_found"}}',
+      }),
+    ).toBe("unroutable_model");
+    expect(classifyRestartCause({ status: "failed", lastErrorClass: "permission_error" })).toBe(
+      null,
+    );
+    expect(classifyRestartCause({ status: "cancelled", lastError: "Cancelled" })).toBeNull();
+    expect(classifyRestartCause({ status: "cancelled", lastError: "Server restarted" })).toBe(
+      "host_restart",
+    );
+    expect(classifyRestartCause({ status: "interrupted" })).toBe("interrupted");
+    expect(classifyRestartCause({ status: "completed" })).toBeNull();
+  });
+
+  it("backs off, restarts on the profile's next account, and gives up after three an hour", () => {
+    const thread = delegate();
+    const base = {
+      thread,
+      failedAt,
+      usageLimitResetAt: Number.NaN,
+      decision: decision(),
+      policy: DEFAULT_PLACEMENT_POLICY,
+    };
+    expect(evaluateDelegateRestart({ ...base, history: [], now: failedAt + 30_000 })).toEqual({
+      type: "backoff",
+      readyAt: failedAt + RESTART_BACKOFF_MS[0],
+    });
+    expect(
+      evaluateDelegateRestart({ ...base, history: [], now: failedAt + RESTART_BACKOFF_MS[0] }),
+    ).toMatchObject({ type: "restart", to: david, attempt: 1 });
+    const history: RestartRecord[] = [
+      { runId: "run-0", at: failedAt - 30 * 60_000, state: "continued" },
+      { runId: "run-a", at: failedAt - 20 * 60_000, state: "continued" },
+      { runId: "run-b", at: failedAt - 10 * 60_000, state: "continued" },
+    ];
+    expect(evaluateDelegateRestart({ ...base, history, now: failedAt + 60_000 })).toMatchObject({
+      type: "gave_up",
+    });
+    expect(
+      evaluateDelegateRestart({
+        ...base,
+        history: [{ runId: "run-fail-1", at: failedAt, state: "continued" }],
+        now: failedAt + 60_000,
+      }),
+    ).toEqual({ type: "already_continued" });
+  });
+
+  it("moves a usage-limited delegate to another account until its reported reset", () => {
+    const thread = delegate({ lastErrorClass: "usage_limit", lastError: null });
+    const resetAt = failedAt + 3 * 3_600_000;
+    const outcome = evaluateDelegateRestart({
+      thread,
+      failedAt,
+      usageLimitResetAt: resetAt,
+      decision: decision({ "claude-david/claude-opus-5-5": "exhausted" }),
+      policy: DEFAULT_PLACEMENT_POLICY,
+      history: [],
+      now: failedAt + 60_000,
+    });
+    expect(outcome).toMatchObject({ type: "restart", to: one, cause: "usage_limit" });
+    expect(outcome.type === "restart" && outcome.prompt).toContain("You are continuing on");
+  });
+
+  it("waits on the same account when its limit resets within half an hour", () => {
+    const thread = delegate({ lastErrorClass: "usage_limit", lastError: null });
+    expect(
+      evaluateDelegateRestart({
+        thread,
+        failedAt,
+        usageLimitResetAt: failedAt + 10 * 60_000,
+        decision: decision(),
+        policy: DEFAULT_PLACEMENT_POLICY,
+        history: [],
+        now: failedAt + 60_000,
+      }),
+    ).toEqual({ type: "waiting_for_reset" });
+  });
+
+  it.effect(
+    "restarts a failed delegate here after the backoff, tells its parent, and only once",
+    () =>
+      Effect.gen(function* () {
+        let now = failedAt + 30_000;
+        const { worker, dispatched, parentNotices } = yield* harness({
+          thread: delegate({ lastErrorClass: "usage_limit", lastError: null }),
+          settings: codingSettings(),
+          nowMs: () => now,
+        });
+        yield* worker.sweep();
+        expect(dispatched).toHaveLength(0);
+        now = failedAt + RESTART_BACKOFF_MS[0];
+        yield* worker.sweep();
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0]).toMatchObject({
+          type: "message.dispatch",
+          threadId: "thr-del",
+          expectedLatestRunId: "run-fail-1",
+          modelSelection: one,
+          dispatchMode: { type: "start_immediately" },
+        });
+        expect(String(dispatched[0]?.text)).toContain("finish the delegated task");
+        expect(parentNotices).toHaveLength(1);
+        expect(parentNotices[0]).toMatchObject({ threadId: parentId });
+        now += 60_000;
+        yield* worker.sweep();
+        expect(dispatched).toHaveLength(1);
+      }),
+  );
+
+  it.effect.each([
+    { name: "a person stopped the run", overrides: { latestRunStopRequested: true }, parent: {} },
+    {
+      name: "it waits on its owner",
+      overrides: { pendingRuntimeRequest: { id: "r" } },
+      parent: {},
+    },
+    { name: "it is settled", overrides: { settledOverride: "settled" }, parent: {} },
+    {
+      name: "its parent is archived",
+      overrides: {},
+      parent: { archivedAt: DateTime.makeUnsafe(failedAt) },
+    },
+    {
+      name: "its task was cancelled",
+      overrides: {},
+      parent: { cancelledRunId: RunId.make("run-fail-1") },
+    },
+    { name: "its parent cannot be read", overrides: {}, parent: null },
+    {
+      name: "the error is not retryable",
+      overrides: { lastError: "402 Payment Required" },
+      parent: {},
+    },
+  ])("leaves a stopped delegate alone when $name", ({ overrides, parent }) =>
+    Effect.gen(function* () {
+      const { worker, dispatched } = yield* harness({
+        thread: delegate(overrides),
+        settings: codingSettings(),
+        nowMs: () => failedAt + 10 * 60_000,
+        parentRecord: parent as never,
+      });
+      yield* worker.sweep();
+      expect(dispatched).toHaveLength(0);
+    }),
+  );
+});

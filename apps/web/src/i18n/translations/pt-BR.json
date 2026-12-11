@@ -6332,72 +6332,9 @@
   "835eef455a42162d": "Desconectado aqui, mas o T3 Connect ainda o lista. Remova-o em Conta.",
   "05b23bfec4b2894d": "Entre no T3 Connect antes de ativar isto.",
   "36d30c17a8318d98": "Esta conexão precisa da permissão para configurar o relay antes de configurar o T3 Connect.",
-  "4dab407e4b5bb516": "Escolha uma pasta na outra máquina.",
   "36ece9a6a959f73c": "Não foi possível iniciar o clone.",
   "26ae99e654c28a70": "Esta máquina",
-  "33571d2ca388952b": "nenhum arquivo",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["+ ", ["count"], " arquivo"],
-        "other": ["+ ", ["count"], " arquivos"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Máquina onde adicionar o projeto",
-  "43679dd7aa6c6db3": "Nenhuma máquina disponível",
-  "6406dacecc1569d7": "Protocolo do clone",
-  "b704172cf66b46a4": ["Pasta em ", ["machine"]],
-  "e8e0c22eaa1306d4": "Pasta na outra máquina",
-  "e713386e51caeebe": [["selected"], " de ", ["total"]],
-  "9af8c46d11370074": "Nenhum",
-  "cbc314e77b79f760": "Todos",
-  "fb0893d6d8c80398": "Pesquisar arquivos ignorados",
-  "5ca5c561a62a5daf": "Procurando arquivos ignorados…",
-  "1332d1f048ab4a23": "Nenhum arquivo ignorado corresponde.",
-  "6f7e44be914c0df1": "Nenhum arquivo ignorado para copiar.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Mostrando o primeiro arquivo. Pesquise para encontrar o restante.",
-        "other": [
-          "Mostrando os primeiros ",
-          ["count"],
-          " arquivos. Pesquise para encontrar o restante."
-        ]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Mostrando o primeiro arquivo.",
-        "other": ["Mostrando os primeiros ", ["count"], " arquivos."]
-      }
-    ]
-  ],
   "3d7a303d3e2151e2": "Iniciando…",
-  "e49538809b0d2537": ["Clonar em ", ["machine"]],
-  "302c4be415537a44": "Clonar em uma máquina",
-  "db8a12ebaa37d796": "Mais de 1 MB",
-  "dbb08d8033f0a1a8": "Adicionar a outra máquina",
-  "4ce53b9fc5d1a8ac": [
-    "Clone ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " e traga os arquivos locais que o git não rastreia."
-  ],
-  "77494a56d6315a2e": "Clonar via",
-  "1c7a3992dd8e38af": "Copiar arquivos ignorados",
-  "7d4bb884e519b298": "Os arquivos são copiados depois que o clone termina. Pastas que o git ignora por inteiro, como node_modules, ficam de fora.",
   "10da7d087cc8511f": "Fechar",
   "68c3fc91482c027e": "Fechar (Esc)",
   "cfbdf75fdb0c8102": "Frontend personalizado",
@@ -6483,7 +6420,6 @@
     "\""
   ],
   "d4b2f7ee5a355f8b": "Workspace",
-  "52fe31800606ec22": "Adicionar a outra máquina",
   "73aa44f35aa128cb": "Insight",
   "2336aeedb9bb9c14": "Nota",
   "721ed4a6fdc2fd3a": "Dica",
@@ -9795,7 +9731,6 @@
   ],
   "053874d81eaeaa89": "Limites de uso",
   "3cf5edff32d8b019": "Dispensar limites de uso",
-  "08f979c38ed4282d": ["Usando ", ["model"]],
   "895bec2dd692227a": [["provider"], " atingiu o limite de uso · renova ", ["time"]],
   "617eacd73691e907": [["provider"], " atingiu o limite de uso"],
   "8e06c110d8bdbf7b": ["Usar ", ["model"]],
@@ -17675,7 +17610,6 @@
   "cba32673d613be50": "Desativado",
   "7cbf6648fc51999c": "Balancear carga automaticamente",
   "0437f14dc850d81d": ["Preferência de carga de ", ["environment"]],
-  "a49a651079f9664d": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina.",
   "eee9cceb562f819c": "Não foi possível alterar esta configuração.",
   "d05c902c7595fac6": "Executa agentes neste computador. Desative para usar o T3 Code só com ambientes remotos.",
   "6dae9abc78e31699": "Desativado. Os agentes só rodam em ambientes remotos.",
@@ -23315,5 +23249,101 @@
   "906ff163a619191c": "Usar um código de pareamento em vez disso",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de verificação",
-  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0."
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "897bd183292fee75": "Clonar aqui",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread está sendo movida para outra máquina."],
+        "other": [["count"], " threads estão sendo movidas para outras máquinas."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread será movida quando o turno terminar."],
+        "other": [["count"], " threads serão movidas quando os turnos terminarem."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread continua: nenhuma outra máquina disponível para o Automático pode recebê-la."
+        ],
+        "other": [
+          ["count"],
+          " threads continuam: nenhuma outra máquina disponível para o Automático pode recebê-las."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread não pôde ser movida."],
+        "other": [["count"], " threads não puderam ser movidas."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Movendo threads automáticas de ", ["machine"]],
+  "d78f8a5899b5fa86": ["Movendo ", ["thread"], " para ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " continua em ", ["machine"]],
+  "867c76cfbe1c4f99": "Nenhuma outra máquina disponível para o Automático pode recebê-la.",
+  "cf3de2fac97e66b9": ["Usando ", ["model"], " em ", ["provider"]],
+  "64e89360436e3b17": "As mensagens que você colocar na fila vão junto e são executadas lá.",
+  "ea7757dea8751393": "Link público copiado",
+  "ffe2a1b67e10a9ea": "Não foi possível copiar o link público",
+  "dad4aa1a4acf21c0": ["Não foi possível compartilhar localhost:", ["port"]],
+  "850ba6fd38377f70": "Não foi possível parar de compartilhar",
+  "0a06bc4362679bf2": ["Público em ", ["host"]],
+  "dae6f31022758d0d": ["Copiar o link público de localhost:", ["port"]],
+  "37081c858d970959": ["Parar de compartilhar localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Compartilhar localhost:", ["port"], " publicamente"],
+  "56165ac6a361e78b": "Copiar link público",
+  "7bb29b555038c859": "Compartilhar publicamente pelo NetBird até o servidor parar",
+  "08f17fda8df39e08": [
+    "Público em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Clique para parar de compartilhar."
+  ],
+  "90b17f20363bfb5f": "Não foi possível devolver a thread ao balanceamento automático",
+  "baef6ea15dbe8221": "Não foi possível fixar a thread nesta máquina",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
+  "434efb7f70521f75": ["Usar ", ["environment"], " na seleção automática de máquina"],
+  "a0c7af8a419328b4": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina. Desligar uma máquina a deixa apenas manual e move para outra máquina as threads que o Automático iniciou nela; as threads que você mesmo iniciou nela continuam lá.",
+  "b34bb790e2673ed6": "Perfil",
+  "9da6536d88c81f79": "Adicionar perfil",
+  "f22bb8631f47ffde": "Os ambientes selecionados têm perfis diferentes. Salvar substitui todos pelos perfis mostrados aqui.",
+  "0bc83b390a8f41f5": "As threads de um perfil rodam na primeira conta com uso disponível e passam para a próxima quando ele acaba. Cada ambiente agenda as próprias threads.",
+  "39937882067f12f9": ["Excluir o perfil ", ["profile"]],
+  "970b485c0df86bbd": "Nome do perfil",
+  "6e183ae25789105c": "Escolha um perfil no seletor de modelo ou passe-o para uma tarefa delegada.",
+  "7e467df0d3bba2de": "Tentados de cima para baixo. Um perfil na lista representa seus próprios provedores nessa posição. Perfis não podem incluir uns aos outros em loop.",
+  "88ce0bd78f578838": ["Abrir perfil ", ["profile"]],
+  "a68895c86816f620": ["Conta ", ["position"]],
+  "7eeff150da8f7623": ["Mover a conta ", ["position"], " para cima"],
+  "9b8f90bcd32e99fd": ["Mover a conta ", ["position"], " para baixo"],
+  "50b71ec6e1ff3c06": ["Remover a conta ", ["position"]],
+  "d3e45c2eafa4337b": ["Usar a conta ", ["position"]],
+  "1e765590279b89b4": "Adicionar um provedor",
+  "02e2a7c04488e413": "Nenhum perfil ainda",
+  "c1686e1830394685": "Perfis",
+  "95b9b6a1920371ac": "Perfis de alocação",
+  "2e6eb08ec0f16c16": "contas ordem uso limite trocar mover cota agendador rodízio placement",
+  "d77588ea7765c64b": ["Não foi possível clonar em ", ["machine"], "; enviando aqui"]
 }
