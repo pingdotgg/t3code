@@ -41,8 +41,8 @@ export interface NetRequestRule {
 export interface ResponseDetails {
   readonly tabId: number;
   readonly url: string;
-  /** The address the response came from. Absent for one the browser had cached. */
-  readonly ip?: string;
+  /** The address the response came from. Absent (Chromium) or null (Firefox) when cached. */
+  readonly ip?: string | null;
   /** Firefox only: the proxy the request went through. */
   readonly proxyInfo?: unknown;
 }

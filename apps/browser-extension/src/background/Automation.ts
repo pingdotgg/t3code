@@ -247,7 +247,7 @@ export const layer = Layer.effect(
     yield* Stream.fromQueue(answers).pipe(
       Stream.runForEach(({ tabId: browserTabId, url, ip, proxyInfo }) =>
         // Behind a proxy the address is the proxy's, which says nothing of the page's.
-        ip === undefined || proxyInfo != null || !isPrivateAddress(ip)
+        ip == null || proxyInfo != null || !isPrivateAddress(ip)
           ? Effect.void
           : patchTab(browserTabId, (tab) => ({
               ...tab,
