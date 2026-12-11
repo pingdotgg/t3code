@@ -94,21 +94,24 @@ actor FileEdits {
         // A host that only knows the older write shapes must reject every replacement.
         guard payload.object?["contents"] == nil, payload.object?["repair"] == nil,
               payload.object?["expectedContentSha256"] == nil else { throw OriginalProtected() }
-        if payload.object?["create"] != nil {
-            guard payload["create"]["contents"].string != nil, payload.object?["exchange"] == nil else { throw OriginalProtected() }
-            return
-        }
-        let exchange = payload["exchange"]
+        let create = payload.object?["create"]
+        guard create == nil || payload.object?["exchange"] == nil else { throw OriginalProtected() }
+        let request = create ?? payload["exchange"]
         let update: JSON
-        if let checkout = exchange.object?["checkout"] {
-            guard FileCheckout(checkout) != .unavailable, exchange.object?["contents"] == nil,
-                  exchange.object?["expectedContentSha256"] == nil, exchange.object?["repair"] == nil
+        if let checkout = request.object?["checkout"] {
+            guard FileCheckout(checkout) != .unavailable, request.object?["contents"] == nil,
+                  request.object?["expectedContentSha256"] == nil, request.object?["repair"] == nil
             else { throw OriginalProtected() }
-            update = exchange["update"]
+            update = request["update"]
         } else {
-            update = exchange
+            update = request
         }
         guard update.object?["checkout"] == nil, update.object?["update"] == nil else { throw OriginalProtected() }
+        if create != nil {
+            guard update["contents"].string != nil, update.object?["repair"] == nil,
+                  update.object?["expectedContentSha256"] == nil else { throw OriginalProtected() }
+            return
+        }
         let write = update.object?["repair"] == nil && update["contents"].string != nil &&
             update["expectedContentSha256"].string != nil
         let repair = update.object?["contents"] == nil && update.object?["expectedContentSha256"] == nil &&

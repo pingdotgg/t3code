@@ -16,6 +16,7 @@ final class FileCopyViewController: UITableViewController {
     private let path = UIButton(configuration: .plain())
     let files: WorkspaceFiles
     private let directory: String
+    private let checkout: FileCheckout?
     private let contents: Contents
     private let create: (String, String?) async -> Result<SourceFileViewController, Failure>
     private let versions = UISegmentedControl(items: [String(localized: "Result"), String(localized: "Draft")])
@@ -26,10 +27,11 @@ final class FileCopyViewController: UITableViewController {
     private var occupied = Set<String>()
     private var lookup: Task<Void, Never>?
 
-    init(filename: String, files: WorkspaceFiles, directory: String, contents: Contents,
+    init(filename: String, files: WorkspaceFiles, directory: String, checkout: FileCheckout?, contents: Contents,
          create: @escaping (String, String?) async -> Result<SourceFileViewController, Failure>) {
         self.files = files
         self.directory = directory
+        self.checkout = checkout
         self.contents = contents
         self.create = create
         base = filename + ".copy.txt"
@@ -50,9 +52,19 @@ final class FileCopyViewController: UITableViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     func updateLocation(_ location: String) {
-        let display = visibleApprovalText(location)
+        let display = visibleApprovalText([location, checkout?.name].compactMap { $0 }.joined(separator: " · "))
+        guard path.configuration?.title != display else { return }
         path.configuration?.title = display
         path.accessibilityLabel = display
+        if isViewLoaded { resizeForm() }
+    }
+
+    private func resizeForm() {
+        // The height changes when the conflict explanation and suggested name disappear.
+        UIView.performWithoutAnimation {
+            tableView.performBatchUpdates(nil)
+            tableView.layoutIfNeeded()
+        }
     }
 
     override func viewDidLoad() {
@@ -79,7 +91,8 @@ final class FileCopyViewController: UITableViewController {
     }
 
     private func configureFolder() {
-        let fullPath = directory.isEmpty ? files.cwd : (files.cwd as NSString).appendingPathComponent(directory)
+        let fullPath = directory.isEmpty ? files.cwd : CheckoutPath.clipboardPaths(directory, in: files.cwd)?.full
+            ?? (files.cwd as NSString).appendingPathComponent(directory)
         var config = path.configuration ?? .plain()
         config.titleLineBreakMode = .byWordWrapping
         config.subtitle = visibleApprovalText(fullPath)
@@ -140,7 +153,7 @@ final class FileCopyViewController: UITableViewController {
 
     @objc private func versionChanged() {
         updateHelp()
-        tableView.performBatchUpdates(nil)
+        resizeForm()
     }
 
     @objc private func beginEditingName() {
@@ -162,7 +175,7 @@ final class FileCopyViewController: UITableViewController {
         problem.text = error
         problem.isHidden = error == nil
         suggestion.isHidden = true
-        tableView.performBatchUpdates(nil)
+        resizeForm()
     }
 
     // Listings can be partial or stale. Only the host's exclusive create decides.
@@ -178,7 +191,7 @@ final class FileCopyViewController: UITableViewController {
             if afterConflict {
                 suggestion.setTitle(String(localized: "Use \(next)"), for: .normal)
                 suggestion.isHidden = false
-                tableView.performBatchUpdates(nil)
+                resizeForm()
                 UIAccessibility.post(notification: .layoutChanged, argument: suggestion)
             } else if !name.isFirstResponder {
                 name.text = next
@@ -196,7 +209,7 @@ final class FileCopyViewController: UITableViewController {
         guard name.isEnabled, let value = name.text, CopyName.valid(value),
               navigationController?.topViewController === self else { return }
         lookup?.cancel()
-        suggestion.isHidden = true
+        if !suggestion.isHidden { suggestion.isHidden = true; resizeForm() }
         name.isEnabled = false
         versions.isEnabled = false
         navigationItem.rightBarButtonItem?.isEnabled = false
@@ -223,7 +236,7 @@ final class FileCopyViewController: UITableViewController {
     private func showProblem(_ message: String) {
         problem.text = message
         problem.isHidden = false
-        tableView.performBatchUpdates(nil)
+        resizeForm()
         if view.window != nil { UIAccessibility.post(notification: .announcement, argument: message) }
     }
 }

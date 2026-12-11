@@ -1198,7 +1198,10 @@ function projectFileFailureContext(
     case "WorkspaceBinaryFileError":
       return { failure: "binary_file", resolvedPath: error.resolvedPath };
     case "WorkspaceFileChangedError":
-      return { failure: "content_changed", resolvedPath: error.resolvedPath };
+      return {
+        failure: error.checkoutChanged ? "checkout_changed" : "content_changed",
+        resolvedPath: error.resolvedPath,
+      };
     default:
       return unexpectedCompatibilityError(error);
   }

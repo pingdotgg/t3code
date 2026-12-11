@@ -107,7 +107,7 @@ final class InlineEditorTests: XCTestCase {
         func file(_ branch: String, _ text: String) throws -> WorkspaceDocument {
             try WorkspaceDocument([
                 "contents": .string(text), "byteLength": 3, "truncated": false, "supportsFileExchange": true,
-                "checkout": ["repository": .string(repo), "branch": .string(branch)],
+                "checkout": ["repository": .string(repo), "branch": .string(branch)], "supportsCreateOnly": true,
             ])
         }
         let other = try file("other", "old")
@@ -120,6 +120,10 @@ final class InlineEditorTests: XCTestCase {
         }
         XCTAssertEqual(payload["exchange"]["checkout"]["branch"], "work")
         XCTAssertEqual(payload["exchange"]["update"]["contents"], "new")
+        let copy = try XCTUnwrap(other.writes.copy(recovered, cwd: "/repo", path: "copy.txt"))
+        XCTAssertEqual(copy["create"]["checkout"]["branch"], "other")
+        XCTAssertEqual(copy["create"]["update"]["contents"], "new")
+        XCTAssertNoThrow(try FileEdits.checkWrite(copy, environment: "studio"))
     }
 
     func testSaveChecksTheEncodedFileIncludingOneRetainedByteOrderMark() throws {

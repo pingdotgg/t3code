@@ -791,10 +791,23 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             relativePath,
             exchange: { checkout, update: { contents, expectedContentSha256 } },
           });
+          const copy = files.writeFile({
+            cwd,
+            relativePath: "nested/copy",
+            create: { checkout, update: { contents } },
+          });
           yield* git("-C", "nested", "switch", "-c", "other");
+          const refused = yield* copy.pipe(Effect.flip);
+          expect(refused).toMatchObject({
+            _tag: "WorkspaceFileChangedError",
+            checkoutChanged: true,
+          });
+          expect(yield* fs.exists(`${cwd}/nested/copy`)).toBe(false);
           expect((yield* save.pipe(Effect.flip))._tag).toBe("WorkspaceFileChangedError");
           expect(yield* fs.readFileString(`${cwd}/${relativePath}`)).toBe("original");
           yield* git("-C", "nested", "switch", "work");
+          yield* copy;
+          expect(yield* fs.readFileString(`${cwd}/nested/copy`)).toBe(contents);
           yield* save;
           expect(yield* fs.readFileString(`${cwd}/${relativePath}`)).toBe(contents);
         }),

@@ -533,6 +533,7 @@ export const ProjectFileFailure = Schema.Literals([
   "path_not_file",
   "binary_file",
   "content_changed",
+  "checkout_changed",
   "operation_failed",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
@@ -636,7 +637,19 @@ export const ProjectWriteFileInput = Schema.Union([
     expectedContentSha256: Schema.optionalKey(Schema.Never),
     repair: Schema.optionalKey(Schema.Never),
     // The caller supplies the entire new file, including any BOM.
-    create: Schema.Struct({ contents: Schema.String }),
+    create: Schema.Union([
+      Schema.Struct({
+        contents: Schema.String,
+        checkout: Schema.optionalKey(Schema.Never),
+        update: Schema.optionalKey(Schema.Never),
+      }),
+      Schema.Struct({
+        // An older host must not discard a checkout check and still publish the copy.
+        checkout: FileCheckout,
+        update: Schema.Struct({ contents: Schema.String }),
+        contents: Schema.optionalKey(Schema.Never),
+      }),
+    ]),
     exchange: Schema.optionalKey(Schema.Never),
   }),
   Schema.Struct({
@@ -714,9 +727,11 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
       ...props,
       message:
         decodedProjectErrorMessage(props) ??
-        (props.failure === "content_changed"
-          ? `File '${props.relativePath}' changed. Review the current file before saving.`
-          : `Failed to write workspace file '${props.relativePath}' in '${props.cwd}'.`),
+        (props.failure === "checkout_changed"
+          ? "The checkout changed or could not be verified. No copy was created."
+          : props.failure === "content_changed"
+            ? `File '${props.relativePath}' changed. Review the current file before saving.`
+            : `Failed to write workspace file '${props.relativePath}' in '${props.cwd}'.`),
     } as any);
   }
 }

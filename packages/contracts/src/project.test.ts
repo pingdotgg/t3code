@@ -67,9 +67,17 @@ describe("checked file writes", () => {
     expect(encodeProjectWriteFileInput(decodeProjectWriteFileInput(checked))).toEqual(checked);
     expect(() => Schema.decodeUnknownSync(legacyWrite)(checked)).toThrow();
     const checkout = { repository: "ab".repeat(32), branch: "feature" };
+    const guardedCopy = { ...path, create: { checkout, update: create } };
+    const encodedGuardedCopy = encodeProjectWriteFileInput(
+      decodeProjectWriteFileInput(guardedCopy),
+    );
+    expect(encodedGuardedCopy).toEqual(guardedCopy);
+    const legacyCopy = Schema.Struct({ create: Schema.Struct({ contents: Schema.String }) });
+    expect(() => Schema.decodeUnknownSync(legacyCopy)(encodedGuardedCopy)).toThrow();
     const guarded = { ...path, exchange: { checkout, update: exchange } };
     expect(encodeProjectWriteFileInput(decodeProjectWriteFileInput(guarded))).toEqual(guarded);
     for (const mixed of [
+      { ...path, create: { ...create, checkout } },
       { ...path, exchange: { ...exchange, checkout } },
       { ...path, exchange: { ...guarded.exchange, ...exchange } },
       { ...path, exchange: { checkout: "unavailable", update: exchange } },

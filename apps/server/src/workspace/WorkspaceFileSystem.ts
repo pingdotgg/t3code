@@ -133,7 +133,7 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
 
 export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileChangedError>()(
   "WorkspaceFileChangedError",
-  { resolvedPath: Schema.String },
+  { resolvedPath: Schema.String, checkoutChanged: Schema.optionalKey(Schema.Boolean) },
 ) {
   override get message(): string {
     return `Workspace file '${this.resolvedPath}' changed before it could be saved.`;
@@ -1168,7 +1168,12 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath, realTargetPath };
   });
 
-  const createFile = async (filePath: string, requestedPath: string, contents: string) => {
+  const createFile = async (
+    filePath: string,
+    requestedPath: string,
+    contents: string,
+    checkCheckout?: () => Promise<boolean>,
+  ) => {
     const bytes = savedTextBytes(contents);
     const parent = path.dirname(filePath);
     const requestedParent = path.dirname(requestedPath);
@@ -1192,6 +1197,7 @@ export const make = Effect.gen(function* () {
       if ((await NodeFSP.realpath(requestedParent)) !== parent || !(await matchesCopy(stage))) {
         throw new Error("The copy location changed.");
       }
+      if (checkCheckout && !(await checkCheckout())) return undefined;
       // link publishes all bytes at once and fails if another writer took the name.
       try {
         await NodeFSP.link(stage, filePath);
@@ -1226,14 +1232,48 @@ export const make = Effect.gen(function* () {
         cause,
       });
     const requestedPath = path.resolve(input.cwd, input.relativePath);
+    const checkedWrite = Effect.fnUntraced(function* (
+      write: (
+        checkCheckout?: () => Promise<boolean>,
+      ) => Effect.Effect<boolean | undefined, WorkspaceFileSystemOperationError>,
+    ) {
+      const expected = input.exchange?.checkout ?? input.create?.checkout;
+      if (!expected) return yield* write();
+      const tree = yield* Effect.tryPromise({
+        try: () => fileWorktree(realTargetPath),
+        catch: writeError,
+      });
+      const guarded = Effect.gen(function* () {
+        const checkout = yield* checkoutForFile(realTargetPath, tree).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (!checkout) return;
+        const actual = checkout.value;
+        if (
+          expected === "plain" || actual === "plain"
+            ? expected !== actual
+            : expected.repository !== actual.repository || expected.branch !== actual.branch
+        )
+          return;
+        return yield* write(checkout.current);
+      });
+      return yield* tree ? withGitCheckoutLease(tree.root, guarded) : guarded;
+    });
     if (input.create) {
       yield* assertReadable(input, path.dirname(realTargetPath), path.basename(realTargetPath));
-      const { contents } = input.create;
-      const created = yield* Effect.tryPromise({
-        try: () => createFile(realTargetPath, requestedPath, contents),
-        catch: writeError,
-      }).pipe(Effect.uninterruptible);
-      if (!created) return yield* new WorkspaceFileChangedError({ resolvedPath: realTargetPath });
+      const { contents } = input.create.update ?? input.create;
+      const created = yield* checkedWrite((checkCheckout) =>
+        Effect.tryPromise({
+          try: () => createFile(realTargetPath, requestedPath, contents, checkCheckout),
+          catch: writeError,
+        }).pipe(Effect.uninterruptible),
+      );
+      if (!created) {
+        return yield* new WorkspaceFileChangedError({
+          resolvedPath: realTargetPath,
+          checkoutChanged: created === undefined,
+        });
+      }
       yield* workspaceEntries.refresh(input.cwd);
       return;
     }
@@ -1316,30 +1356,7 @@ export const make = Effect.gen(function* () {
               ),
             catch: writeError,
           }).pipe(Effect.uninterruptible);
-        const expected = input.exchange?.checkout;
-        const checkedWrite = Effect.gen(function* () {
-          if (!expected) return yield* write();
-          const tree = yield* Effect.tryPromise({
-            try: () => fileWorktree(realTargetPath),
-            catch: writeError,
-          });
-          const guarded = Effect.gen(function* () {
-            const checkout = yield* checkoutForFile(realTargetPath, tree).pipe(
-              Effect.orElseSucceed(() => null),
-            );
-            if (!checkout) return false;
-            const actual = checkout.value;
-            if (
-              expected === "plain" || actual === "plain"
-                ? expected !== actual
-                : expected.repository !== actual.repository || expected.branch !== actual.branch
-            )
-              return false;
-            return yield* write(checkout.current);
-          });
-          return yield* tree ? withGitCheckoutLease(tree.root, guarded) : guarded;
-        });
-        return yield* withWorkspaceLease(`file:${stat.dev}:${stat.ino}`, checkedWrite);
+        return yield* withWorkspaceLease(`file:${stat.dev}:${stat.ino}`, checkedWrite(write));
       }),
       (handle) =>
         handle ? Effect.tryPromise({ try: () => handle.close(), catch: writeError }) : Effect.void,

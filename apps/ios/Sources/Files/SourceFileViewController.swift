@@ -9,8 +9,8 @@ struct FileWriteOptions: Sendable {
 
     init(_ json: JSON, hasBOM: Bool) {
         exchange = json["supportsFileExchange"] == true
-        createOnly = json["supportsCreateOnly"] == true
         checkout = json.object?["checkout"].map(FileCheckout.init)
+        createOnly = json["supportsCreateOnly"] == true && checkout != .unavailable
         self.hasBOM = hasBOM
     }
 
@@ -23,7 +23,9 @@ struct FileWriteOptions: Sendable {
         if !matches(draft), let original = draft.hasBOM { options.hasBOM = original }
         guard createOnly, draft.saveIssue(retainingBOM: options.hasBOM) == nil else { return nil }
         let contents = WorkspaceDocument(saved: draft.text, using: options).source
-        return ["cwd": .string(cwd), "relativePath": .string(path), "create": ["contents": .string(contents)]]
+        let update: JSON = ["contents": .string(contents)]
+        let create: JSON = checkout.map { ["checkout": $0.json, "update": update] } ?? update
+        return ["cwd": .string(cwd), "relativePath": .string(path), "create": create]
     }
 }
 
@@ -863,7 +865,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                        symbol: current == .replace ? "checkmark" : "lock.open",
                                        color: .systemBlue) { choose(.replace) }
         return .init(heading, [.init(scope), checked, copies, replace],
-                     footer: String(localized: "Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file."))
+                     footer: String(localized: "Applies to all chats in this checkout on this device. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file."))
     }
 
     private func showSaveOptions() {
@@ -1314,7 +1316,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
               let navigationController, navigationController.topViewController === (source ?? self) else { return }
         let directory = (displayPath as NSString).deletingLastPathComponent
         let page = FileCopyViewController(filename: (displayPath as NSString).lastPathComponent,
-                                          files: files, directory: directory, contents: contents) {
+                                          files: files, directory: directory, checkout: writes.checkout, contents: contents) {
             [weak self] name, result in
             guard let self, stillEditing(draft), canEditDraft else {
                 return .failure(.message(String(localized: "Couldn’t save")))
@@ -1351,6 +1353,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 UIAccessibility.post(notification: .announcement, argument: message)
                 return .success(reader)
             } catch {
+                if (error as? RPCError)?.detail["failure"] == "checkout_changed" {
+                    return .failure(.message(String(localized: "Couldn’t verify this checkout. No copy was created. Restore the checkout or use Save to Files.")))
+                }
                 return .failure(FileEditConflict.matches(error) ? .occupied : .message(unknown))
             }
         }
