@@ -239,6 +239,9 @@ import {
   openedGroupMenu,
   droppedOnGroupHeading,
   droppedGroup,
+  draggedOverThread,
+  draggedOverGroupHeading,
+  leftDropRow,
   listedGroups,
   unsentDraftProjectKey,
   messageSearchFailed,
@@ -965,6 +968,8 @@ export const SidebarNoDeps = SidebarDef.make({
       groupDialog: null,
       undo: null,
       dragging: null,
+      draggingGroup: null,
+      dropSlot: null,
       jumpHints: false,
       mainAppUrl: null,
       resizingWidth: null,
@@ -1190,7 +1195,14 @@ export const SidebarNoDeps = SidebarDef.make({
     ReleasedJumpModifier: ($) => ($.model.jumpHints ? $.evolve({ jumpHints: false }) : $.model),
     StartedThreadDrag: ($, { thread, section }) =>
       $.evolve({ dragging: { thread, section }, menu: null }),
-    EndedThreadDrag: ($) => $.evolve({ dragging: null }),
+    EndedThreadDrag: ($) => $.evolve({ dragging: null, dropSlot: null }),
+    StartedGroupDrag: ($, { groupId, section }) =>
+      $.evolve({ draggingGroup: { groupId, section }, menu: null }),
+    EndedGroupDrag: ($) => $.evolve({ draggingGroup: null, dropSlot: null }),
+    DraggedOverThread: ($, input) => $.combine(draggedOverThread(input)),
+    DraggedOverGroupHeading: ($, { groupId, section }) =>
+      $.combine(draggedOverGroupHeading(groupId, section)),
+    LeftDropRow: ($, { row }) => $.combine(leftDropRow(row)),
     DroppedOnThread: ($, input) => $.combine(droppedOnThread(input)),
     DroppedOnSection: ($, { section, dragged }) => $.combine(droppedOnSection(section, dragged)),
     ResizedSidebar: ($, { width }) =>

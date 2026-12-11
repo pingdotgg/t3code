@@ -1936,16 +1936,60 @@ export const droppedOnGroupHeading = (
 interface SectionUnit {
   readonly group: string | null;
   readonly threads: ReadonlyArray<SidebarThread>;
+  /** The rows it shows: a heading's id and its listed members' keys, or the thread's key. */
+  readonly rows: ReadonlyArray<string>;
 }
 
-const sectionUnits = (entries: ReadonlyArray<SectionEntry>) =>
-  entries.flatMap((entry): ReadonlyArray<SectionUnit> =>
-    entry._tag === "heading"
-      ? [{ group: entry.group.id, threads: entry.members }]
-      : entry.outline === null
-        ? [{ group: null, threads: [entry.thread] }]
-        : [],
+const sectionUnits = (entries: ReadonlyArray<SectionEntry>) => {
+  const units: Array<{
+    group: string | null;
+    threads: ReadonlyArray<SidebarThread>;
+    rows: string[];
+  }> = [];
+  for (const entry of entries) {
+    if (entry._tag === "heading") {
+      units.push({ group: entry.group.id, threads: entry.members, rows: [entry.id] });
+    } else if (entry.outline === null) {
+      units.push({ group: null, threads: [entry.thread], rows: [threadKey(entry.thread.ref)] });
+    } else units.at(-1)?.rows.push(threadKey(entry.thread.ref));
+  }
+  return units satisfies ReadonlyArray<SectionUnit>;
+};
+
+/**
+ * apps/web's resolveSidebarDropTarget for a dragged heading: where its group lands, or null when
+ * the drop is refused. It stays in its section and lands past the unit it is dropped on; in
+ * Active, groups list above ungrouped threads, so a heading among those rows lands nowhere.
+ */
+function groupMoveOf(
+  ctx: Ctx,
+  input: {
+    readonly groupId: string;
+    readonly section: string;
+    readonly onThread?: ScopedThreadRef | undefined;
+    readonly onGroup?: string | undefined;
+  },
+) {
+  const { section } = input;
+  if (section !== "pinned" && section !== "active") return null;
+  const units = sectionUnits(ctx.derived.entries[section]);
+  const from = units.findIndex((unit) => unit.group === input.groupId);
+  const onThread = input.onThread;
+  const to = units.findIndex((unit) =>
+    input.onGroup !== undefined
+      ? unit.group === input.onGroup
+      : onThread !== undefined &&
+        unit.threads.some((thread) => sameThreadRef(thread.ref, onThread)),
   );
+  const moving = units[from];
+  const onto = units[to];
+  if (moving === undefined || onto === undefined || to === from) return null;
+  // Up, the group lands above the unit it was dropped on; down, below it.
+  const rest = units.filter((unit) => unit !== moving);
+  const pinned = section === "pinned";
+  if (!pinned && rest[to - 1]?.group === null) return null;
+  return { section, pinned, units, moving, onto, rest, to, up: to < from };
+}
 
 /**
  * apps/web's planSidebarGroupMove: a dragged heading carries its members past the unit it is
@@ -1959,23 +2003,10 @@ export const droppedGroup = (input: {
   readonly onGroup?: string | undefined;
 }) =>
   SidebarDef.update(($) => {
-    const { section } = input;
-    if (section !== "pinned" && section !== "active") return $.model;
     const ctx = ctxFor($);
-    const units = sectionUnits(ctx.derived.entries[section]);
-    const from = units.findIndex((unit) => unit.group === input.groupId);
-    const onThread = input.onThread;
-    const to = units.findIndex((unit) =>
-      input.onGroup !== undefined
-        ? unit.group === input.onGroup
-        : onThread !== undefined &&
-          unit.threads.some((thread) => sameThreadRef(thread.ref, onThread)),
-    );
-    const moving = units[from];
-    if (moving === undefined || to === -1 || to === from) return $.model;
-    // Up, the group lands above the unit it was dropped on; down, below it.
-    const rest = units.filter((unit) => unit !== moving);
-    const pinned = section === "pinned";
+    const move = groupMoveOf(ctx, input);
+    if (move === null) return $.model;
+    const { pinned, units, moving, rest, to } = move;
     const workingShelf = ctx.props.workingShelf === true;
     const keyOf = (thread: SidebarThread) =>
       pinned
@@ -1992,8 +2023,7 @@ export const droppedGroup = (input: {
           ? undefined
           : (keyOf(first) ?? undefined);
     };
-    // apps/web: Active lists groups above ungrouped threads, and orders each among its own kind.
-    if (!pinned && rest[to - 1]?.group === null) return $.model;
+    // apps/web: Active orders groups and ungrouped threads each among their own kind.
     const before = lead(rest[to - 1]);
     const after = !pinned && rest[to]?.group === null ? null : lead(rest[to]);
     const members = moving.threads.filter((thread) => !pinned || thread.pinned === true);
@@ -2016,6 +2046,102 @@ export const droppedGroup = (input: {
     }
     return $.evolve({ dragging: null }).run(...operationsRun(writes));
   });
+
+/** apps/web: a row dropped back on its own place changes nothing, so it is not pinned. */
+const staysPinned = (
+  ctx: Ctx,
+  dragged: SidebarThread,
+  target: SidebarThread,
+  position: "before" | "after",
+  fromSection: string | null,
+  grouping: ReadonlyArray<SidebarOperation>,
+) => {
+  if (fromSection !== "pinned" || grouping.length > 0) return false;
+  const listed = ctx.derived.partition.pinned.map((thread) => threadKey(thread.ref));
+  return moveId(listed, threadKey(dragged.ref), threadKey(target.ref), position).every(
+    (key, index) => key === listed[index],
+  );
+};
+
+type DropSlot = SidebarModel["dropSlot"];
+
+/**
+ * Where a drag over a thread row lands, under the same rules the drop follows; null when the drop
+ * would be refused or changes nothing, as apps/web opens no gap for it.
+ */
+function threadRowSlot(
+  ctx: Ctx,
+  model: SidebarModel,
+  input: { readonly thread: ScopedThreadRef; readonly y: number; readonly height: number },
+): DropSlot {
+  const target = threadOf(ctx.derived, input.thread);
+  if (target === undefined) return null;
+  const group = model.draggingGroup;
+  if (group !== null) {
+    const move = groupMoveOf(ctx, { ...group, onThread: input.thread });
+    return move === null ? null : groupSlot(move.onto, move.up);
+  }
+  if (model.dragging === null) return null;
+  const dragged = threadOf(ctx.derived, model.dragging.thread);
+  if (dragged === undefined || sameThreadRef(dragged.ref, target.ref)) return null;
+  const fromSection = sectionOfThread(ctx.derived, dragged.ref);
+  const targetSection = sectionOfThread(ctx.derived, target.ref);
+  if (fromSection === "working") return null;
+  if (targetSection !== "pinned" && targetSection !== "active") return null;
+  const position = input.y < input.height / 2 ? "before" : "after";
+  const drop = groupDrop(ctx, targetSection, dragged, target, position);
+  if (targetSection === "active" && drop.crosses) return null;
+  if (
+    targetSection === "pinned" &&
+    staysPinned(ctx, dragged, target, position, fromSection, drop.operations)
+  )
+    return null;
+  return { row: threadKey(target.ref), edge: position === "before" ? "top" : "bottom" };
+}
+
+const groupSlot = (unit: SectionUnit, up: boolean): DropSlot => {
+  const row = up ? unit.rows[0] : unit.rows.at(-1);
+  return row === undefined ? null : { row, edge: up ? "top" : "bottom" };
+};
+
+const sameSlot = (a: DropSlot, b: DropSlot) =>
+  a === b || (a !== null && b !== null && a.row === b.row && a.edge === b.edge);
+
+const showSlot = (slot: DropSlot) =>
+  SidebarDef.update(($) =>
+    sameSlot($.model.dropSlot, slot) ? $.model : $.evolve({ dropSlot: slot }),
+  );
+
+export const draggedOverThread = (input: {
+  readonly thread: ScopedThreadRef;
+  readonly y: number;
+  readonly height: number;
+}) => SidebarDef.update(($) => $.combine(showSlot(threadRowSlot(ctxFor($), $.model, input))));
+
+/** A heading takes a dragged thread into its group, or a dragged heading past its group. */
+export const draggedOverGroupHeading = (groupId: string, section: SidebarSection) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const heading = headingOf(ctx, groupId, section);
+    const moving = $.model.draggingGroup;
+    if (heading === undefined) return $.combine(showSlot(null));
+    if (moving !== null) {
+      const move = groupMoveOf(ctx, { ...moving, onGroup: groupId });
+      return $.combine(showSlot(move === null ? null : groupSlot(move.onto, move.up)));
+    }
+    const dragged =
+      $.model.dragging === null ? undefined : threadOf(ctx.derived, $.model.dragging.thread);
+    const joins =
+      dragged !== undefined &&
+      dragged.group?.id !== groupId &&
+      ctx.threadGroupEnvironments.includes(dragged.ref.environmentId);
+    return $.combine(showSlot(joins ? { row: heading.id, edge: "bottom" } : null));
+  });
+
+export const leftDropRow = (row: string) =>
+  SidebarDef.update(($) =>
+    $.model.dropSlot?.row === row ? $.evolve({ dropSlot: null }) : $.model,
+  );
 
 export const droppedOnThread = (input: {
   readonly thread: ScopedThreadRef;
@@ -2042,15 +2168,8 @@ export const droppedOnThread = (input: {
     }
     if (targetSection === "pinned") {
       const grouping = groupDrop(ctx, "pinned", dragged, target, position).operations;
-      const listed = ctx.derived.partition.pinned.map((thread) => threadKey(thread.ref));
-      const stays =
-        fromSection === "pinned" &&
-        grouping.length === 0 &&
-        moveId(listed, threadKey(dragged.ref), threadKey(target.ref), position).every(
-          (key, index) => key === listed[index],
-        );
-      // apps/web: a row dropped back on its own place changes nothing, so it is not pinned.
-      if (stays) return $.combine(endDrag);
+      if (staysPinned(ctx, dragged, target, position, fromSection, grouping))
+        return $.combine(endDrag);
       const writes = planReorder(
         ctx.derived.partition.pinned,
         dragged,

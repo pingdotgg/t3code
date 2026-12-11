@@ -304,6 +304,8 @@ export interface RowView {
   readonly intent: boolean;
   readonly preview: boolean;
   readonly dragged: boolean;
+  /** The edge a drag would land the dragged row at. */
+  readonly dropEdge: "top" | "bottom" | null;
   readonly woke: boolean;
   /** The thread's environment is down. */
   readonly connection: EnvironmentConnection | null;
@@ -371,6 +373,7 @@ export function rowViewOf(ctx: RowContext, thread: SidebarThread, jumpIndex: num
     intent: sameThreadRef(model.intentThread, thread.ref),
     preview: sameThreadRef(model.previewThread, thread.ref),
     dragged: model.dragging !== null && sameThreadRef(model.dragging.thread, thread.ref),
+    dropEdge: model.dropSlot?.row === key ? model.dropSlot.edge : null,
     woke: !isActive && wokeAtUnseen(thread, derived.now) !== null,
     connection: model.environmentConnections[thread.ref.environmentId] ?? null,
     canSnooze: canSnoozeNow(thread, derived.now),
@@ -559,6 +562,7 @@ function rowSurface(
     .attr("aria-label", label)
     .ref(ThreadRowRef.at(threadKey(thread.ref)))
     .attr("data-sidebar-row", threadKey(thread.ref))
+    .attr("data-drop-edge", view.dropEdge ?? undefined)
     .attr("aria-current", view.isActive ? "page" : undefined)
     .on("click", ({ meta, ctrl, shift }) =>
       SidebarMessage.ClickedThread({ thread: thread.ref, meta, ctrl, shift }),
@@ -622,6 +626,12 @@ function rowSurface(
     ? withDrag
     : withDrag
         .dropTarget({ accepts, dropEffect: sortable ? "move" : "copy" })
+        .on("dragover", ({ y, height }) =>
+          sortable
+            ? SidebarMessage.DraggedOverThread({ thread: thread.ref, y, height })
+            : undefined,
+        )
+        .on("dragleave", () => SidebarMessage.LeftDropRow({ row: threadKey(thread.ref) }))
         .on("drop", ({ data, files, y, height }) => {
           if (files.length > 0) {
             return acceptsFiles
@@ -661,7 +671,20 @@ function surfaceClass(view: RowView, recede: boolean) {
     view.dragged
       ? "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg"
       : "",
+    view.dropEdge === null ? "" : DROP_LINE_CLASS[view.dropEdge],
   ].join(" ");
+}
+
+/** The line where a dragged row would land, drawn only when apps/web would take the drop. */
+const DROP_LINE_CLASS = {
+  top: "after:pointer-events-none after:absolute after:inset-x-1 after:top-0 after:h-0.5 after:rounded-full after:bg-primary",
+  bottom:
+    "after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary",
+} as const;
+
+function dropLineOf(ctx: RowContext, row: string) {
+  const slot = ctx.model.dropSlot;
+  return slot?.row === row ? DROP_LINE_CLASS[slot.edge] : "";
 }
 
 function JumpBadge<Msg>(h: Html.H<Msg>, label: string) {
@@ -779,6 +802,7 @@ export function ThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpInd
     view.intent,
     view.preview,
     view.dragged,
+    view.dropEdge,
     view.woke,
     view.connection,
     view.canSnooze,
@@ -811,6 +835,7 @@ function drawCard(
   intent: boolean,
   preview: boolean,
   dragged: boolean,
+  dropEdge: RowView["dropEdge"],
   woke: boolean,
   connection: EnvironmentConnection | null,
   canSnooze: boolean,
@@ -839,6 +864,7 @@ function drawCard(
     intent,
     preview,
     dragged,
+    dropEdge,
     woke,
     connection,
     canSnooze,
@@ -1711,7 +1737,14 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
   const draggable = sortable && ctx.props.shortcutsDisabled !== true;
   const li = h.li
     .key(`heading:${heading.id}`)
-    .class("group/heading relative flex h-9 shrink-0 list-none items-center pt-1");
+    .attr(
+      "data-drop-edge",
+      ctx.model.dropSlot?.row === heading.id ? ctx.model.dropSlot.edge : undefined,
+    )
+    .class(
+      "group/heading relative flex h-9 shrink-0 list-none items-center pt-1",
+      dropLineOf(ctx, heading.id),
+    );
   return (
     (
       draggable
@@ -1723,6 +1756,8 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
               },
               { effectAllowed: "move" },
             )
+            .on("dragstart", () => SidebarMessage.StartedGroupDrag({ groupId: group.id, section }))
+            .on("dragend", () => SidebarMessage.EndedGroupDrag())
             .onMount(GroupDragImage({}))
         : li
     )
@@ -1730,6 +1765,8 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
         accepts: sortable ? [THREAD_DRAG_TYPE, GROUP_DRAG_TYPE] : [THREAD_DRAG_TYPE],
         dropEffect: "move",
       })
+      .on("dragover", () => SidebarMessage.DraggedOverGroupHeading({ groupId: group.id, section }))
+      .on("dragleave", () => SidebarMessage.LeftDropRow({ row: heading.id }))
       .on("drop", ({ data }) => {
         const moved = sortable ? draggedGroupIn(section, data) : undefined;
         if (moved !== undefined) {

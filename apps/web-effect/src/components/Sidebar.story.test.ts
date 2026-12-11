@@ -530,6 +530,42 @@ describe("Sidebar", () => {
     assert.strictEqual(s.current.pending.length, 0);
   });
 
+  it("the drop line shows only where apps/web's resolveSidebarDropTarget takes the drop", () => {
+    const group = { id: "g1", name: "Launch" };
+    const other = { id: "g2", name: "Docs" };
+    const row = (id: string, key: string) => ({
+      ...sidebarThreadOf(thread(id, id, "2026-11-26T01:00:00.000Z")),
+      activeOrderKey: key,
+    });
+    const [lone, a, b, c] = [row("lone", "b0"), row("a", "c0"), row("b", "c1"), row("c", "d0")];
+    const s = story({
+      ...props,
+      threads: [lone!, { ...a!, group }, { ...b!, group }, { ...c!, group: other }],
+    }).loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    // A heading among the ungrouped threads lands nowhere; past the next group it lands below it.
+    s.send(SidebarMessage.StartedGroupDrag({ groupId: "g1", section: "active" }));
+    s.send(SidebarMessage.DraggedOverThread({ thread: lone!.ref, y: 10, height: 40 }));
+    assert.isNull(s.model.dropSlot);
+    s.send(SidebarMessage.DraggedOverThread({ thread: c!.ref, y: 10, height: 40 }));
+    assert.deepStrictEqual(s.model.dropSlot, { row: threadKey(c!.ref), edge: "bottom" });
+    s.send(SidebarMessage.EndedGroupDrag());
+    assert.isNull(s.model.dropSlot);
+    // An ungrouped thread between two groups lands nowhere; under a heading it joins the group.
+    s.send(SidebarMessage.StartedThreadDrag({ thread: lone!.ref, section: "active" }));
+    s.send(SidebarMessage.DraggedOverThread({ thread: b!.ref, y: 30, height: 40 }));
+    assert.isNull(s.model.dropSlot);
+    s.send(SidebarMessage.DraggedOverThread({ thread: a!.ref, y: 10, height: 40 }));
+    assert.deepStrictEqual(s.model.dropSlot, { row: threadKey(a!.ref), edge: "top" });
+    s.send(SidebarMessage.LeftDropRow({ row: threadKey(a!.ref) }));
+    assert.isNull(s.model.dropSlot);
+    s.send(SidebarMessage.DraggedOverGroupHeading({ groupId: "g2", section: "active" }));
+    assert.deepStrictEqual(s.model.dropSlot, { row: "group:active:g2", edge: "bottom" });
+  });
+
   it("an unpinned member dragged inside a pinned group is pinned where it lands, as apps/web (#51687)", () => {
     const group = { id: "g1", name: "Launch" };
     const keyed = { ...first!, group, pinned: true, pinOrderKey: "m" };

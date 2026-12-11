@@ -287,6 +287,12 @@ export const SidebarModel = Schema.Struct({
     }),
   ),
   dragging: Schema.NullOr(Schema.Struct({ thread: ScopedThreadRef, section: Schema.String })),
+  /** A group heading being dragged, by group id, with its section. */
+  draggingGroup: Schema.NullOr(Schema.Struct({ groupId: Schema.String, section: Schema.String })),
+  /** Where the dragged row would land: the edge of a thread row (`threadKey`) or heading. */
+  dropSlot: Schema.NullOr(
+    Schema.Struct({ row: Schema.String, edge: Schema.Literals(["top", "bottom"]) }),
+  ),
   jumpHints: Schema.Boolean,
   /** The last page outside the utility pages (projects, PRs, issues, workflows), for Back. */
   mainAppUrl: Schema.NullOr(Schema.String),
@@ -507,6 +513,15 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ReleasedJumpModifier: {},
   StartedThreadDrag: { thread: ScopedThreadRef, section: Schema.String },
   EndedThreadDrag: {},
+  StartedGroupDrag: { groupId: Schema.String, section: Schema.String },
+  EndedGroupDrag: {},
+  DraggedOverThread: { thread: ScopedThreadRef, y: Schema.Number, height: Schema.Number },
+  DraggedOverGroupHeading: {
+    groupId: Schema.String,
+    section: Schema.Literals(["pinned", "active", "working", "snoozed", "settled"]),
+  },
+  /** A drag left a row; `row` is the `threadKey` or heading id it left. */
+  LeftDropRow: { row: Schema.String },
   DroppedOnThread: {
     thread: ScopedThreadRef,
     dragged: ScopedThreadRef,
