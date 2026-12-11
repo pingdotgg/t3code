@@ -9961,30 +9961,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                   }
                   yield* cancelPendingRuntimeRequests();
-                  if (previousScope !== undefined) {
-                    yield* Scope.close(previousScope, Exit.void).pipe(
-                      Effect.catchCause((cause) =>
-                        Effect.logError("failed to close replaced ACP runtime scope", {
-                          driver,
-                          cause,
-                        }),
-                      ),
-                    );
-                  }
                 }),
               ),
             )
             .pipe(
               Effect.onExit((exit) =>
-                Exit.isFailure(exit)
-                  ? Ref.get(candidateLifecycle).pipe(
-                      Effect.flatMap((lifecycle) =>
-                        lifecycle._tag === "Committed"
-                          ? Effect.void
-                          : Scope.close(replacementScope, Exit.void).pipe(Effect.ignore),
-                      ),
-                    )
-                  : Effect.void,
+                Ref.get(candidateLifecycle).pipe(
+                  Effect.flatMap((lifecycle) => {
+                    if (lifecycle._tag === "Committed") {
+                      // Close after releasing runtimeCallbackPermit so old scope finalizers calling
+                      // runRuntimeCallbackAtGeneration do not deadlock against this transition.
+                      return previousScope === undefined
+                        ? Effect.void
+                        : Scope.close(previousScope, Exit.void).pipe(
+                            Effect.catchCause((cause) =>
+                              Effect.logError("failed to close replaced ACP runtime scope", {
+                                driver,
+                                cause,
+                              }),
+                            ),
+                          );
+                    }
+                    return Exit.isFailure(exit)
+                      ? Scope.close(replacementScope, Exit.void).pipe(Effect.ignore)
+                      : Effect.void;
+                  }),
+                ),
               ),
             );
           return replacementExit.value.started;
