@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - hashes inputs with node:crypto and sizes the budget with node:os.
 // Runs CI's fast checks for this branch's changes: format and lint of the
-// changed files, knip, generated GraphQL operations, i18n catalogs, a workspace typecheck, the test files beside the changed files, and
+// changed files, knip, generated GraphQL operations, i18n catalogs, a workspace lint and typecheck, the test files beside the changed files, and
 // the cross-file checks those miss (agent context budget, React Compiler
 // coverage of the changed client files).
 // A dependency change also gets the unused-patch install check below. CI still
@@ -636,15 +636,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(affected.length > 0
       ? [
           // One pass over the workspace, so a change is checked against its dependents too.
+          // It lints as well: the Effect rules only run in this build of Oxlint.
           {
-            ...command("typecheck", [
-              "exec",
-              "effect-tsgo",
-              "vp",
-              "check",
-              "--no-fmt",
-              "--no-lint",
-            ]),
+            ...command("lint and typecheck", ["exec", "effect-tsgo", "vp", "check", "--no-fmt"]),
             weight: concurrency,
           },
           ...(affected.includes("@t3tools/marketing")
