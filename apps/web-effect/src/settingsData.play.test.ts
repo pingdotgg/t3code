@@ -261,7 +261,8 @@ it.effect("scheduled tasks create, pause and run", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(HostedScheduledTasksSettings), props);
 
-    yield* play.expect(Locator.text("No scheduled tasks")).toExist();
+    yield* play.expect(Locator.text("No scheduled tasks yet")).toExist();
+    yield* play.expect(Locator.text("How a run works")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "New task" }));
     yield* play.type(HtmlLocator.label("Name"), "Nightly audit");
     yield* play.type(HtmlLocator.label("Prompt"), "راجع التبعيات");

@@ -22,7 +22,17 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
-import { Ellipsis, Inbox, MessageSquare, Pencil, Play, Trash2 } from "lucide";
+import {
+  AlarmClock,
+  CalendarClock,
+  Ellipsis,
+  GitBranch,
+  Inbox,
+  MessageSquare,
+  Pencil,
+  Play,
+  Trash2,
+} from "lucide";
 
 import { AppRoute, threadRoute } from "../../routes.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
@@ -37,6 +47,9 @@ import {
   Label,
   LucideIcon,
   Menu,
+  PageEmptyState,
+  PageEmptyTile,
+  PageEmptyTiles,
   SegmentedControl,
   Settings,
   Skeleton,
@@ -1993,13 +2006,46 @@ export const ScheduledTasksSettings = Html.component({
                 : [skeletonRows]
               : tasks.tasks.length === 0
                 ? [
-                    Settings.Row(h, {
-                      title: m(msg("No scheduled tasks")),
-                      description: m(msg("No tasks match this environment and project selection.")),
+                    PageEmptyState(h, {
+                      padded: true,
+                      icon: LucideIcon(h, CalendarClock, { size: 18 }),
+                      title: m(msg("No scheduled tasks yet")),
+                      description: m(
+                        msg(
+                          "A task runs a prompt on a schedule, in a project checkout or a new worktree, and shows up in the sidebar as a thread when it runs.",
+                        ),
+                      ),
                     }),
                   ]
                 : tasks.tasks.map(taskRow),
         }),
+        tasks !== null && tasks.tasks.length === 0
+          ? PageEmptyTiles(
+              h,
+              [
+                PageEmptyTile(h, {
+                  icon: LucideIcon(h, AlarmClock, { size: 14 }),
+                  title: m(msg("On schedule")),
+                  description: m(
+                    msg("The task starts at its time as long as the environment is running."),
+                  ),
+                }),
+                PageEmptyTile(h, {
+                  icon: LucideIcon(h, GitBranch, { size: 14 }),
+                  title: m(msg("In its workspace")),
+                  description: m(
+                    msg("A project checkout or a fresh worktree, with the model you chose."),
+                  ),
+                }),
+                PageEmptyTile(h, {
+                  icon: LucideIcon(h, MessageSquare, { size: 14 }),
+                  title: m(msg("As a thread")),
+                  description: m(msg("It lands in the sidebar as a thread, like any other run.")),
+                }),
+              ],
+              { title: m(msg("How a run works")), wide: true },
+            )
+          : null,
         ConfirmDialog.Root(h, {
           m,
           state: model.confirming,

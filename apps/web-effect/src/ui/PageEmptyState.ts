@@ -13,11 +13,14 @@ export const PageEmptyState = <M, C extends View.Children<M> = []>(
     readonly title: View.Input<M>;
     readonly description: View.Input<M>;
     readonly children?: C;
+    /** Extra space around it, as apps/web's `className="py-8"` inside a settings card. */
+    readonly padded?: boolean | undefined;
   },
 ) =>
   h.div
     .class(
       "mx-auto flex w-full max-w-150 flex-col items-center gap-7 text-center [&_[data-slot=empty-media]]:mb-0",
+      options.padded === true ? "py-8" : "",
     )
     .children(
       EmptyMedia(h, options.icon),
@@ -30,18 +33,32 @@ export const PageEmptyState = <M, C extends View.Children<M> = []>(
       options.children === undefined ? null : h.div.class("contents").children(options.children),
     );
 
-/** Equal hint tiles in a row under an empty state, as wide as its text. */
-export const PageEmptyTiles = <M, C extends View.Children<M>>(h: Html.H<M>, tiles: C) =>
+/** Equal hint tiles in a row under an empty state, as wide as its text unless `wide`. */
+export const PageEmptyTiles = <M, C extends View.Children<M>>(
+  h: Html.H<M>,
+  tiles: C,
+  options: { readonly title?: string | undefined; readonly wide?: boolean | undefined } = {},
+) =>
   h.div
-    .class("grid w-full max-w-105 gap-3 text-left sm:auto-cols-fr sm:grid-flow-col")
-    .children(tiles);
+    .class("flex w-full flex-col gap-2 text-left", options.wide === true ? "" : "max-w-105")
+    .children(
+      options.title === undefined
+        ? null
+        : h.h3
+            .class("flex min-h-7 items-center text-sm text-muted-foreground")
+            .children(options.title),
+      h.div.class("grid gap-3 sm:auto-cols-fr sm:grid-flow-col").children(tiles),
+    );
 
+/** `aside` sits at the tile's top right; `action` pins to its bottom. */
 export const PageEmptyTile = <M>(
   h: Html.H<M>,
   options: {
     readonly icon: View.Input<M>;
     readonly title: View.Input<M>;
     readonly description: View.Input<M>;
+    readonly aside?: View.Input<M> | undefined;
+    readonly action?: View.Input<M> | undefined;
   },
 ) =>
   h.div
@@ -49,10 +66,21 @@ export const PageEmptyTile = <M>(
       "flex min-w-0 flex-col gap-1 rounded-xl border border-border/60 bg-card/40 p-3 shadow-xs/5",
     )
     .children(
+      options.aside === undefined
+        ? null
+        : h.span
+            .class(
+              "mb-1 flex items-center justify-between gap-2 text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0",
+            )
+            .children(options.icon, options.aside),
       h.span
         .class(
           "flex items-center gap-2 text-sm text-foreground [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
         )
-        .children(options.icon, options.title),
+        .children(options.aside === undefined ? options.icon : null, options.title),
       h.span.class("text-xs text-muted-foreground").children(options.description),
+      // A ghost button inside starts on the text edge.
+      options.action === undefined
+        ? null
+        : h.div.class("mt-auto -ml-2 flex pt-2").children(options.action),
     );
