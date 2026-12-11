@@ -9,8 +9,11 @@ describe("formatMarkdownBlockquote", () => {
     );
   });
 
-  it("preserves nested quotes and trims outer whitespace", () => {
+  it("preserves nested quotes and leading indentation while stripping empty boundary lines", () => {
     expect(formatMarkdownBlockquote("  \n> Already quoted\n  ")).toBe("> > Already quoted");
+    expect(formatMarkdownBlockquote("    if ready:\n        run()")).toBe(
+      ">     if ready:\n>         run()",
+    );
   });
 
   it("returns empty string for whitespace-only input", () => {

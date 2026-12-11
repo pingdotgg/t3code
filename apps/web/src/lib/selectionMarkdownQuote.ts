@@ -1,6 +1,6 @@
 export function formatMarkdownBlockquote(markdown: string): string {
-  const normalized = markdown.replace(/\r\n?/g, "\n").trim();
-  if (normalized.length === 0) return "";
+  const normalized = markdown.replace(/\r\n?/g, "\n").replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, "");
+  if (normalized.trim().length === 0) return "";
   // Consistent `> ` prefix on blank interior lines keeps Tiptap's blockquote parser in one block.
   return normalized
     .split("\n")

@@ -55,10 +55,15 @@ function Harness(props: {
         <p data-testid="assistant-paragraph">
           {props.assistantText ?? (
             <>
-              Check <code>foo()</code> in the response.
+              Check <code data-testid="inline-code">**literal**</code> in the response.
             </>
           )}
         </p>
+        <div data-language="py">
+          <pre>
+            <code data-testid="code-block">{"    if ready:\n        run()"}</code>
+          </pre>
+        </div>
       </div>
       <AssistantSelectionToolbar
         viewport={viewport}
@@ -161,4 +166,39 @@ it("quotes both assistant and user selections as Markdown without the citation l
   expect(page.getByRole("button", { name: "Ask in side chat" }).query()).toBeNull();
   await userEvent.keyboard("{Shift>}.{/Shift}");
   expect(onQuoteMarkdown).toHaveBeenLastCalledWith("My prompt with `inlineCode()` inside.");
+
+  await selectNodeContents(screen.getByTestId("code-block").element());
+  await expect.element(quoteButton).toBeVisible();
+  await userEvent.click(quoteButton);
+  expect(onQuoteMarkdown).toHaveBeenLastCalledWith("```py\n    if ready:\n        run()\n```");
+});
+
+it("preserves inline code wrappers when quoting inside a single code span", async () => {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    selectionQuoteStyle: "markdown",
+  });
+  const registry = createRegistry();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const onCite = vi.fn(() => true);
+  const onQuoteMarkdown = vi.fn(() => true);
+  const onAskInSideChat = vi.fn(() => true);
+
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <Harness
+        onCite={onCite}
+        onQuoteMarkdown={onQuoteMarkdown}
+        onAskInSideChat={onAskInSideChat}
+      />
+    </RegistryContext>,
+    // AssistantSelectionToolbar reads no router state.
+    { router: false },
+  );
+
+  await selectNodeContents(screen.getByTestId("inline-code").element());
+  const quoteButton = page.getByRole("button", { name: "Quote selection in composer" });
+  await expect.element(quoteButton).toBeVisible();
+  await userEvent.click(quoteButton);
+  expect(onQuoteMarkdown).toHaveBeenCalledWith("`**literal**`");
 });

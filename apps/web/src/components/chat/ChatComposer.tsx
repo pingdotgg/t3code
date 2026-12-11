@@ -3142,7 +3142,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onCompactContext();
   };
   const compactThreadContextStable = useStableCallback(compactThreadContext);
-  const expandMobileComposer = () => {
+  const expandMobileComposerAt = (focusCursor?: number) => {
     if (composerBlurFrameRef.current !== null) {
       window.cancelAnimationFrame(composerBlurFrameRef.current);
       composerBlurFrameRef.current = null;
@@ -3157,13 +3157,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setIsComposerFocused(true);
     mobileComposerExpandFrameRef.current = window.requestAnimationFrame(() => {
       mobileComposerExpandFrameRef.current = null;
-      composerEditorRef.current?.focusAtEnd();
+      if (focusCursor !== undefined) {
+        composerEditorRef.current?.focusAt(focusCursor);
+      } else {
+        composerEditorRef.current?.focusAtEnd();
+      }
       mobileComposerExpandReleaseFrameRef.current = window.requestAnimationFrame(() => {
         mobileComposerExpandReleaseFrameRef.current = null;
         mobileComposerExpandInFlightRef.current = false;
       });
     });
   };
+  const expandMobileComposer = () => expandMobileComposerAt();
   const expandMobileComposerStable = useStableCallback(expandMobileComposer);
 
   // Escape dismisses the suggestion so Tab moves focus again.
@@ -4503,10 +4508,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           selection.start,
           selection.end,
           insertion.text,
-          { expandedCursorAfterReplace: insertion.cursor },
+          {
+            expandedCursorAfterReplace: insertion.cursor,
+            focusEditorAfterReplace: !isComposerCollapsedMobile,
+          },
         );
         if (inserted && isComposerCollapsedMobile) {
-          expandMobileComposer();
+          const collapsedCursor = collapseExpandedComposerCursor(
+            promptRef.current,
+            insertion.cursor,
+            isLiteralPendingAnswer,
+          );
+          expandMobileComposerAt(collapsedCursor);
         }
         return inserted;
       },
