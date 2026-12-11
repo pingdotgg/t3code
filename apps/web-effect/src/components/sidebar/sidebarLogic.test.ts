@@ -8,10 +8,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { activeOrderKeyAt } from "@t3tools/client-runtime/state/thread-sort";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { assert, describe, it } from "@effect/vitest";
 
 import { makeShellProjector, projectShellSnapshot } from "../../model.ts";
-import { mergeShells } from "../app/appState.ts";
+import { mergeShells, tagFilterRoute } from "../app/appState.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
   environmentConnectionOf,
@@ -249,5 +250,54 @@ describe("the tag filter, as apps/web (#29053)", () => {
       snapshot([shell("open"), shell("secret", { tags: ["private"] })]),
     );
     assert.deepStrictEqual(merged(unfiltered), ["from-open", "from-secret", "open", "secret"]);
+  });
+
+  it("keeps a hidden thread's route closed, and an off-shell one unless its parent shows", () => {
+    const environments = [
+      {
+        environmentId: memoryEnvironmentId,
+        label: "local",
+        primary: true,
+        phase: "connected",
+        error: null,
+        address: null,
+      },
+    ];
+    const merged = mergeShells(new Map([[memoryEnvironmentId, local]]), environments);
+    const ref = (threadId: string) => ({
+      environmentId: memoryEnvironmentId,
+      threadId: ThreadId.make(threadId),
+    });
+    const unlisted = (threadId: string, status: "loading" | "ready", parent: string | null) => ({
+      ...ref(threadId),
+      status,
+      projectId: null,
+      title: null,
+      error: null,
+      visibilityParent: parent === null ? null : threadKey(ref(parent)),
+    });
+    const route = (threadId: string, loaded: ReturnType<typeof unlisted> | null = null) =>
+      tagFilterRoute(
+        { ...merged, unlistedThread: loaded, shellsBootstrapped: true },
+        ref(threadId),
+      );
+    assert.strictEqual(route("open"), "open");
+    assert.strictEqual(route("secret"), "leave");
+    assert.strictEqual(route("secret-agent"), "leave");
+    assert.strictEqual(route("paged", unlisted("paged", "loading", null)), "blocked");
+    assert.strictEqual(route("paged", unlisted("paged", "ready", null)), "leave");
+    assert.strictEqual(route("side", unlisted("side", "ready", "open")), "open");
+    const off = mergeShells(
+      new Map([[memoryEnvironmentId, projectShellSnapshot(memoryEnvironmentId, snapshot([]))]]),
+      environments,
+    );
+    assert.isNull(off.tagFilter);
+    assert.strictEqual(
+      tagFilterRoute(
+        { ...off, unlistedThread: unlisted("secret", "ready", null), shellsBootstrapped: true },
+        ref("secret"),
+      ),
+      "open",
+    );
   });
 });

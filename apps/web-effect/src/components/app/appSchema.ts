@@ -190,6 +190,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     remember: Schema.Boolean,
   },
   ReceivedUnlistedThread: { thread: UnlistedThread },
+  /** The open thread is one the tag filter hides. */
+  ObservedTagHiddenThread: { thread: ScopedThreadRef },
   /** A thread picked; `find` opens its find bar on that text, from that message. */
   SelectedThread: {
     thread: ScopedThreadRef,

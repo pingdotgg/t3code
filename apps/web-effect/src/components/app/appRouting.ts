@@ -1,3 +1,4 @@
+import { visibilityParentKey } from "@t3tools/client-runtime/state/thread-tag-filter";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ProjectId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -73,6 +74,8 @@ export const UnlistedThread = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   /** Why its load failed, while `failed`. */
   error: Schema.NullOr(Schema.String),
+  /** client-runtime's visibilityParentKey: the thread whose tag filter it follows, if any. */
+  visibilityParent: Schema.NullOr(Schema.String),
 });
 export type UnlistedThread = typeof UnlistedThread.Type;
 
@@ -107,6 +110,8 @@ export const unlistedThreadStates = (ref: ScopedThreadRef): Stream.Stream<Unlist
                 projectId: thread?.projectId ?? null,
                 title: thread?.title ?? null,
                 error: status === "failed" ? error : null,
+                visibilityParent:
+                  thread === null ? null : visibilityParentKey(ref.environmentId, thread),
               };
             }),
             Stream.changesWith(
@@ -114,7 +119,8 @@ export const unlistedThreadStates = (ref: ScopedThreadRef): Stream.Stream<Unlist
                 a.status === b.status &&
                 a.projectId === b.projectId &&
                 a.title === b.title &&
-                a.error === b.error,
+                a.error === b.error &&
+                a.visibilityParent === b.visibilityParent,
             ),
           ),
       }),

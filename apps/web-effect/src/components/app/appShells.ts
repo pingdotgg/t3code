@@ -26,7 +26,7 @@ import type { LiveShells } from "../../queries/LiveShells.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "../sidebar/sidebarLogic.ts";
 import type { AppModel } from "./appSchema.ts";
-import { mergeShells } from "./appState.ts";
+import { mergeShells, type TagFilter } from "./appState.ts";
 
 /** Every environment's shell as one value; see `mergeShells`. */
 export interface Shells {
@@ -42,6 +42,8 @@ export interface Shells {
   }>;
   /** `live` once the primary environment's shell has arrived. */
   readonly connectionStatus: "live" | "connecting";
+  /** What the environments' tag filters hide; null while none hides tags. */
+  readonly tagFilter: TagFilter | null;
 }
 
 /** The Model with the shells the `shells` query holds: what App's view and update read. */
@@ -250,6 +252,7 @@ const EMPTY: Shells = {
   olderSettled: null,
   olderSettledCuts: [],
   connectionStatus: "connecting",
+  tagFilter: null,
 };
 
 interface Input {

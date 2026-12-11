@@ -61,6 +61,7 @@ import {
   type PanelStores,
   rightPanelOpenIn,
   rightPanelOpenedIn,
+  tagFilterRoute,
   terminalOpenIn,
   terminalOpenedIn,
   threadContextOf,
@@ -399,10 +400,14 @@ export function AppView(
     model.route._tag === "SettingsSection" ||
     model.route._tag === "Usage";
   const firstThread = model.threads[0];
+  const lastThread =
+    model.lastActiveThread !== null && tagFilterRoute(model, model.lastActiveThread) === "open"
+      ? model.lastActiveThread
+      : null;
   const shownThread: ScopedThreadRef | null =
     activeThread ??
     (overlaid
-      ? (model.lastActiveThread ?? (firstThread === undefined ? null : threadRefOf(firstThread)))
+      ? (lastThread ?? (firstThread === undefined ? null : threadRefOf(firstThread)))
       : null);
   const unreachable =
     activeThread !== null && environmentUnreachable(model.environments, activeThread);
@@ -430,10 +435,18 @@ export function AppView(
   };
 
   // The shown thread first, then the recent ones App keeps bound.
+  // A thread the tag filter hides is never mounted, shown or kept.
   const threadViewRefs: ReadonlyArray<ScopedThreadRef> = [
-    ...(shownThread === null || unreachable || loadFailure !== null ? [] : [shownThread]),
+    ...(shownThread === null ||
+    unreachable ||
+    loadFailure !== null ||
+    tagFilterRoute(model, shownThread) !== "open"
+      ? []
+      : [shownThread]),
     ...model.keptThreadViews.filter(
-      (ref) => shownThread === null || !sameThreadRef(ref, shownThread),
+      (ref) =>
+        (shownThread === null || !sameThreadRef(ref, shownThread)) &&
+        (model.tagFilter === null || tagFilterRoute(model, ref) === "open"),
     ),
   ];
   const request = model.request;

@@ -1,5 +1,6 @@
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "@t3tools/client-runtime/state/thread-retention";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -89,6 +90,43 @@ export const linkedRedirect = (
 };
 
 /**
+ * apps/web's hiddenThreadKeysAtom with the live thread keys it judges an unlisted thread by,
+ * by client-runtime's `threadKey`; null while no environment hides tags.
+ */
+export interface TagFilter {
+  readonly hidden: ReadonlySet<string>;
+  readonly live: ReadonlySet<string>;
+}
+
+/**
+ * apps/web ThreadRouteView's hiddenByTagFilter and offShellBlocked for the thread `ref`: a hidden
+ * thread, or one off the shells that is not the child of a loaded, visible parent, is never
+ * mounted (`blocked`); the route leaves once that is known (`leave`).
+ */
+export function tagFilterRoute(
+  model: Pick<
+    AppState,
+    | "tagFilter"
+    | "threads"
+    | "archivedThreads"
+    | "projects"
+    | "unlistedThread"
+    | "shellsBootstrapped"
+  >,
+  ref: ScopedThreadRef,
+): "open" | "blocked" | "leave" {
+  const filter = model.tagFilter;
+  if (filter === null) return "open";
+  if (filter.hidden.has(threadKey(ref))) return "leave";
+  const { item, unlisted } = threadContextOf(model, ref);
+  if (item !== null) return "open";
+  const parent = unlisted?.visibilityParent ?? null;
+  if (parent !== null && filter.live.has(parent) && !filter.hidden.has(parent)) return "open";
+  // Cached detail can predate a tag or an archive, so the route waits for the shells.
+  return unlisted?.status === "ready" && model.shellsBootstrapped ? "leave" : "blocked";
+}
+
+/**
  * Every environment's shell in one list, the primary's first; the others carry their label.
  * Rows already name their environment, so equal ids on two machines stay apart.
  */
@@ -100,26 +138,26 @@ export function mergeShells(
     const shell = shells.get(env.environmentId);
     return shell === undefined ? [] : [{ env, shell }];
   });
+  const filter = ordered.some(({ shell }) => shell.hiddenThreadIds !== undefined)
+    ? tagFilterOf(ordered)
+    : null;
   // client-runtime's hiddenThreadKeys across environments: a task delegated from another
   // environment follows its parent there, and stays hidden while that parent is not loaded.
-  const hiding = ordered.some(({ shell }) => shell.hiddenThreadIds !== undefined);
-  const parentShown = (thread: ThreadItem) => {
-    const parentEnvironment = thread.delegatedFromEnvironmentId;
-    const parentId = thread.delegatedFromThreadId;
-    if (parentEnvironment === undefined || parentId === undefined) return true;
-    if (parentEnvironment === thread.environmentId) return true;
-    const parent = shells.get(parentEnvironment);
-    return (
-      parent !== undefined &&
-      parent.hiddenThreadIds?.has(parentId) !== true &&
-      (parent.threads.some((row) => row.id === parentId) ||
-        (parent.unlistedThreads ?? []).some((row) => row.id === parentId))
-    );
+  const shown = (threads: ReadonlyArray<ThreadItem>) => {
+    if (filter === null || !threads.some((thread) => thread.delegatedFromThreadId !== undefined)) {
+      return threads;
+    }
+    return threads.filter((thread) => {
+      const environmentId = thread.delegatedFromEnvironmentId;
+      const threadId = thread.delegatedFromThreadId;
+      if (environmentId === undefined || threadId === undefined) return true;
+      if (environmentId === thread.environmentId) return true;
+      const parent = threadKey({ environmentId, threadId });
+      if (filter.live.has(parent) && !filter.hidden.has(parent)) return true;
+      filter.hidden.add(threadKey(threadRefOf(thread)));
+      return false;
+    });
   };
-  const shown = (threads: ReadonlyArray<ThreadItem>) =>
-    hiding && threads.some((thread) => thread.delegatedFromThreadId !== undefined)
-      ? threads.filter(parentShown)
-      : threads;
   const label = <A extends ProjectItem | ThreadItem>(
     items: ReadonlyArray<A>,
     env: EnvironmentEntry,
@@ -130,7 +168,25 @@ export function mergeShells(
     archivedThreads: ordered.flatMap(({ env, shell }) =>
       label(shown(shell.archivedThreads ?? []), env),
     ),
+    tagFilter: filter,
   };
+}
+
+function tagFilterOf(
+  ordered: ReadonlyArray<{ readonly env: EnvironmentEntry; readonly shell: ShellState }>,
+) {
+  const hidden = new Set<string>();
+  const live = new Set<string>();
+  for (const { env, shell } of ordered) {
+    const { environmentId } = env;
+    for (const threadId of shell.hiddenThreadIds ?? []) {
+      hidden.add(threadKey({ environmentId, threadId }));
+    }
+    for (const thread of [...shell.threads, ...(shell.unlistedThreads ?? [])]) {
+      live.add(threadKey({ environmentId, threadId: thread.id }));
+    }
+  }
+  return { hidden, live };
 }
 
 /** ConnectionBanner's wording for a supervisor phase; null while live or first connecting. */

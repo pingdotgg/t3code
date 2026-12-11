@@ -13,6 +13,7 @@ import { msg } from "gt-i18n";
 
 import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { findProjectByPath, isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -96,6 +97,7 @@ import {
   openRightPanelKeys,
   rightPanelKey,
   rightPanelOpenIn,
+  tagFilterRoute,
   terminalOpenIn,
   threadContextOf,
   withRightPanelMaximized,
@@ -253,15 +255,39 @@ const documentTitle = (model: AppState) => {
   });
 };
 
-/** The open thread's own load, while the shells do not list it. */
+/** The open thread's own load, while the shells do not list it and the tag filter shows it. */
 const unlistedThread = (model: AppState) => {
   if (!appSignedIn(model.authState) || model.connectionStatus !== "live") return false;
   const active = activeThreadOf(model);
   if (active === null || threadContextOf(model, active).item !== null) return false;
+  if (model.tagFilter?.hidden.has(threadKey(active)) === true) return false;
   return Subscription.make("unlisted-thread", [active.environmentId, active.threadId], () =>
     unlistedThreadStates(active).pipe(
       Stream.map((thread) => AppMessage.ReceivedUnlistedThread({ thread })),
     ),
+  );
+};
+
+/**
+ * apps/web sends a thread route it cannot show home, where a draft opens in the project with
+ * the latest activity.
+ */
+const leaveThreadRoute = (state: AppState) => {
+  const landing = mostRecentProject(state);
+  return Router.replace(
+    AppRoute,
+    landing === null
+      ? AppRoute.Home()
+      : AppRoute.NewThread({ search: { env: landing.environmentId, project: landing.id } }),
+  ).pipe(Command.asNoop);
+};
+
+/** apps/web ThreadRouteView sends a thread the tag filter hides home. */
+const tagHiddenThread = (model: AppState) => {
+  const active = activeThreadOf(model);
+  if (active === null || tagFilterRoute(model, active) !== "leave") return false;
+  return Subscription.make("tag-hidden-thread", [active.environmentId, active.threadId], () =>
+    Stream.succeed(AppMessage.ObservedTagHiddenThread({ thread: active })),
   );
 };
 
@@ -921,17 +947,16 @@ export const AppNoDeps = Html.component({
           active.threadId !== thread.threadId
         )
           return step;
-        // apps/web sends a confirmed-missing thread home, where a draft opens in the project
-        // with the latest activity.
-        const landing = mostRecentProject(stateOf($.model, $.queries));
-        return step.run(
-          Router.replace(
-            AppRoute,
-            landing === null
-              ? AppRoute.Home()
-              : AppRoute.NewThread({ search: { env: landing.environmentId, project: landing.id } }),
-          ).pipe(Command.asNoop),
-        );
+        return step.run(leaveThreadRoute(stateOf($.model, $.queries)));
+      },
+      ObservedTagHiddenThread: ($, { thread }) => {
+        const state = stateOf($.model, $.queries);
+        const active = activeThreadOf(state);
+        return active === null ||
+          !sameThreadRef(active, thread) ||
+          tagFilterRoute(state, active) !== "leave"
+          ? $.model
+          : $.run(leaveThreadRoute(state));
       },
       SelectedThread: ($, { thread, find }) =>
         $.evolve({
@@ -1980,6 +2005,7 @@ export const AppNoDeps = Html.component({
         ),
         visitTracker(model),
         unlistedThread(model),
+        tagHiddenThread(model),
         Subscription.make(
           "desktop-menu",
           Stream.unwrap(
