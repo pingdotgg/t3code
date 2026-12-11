@@ -10283,6 +10283,8 @@
   ],
   "c0866aaf188ceac1": ["Hoy a las ", ["hour"]],
   "0104ebdbc1ec7df1": ["Ayer a las ", ["hour"]],
+  "f413d30365e4c579": ["Hasta el ", ["percent"], "% de tu límite semanal"],
+  "82434a29a0f08eaf": ["Hasta el ", ["percent"], "% de tu límite ", ["limit"]],
   "d940d01c67aba38b": "General",
   "94edf69eaf5edc87": "Todo el uso de tu plan en este ciclo de facturación.",
   "9de99270831274a7": "Modelos de Cursor",

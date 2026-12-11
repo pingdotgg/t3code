@@ -10328,6 +10328,8 @@
   ],
   "c0866aaf188ceac1": [["hour"], " aujourd’hui"],
   "0104ebdbc1ec7df1": [["hour"], " hier"],
+  "f413d30365e4c579": ["Jusqu’à ", ["percent"], "% de votre limite hebdomadaire"],
+  "82434a29a0f08eaf": ["Jusqu’à ", ["percent"], "% de votre limite ", ["limit"]],
   "d940d01c67aba38b": "Global",
   "94edf69eaf5edc87": "Toute l’utilisation de votre forfait sur ce cycle de facturation.",
   "9de99270831274a7": "Modèles Cursor",

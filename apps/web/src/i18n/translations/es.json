@@ -5911,6 +5911,8 @@
   ],
   "c0866aaf188ceac1": ["Hoy a las ", ["hour"]],
   "0104ebdbc1ec7df1": ["Ayer a las ", ["hour"]],
+  "f413d30365e4c579": ["Hasta el ", ["percent"], "% de tu límite semanal"],
+  "82434a29a0f08eaf": ["Hasta el ", ["percent"], "% de tu límite ", ["limit"]],
   "d940d01c67aba38b": "General",
   "94edf69eaf5edc87": "Todo el uso de tu plan en este ciclo de facturación.",
   "9de99270831274a7": "Modelos de Cursor",
@@ -21999,6 +22001,12 @@
     "% de la ventana"
   ],
   "b7d2b3e87fd73e81": ["Queda un ", ["remaining"], "%"],
+  "ac3475d8f90ac9a0": [
+    ["labels"],
+    " usaron el ",
+    ["percent"],
+    "% de esto, mostrado en un tono más claro."
+  ],
   "8916271b7399914a": ["Se restablece ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Se restablece ", ["resetsAt"]],
   "c517732cc9303a51": "Usando…",
@@ -22009,6 +22017,7 @@
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Vía",
   "b542cf2e60ab1a0a": "Restante",
+  "8b642665f5473b57": [["percent"], "% del límite semanal"],
   "d842db45f35ec58e": "Se restablece",
   "e686e0ac1986b577": "Ritmo uniforme",
   "9915572f1f5d2fac": ["Debería quedar un ", ["timeLeft"], "% a estas alturas"],

@@ -1,3 +1,5 @@
+import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
+import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -12,13 +14,14 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
+  resetCreditsForWindow,
+  sharedUsage,
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
-import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
+  type CSSProperties,
   Fragment,
   type ReactNode,
   type RefObject,
@@ -28,19 +31,20 @@ import {
   useState,
 } from "react";
 
-import { ensureLocalApi } from "../../localApi";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { ensureLocalApi } from "../../localApi";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { OpenAI } from "../Icons";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
-import { Button } from "../ui/button";
-import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
+import { Button } from "../ui/button";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
+  usageShareSummary,
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
@@ -158,6 +162,7 @@ function SegmentPopover({
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsIn = formatResetsIn(window, now, m, "in");
+  const shared = sharedUsage(window, account.limits.windows);
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
@@ -211,6 +216,13 @@ function SegmentPopover({
         >
           {displayed}%
         </Row>
+        {shared ? (
+          <Row
+            label={shared.labels.map((label) => label.replace(`${window.label} · `, "")).join(", ")}
+          >
+            {gt`${{ percent: shared.percent }}% of weekly limit`}
+          </Row>
+        ) : null}
         {window.resetsAt ? (
           <Row label={gt({ context: "when the usage window resets" })`Resets`}>
             {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}
@@ -364,6 +376,19 @@ function RedeemableSegment({
   );
 }
 
+// Reaches back under the fill's rounded end and paints only the two corners it leaves bare,
+// so the translucent layers never overlap.
+const fillCornerNotches = {
+  maskImage: [
+    "linear-gradient(to right, transparent var(--radius-md), #000 var(--radius-md))",
+    "radial-gradient(circle at 0 100%, transparent calc(var(--radius-md) - 0.5px), #000 calc(var(--radius-md) + 0.5px))",
+    "radial-gradient(circle at 0 0, transparent calc(var(--radius-md) - 0.5px), #000 calc(var(--radius-md) + 0.5px))",
+  ].join(", "),
+  maskSize: "100% 100%, var(--radius-md) var(--radius-md), var(--radius-md) var(--radius-md)",
+  maskPosition: "0 0, 0 0, 0 100%",
+  maskRepeat: "no-repeat",
+} satisfies CSSProperties;
+
 function SegmentTriggers({
   account,
   window,
@@ -393,7 +418,7 @@ function SegmentTriggers({
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
-  const credits = account.limits.resetCredits?.availableCount ?? 0;
+  const { count: credits, scope } = resetCreditsForWindow(account.limits.resetCredits, window.id);
   const gt = useGT();
   const name =
     account.displayName ?? (account.email ? accountInitials(account.email) : account.driver);
@@ -402,6 +427,7 @@ function SegmentTriggers({
       ? gt`${{ name }}: ${{ used: displayed }}% used`
       : gt`${{ name }}: ${{ remaining }}% left`,
     resetsIn,
+    credits ? scope : null,
     timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
     credits
       ? gt`${plural(
@@ -415,6 +441,9 @@ function SegmentTriggers({
   ]
     .filter(Boolean)
     .join(", ");
+  const shared = sharedUsage(window, account.limits.windows);
+  // The shared part is the end of what is used, or sits right after what is left.
+  const solid = showUsed ? displayed - (shared?.percent ?? 0) : displayed;
   const showRefillHatch = remaining < 100 && Boolean(reset) && refillPercent > 0;
   const hatchWidth = Math.min(100 - remaining, refillPercent);
   // A bare 45° gradient repeats every 5√2px, so some stripes rasterize thinner; a whole-pixel tile doesn't.
@@ -441,12 +470,37 @@ function SegmentTriggers({
         <div aria-hidden className="absolute inset-0 overflow-hidden rounded-md">
           {/* Clipped inside the rounded clip so the bar's own corners keep their antialiasing. */}
           <div className="absolute inset-0" style={paceMark?.gap}>
+            {shared ? (
+              <div
+                aria-hidden
+                className="absolute inset-y-0 rounded-r-md opacity-20"
+                style={{
+                  ...(solid > 0 ? fillCornerNotches : undefined),
+                  left: solid > 0 ? `calc(${solid}% - var(--radius-md))` : 0,
+                  width:
+                    solid > 0
+                      ? `calc(${shared.percent}% + var(--radius-md))`
+                      : `${shared.percent}%`,
+                  backgroundColor: color,
+                }}
+              />
+            ) : null}
             <div
               aria-hidden
               className="absolute inset-y-0 left-0 overflow-hidden rounded-md"
               style={{ width: `${displayed}%` }}
             >
-              <div className="absolute inset-0 opacity-35" style={{ backgroundColor: color }} />
+              <div
+                className={cn(
+                  "absolute inset-y-0 left-0 rounded-md",
+                  window.share ? "opacity-50" : "opacity-35",
+                )}
+                // A window drawing from a shared limit takes the tint of its part of that limit.
+                style={{
+                  width: displayed > 0 ? `${(solid / displayed) * 100}%` : 0,
+                  backgroundColor: color,
+                }}
+              />
               {showUsed && showRefillHatch && displayed > 0 ? (
                 <div
                   aria-hidden
@@ -509,6 +563,9 @@ function SegmentTriggers({
                   <span aria-hidden className="inline-flex items-center gap-0.5 font-semibold">
                     <TicketIcon className="size-3" aria-hidden />
                     {credits}
+                    {scope ? (
+                      <span className="font-normal text-muted-foreground">{scope}</span>
+                    ) : null}
                   </span>
                 </>
               ) : null}
@@ -538,7 +595,7 @@ function LegendRow({
   const remaining = remainingPercent(window);
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m, "refill");
-  const credits = account.limits.resetCredits?.availableCount ?? 0;
+  const { count: credits, scope } = resetCreditsForWindow(account.limits.resetCredits, window.id);
   const gt = useGT();
   return (
     <PopoverTrigger
@@ -572,8 +629,10 @@ function LegendRow({
             >
               <TicketIcon className="size-3" aria-hidden />
               {credits}
+              {scope ? <span className="font-normal text-muted-foreground">{scope}</span> : null}
             </span>
             <span className="sr-only">
+              {scope ? `${scope} ` : ""}
               {gt`${plural(
                 { count: credits },
                 {
@@ -785,6 +844,7 @@ function PoolSection({
       {windows.map((window) => {
         const details =
           pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+        const share = window.members.find((member) => member.window.share)?.window.share;
         return (
           <PoolWindowCard
             key={`${window.kind}:${window.id}`}
@@ -792,7 +852,7 @@ function PoolSection({
             color={color}
             now={now}
             label={details?.label}
-            description={details?.description}
+            description={details?.description ?? usageShareSummary(share, windows, m) ?? undefined}
           />
         );
       })}
