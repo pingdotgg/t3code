@@ -172,9 +172,12 @@ export function TextGeneratorsSettings({
                     </Menu>
                     <Switch
                       checked={config.enabled}
-                      onCheckedChange={(enabled) =>
-                        updateSettings({ textGenerators: { [id]: { ...config, enabled } } })
-                      }
+                      onCheckedChange={(enabled) => {
+                        const next = { ...config, enabled };
+                        updateSettings({
+                          textGenerators: { [id]: acceptsUpdates ? { update: next } : next },
+                        });
+                      }}
                       aria-label={gt`Enable ${{ name }}`}
                     />
                   </div>
