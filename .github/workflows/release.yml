@@ -25,8 +25,8 @@ on:
         required: false
         type: string
 
-# Serialize nightlies (scheduled and manual) so overlapping runs cannot build
-# the same commit twice or publish out of order. Stable tag releases get their
+# Serialize nightlies (scheduled and manual). A retry can still run after a
+# newer release, so publishers recheck the version. Stable tag releases get their
 # own group so a nightly never blocks them. Running publishers are never
 # canceled, and queue: max keeps every pending run instead of the default
 # newest-wins single slot, so a queued stable tag can never be silently
@@ -215,6 +215,17 @@ jobs:
             fi
           fi
 
+      - name: Check nightly order
+        if: steps.release_meta.outputs.release_channel == 'nightly'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
+        with:
+          retries: 3
+          script: |
+            const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
+            await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
+
       - id: previous_tag
         name: Resolve previous release tag
         run: |
@@ -386,8 +397,29 @@ jobs:
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
       # job, which covers @t3tools/desktop, needs the download.
+      # Cache the pinned browser and skip apt unless shared libraries are missing.
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
       - name: Install Chromium for server browser integration tests
-        run: node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
+
+      - name: Install missing Chromium system dependencies
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/server/node_modules/playwright-core/cli.js install-deps chromium
+          fi
 
       - name: Test
         run: vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
@@ -837,6 +869,17 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
+      - name: Check nightly order
+        if: needs.preflight.outputs.release_channel == 'nightly'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        with:
+          retries: 3
+          script: |
+            const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
+            await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
+
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
@@ -1033,10 +1076,8 @@ jobs:
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
         run: gh release edit "$RELEASE_TAG" --draft=false
 
-  # A nightly install finds updates in releases.atom, which holds the 10 newest git tags of any
-  # kind, so a burst of other tags hides every nightly. The `update-feed` release is the fixed URL
-  # newer installs also read. Every unpaused scheduled tick and every nightly repairs it, then fails when
-  # the feed's first nightly is not the newest one. See docs/operations/03_release.md#update-feed.
+  # Repair the public pointer even on scheduled ticks that skip publication.
+  # GitHub controls the order of releases.atom, which older installs still read.
   update_feed:
     name: Check the update feed
     needs: [preflight, release]
@@ -1063,7 +1104,11 @@ jobs:
             core.info(`Newest nightly: ${tag}. Pointer: ${pointerTag}. Feed: ${feedTags?.join(', ')}.`);
             core.setOutput('tag', tag);
             core.setOutput('pointer_stale', pointerTag !== tag);
-            core.setOutput('feed', feedTags === undefined ? 'unreadable' : feedNightly === tag ? 'ok' : 'hidden');
+            if (!feedTags) {
+              core.warning('Could not read releases.atom.');
+            } else if (feedNightly !== tag) {
+              core.warning(`Older updaters see ${feedNightly ?? 'no nightly'} first in releases.atom. Expected ${tag}. See docs/operations/03_release.md#update-feed.`);
+            }
 
       - name: Point the update feed at the newest nightly
         if: steps.feed.outputs.pointer_stale == 'true'
@@ -1087,20 +1132,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: gh release edit update-feed --draft=false --prerelease --latest=false
 
-      # An unreadable feed says nothing about its tags and the next tick reads it again, so only a
-      # feed that was read and names another nightly first fails the run.
-      - name: Fail when the feed hides the newest nightly
-        if: steps.feed.outputs.tag != '' && steps.feed.outputs.feed != 'ok'
+      - name: Verify the public nightly pointer after repair
+        if: steps.feed.outputs.pointer_stale == 'true'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           RELEASE_TAG: ${{ steps.feed.outputs.tag }}
-          FEED: ${{ steps.feed.outputs.feed }}
-        run: |
-          if [[ "$FEED" == "unreadable" ]]; then
-            echo "::warning::releases.atom could not be read, so this run did not check it."
-            exit 0
-          fi
-          echo "::error::The first nightly in releases.atom is not $RELEASE_TAG. Nightly installs older than 0.1.10-nightly.20261112.4603 cannot reach it, and neither can later builds that do not read the pointer when the feed names an older nightly. A preview from a branch not rebased onto main is the usual cause. See docs/operations/03_release.md#update-feed."
-          exit 1
+        with:
+          script: |
+            const { readNightlyPointer } = require('./.github/scripts/check-nightly-release.cjs');
+            await readNightlyPointer({ context, expectedTag: process.env.RELEASE_TAG });
 
   # The `t3` npm package is a launcher that downloads this version's CLI
   # archive from the GitHub Release, so it publishes only once that release
@@ -1119,16 +1159,28 @@ jobs:
       contents: read
       id-token: write
     steps:
-      # Only what setup-ci-deps reads to install the project's Node and npm.
+      # Only the nightly check and what setup-ci-deps reads to install Node and npm.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.preflight.outputs.ref }}
           sparse-checkout: |
             /.github/actions/setup-ci-deps/
+            /.github/scripts/check-nightly-release.cjs
             /package.json
             /pnpm-workspace.yaml
           sparse-checkout-cone-mode: false
+
+      - name: Check nightly order
+        if: needs.preflight.outputs.release_channel == 'nightly'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        with:
+          retries: 3
+          script: |
+            const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
+            await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
 
       - name: Setup Node.js
         uses: ./.github/actions/setup-ci-deps
@@ -1309,17 +1361,28 @@ jobs:
       T3CODE_WEB_NIGHTLY_DOMAIN: ${{ vars.T3CODE_WEB_NIGHTLY_DOMAIN }}
       VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
     steps:
-      # Only what setup-ci-deps reads to install vp and Node. The alias call
-      # names its deployment and scope, so it reads nothing else from the repo.
+      # Only the nightly check and what setup-ci-deps reads to install vp and Node.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.preflight.outputs.ref }}
           sparse-checkout: |
             /.github/actions/setup-ci-deps/
+            /.github/scripts/check-nightly-release.cjs
             /package.json
             /pnpm-workspace.yaml
           sparse-checkout-cone-mode: false
+
+      - name: Check nightly order
+        if: needs.preflight.outputs.release_channel == 'nightly'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        with:
+          retries: 3
+          script: |
+            const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
+            await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
@@ -1401,6 +1464,7 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -1408,6 +1472,15 @@ jobs:
             echo "Missing one or more required Vercel secrets: VERCEL_TOKEN, VERCEL_ORG_ID." >&2
             exit 1
           fi
+
+          # Vercel's shared build IPs hit GitHub's unauthenticated rate limit (403),
+          # so read the count here with the job token and pass only the number.
+          github_stars="$(
+            curl --fail --silent --show-error --retry 3 \
+              --header "Authorization: Bearer $GITHUB_TOKEN" \
+              "https://api.github.com/repos/pingdotgg/t3code" \
+              | jq --exit-status '.stargazers_count'
+          )"
 
           VERCEL_PROJECT_ID="$(
             curl --fail --silent --show-error \
@@ -1423,6 +1496,7 @@ jobs:
               --prod \
               --skip-domain \
               --yes \
+              --build-env "T3CODE_GITHUB_STARS=$github_stars" \
               --token "$VERCEL_TOKEN" \
               --scope "${VERCEL_TEAM_SLUG:-$VERCEL_ORG_ID}"
           )"
@@ -1458,6 +1532,17 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      - name: Check nightly order
+        if: needs.preflight.outputs.release_channel == 'nightly'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        with:
+          retries: 3
+          script: |
+            const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
+            await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
@@ -1577,6 +1662,17 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      - name: Check nightly order
+        if: needs.preflight.outputs.release_channel == 'nightly'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        with:
+          retries: 3
+          script: |
+            const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
+            await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps

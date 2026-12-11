@@ -52,6 +52,10 @@ it("holds a message send until its images join the draft, and cancels on edit, c
       ]),
     () => cancelHeldComposerSend(target),
     () => addPreparingComposerImages(target, [preparingImage("added-mid-wait")]),
+    () => {
+      addPreparingComposerImages("question-answer", [preparingImage("set-aside")]);
+      movePreparingComposerImagesToThread("question-answer", draftTarget);
+    },
     () => removePreparingComposerImages(target, new Set(["later"]), { cancelSubmission: true }),
   ]) {
     addPreparingComposerImages(target, [preparingImage("later")]);

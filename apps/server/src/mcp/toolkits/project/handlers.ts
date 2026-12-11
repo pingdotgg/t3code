@@ -229,6 +229,7 @@ const withSavedProjectSettings = Effect.gen(function* () {
           ? resolved.settings.defaultModelSelection
           : null,
       scripts: resolveProjectScripts(settings, project),
+      autoPull: resolved.settings.defaultAutoPull,
     };
   };
 });
@@ -628,6 +629,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "The project was not found.",
           });
+        if (input.subagentBranches?.length && input.bundle === undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Subagent branches require a Git bundle.",
+          });
         if (input.worktreePath !== undefined && input.bundle !== undefined)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -674,6 +680,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 handoffId: input.source.handoffId,
                 fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
                 bundle,
+                subagentBranches: input.subagentBranches,
                 uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
               });
         // A moved thread keeps its group only where Thread groups is on.

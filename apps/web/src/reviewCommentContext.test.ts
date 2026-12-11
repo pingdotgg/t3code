@@ -23,6 +23,7 @@ import {
   formatReviewCommentFence,
   resolveDiffReviewAnchor,
   resolveDiffReviewPosition,
+  restoreDiffReviewCommentRange,
 } from "./reviewCommentContext";
 
 describe("review comment context parsing", () => {
@@ -261,6 +262,50 @@ describe("review comment context parsing", () => {
     expect(
       resolveDiffReviewAnchor(fileDiff, { start: 2, side: "additions", end: 22 }, true),
     ).toEqual({ position: { kind: "added", newLine: 22 } });
+  });
+
+  it("restores a queued diff comment on the lines it quotes after the diff refreshes", () => {
+    const patch = (key: string, hunk: string[]) =>
+      parsePatchFiles(
+        [
+          "diff --git a/src/app.ts b/src/app.ts",
+          "--- a/src/app.ts",
+          "+++ b/src/app.ts",
+          ...hunk,
+        ].join("\n"),
+        { cacheKeyPrefix: `review-restore-${key}` },
+      )[0]!.files[0]!;
+    const before = patch("before", ["@@ -0,0 +1,3 @@", "+dup", "+keep", "+dup"]);
+    const commentOn = (line: number) =>
+      buildDiffReviewComment({
+        id: "comment",
+        sectionId: "diff",
+        sectionTitle: "Diff",
+        filePath: "src/app.ts",
+        fileDiff: before,
+        range: { start: line, side: "additions", end: line },
+        text: "check this",
+      })!;
+    const at = (line: number) => ({
+      start: line,
+      side: "additions",
+      end: line,
+      endSide: "additions",
+    });
+
+    const shifted = patch("shifted", ["@@ -0,0 +1,5 @@", "+new", "+new", "+dup", "+keep", "+dup"]);
+    expect(restoreDiffReviewCommentRange(shifted, commentOn(2))).toEqual(at(4));
+    // Deleted rows above shift row indices, not line numbers; the nearer copy must not win.
+    const unmoved = patch("unmoved", [
+      "@@ -1,3 +1,3 @@",
+      "-x",
+      "-y",
+      "-z",
+      "+dup",
+      "+keep",
+      "+dup",
+    ]);
+    expect(restoreDiffReviewCommentRange(unmoved, commentOn(3))).toEqual(at(3));
   });
 
   it("distinguishes user-typed PR Code-tab comments from generated PR context and imported findings", () => {

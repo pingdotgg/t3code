@@ -330,6 +330,7 @@ export function threadListV2RowAccessibilityLabel(
       : input.woke
         ? resolve(msg({ context: "thread came back from snooze" })`Woke`)
         : (input.statusLabel ?? input.timeLabel);
+  // Leaves out empty parts, such as a ready row's time label while its Done is hidden.
   return [
     input.title,
     meta,
@@ -337,7 +338,7 @@ export function threadListV2RowAccessibilityLabel(
     input.hasQueuedMessages ? resolve(msg("messages queued to send")) : null,
     input.regeneratingTitle ? resolve(msg("regenerating title")) : null,
   ]
-    .filter((part) => part !== null)
+    .filter(Boolean)
     .join(", ");
 }
 
@@ -373,12 +374,13 @@ export function getThreadListV2OrderedSection(input: {
   const ordered =
     input.section === "pinned"
       ? sortPinnedThreadsByOrderKey(threads)
-      : sortActiveThreadsByOrderKey(threads);
+      : sortActiveThreadsByOrderKey(threads, undefined, visible);
   const pending =
     input.pendingOrder?.section === input.section
       ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
       : null;
-  return applyPendingThreadOrder(ordered, input.section, pending);
+  // Moves plan against the visible order, which keeps group members together.
+  return [...adjacentGroupMembers(applyPendingThreadOrder(ordered, input.section, pending))];
 }
 
 export interface ThreadListV2Item {

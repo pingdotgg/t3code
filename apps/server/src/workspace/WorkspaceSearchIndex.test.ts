@@ -41,7 +41,7 @@ it.live("answers content searches with git grep while a slow content index build
     }
     const cwd = path.join(repoRoot, "project");
     yield* fileSystem.makeDirectory(cwd);
-    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.txt\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.txt\ndata/\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "src"));
     yield* fileSystem.writeFileString(
       path.join(cwd, "src/a.ts"),
@@ -49,9 +49,26 @@ it.live("answers content searches with git grep while a slow content index build
     );
     yield* fileSystem.writeFileString(path.join(cwd, "ignored.txt"), "needle\n");
     // fff leaves out what `.ignore` excludes, so git results must leave it out too.
-    yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "out/\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "out/\n!data/\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "out/deep"), { recursive: true });
     yield* fileSystem.writeFileString(path.join(cwd, "out/deep/g.txt"), "needle\n");
+    // Git grep reads a file whole, so it must not be given one over fff's 10 MiB cap: untracked,
+    // under a folder `.ignore` re-includes, or tracked with a small blob behind a clean filter.
+    const oversized = Buffer.alloc(10 * 1024 * 1024 + 64, " ");
+    oversized.write("needle kiwi\n");
+    const git = (...args: ReadonlyArray<string>) =>
+      vcsProcess.run({ operation: "test.git", command: "git", args, cwd });
+    yield* fileSystem.writeFile(path.join(cwd, "oversized.txt"), oversized);
+    yield* fileSystem.makeDirectory(path.join(cwd, "data"));
+    yield* fileSystem.writeFile(path.join(cwd, "data/large.txt"), oversized);
+    yield* fileSystem.writeFileString(path.join(cwd, "data/small.txt"), "kiwi\n");
+    yield* git("config", "filter.pointer.clean", "git hash-object --stdin");
+    yield* fileSystem.writeFileString(
+      path.join(repoRoot, ".git/info/attributes"),
+      "*.bin filter=pointer\n",
+    );
+    yield* fileSystem.writeFile(path.join(cwd, "filtered.bin"), oversized);
+    yield* git("add", "filtered.bin");
 
     let isWarmupComplete = false;
     const grep = vi.fn(async () => ({
@@ -115,6 +132,9 @@ it.live("answers content searches with git grep while a slow content index build
       truncated: false,
     });
     expect((yield* search({ caseSensitive: true, wholeWord: true })).matches).toEqual([]);
+    expect((yield* search({ query: "kiwi" })).matches.map((match) => match.path)).toEqual([
+      "data/small.txt",
+    ]);
     expect((yield* search({ query: "a.b" })).matches.map((match) => match.matchRanges)).toEqual([
       [{ start: 8, end: 11 }],
     ]);
@@ -320,6 +340,18 @@ it.live("answers content searches with git grep while a slow content index build
       yield* fileSystem.remove(path.join(cwd, newlinePath));
     }
 
+    // More oversized files than fit on git's command line: git would read the rest whole, so the
+    // search waits for the index instead.
+    yield* fileSystem.makeDirectory(path.join(cwd, "many"));
+    for (let index = 0; index < 100; index += 1) {
+      yield* fileSystem.link(
+        path.join(cwd, "oversized.txt"),
+        path.join(cwd, `many/${String(index).padEnd(200, "x")}.txt`),
+      );
+    }
+    expect((yield* Effect.flip(search({})))._tag).toBe("WorkspaceSearchIndexScanTimedOut");
+    yield* fileSystem.remove(path.join(cwd, "many"), { recursive: true });
+
     isWarmupComplete = true;
     yield* search({});
     expect(grep).toHaveBeenCalledTimes(3);
@@ -416,18 +448,38 @@ it.live("finds indexed whole-word hits past the line preview", () =>
         // The preview is cut right after these hits, and inside the é.
         `${" ".repeat(505)}needle\u00e9`,
         `${" ".repeat(506)}needle ${"x".repeat(100)}`,
+        // Rust's `\b` takes `²` for a boundary; the JS word check does not.
+        `${" ".repeat(600)}needle²`,
+        "needleé x",
       ].join("\n"),
     );
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
-    const search = (options: { wholeWord: boolean; useRegex: boolean }) =>
+    const search = (options: { query?: string; wholeWord: boolean; useRegex: boolean }) =>
       searchIndex
         .searchContents({ query: "needle", limit: 10, caseSensitive: true, ...options })
         .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
 
-    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2, 3, 4]);
+    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2, 3, 4, 5, 6]);
     expect(yield* search({ wholeWord: true, useRegex: false })).toEqual([1, 4]);
     expect(yield* search({ wholeWord: true, useRegex: true })).toEqual([1, 4]);
+    // An empty alternative matches beside any space, which must not confirm a long line.
+    expect(yield* search({ query: "needle|^", wholeWord: true, useRegex: true })).toEqual([1, 4]);
+    expect(yield* search({ query: "ne+dle", wholeWord: true, useRegex: true })).toEqual([1, 4]);
+    // The shorter alternative must not hide the whole word that starts with it.
+    const alternatives = yield* searchIndex.searchContents({
+      query: "needle|needleé",
+      limit: 10,
+      caseSensitive: true,
+      wholeWord: true,
+      useRegex: true,
+    });
+    expect(alternatives.matches.map((match) => [match.lineNumber, match.matchRanges])).toEqual([
+      [1, []],
+      [3, []],
+      [4, [{ start: 506, end: 512 }]],
+      [6, [{ start: 0, end: 7 }]],
+    ]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 

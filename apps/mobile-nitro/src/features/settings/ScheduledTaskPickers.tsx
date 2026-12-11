@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  threadTitleMatchesQuery,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   trimAsciiWhitespace,
   type EnvironmentId,
@@ -266,17 +269,12 @@ export function ScheduledTaskBranchScreen() {
                       {branch.name}
                     </Text>
                     {subtitle === undefined ? null : (
-                      <Text
-                        fontSize={12}
-                        color={theme.secondary}
-                        numberOfLines={1}
-                        iosRenderer="label"
-                      >
+                      <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
                         {subtitle}
                       </Text>
                     )}
                   </View>
-                  {selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+                  {selected ? <Icon name="checkmark" size={16} color={theme.icon} /> : null}
                 </View>
               </Pressable>
             );
@@ -313,12 +311,12 @@ export function ScheduledTaskThreadScreen() {
 
   if (session === null) return <MissingDraft />;
 
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = query.trim();
   const rows = [
     ...(needle
       ? []
       : [{ key: "new-thread", title: m(NEW_THREAD_DESTINATION_LABEL), thread: null }]),
-    ...(threadId !== null && currentLabel.toLocaleLowerCase().includes(needle)
+    ...(threadId !== null && threadTitleMatchesQuery(currentLabel, needle)
       ? [{ key: threadId, title: currentLabel, thread: null }]
       : []),
     ...filterSearchableThreads(shells)
@@ -327,7 +325,7 @@ export function ScheduledTaskThreadScreen() {
           thread.environmentId === environmentId &&
           thread.projectId === projectId &&
           thread.id !== threadId &&
-          thread.title.toLocaleLowerCase().includes(needle),
+          threadTitleMatchesQuery(thread.title, needle),
       )
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
       .map((thread) => ({
