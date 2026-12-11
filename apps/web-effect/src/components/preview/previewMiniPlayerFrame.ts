@@ -74,6 +74,19 @@ const detailsCardObstacle = (
   return { left: right - width, right, bottom };
 };
 
+/** Where the closed card would sit once opened; before it has measured, it fills its column. */
+const closedDetailsCard = (
+  overlay: HTMLElement,
+  bounds: DOMRect,
+): PreviewMiniPlayerObstacles["detailsCard"] => {
+  const canvas = overlay.closest("[data-chat-canvas]");
+  if (canvas === null) return null;
+  const width = remPx(getComputedStyle(canvas).getPropertyValue("--thread-details-panel-width"));
+  const right = bounds.width - PREVIEW_MINI_PLAYER_EDGE_GAP;
+  const bottom = fullCards.get(canvas) ?? bounds.height - PREVIEW_MINI_PLAYER_EDGE_GAP;
+  return { left: right - width, right, bottom };
+};
+
 /**
  * Places the player (the overlay's first child) inside the overlay, which covers the chat canvas
  * (conversation and composer), and drags it by its corner handle or resizes it from its edges, as apps/web's MiniPlayerShell.
@@ -132,7 +145,8 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
           if (size.width === 0 || size.height === 0) return;
           const placement = placements.get(args.threadId) ?? { position: null, width: null };
           const styles = getComputedStyle(canvas() ?? overlay);
-          const result = resolveChatCanvasLayout({
+          const bounds = overlay.getBoundingClientRect();
+          const input = {
             container: size,
             preview: {
               key: args.threadId,
@@ -144,15 +158,24 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
             maxChatWidth: remPx(styles.getPropertyValue("--chat-content-max-width") || "46rem"),
             minChatWidth: remPx("40rem"),
             composerHeight: composer()?.getBoundingClientRect().height ?? 0,
-            detailsCard: detailsCardObstacle(overlay, overlay.getBoundingClientRect()),
-          });
+          };
+          const card = detailsCardObstacle(overlay, bounds);
+          const result = resolveChatCanvasLayout({ ...input, detailsCard: card });
           if (result.frame) draw(result.frame);
+          // apps/web: a closed card reports the presentation it would open in; otherwise opening
+          // it under a dragged preview lands inline, flips to a closed popover, and the click
+          // does nothing.
+          const closedCard = card === null ? closedDetailsCard(overlay, bounds) : null;
+          const opened =
+            closedCard === null
+              ? result
+              : resolveChatCanvasLayout({ ...input, detailsCard: closedCard });
           // apps/web: a player over the inline card leaves it only the height above the player,
           // so the card steps down to a compact layout (FitDetailsDensity).
           const area = canvas();
-          if (area && result.frame && result.overlapsDetailsCard) {
-            const top = overlay.getBoundingClientRect().top - area.getBoundingClientRect().top;
-            area.style.setProperty("--details-card-pip-top", `${top + result.frame.y}px`);
+          if (area && opened.frame && opened.overlapsDetailsCard) {
+            const top = bounds.top - area.getBoundingClientRect().top;
+            area.style.setProperty("--details-card-pip-top", `${top + opened.frame.y}px`);
           } else {
             area?.style.removeProperty("--details-card-pip-top");
           }

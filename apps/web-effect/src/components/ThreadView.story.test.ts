@@ -888,6 +888,26 @@ describe("ThreadView", () => {
     }),
   );
 
+  it.effect("a details popover that turns out to fit beside a preview opens inline (#52102)", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .keepPending("thread")
+        .loaded("worktreeSetup", null)
+        .loaded("childInputs", []);
+      s.send(ThreadViewMessage.ChangedCanvasFit({ fits: true, tall: true }))
+        .send(ThreadViewMessage.ToggledDetailsCard())
+        .send(ThreadViewMessage.ChangedCanvasFit({ fits: true, tall: false }))
+        .send(ThreadViewMessage.ToggledDetailsCard());
+      assert.isFalse(s.model.detailsCardOpen);
+      assert.isTrue(s.model.detailsPopoverOpen);
+      s.send(ThreadViewMessage.ChangedCanvasFit({ fits: true, tall: true }));
+      assert.isFalse(s.model.detailsPopoverOpen);
+      assert.isTrue(s.model.detailsCardOpen);
+    }),
+  );
+
   it.effect("a phone never shows the details card until it is asked for", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);

@@ -2874,7 +2874,13 @@ export const NewThreadViewNoDeps = Html.component({
     ChangedCanvasFit: ($, { fits, tall }) =>
       $.model.detailsFits === fits && $.model.detailsTall === tall
         ? $.model
-        : $.evolve({ detailsFits: fits, detailsTall: tall, detailsPopoverOpen: false }),
+        : $.evolve({
+            detailsFits: fits,
+            detailsTall: tall,
+            detailsPopoverOpen: false,
+            // apps/web: an open popover that turns out to fit inline moves there.
+            ...(fits && tall && $.model.detailsPopoverOpen ? { detailsOpen: true } : {}),
+          }),
     DismissedDetailsPopover: ($) => $.evolve({ detailsPopoverOpen: false }),
     PressedPinProject: ($, { project, members, pinned }) =>
       $.run(

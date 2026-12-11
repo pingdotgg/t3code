@@ -2254,11 +2254,13 @@ const ThreadViewBase = Html.component({
           : $.evolve({
               detailsFits: fits,
               detailsTall: tall,
-              // As apps/web, the popover flag closes whenever the card's mode changes.
+              // As apps/web, the popover flag closes whenever the card's mode changes; an open
+              // popover that turns out to fit beside a preview moves inline.
               detailsPopoverOpen:
                 (fits && tall) === ($.model.detailsFits && $.model.detailsTall)
                   ? $.model.detailsPopoverOpen
                   : false,
+              ...(fits && tall && $.model.detailsPopoverOpen ? { detailsCardOpen: true } : {}),
             }),
       DismissedDetailsPopover: ($) => $.evolve({ detailsPopoverOpen: false }),
       RequestedTitleMenu: ($, { open }) =>
