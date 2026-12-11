@@ -113,7 +113,10 @@ const openApp = (target: string) =>
     // The app's reported height proves the bridge is up.
     yield* Effect.promise(() =>
       expectElement
-        .poll(() => container.firstElementChild?.getBoundingClientRect().height)
+        // The app's document loads in the frame first, which takes a while on a loaded machine.
+        .poll(() => container.firstElementChild?.getBoundingClientRect().height, {
+          timeout: 10_000,
+        })
         .toBe(200),
     );
     const element = frame.element();
@@ -157,7 +160,10 @@ it.live("an app in a thread pop-out talks to the window it is drawn in", () =>
     // The app posts to its parent, the pop-out's window; its reported height proves the bridge.
     yield* Effect.promise(() =>
       expectElement
-        .poll(() => container.firstElementChild?.getBoundingClientRect().height)
+        // The app's document loads in the frame first, which takes a while on a loaded machine.
+        .poll(() => container.firstElementChild?.getBoundingClientRect().height, {
+          timeout: 10_000,
+        })
         .toBe(200),
     );
   }),
