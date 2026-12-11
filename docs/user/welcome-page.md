@@ -7,6 +7,22 @@ The Welcome page runs on a fresh local installation to help you verify an agent,
 - To import more projects later, open **Settings → Projects → Import projects and their threads**. It scans the environment shown there and opens the full project list; pick another environment in Settings to import from it.
 - Hosted `app.t3.codes` skips this page and prompts you to sign in to T3 Connect and run `t3 connect` on your computer instead.
 
+## Before you start
+
+When the computer is missing a tool that setup needs, a **Tools** row lists it first. Skip any item to set up without it; **Show skipped tools** lists it again. While curl is missing on Linux, agents that install with their vendor's script wait for it.
+
+- **macOS**: **Install** opens Apple's installer for the Command Line Tools, which include Git.
+- **Windows**: **Install** runs `winget install --id Git.Git` in a terminal on the page. Without winget, **Download** opens the Git for Windows page. Git Bash is listed when Claude Code is turned on and Git Bash is missing. To install OpenCode on Windows, you also need npm, which comes with Node.js.
+- **Linux**: Shows the command for your package manager. **Install** runs it when it needs no administrator password (you are root, or `sudo` needs no password); otherwise **Copy command** and run it in your own terminal.
+
+The list checks again when the install finishes and when you come back to the window. Threads without a project work without Git.
+
+## Start free
+
+When no agent is ready, **Start free** installs OpenCode and opens a thread on its free models. The row shows its progress until the thread opens, and offers **Try again** if it fails. The free models need no account, are rate-limited, and are provided by OpenCode. To use a subscription instead, sign in to an agent below. When OpenCode offers no free models, or an administrator's policy turns OpenCode off, **Start free** is not offered and setup works as usual.
+
+On the mobile app, **Settings → Providers** offers the same choice for a computer with no ready agent, and lists tools that computer is missing.
+
 ## Agents
 
 Claude Code, Codex, and Antigravity are always listed first. Other agents on the computer follow, then **Add more agents** for everything else.

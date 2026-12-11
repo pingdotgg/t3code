@@ -2016,6 +2016,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
     }),
+    /** Host tools setup needs that are missing, such as git; refresh to check again. */
+    hostPrerequisites: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:host-prerequisites",
+      tag: WS_METHODS.serverCheckHostPrerequisites,
+    }),
     /** The environment's MCP servers as the Labs gateway sees them, sign-in state included. */
     mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-gateway-servers",

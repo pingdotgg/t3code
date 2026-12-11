@@ -23355,5 +23355,42 @@
   ],
   "41c31c6ea26aba37": "Organizar",
   "cdba86ce40c29852": "Transferir",
-  "a440976e7320c254": "Modelos gratis, sin cuenta"
+  "a440976e7320c254": "Modelos gratis, sin cuenta",
+  "b66f40b0f59d1813": "Las herramientas para desarrolladores de Apple incluyen Git, que los proyectos necesitan. La instalación abre el instalador de Apple.",
+  "4af0770bff7da5ea": "Los proyectos necesitan Git. Los hilos sin proyecto funcionan sin él.",
+  "6bd89ba2a36b04bc": "En Windows, Claude Code ejecuta sus comandos en Git Bash, que viene con Git for Windows.",
+  "637fee1dfe65f379": "OpenCode se instala con npm, que viene con Node.js.",
+  "364a797525655f6e": "Los instaladores de agentes descargan con curl.",
+  "fdb4ccfec70596aa": "Herramientas",
+  "a5ab7fa07af13cb3": "Sigue las indicaciones en este terminal.",
+  "359626e3a07f1220": [
+    "Antes de empezar, instala ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "17416feb90e202a5": "Omitir",
+  "3d98d82fbcefb098": "¿Sin suscripción? Empieza gratis",
+  "c8c2075c3857e8da": "OpenCode no tiene modelos gratuitos ahora mismo. Inicia sesión en un agente abajo.",
+  "a7c4dc2239de4b25": "Instala OpenCode y abre un hilo con sus modelos gratuitos, que OpenCode ofrece con límites de uso. No necesitas cuenta. O inicia sesión en un agente abajo.",
+  "bba1e3a22505b87f": "Iniciando…",
+  "02f395a69ee5e5ab": "Empezar gratis",
+  "298ed15e47b0218e": ["Necesita ", ["tool"], " para instalarse"],
+  "fd96c484864d519a": "Casi listo.",
+  "7198ee0aaef64b3b": "Empieza tu primer chat.",
+  "8795d9bccb171260": ["Empieza tu primer chat en ", ["computer"], "."],
+  "cfa76a23bd86106f": "Gratis con OpenCode, o inicia sesión en un agente que ya usas.",
+  "6a4958b43d85b0db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " herramienta omitida"],
+        "other": ["Mostrar ", ["count"], " herramientas omitidas"]
+      }
+    ]
+  ],
+  "67df75f8b823a34b": "No se pudo iniciar OpenCode. Inténtalo de nuevo o inicia sesión en un agente abajo.",
+  "6ab05d286639293e": "Instalando…"
 }

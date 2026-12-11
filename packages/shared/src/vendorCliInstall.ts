@@ -30,7 +30,7 @@ const VENDOR_CLI_INSTALL_COMMANDS = {
 
 export type VendorCliInstallDriver = keyof typeof VENDOR_CLI_INSTALL_COMMANDS;
 
-function isVendorCliInstallDriver(driver: string): driver is VendorCliInstallDriver {
+export function isVendorCliInstallDriver(driver: string): driver is VendorCliInstallDriver {
   return Object.hasOwn(VENDOR_CLI_INSTALL_COMMANDS, driver);
 }
 

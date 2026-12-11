@@ -23196,5 +23196,42 @@
   ],
   "41c31c6ea26aba37": "Organisera",
   "cdba86ce40c29852": "Lämna över",
-  "a440976e7320c254": "Gratismodeller, inget konto behövs"
+  "a440976e7320c254": "Gratismodeller, inget konto behövs",
+  "b66f40b0f59d1813": "Apples utvecklarverktyg innehåller Git, som projekt behöver. Installationen öppnar Apples installationsprogram.",
+  "4af0770bff7da5ea": "Projekt behöver Git. Trådar utan projekt fungerar utan det.",
+  "6bd89ba2a36b04bc": "Claude Code på Windows kör sina kommandon i Git Bash, som följer med Git for Windows.",
+  "637fee1dfe65f379": "OpenCode installeras med npm som ingår i Node.js.",
+  "364a797525655f6e": "Agenternas installationsprogram laddar ner med curl.",
+  "fdb4ccfec70596aa": "Verktyg",
+  "a5ab7fa07af13cb3": "Följ anvisningarna i den här terminalen.",
+  "359626e3a07f1220": [
+    "Innan du börjar, installera ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "17416feb90e202a5": "Hoppa över",
+  "3d98d82fbcefb098": "Ingen prenumeration? Börja gratis",
+  "c8c2075c3857e8da": "OpenCode har inga gratismodeller just nu. Logga in på en agent nedan i stället.",
+  "a7c4dc2239de4b25": "Installerar OpenCode och öppnar en tråd med dess gratismodeller, som OpenCode tillhandahåller med begränsningar. Inget konto behövs. Eller logga in på en agent nedan.",
+  "bba1e3a22505b87f": "Startar…",
+  "02f395a69ee5e5ab": "Börja gratis",
+  "298ed15e47b0218e": ["Behöver ", ["tool"], " för att installeras"],
+  "fd96c484864d519a": "Nästan klart.",
+  "7198ee0aaef64b3b": "Starta din första chatt.",
+  "8795d9bccb171260": ["Starta din första chatt på ", ["computer"], "."],
+  "cfa76a23bd86106f": "Gratis med OpenCode, eller logga in på en agent du redan använder.",
+  "6a4958b43d85b0db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " överhoppat verktyg"],
+        "other": ["Visa ", ["count"], " överhoppade verktyg"]
+      }
+    ]
+  ],
+  "67df75f8b823a34b": "Det gick inte att starta OpenCode. Försök igen eller logga in på en agent nedan.",
+  "6ab05d286639293e": "Installerar…"
 }

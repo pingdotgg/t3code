@@ -66,12 +66,14 @@ function WelcomeRouteView() {
         environmentId={environmentId}
         reviewProjects={reviewProjects}
         setupInstanceId={setupForEnvironment}
-        onDone={async (projectRef) => {
+        onDone={async (projectRef, modelSelection) => {
           setDismissed(true);
           if (projectRef !== undefined) {
-            await openNewThread(projectRef, { replace: true }).catch(() =>
-              navigate({ to: "/", replace: true }),
-            );
+            // Welcome stays, unfinished, when the thread cannot open.
+            await openNewThread(projectRef, { replace: true, modelSelection }).catch((error) => {
+              setDismissed(false);
+              throw error;
+            });
             return;
           }
           await navigate({ to: "/", replace: true });

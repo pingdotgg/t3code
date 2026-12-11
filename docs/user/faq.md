@@ -59,7 +59,7 @@ Yes. Add another provider instance in **Settings → Providers** with its own en
 
 ## Does T3 Code support local models?
 
-No. T3 Code focuses on frontier coding agents.
+Through agents that support them. [OpenCode](./providers-opencode.md) and [Pi](./providers-pi.md) can use models running on your machine, such as with Ollama, once you configure them in that agent.
 
 ## Does my code go to T3 servers?
 

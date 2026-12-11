@@ -4,7 +4,14 @@ import {
   turnOnProviderInput,
 } from "@t3tools/client-runtime/provider-clients";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "nitro-ui-navigation";
+import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
+import { waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
+import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { projectEnvironment } from "../../state/projects.ts";
+import { selectThreadModel } from "../../state/threads.ts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { createFreeStartCommand, firstAgentOffer } from "@t3tools/client-runtime/state/first-agent";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -12,6 +19,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   type ProviderAuthResponse,
@@ -88,6 +96,7 @@ function EnvironmentProviders(props: {
   }
   return (
     <GroupedSection title={props.target.label}>
+      <FirstAgentNotice target={props.target} providers={props.providers} />
       {accounts.map((provider) => (
         <ProviderAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
@@ -101,6 +110,113 @@ function EnvironmentProviders(props: {
       ))}
       {canAddClaude ? <AddClaudeAccount key="add-claude" environment={props.target} /> : null}
     </GroupedSection>
+  );
+}
+
+const freeStartCommand = createFreeStartCommand(
+  serverEnvironment,
+  projectEnvironment,
+  waitForComposerDraftsLoaded,
+);
+
+function FirstAgentNotice(props: {
+  readonly target: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const m = useMessages();
+  const { target, providers } = props;
+  const environmentId = target.environmentId;
+  const prerequisites = useAtomValue(
+    serverEnvironment.hostPrerequisites({ environmentId, input: {} }),
+  );
+  const [attempt, setAttempt] = useState<ServerProvider["instanceId"]>();
+  const [error, setError] = useState<string | null>(null);
+  const pending = attempt !== undefined && error === null;
+  const navigation = useNavigation();
+  const missing = AsyncResult.getOrElse(prerequisites, () => null)?.missing ?? [];
+  const canOpenThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { noAgentReady, free, tools, offerFree } = firstAgentOffer(
+    providers,
+    missing,
+    canOpenThread,
+    attempt,
+  );
+  if (!noAgentReady && !tools && !attempt) return null;
+
+  const startFree = async (provider: ServerProvider) => {
+    setAttempt(provider.instanceId);
+    setError(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      freeStartCommand,
+      { environmentId, provider },
+      { reportFailure: false, reportDefect: false },
+    );
+    if (!navigation.isFocused() || isAtomCommandInterrupted(result)) {
+      setAttempt(undefined);
+      return;
+    }
+    if (result._tag === "Failure" || !result.value) {
+      const failure = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
+      setError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : m(msg("Could not start OpenCode.")),
+      );
+      return;
+    }
+    setAttempt(undefined);
+    const { project, modelSelection } = result.value;
+    beginNewChat();
+    selectNewChatProject(environmentId, project.id);
+    const draft = appAtomRegistry.get(newChatDraftAtom);
+    if (!draft) return;
+    selectThreadModel({ environmentId, threadId: draft.threadId }, modelSelection);
+    openNewChatWithDraft();
+  };
+
+  return (
+    <>
+      {noAgentReady ? (
+        <TextBlock
+          title={m(msg("No agent is ready yet"))}
+          lines={[
+            free === null
+              ? m(msg("Sign in to an agent below."))
+              : offerFree
+                ? m(
+                    msg(
+                      "Start free on OpenCode's free models, which OpenCode provides with rate limits. No account needed. Or sign in to an agent below.",
+                    ),
+                  )
+                : m(
+                    msg(
+                      "OpenCode has no free models right now. Sign in to an agent below instead.",
+                    ),
+                  ),
+          ]}
+        />
+      ) : null}
+      {offerFree && free ? (
+        <ActionRow
+          icon="sparkles"
+          title={m(msg("Start free"))}
+          busyTitle={m(msg("Starting…"))}
+          busy={pending || prerequisites.waiting}
+          onPress={() => void startFree(free)}
+        />
+      ) : null}
+      {tools ? (
+        <TextBlock
+          lines={[
+            m(
+              msg`${{ computer: target.label }} needs ${{ tools }}. Install it from the Welcome page on that computer.`,
+            ),
+          ]}
+        />
+      ) : null}
+      {error === null ? null : <TextBlock tone="danger" lines={[error]} />}
+    </>
   );
 }
 

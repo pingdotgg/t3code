@@ -1,9 +1,18 @@
+import { useNavigation } from "@react-navigation/native";
+import { projectEnvironment } from "../../state/projects";
+import {
+  createNewTaskDraft,
+  updateComposerDraftSettings,
+  waitForComposerDraftsLoaded,
+} from "../../state/use-composer-drafts";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   canManageProvider,
   isInstallRunning,
   turnOnProviderInput,
 } from "@t3tools/client-runtime/provider-clients";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { createFreeStartCommand, firstAgentOffer } from "@t3tools/client-runtime/state/first-agent";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -12,6 +21,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   type ProviderAuthResponse,
@@ -34,7 +44,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
@@ -107,6 +117,7 @@ function EnvironmentProviders({
   );
   return (
     <>
+      <FirstAgentNotice environment={environment} providers={providers} />
       {accounts.map((provider, index) => (
         <ProviderAccount
           key={provider.instanceId}
@@ -125,6 +136,112 @@ function EnvironmentProviders({
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
+  );
+}
+
+const freeStartCommand = createFreeStartCommand(
+  serverEnvironment,
+  projectEnvironment,
+  waitForComposerDraftsLoaded,
+);
+
+function FirstAgentNotice({
+  environment,
+  providers,
+}: {
+  readonly environment: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const gt = useGT();
+  const environmentId = environment.environmentId;
+  const runStart = useAtomCommand(freeStartCommand, { reportFailure: false, reportDefect: false });
+  const selectDetail = useSelectWorkspaceDetail();
+  const prerequisites = useEnvironmentQuery(
+    serverEnvironment.hostPrerequisites({ environmentId, input: {} }),
+  );
+  const [attempt, setAttempt] = useState<ServerProvider["instanceId"]>();
+  const [error, setError] = useState<string | null>(null);
+  const pending = attempt !== undefined && error === null;
+  const navigation = useNavigation();
+  const missing = prerequisites.data?.missing ?? [];
+  const canOpenThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { noAgentReady, free, tools, offerFree } = firstAgentOffer(
+    providers,
+    missing,
+    canOpenThread,
+    attempt,
+  );
+  if (!noAgentReady && !tools && !attempt) return null;
+
+  const startFree = async (provider: ServerProvider) => {
+    setAttempt(provider.instanceId);
+    setError(null);
+    const result = await runStart({ environmentId, provider });
+    if (!navigation.isFocused() || isAtomCommandInterrupted(result)) {
+      setAttempt(undefined);
+      return;
+    }
+    if (result._tag === "Failure" || !result.value) {
+      const failure = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
+      setError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : gt`Could not start OpenCode.`,
+      );
+      return;
+    }
+    setAttempt(undefined);
+    const { project, modelSelection } = result.value;
+    const draftId = createNewTaskDraft({ environmentId, projectId: project.id });
+    updateComposerDraftSettings(draftId, { modelSelection });
+    selectDetail({
+      name: "Thread",
+      params: { draft: { draftId, environmentId, projectId: project.id, title: project.title } },
+    });
+  };
+
+  return (
+    <View className="gap-3 border-b border-border-subtle p-4">
+      {noAgentReady ? (
+        <View className="gap-1">
+          <Text className="text-base text-foreground">
+            <T>No agent is ready yet</T>
+          </Text>
+          <Text className="text-sm text-foreground-muted">
+            {free === null ? (
+              <T>Sign in to an agent below.</T>
+            ) : !offerFree ? (
+              <T>OpenCode has no free models right now. Sign in to an agent below instead.</T>
+            ) : (
+              <T>
+                Start free on OpenCode's free models, which OpenCode provides with rate limits. No
+                account needed. Or sign in to an agent below.
+              </T>
+            )}
+          </Text>
+        </View>
+      ) : null}
+      {offerFree && free ? (
+        <View className="flex-row">
+          <ControlPill
+            variant="primary"
+            label={pending ? gt`Starting…` : gt`Start free`}
+            disabled={pending || prerequisites.isPending}
+            onPress={() => void startFree(free)}
+          />
+        </View>
+      ) : null}
+      {tools ? (
+        <Text className="text-sm text-foreground-muted">
+          {gt`${{ computer: environment.label }} needs ${{ tools }}. Install it from the Welcome page on that computer.`}
+        </Text>
+      ) : null}
+      {error ? (
+        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+          {error}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 

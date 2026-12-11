@@ -24997,5 +24997,44 @@
   ],
   "41c31c6ea26aba37": "Organizuj",
   "cdba86ce40c29852": "Przekaż",
-  "a440976e7320c254": "Darmowe modele, bez konta"
+  "a440976e7320c254": "Darmowe modele, bez konta",
+  "b66f40b0f59d1813": "Narzędzia deweloperskie Apple zawierają Git, którego potrzebują projekty. Instalacja otwiera instalator Apple.",
+  "4af0770bff7da5ea": "Projekty potrzebują Git. Wątki bez projektu działają bez niego.",
+  "6bd89ba2a36b04bc": "Claude Code w systemie Windows uruchamia polecenia w Git Bash, dołączonym do Git for Windows.",
+  "637fee1dfe65f379": "OpenCode instaluje się za pomocą npm dołączonego do Node.js.",
+  "364a797525655f6e": "Instalatory agentów pobierają pliki za pomocą curl.",
+  "fdb4ccfec70596aa": "Narzędzia",
+  "a5ab7fa07af13cb3": "Postępuj zgodnie z poleceniami w tym terminalu.",
+  "359626e3a07f1220": [
+    "Zanim zaczniesz, zainstaluj ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "17416feb90e202a5": "Pomiń",
+  "3d98d82fbcefb098": "Brak subskrypcji? Zacznij za darmo",
+  "c8c2075c3857e8da": "OpenCode nie ma teraz darmowych modeli. Zamiast tego zaloguj się do agenta poniżej.",
+  "a7c4dc2239de4b25": "Instaluje OpenCode i otwiera wątek z darmowymi modelami, które OpenCode udostępnia z limitami. Konto nie jest potrzebne. Możesz też zalogować się do agenta poniżej.",
+  "bba1e3a22505b87f": "Uruchamianie…",
+  "02f395a69ee5e5ab": "Zacznij za darmo",
+  "298ed15e47b0218e": ["Do instalacji potrzebny jest ", ["tool"]],
+  "fd96c484864d519a": "Prawie gotowe.",
+  "7198ee0aaef64b3b": "Rozpocznij pierwszy czat.",
+  "8795d9bccb171260": ["Rozpocznij pierwszy czat na ", ["computer"], "."],
+  "cfa76a23bd86106f": "Za darmo z OpenCode albo zaloguj się do agenta, którego już używasz.",
+  "6a4958b43d85b0db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokaż ", ["count"], " pominięte narzędzie"],
+        "few": ["Pokaż ", ["count"], " pominięte narzędzia"],
+        "many": ["Pokaż ", ["count"], " pominiętych narzędzi"],
+        "other": ["Pokaż ", ["count"], " pominiętego narzędzia"]
+      }
+    ]
+  ],
+  "67df75f8b823a34b": "Nie udało się uruchomić OpenCode. Spróbuj ponownie lub zaloguj się do agenta poniżej.",
+  "6ab05d286639293e": "Instalowanie…"
 }
