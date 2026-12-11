@@ -124,8 +124,12 @@ function TimelineBody({
   );
 }
 
-function ActorName({ actor }: { actor: PullRequestActor | null }) {
-  return <span className="font-semibold text-foreground">{actor?.login ?? "ghost"}</span>;
+function ActorName({ actor, className }: { actor: PullRequestActor | null; className?: string }) {
+  return (
+    <span className={cn("font-semibold text-foreground", className)}>
+      {actor?.login ?? "ghost"}
+    </span>
+  );
 }
 
 function TimelineMarker({
@@ -671,22 +675,23 @@ function CommitEvent({
         actors={event.commitAuthors}
         fallback={<GitCommitHorizontalIcon className="size-3.5" />}
       />
-      <div className="flex min-h-8 min-w-0 items-center gap-2.5">
-        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary">
+      {/* A subject too long for the line wraps; the sha, counts and time stay on its first line. */}
+      <div className="flex min-h-8 min-w-0 items-start gap-2.5 py-2">
+        <span className="min-w-0 flex-1 text-xs font-semibold wrap-break-word text-foreground transition-colors group-hover:text-primary">
           {event.body ?? gt`Untitled commit`}
         </span>
-        <code className="shrink-0 font-mono text-3xs text-muted-foreground">
-          {event.id.slice(0, 7)}
-        </code>
-        {event.additions !== null && event.deletions !== null ? (
-          <PullRequestDiffStat
-            additions={event.additions}
-            deletions={event.deletions}
-            className="shrink-0 font-mono text-3xs"
-          />
-        ) : null}
-        <span className="shrink-0 text-3xs text-muted-foreground">
-          <RelativeTime timestamp={event.at} />
+        <span className="flex h-4 shrink-0 items-center gap-2.5">
+          <code className="font-mono text-3xs text-muted-foreground">{event.id.slice(0, 7)}</code>
+          {event.additions !== null && event.deletions !== null ? (
+            <PullRequestDiffStat
+              additions={event.additions}
+              deletions={event.deletions}
+              className="font-mono text-3xs"
+            />
+          ) : null}
+          <span className="text-3xs text-muted-foreground">
+            <RelativeTime timestamp={event.at} />
+          </span>
         </span>
       </div>
     </button>
@@ -742,10 +747,15 @@ function LifecycleEvent({
     <div className="relative mb-2 pl-12 [contain-intrinsic-block-size:32px] [content-visibility:auto]">
       <IconMarker icon={presentation.icon} />
       <div className="flex min-h-8 min-w-0 items-center gap-1.5 text-xs">
-        {event.actor ? <ActorName actor={event.actor} /> : null}
-        <span className="min-w-0 truncate font-semibold text-foreground">{presentation.label}</span>
-        <span className="ml-auto shrink-0 text-3xs text-muted-foreground">
-          <RelativeTime timestamp={event.at} />
+        {/* A long login gives way first; the label truncates only when the pane is narrower. */}
+        {event.actor ? <ActorName actor={event.actor} className="min-w-0 truncate" /> : null}
+        <span className="flex max-w-full shrink-0 grow items-center gap-1.5">
+          <span className="min-w-0 truncate font-semibold text-foreground">
+            {presentation.label}
+          </span>
+          <span className="ml-auto shrink-0 text-3xs text-muted-foreground">
+            <RelativeTime timestamp={event.at} />
+          </span>
         </span>
       </div>
     </div>
