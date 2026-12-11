@@ -156,6 +156,7 @@ import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
+import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import {
   preloadIssueDetailPanel,
@@ -1029,20 +1030,39 @@ function useChatMarkdownState(
       openAt(match ?? panelPath);
     })();
   };
-  // Turn diffs name files from the thread's folder, and the diff panel shows the route thread, so a
-  // guest thread (side chat) or another folder's link offers no diff.
+  // The diff panel shows the route thread, so a guest thread (side chat) or another folder's link
+  // offers no diff. Turn diffs name files from the repository root, which can sit above the thread's
+  // folder, and a link can name a file by its tail (`user.ts`), so a unique tail match counts.
   const resolveOpenInDiff = (fileLinkMeta: MarkdownFileLinkMeta) => {
-    const path = fileLinkMeta.workspaceRelativePath;
-    if (!threadRef || path === null || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
+    const linkPath = fileLinkMeta.workspaceRelativePath;
+    if (!threadRef || linkPath === null || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
     if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
-    const turn = readThreadCheckpointSummaries(threadRef).findLast((summary) =>
-      summary.files.some((file) => file.path === path),
-    );
-    if (!turn) return null;
-    return () => {
-      useDiffPanelStore.getState().selectTurn(threadRef, turn.runId, path);
-      useRightPanelStore.getState().open(threadRef, "diff");
-    };
+    for (const summary of readThreadCheckpointSummaries(threadRef).toReversed()) {
+      const paths = new Set([
+        ...summary.files.map((file) => file.path),
+        ...(summary.repositories ?? []).flatMap(({ relativePath, files }) =>
+          relativePath === undefined || relativePath.startsWith("../")
+            ? []
+            : files.map((file) => repositoryFilePath(relativePath, file.path)),
+        ),
+      ]);
+      const found = paths.has(linkPath)
+        ? [linkPath]
+        : [...paths].filter((path) => path.endsWith(`/${linkPath}`));
+      const [path] = found;
+      if (found.length === 1 && path !== undefined) {
+        return () => {
+          useDiffPanelStore.getState().selectTurn(threadRef, summary.runId, path);
+          useRightPanelStore.getState().open(threadRef, "diff");
+        };
+      }
+      // An ambiguous tail, or a turn that lists only some of its files, must not fall back to an older turn.
+      const truncated =
+        summary.filesTotal !== undefined ||
+        summary.repositories?.some((repository) => repository.filesTotal !== undefined);
+      if (found.length > 1 || truncated) return null;
+    }
+    return null;
   };
   const fileLinkChip = (
     fileLinkMeta: MarkdownFileLinkMeta,
