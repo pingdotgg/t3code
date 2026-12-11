@@ -204,8 +204,16 @@ it.effect("Connect devices waits for the first list before saying none are publi
         I18n(h, {
           props: {},
           view: () =>
-            CloudEnvironmentConnectRows(h, {
-              props: { showSavedEnvironments: true, empty: "onboarding", refreshWhileEmpty: true },
+            Toast.Provider(h, {
+              children: [
+                CloudEnvironmentConnectRows(h, {
+                  props: {
+                    showSavedEnvironments: true,
+                    empty: "onboarding",
+                    refreshWhileEmpty: true,
+                  },
+                }),
+              ],
             }),
         }),
     });

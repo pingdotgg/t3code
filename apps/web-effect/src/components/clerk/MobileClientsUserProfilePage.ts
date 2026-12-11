@@ -1,10 +1,12 @@
-import { Component, UiSchema } from "effect/ui";
+import { Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import type { RelayClientDeviceRecord } from "@t3tools/contracts/relay";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { TimestampFormat } from "@t3tools/contracts/settings";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -13,7 +15,7 @@ import { Smartphone } from "lucide";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { resolveHour12 } from "../../lib/time.ts";
-import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
+import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Badge, Button, Empty, LucideIcon, Skeleton } from "../../ui/index.ts";
 import {
   cloudAuthSubscription,
@@ -74,6 +76,7 @@ export function updatedAtLabel(
 
 const MobileClientsUserProfilePageMessage = UiSchema.TaggedEnum({
   ReceivedCloudAccount: { accountId: Schema.NullOr(Schema.String) },
+  ReceivedTimestampFormat: { timestampFormat: TimestampFormat },
   PressedRefresh: {},
 });
 type Msg = typeof MobileClientsUserProfilePageMessage.Type;
@@ -158,7 +161,10 @@ const SkeletonRows = (h: H, m: M) =>
 export const MobileClientsUserProfilePage = Html.component({
   name: "MobileClientsUserProfilePage",
   props: Schema.Struct({}),
-  model: Schema.Struct({ accountId: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({
+    accountId: Schema.NullOr(Schema.String),
+    timestampFormat: TimestampFormat,
+  }),
   message: MobileClientsUserProfilePageMessage,
   reads: { i18n: I18n },
   queries: {
@@ -166,20 +172,41 @@ export const MobileClientsUserProfilePage = Html.component({
       query: GetRelayDevices,
       args: ({ model }) => (model.accountId === null ? undefined : { accountId: model.accountId }),
     },
-    client: { query: LiveClientSettings, args: () => ({}) },
   },
 })
   .make({
-    init: () => ({ accountId: null }),
+    init: () => ({ accountId: null, timestampFormat: "locale" as const }),
     subscriptions: () => [
       cloudAuthSubscription("mobile-clients-page-account", (state) =>
         MobileClientsUserProfilePageMessage.ReceivedCloudAccount({
           accountId: state.account?.accountId ?? null,
         }),
       ),
+      // The account pages run beside the app, which may not hand them its settings.
+      Subscription.make(
+        "mobile-clients-timestamp-format",
+        Stream.unwrap(
+          Effect.map(Effect.serviceOption(SettingsCoreApi.SettingsCoreApi), (core) =>
+            Option.match(core, {
+              onNone: () => Stream.empty,
+              onSome: (api) =>
+                api.clientSettings.pipe(
+                  Stream.map((settings) => settings.timestampFormat),
+                  Stream.changes,
+                  Stream.map((timestampFormat) =>
+                    MobileClientsUserProfilePageMessage.ReceivedTimestampFormat({
+                      timestampFormat,
+                    }),
+                  ),
+                ),
+            }),
+          ),
+        ),
+      ),
     ],
     update: {
       ReceivedCloudAccount: ($, { accountId }) => $.evolve({ accountId }),
+      ReceivedTimestampFormat: ($, { timestampFormat }) => $.evolve({ timestampFormat }),
       PressedRefresh: ($) => $.run(RefreshRelayDiscovery.make({})),
     },
     view: (h, model) => {
@@ -190,12 +217,8 @@ export const MobileClientsUserProfilePage = Html.component({
       const devices = loaded ?? [];
       const isInitialLoad = model.accountId === null || (loaded === null && failure === null);
       const refresh = MobileClientsUserProfilePageMessage.PressedRefresh();
-      const timestampFormat = Option.match(AsyncResult.value(h.queries.client), {
-        onNone: () => "locale" as const,
-        onSome: (settings) => settings.timestampFormat,
-      });
       const updatedAt = (iso: string) =>
-        updatedAtLabel(iso, h.reads.i18n.locale, timestampFormat, m);
+        updatedAtLabel(iso, h.reads.i18n.locale, model.timestampFormat, m);
       return ProfilePage(h, {
         title: m(msg("Mobile clients")),
         description: m(msg("Mobile devices that get notifications from your environments.")),
@@ -250,10 +273,4 @@ export const MobileClientsUserProfilePage = Html.component({
       });
     },
   })
-  .pipe(
-    Component.provide([
-      GetRelayDevices.layer,
-      RefreshRelayDiscovery.layer,
-      LiveClientSettings.layer,
-    ]),
-  );
+  .pipe(Component.provide([GetRelayDevices.layer, RefreshRelayDiscovery.layer]));
