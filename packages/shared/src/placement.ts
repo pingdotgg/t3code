@@ -316,6 +316,19 @@ export function placementWindows(
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   now: number,
 ): ReadonlyArray<ServerProviderUsageWindow> | null {
+  return placementReading(selection, providers, sources, now)?.windows ?? null;
+}
+
+/** The usage windows placement reads for a selection, and when they were read. */
+export function placementReading(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  now: number,
+): {
+  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
+  readonly checkedAt: number;
+} | null {
   const slug = hubModelSlug(sources, selection.model);
   const routed = sources
     .flatMap((source) => source.accounts)
@@ -328,14 +341,21 @@ export function placementWindows(
           ? selection.model.split("/").slice(1).join("/")
           : selection.model,
       );
-      return { windows, used: worst(windows, now)?.usedPercent ?? 0 };
+      return {
+        windows,
+        checkedAt: Date.parse(account.usageLimits.checkedAt),
+        used: worst(windows, now)?.usedPercent ?? 0,
+      };
     });
     scored.sort((a, b) => a.used - b.used);
-    return scored[0]?.windows ?? null;
+    return scored[0] ?? null;
   }
   const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
   if (!provider?.usageLimits || provider.usageLimits.unavailable) return null;
-  return modelUsageWindows(provider, selection.model);
+  return {
+    windows: modelUsageWindows(provider, selection.model),
+    checkedAt: Date.parse(provider.usageLimits.checkedAt),
+  };
 }
 
 /** Whether a window that limits this model is spent: a run on it fails at once. */

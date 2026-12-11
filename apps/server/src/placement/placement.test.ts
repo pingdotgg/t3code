@@ -34,6 +34,7 @@ import {
   makePlacementBook,
   type PlacementBook,
   PlacementBookRef,
+  placementLimitedUntil,
   recordPeerCooldowns,
   recordPlacementLimit,
   recordSessionSample,
@@ -288,6 +289,7 @@ const harness = (input: {
   Effect.gen(function* () {
     const dispatched: Array<Record<string, unknown> & { readonly type: string }> = [];
     const parentNotices: Array<Record<string, unknown>> = [];
+    const recovered: Array<string> = [];
     const state = {
       thread: input.thread,
       runs: (input.queued ?? []).map((run, index) => ({
@@ -362,6 +364,10 @@ const harness = (input: {
           Effect.sync(() => {
             parentNotices.push(cmd);
           }),
+        recoverDelegatedTask: (threadId: string) =>
+          Effect.sync(() => {
+            recovered.push(threadId);
+          }),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
     );
     const book = makePlacementBook();
@@ -369,7 +375,7 @@ const harness = (input: {
       Effect.provide(layer),
       Effect.provideService(PlacementBookRef, book),
     );
-    return { book, worker, dispatched, parentNotices, state };
+    return { book, worker, dispatched, parentNotices, recovered, state };
   });
 
 describe("local placement decisions", () => {
@@ -384,6 +390,28 @@ describe("local placement decisions", () => {
     expect(limited?.ranked.find((entry) => entry.selection === david)?.state).toBe("exhausted");
     expect(limited?.next).toEqual(one);
     expect(decideProfile(book, { ...input, now: reset })?.next).toEqual(david);
+  });
+
+  it("ends a provider rejection early once a later usage reading shows room", () => {
+    const book = makePlacementBook();
+    const t0 = Date.parse("2026-11-21T18:00:00.000Z");
+    // A gateway pool refuses with the reset of the one member it tried, weeks away.
+    recordPlacementLimit(book, david, t0, t0 + 30 * 24 * 3_600_000);
+    const reading = (checkedAt: number) => ({
+      ...provider,
+      usageLimits: {
+        checkedAt: DateTime.formatIso(DateTime.makeUnsafe(checkedAt)),
+        windows: [{ id: "session", kind: "session" as const, label: "Session", usedPercent: 20 }],
+      },
+    });
+    const input = { profileId: "coding", settings: codingSettings() };
+    expect(
+      decideProfile(book, { ...input, providers: [reading(t0 - 1)], now: t0 + 1 })?.next,
+    ).toEqual(one);
+    expect(
+      decideProfile(book, { ...input, providers: [reading(t0 + 60_000)], now: t0 + 60_001 })?.next,
+    ).toEqual(david);
+    expect(placementLimitedUntil(book, david, t0 + 60_001)).toBeNull();
   });
 
   it("skips an account a linked environment reports spent, until its reset", () => {
@@ -915,20 +943,18 @@ describe("delegate auto-restart", () => {
   });
 
   it.effect(
-    "restarts a failed delegate here after the backoff, tells its parent, and only once",
+    "restarts a delegate its account failed on the next account at once, tells its parent, and only once",
     () =>
       Effect.gen(function* () {
-        let now = failedAt + 30_000;
-        const { worker, dispatched, parentNotices } = yield* harness({
+        let now = failedAt + 1_000;
+        const { worker, dispatched, parentNotices, recovered } = yield* harness({
           thread: delegate({ lastErrorClass: "usage_limit", lastError: null }),
           settings: codingSettings(),
           nowMs: () => now,
         });
         yield* worker.sweep();
-        expect(dispatched).toHaveLength(0);
-        now = failedAt + RESTART_BACKOFF_MS[0];
-        yield* worker.sweep();
         expect(dispatched).toHaveLength(1);
+        expect(recovered).toHaveLength(0);
         expect(dispatched[0]).toMatchObject({
           type: "message.dispatch",
           threadId: "thr-del",
@@ -943,6 +969,26 @@ describe("delegate auto-restart", () => {
         yield* worker.sweep();
         expect(dispatched).toHaveLength(1);
       }),
+  );
+
+  it.effect("hands a delegate's usage limit to its parent when no other account takes it", () =>
+    Effect.gen(function* () {
+      const onlyDavid = {
+        ...codingSettings(),
+        placementProfiles: {
+          coding: { label: "Coding", entries: [{ selection: david, enabled: true }] },
+        },
+      };
+      const { worker, dispatched, recovered } = yield* harness({
+        thread: delegate({ lastErrorClass: "usage_limit", lastError: null }),
+        settings: onlyDavid,
+        nowMs: () => failedAt + 1_000,
+      });
+      yield* worker.sweep();
+      yield* worker.sweep();
+      expect(dispatched).toHaveLength(0);
+      expect(recovered).toEqual(["thr-del"]);
+    }),
   );
 
   it.effect.each([
