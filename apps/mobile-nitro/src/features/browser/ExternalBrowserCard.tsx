@@ -61,11 +61,7 @@ export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedT
             {m(msg("The browser this thread uses is offline."))}
           </Text>
           <Button
-            label={m(
-              msg({
-                context: "verb, stops a thread from using the user's own browser",
-              })`Unbind`,
-            )}
+            label={m(msg("Use built-in preview"))}
             compact
             disabled={busy}
             onPress={() =>
@@ -83,7 +79,7 @@ export function ExternalBrowserCard({ threadRef }: { readonly threadRef: ScopedT
         <View key={approval.approvalId} layout={{ gap: 8 }}>
           <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
             {m(
-              msg`The agent wants to open ${{ origin: approval.origin }} in ${{ browser: state.host?.label ?? "" }}.`,
+              msg`The agent wants to open ${{ origin: approval.origin }} in ${{ browser: approval.browserLabel }}.`,
             )}
           </Text>
           <View layout={{ flexDirection: "row", gap: 8 }}>

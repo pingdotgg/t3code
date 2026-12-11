@@ -14174,8 +14174,8 @@
   "3b2d9ef9d4799c03": "Threads öffnen",
   "a4b4399b75cd2179": "Zeigt deine letzte Nachricht oben und die Antwort darunter, statt ans Ende zu springen.",
   "77d16d33aab9e180": "Der Browser, den dieser Thread verwendet, ist offline.",
-  "e0522906e8f649c8": "Trennen",
   "b0cd94f0883e79c6": ["Der Agent möchte ", ["origin"], " in ", ["browser"], " öffnen."],
   "9bf24d5402b462ce": "Erlauben",
-  "3fb87663d8f8e876": "Ablehnen"
+  "3fb87663d8f8e876": "Ablehnen",
+  "b0a959d075326d75": "Integrierte Vorschau verwenden"
 }
