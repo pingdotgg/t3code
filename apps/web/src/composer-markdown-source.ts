@@ -42,7 +42,7 @@ const PREVIEW_TAGS: Record<Exclude<RichTextMark, "code">, string> = {
   strike: "s",
 };
 const ATOM_TEXT = "￼";
-const DELIMITER = /[*_~`]/;
+const DELIMITER = /[*~`]/;
 
 type TextRange = { from: number; to: number };
 
