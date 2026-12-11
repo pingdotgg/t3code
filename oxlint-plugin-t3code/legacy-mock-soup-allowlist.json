@@ -270,7 +270,6 @@
   "apps/server/src/orchestration-v2/WorktreeBranchSync.test.ts",
   "apps/server/src/orchestration-v2/boundedSnapshotTransport.test.ts",
   "apps/server/src/orchestration-v2/http.test.ts",
-  "apps/server/src/orchestration-v2/runtimeLayer.test.ts",
   "apps/server/src/os-jank.test.ts",
   "apps/server/src/peer/PeerForwarding.test.ts",
   "apps/server/src/peer/PeerLinkRequests.test.ts",

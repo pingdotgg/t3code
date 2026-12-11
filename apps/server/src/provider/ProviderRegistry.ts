@@ -1656,3 +1656,26 @@ export const layer = Layer.effect(
     } satisfies ProviderRegistry["Service"];
   }),
 );
+
+export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
+  ProviderRegistry,
+  ProviderRegistry.of({
+    getProviders: Effect.succeed([]),
+    refresh: () => Effect.succeed([]),
+    refreshInstance: () => Effect.succeed([]),
+    reloadSecretsAndRefresh: () => Effect.succeed([]),
+    rebuildMissingAndRefresh: Effect.succeed([]),
+    applySecretAndRefresh: () => Effect.succeed([]),
+    prepareUpdate: () => Effect.void,
+    refreshAfterUpdate: () => Effect.succeed([]),
+    refreshWorkspaceSnapshot: () => Effect.succeed([]),
+    runtimeModeLimits: () => Effect.succeed([]),
+    invalidateModelCaches: () => Effect.void,
+    refreshModelCatalog: Effect.void,
+    refreshUsageLimits: () => Effect.void,
+    getProviderMaintenanceCapabilitiesForInstance: () =>
+      Effect.die("ProviderRegistry.layerEmpty: maintenance capabilities unavailable"),
+    setProviderMaintenanceActionState: () => Effect.succeed([]),
+    streamChanges: Stream.empty,
+  }),
+);
