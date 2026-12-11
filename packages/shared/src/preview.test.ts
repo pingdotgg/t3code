@@ -99,6 +99,20 @@ describe("resolveAddressBarInput", () => {
     );
   });
 
+  it.each(["10:30", "16:9", "2.39:1"])("searches for the time or ratio %s", (input) => {
+    expect(resolveAddressBarInput(input)).toBe(
+      `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
+    );
+  });
+
+  it("keeps a numeric host that carries more than a port out of search", () => {
+    expect(resolveAddressBarInput("//10:30")).toBe("https://0.0.0.10:30/");
+    expect(resolveAddressBarInput("10:30/status?token=abc")).toBe(
+      "https://0.0.0.10:30/status?token=abc",
+    );
+    expect(() => resolveAddressBarInput("user:secret@10:30")).toThrow(PreviewUrlNormalizationError);
+  });
+
   it("searches with the given template and still opens addresses directly", () => {
     const google = resolveSearchUrlTemplate({
       browserSearchEngine: "google",

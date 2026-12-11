@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import { resolveAddressBarInput } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -58,8 +58,8 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
   const current = (!failed && page?.url) || requested;
 
   const open = (value: string) => {
-    const normalized = normalizedOrNull(value);
-    const next = normalized === null ? null : forDevice(normalized);
+    const resolved = addressBarUrlOrNull(value);
+    const next = resolved === null ? null : forDevice(resolved);
     if (next === null) {
       alert(
         resolveNow(msg("Could not open this address")),
@@ -229,9 +229,9 @@ function forDevice(url: string): string {
   return localPreviewUrlForDevice(url) ?? "";
 }
 
-function normalizedOrNull(value: string): string | null {
+function addressBarUrlOrNull(value: string): string | null {
   try {
-    return normalizePreviewUrl(value);
+    return resolveAddressBarInput(value);
   } catch {
     return null;
   }

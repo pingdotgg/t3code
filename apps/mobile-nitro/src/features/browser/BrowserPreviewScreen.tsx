@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
+import { resolveAddressBarInput, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -99,7 +99,7 @@ export function BrowserPreviewScreen(props?: {
         onBack: () => command({ type: "history", delta: -1 }),
         onReload: () => command({ type: "reload" }),
         onSubmit: (value) => {
-          const url = normalizedOrNull(value);
+          const url = addressBarUrlOrNull(value);
           if (url === null)
             alert(
               resolveNow(msg("Could not open this address")),
@@ -199,9 +199,9 @@ export function useOpenBrowserPreview(environmentId: EnvironmentId, threadId: Th
     });
 }
 
-function normalizedOrNull(value: string): string | null {
+function addressBarUrlOrNull(value: string): string | null {
   try {
-    return normalizePreviewUrl(value);
+    return resolveAddressBarInput(value);
   } catch {
     return null;
   }

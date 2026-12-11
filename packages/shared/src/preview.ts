@@ -80,6 +80,9 @@ function previewUrlProtocol(rawUrl: string): string | undefined {
 
 const ADDRESS_HOST_PATTERN = /^(?:localhost\.?|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$/i;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
+// Two numbers around a colon and nothing else ("10:30", "16:9", "2.39:1"). URL parsing reads the
+// first as a shorthand IPv4 host (0.0.0.10) and the second as its port; a dotted quad is a host.
+const TIME_OR_RATIO_PATTERN = /^(?!(?:\d{1,3}\.){3}\d{1,3}:)\d+(?:\.\d+)*:\d+$/;
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const PROTOCOL_RELATIVE_AUTHORITY_PATTERN = /^\/\/[^/?#\\\s]/;
 const KNOWN_NON_WEB_SCHEMES: ReadonlySet<string> = new Set([
@@ -185,7 +188,10 @@ export function resolveAddressBarInput(
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
-    if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
+    if (
+      !TIME_OR_RATIO_PATTERN.test(trimmed) &&
+      (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host))
+    ) {
       try {
         return normalizePreviewUrl(trimmed);
       } catch {}

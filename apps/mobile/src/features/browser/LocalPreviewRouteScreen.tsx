@@ -1,6 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import { resolveAddressBarInput } from "@t3tools/shared/preview";
 import { msg, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
@@ -63,8 +63,8 @@ export function LocalPreviewScreen(props: {
   const current = (!failed && page?.url) || requested;
 
   const open = (value: string) => {
-    const normalized = normalizedOrNull(value);
-    const next = normalized === null ? null : forDevice(normalized);
+    const resolved = addressBarUrlOrNull(value);
+    const next = resolved === null ? null : forDevice(resolved);
     if (next === null) {
       Dialog.alert(m(msg("Could not open this address")), m(msg("Enter an http or https URL.")));
       return;
@@ -221,9 +221,9 @@ function forDevice(url: string): string {
   return localPreviewUrlForDevice(url) ?? "";
 }
 
-function normalizedOrNull(value: string): string | null {
+function addressBarUrlOrNull(value: string): string | null {
   try {
-    return normalizePreviewUrl(value);
+    return resolveAddressBarInput(value);
   } catch {
     return null;
   }
