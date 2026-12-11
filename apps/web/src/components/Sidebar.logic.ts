@@ -18,6 +18,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
 import { msg } from "gt-react";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   isAtomCommandInterrupted,
@@ -1578,4 +1579,8 @@ export function threadGroupDestinations(input: {
     environmentLabel:
       machines.size > 1 ? input.environmentLabel(destination.projectRef.environmentId) : null,
   }));
+}
+
+export function isPlatformModKey(event: { readonly metaKey: boolean; readonly ctrlKey: boolean }) {
+  return isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
 }

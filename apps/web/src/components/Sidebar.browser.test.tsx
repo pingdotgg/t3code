@@ -455,7 +455,8 @@ describe("sidebar render isolation", () => {
     await userEvent.clear(reopenedSearch);
     await expect.element(page.getByText("project-095")).toBeVisible();
 
-    await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{ArrowDown}{${modifier}>}{Enter}{/${modifier}}`);
     await vi.waitFor(() =>
       expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
         "local:/projects/project-095",
