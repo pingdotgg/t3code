@@ -5,21 +5,30 @@ import { msg, type M } from "gt-i18n";
 import { formatWorkspaceRelativePath } from "../../domain/thread/timeline.ts";
 import { FILE_READ_CHUNK_SIZE, MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
 
-const TEXT = "font-mono text-(length:--font-size-code,var(--text-2xs)) leading-relaxed select-text";
+export const FILE_TOOL_RESULT_TEXT =
+  "font-mono text-(length:--font-size-code,var(--text-2xs)) leading-relaxed select-text";
 const LINE_NUMBER = "text-right tabular-nums select-none text-muted-foreground/80";
 
-/** apps/web FileToolResultPath with `keepFileName`: the folders give way before the file name. */
-function filePath<Msg>(h: Html.H<Msg>, path: string) {
+/**
+ * apps/web FileToolResultPath: the folders muted before the file name. With `keepFileName` the
+ * folders give way before the file name.
+ */
+export function FileToolResultPath<Msg>(
+  h: Html.H<Msg>,
+  path: string,
+  className?: string,
+  keepFileName = false,
+) {
   const slash = path.lastIndexOf("/");
   return h.span
-    .class("flex min-w-0 items-baseline overflow-hidden")
+    .class(keepFileName && "flex min-w-0 items-baseline overflow-hidden", className)
     .children(
       slash >= 0 &&
         h.span
-          .class("min-w-0 truncate text-muted-foreground/70 [direction:rtl]")
+          .class("text-muted-foreground/70", keepFileName && "min-w-0 truncate [direction:rtl]")
           .children(h.bdi.attr("dir", "ltr").children(path.slice(0, slash + 1))),
       h.span
-        .class("max-w-full shrink-0 truncate text-foreground/90")
+        .class("text-foreground/90", keepFileName && "max-w-full shrink-0 truncate")
         .children(path.slice(slash + 1)),
     );
 }
@@ -40,7 +49,7 @@ export function FileReadResult<Msg>(
   const chunkCount = Math.ceil(excerpt.lines.length / FILE_READ_CHUNK_SIZE);
   return h.section
     .key(`${excerpt.path}:${lineStart ?? ""}:${excerpt.lines.length}`)
-    .class("rounded-md border border-border/70 bg-muted/45", TEXT)
+    .class("rounded-md border border-border/70 bg-muted/45", FILE_TOOL_RESULT_TEXT)
     .children(
       h.div
         .class(
@@ -51,9 +60,11 @@ export function FileReadResult<Msg>(
             .class("min-w-0")
             .attr("title", excerpt.path)
             .children(
-              filePath(
+              FileToolResultPath(
                 h,
                 formatWorkspaceRelativePath(excerpt.path, options.workspaceRoot || undefined),
+                undefined,
+                true,
               ),
             ),
           lineStart !== null &&

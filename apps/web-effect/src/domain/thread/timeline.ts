@@ -114,6 +114,7 @@ import {
   ToolActivityIcon,
   ToolActivitySurface,
   PreviewAnnotationContextRecord,
+  OrchestrationV2FileSearchResult,
 } from "@t3tools/contracts";
 import {
   IDLE_COMPACTING_LABELS,
@@ -137,6 +138,7 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import {
   fileReadExcerpt,
+  fileSearchFailureText,
   threadReadTarget,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
@@ -259,6 +261,15 @@ export const WorkEntry = Schema.Struct({
   icon: Schema.optional(WorkIconName),
   /** False for a row that isn't a tool call, whose label reads in the foreground colour. */
   toolLike: Schema.optional(Schema.Boolean),
+  /** A file search's pattern and results, its matched lines listed under each file. */
+  fileSearch: Schema.optional(
+    Schema.Struct({
+      pattern: Schema.String,
+      /** apps/web fileSearchInspectorShowsPattern: the provider's title leaves the pattern out. */
+      showPattern: Schema.Boolean,
+      results: Schema.Array(OrchestrationV2FileSearchResult),
+    }),
+  ),
 });
 export type WorkEntry = typeof WorkEntry.Type;
 
@@ -1600,8 +1611,24 @@ function workEntryFor(
         ...base,
         output: [stringify(item.input), stringify(item.output)].filter(Boolean).join("\n\n"),
       };
-    case "file_search":
-      return { ...base, output: (item.results ?? []).map((r) => r.fileName).join("\n") };
+    case "file_search": {
+      const failure = fileSearchFailureText(item);
+      if (failure !== null) return { ...base, output: failure };
+      const pattern = item.pattern?.trim() ?? "";
+      return {
+        ...base,
+        output: (item.results ?? []).map((r) => r.fileName).join("\n"),
+        ...(item.results?.length
+          ? {
+              fileSearch: {
+                pattern: item.pattern ?? "",
+                showPattern: pattern !== "" && !!item.title && !item.title.includes(pattern),
+                results: item.results,
+              },
+            }
+          : {}),
+      };
+    }
     case "web_search":
       return {
         ...base,

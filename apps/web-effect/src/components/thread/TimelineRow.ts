@@ -202,6 +202,7 @@ import {
   type WorkIconName,
 } from "../../domain/thread/timeline.ts";
 import { FileReadResult } from "./FileReadResult.ts";
+import { FileSearchResults } from "./FileSearchResults.ts";
 import type { WorkflowMember, WorkflowOpening } from "../../domain/thread/workflowOpening.ts";
 import { AgentElapsed } from "./AgentElapsed.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
@@ -2234,6 +2235,27 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
           }),
         ),
     );
+  }
+  // apps/web V2ItemInspector: a search's pattern when its title leaves it out, then its results.
+  if (entry.fileSearch !== undefined) {
+    return h.div.class("flex flex-col gap-1.5 py-1").children(
+      entry.fileSearch.showPattern &&
+        h.div
+          .class("font-mono text-(length:--font-size-code,var(--text-2xs)) text-foreground/85")
+          .children(entry.fileSearch.pattern),
+      FileSearchResults(h, m, {
+        pattern: entry.fileSearch.pattern,
+        results: entry.fileSearch.results,
+        workspaceRoot: props.cwd,
+      }),
+    );
+  }
+  if (entry.itemType === "file_search" && entry.failed && entry.output) {
+    return h.pre
+      .class(
+        "max-h-80 overflow-auto font-mono text-(length:--font-size-code,var(--text-2xs)) whitespace-pre-wrap text-destructive",
+      )
+      .children(entry.output);
   }
   // apps/web ReasoningTraceEntry: settled reasoning arrives as a preview, its full text on opening.
   if (entry.itemType === "reasoning") {
