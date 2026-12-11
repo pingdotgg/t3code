@@ -172,6 +172,7 @@ describe("pull request body segmentation", () => {
       "- List\n\n  ```md\n  https://example.com/sample.mp4\n\t\t```",
       "10. List\n\n    ```md\n\t\t```\n\t```",
       "- List\n\n\t\t```md\n\t\thttps://example.com/sample.mp4\n\t\t```\n\t\tmore code",
+      "- ```md\n  x\n    ```\n  text\n  ```",
     ]) {
       expect(split(`${code}\n\nhttps://example.com/demo.mp4`)).toEqual([
         { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },

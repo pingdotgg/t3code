@@ -490,11 +490,15 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       const canBeIndentedCode = INDENTED_CODE_PATTERN.test(
         index === 0 ? line.replace(/^\uFEFF/u, "") : line,
       );
-      if (canBeProse || canBeIndentedCode) {
+      // A nested opener the parse ends on its own line (an unclosed block at its item's end)
+      // holds nothing after it.
+      const canBeNested = !line.startsWith(fenceMatch[1]!);
+      if (canBeProse || canBeIndentedCode || canBeNested) {
         const kind = (flowLine ??= markdownFlowLineLookup(body))(index + 1);
         if (
           (canBeProse && (kind === "paragraph" || kind === "inline-code")) ||
-          (canBeIndentedCode && (kind === "indented-code" || kind === "code-end"))
+          (canBeIndentedCode && kind === "indented-code") ||
+          kind === "code-end"
         ) {
           markdown.push(line);
           continue;
