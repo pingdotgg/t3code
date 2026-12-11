@@ -15,6 +15,7 @@ import type {
   EnvironmentSpeechModelDownload,
   SettingsSecretValue,
   SpeechAcceleration,
+  SpeechAudioEncoding,
   SpeechModelUnloadTimeout,
   SpeechTranscriptionOptions,
   SpeechPostProcessingOptions,
@@ -104,7 +105,7 @@ export const requireCloudSpeechKey = (
   getCloudSpeechKeys(prepared).pipe(
     Effect.flatMap((keys) =>
       keys[provider]
-        ? Effect.void
+        ? Effect.succeed(keys)
         : Effect.fail(
             new VoiceTranscriptionError({
               code: "unavailable",
@@ -184,6 +185,7 @@ export const transcribeCloudPcm = (
   options: SpeechTranscriptionOptions,
   canSend: () => boolean,
   model?: CloudSpeechModelId,
+  audioEncoding: SpeechAudioEncoding = "float32",
 ) => {
   const query = model === undefined ? {} : { model };
   return request({
@@ -198,7 +200,7 @@ export const transcribeCloudPcm = (
         headers,
         params: { provider },
         query,
-        payload: encodeSpeechPcmRequest(pcm, options),
+        payload: encodeSpeechPcmRequest(pcm, options, audioEncoding),
       }),
   }).pipe(
     Effect.mapError((error) =>
@@ -302,6 +304,7 @@ export const transcribeEnvironmentPcm = (
   pcm: Uint8Array,
   options: SpeechTranscriptionOptions,
   canSend: () => boolean,
+  audioEncoding: SpeechAudioEncoding = "float32",
 ) =>
   request({
     group: "voice",
@@ -313,7 +316,7 @@ export const transcribeEnvironmentPcm = (
     run: ({ client, headers }) =>
       client.transcribe({
         headers,
-        payload: encodeSpeechPcmRequest(pcm, options),
+        payload: encodeSpeechPcmRequest(pcm, options, audioEncoding),
       }),
   });
 

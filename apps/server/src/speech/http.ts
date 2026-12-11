@@ -41,8 +41,8 @@ import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 const parseAudio = Option.liftThrowable(decodeSpeechPcmRequest);
 const isTextGenerationError = Schema.is(TextGenerationError);
 
-// The body is buffered in memory, so it keeps a bound: about 4.6 hours of 16 kHz Float32 PCM,
-// far past any dictation, rather than the default API limit.
+// The body is buffered in memory, so it keeps a bound: about 4.6 hours of 16 kHz Float32 PCM
+// (twice that as PCM16), far past any dictation, rather than the default API limit.
 const MAX_TRANSCRIBE_BODY_BYTES = 1024 * 1024 * 1024;
 
 const bodyLimit = Layer.succeed(EnvironmentVoiceBodyLimit, (effect) =>
@@ -286,6 +286,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.voice.cloudKeys")(function* (args) {
           yield* guard(args.endpoint.identifier);
           return yield* cloud.configured.pipe(
+            Effect.map((keys) => ({ ...keys, supportsPcm16: true })),
             Effect.catch((error) => failEnvironmentInternal("internal_error", error)),
           );
         }),

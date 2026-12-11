@@ -149,8 +149,8 @@ function environmentTranscriber(
     canSend,
     prepare: async (signal) => {
       if (provider) {
-        await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
-        return "auto";
+        const keys = await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
+        return { locale: "auto", supportsPcm16: keys.supportsPcm16 === true };
       }
       const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
       if (!status.supported)
@@ -164,15 +164,18 @@ function environmentTranscriber(
             ),
           ),
         });
-      return status.languages
-        ? effectiveSpeechLanguage(
-            {
-              languages: status.languages,
-              supportsLanguageDetection: status.supportsLanguageDetection ?? false,
-            },
-            "auto",
-          )
-        : "auto";
+      return {
+        locale: status.languages
+          ? effectiveSpeechLanguage(
+              {
+                languages: status.languages,
+                supportsLanguageDetection: status.supportsLanguageDetection ?? false,
+              },
+              "auto",
+            )
+          : "auto",
+        supportsPcm16: status.supportsPcm16 === true,
+      };
     },
     decode: (uri) => {
       if (!native?.decodeRecording)
@@ -182,7 +185,7 @@ function environmentTranscriber(
         });
       return native.decodeRecording(uri);
     },
-    upload: async (pcm, signal) =>
+    upload: async (pcm, audioEncoding, signal) =>
       (
         await runSpeech(
           provider
@@ -193,12 +196,14 @@ function environmentTranscriber(
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
                 model,
+                audioEncoding,
               )
             : transcribeEnvironmentPcm(
                 prepared,
                 pcm,
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
+                audioEncoding,
               ),
           signal,
           canSend,

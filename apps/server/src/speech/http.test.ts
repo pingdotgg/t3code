@@ -261,6 +261,22 @@ effectIt.live("transcribes chunked audio longer than five minutes", () =>
       );
       expect(response.status).toBe(200);
       expect(transcribe).toHaveBeenCalledWith(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      const pcm16 = yield* Effect.promise(() =>
+        fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/octet-stream" },
+          body: encodeSpeechPcmRequest(
+            new Uint8Array(new Int16Array([16384, -32768]).buffer),
+            DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            "pcm16",
+          ),
+        }),
+      );
+      expect(pcm16.status).toBe(200);
+      expect(transcribe).toHaveBeenLastCalledWith(
+        new Uint8Array(new Float32Array([0.5, -1]).buffer),
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, dependencies)));
   }),
 );
@@ -375,6 +391,7 @@ effectIt.effect(
       expect(yield* Effect.promise(() => keys.json())).toEqual({
         openai: true,
         xai: false,
+        supportsPcm16: true,
       });
       const setReference = (key: unknown) =>
         call("xai/key", {

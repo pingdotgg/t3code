@@ -1,4 +1,8 @@
-import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import {
+  cloudSpeechLanguages,
+  effectiveSpeechLanguage,
+  encodeSpeechPcm16,
+} from "@t3tools/shared/speech";
 import {
   requireCloudSpeechKey,
   transcribeCloudPcm,
@@ -13,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type {
+  SpeechAudioEncoding,
   SpeechTranscriptionOptions,
   SpeechStreamText,
   EnvironmentSpeechStatus,
@@ -37,6 +42,8 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getStatusListener?: () => ((status: EnvironmentSpeechStatus) => void) | undefined;
   readonly getStreamingEnabled: () => boolean;
+  /** False when the recording's editor shows no live transcript. */
+  readonly getPartialText?: () => boolean;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
   readonly onText: (text: SpeechStreamText) => void;
@@ -46,13 +53,18 @@ export function createBrowserVoiceInputPlatform(input: {
     const onStatus = input.getStatusListener?.();
     const recordingOptions = input.getTranscriptionOptions();
     const streamingEnabled = input.getStreamingEnabled();
+    let audioEncoding: SpeechAudioEncoding = "float32";
     const transcribeRecording = async (
       uri: string,
       { signal: transcriptionSignal }: VoiceTranscriptionOptions,
     ) => {
       try {
         const response = await fetch(uri, { signal: transcriptionSignal });
-        const pcm = new Uint8Array(await response.arrayBuffer());
+        const recorded = await response.arrayBuffer();
+        const pcm =
+          audioEncoding === "pcm16"
+            ? encodeSpeechPcm16(new Float32Array(recorded))
+            : new Uint8Array(recorded);
         const result = await runEnvironmentSpeech(
           input.cloudProvider
             ? transcribeCloudPcm(
@@ -62,12 +74,14 @@ export function createBrowserVoiceInputPlatform(input: {
                 recordingOptions,
                 input.hasAudioConsent,
                 input.cloudModel,
+                audioEncoding,
               )
             : transcribeEnvironmentPcm(
                 input.prepared,
                 pcm,
                 recordingOptions,
                 input.hasAudioConsent,
+                audioEncoding,
               ),
           { signal: transcriptionSignal },
         );
@@ -89,11 +103,12 @@ export function createBrowserVoiceInputPlatform(input: {
           code: "unavailable",
           message: m(msg("Choose an OpenRouter model in Settings → Voice.")),
         });
-      await runEnvironmentSpeech(
+      const keys = await runEnvironmentSpeech(
         requireCloudSpeechKey(input.prepared, input.cloudProvider),
         options,
       );
       throwIfVoiceTranscriptionAborted(options.signal);
+      if (keys.supportsPcm16) audioEncoding = "pcm16";
       return {
         locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
         transcribe: transcribeRecording,
@@ -105,6 +120,7 @@ export function createBrowserVoiceInputPlatform(input: {
     throwIfVoiceTranscriptionAborted(options.signal);
     if (!status.supported)
       throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
+    if (status.supportsPcm16) audioEncoding = "pcm16";
     if (status.state === "missing-model")
       throw new VoiceTranscriptionError({
         code: "unavailable",
@@ -138,6 +154,8 @@ export function createBrowserVoiceInputPlatform(input: {
         url,
         canSend: input.hasAudioConsent,
         options: recordingOptions,
+        audioEncoding,
+        partialText: input.getPartialText?.() ?? true,
         signal: options.signal,
         onText: input.onText,
         onError: (error) => input.onError(error.message),

@@ -53,9 +53,12 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   expect(measured[0]).toBeLessThan(0.4);
   expect(measured.at(-1)).toBeGreaterThan(0);
   expect(measured.at(-1)).toBeLessThan(measured.at(-2)!);
-  expect(
-    transcription.port.postMessage.mock.calls.some(([data]) => data instanceof Float32Array),
-  ).toBe(true);
+  const chunks = transcription.port.postMessage.mock.calls
+    .map(([data]) => data)
+    .filter((data) => data instanceof Float32Array);
+  // A second of 48 kHz audio leaves the worklet as 100 ms chunks of 16 kHz PCM.
+  expect(chunks.length).toBeGreaterThanOrEqual(10);
+  expect(chunks.every((chunk) => chunk.length === 1_600)).toBe(true);
   expect(microphone.port.postMessage.mock.calls.every(([data]) => typeof data === "number")).toBe(
     true,
   );

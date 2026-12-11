@@ -6,12 +6,21 @@ import {
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
+import type { SpeechAudioEncoding } from "@t3tools/contracts";
+import { decodeSpeechPcm16 } from "@t3tools/shared/speech";
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
-  readonly prepare: (signal: AbortSignal) => Promise<string>;
+  /** `supportsPcm16` comes from the environment; older ones need Float32 uploads. */
+  readonly prepare: (
+    signal: AbortSignal,
+  ) => Promise<{ readonly locale: string; readonly supportsPcm16: boolean }>;
   readonly decode: (uri: string) => Promise<Uint8Array>;
-  readonly upload: (pcm: Uint8Array, signal: AbortSignal) => Promise<string>;
+  readonly upload: (
+    pcm: Uint8Array,
+    audioEncoding: SpeechAudioEncoding,
+    signal: AbortSignal,
+  ) => Promise<string>;
 }): VoiceTranscriber {
   function check(signal: AbortSignal) {
     throwIfVoiceTranscriptionAborted(signal);
@@ -26,9 +35,11 @@ export function createEnvironmentTranscriber(input: {
     async prepare({ signal }) {
       check(signal);
       let locale = "auto";
+      let supportsPcm16 = false;
       const ready = input.prepare(signal).then((resolved) => {
         check(signal);
-        locale = resolved;
+        locale = resolved.locale;
+        supportsPcm16 = resolved.supportsPcm16;
       });
       void ready.catch(() => {});
       return {
@@ -51,13 +62,13 @@ export function createEnvironmentTranscriber(input: {
               message: m(msg("This recording couldn’t be read. Try recording again.")),
             });
           }
-          const samples =
-            decoded.byteOffset % 2 === 0
-              ? new Int16Array(decoded.buffer, decoded.byteOffset, decoded.byteLength / 2)
-              : new Int16Array(Uint8Array.from(decoded).buffer);
-          const pcm = new Float32Array(samples.length);
-          for (let i = 0; i < samples.length; i++) pcm[i] = samples[i]! / 32768;
-          const text = await input.upload(new Uint8Array(pcm.buffer), signal);
+          const text = supportsPcm16
+            ? await input.upload(decoded, "pcm16", signal)
+            : await input.upload(
+                new Uint8Array(decodeSpeechPcm16(decoded).buffer),
+                "float32",
+                signal,
+              );
           check(signal);
           return text;
         },

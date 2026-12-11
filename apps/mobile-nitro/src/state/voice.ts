@@ -169,8 +169,8 @@ function makeEnvironmentTranscriber(
     canSend,
     prepare: async (signal) => {
       if (provider) {
-        await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
-        return "auto";
+        const keys = await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
+        return { locale: "auto", supportsPcm16: keys.supportsPcm16 === true };
       }
       const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
       if (!status.supported) {
@@ -186,18 +186,21 @@ function makeEnvironmentTranscriber(
           ),
         });
       }
-      return status.languages
-        ? effectiveSpeechLanguage(
-            {
-              languages: status.languages,
-              supportsLanguageDetection: status.supportsLanguageDetection ?? false,
-            },
-            "auto",
-          )
-        : "auto";
+      return {
+        locale: status.languages
+          ? effectiveSpeechLanguage(
+              {
+                languages: status.languages,
+                supportsLanguageDetection: status.supportsLanguageDetection ?? false,
+              },
+              "auto",
+            )
+          : "auto",
+        supportsPcm16: status.supportsPcm16 === true,
+      };
     },
     decode: async (path) => new Uint8Array(await getNativeVoice().decodeRecording(path)),
-    upload: async (pcm, signal) =>
+    upload: async (pcm, audioEncoding, signal) =>
       (
         await runSpeech(
           provider
@@ -208,12 +211,14 @@ function makeEnvironmentTranscriber(
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
                 model,
+                audioEncoding,
               )
             : transcribeEnvironmentPcm(
                 prepared,
                 pcm,
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
+                audioEncoding,
               ),
           signal,
           canSend,

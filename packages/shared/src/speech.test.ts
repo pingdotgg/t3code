@@ -5,6 +5,7 @@ import {
   chooseSetupSpeechModel,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
+  encodeSpeechPcm16,
   encodeSpeechPcmRequest,
   resolveSpeechVocabulary,
 } from "./speech.ts";
@@ -17,6 +18,29 @@ describe("speech PCM request framing", () => {
     const pool = new Uint8Array(body.length + 3);
     pool.set(body, 3);
     expect(decodeSpeechPcmRequest(pool.subarray(3))).toEqual({ pcm, options });
+  });
+
+  it("marks PCM16 only when asked and returns it to the server as Float32", () => {
+    const options = DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS;
+    const metadata = (body: Uint8Array) =>
+      JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + body[0]! + body[1]! * 256)));
+    expect(metadata(encodeSpeechPcmRequest(new Uint8Array(4), options))).not.toHaveProperty(
+      "audioEncoding",
+    );
+    const pcm16 = encodeSpeechPcm16(new Float32Array([0.5, -1, 2]));
+    expect([...new Int16Array(pcm16.buffer)]).toEqual([16384, -32768, 32767]);
+    const body = encodeSpeechPcmRequest(pcm16, options, "pcm16");
+    expect(metadata(body)).toMatchObject({ audioEncoding: "pcm16" });
+    const decoded = decodeSpeechPcmRequest(body);
+    expect(decoded.options).toEqual(options);
+    expect([...new Float32Array(Uint8Array.from(decoded.pcm).buffer)]).toEqual([
+      0.5,
+      -1,
+      32767 / 32768,
+    ]);
+    expect(() =>
+      decodeSpeechPcmRequest(encodeSpeechPcmRequest(new Uint8Array(3), options, "pcm16")),
+    ).toThrow();
   });
 
   it("accepts recordings from clients that predate silence filtering", () => {
