@@ -2,6 +2,7 @@ import {
   derivePhysicalProjectKey,
   deriveLogicalProjectKeyFromSettings,
   deriveProjectGroupLabel,
+  SCRATCH_PROJECT_TITLE,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -10,6 +11,7 @@ import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contrac
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 
+import { currentLocale, messagesFor } from "../../i18n/messages.ts";
 import { type ProjectItem, projectRefOf } from "../../model.ts";
 import type { DataProject } from "../../services/SettingsDataApi.ts";
 
@@ -99,10 +101,13 @@ export function buildDataProjectGroups(input: {
     return {
       projectKey,
       // A lone project keeps its own title, as client-runtime's buildProjectGroups names it.
+      // The server's English scratch title, as after a reset to the default name, shows translated.
       displayName:
-        groupable.length > 1
-          ? deriveProjectGroupLabel({ groupKey: projectKey, representative, members: groupable })
-          : representative.title,
+        representative.title === SCRATCH_PROJECT_TITLE
+          ? messagesFor(currentLocale())(msg("No project"))
+          : groupable.length > 1
+            ? deriveProjectGroupLabel({ groupKey: projectKey, representative, members: groupable })
+            : representative.title,
       representative: representative.member,
       members,
       pinned: members.some((member) => member.pinned),
