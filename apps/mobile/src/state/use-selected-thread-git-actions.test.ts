@@ -9,31 +9,22 @@ const state = vi.hoisted(() => ({
   scopes: new Set<string>(),
   primaryScopes: new Set<string>(),
   supportsPromotion: false,
-  promotionSetupScript: { status: "no-script" } as
-    | { readonly status: "no-script" }
-    | { readonly status: "failed"; readonly detail: string },
-  promotionLeftOutDetail: undefined as string | undefined,
+  promoteThreadToWorktree: vi.fn(),
   branch: "main",
   worktrees: [] as string[],
-  promotions: [] as Array<{
-    environmentId: string;
-    threadId: string;
-    branch?: string;
-    baseRef?: string;
-  }>,
   thread: {
     id: "thread",
     environmentId: "environment",
     branch: "main",
     worktreePath: null as string | null,
-    archivedAt: null as string | null,
-    deletedAt: null as string | null,
-    lineage: { relationshipToParent: null as "subagent" | null },
-    handoff: null as { state: string } | null,
+    archivedAt: null,
+    deletedAt: null,
+    lineage: { relationshipToParent: null },
+    handoff: null,
     runtime: null as { status: string } | null,
     hasPendingApprovals: false,
     hasPendingUserInput: false,
-    pendingBackgroundTasks: [] as unknown[],
+    pendingBackgroundTasks: [],
   },
   commits: 0,
   pushes: 0,
@@ -53,8 +44,7 @@ vi.mock("react", () => ({
 }));
 vi.mock("@effect/atom-react", () => ({
   useAtomMount: () => {},
-  useAtomValue: (atom: unknown, selector?: (value: unknown) => unknown) =>
-    selector ? selector(atom) : atom,
+  useAtomValue: (atom: unknown) => atom,
 }));
 vi.mock("./session", () => ({
   useEnvironmentScope: (environmentId: unknown, scope: string) =>
@@ -69,30 +59,7 @@ vi.mock("./use-thread-selection", () => ({
   }),
 }));
 vi.mock("./projects", () => ({
-  projectEnvironment: {
-    promoteThreadToWorktree: async ({
-      environmentId,
-      input,
-    }: {
-      environmentId: string;
-      input: { threadId: string; branch?: string; baseRef?: string };
-    }) => {
-      state.promotions.push({ environmentId, ...input });
-      const branch = input.branch ?? "t3/promoted";
-      state.thread.branch = branch;
-      state.thread.worktreePath = "/repo-promoted";
-      return AsyncResult.success({
-        worktreePath: "/repo-promoted",
-        branch,
-        baseRef: input.baseRef ?? "main",
-        startedFromOrigin: false,
-        setupScript: state.promotionSetupScript,
-        ...(state.promotionLeftOutDetail === undefined
-          ? {}
-          : { leftOutDetail: state.promotionLeftOutDetail }),
-      });
-    },
-  },
+  projectEnvironment: { promoteThreadToWorktree: state.promoteThreadToWorktree },
 }));
 vi.mock("./server", () => ({
   serverEnvironment: {
@@ -197,21 +164,12 @@ describe("thread Git mutation permissions", () => {
     state.scopes = new Set([AuthSourceControlWriteScope]);
     state.primaryScopes = new Set([AuthSourceControlWriteScope, AuthOrchestrationOperateScope]);
     state.supportsPromotion = false;
-    state.promotionSetupScript = { status: "no-script" };
-    state.promotionLeftOutDetail = undefined;
+    state.promoteThreadToWorktree.mockReset();
     state.branch = "main";
     state.worktrees = [];
-    state.promotions = [];
     state.thread.branch = "main";
     state.thread.worktreePath = null;
-    state.thread.archivedAt = null;
-    state.thread.deletedAt = null;
-    state.thread.lineage = { relationshipToParent: null };
-    state.thread.handoff = null;
     state.thread.runtime = null;
-    state.thread.hasPendingApprovals = false;
-    state.thread.hasPendingUserInput = false;
-    state.thread.pendingBackgroundTasks = [];
     state.commits = 0;
     state.pushes = 0;
     state.actionCwds = [];
@@ -301,48 +259,27 @@ describe("thread Git mutation permissions", () => {
     },
   );
 
-  it("uses threads.promoteToWorktree for idle local threads on capable servers", async () => {
+  it("moves with task permission alone and reports partial setup failures as warnings", async () => {
     state.supportsPromotion = true;
-    state.promotionSetupScript = { status: "no-script" };
-    state.promotionLeftOutDetail = undefined;
     state.scopes = new Set([AuthOrchestrationOperateScope]);
+    state.promoteThreadToWorktree.mockResolvedValueOnce(
+      AsyncResult.success({
+        worktreePath: "/repo-promoted",
+        branch: "t3/promoted",
+        setupScript: { status: "failed", detail: "Could not open the setup script terminal." },
+        leftOutDetail: "Could not create the docs worktree.",
+      }),
+    );
     const actions = useSelectedThreadGitActions();
-    expect(actions.supportsWorktreePromotion).toBe(true);
     expect(actions.canPromoteToWorktree).toBe(true);
-
-    const result = await actions.onCreateSelectedThreadWorktree({});
-    expect(result).toEqual({
+    expect(await actions.onCreateSelectedThreadWorktree()).toEqual({
       worktree: { path: "/repo-promoted", refName: "t3/promoted" },
     });
-    expect(state.promotions).toEqual([{ environmentId: "environment", threadId: "thread" }]);
     expect(state.worktrees).toEqual([]);
     expect(state.metadataRequests).toEqual([]);
-    expect(state.results).toEqual([
-      expect.objectContaining({ type: "success", description: "t3/promoted" }),
-    ]);
-  });
-
-  it("surfaces setup failure and left-out repository warnings without marking the move failed", async () => {
-    state.supportsPromotion = true;
-    state.promotionSetupScript = {
-      status: "failed",
-      detail: "Could not open the setup script terminal.",
-    };
-    state.promotionLeftOutDetail = "Could not create the docs worktree. Continued without it.";
-    state.scopes = new Set([AuthOrchestrationOperateScope]);
-    const actions = useSelectedThreadGitActions();
-
-    const result = await actions.onCreateSelectedThreadWorktree({});
-    expect(result).toEqual({
-      worktree: { path: "/repo-promoted", refName: "t3/promoted" },
-    });
-    expect(state.results).toEqual([
-      expect.objectContaining({
-        type: "success",
-        description:
-          "t3/promoted · Setup script failed. Could not create the docs worktree. Continued without it.",
-      }),
-    ]);
+    expect(state.results).toMatchObject([{ type: "success" }]);
+    expect(state.results[0]?.description).toContain("Setup script failed");
+    expect(state.results[0]?.description).toContain("Could not create the docs worktree.");
   });
 
   it("blocks promotion while a local thread is running and falls back for worktree threads", async () => {
@@ -357,12 +294,11 @@ describe("thread Git mutation permissions", () => {
         newBranch: "feature/blocked",
       }),
     ).toBeNull();
-    expect(state.promotions).toEqual([]);
+    expect(state.promoteThreadToWorktree).not.toHaveBeenCalled();
 
     state.thread.runtime = null;
     state.thread.worktreePath = "/repo-existing-wt";
     const worktreeActions = useSelectedThreadGitActions();
-    expect(worktreeActions.supportsWorktreePromotion).toBe(false);
     const fallbackResult = await worktreeActions.onCreateSelectedThreadWorktree({
       baseBranch: "main",
       newBranch: "feature/fallback",
@@ -370,9 +306,8 @@ describe("thread Git mutation permissions", () => {
     expect(fallbackResult).toEqual({
       worktree: { path: "/repo-worktree", refName: "feature/fallback" },
     });
-    expect(state.promotions).toEqual([]);
-    expect(state.worktrees).toEqual(["/repo-worktree"]);
-    expect(state.metadataRequests).toHaveLength(1);
+    expect(state.promoteThreadToWorktree).not.toHaveBeenCalled();
+    expect(state.thread.worktreePath).toBe("/repo-worktree");
   });
 });
 

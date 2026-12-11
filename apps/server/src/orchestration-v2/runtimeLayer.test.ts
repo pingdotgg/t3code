@@ -11485,7 +11485,11 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         workspaceRoot: SCRATCH_ROOT,
       });
     }
-    const createThread = (suffix: string, worktreePath: string) =>
+    const createThread = (
+      suffix: string,
+      worktreePath: string | null,
+      projectId = SCRATCH_PROJECT_ID,
+    ) =>
       orchestrator
         .dispatch({
           type: "thread.create",
@@ -11493,7 +11497,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           creationSource: "web",
           commandId: CommandId.make(`promotion-${name}-${suffix}-create`),
           threadId: ThreadId.make(`promotion-${name}-${suffix}`),
-          projectId: SCRATCH_PROJECT_ID,
+          projectId,
           title: `${name} ${suffix}`,
           modelSelection,
           runtimeMode: "full-access",
@@ -11839,21 +11843,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           title: "Promotion Guard Project",
           workspaceRoot: `${folder}/project`,
         });
-        const archivedThreadId = ThreadId.make("promote-worktree-guard-archived");
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("promote-worktree-guard-archived-create"),
-          threadId: archivedThreadId,
-          projectId,
-          title: "Archived",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-        });
+        const archivedThreadId = yield* createThread("archived", null, projectId);
         yield* orchestrator.dispatch({
           type: "thread.archive",
           commandId: CommandId.make("promote-worktree-guard-archived-archive"),
@@ -11871,23 +11861,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           .pipe(Effect.flip);
         assert.match(String(archivedError.cause), /Archived threads cannot be moved to a worktree/);
 
-        const archivedProjectThreadId = ThreadId.make(
-          "promote-worktree-guard-archived-project-thread",
-        );
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("promote-worktree-guard-archived-project-thread-create"),
-          threadId: archivedProjectThreadId,
-          projectId,
-          title: "Active in archived project",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-        });
+        const archivedProjectThreadId = yield* createThread("archived-project", null, projectId);
         yield* projects.update({
           commandId: CommandId.make("promote-worktree-guard-project-archive"),
           projectId,
