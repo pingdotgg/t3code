@@ -1,8 +1,6 @@
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
-import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
 import { PullRequestInlineCommentScreen } from "./features/pull-requests/PullRequestInlineCommentScreen";
-import { PullRequestDiscussionScreen } from "./features/pull-requests/PullRequestDiscussionScreen";
 import { createWorkspaceStackNavigator } from "./features/layout/createWorkspaceStackNavigator";
 import {
   createPathConfigForStaticNavigation,
@@ -29,11 +27,6 @@ import {
   recordHomeTransitionStart,
 } from "./features/home/home-route-visibility";
 import { AndroidWorkspaceTabsProvider } from "./features/layout/workspace/AndroidWorkspaceTabsProvider";
-import {
-  PullRequestRouteScreen,
-  PullRequestFileRouteScreen,
-} from "./features/pull-requests/PullRequestRouteScreen";
-import { PullRequestFilesSheet } from "./features/pull-requests/PullRequestFiles";
 import { PullRequestReviewSheet } from "./features/pull-requests/PullRequestReviewSheet";
 import { PullRequestReviewersScreen } from "./features/pull-requests/PullRequestReviewersScreen";
 import { PullRequestLabelsScreen } from "./features/pull-requests/PullRequestLabelsScreen";
@@ -43,7 +36,6 @@ import { IssueAssigneesScreen } from "./features/issues/IssueAssigneesScreen";
 import { IssueEditScreen } from "./features/issues/IssueEditScreen";
 import { IssueLabelsScreen } from "./features/issues/IssueLabelsScreen";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen";
-import { IssueRouteScreen } from "./features/issues/IssueRouteScreen";
 import {
   RenderErrorBoundary,
   RenderFailureView,
@@ -51,16 +43,12 @@ import {
 } from "./components/RenderErrorBoundary";
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
-import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
-import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
 import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
 import {
   HardwareKeyboardCommandOverlay,
   HardwareKeyboardCommandProvider,
 } from "./features/keyboard/HardwareKeyboardCommandProvider";
 import { ReviewCommentComposerSheet } from "./features/review/ReviewCommentComposerSheet";
-import { ReviewSheet } from "./features/review/ReviewSheet";
-import { ThreadTerminalRouteScreen } from "./features/terminal/ThreadTerminalRouteScreen";
 import { DevicePreviewRouteScreen } from "./features/devices/DevicePreviewRouteScreen";
 import { BrowserPreviewRouteScreen } from "./features/browser/BrowserPreviewRouteScreen";
 import { LocalPreviewRouteScreen } from "./features/browser/LocalPreviewRouteScreen";
@@ -106,12 +94,10 @@ import { newTaskFlowKey } from "./features/threads/new-task-flow-state";
 import { NewTaskRouteScreen } from "./features/threads/NewTaskRouteScreen";
 import { SettingsNavigationRouteScreen } from "./features/settings/SettingsNavigationRouteScreen";
 import { SettingsThreadRowsRouteScreen } from "./features/settings/SettingsThreadRowsRouteScreen";
-import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
-import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
   SettingsIssueTrackerRouteScreen,
   SettingsSourceControlProviderRouteScreen,
@@ -137,10 +123,6 @@ import {
 } from "./features/settings/ScheduledTaskPickerScreens";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
-import {
-  SettingsVoiceAdvancedRouteScreen,
-  SettingsVoiceRouteScreen,
-} from "./features/settings/SettingsVoiceRouteScreen";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
@@ -260,7 +242,11 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsEnvironmentDetail: createNativeStackScreen({
-    screen: SettingsEnvironmentDetailRouteScreen,
+    get screen() {
+      return (
+        require("./features/settings/SettingsEnvironmentDetailRouteScreen") as typeof import("./features/settings/SettingsEnvironmentDetailRouteScreen")
+      ).SettingsEnvironmentDetailRouteScreen;
+    },
     linking: "settings/environments/:environmentId",
     options: settingsPage(),
   }),
@@ -344,7 +330,11 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsAppearance: createNativeStackScreen({
-    screen: SettingsAppearanceRouteScreen,
+    get screen() {
+      return (
+        require("./features/settings/SettingsAppearanceRouteScreen") as typeof import("./features/settings/SettingsAppearanceRouteScreen")
+      ).SettingsAppearanceRouteScreen;
+    },
     linking: "settings/appearance",
     options: settingsPage(),
   }),
@@ -374,12 +364,20 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsVoice: createNativeStackScreen({
-    screen: SettingsVoiceRouteScreen,
+    get screen() {
+      return (
+        require("./features/settings/SettingsVoiceRouteScreen") as typeof import("./features/settings/SettingsVoiceRouteScreen")
+      ).SettingsVoiceRouteScreen;
+    },
     linking: { path: "settings/voice", alias: ["settings/microphone"] },
     options: settingsPage(),
   }),
   SettingsVoiceAdvanced: createNativeStackScreen({
-    screen: SettingsVoiceAdvancedRouteScreen,
+    get screen() {
+      return (
+        require("./features/settings/SettingsVoiceRouteScreen") as typeof import("./features/settings/SettingsVoiceRouteScreen")
+      ).SettingsVoiceAdvancedRouteScreen;
+    },
     linking: "settings/voice/advanced",
     options: settingsPage(),
   }),
@@ -609,7 +607,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       },
     }),
     PullRequest: createNativeStackScreen({
-      screen: PullRequestRouteScreen,
+      get screen() {
+        return (
+          require("./features/pull-requests/PullRequestRouteScreen") as typeof import("./features/pull-requests/PullRequestRouteScreen")
+        ).PullRequestRouteScreen;
+      },
       linking: {
         path: "pull-requests/:environmentId/:projectId/:repository/:number",
         parse: { number: Number },
@@ -617,15 +619,27 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: pageRoute({ duoMinimize: "never" }),
     }),
     PullRequestGuideStop: createNativeStackScreen({
-      screen: PullRequestGuideStopScreen,
+      get screen() {
+        return (
+          require("./features/pull-requests/guide/PullRequestGuideScreen") as typeof import("./features/pull-requests/guide/PullRequestGuideScreen")
+        ).PullRequestGuideStopScreen;
+      },
       options: pageRoute(),
     }),
     PullRequestFile: createNativeStackScreen({
-      screen: PullRequestFileRouteScreen,
+      get screen() {
+        return (
+          require("./features/pull-requests/PullRequestRouteScreen") as typeof import("./features/pull-requests/PullRequestRouteScreen")
+        ).PullRequestFileRouteScreen;
+      },
       options: pageRoute(),
     }),
     PullRequestFiles: createNativeStackScreen({
-      screen: PullRequestFilesSheet,
+      get screen() {
+        return (
+          require("./features/pull-requests/PullRequestFiles") as typeof import("./features/pull-requests/PullRequestFiles")
+        ).PullRequestFilesSheet;
+      },
       options: sheetRoute({ detent: 0.6 }),
     }),
     PullRequestReviewers: createNativeStackScreen({
@@ -641,7 +655,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: SEARCH_SHEET_ROUTE,
     }),
     PullRequestDiscussion: createNativeStackScreen({
-      screen: PullRequestDiscussionScreen,
+      get screen() {
+        return (
+          require("./features/pull-requests/PullRequestDiscussionScreen") as typeof import("./features/pull-requests/PullRequestDiscussionScreen")
+        ).PullRequestDiscussionScreen;
+      },
       options: pageRoute(),
     }),
     PullRequestInlineComment: createNativeStackScreen({
@@ -657,7 +675,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
     Issue: createNativeStackScreen({
-      screen: IssueRouteScreen,
+      get screen() {
+        return (
+          require("./features/issues/IssueRouteScreen") as typeof import("./features/issues/IssueRouteScreen")
+        ).IssueRouteScreen;
+      },
       linking: "issues/:environmentId/:projectId/:tracker/:scope/:issueKey",
       options: pageRoute({ duoMinimize: "never" }),
     }),
@@ -730,16 +752,28 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     NewTaskFiles: createNativeStackScreen({
       linking: "new/draft/files",
-      screen: ThreadFilesTreeScreen,
+      get screen() {
+        return (
+          require("./features/files/ThreadFilesRouteScreen") as typeof import("./features/files/ThreadFilesRouteScreen")
+        ).ThreadFilesTreeScreen;
+      },
       options: pageRoute({ header: "solid" }),
     }),
     NewTaskFile: createNativeStackScreen({
       linking: `new/draft/files/${FILE_PATH_LINK_PARAM}`,
-      screen: ThreadFileScreen,
+      get screen() {
+        return (
+          require("./features/files/ThreadFilesRouteScreen") as typeof import("./features/files/ThreadFilesRouteScreen")
+        ).ThreadFileScreen;
+      },
       options: pageRoute({ header: "solid" }),
     }),
     NewTaskAttachment: createNativeStackScreen({
-      screen: AttachmentFileScreen,
+      get screen() {
+        return (
+          require("./features/files/AttachmentFileScreen") as typeof import("./features/files/AttachmentFileScreen")
+        ).AttachmentFileScreen;
+      },
       linking: "new/draft/attachments/:attachmentId",
       options: pageRoute({ header: "solid" }),
     }),
@@ -749,7 +783,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: THREAD_SETTINGS_ROUTE,
     }),
     ThreadTerminal: createNativeStackScreen({
-      screen: ThreadTerminalRouteScreen,
+      get screen() {
+        return (
+          require("./features/terminal/ThreadTerminalRouteScreen") as typeof import("./features/terminal/ThreadTerminalRouteScreen")
+        ).ThreadTerminalRouteScreen;
+      },
       linking: `${THREAD_LINKING_PREFIX}/terminal`,
       options: pageRoute({ header: "solid" }),
     }),
@@ -773,7 +811,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: immersiveRoute({ fullWidth: true }),
     }),
     ThreadReview: createNativeStackScreen({
-      screen: ReviewSheet,
+      get screen() {
+        return (
+          require("./features/review/ReviewSheet") as typeof import("./features/review/ReviewSheet")
+        ).ReviewSheet;
+      },
       linking: `${THREAD_LINKING_PREFIX}/review`,
       options: pageRoute(),
     }),
@@ -783,12 +825,20 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: sheetRoute({ detent: 0.55, android: "fullScreen" }),
     }),
     ThreadFiles: createNativeStackScreen({
-      screen: ThreadFilesTreeScreen,
+      get screen() {
+        return (
+          require("./features/files/ThreadFilesRouteScreen") as typeof import("./features/files/ThreadFilesRouteScreen")
+        ).ThreadFilesTreeScreen;
+      },
       linking: `${THREAD_LINKING_PREFIX}/files`,
       options: pageRoute(),
     }),
     ThreadFile: createNativeStackScreen({
-      screen: ThreadFileScreen,
+      get screen() {
+        return (
+          require("./features/files/ThreadFilesRouteScreen") as typeof import("./features/files/ThreadFilesRouteScreen")
+        ).ThreadFileScreen;
+      },
       linking: `${THREAD_LINKING_PREFIX}/files/${FILE_PATH_LINK_PARAM}`,
       options: pageRoute(),
     }),
@@ -798,7 +848,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: { ...modalRoute({ header: "solid" }), gestureEnabled: false },
     }),
     ThreadAttachment: createNativeStackScreen({
-      screen: AttachmentFileScreen,
+      get screen() {
+        return (
+          require("./features/files/AttachmentFileScreen") as typeof import("./features/files/AttachmentFileScreen")
+        ).AttachmentFileScreen;
+      },
       linking: `${THREAD_LINKING_PREFIX}/attachments/:attachmentId`,
       options: pageRoute({ header: "solid" }),
     }),
