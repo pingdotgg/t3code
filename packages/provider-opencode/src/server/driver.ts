@@ -69,7 +69,7 @@ import {
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 import * as OpenCode2Server from "./v2/OpenCode2Server.ts";
-import { makeOpenCode2Auth } from "./v2/auth.ts";
+import * as OpenCode2Auth from "./v2/auth.ts";
 import { replaceOutdatedService } from "./v2/OpenCode2Service.ts";
 import {
   defaultProviderContinuationIdentity,
@@ -428,7 +428,7 @@ export const OpenCodeDriver: ProviderDriver<
     const onChanged: Effect.Effect<void> = Effect.suspend(() => snapshot.refresh).pipe(
       Effect.ignore,
     );
-    const { controller: auth, readSignIn } = yield* makeOpenCode2Auth({
+    const { controller: auth, readSignIn } = yield* OpenCode2Auth.make({
       instanceId,
       // Instances on one OpenCode server, or one OpenCode data folder, share its saved sign-in.
       credentialKey: `opencode:${
@@ -437,10 +437,9 @@ export const OpenCodeDriver: ProviderDriver<
         ((yield* HostProcess.isWindows) ? processEnv.USERPROFILE : processEnv.HOME)?.trim() ||
         homeDirectory
       }`,
-      server: openCode2Server,
       locationOf: (connection) => (connection.external ? undefined : { directory: host.paths.cwd }),
       onChanged,
-    });
+    }).pipe(Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server));
     const followMachineCatalog = (connection: OpenCode2Server.OpenCode2Connection) =>
       catalogWatch.follow(
         connection.url,

@@ -30,8 +30,8 @@ export const detectOpenCodeDatabaseGeneration = Effect.fn("detectOpenCodeDatabas
               .all()
               .map((row) => row.name),
           );
-          // OpenCode 2 adds these tables when it converts an OpenCode 1 database.
-          if (tables.has("session_v2") || tables.has("credential")) return "v2" as const;
+          // OpenCode 1.19 also creates a credential table. Only v2 writes session_v2.
+          if (tables.has("session_v2")) return "v2" as const;
           return tables.has("session") ? ("v1" as const) : ("absent" as const);
         } finally {
           sqlite.close();

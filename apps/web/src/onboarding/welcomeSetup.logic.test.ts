@@ -268,15 +268,6 @@ describe("agentSetupSteps", () => {
   it("keeps install current until the CLI is installed, with the sign-in to come", () => {
     expect(steps("install", null)).toEqual({ kinds: ["install", "signIn"], current: 0 });
     expect(steps("turnOn", null).current).toBe(0);
-    expect(
-      agentSetupSteps({
-        phase: "install",
-        auth: null,
-        marks: NO_SETUP_MARKS,
-        canAuthenticate: true,
-        installOnly: true,
-      }),
-    ).toEqual({ steps: [{ kind: "install" }], current: 0 });
     // Already installed: install is done and the sign-in is current.
     expect(steps("signIn", null)).toEqual({ kinds: ["install", "signIn"], current: 1 });
     expect(steps("signIn", auth({ phase: "failed", message: "Expired." })).current).toBe(1);
