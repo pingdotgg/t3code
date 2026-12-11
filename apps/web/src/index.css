@@ -4942,7 +4942,14 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
       oklch(from var(--ss-background) calc(l - 0.032) c h),
       oklch(from var(--ss-background) calc(l - 0.032) c h)
     );
-    --pill-rim: var(--outline-control-edge);
+    /* The line composites over the pill's near-black fill, so it needs about twice the control
+       alpha to read on the composer as the other control lines do (about 1.27:1). */
+    --outline-pill-line: color-mix(
+      in srgb,
+      var(--foreground) calc(21% + var(--appearance-contrast-border-boost)),
+      transparent
+    );
+    --pill-rim: linear-gradient(var(--outline-pill-line), var(--outline-pill-line));
     --pill-shadow: 0 0 #0000;
     --tray-fill: linear-gradient(
       oklch(from var(--ss-background) calc(l + 0.026) c h),
@@ -5694,7 +5701,9 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
 }
 
 :root[data-surface-style="gradient-rim-everywhere"] .surface-card,
-:root[data-surface-style="gradient-rim-everywhere"] .surface-card-settings {
+:root[data-surface-style="gradient-rim-everywhere"] .surface-card-settings,
+[data-surface-preview="gradient-rim-everywhere"] .surface-card,
+[data-surface-preview="gradient-rim-everywhere"] .surface-card-settings {
   border: 1px solid transparent;
 }
 
