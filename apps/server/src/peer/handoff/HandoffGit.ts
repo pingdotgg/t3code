@@ -27,6 +27,8 @@ export interface HandoffPackage {
   readonly snapshot: string;
   /** The remote commit the bundle builds on, for a peer to fetch when it lacks it. */
   readonly baseRemoteUrl: string | null;
+  /** Nested repositories left out of the snapshot: repo-root relative, sorted, no trailing slash. */
+  readonly leftOut: ReadonlyArray<string>;
 }
 
 /** `cwd` has no commit to hand off. */
@@ -192,6 +194,8 @@ export const CARRIED_DOCUMENT_PATHS: ReadonlyArray<string> = [
 const excludeLine = (carried: string) =>
   CARRIED_DIRECTORIES.includes(carried) ? `/${carried}/` : `/${carried}`;
 
+const SLASH = "/".charCodeAt(0);
+
 const digest = (id: string) => NodeCrypto.createHash("sha256").update(id).digest("hex");
 
 const IDENTITY = {
@@ -306,8 +310,49 @@ const make = Effect.gen(function* () {
   });
 
   /**
+   * Untracked files under a pathspec, from the user's real index. Git lists a nested repository,
+   * and only one, as a path ending in `/`. Streamed, because a large untracked tree overflows the
+   * output cap and would silently drop the repositories at the end of the list.
+   */
+  const listUntracked = Effect.fn("HandoffGit.listUntracked")(function* (
+    cwd: string,
+    options: { readonly ignored: boolean; readonly pathspec: string },
+  ) {
+    const nested: Array<string> = [];
+    let listed = false;
+    let partial = Buffer.alloc(0);
+    yield* git(
+      cwd,
+      [
+        "ls-files",
+        "-z",
+        "--others",
+        ...(options.ignored ? ["--ignored"] : []),
+        "--exclude-standard",
+        "--full-name",
+        "--",
+        options.pathspec,
+      ],
+      {
+        onStdoutChunk: (chunk) => {
+          if (chunk.length > 0) listed = true;
+          const pending = Buffer.concat([partial, chunk]);
+          let start = 0;
+          for (let end = pending.indexOf(0, start); end !== -1; end = pending.indexOf(0, start)) {
+            if (pending[end - 1] === SLASH) nested.push(pending.toString("utf8", start, end - 1));
+            start = end + 1;
+          }
+          partial = pending.subarray(start);
+        },
+      },
+    );
+    return { listed, nested };
+  });
+
+  /**
    * The working tree as a tree object, built in a private index so the user's staging is
-   * untouched. Ignored files stay behind, except the carried documents.
+   * untouched. Ignored files stay behind, except the carried documents. Nested repositories
+   * are left out and named in `leftOut`.
    */
   const workingTree = Effect.fn("HandoffGit.workingTree")(function* (
     cwd: string,
@@ -318,26 +363,33 @@ const make = Effect.gen(function* () {
     const indexPath = path.join(gitDir, `t3-handoff-index-${digest(handoffId)}`);
     return yield* Effect.gen(function* () {
       const env = { GIT_INDEX_FILE: indexPath, ...IDENTITY };
-      yield* git(cwd, ["read-tree", "HEAD"], { env });
+      // Decided against the user's index, so a gitlink they staged still reaches the submodule
+      // refusal. Adding a nested repository without a commit fails, so it is excluded up front.
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
-      yield* git(cwd, ["add", "--all", "--", ":/"], { env });
+      const visible = new Set(
+        (yield* listUntracked(cwd, { ignored: false, pathspec: ":/" })).nested,
+      );
+      const found = new Set(visible);
       const carried: Array<string> = [];
       for (const document of CARRIED_DOCUMENT_PATHS) {
         // Not `check-ignore`: it calls a directory that holds a tracked file not ignored.
-        const ignored = yield* out(cwd, [
-          "ls-files",
-          "--others",
-          "--ignored",
-          "--exclude-standard",
-          "--",
-          `:/${document}`,
-        ]);
-        if (ignored !== "") carried.push(`:/${document}`);
+        const ignored = yield* listUntracked(cwd, { ignored: true, pathspec: `:/${document}` });
+        if (ignored.listed) carried.push(`:/${document}`);
+        for (const repository of ignored.nested) found.add(repository);
       }
-      if (carried.length > 0) yield* git(cwd, ["add", "--force", "--", ...carried], { env });
+      const leftOut = [...found].toSorted();
+      // `literal`, so a name holding `*`, `?` or `[` excludes only itself.
+      const exclude = (repositories: Iterable<string>) =>
+        [...repositories].toSorted().map((repository) => `:(top,literal,exclude)${repository}`);
+      yield* git(cwd, ["read-tree", "HEAD"], { env });
+      // Only the visible ones: `add --all` exits 1 on an exclusion that names an ignored path.
+      yield* git(cwd, ["add", "--all", "--", ":/", ...exclude(visible)], { env });
+      if (carried.length > 0) {
+        yield* git(cwd, ["add", "--force", "--", ...carried, ...exclude(found)], { env });
+      }
       const tree = (yield* git(cwd, ["write-tree"], { env })).stdout.trim();
       if (options.requirePortable) yield* requirePortableTree(cwd, tree);
-      return tree;
+      return { tree, leftOut };
     }).pipe(
       Effect.ensuring(
         Effect.forEach([indexPath, `${indexPath}.lock`], (file) =>
@@ -357,7 +409,11 @@ const make = Effect.gen(function* () {
       allowNonZeroExit: true,
     });
     const branch = branchName.exitCode === 0 ? branchName.stdout.trim() : null;
-    const tree = yield* workingTree(input.cwd, input.handoffId, { requirePortable: true });
+    const { tree, leftOut } = yield* workingTree(input.cwd, input.handoffId, {
+      requirePortable: true,
+    });
+    if (leftOut.length > 0)
+      yield* Effect.logInfo("handoff-git.left-out", { count: leftOut.length });
     const snapshot = (yield* git(
       input.cwd,
       ["commit-tree", tree, "-p", tip, "-m", `RuCode handoff ${input.handoffId}`],
@@ -408,6 +464,7 @@ const make = Effect.gen(function* () {
       tip,
       snapshot,
       baseRemoteUrl: remote.exitCode === 0 ? remote.stdout.trim() : null,
+      leftOut,
     };
   });
 
@@ -653,7 +710,7 @@ const make = Effect.gen(function* () {
           if ((yield* out(checkout, ["rev-parse", "HEAD"])) !== departure.tip) {
             return yield* new HandoffCheckoutChangedError({ reason: "HEAD moved" });
           }
-          const nowTree = yield* workingTree(checkout, input.handoffId, {
+          const { tree: nowTree } = yield* workingTree(checkout, input.handoffId, {
             requirePortable: false,
           });
           // `workingTree` builds in a private index, so staging is checked here.

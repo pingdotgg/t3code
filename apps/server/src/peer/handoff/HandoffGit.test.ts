@@ -141,6 +141,19 @@ const writeIgnoredDocuments = (repo: string) =>
     for (const [file, text] of IGNORED_DOCUMENTS) yield* writeAt(repo, file, text);
   });
 
+/** A Git repository of its own at `dir` inside `repo`, holding `f.txt`, committed or not. */
+const nestedRepo = (repo: string, dir: string, options: { readonly commit: boolean }) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const nested = path.join(repo, dir);
+    yield* sh(repo, ["init", "--quiet", "--", dir]);
+    yield* writeAt(nested, "f.txt", "x\n");
+    if (options.commit) {
+      yield* sh(nested, ["add", "f.txt"]);
+      yield* sh(nested, ["commit", "--quiet", "-m", "nested"]);
+    }
+  });
+
 /** Everything a refused or rolled-back return must leave as it found it. */
 const fingerprint = (repo: string) =>
   Effect.gen(function* () {
@@ -170,7 +183,7 @@ const changedReason = (
  * The laptop's thread, packed as it leaves: an unpushed commit, then edits, a deleted file, a
  * new file, and ignored dispatch documents beside machine-local ignored files.
  */
-const leave = (options: { readonly detach?: boolean } = {}) =>
+const leave = (options: { readonly detach?: boolean; readonly nested?: boolean } = {}) =>
   Effect.gen(function* () {
     const handoff = yield* HandoffGit.HandoffGit;
     const dirs = yield* repos;
@@ -184,6 +197,10 @@ const leave = (options: { readonly detach?: boolean } = {}) =>
     yield* sh(laptop, ["reset", "--quiet"]);
     yield* writeAt(laptop, "new.ts", "export const fresh = true;\n");
     yield* writeIgnoredDocuments(laptop);
+    if (options.nested === true) {
+      yield* nestedRepo(laptop, "vendor/lib", { commit: true });
+      yield* nestedRepo(laptop, ".claude/docs/runbooks", { commit: false });
+    }
     const left = yield* handoff.pack({ cwd: laptop, handoffId: "d1", outDir });
     return { ...dirs, left };
   });
@@ -779,6 +796,168 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           yield* sh(laptop, ["ls-tree", "-r", "--name-only", packed.snapshot]),
           [".claude/work/CURRENT.md", "app.ts", "old.ts", "packages/lib.ts"].join("\n"),
         );
+      }),
+    ),
+  );
+
+  it.effect("leaves untracked nested repositories out, with or without a commit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { root, laptop, box, outDir } = yield* repos;
+        yield* writeAt(laptop, "src/keep.ts", "export const keep = 1;\n");
+        yield* nestedRepo(laptop, "vendor/lib", { commit: true });
+        yield* nestedRepo(laptop, "src/scratch", { commit: false });
+        // `.git` is a file here, pointing at a Git directory kept elsewhere.
+        yield* sh(root, [
+          "init",
+          "--quiet",
+          `--separate-git-dir=${path.join(root, "linked.git")}`,
+          path.join(laptop, "linked"),
+        ]);
+        yield* writeAt(laptop, "linked/f.txt", "x\n");
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "nest", outDir });
+
+        assert.deepEqual(packed.leftOut, ["linked", "src/scratch", "vendor/lib"]);
+        assert.equal(
+          yield* sh(laptop, ["ls-tree", "-r", "--name-only", packed.snapshot]),
+          ["app.ts", "old.ts", "src/keep.ts"].join("\n"),
+        );
+        const worktree = path.join(root, "box-worktree");
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "nest",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.deepEqual(yield* status(worktree), ["?? src/"]);
+        assert.equal(yield* readAt(worktree, "src/keep.ts"), "export const keep = 1;\n");
+        for (const left of ["vendor/lib", "src/scratch", "linked"]) {
+          assert.equal(yield* readAt(worktree, `${left}/f.txt`), "<missing>");
+        }
+        // The checkout it left keeps its repositories.
+        assert.equal(yield* readAt(laptop, "vendor/lib/f.txt"), "x\n");
+      }),
+    ),
+  );
+
+  it.effect("still refuses a nested repository the user staged", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        yield* nestedRepo(laptop, "vendor/lib", { commit: true });
+        yield* sh(laptop, ["add", "vendor/lib"]);
+        const refused = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "staged-nested", outDir }),
+        );
+        assert.match(refused.message, /repositories with Git submodules/);
+      }),
+    ),
+  );
+
+  it.effect("carries a dispatch folder's documents and leaves its nested repositories out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        yield* writeAt(laptop, ".git/info/exclude", ".claude/\n");
+        yield* writeAt(laptop, ".claude/docs/d.md", "doc\n");
+        yield* nestedRepo(laptop, ".claude/docs/runbooks", { commit: true });
+        // A folder holding nothing but a repository.
+        yield* nestedRepo(laptop, ".claude/brainstorms/only", { commit: false });
+        // Ignored and not carried: it stays behind like any other machine-local file.
+        yield* nestedRepo(laptop, ".claude/work/cache", { commit: true });
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "docs", outDir });
+
+        assert.deepEqual(packed.leftOut, [".claude/brainstorms/only", ".claude/docs/runbooks"]);
+        assert.equal(
+          yield* sh(laptop, ["ls-tree", "-r", "--name-only", packed.snapshot]),
+          [".claude/docs/d.md", "app.ts", "old.ts"].join("\n"),
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "names left-out repositories from the checkout's root, whatever directory it sits in",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const handoff = yield* HandoffGit.HandoffGit;
+          const { laptop, outDir } = yield* repos;
+          yield* writeAt(laptop, ".git/info/exclude", ".claude/\n");
+          yield* writeAt(laptop, "packages/lib.ts", "export const lib = 1;\n");
+          yield* writeAt(laptop, ".claude/docs/d.md", "doc\n");
+          yield* nestedRepo(laptop, "vendor/lib", { commit: true });
+          yield* nestedRepo(laptop, "packages/inner", { commit: false });
+          yield* nestedRepo(laptop, ".claude/docs/runbooks", { commit: true });
+
+          const packed = yield* handoff.pack({
+            cwd: path.join(laptop, "packages"),
+            handoffId: "sub-nested",
+            outDir,
+          });
+
+          assert.deepEqual(packed.leftOut, [
+            ".claude/docs/runbooks",
+            "packages/inner",
+            "vendor/lib",
+          ]);
+          assert.equal(
+            yield* sh(laptop, ["ls-tree", "-r", "--name-only", packed.snapshot]),
+            [".claude/docs/d.md", "app.ts", "old.ts", "packages/lib.ts"].join("\n"),
+          );
+        }),
+      ),
+  );
+
+  it.effect("excludes a repository whose name has glob characters, and only that one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        yield* nestedRepo(laptop, "lib[1]", { commit: true });
+        yield* nestedRepo(laptop, "star*", { commit: false });
+        yield* writeAt(laptop, "lib1/k.ts", "export const k = 1;\n");
+        yield* writeAt(laptop, "starfish/s.ts", "export const s = 1;\n");
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "glob", outDir });
+
+        assert.deepEqual(packed.leftOut, ["lib[1]", "star*"]);
+        assert.equal(
+          yield* sh(laptop, ["ls-tree", "-r", "--name-only", packed.snapshot]),
+          ["app.ts", "lib1/k.ts", "old.ts", "starfish/s.ts"].join("\n"),
+        );
+      }),
+    ),
+  );
+
+  it.effect("accepts a return to the checkout that still holds the repositories it left out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { laptop, box, root, outDir, left } = yield* leave({ nested: true });
+        assert.deepEqual(left.leftOut, [".claude/docs/runbooks", "vendor/lib"]);
+        const back = yield* workAway({ box, root, outDir, left, commit: true });
+        assert.deepEqual(back.leftOut, []);
+        const vendorHead = yield* sh(path.join(laptop, "vendor/lib"), ["rev-parse", "HEAD"]);
+
+        yield* inPlace(laptop, back);
+
+        assert.equal(yield* sh(laptop, ["rev-parse", "HEAD"]), back.tip);
+        assert.equal(yield* readAt(laptop, "app.ts"), "export const version = 4;\n");
+        assert.equal(yield* readAt(laptop, "vendor/lib/f.txt"), "x\n");
+        assert.equal(yield* readAt(laptop, ".claude/docs/runbooks/f.txt"), "x\n");
+        assert.equal(yield* sh(path.join(laptop, "vendor/lib"), ["rev-parse", "HEAD"]), vendorHead);
+        assert.equal(yield* sh(path.join(laptop, "vendor/lib"), ["status", "--porcelain"]), "");
       }),
     ),
   );
