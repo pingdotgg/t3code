@@ -41,12 +41,15 @@ import {
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import { CodexDriver } from "./CodexDriver.ts";
-import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProviderCredentialStore from "../ProviderCredentialStore.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
+import {
+  CodexAppServerClientFactory,
+  type CodexAppServerClientFactoryShape,
+} from "../../orchestration-v2/Adapters/CodexAdapterV2Support.ts";
 
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-codex-driver-maintenance-",
@@ -56,7 +59,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(PortScanner.layerTest),
   Layer.provideMerge(
-    Layer.mock(CodexAdapterV2.CodexAppServerClientFactory)({
+    Layer.mock(CodexAppServerClientFactory)({
       open: () => Effect.die("Maintenance resolution must not open a Codex session"),
     }),
   ),
@@ -184,9 +187,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const installation = yield* CodexInstallation.CodexInstallation;
         const serverConfig = yield* ServerConfig.ServerConfig;
         const sharedHome = NodePath.join(serverConfig.stateDir, "shared-codex-home");
-        const launches: Array<
-          Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
-        > = [];
+        const launches: Array<Parameters<CodexAppServerClientFactoryShape["open"]>[0]> = [];
 
         let interruptedChecks = 0;
         let failAcquire = false;
@@ -216,8 +217,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
           config: { ...CodexDriver.defaultConfig(), setupMode: "managed", homePath: sharedHome },
         }).pipe(
           Effect.provideService(
-            CodexAdapterV2.CodexAppServerClientFactory,
-            CodexAdapterV2.CodexAppServerClientFactory.of({
+            CodexAppServerClientFactory,
+            CodexAppServerClientFactory.of({
               open: (launch) =>
                 Effect.sync(() => launches.push(launch)).pipe(
                   Effect.andThen(Effect.die("The fixture stops after recording the launch")),
@@ -408,9 +409,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" });
       const sharedHome = NodePath.join(tempDir, "codex home");
       const shadowHome = NodePath.join(tempDir, "codex shadow");
-      const launches: Array<
-        Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
-      > = [];
+      const launches: Array<Parameters<CodexAppServerClientFactoryShape["open"]>[0]> = [];
       const instance = yield* CodexDriver.create({
         instanceId: ProviderInstanceId.make("codex-shadow"),
         displayName: "Codex test",
@@ -424,8 +423,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
         },
       }).pipe(
         Effect.provideService(
-          CodexAdapterV2.CodexAppServerClientFactory,
-          CodexAdapterV2.CodexAppServerClientFactory.of({
+          CodexAppServerClientFactory,
+          CodexAppServerClientFactory.of({
             open: (launch) =>
               Effect.sync(() => launches.push(launch)).pipe(
                 Effect.andThen(Effect.die("The fixture stops after recording the launch")),

@@ -25,6 +25,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import { makeLazyProviderAdapterV2 } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
+  ClaudeAgentSdkQueryRunnerError,
   ClaudeProviderCapabilitiesV2,
   type ClaudeAdapterV2DriverEnv,
 } from "../../orchestration-v2/Adapters/ClaudeAdapterV2Support.ts";
@@ -540,7 +541,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       workspaceRescans: Stream.fromQueue(workspaceRescans),
       // Unreadable settings report no limit; the thread's own notice covers a refused mode.
       runtimeModeLimitsForCwd: (cwd: string) =>
-        Effect.promise(() => import("../../orchestration-v2/Adapters/ClaudeAdapterV2.ts")).pipe(
+        Effect.tryPromise({
+          try: () => import("../../orchestration-v2/Adapters/ClaudeModeAvailability.ts"),
+          catch: (cause) =>
+            new ClaudeAgentSdkQueryRunnerError({ cause, method: "resolveSettings" }),
+        }).pipe(
           Effect.flatMap(({ resolveClaudeModeAvailability }) =>
             resolveClaudeModeAvailability({
               settings: effectiveConfig,

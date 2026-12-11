@@ -354,22 +354,21 @@ export const layerQueryRunner: Layer.Layer<
     const getRunner = Cache.get(cache, "runner");
 
     return ClaudeAgentSdkQueryRunner.of({
+      // The loaded runner owns the `ClaudeAgentSdkQueryRunner.*` spans.
       allocateSessionId: Effect.flatMap(getRunner, (runner) => runner.allocateSessionId),
-      open: Effect.fn("ClaudeAgentSdkQueryRunner.open")(function* (input) {
+      open: Effect.fnUntraced(function* (input) {
         const runner = yield* getRunner;
         return yield* runner.open(input);
       }),
-      forkSession: Effect.fn("ClaudeAgentSdkQueryRunner.forkSession")(function* (input) {
+      forkSession: Effect.fnUntraced(function* (input) {
         const runner = yield* getRunner;
         return yield* runner.forkSession(input);
       }),
-      subagentLaunchToolUseId: Effect.fn("ClaudeAgentSdkQueryRunner.subagentLaunchToolUseId")(
-        function* (input) {
-          const runner = yield* getRunner;
-          return yield* runner.subagentLaunchToolUseId(input);
-        },
-      ),
-      subagentModel: Effect.fn("ClaudeAgentSdkQueryRunner.subagentModel")(function* (input) {
+      subagentLaunchToolUseId: Effect.fnUntraced(function* (input) {
+        const runner = yield* getRunner;
+        return yield* runner.subagentLaunchToolUseId(input);
+      }),
+      subagentModel: Effect.fnUntraced(function* (input) {
         const runner = yield* getRunner;
         return yield* runner.subagentModel(input);
       }),

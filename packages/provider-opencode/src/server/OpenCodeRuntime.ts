@@ -362,7 +362,7 @@ export class OpenCodeRuntime extends Context.Service<
       readonly baseUrl: string;
       readonly directory: string;
       readonly serverPassword?: string;
-    }) => Effect.Effect<OpencodeClient>;
+    }) => Effect.Effect<OpencodeClient, OpenCodeRuntimeError>;
     readonly loadOpenCodeInventory: (
       client: OpencodeClient,
     ) => Effect.Effect<OpenCodeInventory, OpenCodeRuntimeError>;
@@ -593,7 +593,15 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
   const createOpenCodeSdkClient: OpenCodeRuntime["Service"]["createOpenCodeSdkClient"] = Effect.fn(
     "OpenCodeRuntime.createOpenCodeSdkClient",
   )(function* (input) {
-    const { createOpencodeClient } = yield* Effect.promise(() => import("@opencode-ai/sdk/v2"));
+    const { createOpencodeClient } = yield* Effect.tryPromise({
+      try: () => import("@opencode-ai/sdk/v2"),
+      catch: (cause) =>
+        new OpenCodeRuntimeError({
+          operation: "createOpenCodeSdkClient",
+          detail: `Failed to load the OpenCode SDK: ${openCodeRuntimeErrorDetail(cause)}`,
+          cause,
+        }),
+    });
     return createOpencodeClient({
       baseUrl: input.baseUrl,
       directory: input.directory,

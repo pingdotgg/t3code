@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import type * as CodexClient from "effect-codex-app-server/client";
@@ -174,10 +174,17 @@ export const layerAppServerClientFactory: Layer.Layer<
     const portDiscovery = yield* PortScanner.PortDiscovery;
 
     return CodexAppServerClientFactory.of({
-      open: Effect.fn("CodexAdapterV2.open")(function* (input) {
-        const { openCodexAppServerClient } = yield* Effect.promise(
-          () => import("./CodexAdapterV2.ts"),
-        );
+      // `openCodexAppServerClient` owns the `CodexAdapterV2.open` span.
+      open: Effect.fnUntraced(function* (input) {
+        const { openCodexAppServerClient } = yield* Effect.tryPromise({
+          try: () => import("./CodexAdapterV2.ts"),
+          catch: (cause) =>
+            new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver: CODEX_DRIVER_KIND,
+              providerSessionId: input.providerSessionId,
+              cause,
+            }),
+        });
         return yield* openCodexAppServerClient(input).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provideService(ProviderEventLoggers.ProviderEventLoggers, eventLoggers),
