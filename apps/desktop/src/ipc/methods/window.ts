@@ -202,6 +202,8 @@ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
 
 export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
+  // Polled every 3s by the renderer; keep untraced so idle polling does not flood desktop.trace.ndjson.
+  trace: false,
   result: Schema.Array(DesktopEnvironmentBootstrapSchema),
   handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBootstraps")(function* () {
     const pool = yield* DesktopBackendPool.DesktopBackendPool;

@@ -80,8 +80,11 @@ export interface PrimaryEnvironmentTarget {
 
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 
-function getDesktopLocalEnvironmentBootstrap(): DesktopEnvironmentBootstrap | null {
-  const bootstraps = window.desktopBridge?.getLocalEnvironmentBootstraps() ?? [];
+function getDesktopLocalEnvironmentBootstrap(
+  desktopBootstraps?: ReadonlyArray<DesktopEnvironmentBootstrap>,
+): DesktopEnvironmentBootstrap | null {
+  const bootstraps =
+    desktopBootstraps ?? window.desktopBridge?.getLocalEnvironmentBootstraps() ?? [];
   return bootstraps.find((entry) => entry.id === PRIMARY_LOCAL_ENVIRONMENT_ID) ?? null;
 }
 
@@ -238,8 +241,10 @@ function resolveWindowOriginPrimaryTarget(): PrimaryEnvironmentTarget {
   };
 }
 
-function resolveDesktopPrimaryTarget(): PrimaryEnvironmentTarget | null {
-  const desktopBootstrap = getDesktopLocalEnvironmentBootstrap();
+function resolveDesktopPrimaryTarget(
+  desktopBootstraps?: ReadonlyArray<DesktopEnvironmentBootstrap>,
+): PrimaryEnvironmentTarget | null {
+  const desktopBootstrap = getDesktopLocalEnvironmentBootstrap(desktopBootstraps);
   if (!desktopBootstrap) {
     return null;
   }
@@ -292,12 +297,14 @@ export function resolvePrimaryEnvironmentHttpUrl(
 }
 
 /** Null only for desktop with its local environment disabled; other hosts fall back to page origin. */
-export function readPrimaryEnvironmentTarget(): PrimaryEnvironmentTarget | null {
+export function readPrimaryEnvironmentTarget(
+  desktopBootstraps?: ReadonlyArray<DesktopEnvironmentBootstrap>,
+): PrimaryEnvironmentTarget | null {
   if (isLocalEnvironmentDisabled()) {
     return null;
   }
   return (
-    resolveDesktopPrimaryTarget() ??
+    resolveDesktopPrimaryTarget(desktopBootstraps) ??
     resolveConfiguredPrimaryTarget() ??
     resolveWindowOriginPrimaryTarget()
   );

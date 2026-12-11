@@ -613,6 +613,23 @@ export type PrimaryEnvironmentTargetRead =
       readonly cause: unknown;
     };
 
+type DesktopBootstrapsSnapshotRead =
+  | { readonly _tag: "None" }
+  | { readonly _tag: "Success"; readonly bootstraps: ReadonlyArray<DesktopEnvironmentBootstrap> }
+  | { readonly _tag: "Failure"; readonly cause: unknown };
+
+function readDesktopBootstrapsOnce(): DesktopBootstrapsSnapshotRead {
+  const desktopBridge = window.desktopBridge;
+  if (desktopBridge === undefined) {
+    return { _tag: "None" };
+  }
+  try {
+    return { _tag: "Success", bootstraps: desktopBridge.getLocalEnvironmentBootstraps() };
+  } catch (cause) {
+    return { _tag: "Failure", cause };
+  }
+}
+
 function readPrimaryEnvironmentTargetResult(
   readTarget: () => PrimaryEnvironmentTarget | null = readPrimaryEnvironmentTarget,
 ): PrimaryEnvironmentTargetRead {
@@ -723,7 +740,19 @@ const layerPlatformConnectionSource = Layer.effect(
       const next = new Map<string, CachedPlatformRegistration>();
       const registrations: Array<PlatformConnectionRegistration> = [];
 
-      const primaryTopologyRead = readPrimaryEnvironmentTargetResult();
+      // Read the synchronous desktop IPC once per poll tick for both primary and secondary checks.
+      const desktopBootstrapsRead = readDesktopBootstrapsOnce();
+
+      const primaryTopologyRead: PrimaryEnvironmentTargetRead =
+        desktopBootstrapsRead._tag === "Failure"
+          ? { _tag: "Failure", cause: desktopBootstrapsRead.cause }
+          : readPrimaryEnvironmentTargetResult(() =>
+              readPrimaryEnvironmentTarget(
+                desktopBootstrapsRead._tag === "Success"
+                  ? desktopBootstrapsRead.bootstraps
+                  : undefined,
+              ),
+            );
       const retainedPrimary = primaryRegistrationToRetainAfterTopologyRead(
         previous,
         primaryTopologyRead,
@@ -762,7 +791,14 @@ const layerPlatformConnectionSource = Layer.effect(
         }
       }
 
-      const topologyRead = readDesktopSecondaryBootstrapsResult();
+      const topologyRead: DesktopSecondaryBootstrapsRead =
+        desktopBootstrapsRead._tag === "Failure"
+          ? { _tag: "Failure", cause: desktopBootstrapsRead.cause }
+          : readDesktopSecondaryBootstrapsResult(
+              desktopBootstrapsRead._tag === "Success"
+                ? desktopBootstrapsRead.bootstraps
+                : undefined,
+            );
       for (const [id, cached] of secondaryRegistrationsToRetainAfterTopologyRead(
         previous,
         topologyRead,
