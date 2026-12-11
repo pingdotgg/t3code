@@ -3078,6 +3078,97 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("starts a wake's work clock fresh once the thread went idle before it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("runtime-layer-idle-wake-thread");
+      const messageId = (key: string) => MessageId.make(`runtime-layer-idle-wake-${key}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-idle-wake-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-layer-idle-wake-project"),
+        title: "Idle wake",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const runFor = (key: string) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) => {
+          const run = runs.find((candidate) => candidate.userMessageId === messageId(key));
+          assert.isDefined(run);
+          return run;
+        });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-idle-wake-prompt"),
+        threadId,
+        messageId: messageId("prompt"),
+        text: "prompt",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      // The prompt ran two hours ago and finished; the thread has been idle since.
+      const now = yield* DateTime.now;
+      const promptStartedAt = DateTime.subtract(now, { hours: 2 });
+      const prompt = yield* runFor("prompt");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("runtime-layer-idle-wake-prompt-completed"),
+            type: "run.updated",
+            threadId,
+            runId: prompt.id,
+            ...(prompt.rootNodeId === null ? {} : { nodeId: prompt.rootNodeId }),
+            providerInstanceId: prompt.providerInstanceId,
+            occurredAt: promptStartedAt,
+            payload: {
+              ...prompt,
+              status: "completed",
+              startedAt: promptStartedAt,
+              completedAt: DateTime.add(promptStartedAt, { seconds: 20 }),
+            },
+          },
+        ],
+      });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "provider",
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "updated",
+          summary: "Background activity updated",
+        },
+        commandId: CommandId.make("runtime-layer-idle-wake-wake"),
+        threadId,
+        messageId: messageId("wake"),
+        text: "wake",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const wake = yield* runFor("wake");
+      assert.equal(wake.status, "starting");
+      const workStartedAt = wake.workStartedAt;
+      // A wake on an idle thread is new work, not a continuation of the prompt.
+      assert.notEqual(
+        workStartedAt === undefined ? undefined : DateTime.toEpochMillis(workStartedAt),
+        DateTime.toEpochMillis(promptStartedAt),
+      );
+    }),
+  );
+
   it.effect("applies lifecycle commands idempotently and emits archive/removal shell deltas", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
