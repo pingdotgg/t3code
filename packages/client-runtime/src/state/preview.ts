@@ -65,11 +65,20 @@ export function createPreviewEnvironmentAtoms<R, E>(
     label: "environment-data:preview:external-browser-events",
     tag: WS_METHODS.subscribeExternalBrowserEvents,
   });
+  const externalBrowserBindThread = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:preview:external-browser-bind-thread",
+    tag: WS_METHODS.externalBrowserBindThread,
+  });
+  // The server gives what the user's browsers have open only to a client that may operate
+  // previews, the scope binding a thread needs, so any other client does not subscribe.
   const externalBrowserSnapshot = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make(
-      (get) =>
-        AsyncResult.getOrElse(get(externalBrowserEvents({ environmentId, input: {} })), () => null)
-          ?.snapshot ?? null,
+    Atom.make((get) =>
+      get(externalBrowserBindThread.permissionAtom(environmentId))
+        ? (AsyncResult.getOrElse(
+            get(externalBrowserEvents({ environmentId, input: {} })),
+            () => null,
+          )?.snapshot ?? null)
+        : null,
     ),
   );
   const lifecycleConcurrency = {
@@ -163,10 +172,7 @@ export function createPreviewEnvironmentAtoms<R, E>(
     }),
     externalBrowserSnapshot: (environmentId: EnvironmentId | null) =>
       environmentId === null ? idleExternalBrowserSnapshot : externalBrowserSnapshot(environmentId),
-    externalBrowserBindThread: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:preview:external-browser-bind-thread",
-      tag: WS_METHODS.externalBrowserBindThread,
-    }),
+    externalBrowserBindThread,
     externalBrowserResolveOriginApproval: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:external-browser-resolve-origin-approval",
       tag: WS_METHODS.externalBrowserResolveOriginApproval,
