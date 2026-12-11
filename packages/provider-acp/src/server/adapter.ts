@@ -467,6 +467,21 @@ type AcpPromptOutcomeCheck = (
   options?: { readonly retired?: boolean },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
+const supportsSharedAcpSteering = Schema.is(
+  Schema.Struct({ steering: Schema.Struct({ supported: Schema.Literal(true) }) }),
+);
+const isSharedSteerInjected = Schema.is(
+  Schema.Struct({
+    outcome: Schema.Literal("injected"),
+  }),
+);
+const isSharedSteerPromptRequired = Schema.is(
+  Schema.Struct({
+    outcome: Schema.Literal("promptRequired"),
+    reason: Schema.Literal("noRunningTurn"),
+  }),
+);
+
 export interface AcpApprovalPresentation {
   readonly requestKind?: ProviderRequestKind;
   readonly prompt?: string;
@@ -480,6 +495,12 @@ export interface AcpAdapterV2Flavor {
     readonly promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
   }) => Effect.Effect<ReadonlyArray<EffectAcpSchema.ContentBlock>, EffectAcpErrors.AcpError>;
   readonly promptFailure?: (cause: unknown) => OrchestrationV2ProviderFailure;
+  /**
+   * Negotiate the pre-standard `_session/steering` extension advertised in `_meta.steering`.
+   * Requires the host-owned `promptRequired` fallback: the original prompt owns completion.
+   * https://github.com/agentclientprotocol/codex-acp/blob/c2fa0a4225df83c690daeff03b7834e93af54914/docs/steering.md
+   */
+  readonly sharedSteering?: boolean;
   /** The flavor's runtime refuses a version the policy rates broken when it starts. */
   readonly checksVersionAtHandshake?: boolean;
   /**
@@ -10280,8 +10301,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         rememberTerminalEnvironment(started.sessionId, yield* readMcpContext(input.threadId));
         yield* runtime.drainEvents;
         const steersWithPrompt = flavor.steersWithPrompt?.(started.initializeResult) === true;
+        const sharedSteering =
+          flavor.sharedSteering === true &&
+          flavor.steering === undefined &&
+          !steersWithPrompt &&
+          supportsSharedAcpSteering(started.initializeResult._meta);
+        const baseCapabilities = yield* readCapabilities;
         const capabilities = negotiatedCapabilities(
-          yield* readCapabilities,
+          sharedSteering
+            ? {
+                ...baseCapabilities,
+                turns: {
+                  ...baseCapabilities.turns,
+                  supportsActiveSteering: true,
+                  activeSteeringInterruptsTools: false,
+                  activeSteeringAcceptsAttachments:
+                    started.initializeResult.agentCapabilities?.promptCapabilities?.image === true,
+                  supportsSteeringByInterruptRestart: false,
+                },
+              }
+            : baseCapabilities,
           started,
           flavor.modelOptionArrivesLate === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
@@ -13218,9 +13257,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const steering = flavor.steering;
               // A text-only steer leaves attachments to the orchestrator's restart.
               if (
-                steering === undefined ||
+                (!sharedSteering && steering === undefined) ||
                 (turnInput.message.attachments.length > 0 &&
-                  flavor.capabilities.turns.activeSteeringAcceptsAttachments === false)
+                  capabilities.turns.activeSteeringAcceptsAttachments === false)
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerRunUnsupportedError({
                   driver,
@@ -13233,6 +13272,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 context.finalized ||
                 context.providerTurnId !== turnInput.providerTurnId
               ) {
+                if (sharedSteering) {
+                  return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                    driver,
+                    providerThreadId: turnInput.providerThread.id,
+                    providerTurnId: turnInput.providerTurnId,
+                  });
+                }
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver,
                   detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
@@ -13272,12 +13318,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : appContextEntries.map(formatAcpAppContextEntry).join("\n");
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
-              const steerId = yield* steering.send(
-                runtime,
-                context.nativeThreadId,
-                steerText,
-                images,
-              );
+              let steerId: string | undefined;
+              if (sharedSteering) {
+                const response = yield* runtime.request("_session/steering", {
+                  sessionId: context.nativeThreadId,
+                  prompt: [{ type: "text", text: steerText }, ...images],
+                  _meta: { steering: { idleBehavior: "promptRequired" } },
+                });
+                if (isSharedSteerPromptRequired(response)) {
+                  return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                    driver,
+                    providerThreadId: turnInput.providerThread.id,
+                    providerTurnId: turnInput.providerTurnId,
+                  });
+                }
+                if (!isSharedSteerInjected(response)) {
+                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver,
+                    detail: "Agent returned an unexpected shared ACP steering outcome.",
+                  });
+                }
+              } else {
+                steerId = yield* steering!.send(runtime, context.nativeThreadId, steerText, images);
+              }
               let steerConfirmed = true;
               if (steerId !== undefined) {
                 const injected = steerInjection(steerId);
@@ -13320,7 +13383,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerRunUnsupportedError"
+                  cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,

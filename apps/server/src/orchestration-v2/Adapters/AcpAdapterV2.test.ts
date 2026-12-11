@@ -10505,6 +10505,198 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live.each([
+    "injected",
+    "promptRequired",
+    "failed",
+    "rpcError",
+    "unadvertised",
+    "disabled",
+    "native",
+  ] as const)(
+    "negotiates shared ACP steering without cancelling the original prompt (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-shared-steering");
+        const threadId = ThreadId.make("thread-acp-shared-steering");
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const firstStarted = yield* Deferred.make<void>();
+        const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const sent: Array<{ method: string; payload: unknown }> = [];
+        let promptCount = 0;
+        let cancelCount = 0;
+        let nativeSteerCount = 0;
+        const usesSharedSteering = !["unadvertised", "disabled", "native"].includes(outcome);
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            sharedSteering: outcome !== "disabled",
+            ...(outcome === "native"
+              ? {
+                  steering: {
+                    send: () =>
+                      Effect.sync(() => {
+                        nativeSteerCount++;
+                        return undefined;
+                      }),
+                  },
+                }
+              : {}),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                start: () =>
+                  runtime.start().pipe(
+                    Effect.map((started) => ({
+                      ...started,
+                      initializeResult: {
+                        ...started.initializeResult,
+                        _meta: outcome === "unadvertised" ? {} : { steering: { supported: true } },
+                      },
+                    })),
+                  ),
+                prompt: (_payload, options) =>
+                  Effect.gen(function* () {
+                    promptCount++;
+                    if (options?.dispatched) yield* Deferred.succeed(options.dispatched, undefined);
+                    yield* Deferred.succeed(firstStarted, undefined);
+                    return yield* Deferred.await(firstGate);
+                  }),
+                request: (method, payload) =>
+                  Effect.suspend(() => {
+                    sent.push({ method, payload });
+                    return outcome === "rpcError"
+                      ? Effect.fail(
+                          new EffectAcpErrors.AcpRequestError({
+                            code: -32603,
+                            errorMessage: "Steering rejected",
+                          }),
+                        )
+                      : Effect.succeed(
+                          outcome === "promptRequired"
+                            ? { outcome, reason: "noRunningTurn" }
+                            : { outcome },
+                        );
+                  }),
+                cancel: Effect.sync(() => {
+                  cancelCount++;
+                }).pipe(Effect.andThen(runtime.cancel)),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-shared-steering"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const turns = runtime.providerSession.capabilities.turns;
+        if (usesSharedSteering) {
+          assert.isTrue(turns.supportsActiveSteering);
+          assert.isFalse(turns.activeSteeringInterruptsTools);
+          assert.isFalse(turns.supportsSteeringByInterruptRestart);
+        } else {
+          assert.equal(
+            turns.supportsActiveSteering,
+            AcpProviderCapabilitiesV2.turns.supportsActiveSteering,
+          );
+          assert.equal(
+            turns.supportsSteeringByInterruptRestart,
+            AcpProviderCapabilitiesV2.turns.supportsSteeringByInterruptRestart,
+          );
+        }
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const sessionId = providerThread.nativeThreadRef?.nativeId;
+        if (sessionId == null) return assert.fail("expected native session id");
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "Start",
+          }),
+        );
+        yield* Deferred.await(firstStarted);
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, `${sessionId}:turn:1`),
+        });
+        const result = yield* runtime
+          .steerTurn({
+            threadId,
+            runId: RunId.make(`run:${threadId}:1`),
+            providerThread,
+            providerTurnId,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("shared-steer-1"),
+              text: "Adjust the plan",
+              attachments: [],
+            },
+          })
+          .pipe(Effect.exit);
+        assert.deepEqual(
+          sent,
+          usesSharedSteering
+            ? [
+                {
+                  method: "_session/steering",
+                  payload: {
+                    sessionId,
+                    prompt: [{ type: "text", text: "Adjust the plan" }],
+                    _meta: { steering: { idleBehavior: "promptRequired" } },
+                  },
+                },
+              ]
+            : [],
+        );
+        assert.equal(nativeSteerCount, outcome === "native" ? 1 : 0);
+        assert.equal(promptCount, 1);
+        assert.equal(cancelCount, 0);
+        assert.isFalse(yield* Deferred.isDone(firstGate));
+        if (outcome === "injected" || outcome === "native") {
+          assert.isTrue(Exit.isSuccess(result));
+        } else {
+          assert.isTrue(Exit.isFailure(result));
+          if (Exit.isFailure(result))
+            assert.include(
+              JSON.stringify(result.cause),
+              outcome === "promptRequired"
+                ? "ProviderAdapterSteerDeclinedError"
+                : outcome === "unadvertised" || outcome === "disabled"
+                  ? "ProviderAdapterSteerRunUnsupportedError"
+                  : "ProviderAdapterSteerRunError",
+            );
+        }
+        yield* Deferred.succeed(firstGate, { stopReason: "end_turn" });
+        const terminal = yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        );
+        assert.equal(Option.getOrThrow(terminal).status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live.each(["refused", "stopped"] as const)(
     "marks a prompt steer with the flavor's _meta and resends it plain unless stopped (%s)",
     (outcome) =>
