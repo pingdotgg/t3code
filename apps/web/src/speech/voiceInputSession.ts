@@ -46,7 +46,7 @@ type DraftInput = {
 
 /** What a recording needs from its editor, read once when it starts. */
 export type VoiceRecordingContext = {
-  readonly environmentId: EnvironmentId;
+  readonly environmentId: EnvironmentId | null;
   readonly projectName: string | null;
   readonly projectWords: SpeechCustomWords;
   readonly clientSettings: ClientSettings;

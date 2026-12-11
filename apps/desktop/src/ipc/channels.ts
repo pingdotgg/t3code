@@ -163,3 +163,7 @@ export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
 export const IS_CUSTOM_FRONTEND_CHANNEL = "desktop:is-custom-frontend";
 export const RESTORE_BUNDLED_FRONTEND_CHANNEL = "desktop:restore-bundled-frontend";
 export const CHOOSE_CUSTOM_FRONTEND_CHANNEL = "desktop:choose-custom-frontend";
+
+export const GLOBAL_DICTATION_ENABLE = "desktop:global-dictation-enable";
+export const GLOBAL_DICTATION_FINISH = "desktop:global-dictation-finish";
+export const GLOBAL_DICTATION_EVENT = "desktop:global-dictation-event";

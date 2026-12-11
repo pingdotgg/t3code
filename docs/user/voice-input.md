@@ -27,6 +27,12 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 
+### Dictate in other Mac apps
+
+Choose your transcription destination in **Settings → Voice**, then open **Advanced** and enable **Dictate in other Mac apps**. Allow T3 under **Accessibility** and **Input Monitoring** in macOS **System Settings → Privacy & Security**. If you grant access after enabling the switch, restart T3.
+
+Keep T3 open, click a text field in another app, hold **Right Option** and speak. Release it and keep the field focused while T3 transcribes. T3 inserts the result through macOS Accessibility. This works in fields that expose writable selected text, such as a TextEdit document. Password fields are excluded.
+
 ## Improve recognition and cleanup
 
 - **Language & translation**: Pick a language or **Auto** (plus **Translate to English** where supported).
