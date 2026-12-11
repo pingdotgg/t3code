@@ -843,6 +843,15 @@ describe("PreviewManager", () => {
         expect(focus).toHaveBeenCalledOnce();
         expect(send).toHaveBeenCalledTimes(2);
         send.mockClear();
+        focus.mockClear();
+        yield* manager.setForwardedShortcuts([
+          { command: "thread.copyReference", shortcut: parseKeybindingShortcut("mod+shift+c")! },
+        ]);
+        beforeInput({ preventDefault } as never, { ...key, key: "C", shift: true } as never);
+        expect(focus).toHaveBeenCalledOnce();
+        expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "thread.copyReference");
+        expect(focus.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[0]!);
+        send.mockClear();
         yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
 
         Object.assign(newer.webContents, { focusedFrame: null });
@@ -1226,7 +1235,7 @@ describe("PreviewManager", () => {
     const sendCommand = vi.fn<(method: string, params?: unknown) => Promise<unknown>>(
       async () => undefined,
     );
-    const detachListeners = new Set<() => void>();
+    const detachListeners = new Set<(event: unknown, reason?: string) => void>();
     let chromiumDetaches = 0;
     let destroyed = false;
     const wc = {
@@ -1259,19 +1268,19 @@ describe("PreviewManager", () => {
         attach,
         detach,
         sendCommand,
-        on: (event: string, listener: () => void) => {
+        on: (event: string, listener: (event: unknown, reason?: string) => void) => {
           if (event === "detach") detachListeners.add(listener);
         },
-        off: (event: string, listener: () => void) => {
+        off: (event: string, listener: (event: unknown, reason?: string) => void) => {
           if (event === "detach") detachListeners.delete(listener);
         },
       },
     };
-    /** Chromium dropping the debugger without a detach() call. */
-    const chromiumDetach = () => {
+    /** Chromium dropping the debugger without a detach() call (Electron emits "target closed"). */
+    const chromiumDetach = (reason = "target closed") => {
       chromiumDetaches += 1;
       // Snapshot like an EventEmitter, so a listener added during emit waits for the next one.
-      for (const listener of Array.from(detachListeners)) listener();
+      for (const listener of Array.from(detachListeners)) listener({}, reason);
     };
     return {
       wc: wc as unknown as Electron.WebContents,
@@ -1279,6 +1288,7 @@ describe("PreviewManager", () => {
       detach,
       sendCommand,
       chromiumDetach,
+      detachListenerCount: () => detachListeners.size,
       destroy: () => {
         destroyed = true;
         listeners.get("destroyed")?.();
@@ -1286,22 +1296,31 @@ describe("PreviewManager", () => {
     };
   };
 
-  effectIt.effect("reattaches a debugger that Chromium dropped on its own", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const guest = makeAttachingGuest(48);
-        fromId.mockReturnValue(guest.wc);
-        yield* manager.createTab("tab_detached");
-        yield* manager.registerWebview("tab_detached", 48);
-        yield* Effect.yieldNow;
-        expect(guest.attach).toHaveBeenCalledTimes(1);
+  effectIt.effect(
+    "releases a Chromium-detached debugger session without reattaching before destroy",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const guest = makeAttachingGuest(48);
+          fromId.mockReturnValue(guest.wc);
+          yield* manager.createTab("tab_detached");
+          yield* manager.registerWebview("tab_detached", 48);
+          yield* Effect.yieldNow;
+          expect(guest.attach).toHaveBeenCalledTimes(1);
+          expect(guest.detachListenerCount()).toBe(1);
 
-        guest.chromiumDetach();
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-        expect(guest.attach).toHaveBeenCalledTimes(2);
-      }),
-    ),
+          guest.chromiumDetach("target closed");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(guest.attach).toHaveBeenCalledTimes(1);
+          expect(guest.detach).not.toHaveBeenCalled();
+          expect(guest.detachListenerCount()).toBe(0);
+
+          guest.destroy();
+          yield* Effect.yieldNow;
+          expect(guest.attach).toHaveBeenCalledTimes(1);
+        }),
+      ),
   );
 
   effectIt.effect("captures final pixels after warmup fails and paint readiness settles", () =>
