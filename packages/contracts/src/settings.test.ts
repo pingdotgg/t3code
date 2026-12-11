@@ -12,7 +12,6 @@ import {
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
-  globalIdleCompaction,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -157,27 +156,6 @@ describe("resolveIdleCompaction", () => {
     );
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claude_personal"))).toBe("off");
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claudeAgent"))).toBe("off");
-  });
-
-  it("reads legacy compactIdleThreads values and defaults to beforeCacheExpires", () => {
-    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: true }))).toBe(
-      "beforeCacheExpires",
-    );
-    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: false }))).toBe(
-      "onReturn",
-    );
-    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: "off" }))).toBe("off");
-    expect(globalIdleCompaction(decodeServerSettings({}))).toBe("beforeCacheExpires");
-  });
-
-  it("defaults new setups to auto runtime mode and opt-out telemetry enabled", () => {
-    const defaults = decodeServerSettings({});
-    expect(defaults.defaultRuntimeMode).toBe("auto");
-    expect(defaults.telemetryEnabled).toBe(true);
-    expect(decodeServerSettings({ defaultRuntimeMode: "full-access" }).defaultRuntimeMode).toBe(
-      "full-access",
-    );
-    expect(decodeServerSettings({ telemetryEnabled: false }).telemetryEnabled).toBe(false);
   });
 
   it("keeps the legacy switch a boolean, as shipped clients decode it", () => {

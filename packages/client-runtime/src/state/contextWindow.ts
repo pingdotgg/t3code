@@ -18,15 +18,8 @@ import * as DateTime from "effect/DateTime";
 import { resolvePendingHandoff } from "../handoff.ts";
 import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 
-// Fallback TTL: Claude's 1h cache plus slack; other eligible drivers use a 5m cache window.
+// Fallback TTL: Claude's 1h cache plus slack.
 const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
-const DEFAULT_RESUME_COMPACTION_FALLBACK_MS = 5 * 60_000;
-const RESUME_COMPACTION_DRIVERS: ReadonlySet<string> = new Set([
-  "claudeAgent",
-  "codex",
-  "opencode",
-  "antigravity",
-]);
 
 // A typed `/compact`, with or without instructions, is already the compaction. Queueing a
 // bare one ahead of it would run an uninstructed compaction first and charge for two.
@@ -289,8 +282,7 @@ export function shouldOfferResumeCompaction(input: {
   readonly now: string;
 }): boolean {
   if (
-    input.provider == null ||
-    !RESUME_COMPACTION_DRIVERS.has(input.provider) ||
+    input.provider !== "claudeAgent" ||
     (input.usedTokens ?? 0) < COMPACTION_SUGGESTION_MIN_TOKENS
   ) {
     return false;
@@ -298,14 +290,10 @@ export function shouldOfferResumeCompaction(input: {
 
   const updatedAt = Date.parse(input.updatedAt ?? "");
   const now = Date.parse(input.now);
-  const fallbackMs =
-    input.provider === "claudeAgent"
-      ? CLAUDE_RESUME_COMPACTION_FALLBACK_MS
-      : DEFAULT_RESUME_COMPACTION_FALLBACK_MS;
   return (
     Number.isFinite(updatedAt) &&
     Number.isFinite(now) &&
-    now - updatedAt >= (input.promptCacheTtlMs ?? fallbackMs)
+    now - updatedAt >= (input.promptCacheTtlMs ?? CLAUDE_RESUME_COMPACTION_FALLBACK_MS)
   );
 }
 

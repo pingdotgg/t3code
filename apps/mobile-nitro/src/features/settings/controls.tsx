@@ -168,55 +168,14 @@ export function Switch(props: {
   );
 }
 
-/**
- * A row with a drawn switch. `mixed` shows a tappable mixed-value pill unless disabled; `null`
- * without `mixed` stays disabled while a value is still loading.
- */
+/** A row with a drawn switch. `null` reads as mixed or unknown. */
 export function ToggleRow(props: {
   readonly title: string;
   readonly description?: string;
   readonly value: boolean | null;
-  readonly mixed?: boolean;
   readonly disabled?: boolean;
   readonly onChange: (value: boolean) => void;
 }) {
-  const theme = useTheme();
-  const m = useMessages();
-  const [picked, setPicked] = useState(false);
-  if (props.mixed === true) {
-    const disabled = props.disabled === true;
-    const pick = () => {
-      const next = !picked;
-      setPicked(next);
-      props.onChange(next);
-    };
-    const pill = (
-      <View
-        layout={{
-          paddingLeft: 12,
-          paddingRight: 12,
-          paddingTop: 6,
-          paddingBottom: 6,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-        style={{ background: theme.subtle, cornerRadius: 999, opacity: disabled ? 0.5 : 1 }}
-      >
-        <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-          {m(picked ? msg("Mixed · Set off") : msg("Mixed · Set on"))}
-        </Text>
-      </View>
-    );
-    const body = (
-      <RowBody
-        title={props.title}
-        {...(props.description === undefined ? {} : { description: props.description })}
-        disabled={disabled}
-        trailing={pill}
-      />
-    );
-    return disabled ? body : <Pressable onPress={pick}>{body}</Pressable>;
-  }
   const on = props.value === true;
   const disabled = props.disabled === true || props.value === null;
   const body = (

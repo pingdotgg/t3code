@@ -825,7 +825,6 @@ export const IDLE_COMPACTION_MODES = [
 ] as const;
 export const IdleCompactionMode = Schema.Literals(IDLE_COMPACTION_MODES.map((mode) => mode.value));
 export type IdleCompactionMode = typeof IdleCompactionMode.Type;
-const DEFAULT_IDLE_COMPACTION_MODE: IdleCompactionMode = "beforeCacheExpires";
 
 // Shipped clients reject the whole server config unless `compactIdleThreads` is boolean.
 // Keep the mode in `idleCompaction`, but accept strings from older servers.
@@ -2047,15 +2046,13 @@ const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 type IdleCompactionSettings = Pick<ServerSettings, "compactIdleThreads" | "idleCompaction">;
 
 /** The environment-wide idle compaction mode, from whichever field the settings carry. */
-export const globalIdleCompaction = (
-  settings: Partial<IdleCompactionSettings>,
-): IdleCompactionMode =>
+export const globalIdleCompaction = (settings: IdleCompactionSettings): IdleCompactionMode =>
   settings.idleCompaction ??
   (typeof settings.compactIdleThreads === "string"
     ? settings.compactIdleThreads
-    : settings.compactIdleThreads === false
-      ? "onReturn"
-      : DEFAULT_IDLE_COMPACTION_MODE);
+    : settings.compactIdleThreads
+      ? "beforeCacheExpires"
+      : "onReturn");
 
 /** Sets the mode, and the legacy switch shipped clients still read alongside it. */
 export const withIdleCompaction = <S extends IdleCompactionSettings>(

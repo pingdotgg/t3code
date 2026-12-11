@@ -2765,9 +2765,6 @@
   "5289ecdc32c9f73d": "Affiche la réponse quand l’agent a terminé.",
   "edb858c509e59378": "Paragraphes terminés",
   "4049cded13bd35e9": "Affiche chaque paragraphe ou bloc de code dès qu’il est complet.",
-  "0c4adbe4afe90272": "Compacter automatiquement les fils inactifs de plus de 200 000 tokens sur les fournisseurs pris en charge avant l’expiration des caches de prompt.",
-  "8be2688d88f63393": "Compacter les longs fils inactifs avant d’envoyer votre prochain message.",
-  "34b869cb44a17a8b": "Ne pas compacter automatiquement les fils inactifs.",
   "daf7725a67ee91fe": "Utilise le t3.json du dépôt, ou initialise de façon récursive.",
   "4f2415e4e64f745b": "Récursif",
   "ce56f2b3158d3b23": "Initialise aussi les sous-modules imbriqués.",
@@ -2817,10 +2814,6 @@
   "1a4a8e845b1c3a17": "Sélectionnez un projet qui a un checkout dans un environnement connecté.",
   "fcfd9931dae568c4": "Connectez un environnement pour modifier ses paramètres.",
   "7baeba88b961ec4c": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
-  "9edee67d23ee10a7": "Envoyer des statistiques anonymes d’utilisation du produit pour aider à améliorer T3 Code. N’inclut jamais les prompts, les chemins de fichiers ni les identifiants.",
-  "408c27891222a45e": [["organization"], " a désactivé les données d’utilisation du produit."],
-  "cee79c192589647e": ["Désactivé par ", ["envVar"], " dans l’environnement du serveur."],
-  "917a4fde1c0f4874": "Mettez à jour les anciens serveurs pour enregistrer ce paramètre.",
   "5f4e3704eb9ccb53": [
     "Cette connexion peut afficher les paramètres de ",
     ["environment"],
@@ -2839,7 +2832,6 @@
   "080216bcb7953282": "Navigateur d’aperçu",
   "cc274ca68179cb42": "Accès des agents au navigateur",
   "f10b70ce3d236ea6": "Autorise les agents à utiliser le navigateur d’aperçu intégré.",
-  "7fd508716da071e1": "Compacter les fils inactifs",
   "053874d81eaeaa89": "Limites d’utilisation",
   "0b9bf3c26e587da8": "Reprendre après les limites d’utilisation",
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",
@@ -2869,8 +2861,6 @@
   "1a4c5a5a50fc2363": "Nouveaux worktrees",
   "cddc988a3dec56bf": "Utilise le dernier commit de la branche distante suivie par la branche de base, même si son nom diffère. Sinon, utilise la branche du même nom sur origin. Utilise votre branche locale si cette branche distante n’existe pas.",
   "c6cf90f7bf8cd51f": "Sous-modules des worktrees",
-  "499860ca38e0c4e4": "Confidentialité",
-  "3484d82b65f2022d": "Analyse du produit",
   "ce7cbc4e256df670": "Mises à jour du serveur et des fournisseurs",
   "474db3fce8eb73f9": "Mises à jour",
   "09f80834666668e9": "Vérifier les mises à jour des fournisseurs",
@@ -2964,9 +2954,6 @@
   "be92b27f88d00bca": "affichage progressif des réponses",
   "1bc077d73c9484de": "accès au navigateur",
   "9ee8326c8132871d": "clôture automatique",
-  "e859fa868402c235": "compacter les fils inactifs",
-  "979febad762ce916": "compactage inactif",
-  "64826fe2e30d3932": "cache de prompt",
   "e3e59889b55da4b1": "automatisations",
   "d1b6ae22b856c2b1": "planification",
   "2a2660f4ff5ab85f": "récurrent",
@@ -2992,8 +2979,6 @@
   "231fe0fdc5cf87a1": "redémarrer",
   "75ae5b22718a4133": "gérer les environnements",
   "1c6dd8b2bd4bc368": "garder éveillé",
-  "c6efdd70bb2f5269": "analyse du produit",
-  "54e750da52eb3017": "télémétrie",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "bêta",
   "90e1ef609e516583": "environnements associés",
@@ -3008,8 +2993,6 @@
   "e0ab8426cc7201cd": "connection traces",
   "73672a131f583005": "mentions légales",
   "fcb54082db0cc3b1": "confidentialité",
-  "10b7b33be4f1d446": "données d’utilisation",
-  "4206e660b41fff61": "désactiver",
   "d6707b91ee1c9dbe": "conditions",
   "580025218a9dbc7d": "licences open source",
   "3da73251e71a30f9": "Archives",
@@ -3312,8 +3295,6 @@
     " avec lequel ce compte est connecté."
   ],
   "5b811fe10c8da6b8": "Pas encore disponible",
-  "2e35cccc2cbb9a4c": "Mixte · Désactiver",
-  "fc6bbc6194054549": "Mixte · Activer",
   "fc230b458d2e6847": ["Aucune version ", ["channel"], " trouvée."],
   "eef2e73fa6620cea": "fixé par le fork Markdown",
   "5da8957fc626070a": ["intégré dans ", ["module"]],
@@ -14163,13 +14144,9 @@
     " % utilisé à ce stade"
   ],
   "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en cours"],
-        "other": [["count"], " en cours"]
-      }
-    ]
-  ]
+    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
+  ],
+  "205170ce4c2db7af": "Envoyer des données d’utilisation pseudonymes pour aider à améliorer T3 Code.",
+  "3484d82b65f2022d": "Analyse du produit",
+  "c6efdd70bb2f5269": "analyse du produit"
 }

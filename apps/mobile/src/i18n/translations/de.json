@@ -2718,9 +2718,6 @@
   "5289ecdc32c9f73d": "Die Antwort anzeigen, wenn der Agent fertig ist.",
   "edb858c509e59378": "Fertige Absätze",
   "4049cded13bd35e9": "Jeden Absatz oder Codeblock anzeigen, sobald er vollständig ist.",
-  "0c4adbe4afe90272": "Inaktive Threads über 200.000 Tokens bei unterstützten Anbietern automatisch komprimieren, bevor Prompt-Caches ablaufen.",
-  "8be2688d88f63393": "Große inaktive Threads vor dem Senden deiner nächsten Nachricht komprimieren.",
-  "34b869cb44a17a8b": "Inaktive Threads nicht automatisch komprimieren.",
   "daf7725a67ee91fe": "Die t3.json des Repositorys verwenden oder rekursiv initialisieren.",
   "4f2415e4e64f745b": "Rekursiv",
   "ce56f2b3158d3b23": "Auch verschachtelte Submodule initialisieren.",
@@ -2770,10 +2767,6 @@
   "1a4a8e845b1c3a17": "Wähle ein Projekt mit einem Checkout in einer verbundenen Umgebung.",
   "fcfd9931dae568c4": "Verbinde eine Umgebung, um ihre Einstellungen zu ändern.",
   "7baeba88b961ec4c": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
-  "9edee67d23ee10a7": "Anonyme Produktnutzungsmetriken senden, um T3 Code zu verbessern. Enthält niemals Prompts, Dateipfade oder Anmeldedaten.",
-  "408c27891222a45e": [["organization"], " hat Produktnutzungsdaten deaktiviert."],
-  "cee79c192589647e": ["Durch ", ["envVar"], " in der Serverumgebung deaktiviert."],
-  "917a4fde1c0f4874": "Aktualisiere ältere Server, um diese Einstellung zu speichern.",
   "5f4e3704eb9ccb53": [
     "Diese Verbindung kann die Einstellungen von ",
     ["environment"],
@@ -2792,7 +2785,6 @@
   "080216bcb7953282": "Vorschau-Browser",
   "cc274ca68179cb42": "Browserzugriff für Agenten",
   "f10b70ce3d236ea6": "Agenten den In-App-Vorschau-Browser nutzen lassen.",
-  "7fd508716da071e1": "Inaktive Threads komprimieren",
   "053874d81eaeaa89": "Nutzungslimits",
   "0b9bf3c26e587da8": "Nach Nutzungslimits fortsetzen",
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
@@ -2822,8 +2814,6 @@
   "1a4c5a5a50fc2363": "Neue Worktrees",
   "cddc988a3dec56bf": "Verwendet den neuesten Commit des verfolgten Remote-Branches des Basis-Branches, auch wenn der Name abweicht. Andernfalls den gleichnamigen Branch auf origin. Fehlt dieser Remote-Branch, wird dein lokaler Branch verwendet.",
   "c6cf90f7bf8cd51f": "Worktree-Submodule",
-  "499860ca38e0c4e4": "Datenschutz",
-  "3484d82b65f2022d": "Produktanalyse",
   "ce7cbc4e256df670": "Server- und Anbieter-Updates",
   "474db3fce8eb73f9": "Updates",
   "09f80834666668e9": "Anbieter-Updates prüfen",
@@ -2917,9 +2907,6 @@
   "be92b27f88d00bca": "antwort-streaming",
   "1bc077d73c9484de": "browserzugriff",
   "9ee8326c8132871d": "automatisch erledigen",
-  "e859fa868402c235": "inaktive threads komprimieren",
-  "979febad762ce916": "inaktive komprimierung",
-  "64826fe2e30d3932": "prompt-cache",
   "e3e59889b55da4b1": "automatisierungen",
   "d1b6ae22b856c2b1": "zeitplan",
   "2a2660f4ff5ab85f": "wiederkehrend",
@@ -2945,8 +2932,6 @@
   "231fe0fdc5cf87a1": "neustart",
   "75ae5b22718a4133": "umgebungen verwalten",
   "1c6dd8b2bd4bc368": "wach halten",
-  "c6efdd70bb2f5269": "produktanalyse",
-  "54e750da52eb3017": "telemetrie",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "beta",
   "90e1ef609e516583": "verknüpfte umgebungen",
@@ -2961,8 +2946,6 @@
   "e0ab8426cc7201cd": "connection traces",
   "73672a131f583005": "rechtliches",
   "fcb54082db0cc3b1": "datenschutz",
-  "10b7b33be4f1d446": "nutzungsdaten",
-  "4206e660b41fff61": "abmelden",
   "d6707b91ee1c9dbe": "nutzungsbedingungen",
   "580025218a9dbc7d": "open-source-lizenzen",
   "3da73251e71a30f9": "Archivieren",
@@ -3270,8 +3253,6 @@
     "-Konfigurationsordner ein, mit dem dieses Konto angemeldet ist."
   ],
   "5b811fe10c8da6b8": "Noch nicht verfügbar",
-  "2e35cccc2cbb9a4c": "Gemischt · Ausschalten",
-  "fc6bbc6194054549": "Gemischt · Einschalten",
   "fc230b458d2e6847": ["Kein ", ["channel"], "-Release gefunden."],
   "eef2e73fa6620cea": "vom Markdown-Fork festgelegt",
   "5da8957fc626070a": ["in ", ["module"], " eingebunden"],
@@ -14156,13 +14137,9 @@
     " % sollten jetzt verbraucht sein"
   ],
   "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " läuft"],
-        "other": [["count"], " laufen"]
-      }
-    ]
-  ]
+    ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
+  ],
+  "205170ce4c2db7af": "Pseudonyme Produktnutzungsdaten senden, um T3 Code zu verbessern.",
+  "3484d82b65f2022d": "Produktanalyse",
+  "c6efdd70bb2f5269": "produktanalyse"
 }

@@ -29,24 +29,6 @@ describe("web runtime relay telemetry policy", () => {
       exports: true,
     },
     {
-      surface: "desktop whose server opted out",
-      desktopBridge: { getRelayTelemetryEnabled: () => true },
-      server: false,
-      exports: false,
-    },
-    {
-      surface: "desktop reconnecting after server opt-out",
-      desktopBridge: { getRelayTelemetryEnabled: () => true },
-      serverSequence: [false, null],
-      exports: false,
-    },
-    {
-      surface: "desktop reconnecting after server enabled",
-      desktopBridge: { getRelayTelemetryEnabled: () => true },
-      serverSequence: [true, null],
-      exports: false,
-    },
-    {
       surface: "desktop opt-out found in the login shell",
       desktopBridge: { getRelayTelemetryEnabled: answers(null, false, true) },
       exports: false,
@@ -61,32 +43,6 @@ describe("web runtime relay telemetry policy", () => {
       desktopBridge: undefined,
       server: false,
       exports: false,
-    },
-    {
-      surface: "browser whose server allows it",
-      desktopBridge: undefined,
-      server: true,
-      exports: true,
-    },
-    {
-      surface: "hosted app before any environment has answered",
-      desktopBridge: undefined,
-      location: new URL("https://app.example.test/"),
-      exports: false,
-    },
-    {
-      surface: "hosted app whose connected environment opted out",
-      desktopBridge: undefined,
-      location: new URL("https://app.example.test/"),
-      server: false,
-      exports: false,
-    },
-    {
-      surface: "hosted app whose connected environment allows it",
-      desktopBridge: undefined,
-      location: new URL("https://app.example.test/"),
-      server: true,
-      exports: true,
     },
   ])("applies $surface before the first relay span", async (surface) => {
     const { desktopBridge, exports } = surface;
@@ -109,12 +65,6 @@ describe("web runtime relay telemetry policy", () => {
     const { setDelegate } = await import("../observability/clientTracer");
     if ("server" in surface) {
       (await import("../cloud/publicConfig")).setServerRelayTelemetry(surface.server);
-    }
-    if ("serverSequence" in surface) {
-      const { setServerRelayTelemetry } = await import("../cloud/publicConfig");
-      for (const next of surface.serverSequence) {
-        setServerRelayTelemetry(next);
-      }
     }
     const userSpans: Array<string> = [];
 

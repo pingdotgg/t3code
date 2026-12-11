@@ -740,58 +740,6 @@ describe("server state projection", () => {
         initial,
       ),
     ).toBe(live);
-    const priorSession = {};
-    const currentSession = {};
-    expect(
-      resolveServerConfigValue(
-        {
-          config: live,
-          latestEvent: snapshotEvent(live),
-          source: "live",
-          session: priorSession,
-        },
-        initial,
-        currentSession,
-      ),
-    ).toBe(initial);
-    // Session atom active with no session emitted yet on reconnect must not leak a prior session's live config.
-    expect(
-      resolveServerConfigValue(
-        {
-          config: live,
-          latestEvent: snapshotEvent(live),
-          source: "live",
-          session: priorSession,
-        },
-        initial,
-        null,
-      ),
-    ).toBe(initial);
-    // While offline (no initialConfig), retain the last known projection config.
-    expect(
-      resolveServerConfigValue(
-        {
-          config: live,
-          latestEvent: snapshotEvent(live),
-          source: "live",
-          session: priorSession,
-        },
-        null,
-        null,
-      ),
-    ).toBe(live);
-    expect(
-      resolveServerConfigValue(
-        {
-          config: live,
-          latestEvent: snapshotEvent(live),
-          source: "live",
-          session: currentSession,
-        },
-        initial,
-        currentSession,
-      ),
-    ).toBe(live);
   });
 
   it("merges fetched workspace snapshots only from servers that omit them", () => {

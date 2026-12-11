@@ -273,27 +273,4 @@ describe("isRelayTracingEnabled", () => {
       );
     }),
   );
-
-  it("reports the specific CI or opt-out environment variable disabling telemetry", () => {
-    assert.strictEqual(OtelEnvironment.telemetryDisabledByEnv({}), undefined);
-    assert.strictEqual(
-      OtelEnvironment.telemetryDisabledByEnv({ DO_NOT_TRACK: "1" }),
-      "DO_NOT_TRACK",
-    );
-    assert.strictEqual(
-      OtelEnvironment.telemetryDisabledByEnv({ T3CODE_TELEMETRY_ENABLED: "false" }),
-      "T3CODE_TELEMETRY_ENABLED",
-    );
-    assert.strictEqual(
-      OtelEnvironment.telemetryDisabledByEnv({ GITHUB_ACTIONS: "true" }),
-      "GITHUB_ACTIONS",
-    );
-    assert.strictEqual(
-      OtelEnvironment.telemetryDisabledByEnv({
-        GITHUB_ACTIONS: "true",
-        T3CODE_TELEMETRY_ENABLED: "true",
-      }),
-      undefined,
-    );
-  });
 });

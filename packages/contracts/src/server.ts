@@ -754,8 +754,6 @@ export const ServerObservability = Schema.Struct({
   ),
   /** Relay tracing policy for browsers opened from this server. */
   relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
-  /** Environment variable forcing product telemetry off, if any (e.g. T3CODE_TELEMETRY_ENABLED or DO_NOT_TRACK). */
-  telemetryDisabledByEnv: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ServerObservability = typeof ServerObservability.Type;
 

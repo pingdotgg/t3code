@@ -910,30 +910,4 @@ describe("model selection patches at project scope", () => {
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
   });
-
-  it("writes telemetryEnabled only to environments advertising capabilities.telemetrySetting", () => {
-    const capable = {
-      ...environment("Capable"),
-      serverConfig: {
-        settings: { ...DEFAULT_SERVER_SETTINGS },
-        environment: { capabilities: { telemetrySetting: true } },
-      },
-    };
-    const legacy = environment("Legacy");
-    const mixedScope = resolveSettingsScope({}, [], [capable, legacy]);
-    const mixedPlan = planScopedSettingsPatch(mixedScope, [capable, legacy], {
-      telemetryEnabled: false,
-    });
-    expect(mixedPlan.serverWrites.map((write) => write.environmentId)).toEqual([
-      capable.environmentId,
-    ]);
-    expect(mixedPlan.serverWrites[0]?.patch).toEqual({ telemetryEnabled: false });
-
-    const legacyOnlyScope = resolveSettingsScope({}, [], [legacy]);
-    const legacyPlan = planScopedSettingsPatch(legacyOnlyScope, [legacy], {
-      telemetryEnabled: false,
-    });
-    expect(legacyPlan.serverWrites).toEqual([]);
-    expect(legacyPlan.unavailableReason).toBe("Update older servers to save this setting.");
-  });
 });

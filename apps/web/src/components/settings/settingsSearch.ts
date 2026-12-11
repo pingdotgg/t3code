@@ -796,11 +796,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Compact idle threads"),
     to: "/settings/providers",
     scope: "environment-defaults",
-    searchTerms: [
-      msg(
-        "claude codex opencode antigravity context compaction idle cache tokens usage summary resume",
-      ),
-    ],
+    searchTerms: [msg("claude context compaction idle cache tokens usage summary resume")],
   },
   {
     id: "auto-settle-merged-threads",
@@ -1101,7 +1097,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Product analytics"),
     to: "/settings/maintenance",
     scope: "environment-defaults",
-    searchTerms: [msg("telemetry analytics usage data privacy opt out tracking metrics")],
+    searchTerms: [msg("telemetry analytics usage data tracking legal opt out")],
   },
   {
     id: "diagnostics",

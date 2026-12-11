@@ -1,20 +1,13 @@
-import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
-import {
-  selectScopedTelemetryState,
-  supportsSharedSettingsSync,
-} from "@t3tools/client-runtime/state/shared-settings";
+import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
   BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
-  globalIdleCompaction,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  readsIdleCompactionModes,
   type EnvironmentId,
-  type IdleCompactionMode,
   type ProjectScopedServerSettingKey,
   type ResponseStreamingMode,
   type RuntimeMode,
@@ -142,26 +135,6 @@ const STREAMING_CHOICES: ReadonlyArray<Choice<ResponseStreamingMode>> = [
     value: "paragraph",
     title: msg("Finished paragraphs"),
     description: msg("Show each paragraph or code block as it completes."),
-  },
-];
-
-const IDLE_COMPACTION_CHOICES: ReadonlyArray<{
-  readonly mode: IdleCompactionMode;
-  readonly description: string;
-}> = [
-  {
-    mode: "beforeCacheExpires",
-    description: msg(
-      "Automatically compact idle threads over 200,000 tokens across supported providers before prompt caches expire.",
-    ),
-  },
-  {
-    mode: "onReturn",
-    description: msg("Compact idle large threads before sending your next message."),
-  },
-  {
-    mode: "off",
-    description: msg("Do not automatically compact idle threads."),
   },
 ];
 
@@ -680,57 +653,15 @@ export function ServerSettingsScreen() {
     );
   };
 
+  // Older servers drop `telemetryEnabled`, so a switch there would not stick.
+  const telemetrySettingAvailable = targets.every(
+    (target) => target.environment.serverConfig.environment.capabilities.telemetrySetting === true,
+  );
+  const telemetryPolicy = targets
+    .map((target) => target.environment.serverConfig.managedPolicy)
+    .find((policy) => policy?.limits?.telemetry === false);
   const firstTarget = selectedTargets[0] ?? null;
   const afterDays = autoSettleRef?.settings.sidebarAutoSettleAfterDays ?? null;
-  const referenceIdleCompaction = globalIdleCompaction(reference.settings);
-  const idleCompactionMixed = displayTargets.some(
-    (entry) => globalIdleCompaction(entry.settings) !== referenceIdleCompaction,
-  );
-  const idleCompactionNeverAvailable = displayTargets.every((entry) =>
-    readsIdleCompactionModes(entry.settings),
-  );
-  const telemetry = selectScopedTelemetryState(
-    displayTargets.map((entry) => ({
-      settings: entry.settings,
-      serverConfig: entry.environment.serverConfig,
-    })),
-  );
-  const telemetryDisabled = telemetry.disabled || disabledFor("telemetryEnabled");
-  const telemetryDescription = m(
-    msg(
-      "Send anonymous product usage metrics to help improve T3 Code. Never includes prompts, file paths, or credentials.",
-    ),
-  );
-  const telemetryPolicyOffReason =
-    telemetry.policyOff !== undefined
-      ? m(msg`${{ organization: telemetry.policyOff.organization }} turned off product usage data.`)
-      : undefined;
-  const telemetryEnvReason =
-    telemetry.envVars.length > 0
-      ? m(msg`Disabled by ${{ envVar: telemetry.envVars.join(", ") }} in the server environment.`)
-      : undefined;
-  const telemetryUnavailableReason = !telemetry.settingAvailable
-    ? m(msg("Update older servers to save this setting."))
-    : undefined;
-  const telemetryManagedReason = managed("telemetryEnabled");
-  const withReason = (subtitle: string, reason: string | undefined) =>
-    reason === undefined ? subtitle : m(msg`${{ subtitle }} ${{ reason }}`);
-  const telemetrySubtitle =
-    telemetryPolicyOffReason !== undefined
-      ? withReason(telemetryDescription, telemetryPolicyOffReason)
-      : projectSelected
-        ? withReason(
-            m(msg("Environment-wide setting. Select All projects to change it.")),
-            telemetryManagedReason,
-          )
-        : telemetryEnvReason !== undefined
-          ? withReason(withReason(telemetryDescription, telemetryEnvReason), telemetryManagedReason)
-          : telemetryUnavailableReason !== undefined
-            ? withReason(
-                withReason(telemetryDescription, telemetryUnavailableReason),
-                telemetryManagedReason,
-              )
-            : withReason(telemetryDescription, telemetryManagedReason);
 
   return (
     <View layout={{ flex: 1 }}>
@@ -791,31 +722,6 @@ export function ServerSettingsScreen() {
                 m(msg("Allow agents to use the in-app preview browser.")),
               )}
             </GroupedSection>
-            {!projectSelected ? (
-              <GroupedSection
-                title={
-                  !pending && idleCompactionMixed
-                    ? `${m(msg("Compact idle threads"))} · ${m(msg("Mixed"))}`
-                    : m(msg("Compact idle threads"))
-                }
-                {...footerOf(managed("idleCompaction", "compactIdleThreads"))}
-              >
-                {IDLE_COMPACTION_CHOICES.map((choice) => (
-                  <ChoiceRow
-                    key={choice.mode}
-                    title={idleCompactionModeLabel(choice.mode, m)}
-                    description={m(choice.description)}
-                    selected={!idleCompactionMixed && referenceIdleCompaction === choice.mode}
-                    disabled={
-                      disabledFor("idleCompaction") ||
-                      managed("compactIdleThreads") !== undefined ||
-                      (choice.mode === "off" && !idleCompactionNeverAvailable)
-                    }
-                    onPress={() => write({ idleCompaction: choice.mode })}
-                  />
-                ))}
-              </GroupedSection>
-            ) : null}
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
@@ -971,29 +877,31 @@ export function ServerSettingsScreen() {
         ) : null}
 
         {page === "maintenance" ? (
-          <>
-            <MaintenanceSections
-              projectSelected={projectSelected}
-              toggle={toggle}
-              onOpenEnvironment={(environmentId) =>
-                navigation.push("Environment", { environmentId })
-              }
-              targets={selectedTargets}
-            />
-            <GroupedSection title={m(msg("Privacy"))}>
+          <MaintenanceSections
+            projectSelected={projectSelected}
+            toggle={toggle}
+            onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
+            targets={selectedTargets}
+          />
+        ) : null}
+        {page === "maintenance" && telemetrySettingAvailable ? (
+          <GroupedSection title={m(msg("Diagnostics"))}>
+            {telemetryPolicy === undefined ? (
+              toggle(
+                "telemetryEnabled",
+                m(msg("Product analytics")),
+                m(msg("Send pseudonymous product usage data to help improve T3 Code.")),
+              )
+            ) : (
               <ToggleRow
                 title={m(msg("Product analytics"))}
-                description={telemetrySubtitle}
-                value={telemetry.value}
-                mixed={telemetry.mixed}
-                disabled={telemetryDisabled}
-                onChange={(value) => {
-                  if (telemetryDisabled) return;
-                  write({ telemetryEnabled: value });
-                }}
+                description={m(msg`Managed by ${{ organization: telemetryPolicy.organization }}.`)}
+                value={false}
+                disabled
+                onChange={() => {}}
               />
-            </GroupedSection>
-          </>
+            )}
+          </GroupedSection>
         ) : null}
 
         {error === null ? null : <Note tone="danger">{error}</Note>}

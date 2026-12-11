@@ -866,7 +866,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       typeof subscription.environmentThemes === "function"
         ? subscription.environmentThemes(supervisor.target)
         : subscription.environmentThemes === true;
-    const subscribeInput = {
+    const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
       ...(subscription.omitKeybindings === true ? { omitKeybindings: true } : {}),
       ...(keybindingsOverridesOnly
         ? {
@@ -888,15 +888,9 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
       ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
-    };
-    const configUpdates = subscribeDynamicWithSession(WS_METHODS.subscribeServerConfig, () =>
-      Effect.succeed(subscribeInput),
-    ).pipe(
-      Stream.map(([session, event]): Update => (current) => {
-        const next = Option.map(applyServerConfigProjection(current, event), (projection) => ({
-          ...projection,
-          session,
-        }));
+    }).pipe(
+      Stream.map((event): Update => (current) => {
+        const next = applyServerConfigProjection(current, event);
         return fetchedCatalogs.length === 0
           ? next
           : Option.map(next, (projection) =>
@@ -1125,15 +1119,9 @@ export function hasFeatureFlag(
 export function resolveServerConfigValue(
   projection: ServerConfigProjection | null,
   initialConfig: ServerConfig | null,
-  currentSession?: object | null,
 ): ServerConfig | null {
-  const sessionMatches =
-    currentSession === undefined ||
-    projection?.session === undefined ||
-    projection.session === currentSession;
   if (
     projection?.source === "live" &&
-    sessionMatches &&
     (initialConfig === null ||
       projection.config.environment.serverVersion === initialConfig.environment.serverVersion)
   ) {
@@ -1271,9 +1259,6 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly initialConfigValueAtom: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<ServerConfig | null>;
-    readonly transportSessionAtom?: (
-      environmentId: EnvironmentId,
-    ) => Atom.Atom<AsyncResult.AsyncResult<Option.Option<RpcSession>, unknown>>;
     readonly omitKeybindings?: boolean;
     readonly keybindingsOverridesOnly?: boolean;
     readonly sparseSettings?: boolean;
@@ -1358,18 +1343,9 @@ export function createServerEnvironmentAtoms<R, E>(
         get(configProjection({ environmentId, input: {} })),
         () => null,
       );
-      const currentSession =
-        options.transportSessionAtom === undefined
-          ? undefined
-          : Option.getOrNull(
-              AsyncResult.getOrElse(get(options.transportSessionAtom(environmentId)), () =>
-                Option.none<RpcSession>(),
-              ),
-            );
       const config = resolveServerConfigValue(
         projection,
         get(options.initialConfigValueAtom(environmentId)),
-        currentSession,
       );
       if (config === null) return null;
       const merged = withFetchedWorkspaceSnapshots(

@@ -6,9 +6,6 @@ import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/sess
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import {
-  globalIdleCompaction,
-  readsIdleCompactionModes,
-  type IdleCompactionMode,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -47,11 +44,7 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
-import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
-import {
-  selectScopedTelemetryState,
-  supportsSharedSettingsSync,
-} from "@t3tools/client-runtime/state/shared-settings";
+import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
@@ -148,26 +141,6 @@ const STREAMING_CHOICES: ReadonlyArray<{
   },
 ];
 
-const IDLE_COMPACTION_CHOICES: ReadonlyArray<{
-  readonly mode: IdleCompactionMode;
-  readonly description: string;
-}> = [
-  {
-    mode: "beforeCacheExpires",
-    description: msg(
-      "Automatically compact idle threads over 200,000 tokens across supported providers before prompt caches expire.",
-    ),
-  },
-  {
-    mode: "onReturn",
-    description: msg("Compact idle large threads before sending your next message."),
-  },
-  {
-    mode: "off",
-    description: msg("Do not automatically compact idle threads."),
-  },
-];
-
 // Only servers with thread auto-settlement store these, so other targets get the rest of a patch.
 const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "sidebarAutoSettleOnMerge",
@@ -181,32 +154,17 @@ function planServerSettingsWrites(
   projectSelected: boolean,
   patch: ServerSettingsPatch,
 ) {
-  if (projectSelected) {
-    const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
-    const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
-    const othersPatch = Object.fromEntries(
-      Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
-    ) as ServerSettingsPatch;
-    return [
-      ...planMobileScopedSettingsPatch(capable, true, patch),
-      ...(Object.keys(othersPatch).length > 0
-        ? planMobileScopedSettingsPatch(others, true, othersPatch)
-        : []),
-    ];
-  }
-  return targets.flatMap((target) => {
-    const targetPatch = Object.fromEntries(
-      Object.entries(patch).filter(
-        ([key]) =>
-          (!AUTO_SETTLE_SETTING_KEYS.has(key) || supportsSharedSettingsSync(target.environment)) &&
-          (key !== "telemetryEnabled" ||
-            target.environment.serverConfig.environment.capabilities.telemetrySetting === true),
-      ),
-    ) as ServerSettingsPatch;
-    return Object.keys(targetPatch).length > 0
-      ? planMobileScopedSettingsPatch([target], false, targetPatch)
-      : [];
-  });
+  const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
+  const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
+  const othersPatch = Object.fromEntries(
+    Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
+  ) as ServerSettingsPatch;
+  return [
+    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
+    ...(Object.keys(othersPatch).length > 0
+      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
+      : []),
+  ];
 }
 
 export function SettingsThreadsRouteScreen() {
@@ -327,21 +285,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets.map((target) => target.environment.serverConfig.managedPolicy),
     m,
   );
-  const referenceIdleCompaction = reference ? globalIdleCompaction(reference.settings) : null;
-  const idleCompactionMixed =
-    referenceIdleCompaction === null ||
-    displayTargets.some(
-      (entry) => globalIdleCompaction(entry.settings) !== referenceIdleCompaction,
-    );
-  const idleCompactionNeverAvailable = displayTargets.every((entry) =>
-    readsIdleCompactionModes(entry.settings),
+  // Older servers drop `telemetryEnabled`, so a switch there would not stick.
+  const telemetrySettingAvailable = targets.every(
+    (target) => target.environment.serverConfig.environment.capabilities.telemetrySetting === true,
   );
-  const telemetry = selectScopedTelemetryState(
-    displayTargets.map((entry) => ({
-      settings: entry.settings,
-      serverConfig: entry.environment.serverConfig,
-    })),
-  );
+  const telemetryPolicy = targets
+    .map((target) => target.environment.serverConfig.managedPolicy)
+    .find((policy) => policy?.limits?.telemetry === false);
   const disabledFor = (key: string) =>
     disabled ||
     managed(key) !== undefined ||
@@ -349,38 +299,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(
         key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
       ));
-  const telemetryDisabled = telemetry.disabled || disabledFor("telemetryEnabled");
-  const telemetryDescription = gt`Send anonymous product usage metrics to help improve T3 Code. Never includes prompts, file paths, or credentials.`;
-  const telemetryPolicyOffReason =
-    telemetry.policyOff !== undefined
-      ? gt`${{ organization: telemetry.policyOff.organization }} turned off product usage data.`
-      : undefined;
-  const telemetryEnvReason =
-    telemetry.envVars.length > 0
-      ? gt`Disabled by ${{ envVar: telemetry.envVars.join(", ") }} in the server environment.`
-      : undefined;
-  const telemetryUnavailableReason = !telemetry.settingAvailable
-    ? gt`Update older servers to save this setting.`
-    : undefined;
-  const telemetrySubtitle =
-    telemetryPolicyOffReason !== undefined
-      ? gt`${{ subtitle: telemetryDescription }} ${{ reason: telemetryPolicyOffReason }}`
-      : projectSelected
-        ? managedSubtitle(
-            "telemetryEnabled",
-            gt`Environment-wide setting. Select All projects to change it.`,
-          )
-        : telemetryEnvReason !== undefined
-          ? managedSubtitle(
-              "telemetryEnabled",
-              gt`${{ subtitle: telemetryDescription }} ${{ reason: telemetryEnvReason }}`,
-            )
-          : telemetryUnavailableReason !== undefined
-            ? managedSubtitle(
-                "telemetryEnabled",
-                gt`${{ subtitle: telemetryDescription }} ${{ reason: telemetryUnavailableReason }}`,
-              )
-            : managedSubtitle("telemetryEnabled", telemetryDescription);
 
   return (
     <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
@@ -496,33 +414,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
                 </SettingsSection>
-                {!projectSelected ? (
-                  <SettingsSection
-                    title={gt`Compact idle threads`}
-                    footer={managed("idleCompaction", "compactIdleThreads")}
-                    trailing={
-                      pendingWrites === 0 && idleCompactionMixed ? (
-                        <MixedValuesLabel projectSelected={false} />
-                      ) : null
-                    }
-                  >
-                    {IDLE_COMPACTION_CHOICES.map((choice, index) => (
-                      <SettingsChoiceRow
-                        key={choice.mode}
-                        label={idleCompactionModeLabel(choice.mode, m)}
-                        description={m(choice.description)}
-                        selected={!idleCompactionMixed && referenceIdleCompaction === choice.mode}
-                        separated={index > 0}
-                        disabled={
-                          disabledFor("idleCompaction") ||
-                          managed("compactIdleThreads") !== undefined ||
-                          (choice.mode === "off" && !idleCompactionNeverAvailable)
-                        }
-                        onPress={() => write({ idleCompaction: choice.mode })}
-                      />
-                    ))}
-                  </SettingsSection>
-                ) : null}
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
               </>
             ) : null}
@@ -701,19 +592,27 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </View>
                 </SettingsSection>
-                <SettingsSection title={gt`Privacy`}>
-                  <SettingsSwitchRow
-                    icon="chart.bar.xaxis"
-                    label={gt`Product analytics`}
-                    subtitle={telemetrySubtitle}
-                    value={telemetry.value}
-                    disabled={telemetryDisabled}
-                    onValueChange={(value) => {
-                      if (telemetryDisabled) return;
-                      write({ telemetryEnabled: value });
-                    }}
-                  />
-                </SettingsSection>
+                {telemetrySettingAvailable ? (
+                  <SettingsSection title={gt`Diagnostics`}>
+                    <SettingsSwitchRow
+                      icon="chart.bar.xaxis"
+                      label={gt`Product analytics`}
+                      subtitle={
+                        telemetryPolicy !== undefined
+                          ? gt`Managed by ${{ organization: telemetryPolicy.organization }}.`
+                          : managedSubtitle(
+                              "telemetryEnabled",
+                              projectSelected
+                                ? gt`Environment-wide setting. Select All projects to change it.`
+                                : gt`Send pseudonymous product usage data to help improve T3 Code.`,
+                            )
+                      }
+                      value={telemetryPolicy !== undefined ? false : uniform("telemetryEnabled")}
+                      disabled={telemetryPolicy !== undefined || disabledFor("telemetryEnabled")}
+                      onValueChange={(value) => write({ telemetryEnabled: value })}
+                    />
+                  </SettingsSection>
+                ) : null}
               </>
             ) : null}
           </>

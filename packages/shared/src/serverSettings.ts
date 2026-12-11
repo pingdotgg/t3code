@@ -44,7 +44,6 @@ const ServerObservabilitySettingsJson = fromLenientJson(
 const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
   ServerObservabilitySettingsJson,
 );
-const decodeServerSettingsObjectJson = Schema.decodeUnknownOption(fromLenientJson(Schema.Unknown));
 
 export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
@@ -211,24 +210,6 @@ export function parsePersistedServerObservabilitySettings(
     return extractPersistedServerObservabilitySettings(decoded.value);
   }
   return { otlpTracesUrl: undefined, otlpMetricsUrl: undefined, otlpLogsUrl: undefined };
-}
-
-/**
- * Fail-closed read of `telemetryEnabled` from a raw `settings.json` file. Malformed JSON,
- * non-object files, or non-boolean values return `false` so opt-outs are never dropped.
- */
-export function parsePersistedServerTelemetryEnabled(raw: string, defaultEnabled = true): boolean {
-  const decoded = decodeServerSettingsObjectJson(raw);
-  if (
-    Option.isNone(decoded) ||
-    !Predicate.isObject(decoded.value) ||
-    Array.isArray(decoded.value)
-  ) {
-    return false;
-  }
-  const value = (decoded.value as Record<string, unknown>).telemetryEnabled;
-  if (value === undefined) return defaultEnabled;
-  return typeof value === "boolean" ? value : false;
 }
 
 function shouldReplaceTextGenerationModelSelection(

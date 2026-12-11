@@ -73,7 +73,6 @@ import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
-import { selectScopedTelemetryState } from "@t3tools/client-runtime/state/shared-settings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
@@ -1899,7 +1898,7 @@ function ScopedCompactIdleThreadsRow() {
       settingKeys={["idleCompaction", "compactIdleThreads"]}
       mixed={idleCompaction.mixed}
       {...setting("compact-idle-threads")}
-      description={gt`When to compact an idle thread over 200,000 tokens across supported providers (Claude, Codex, OpenCode, Antigravity): just before its prompt cache expires, when you return, or never. Each Claude provider can override this.`}
+      description={gt`When to compact an idle Claude thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Each Claude provider can override this.`}
       resetAction={
         globalIdleCompaction(settings) !== globalIdleCompaction(DEFAULT_UNIFIED_SETTINGS) ? (
           <SettingResetButton
@@ -2388,31 +2387,12 @@ export function ThreadsSettingsPanel() {
 export function MaintenanceSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const messages = useMessages();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const { scope, environment, connectedEnvironments, targets } = useSettingsScope();
+  const { scope, environment, connectedEnvironments } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
   const hasServerTargets = connectedEnvironments.length > 0;
-  const connectedById = new Map(
-    connectedEnvironments.map((candidate) => [candidate.environmentId, candidate]),
-  );
-  const telemetry = selectScopedTelemetryState(
-    targets.map((candidate) => ({
-      settings: candidate.settings,
-      serverConfig: connectedById.get(candidate.environmentId)?.serverConfig ?? null,
-    })),
-  );
-  const telemetryPolicyOff = managedTelemetryOffMessage(telemetry.policyOff, messages);
-  const telemetryChecked = telemetry.value ?? settings.telemetryEnabled;
-  const telemetryStatus =
-    telemetryPolicyOff ??
-    (telemetry.envVars.length > 0
-      ? gt`Disabled by ${{ envVar: telemetry.envVars.join(", ") }} in the server environment.`
-      : hasServerTargets && !telemetry.settingAvailable
-        ? gt`Update older servers to save this setting.`
-        : undefined);
 
   return (
     <SettingsPageContainer>
@@ -2520,45 +2500,6 @@ export function MaintenanceSettingsPanel() {
 
       <StorageCleanupSections />
 
-      <SettingsSection id="privacy" title={gt`Privacy`}>
-        <SettingsRow
-          serverScoped
-          settingKeys={["telemetryEnabled"]}
-          mixed={telemetry.mixed}
-          managed={telemetryPolicyOff}
-          {...setting("product-analytics")}
-          description={gt`Send anonymous product usage metrics to help improve T3 Code. Never includes prompts, file paths, or credentials.`}
-          status={telemetryStatus}
-          resetAction={
-            !telemetry.disabled &&
-            !telemetry.mixed &&
-            telemetryChecked !== DEFAULT_UNIFIED_SETTINGS.telemetryEnabled ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset product analytics to default`}
-                onClick={() =>
-                  updateSettings({
-                    telemetryEnabled: DEFAULT_UNIFIED_SETTINGS.telemetryEnabled,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <ScopedSwitch
-              settingKeys={["telemetryEnabled"]}
-              mixed={telemetry.mixed}
-              checked={telemetryChecked}
-              disabled={telemetry.disabled}
-              onCheckedChange={(checked) => {
-                if (telemetry.disabled) return;
-                updateSettings({ telemetryEnabled: Boolean(checked) });
-              }}
-              aria-label={gt`Product analytics`}
-            />
-          }
-        />
-      </SettingsSection>
-
       <SettingsSection id="diagnostics-section" title={gt`Diagnostics`}>
         <SettingsRow
           {...setting("diagnostics")}
@@ -2579,8 +2520,58 @@ export function MaintenanceSettingsPanel() {
             </Button>
           }
         />
+        <ProductAnalyticsRow />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function ProductAnalyticsRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const messages = useMessages();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const { connectedEnvironments } = useSettingsScope();
+  // Older servers drop `telemetryEnabled`, so a switch there would not stick.
+  if (
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.telemetrySetting !== true,
+    )
+  )
+    return null;
+  const policyOff = connectedEnvironments
+    .map((environment) =>
+      managedTelemetryOffMessage(environment.serverConfig?.managedPolicy, messages),
+    )
+    .find((message) => message !== undefined);
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["telemetryEnabled"]}
+      managed={policyOff}
+      {...setting("product-analytics")}
+      description={gt`Send pseudonymous product usage data to help improve T3 Code.`}
+      resetAction={
+        settings.telemetryEnabled !== DEFAULT_UNIFIED_SETTINGS.telemetryEnabled ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset product analytics to default`}
+            onClick={() =>
+              updateSettings({ telemetryEnabled: DEFAULT_UNIFIED_SETTINGS.telemetryEnabled })
+            }
+          />
+        ) : null
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["telemetryEnabled"]}
+          checked={policyOff === undefined && settings.telemetryEnabled}
+          onCheckedChange={(checked) => updateSettings({ telemetryEnabled: Boolean(checked) })}
+          aria-label={gt`Product analytics`}
+        />
+      }
+    />
   );
 }
 

@@ -17,8 +17,6 @@ export interface ServerConfigProjection {
   readonly config: ServerConfig;
   readonly latestEvent: ServerConfigStreamEvent;
   readonly source: "cache" | "live";
-  /** Transport session that produced this live projection, if known. */
-  readonly session?: object;
 }
 
 /**

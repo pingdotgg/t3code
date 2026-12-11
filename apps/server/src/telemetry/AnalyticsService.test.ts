@@ -219,14 +219,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
-  it.effect("sends nothing when ServerSettings.telemetryEnabled is false", () =>
+  it.effect("honors the product analytics setting without a restart", () =>
     Effect.gen(function* () {
-      const enabledBatches = yield* sendFor(
+      let telemetryEnabled = false;
+      const batches = yield* sendFor(
         0,
         respondWithStatus(204),
         Effect.gen(function* () {
           const analytics = yield* AnalyticsService.AnalyticsService;
-          yield* analytics.record("test.settings-on");
+          yield* analytics.record("test.opted-out");
+          yield* analytics.flush;
+          telemetryEnabled = true;
+          yield* analytics.record("test.allowed");
           yield* analytics.flush;
         }),
         undefined,
@@ -235,33 +239,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provide(
           Layer.mock(ServerSettings.ServerSettingsService)({
-            getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, telemetryEnabled: true }),
-          }),
-        ),
-      );
-      const disabledBatches = yield* sendFor(
-        0,
-        respondWithStatus(204),
-        Effect.gen(function* () {
-          const analytics = yield* AnalyticsService.AnalyticsService;
-          yield* analytics.record("test.settings-off");
-          yield* analytics.flush;
-        }),
-        undefined,
-        {},
-      ).pipe(
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(
-          Layer.mock(ServerSettings.ServerSettingsService)({
-            getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, telemetryEnabled: false }),
+            getSettings: Effect.sync(() => ({ ...DEFAULT_SERVER_SETTINGS, telemetryEnabled })),
           }),
         ),
       );
       assert.deepEqual(
-        enabledBatches.flat().map((event) => event.event),
-        ["test.settings-on"],
+        batches.flat().map((event) => event.event),
+        ["test.allowed"],
       );
-      assert.deepEqual(disabledBatches, []);
     }),
   );
 

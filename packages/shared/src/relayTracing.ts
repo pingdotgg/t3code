@@ -140,19 +140,18 @@ export function nonInterferingTracer(delegate: Tracer.Tracer): Tracer.Tracer {
 }
 
 /** A batch queued before an opt-out is dropped when its turn to be sent comes. */
-const layerSendWhile = (isEnabled: () => boolean, checkSendEnabled?: Effect.Effect<boolean>) =>
+const layerSendWhile = (isEnabled: () => boolean) =>
   Layer.effect(
     HttpClient.HttpClient,
     Effect.map(
       HttpClient.HttpClient,
-      HttpClient.transform((send, request) => {
-        const drop = Effect.succeed(
-          HttpClientResponse.fromWeb(request, new Response(null, { status: 202 })),
-        );
-        if (!isEnabled()) return drop;
-        if (checkSendEnabled === undefined) return send;
-        return Effect.flatMap(checkSendEnabled, (allowed) => (allowed ? send : drop));
-      }),
+      HttpClient.transform((send, request) =>
+        isEnabled()
+          ? send
+          : Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 202 })),
+            ),
+      ),
     ),
   );
 
@@ -167,10 +166,7 @@ function gatedTracer(delegate: Tracer.Tracer, isEnabled: () => boolean): Tracer.
 export function layer(
   config: RelayClientTracingConfig | null,
   resource: RelayClientTracingResource,
-  options?: {
-    readonly isEnabled?: () => boolean;
-    readonly checkSendEnabled?: Effect.Effect<boolean>;
-  },
+  options?: { readonly isEnabled?: () => boolean },
 ): Layer.Layer<never, never, HttpClient.HttpClient> {
   if (config === null) {
     return Layer.succeed(RelayClientTracer, Option.none());
@@ -198,9 +194,7 @@ export function layer(
     Layer.provide(OtlpSerialization.layerJson),
     // An operator's OTEL_RESOURCE_ATTRIBUTES describe their machines for their own receiver.
     Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))),
-    options?.isEnabled || options?.checkSendEnabled
-      ? Layer.provide(layerSendWhile(options.isEnabled ?? (() => true), options.checkSendEnabled))
-      : identity,
+    options?.isEnabled ? Layer.provide(layerSendWhile(options.isEnabled)) : identity,
   );
 
   return Layer.effect(

@@ -4,7 +4,6 @@ import type {
 } from "@t3tools/client-runtime/connection";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import {
-  idleCompactionPatch,
   isManagedSettingPath,
   isNullableProjectSettingsOverride,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -125,16 +124,7 @@ export function planMobileScopedSettingsPatch(
   patch: ServerSettingsPatch,
 ): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch }> {
   if (!projectSelected) {
-    return targets.map((target) => {
-      if (patch.idleCompaction === undefined) {
-        return { environmentId: target.environment.environmentId, patch };
-      }
-      const { idleCompaction, compactIdleThreads: _legacy, ...rest } = patch;
-      return {
-        environmentId: target.environment.environmentId,
-        patch: { ...rest, ...idleCompactionPatch(target.settings, idleCompaction) },
-      };
-    });
+    return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));
   }
   const keys = Object.keys(patch);
   if (
@@ -180,32 +170,17 @@ export function planServerSettingsWrites(
       connection: target.environment.connection ?? { phase: "connected" },
       serverConfig: target.environment.serverConfig,
     });
-  if (projectSelected) {
-    const capable = targets.filter(syncEligible);
-    const others = targets.filter((target) => !syncEligible(target));
-    const othersPatch = Object.fromEntries(
-      Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
-    ) as ServerSettingsPatch;
-    return [
-      ...planMobileScopedSettingsPatch(capable, true, patch),
-      ...(Object.keys(othersPatch).length > 0
-        ? planMobileScopedSettingsPatch(others, true, othersPatch)
-        : []),
-    ];
-  }
-  return targets.flatMap((target) => {
-    const targetPatch = Object.fromEntries(
-      Object.entries(patch).filter(
-        ([key]) =>
-          (!AUTO_SETTLE_SETTING_KEYS.has(key) || syncEligible(target)) &&
-          (key !== "telemetryEnabled" ||
-            target.environment.serverConfig.environment.capabilities.telemetrySetting === true),
-      ),
-    ) as ServerSettingsPatch;
-    return Object.keys(targetPatch).length > 0
-      ? planMobileScopedSettingsPatch([target], false, targetPatch)
-      : [];
-  });
+  const capable = targets.filter(syncEligible);
+  const others = targets.filter((target) => !syncEligible(target));
+  const othersPatch = Object.fromEntries(
+    Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
+  ) as ServerSettingsPatch;
+  return [
+    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
+    ...(Object.keys(othersPatch).length > 0
+      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
+      : []),
+  ];
 }
 
 export function planMobileScopedSettingsClear(

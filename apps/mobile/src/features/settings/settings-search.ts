@@ -148,9 +148,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`usage limits`,
     msg({ context: "settings search keyword" })`auto-resume`,
     msg({ context: "settings search keyword" })`thread behavior`,
-    msg({ context: "settings search keyword" })`compact idle threads`,
-    msg({ context: "settings search keyword" })`idle compaction`,
-    msg({ context: "settings search keyword" })`prompt cache`,
   ],
   SettingsFollowUp: [
     msg({ context: "settings search keyword" })`follow-ups`,
@@ -210,10 +207,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`restart`,
     msg({ context: "settings search keyword" })`manage environments`,
     msg({ context: "settings search keyword" })`product analytics`,
-    msg({ context: "settings search keyword" })`telemetry`,
-    msg({ context: "settings search keyword" })`privacy`,
-    msg({ context: "settings search keyword" })`usage data`,
-    msg({ context: "settings search keyword" })`opt out`,
   ],
   SettingsAbout: [
     msg({ context: "settings search keyword" })`version`,
