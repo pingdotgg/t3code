@@ -11,7 +11,14 @@ import {
 import { fillMaxWidth, padding, verticalScroll, weight } from "@expo/ui/jetpack-compose/modifiers";
 import type { MenuAction, MenuComponentProps } from "@react-native-menu/menu";
 import * as Haptics from "expo-haptics";
-import { cloneElement, isValidElement, useRef, useState, type ReactElement } from "react";
+import {
+  cloneElement,
+  isValidElement,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import { useWindowDimensions } from "react-native";
 
 import { isAppSymbolName } from "../../components/ui/AppSymbol.android";
@@ -56,6 +63,14 @@ function ThreadActionSheet(props: ThreadRowMenuProps & { readonly onClose: () =>
   const sheet = useRef<ModalBottomSheetRef>(null);
   const [path, setPath] = useState<readonly MenuAction[]>([]);
   const chosen = useRef(false);
+  const mounted = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a recycled row rebind unmounts the sheet mid-hide; its pending action belongs to the old thread
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const title = resolveScaledTextRole("headline", appearance.baseFontSize);
   const caption = resolveScaledTextRole("caption", appearance.baseFontSize);
   const footnote = resolveScaledTextRole("footnote", appearance.baseFontSize);
@@ -75,6 +90,7 @@ function ThreadActionSheet(props: ThreadRowMenuProps & { readonly onClose: () =>
     void (sheet.current?.hide() ?? Promise.resolve())
       .catch(() => undefined)
       .then(() => {
+        if (!mounted.current) return;
         props.onClose();
         if (action.id === undefined) return;
         props.onPressAction?.({
