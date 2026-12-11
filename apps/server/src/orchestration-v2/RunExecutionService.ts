@@ -1819,9 +1819,14 @@ export const layer: Layer.Layer<
           const nativeChildTurn =
             event.type === "provider_turn.updated" &&
             event.providerTurn.providerThreadId !== input.providerThread.id;
-          if (event.type === "provider_turn.updated" && !nativeChildTurn) {
-            firstRootProviderTurnId ??= event.providerTurn.id;
-          }
+          // A root turn may report only its turn.terminal, which the ingestor turns into its update.
+          const rootProviderTurnId =
+            event.type === "turn.terminal"
+              ? event.providerTurnId
+              : event.type === "provider_turn.updated" && !nativeChildTurn
+                ? event.providerTurn.id
+                : undefined;
+          firstRootProviderTurnId ??= rootProviderTurnId;
           const storedEvents = yield* providerEventIngestor.ingestNormalized({
             analyticsContext: nativeChildTurn
               ? {
@@ -1832,8 +1837,8 @@ export const layer: Layer.Layer<
               : {
                   ...analyticsContext,
                   segment:
-                    event.type === "provider_turn.updated" &&
-                    event.providerTurn.id !== firstRootProviderTurnId
+                    rootProviderTurnId !== undefined &&
+                    rootProviderTurnId !== firstRootProviderTurnId
                       ? "continuation"
                       : input.attempt.reason,
                 },
