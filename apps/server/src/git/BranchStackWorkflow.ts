@@ -71,6 +71,10 @@ const extendsStack = (stack: Stack, base: string, branches: readonly string[]) =
         branches.indexOf(stack.layers[index - 1]!.branch) < branches.indexOf(layer.branch)),
   );
 
+const isLowerStack = (stack: Stack, branches: readonly string[], branch: string) =>
+  extendsStack(stack, stack.base, branches) &&
+  stack.layers.every((layer) => branches.indexOf(layer.branch) < branches.indexOf(branch));
+
 function stackProgress(
   journal: Pick<
     Operation,
@@ -570,7 +574,8 @@ export const make = Effect.gen(function* () {
         !saved.some(
           (stack) =>
             stack !== active &&
-            stack.layers.some((layer) => candidate.branches.includes(layer.branch)),
+            stack.layers.some((layer) => candidate.branches.includes(layer.branch)) &&
+            !isLowerStack(stack, candidate.branches, branch),
         ) &&
         (yield* canAutoTrack(
           cwd,
@@ -1484,7 +1489,9 @@ export const make = Effect.gen(function* () {
       const overlaps = all.filter((stack) =>
         stack.layers.some((layer) => branches.includes(layer.branch)),
       );
-      const extension = overlaps.length === 1 ? overlaps[0] : undefined;
+      const extension =
+        overlaps.find((stack) => stack.layers.some((layer) => layer.branch === currentBranch)) ??
+        overlaps[0];
       const existing =
         input.action === "edit"
           ? all.find((stack) => stack.layers.some((layer) => layer.branch === currentBranch))
@@ -1505,9 +1512,8 @@ export const make = Effect.gen(function* () {
             ? extension
             : undefined;
       if (
-        all.some(
-          (stack) =>
-            stack !== existing && stack.layers.some((layer) => branches.includes(layer.branch)),
+        overlaps.some(
+          (stack) => stack !== existing && !isLowerStack(stack, branches, currentBranch),
         )
       )
         return yield* failure(
@@ -1530,9 +1536,13 @@ export const make = Effect.gen(function* () {
             cwd,
             `Branch ${branch} is not based on ${branches[index - 1]}. Restack it with its current manager before adopting it.`,
           );
-        const previousIndex = existing?.layers.findIndex((layer) => layer.branch === branch) ?? -1;
-        const previous = existing?.layers[previousIndex];
-        const previousParent = existing?.layers[previousIndex - 1]?.branch;
+        const owner = overlaps.find(
+          (stack) =>
+            stack.remote === remote && stack.layers.some((layer) => layer.branch === branch),
+        );
+        const previousIndex = owner?.layers.findIndex((layer) => layer.branch === branch) ?? -1;
+        const previous = owner?.layers[previousIndex];
+        const previousParent = owner?.layers[previousIndex - 1]?.branch;
         const parentHead =
           index === 0 && previous && previousParent && mergedBranches.includes(previousParent)
             ? yield* refreshParentHead(
@@ -1615,7 +1625,7 @@ export const make = Effect.gen(function* () {
       const save = saveStack(
         cwd,
         { base, baseRef, remote, layers },
-        existing?.layers.map((layer) => layer.branch) ?? [],
+        overlaps.flatMap((stack) => stack.layers.map((layer) => layer.branch)),
       );
       if (created.length > 0) {
         if ((yield* text(cwd, ["symbolic-ref", "--short", "HEAD"])) !== currentBranch)

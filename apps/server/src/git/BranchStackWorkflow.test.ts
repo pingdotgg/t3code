@@ -691,73 +691,127 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
     }).pipe(Effect.scoped),
   );
 
-  it.effect.each(["prepend", "insert", "append", "overlap", "subset", "base-change"] as const)(
-    "adopting a detected hierarchy extends only one complete existing stack: %s",
-    (mode) =>
-      Effect.gen(function* () {
-        const f = yield* fixture;
-        const tracked =
-          mode === "prepend" || mode === "base-change"
-            ? ["c"]
-            : mode === "insert"
-              ? ["a", "c"]
-              : mode === "subset"
-                ? ["a", "b", "c"]
-                : ["a", "b"];
-        yield* f.git(["checkout", tracked[0]!]);
-        yield* f.stacks.manage({ cwd: f.cwd, action: "adopt", base: "main", branches: tracked });
-        if (mode === "insert") yield* f.git(["config", "branch.c.t3-merge-base", "a"]);
-        if (mode === "overlap") {
-          yield* f.git(["checkout", "c"]);
-          yield* f.stacks.manage({ cwd: f.cwd, action: "adopt", base: "main", branches: ["c"] });
-        }
-        const statePath = f.path.join(f.cwd, ".git", "t3-branch-stacks.json");
-        const before = yield* f.fs.readFileString(statePath);
-        const originalRefs = yield* f.git(["show-ref", "--heads"]);
-        const originalLease = yield* f.remoteHead("fork", tracked[0]!);
-        yield* f.git(["config", "remote.pushDefault", "origin"]);
-        yield* f.git([
-          `--git-dir=${f.path.join(f.root, "fork")}`,
-          "update-ref",
-          `refs/heads/${tracked[0]}`,
-          yield* f.git(["rev-parse", "c"]),
-        ]);
-        yield* f.git(["checkout", mode === "append" ? "c" : mode === "prepend" ? "a" : "b"]);
-        if (mode === "base-change") yield* f.git(["branch", "base-alias", "main"]);
-        if (mode === "prepend" || mode === "insert" || mode === "append") {
-          for (const branch of ["a", "b", "c"]) {
-            yield* f.git(["checkout", branch]);
-            const detected = yield* f.stacks.inspect(f.cwd);
-            expect(detected.layers.map((layer) => layer.branch)).toEqual(["a", "b", "c"]);
-            expect(detected.layers.map((layer) => layer.parent)).toEqual(["main", "a", "b"]);
-            expect(yield* f.fs.readFileString(statePath)).toBe(before);
-          }
-          yield* f.git(["checkout", mode === "append" ? "c" : mode === "prepend" ? "a" : "b"]);
-        }
-        const operation = f.stacks.manage({
-          cwd: f.cwd,
-          action: "adopt",
-          base: mode === "base-change" ? "base-alias" : "main",
-          branches: mode === "subset" ? ["a", "b"] : ["a", "b", "c"],
-        });
-        if (mode === "overlap" || mode === "subset" || mode === "base-change") {
-          const error = yield* operation.pipe(Effect.flip);
-          expect(error.message).toContain("already managed in another stack");
+  it.effect.each([
+    "prepend",
+    "insert",
+    "append",
+    "overlap",
+    "edit-overlap",
+    "separate-layers",
+    "partial-overlap",
+    "upper-overlap",
+    "subset",
+    "base-change",
+  ] as const)("adopting a detected hierarchy absorbs complete lower stacks: %s", (mode) =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const tracked =
+        mode === "prepend" || mode === "base-change"
+          ? ["c"]
+          : mode === "insert"
+            ? ["a", "c"]
+            : mode === "subset"
+              ? ["a", "b", "c"]
+              : ["a", "b"];
+      yield* f.git(["checkout", tracked[0]!]);
+      yield* f.stacks.manage({ cwd: f.cwd, action: "adopt", base: "main", branches: tracked });
+      if (mode === "insert") yield* f.git(["config", "branch.c.t3-merge-base", "a"]);
+      if (
+        mode === "overlap" ||
+        mode === "edit-overlap" ||
+        mode === "partial-overlap" ||
+        mode === "upper-overlap" ||
+        mode === "separate-layers"
+      ) {
+        yield* f.git(["checkout", "c"]);
+        yield* f.stacks.manage({ cwd: f.cwd, action: "adopt", base: "main", branches: ["c"] });
+      }
+      if (mode === "separate-layers") {
+        yield* f.git(["checkout", "a"]);
+        yield* f.stacks.manage({ cwd: f.cwd, action: "edit", base: "main", branches: ["a"] });
+        yield* f.git(["checkout", "b"]);
+        yield* f.stacks.manage({ cwd: f.cwd, action: "adopt", base: "main", branches: ["b"] });
+      }
+      const statePath = f.path.join(f.cwd, ".git", "t3-branch-stacks.json");
+      const before = yield* f.fs.readFileString(statePath);
+      const originalRefs = yield* f.git(["show-ref", "--heads"]);
+      const originalLease = yield* f.remoteHead("fork", tracked[0]!);
+      yield* f.git(["config", "remote.pushDefault", "origin"]);
+      yield* f.git([
+        `--git-dir=${f.path.join(f.root, "fork")}`,
+        "update-ref",
+        `refs/heads/${tracked[0]}`,
+        yield* f.git(["rev-parse", "c"]),
+      ]);
+      const currentBranch =
+        mode === "prepend"
+          ? "a"
+          : mode === "insert" ||
+              mode === "subset" ||
+              mode === "base-change" ||
+              mode === "upper-overlap"
+            ? "b"
+            : "c";
+      yield* f.git(["checkout", currentBranch]);
+      if (mode === "base-change") yield* f.git(["branch", "base-alias", "main"]);
+      if (
+        mode === "prepend" ||
+        mode === "insert" ||
+        mode === "append" ||
+        mode === "overlap" ||
+        mode === "edit-overlap" ||
+        mode === "separate-layers"
+      ) {
+        for (const branch of mode === "overlap" ||
+        mode === "edit-overlap" ||
+        mode === "separate-layers"
+          ? ["c"]
+          : ["a", "b", "c"]) {
+          yield* f.git(["checkout", branch]);
+          const detected = yield* f.stacks.inspect(f.cwd);
+          expect(detected.layers.map((layer) => layer.branch)).toEqual(["a", "b", "c"]);
+          expect(detected.layers.map((layer) => layer.parent)).toEqual(["main", "a", "b"]);
           expect(yield* f.fs.readFileString(statePath)).toBe(before);
-        } else {
-          const result = yield* operation;
-          expect(result.managed).toBe(true);
-          expect(result.remote).toBe("fork");
-          expect(result.layers.map((layer) => layer.branch)).toEqual(["a", "b", "c"]);
-          const saved = decodeSavedStacks(yield* f.fs.readFileString(statePath));
-          expect(saved).toHaveLength(1);
-          expect(saved[0]?.layers.find((layer) => layer.branch === tracked[0])?.remoteHead).toBe(
-            originalLease,
-          );
         }
-        if (mode !== "base-change")
-          expect(yield* f.git(["show-ref", "--heads"])).toBe(originalRefs);
-      }).pipe(Effect.scoped),
+        yield* f.git(["checkout", currentBranch]);
+      }
+      const operation = f.stacks.manage({
+        cwd: f.cwd,
+        action: mode === "edit-overlap" ? "edit" : "adopt",
+        base: mode === "base-change" ? "base-alias" : "main",
+        branches:
+          mode === "subset"
+            ? ["a", "b"]
+            : mode === "partial-overlap"
+              ? ["b", "c"]
+              : ["a", "b", "c"],
+      });
+      if (
+        mode === "partial-overlap" ||
+        mode === "upper-overlap" ||
+        mode === "subset" ||
+        mode === "base-change"
+      ) {
+        const error = yield* operation.pipe(Effect.flip);
+        expect(error.message).toContain("already managed in another stack");
+        expect(yield* f.fs.readFileString(statePath)).toBe(before);
+      } else {
+        const result = yield* operation;
+        expect(result.managed).toBe(true);
+        expect(result.remote).toBe("fork");
+        expect(result.layers.map((layer) => layer.branch)).toEqual(["a", "b", "c"]);
+        const saved = decodeSavedStacks(yield* f.fs.readFileString(statePath));
+        expect(saved).toHaveLength(1);
+        expect(saved[0]?.layers.map((layer) => layer.branch)).toEqual(["a", "b", "c"]);
+        for (const layer of saved[0]!.layers) {
+          expect(layer.remoteHead).toBe(yield* f.remoteHead("origin", layer.branch));
+        }
+        expect(saved[0]?.layers.find((layer) => layer.branch === tracked[0])?.remoteHead).toBe(
+          originalLease,
+        );
+      }
+      if (mode !== "base-change") expect(yield* f.git(["show-ref", "--heads"])).toBe(originalRefs);
+    }).pipe(Effect.scoped),
   );
 
   it.effect(
