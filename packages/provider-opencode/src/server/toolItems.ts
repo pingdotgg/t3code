@@ -2,7 +2,7 @@ import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { parseMcpToolAddress, resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
@@ -46,10 +46,19 @@ type ToolItemBase = Omit<
   "type" | "toolName" | "input" | "output"
 >;
 
+const T3_MCP_PROXY_TOOL_PATTERN = /^t3-code(?:-[0-9a-f]+)?_(?<tool>tool_search|tool_call)$/i;
+
 function openCodeToolProjectionKind(
   toolName: string,
 ): "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" {
-  if (toolName.startsWith("mcp__") || resolveT3McpToolId(toolName) !== null) return "dynamic_tool";
+  if (
+    toolName.startsWith("mcp__") ||
+    toolName.startsWith("t3-code.") ||
+    resolveT3McpToolId(toolName) !== null ||
+    T3_MCP_PROXY_TOOL_PATTERN.test(toolName)
+  ) {
+    return "dynamic_tool";
+  }
   const normalized = toolName.toLowerCase();
   if (normalized === "todowrite") {
     return "dynamic_tool";
@@ -147,6 +156,41 @@ export function openCodeCommandFailed(toolName: string, completedMetadata: unkno
   );
 }
 
+const T3_TOOL_CALL_PROXY = "tool_call";
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function proxiedToolCall(
+  input: unknown,
+): { readonly name: string; readonly input: Record<string, unknown> } | undefined {
+  if (!isRecord(input) || typeof input.name !== "string") return undefined;
+  const name = input.name.trim();
+  if (name.length === 0 || name === T3_TOOL_CALL_PROXY || name === "tool_search") return undefined;
+  return { name, input: isRecord(input.arguments) ? input.arguments : {} };
+}
+
+export function openCodeProxiedTool(tool: {
+  readonly name: string;
+  readonly input: Record<string, unknown>;
+}): { readonly name: string; readonly input: Record<string, unknown> } {
+  if (
+    T3_MCP_PROXY_TOOL_PATTERN.exec(tool.name)?.groups?.tool?.toLowerCase() !== T3_TOOL_CALL_PROXY
+  ) {
+    return tool;
+  }
+  const proxied = proxiedToolCall(tool.input);
+  if (proxied === undefined) return tool;
+  const address = parseMcpToolAddress(proxied.name);
+  return {
+    name:
+      address._tag === "external" && address.tool.length > 0
+        ? `mcp__${address.server}__${address.tool}`
+        : `t3-code.${proxied.name}`,
+    input: proxied.input,
+  };
+}
+
 function openCodeCodeModeToolCalls(
   completedMetadata: unknown,
   mcpServerName: string,
@@ -158,12 +202,11 @@ function openCodeCodeModeToolCalls(
   return toolCalls.flatMap((call: unknown, index) => {
     if (typeof call !== "object" || call === null) return [];
     const { tool, status, input } = call as Record<string, unknown>;
-    return tool === `${mcpServerName}.${toolName}` &&
-      status === "completed" &&
-      typeof input === "object" &&
-      input !== null
-      ? [{ index, input: input as Record<string, unknown> }]
-      : [];
+    if (status !== "completed" || !isRecord(input)) return [];
+    if (tool === `${mcpServerName}.${toolName}`) return [{ index, input }];
+    const proxied =
+      tool === `${mcpServerName}.${T3_TOOL_CALL_PROXY}` ? proxiedToolCall(input) : undefined;
+    return proxied?.name === toolName ? [{ index, input: proxied.input }] : [];
   });
 }
 
@@ -297,8 +340,10 @@ export function openCodeToolTurnItem(
     readonly files?: ReadonlyArray<{ readonly uri: string; readonly mime: string }> | undefined;
   },
 ): OrchestrationV2TurnItem {
-  const { input, output } = tool;
-  switch (openCodeToolProjectionKind(tool.name)) {
+  const shown = openCodeProxiedTool(tool);
+  const { input } = shown;
+  const { output } = tool;
+  switch (openCodeToolProjectionKind(shown.name)) {
     case "command_execution": {
       const exitCode = recordNumber(tool.completedMetadata, "exit", "exitCode");
       return {
@@ -379,15 +424,15 @@ export function openCodeToolTurnItem(
     case "dynamic_tool": {
       const readPath = recordString(input, "filePath", "path", "file");
       const cleanedOutput =
-        tool.name === "read" && output !== undefined ? nativeReadOutput(output) : output;
+        shown.name === "read" && output !== undefined ? nativeReadOutput(output) : output;
       return {
         ...base,
         title:
-          tool.name.toLowerCase() === "read" && readPath !== undefined
+          shown.name.toLowerCase() === "read" && readPath !== undefined
             ? formatReadToolLabel(readPath)
             : base.title,
         type: "dynamic_tool",
-        toolName: tool.name,
+        toolName: shown.name,
         input,
         ...(cleanedOutput === undefined && !tool.files?.length
           ? {}

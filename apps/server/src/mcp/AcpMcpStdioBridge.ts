@@ -84,6 +84,7 @@ export interface McpToolSessionOptions {
   readonly endpoint: string;
   readonly authorization: string;
   readonly clientName: string;
+  readonly toolExposure?: McpToolExposureMode;
   readonly fetchImplementation?: (url: string, init?: RequestInit) => Promise<Response>;
 }
 
@@ -110,6 +111,9 @@ export const mcpToolSession = (
   const headers = () => ({
     accept: "application/json, text/event-stream",
     authorization: options.authorization,
+    ...(options.toolExposure === undefined
+      ? {}
+      : { [MCP_TOOL_EXPOSURE_HEADER]: options.toolExposure }),
     ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
     ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
   });
@@ -201,6 +205,7 @@ export const mcpToolSession = (
 function callAcpMcpTool(options: {
   readonly endpoint: string;
   readonly authorization: string;
+  readonly toolExposure?: McpToolExposureMode;
   readonly tool: string;
   readonly arguments: Readonly<Record<string, unknown>>;
 }): Effect.Effect<unknown, AcpMcpBridgeError> {
@@ -383,8 +388,8 @@ export async function runAcpMcpCliFastPath(
     process.exitCode = 2;
     return;
   }
+  const toolExposure = parseMcpToolExposureMode(process.env.T3_ACP_MCP_TOOL_EXPOSURE);
   if (command === "acp-mcp-bridge") {
-    const toolExposure = parseMcpToolExposureMode(process.env.T3_ACP_MCP_TOOL_EXPOSURE);
     await Effect.runPromise(
       runAcpMcpStdioBridge({
         endpoint,
@@ -423,6 +428,7 @@ export async function runAcpMcpCliFastPath(
     callAcpMcpTool({
       endpoint,
       authorization,
+      ...(toolExposure === undefined ? {} : { toolExposure }),
       tool,
       arguments: parsed as Record<string, unknown>,
     }),

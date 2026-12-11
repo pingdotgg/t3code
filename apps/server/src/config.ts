@@ -17,6 +17,7 @@ import {
   processServiceInstanceId,
   type SignalExport,
 } from "@t3tools/shared/observability";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { type ReleaseChannel, releaseResourceAttributes } from "@t3tools/shared/releaseResource";
 import packageJson from "../package.json" with { type: "json" };
@@ -49,6 +50,8 @@ export interface ServerDerivedPaths {
   readonly workflowsDir: string;
   readonly worktreeCheckoutCacheDir: string;
   readonly checkpointReposDir: string;
+  /** Linux keeps checkpoint capture indexes in this per-user tmpfs folder; null keeps them on disk. */
+  readonly checkpointScratchDir: string | null;
   readonly attachmentsDir: string;
   readonly browserArtifactsDir: string;
   readonly logsDir: string;
@@ -157,6 +160,11 @@ export const deriveServerPaths = Effect.fn(function* (
   options: DeriveServerPathsOptions = {},
 ): Effect.fn.Return<ServerDerivedPaths, never, Path.Path> {
   const { join } = yield* Path.Path;
+  const uid = yield* HostProcess.UserId;
+  const checkpointScratchDir =
+    (yield* HostProcess.Platform) === "linux" && uid !== undefined
+      ? `/dev/shm/t3-checkpoint-${uid}`
+      : null;
   const stateDir = join(
     baseDir,
     devUrl !== undefined && !options.baseDirIsExplicit ? "dev" : "userdata",
@@ -178,6 +186,7 @@ export const deriveServerPaths = Effect.fn(function* (
     workflowsDir: join(baseDir, "workflows"),
     worktreeCheckoutCacheDir: join(providerStatusCacheDir, "worktree-checkouts"),
     checkpointReposDir: join(stateDir, "checkpoint-repos"),
+    checkpointScratchDir,
     attachmentsDir,
     browserArtifactsDir: join(stateDir, "browser-artifacts"),
     logsDir,
@@ -268,6 +277,8 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     cwd,
     baseDir,
     ...derivedPaths,
+    // A test's shadow repositories are temporary; their indexes in the host's tmpfs would outlive them.
+    checkpointScratchDir: null,
     mode: "web",
     autoBootstrapProjectFromCwd: false,
     logWebSocketEvents: false,

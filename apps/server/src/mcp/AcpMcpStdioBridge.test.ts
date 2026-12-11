@@ -366,4 +366,35 @@ describe("AcpMcpStdioBridge", () => {
       expect(error.rpcError).toEqual(rpcError);
     }),
   );
+
+  it.effect("forwards t3-tool-exposure header when toolExposure is set", () =>
+    Effect.gen(function* () {
+      const seenHeaders: Array<string | null> = [];
+      yield* mcpToolSession({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        clientName: "t3-code-acp-cli",
+        toolExposure: "deferred-proxy",
+        fetchImplementation: async (_url, init) => {
+          seenHeaders.push(new Headers(init?.headers).get("t3-tool-exposure"));
+          if (init?.method === "DELETE") return new Response(null, { status: 204 });
+          const message = JSON.parse(String(init?.body)) as { id?: unknown; method?: string };
+          if (message.method === "initialize") {
+            return Response.json(
+              { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18" } },
+              { headers: { "mcp-session-id": "session-proxy" } },
+            );
+          }
+          if (message.method !== "tools/call") return new Response(null, { status: 202 });
+          return Response.json({ jsonrpc: "2.0", id: message.id, result: { content: [] } });
+        },
+      }).pipe(
+        Effect.flatMap((session) => session.call("tool_search", { query: "appllama" })),
+        Effect.scoped,
+      );
+
+      expect(seenHeaders.length).toBeGreaterThan(0);
+      expect(seenHeaders.every((header) => header === "deferred-proxy")).toBe(true);
+    }),
+  );
 });

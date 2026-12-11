@@ -1305,20 +1305,20 @@ export function acpMcpContext(
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
+  const directUserServers = exposure === "deferred-proxy" ? [] : (session.tools?.servers ?? []);
   // Both lists carry them: an agent that takes T3's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
-  const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
+  const userServers = acpUserMcpServers(directUserServers, resolveCommand);
   // The MCP gateway serves servers T3 signed in to at `<endpoint>/up/<name>`, with the session's
   // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
-  const sourceServers = session.tools?.servers ?? [];
   const isRouted = (server: ResolvedMcpServer) =>
     isGatewayRoutedHttpMcpServer(server, session.endpoint);
   const bridgedUserServers: ReadonlyArray<EffectAcpSchema.McpServer> = [
     ...acpUserMcpServers(
-      sourceServers.filter((server) => !isRouted(server)),
+      directUserServers.filter((server) => !isRouted(server)),
       resolveCommand,
     ),
-    ...sourceServers.filter(isRouted).map((server) => ({
+    ...directUserServers.filter(isRouted).map((server) => ({
       name: server.name,
       command: self.command,
       args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
@@ -1382,6 +1382,7 @@ export function acpMcpContext(
       T3_ACP_MCP_NODE: self.command,
       ...(self.entrypoint === undefined ? {} : { T3_ACP_MCP_ENTRYPOINT: self.entrypoint }),
       ...(callLauncher === undefined ? {} : { T3_ACP_MCP_CALL: callLauncher }),
+      ...(bridgeToolExposure === undefined ? {} : { T3_ACP_MCP_TOOL_EXPOSURE: bridgeToolExposure }),
     },
   };
 }
@@ -2744,6 +2745,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         }),
     ).pipe(Effect.map((pairs) => new Map(pairs)));
+  const proxiesUserMcp = flavor.deferMcpTools === "proxy";
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
       ? Effect.succeed(
@@ -2751,7 +2753,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         )
       : Effect.gen(function* () {
           const session = yield* mcpSessions.read(threadId);
-          const commands = yield* resolveCommands(session);
+          const commands = yield* resolveCommands(proxiesUserMcp ? undefined : session);
           return acpMcpContext(
             session,
             self,
@@ -6930,6 +6932,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const emitSkippedMcpServersNotice = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           const setup = yield* Ref.get(activeSessionSetup);
           if (
+            proxiesUserMcp ||
             setup === null ||
             (setup.acceptsHttpMcpServers ??
               AcpSessionRuntime.acceptsHttpMcpServers(setup.initializeResult))
@@ -11356,6 +11359,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
+            ...(toolExposure === "deferred-proxy"
+              ? {
+                  externalMcpServers: (mcpSession?.tools?.servers ?? []).map(
+                    (server) => server.name,
+                  ),
+                }
+              : {}),
           } satisfies T3AcpInstructionState;
           const userText =
             flavor.rewriteUserText === undefined

@@ -3446,7 +3446,13 @@ const make = Effect.gen(function* () {
       store: string,
       owners: ReadonlyMap<string, string>,
     ) {
-      yield* CheckpointCaptureIndex.removeForScopes(fs, path, store, new Set(owners.keys()));
+      yield* CheckpointCaptureIndex.removeForScopes(
+        fs,
+        path,
+        config.checkpointScratchDir,
+        store,
+        new Set(owners.keys()),
+      );
       yield* deleteScopedCheckpointRefs(
         store,
         owners,

@@ -1320,6 +1320,34 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
+  it("names the tool a T3 tool_call ran, on T3 or on one of the user's servers", () => {
+    const proxied = (name: string) =>
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-proxy",
+          kind: "execute",
+          title: "MCP Tool tool_call",
+          status: "in_progress",
+          rawInput: {
+            ServerName: "t3-code",
+            ToolName: "tool_call",
+            Arguments: { name, arguments: { query: "sessions" } },
+          },
+        }),
+      );
+    expect(proxied("t3_thread_search")).toEqual({
+      server: "t3-code",
+      tool: "t3_thread_search",
+      input: { query: "sessions" },
+    });
+    expect(proxied("appllama/search")).toEqual({
+      server: "appllama",
+      tool: "search",
+      input: { query: "sessions" },
+    });
+  });
+
   it("recovers T3 identity from acp-mcp-call fallback commands", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",

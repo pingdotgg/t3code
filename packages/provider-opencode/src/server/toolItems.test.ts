@@ -7,7 +7,12 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
-import { openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
+import {
+  openCodeCodeModeSentMessages,
+  openCodeProxiedTool,
+  openCodeToolOutput,
+  openCodeToolTurnItem,
+} from "./toolItems.ts";
 
 describe("openCodeToolOutput", () => {
   it("preserves inline raster file content and leaves other files unserved", () => {
@@ -41,6 +46,104 @@ describe("openCodeToolOutput", () => {
     const images = toolOutputImages(bounded);
     expect(images[0]?.data?.length).toBe(oversized.length);
     expect(images[1]?.data).toBe("AQ==");
+  });
+});
+
+describe("T3 tool_call", () => {
+  it("is shown as the tool it ran, on T3 or on one of the user's servers", () => {
+    const call = (name: string) =>
+      openCodeProxiedTool({
+        name: "t3-code-0123456789abcdef_tool_call",
+        input: { name, arguments: { message: "Done." } },
+      });
+    expect(call("send_to_user")).toEqual({
+      name: "t3-code.send_to_user",
+      input: { message: "Done." },
+    });
+    expect(call("appllama/search")).toEqual({
+      name: "mcp__appllama__search",
+      input: { message: "Done." },
+    });
+    const search = { name: "t3-code-0123456789abcdef_tool_search", input: { query: "threads" } };
+    expect(openCodeProxiedTool(search)).toBe(search);
+    const unnamed = { name: "t3-code-0123456789abcdef_tool_call", input: {} };
+    expect(openCodeProxiedTool(unnamed)).toBe(unnamed);
+    const trailingSlash = {
+      name: "t3-code-0123456789abcdef_tool_call",
+      input: { name: "appllama/", arguments: {} },
+    };
+    expect(openCodeProxiedTool(trailingSlash)).toEqual({
+      name: "t3-code.appllama/",
+      input: {},
+    });
+  });
+
+  it("projects tool_search and proxied tool_call as dynamic_tool items", () => {
+    const base = {
+      id: TurnItemId.make("proxy-item"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed" as const,
+      title: "tool_search",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+    };
+    expect(
+      openCodeToolTurnItem(base, {
+        name: "t3-code-0123456789abcdef_tool_search",
+        input: { query: "appllama" },
+        output: '{"tools":[]}',
+        completedMetadata: undefined,
+      }),
+    ).toMatchObject({
+      type: "dynamic_tool",
+      toolName: "t3-code-0123456789abcdef_tool_search",
+    });
+    expect(
+      openCodeToolTurnItem(base, {
+        name: "t3-code-0123456789abcdef_tool_call",
+        input: { name: "appllama/search", arguments: { q: "apps" } },
+        output: "ok",
+        completedMetadata: undefined,
+      }),
+    ).toMatchObject({
+      type: "dynamic_tool",
+      toolName: "mcp__appllama__search",
+      input: { q: "apps" },
+    });
+  });
+
+  it("is found among Code Mode calls by the tool it ran", () => {
+    const metadata = {
+      toolCalls: [
+        {
+          tool: "t3-code-0123456789abcdef.tool_call",
+          status: "completed",
+          input: { name: "send_to_user", arguments: { message: "First." } },
+        },
+        {
+          tool: "t3-code-0123456789abcdef.send_to_user",
+          status: "completed",
+          input: { message: "Second." },
+        },
+        {
+          tool: "t3-code-0123456789abcdef.tool_call",
+          status: "completed",
+          input: { name: "html_render", arguments: { title: "Chart" } },
+        },
+      ],
+    };
+    expect(openCodeCodeModeSentMessages(metadata, "t3-code-0123456789abcdef")).toEqual([
+      { index: 0, input: { message: "First." } },
+      { index: 1, input: { message: "Second." } },
+    ]);
   });
 });
 

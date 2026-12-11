@@ -780,13 +780,16 @@ const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
   return major > 2 || (major === 2 && Number(match[2]) >= 36);
 };
 
-export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* () {
+export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (options?: {
+  /** Free bytes on the checkpoint scratch folder's filesystem; defaults to statfs. */
+  readonly checkpointScratchFreeBytes?: (dir: string) => Effect.Effect<number>;
+}) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const vcsProcess = yield* VcsProcess.VcsProcess;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
-  const { checkpointReposDir } = yield* ServerConfig.ServerConfig;
+  const { checkpointReposDir, checkpointScratchDir } = yield* ServerConfig.ServerConfig;
   const hostPlatform = yield* HostProcess.Platform;
   const serviceScope = yield* Effect.scope;
   // Returns stdout, or null when there is no work tree. A non-repository exits 128 like a broken
@@ -1407,7 +1410,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }
     return flagged;
   });
-  const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
+  const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path, {
+    dir: checkpointScratchDir,
+    uid: yield* HostProcess.UserId,
+    freeBytes: options?.checkpointScratchFreeBytes ?? CheckpointCaptureIndex.scratchFreeBytes,
+  });
 
   // Scratch split-index writes can expire sharedindex files still used by the real index.
   const indexConfig = [
@@ -1486,7 +1493,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? `${lastMove.at} ${headMoves.filter((move) => move.at === lastMove.at).length}`
           : undefined;
       const indexId = yield* random.uuidV4();
-      const tempIndexPath = path.join(shadow.repoDir, `t3-checkpoint-index-${indexId}`);
+      const indexRoot = yield* captureIndexes.root(shadow.repoDir);
+      const tempIndexPath = path.join(indexRoot, `t3-checkpoint-index-${indexId}`);
       const hostEnv = yield* HostProcess.Environment;
       // VcsProcess clears inherited object selectors, so every other command uses this store.
       const sharedObjects = path.join(gitCommonDir, "objects");
@@ -1626,7 +1634,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ? undefined
             : {
                 location: captureIndexes.locate({
-                  gitDir: shadow.repoDir,
+                  root: indexRoot,
                   checkpointRef: input.checkpointRef,
                   cwd: input.cwd,
                 }),
@@ -2485,7 +2493,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
       const unchanged = yield* captureIndexes.unchanged({
         location: captureIndexes.locate({
-          gitDir: shadow.repoDir,
+          root: yield* captureIndexes.root(shadow.repoDir),
           checkpointRef: input.toCheckpointRef,
           cwd: input.cwd,
         }),

@@ -74,6 +74,12 @@ and permission claims match what the protocol can enforce.
   bypass a provider's sandbox or approval rules.
 - **T3 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T3 tools, and
   keep turns working if that server is unreachable.
+- **The user's MCP servers.** A provider that defers MCP tools itself (Claude, Codex) gets them
+  directly. One that sends every tool schema each turn (Antigravity, OpenCode 2) registers only
+  T3's server with `t3-tool-exposure: deferred-proxy`. T3 reaches the user's servers behind
+  `tool_search` and `tool_call` via [`UserMcpProxy`](../../apps/server/src/mcp/UserMcpProxy.ts).
+  Never register both for one session, or the agent sees every tool twice and starts every server
+  twice. A session that cannot reach T3's endpoint still gets the user's servers directly.
 
 ## Model manifest
 

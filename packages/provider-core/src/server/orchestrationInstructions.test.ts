@@ -124,6 +124,32 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+    assert.notInclude(withProxy, "external MCP servers");
+
+    const proxied = {
+      ...state,
+      toolExposure: "deferred-proxy" as const,
+      externalMcpServers: ["appllama", "t3-computer"],
+    };
+    assert.include(
+      t3AcpPromptWithInstructions({ prompt: "Hi.", state: proxied }),
+      "Configured external MCP servers available via tool_search and tool_call: appllama, t3-computer. Their tools are named `<server>/<tool>`.",
+    );
+    assert.equal(
+      t3AcpPromptWithInstructions({
+        prompt: "Again.",
+        state: { ...proxied, externalMcpServers: ["t3-computer", "appllama", "appllama"] },
+        previousState: proxied,
+      }),
+      "Again.",
+    );
+    const removed = t3AcpPromptWithInstructions({
+      prompt: "Again.",
+      state: { ...proxied, externalMcpServers: ["appllama"] },
+      previousState: proxied,
+    });
+    assert.include(removed, "tool_search and tool_call: appllama. Their tools");
+    assert.notInclude(removed, "t3-computer");
   });
 });
 
