@@ -50,12 +50,25 @@ it.effect("retrying a failed clone waits for the new clone, as apps/web (#51655)
       T3Rpc.T3Rpc,
       Effect.map(T3Rpc.T3Rpc, (service) => ({ ...service, follow: (run) => run(client) })),
     ).pipe(Layer.provide(T3RpcFixtures.layerUnavailable));
-    const finish = (earlierStart: string | undefined) =>
-      finishClone({ projectId, cwd: "/work/repo", subdirectory: "", reads: [], earlierStart }).pipe(
-        Effect.provide([rpc, FilesApiFixtures.layerMemory]),
-      );
+    const finish = (earlierStart: string | undefined, stopOnFailure: boolean) =>
+      finishClone({
+        projectId,
+        cwd: "/work/repo",
+        subdirectory: "",
+        reads: [],
+        earlierStart,
+        stopOnFailure,
+      }).pipe(Effect.provide([rpc, FilesApiFixtures.layerMemory]));
 
-    assert.isNull(yield* finish(earlier.startedAt));
-    assert.strictEqual(yield* finish(undefined), "Authentication failed");
+    assert.deepStrictEqual(yield* finish(earlier.startedAt, true), {
+      _tag: "Copied",
+      failures: [],
+    });
+    assert.deepStrictEqual(yield* finish(undefined, true), {
+      _tag: "CloneFailed",
+      message: "Authentication failed",
+    });
+    // A copy that leaves with its page waits past a failure, which the composer offers to retry.
+    assert.deepStrictEqual(yield* finish(undefined, false), { _tag: "Copied", failures: [] });
   }),
 );

@@ -2676,7 +2676,7 @@ const ThreadViewBase = Html.component({
           }),
         ),
       PressedNewThreadInProject: ($) => $.emit(ThreadViewEvents.RequestedNewThreadInProject()),
-      ReadiedCloneToMachine: ($, { project }) =>
+      StartedCloneToMachine: ($, { project }) =>
         $.emit(ThreadViewEvents.RequestedNewThreadInClone({ project })),
       PressedOpenProjectSettings: ($) => $.emit(ThreadViewEvents.RequestedOpenProjectSettings()),
       // Escape anywhere in the thread: find closes and the composer takes focus, as apps/web.
@@ -3807,7 +3807,7 @@ const ThreadViewBase = Html.component({
               case "FailedAction":
                 return ThreadViewMessage.FailedAction({ message: event.message });
               case "RequestedNewThreadInClone":
-                return ThreadViewMessage.ReadiedCloneToMachine({ project: event.project });
+                return ThreadViewMessage.StartedCloneToMachine({ project: event.project });
             }
           },
         });

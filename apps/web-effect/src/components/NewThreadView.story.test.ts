@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import {
   DEFAULT_CLIENT_SETTINGS,
@@ -36,7 +36,6 @@ import {
   ApproveWorktreeLayout,
   CheckMachines,
   CheckWorktreeLayout,
-  CopyProjectFiles,
   draftModelFallback,
   EnsureScratch,
   LaunchThreads,
@@ -48,6 +47,7 @@ import {
   RefreshWorktreeRepositories,
   RememberWorktreeChoice,
 } from "./NewThreadView.ts";
+import { ProjectFileCopies } from "./newThread/AddProjectToMachineDialog.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
 import { Toast } from "../ui/index.ts";
 
@@ -1228,7 +1228,7 @@ describe("NewThreadView", () => {
       }),
     );
 
-    it.effect("a clone on another machine moves the draft there and copies the picked files", () =>
+    it.effect("a clone on another machine moves the draft there, held while its files copy", () =>
       Effect.gen(function* () {
         const s = yield* balancedStory;
         const cloned = {
@@ -1237,40 +1237,20 @@ describe("NewThreadView", () => {
         };
         s.send(NewThreadMessage.PickedAddToMachine({ targetEnvironmentId: cloned.environmentId }));
         assert.deepStrictEqual(s.model.addToMachine, { targetEnvironmentId: cloned.environmentId });
-        s.send(
-          NewThreadMessage.StartedCloneToMachine({
-            project: cloned,
-            targetLabel: "Laptop",
-            cwd: "/home/me/app",
-            subdirectory: "",
-            reads: [{ relativePath: ".env", contents: "A=1", error: null }],
-          }),
-        )
-          .expectExact(CopyProjectFiles)
+        s.send(NewThreadMessage.StartedCloneToMachine({ project: cloned }))
           .keepPending("catalog")
           .keepPending("config");
         assert.deepStrictEqual(
           [s.model.addToMachine, s.model.selectedEnvironmentId, s.model.environmentSelection],
           [null, cloned.environmentId, "manual"],
         );
-        // Sends wait for the copy; a file that could not be copied stays on the draft until
-        // dismissed, as apps/web's composer banner.
-        assert.deepStrictEqual(s.model.fileCopy, {
-          project: cloned,
-          failures: null,
-          targetLabel: "Laptop",
-        });
-        s.resolve(
-          CopyProjectFiles,
-          NewThreadMessage.CopiedProjectFiles({
-            project: cloned,
-            failures: [".env: denied"],
-            targetLabel: "Laptop",
-          }),
-        );
-        assert.deepStrictEqual(s.model.fileCopy?.failures, [".env: denied"]);
-        s.send(NewThreadMessage.DismissedFileCopyFailure());
-        assert.isNull(s.model.fileCopy);
+        // The copy outlives the dialog, as apps/web's useFileCopies; a failed copy stays on the
+        // clone's draft until dismissed.
+        const dismissed = ProjectFileCopies.set(scopedProjectKey(cloned), null);
+        s.shared(ProjectFileCopies, { failures: [".env: denied"], targetLabel: "Laptop" })
+          .send(NewThreadMessage.DismissedFileCopyFailure())
+          .expectExact(dismissed)
+          .resolve(dismissed, Component.noop);
       }),
     );
 

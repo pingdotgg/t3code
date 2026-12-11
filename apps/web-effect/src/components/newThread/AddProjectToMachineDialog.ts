@@ -1,3 +1,4 @@
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
@@ -25,10 +26,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ProjectCloneToasts } from "../../services/ProjectCloneToasts.ts";
-import { AsyncResult } from "effect/reactivity";
+import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Subscription, UiSchema } from "effect/ui";
+import { Command, Subscription, UiAtom, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { ArrowRight } from "lucide";
 import { msg, part, plural } from "gt-i18n";
@@ -92,6 +93,27 @@ export const CopiedFileRead = Schema.Struct({
 });
 export type CopiedFileRead = typeof CopiedFileRead.Type;
 
+/** A copy still running (`failures: null`), or one whose files failed until dismissed. */
+export const ProjectFileCopy = Schema.Struct({
+  failures: Schema.NullOr(Schema.Array(Schema.String)),
+  targetLabel: Schema.String,
+});
+export type ProjectFileCopy = typeof ProjectFileCopy.Type;
+
+const fileCopyAtom = Atom.family((_projectKey: string) =>
+  Atom.make<ProjectFileCopy | null>(null).pipe(Atom.keepAlive),
+);
+
+/**
+ * apps/web's useFileCopies: ignored-file copies still owed to a cloned project, by its scoped key.
+ * They outlive the dialog and the page that opened it, so the clone's new thread holds sends until
+ * the copy lands, and shows a failed copy until dismissed.
+ */
+export const ProjectFileCopies = UiAtom.family(fileCopyAtom, {
+  name: "ProjectFileCopies",
+  schema: Schema.NullOr(ProjectFileCopy),
+});
+
 export const AddProjectToMachineProps = Schema.Struct({
   project: ProjectItem,
   sourceLabel: Schema.NullOr(Schema.String),
@@ -110,14 +132,8 @@ export type AddProjectToMachineProps = typeof AddProjectToMachineProps.Type;
 
 export const AddProjectToMachineEvents = UiSchema.TaggedEnum({
   Closed: {},
-  /** The clone started; the reads are copied into `cwd` once it finishes. */
-  StartedClone: {
-    project: ScopedProjectRef,
-    targetLabel: Schema.String,
-    cwd: Schema.String,
-    subdirectory: Schema.String,
-    reads: Schema.Array(CopiedFileRead),
-  },
+  /** The clone started; the picked files copy into it once it finishes (`ProjectFileCopies`). */
+  StartedClone: { project: ScopedProjectRef },
   /** With `waitUntilReady`: the clone finished and its files are in place. */
   Ready: { project: ScopedProjectRef },
 });
@@ -136,11 +152,7 @@ export const AddProjectToMachineMessage = UiSchema.TaggedEnum({
   ElapsedFileQueryDebounce: { query: Schema.String },
   PressedEscapeInFileQuery: {},
   Submitted: {},
-  SucceededStartClone: {
-    projectId: ProjectId,
-    cwd: Schema.String,
-    reads: Schema.Array(CopiedFileRead),
-  },
+  SucceededStartClone: { projectId: ProjectId },
   FailedStartClone: { message: Schema.String },
   SucceededCloneReady: { projectId: ProjectId },
   RequestedClose: {},
@@ -173,12 +185,13 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
       source: ScopedProjectRef,
       sourceCwd: Schema.String,
       targetEnvironmentId: EnvironmentId,
+      targetLabel: Schema.String,
       title: Schema.String,
       remoteUrl: Schema.String,
       destinationPath: Schema.String,
       files: Schema.Array(Schema.String),
       /** Where the project sits below its repository root, for the copied files' paths. */
-      subdirectory: Schema.optional(Schema.String),
+      subdirectory: Schema.String,
       /** Wait for the clone and the copies, failing when either fails (apps/web's waitUntilReady). */
       waitUntilReady: Schema.optional(Schema.Boolean),
     },
@@ -189,6 +202,7 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
     Effect.gen(function* () {
       const route = yield* environmentRouter<FilesApi | T3Rpc.T3Rpc>();
       const cloneToasts = yield* Effect.serviceOption(ProjectCloneToasts);
+      const registry = yield* AtomRegistry.AtomRegistry;
       return (input) =>
         Effect.gen(function* () {
           const reads = yield* Effect.forEach(
@@ -217,10 +231,7 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
             { concurrency: "unbounded" },
           );
           // A reused project's earlier clone can still be listed when the start reply arrives.
-          const earlierClones =
-            input.waitUntilReady === true
-              ? yield* route.effect(input.targetEnvironmentId, currentClones)
-              : [];
+          const earlierClones = yield* route.effect(input.targetEnvironmentId, currentClones);
           const createdAt = DateTime.formatIso(yield* DateTime.now);
           const requested = {
             environmentId: input.targetEnvironmentId,
@@ -258,29 +269,56 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
             });
           }
           const { projectId, cwd } = started.success;
-          if (input.waitUntilReady !== true) {
-            if (Option.isSome(cloneToasts) && projectId !== requested.projectId) {
-              yield* cloneToasts.value.silence({
-                environmentId: input.targetEnvironmentId,
+          const finish = (stopOnFailure: boolean) =>
+            route.effect(
+              input.targetEnvironmentId,
+              finishClone({
                 projectId,
-              });
-            }
-            return AddProjectToMachineMessage.SucceededStartClone({ projectId, cwd, reads });
+                cwd,
+                subdirectory: input.subdirectory,
+                reads,
+                earlierStart: earlierClones.find((clone) => clone.projectId === projectId)
+                  ?.startedAt,
+                stopOnFailure,
+              }),
+            );
+          if (input.waitUntilReady === true) {
+            const finished = yield* finish(true);
+            yield* toasts(false);
+            return finished._tag === "Copied" && finished.failures.length === 0
+              ? AddProjectToMachineMessage.SucceededCloneReady({ projectId })
+              : AddProjectToMachineMessage.FailedStartClone({
+                  message:
+                    finished._tag === "Copied" ? finished.failures.join("\n") : finished.message,
+                });
           }
-          const failure = yield* route.effect(
-            input.targetEnvironmentId,
-            finishClone({
+          if (Option.isSome(cloneToasts) && projectId !== requested.projectId) {
+            yield* cloneToasts.value.silence({
+              environmentId: input.targetEnvironmentId,
               projectId,
-              cwd,
-              subdirectory: input.subdirectory ?? "",
-              reads,
-              earlierStart: earlierClones.find((clone) => clone.projectId === projectId)?.startedAt,
-            }),
-          );
-          yield* toasts(false);
-          return failure === null
-            ? AddProjectToMachineMessage.SucceededCloneReady({ projectId })
-            : AddProjectToMachineMessage.FailedStartClone({ message: failure });
+            });
+          }
+          // apps/web's `void finish()`: the copy outlives this dialog and the page that opened it.
+          if (reads.length > 0) {
+            const copy = fileCopyAtom(
+              scopedProjectKey({ environmentId: input.targetEnvironmentId, projectId }),
+            );
+            registry.set(copy, { failures: null, targetLabel: input.targetLabel });
+            yield* finish(false).pipe(
+              Effect.tap((finished) =>
+                Effect.sync(() =>
+                  registry.set(
+                    copy,
+                    finished._tag === "Copied" && finished.failures.length > 0
+                      ? { failures: finished.failures, targetLabel: input.targetLabel }
+                      : null,
+                  ),
+                ),
+              ),
+              Effect.forkDetach,
+            );
+          }
+          return AddProjectToMachineMessage.SucceededStartClone({ projectId });
         });
     }),
   );
@@ -297,8 +335,9 @@ const currentClones = Effect.flatMap(T3Rpc.T3Rpc, (rpc) =>
 );
 
 /**
- * apps/web's addProjectToMachine `finish` with waitUntilReady: waits on the target until the clone
- * is done, then writes the copied files. Null when all went well, else what failed.
+ * apps/web's addProjectToMachine `finish`: waits on the target until the clone is done, then writes
+ * the copied files. A failed clone settles only with `stopOnFailure`; otherwise the composer offers
+ * a retry and the copy keeps waiting.
  */
 export const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function* (input: {
   readonly projectId: ProjectId;
@@ -307,6 +346,7 @@ export const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function
   readonly reads: ReadonlyArray<CopiedFileRead>;
   /** When the project's earlier clone, still listed at the start, began; it isn't this one. */
   readonly earlierStart: string | undefined;
+  readonly stopOnFailure: boolean;
 }) {
   const rpc = yield* T3Rpc.T3Rpc;
   const clone = yield* rpc
@@ -323,7 +363,8 @@ export const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function
           return {
             seen,
             settled:
-              found !== undefined && found.phase !== "running"
+              found !== undefined &&
+              (found.phase === "done" || (input.stopOnFailure && found.phase !== "running"))
                 ? Option.some(found)
                 : found === undefined && seen
                   ? Option.some(null)
@@ -337,7 +378,12 @@ export const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function
       Effect.map((settled) => (Option.isSome(settled) ? settled.value.value : null)),
       Effect.orElseSucceed(() => null),
     );
-  if (clone?.phase !== "done") return clone?.error ?? msg("Could not start the clone.");
+  if (clone?.phase !== "done") {
+    return {
+      _tag: "CloneFailed" as const,
+      message: clone?.error ?? msg("Could not start the clone."),
+    };
+  }
   const files = yield* FilesApi;
   const failed = yield* Effect.forEach(input.reads, (read) =>
     read.contents === null
@@ -357,8 +403,7 @@ export const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function
             ),
           ),
   );
-  const failures = failed.flat();
-  return failures.length === 0 ? null : failures.join("\n");
+  return { _tag: "Copied" as const, failures: failed.flat() };
 });
 
 /**
@@ -522,16 +567,13 @@ export const AddProjectToMachineDialog = Html.component({
           title: project.title,
           remoteUrl: remoteUrlOf($.model, sourceUrlOf(project)),
           destinationPath,
+          targetLabel: target.label,
           files: selectedFilesOf($.model, $.queries).map((file) => file.path),
-          ...($.props.waitUntilReady === true
-            ? {
-                waitUntilReady: true,
-                subdirectory: projectSubdirectory(
-                  project.repositoryIdentity?.rootPath,
-                  project.workspaceRoot,
-                ),
-              }
-            : {}),
+          subdirectory: projectSubdirectory(
+            project.repositoryIdentity?.rootPath,
+            project.workspaceRoot,
+          ),
+          ...($.props.waitUntilReady === true ? { waitUntilReady: true } : {}),
         }),
       );
     },
@@ -545,22 +587,15 @@ export const AddProjectToMachineDialog = Html.component({
             }),
           );
     },
-    SucceededStartClone: ($, { projectId, cwd, reads }) => {
+    SucceededStartClone: ($, { projectId }) => {
       const target = targetOf($.model, $.props);
-      if (target === null) return $.emit(AddProjectToMachineEvents.Closed());
-      const project = $.props.project;
-      return $.emit(
-        AddProjectToMachineEvents.StartedClone({
-          project: { environmentId: target.environmentId, projectId },
-          targetLabel: target.label,
-          cwd,
-          subdirectory: projectSubdirectory(
-            project.repositoryIdentity?.rootPath,
-            project.workspaceRoot,
-          ),
-          reads,
-        }),
-      );
+      return target === null
+        ? $.emit(AddProjectToMachineEvents.Closed())
+        : $.emit(
+            AddProjectToMachineEvents.StartedClone({
+              project: { environmentId: target.environmentId, projectId },
+            }),
+          );
     },
     FailedStartClone: ($, { message }) =>
       $.evolve({ error: message.length > 0 ? message : msg("Could not start the clone.") }),

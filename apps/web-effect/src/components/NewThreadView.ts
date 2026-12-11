@@ -52,7 +52,7 @@ import {
   ListTree,
 } from "lucide";
 import { msg, part, plural, type M as Messages } from "gt-i18n";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -66,7 +66,6 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
 import { I18n } from "../i18n/I18n.ts";
-import { failureReason } from "../lib/failureReason.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import {
   environmentPinFailedToast,
@@ -115,7 +114,6 @@ import * as SettingsDataApi from "../services/SettingsDataApi.ts";
 import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
 import { DismissDetailsPopover, TrackChatCanvas } from "./thread/mounts.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
-import { FilesApi } from "../services/FilesApi.ts";
 import * as ServerConfigService from "../services/ServerConfig.ts";
 import * as T3Rpc from "../services/T3Rpc.ts";
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
@@ -175,7 +173,7 @@ import { DraftNotice } from "./newThread/DraftNotice.ts";
 import {
   type AddProjectTarget,
   AddProjectToMachineDialog,
-  CopiedFileRead,
+  ProjectFileCopies,
   StartCloneToMachine,
 } from "./newThread/AddProjectToMachineDialog.ts";
 import { Composer } from "./Composer.ts";
@@ -421,17 +419,6 @@ export const NewThreadModel = Schema.Struct({
   heldSend: Schema.NullOr(Schema.Struct({ submission: Submission, moving: Schema.Boolean })),
   /** "Add to another machine" is open, on the machine picked in the submenu if any. */
   addToMachine: Schema.NullOr(Schema.Struct({ targetEnvironmentId: Schema.NullOr(EnvironmentId) })),
-  /**
-   * apps/web's useProjectFileCopy: the ignored files still owed to a cloned project, which hold
-   * sends while copying, and a failed copy's banner until dismissed.
-   */
-  fileCopy: Schema.NullOr(
-    Schema.Struct({
-      project: ScopedProjectRef,
-      failures: Schema.NullOr(Schema.Array(Schema.String)),
-      targetLabel: Schema.String,
-    }),
-  ),
   /** The right panel's pending ask: focus, once the user opens it. */
   panelRequest: Schema.NullOr(PanelRequest),
 });
@@ -484,18 +471,7 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   LoadedHeldSendMachine: {},
   PickedAddToMachine: { targetEnvironmentId: Schema.NullOr(EnvironmentId) },
   ClosedAddToMachine: {},
-  StartedCloneToMachine: {
-    project: ScopedProjectRef,
-    targetLabel: Schema.String,
-    cwd: Schema.String,
-    subdirectory: Schema.String,
-    reads: Schema.Array(CopiedFileRead),
-  },
-  CopiedProjectFiles: {
-    project: ScopedProjectRef,
-    failures: Schema.Array(Schema.String),
-    targetLabel: Schema.String,
-  },
+  StartedCloneToMachine: { project: ScopedProjectRef },
   DismissedFileCopyFailure: {},
   SucceededLaunchThread: { threadId: ThreadId, background: Schema.Boolean },
   FailedLaunchThread: {
@@ -939,88 +915,6 @@ export class CheckMachines extends Command.Service<CheckMachines>()("t3/NewThrea
             forSend,
           });
         });
-    }),
-  );
-}
-
-/**
- * apps/web's addProjectToMachine after the clone starts: once the clone finishes, the files read
- * on the source machine are written into it. A clone that fails or is removed copies nothing.
- */
-export class CopyProjectFiles extends Command.Service<CopyProjectFiles>()(
-  "t3/NewThreadCopyProjectFiles",
-  {
-    args: {
-      project: ScopedProjectRef,
-      cwd: Schema.String,
-      subdirectory: Schema.String,
-      targetLabel: Schema.String,
-      reads: Schema.Array(CopiedFileRead),
-    },
-    success: NewThreadMessage,
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const route = yield* environmentRouter<T3Rpc.T3Rpc | FilesApi>();
-      return ({ project, cwd, subdirectory, targetLabel, reads }) =>
-        route.effect(
-          project.environmentId,
-          Effect.gen(function* () {
-            const rpc = yield* T3Rpc.T3Rpc;
-            const finished = yield* rpc
-              .follow((client) => client[WS_METHODS.subscribeProjectClones]({}))
-              .pipe(
-                Stream.scan(
-                  () => ({ seen: false, done: Option.none<boolean>() }),
-                  (state, clones) => {
-                    const clone = clones.find((entry) => entry.projectId === project.projectId);
-                    const seen = state.seen || clone !== undefined;
-                    return {
-                      seen,
-                      done:
-                        clone?.phase === "done"
-                          ? Option.some(true)
-                          : clone === undefined && seen
-                            ? Option.some(false)
-                            : Option.none<boolean>(),
-                    };
-                  },
-                ),
-                Stream.map((state) => state.done),
-                Stream.filter(Option.isSome),
-                Stream.runHead,
-                Effect.map((done) => Option.isSome(done) && done.value.value),
-                Effect.orElseSucceed(() => false),
-              );
-            if (!finished)
-              return NewThreadMessage.CopiedProjectFiles({ project, failures: [], targetLabel });
-            const files = yield* FilesApi;
-            const failures = yield* Effect.forEach(reads, (read) =>
-              read.contents === null
-                ? Effect.succeed([`${read.relativePath}: ${read.error ?? ""}`])
-                : files
-                    .writeFile({
-                      cwd,
-                      relativePath: subdirectory
-                        ? `${subdirectory}/${read.relativePath}`
-                        : read.relativePath,
-                      contents: read.contents,
-                    })
-                    .pipe(
-                      Effect.as([]),
-                      Effect.catch((error) =>
-                        Effect.succeed([`${read.relativePath}: ${failureReason(error.cause)}`]),
-                      ),
-                    ),
-            );
-            return NewThreadMessage.CopiedProjectFiles({
-              project,
-              failures: failures.flat(),
-              targetLabel,
-            });
-          }),
-        );
     }),
   );
 }
@@ -1750,8 +1644,16 @@ const mentionedEnvironments = (model: NewThreadModel, mentions: ReadonlyArray<Th
 const readsEveryThread = (environmentId: EnvironmentId, threads: ReadonlyArray<EnvironmentId>) =>
   threads.every((thread) => thread === environmentId);
 
-const sameProject = (a: ScopedProjectRef, b: ScopedProjectRef) =>
-  a.environmentId === b.environmentId && a.projectId === b.projectId;
+/** The draft project's scoped key, or "" without one. */
+const draftProjectKey = (
+  model: Pick<NewThreadModel, "selectedEnvironmentId" | "selectedProjectId">,
+) =>
+  model.selectedProjectId === null
+    ? ""
+    : scopedProjectKey({
+        environmentId: model.selectedEnvironmentId,
+        projectId: model.selectedProjectId,
+      });
 
 /**
  * apps/web's useAddProjectTargets: connected machines that don't have the project yet and that
@@ -2129,6 +2031,8 @@ export const NewThreadViewNoDeps = Html.component({
     now: SidebarClock,
     rightPanelStore: RightPanelStore,
     terminalStore: TerminalStore,
+    // apps/web's useProjectFileCopy: a copy into the draft's project holds sends until it lands.
+    fileCopy: { owner: ProjectFileCopies, select: (model) => draftProjectKey(model) },
   },
   // The selected environment's; another environment's values never stand in while it loads.
   queries: {
@@ -2267,7 +2171,6 @@ export const NewThreadViewNoDeps = Html.component({
       machineCheck: "checking",
       heldSend: null,
       addToMachine: null,
-      fileCopy: null,
       panelRequest: null,
     });
     if (draftId === null && $.props.draftRouting === true) {
@@ -2433,27 +2336,15 @@ export const NewThreadViewNoDeps = Html.component({
       $.evolve({ picker: "none", addToMachine: { targetEnvironmentId } }),
     ClosedAddToMachine: ($) => $.evolve({ addToMachine: null }),
     // apps/web's openClonedProject: the draft moves to the clone, which holds sends until done.
-    StartedCloneToMachine: ($, { project, targetLabel, cwd, subdirectory, reads }) => {
-      const moved = $.evolve({
+    StartedCloneToMachine: ($, { project }) =>
+      $.evolve({
         ...retarget($.model, project),
         addToMachine: null,
         environmentSelection: "manual",
         loadBalancedEnvironmentId: null,
-      });
-      return reads.length === 0
-        ? moved
-        : moved
-            .evolve({ fileCopy: { project, failures: null, targetLabel } })
-            .run(CopyProjectFiles.make({ project, cwd, subdirectory, targetLabel, reads }));
-    },
+      }),
     // apps/web keeps a failed copy on the cloned project's composer until it is dismissed.
-    CopiedProjectFiles: ($, { project, failures, targetLabel }) =>
-      $.model.fileCopy !== null && !sameProject($.model.fileCopy.project, project)
-        ? $.model
-        : $.evolve({
-            fileCopy: failures.length === 0 ? null : { project, failures, targetLabel },
-          }),
-    DismissedFileCopyFailure: ($) => $.evolve({ fileCopy: null }),
+    DismissedFileCopyFailure: ($) => $.run(ProjectFileCopies.set(draftProjectKey($.model), null)),
     SelectedComposerModel: ($, { provider, model }) =>
       $.evolve({ pickedModel: { provider, model }, extraModels: [] }).run(
         StickyModel.save({ provider, model }),
@@ -3269,13 +3160,7 @@ export const NewThreadViewNoDeps = Html.component({
     // Reading and approving the worktree commands is part of the send, so it shows as sending.
     const launching =
       h.isRunning(LaunchThreads) || model.pendingLaunch !== null || model.heldSend !== null;
-    // apps/web's useProjectFileCopy, for the project the copy belongs to.
-    const fileCopy =
-      model.fileCopy !== null &&
-      project !== undefined &&
-      sameProject(model.fileCopy.project, projectRefOf(project))
-        ? model.fileCopy
-        : null;
+    const fileCopy = h.reads.fileCopy;
     const copyingFiles = fileCopy !== null && fileCopy.failures === null;
     const fileCopyFailure =
       fileCopy?.failures == null
@@ -4965,13 +4850,7 @@ export const NewThreadViewNoDeps = Html.component({
             onEmit: (event) =>
               event._tag !== "StartedClone"
                 ? NewThreadMessage.ClosedAddToMachine()
-                : NewThreadMessage.StartedCloneToMachine({
-                    project: event.project,
-                    targetLabel: event.targetLabel,
-                    cwd: event.cwd,
-                    subdirectory: event.subdirectory,
-                    reads: [...event.reads],
-                  }),
+                : NewThreadMessage.StartedCloneToMachine({ project: event.project }),
           }),
         // apps/web's ChatTerminalDrawers on a draft: the draft's thread, in its project folder.
         terminalOpen &&
@@ -5091,7 +4970,6 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       ShowNativeMenu.layer,
       // These reach other machines, and outlive a draft moving between them.
       CheckMachines.layer,
-      CopyProjectFiles.layer,
       StartCloneToMachine.layer,
       ReadDraftAttachments.layer,
       ResolveChangeRequestLink.layer,

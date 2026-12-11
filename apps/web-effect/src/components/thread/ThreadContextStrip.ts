@@ -93,7 +93,7 @@ const ThreadContextStripMessage = UiSchema.TaggedEnum({
   ChangedMachineMenu: { menu: Schema.NullOr(Schema.Literals(["machine", "add-machine"])) },
   PickedAddToMachine: { targetEnvironmentId: EnvironmentId },
   ClosedAddToMachine: {},
-  ReadiedClone: { project: ScopedProjectRef },
+  StartedClone: { project: ScopedProjectRef },
   SwitchedBranch: { ref: VcsRef },
   CreatedBranch: { refName: Schema.String },
   CompletedAction: {},
@@ -250,7 +250,7 @@ export const ThreadContextStrip = Html.component({
       PickedAddToMachine: ($, { targetEnvironmentId }) =>
         $.evolve({ machineMenu: null, addTo: targetEnvironmentId }),
       ClosedAddToMachine: ($) => $.evolve({ addTo: null }),
-      ReadiedClone: ($, { project }) =>
+      StartedClone: ($, { project }) =>
         $.evolve({ addTo: null }).emit(
           ThreadContextStripEvents.RequestedNewThreadInClone({ project }),
         ),
@@ -459,8 +459,8 @@ export const ThreadContextStrip = Html.component({
         valueOf(h.queries.issueStates) ?? {},
       );
       const issuePresentation = issueState === null ? null : issueStatePresentation(issueState);
-      // apps/web's openAddProjectToMachine: the dialog clones the project and copies its files,
-      // then a new thread opens on the clone.
+      // apps/web's openAddProjectToMachine: a new thread opens on the clone as soon as it starts;
+      // its composer holds sends until the clone and the picked files land.
       const addDialog =
         addTo !== null &&
         model.addTo !== null &&
@@ -472,11 +472,10 @@ export const ThreadContextStrip = Html.component({
             sourceMachine: addTo.source.kind,
             targets: addTargets,
             initialTargetId: model.addTo,
-            waitUntilReady: true,
           },
           onEmit: (event) =>
-            event._tag === "Ready"
-              ? ThreadContextStripMessage.ReadiedClone({ project: event.project })
+            event._tag === "StartedClone"
+              ? ThreadContextStripMessage.StartedClone({ project: event.project })
               : event._tag === "Closed"
                 ? ThreadContextStripMessage.ClosedAddToMachine()
                 : undefined,

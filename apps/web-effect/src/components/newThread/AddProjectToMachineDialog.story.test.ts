@@ -80,18 +80,10 @@ describe("AddProjectToMachineDialog", () => {
       );
       s.resolve(
         StartCloneToMachine,
-        AddProjectToMachineMessage.SucceededStartClone({
-          projectId: ProjectId.make("cloned"),
-          cwd: "/home/me/app",
-          reads: [],
-        }),
+        AddProjectToMachineMessage.SucceededStartClone({ projectId: ProjectId.make("cloned") }),
       ).emitted(
         AddProjectToMachineEvents.StartedClone({
           project: { environmentId: buildBox, projectId: ProjectId.make("cloned") },
-          targetLabel: "Build box",
-          cwd: "/home/me/app",
-          subdirectory: "",
-          reads: [],
         }),
       );
     }),
