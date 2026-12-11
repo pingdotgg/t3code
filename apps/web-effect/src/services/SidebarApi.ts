@@ -1,7 +1,6 @@
 import {
   CommandId,
   ORCHESTRATION_V2_WS_METHODS,
-  THREAD_SEARCH_QUERY_MAX_LENGTH,
   ProjectId,
   ProjectSearchContentsError,
   type ProviderInstanceId,
@@ -18,6 +17,7 @@ import type { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { ThreadCommandQueue, ThreadShellUpdates } from "@t3tools/client-runtime/state/threads";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
+import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -630,7 +630,8 @@ const make = Effect.gen(function* () {
         readonly titlesOnly?: boolean | undefined;
       },
     ) {
-      const trimmed = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH);
+      // A pasted wall of text searches by its start, cut between whole characters.
+      const trimmed = normalizeThreadSearchQuery(query);
       const before = options?.olderSettledBefore;
       // The server needs a word of three or more letters to match messages.
       const searchMessages =
