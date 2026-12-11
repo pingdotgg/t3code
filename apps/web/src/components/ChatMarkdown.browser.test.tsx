@@ -1026,6 +1026,7 @@ describe("ChatMarkdown copy", () => {
     "See ![\\<https://example.com\\> and \\<dev@example.com\\>](missing.png) now.",
     'See <img src="missing.png" alt="&amp;#10; one&#10;&#10;# two"> now.',
     'See <img src="missing.png" alt="Shot" title="one&#13;&#10;&#13;&#10;two"> now.',
+    'See ![Shot](<> "my caption") now.',
   ])("copies an image's literal Markdown as text: %s", async (source) => {
     setup();
     await using screen = await renderText(source);
