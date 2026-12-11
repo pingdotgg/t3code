@@ -3137,6 +3137,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "fetch",
           "--quiet",
           "--no-tags",
+          // FETCH_HEAD is written without a lock; an overlapping pull would read this probe's.
+          "--no-write-fetch-head",
           "--",
           remoteName,
           `+refs/heads/${branchName}:refs/remotes/${remoteName}/${branchName}`,
