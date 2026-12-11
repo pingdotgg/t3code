@@ -7268,6 +7268,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 readonly report: BackgroundWorkReport;
                 readonly turn: number;
                 readonly nativeRunId?: string;
+                // Left for a later wake by a wake that was offered before its result.
+                readonly offered?: boolean;
               }
             >
           >;
@@ -7342,6 +7344,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
           });
         });
+        // A wake's turn result that names no run does not tell which notice it answered. That
+        // result can have no origin, or be the result of a user turn that absorbed the wake. It
+        // answers each report its wake's offer left, and none recorded since.
+        const forgetOfferedWakeReports = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          result: SDKMessage | undefined,
+        ) {
+          if (
+            result?.type !== "result" ||
+            claudeAnsweredRunId(result) !== undefined ||
+            isClaudeEmptyTaskNotificationSuccess(result)
+          ) {
+            return;
+          }
+          const reports = (yield* Ref.get(wakeReportsByNativeThread)).reports.get(nativeThreadId);
+          for (const { offered, nativeRunId } of reports?.values() ?? []) {
+            if (offered && nativeRunId !== undefined) {
+              yield* forgetAnsweredWakeReport(nativeThreadId, nativeRunId);
+            }
+          }
+        });
         const startUserTurnForWakeReports = (nativeThreadId: string) =>
           Ref.update(wakeReportsByNativeThread, ({ userTurns, reports }) => {
             const turn = (userTurns.get(nativeThreadId) ?? 0) + 1;
@@ -7355,18 +7378,29 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return { userTurns: updatedTurns, reports: updatedReports };
           });
         // A result that names a run answered that run's notice. A report that names another run
-        // stays for the wake Claude starts for it.
-        const takeWakeReports = (nativeThreadId: string, answeredRunId?: string) =>
+        // stays for the wake Claude starts for it. A wake offered before its result (`unanswered`)
+        // takes the reports that name no run, or the oldest report when each names one, and
+        // marks the rest as `offered`.
+        const takeWakeReports = (
+          nativeThreadId: string,
+          answeredRunId?: string,
+          unanswered = false,
+        ) =>
           Ref.modify(wakeReportsByNativeThread, (current) => {
             const held = current.reports.get(nativeThreadId);
             if (held === undefined) return [held, current] as const;
+            const runIds = [...held.values()].map((entry) => entry.nativeRunId);
+            const takenRunId =
+              answeredRunId ?? (unanswered && !runIds.includes(undefined) ? runIds[0] : undefined);
             const kept = new Map(
-              [...held].filter(
-                ([, { nativeRunId }]) =>
-                  answeredRunId !== undefined &&
-                  nativeRunId !== undefined &&
-                  nativeRunId !== answeredRunId,
-              ),
+              [...held]
+                .filter(
+                  ([, { nativeRunId }]) =>
+                    (unanswered || answeredRunId !== undefined) &&
+                    nativeRunId !== undefined &&
+                    nativeRunId !== takenRunId,
+                )
+                .map(([taskId, entry]) => [taskId, { ...entry, offered: unanswered }] as const),
             );
             const taken = new Map([...held].filter(([taskId]) => !kept.has(taskId)));
             const reports = new Map(current.reports);
@@ -8497,9 +8531,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         // Claude runs one root turn at a time, so a user turn's result also ends a wake turn it
         // folded in. The continuation replays that wake's buffered frames but gets no result of its own.
-        const markAbsorbedWake = Effect.fnUntraced(function* (nativeThreadId: string) {
+        const markAbsorbedWake = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          result: SDKResultMessage,
+        ) {
           const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
           if (latch !== undefined && latch.retired !== null) {
+            // Only an opened wake's turn ends with this result. Claude can still start the other.
+            if (latch.retired === "opened") yield* forgetOfferedWakeReports(nativeThreadId, result);
             yield* releaseContinuationLatch(nativeThreadId);
             return;
           }
@@ -8508,6 +8547,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (!messages.slice(lastResult + 1).some(isClaudeRootTurnFrame)) return;
           yield* Ref.update(absorbedWakes, (current) => new Set(current).add(nativeThreadId));
           if (latch !== undefined && latch.end === undefined) {
+            yield* forgetOfferedWakeReports(nativeThreadId, result);
             yield* Ref.update(requestedContinuations, (current) =>
               new Map(current).set(nativeThreadId, {
                 ...latch,
@@ -11941,6 +11981,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           ) {
             yield* forgetAnsweredWakeReport(wakeInput.nativeThreadId, answeredRunId);
           }
+          if (retired != null) yield* forgetOfferedWakeReports(wakeInput.nativeThreadId, message);
           const opensOwedRootTurn =
             retired === "unopened" &&
             isClaudeRootTurnFrame(message) &&
@@ -12101,7 +12142,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (!shouldOffer) {
             return;
           }
-          const reports = yield* takeWakeReports(nativeThreadId, claudeAnsweredRunId(end));
+          // A lifecycle result that opens the offer is the last frame, and names the run it closed.
+          const reports = yield* takeWakeReports(
+            nativeThreadId,
+            claudeAnsweredRunId(end ?? buffered?.messages.at(-1)),
+            end === undefined,
+          );
           const subagents = yield* Ref.get(sessionSubagentsByTaskId);
           // A notice held behind its buffered start was reported before its thread existed. Replay
           // of that start derives the thread from this provider thread and the task.
@@ -12219,6 +12265,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...later,
           ];
           if (!(yield* replaceWakeBuffer(nativeThreadId, buffered, kept, retiredTaskIds))) return;
+          // The result can answer a nested notice that an earlier turn showed, which is no frame here.
+          if (endRunId !== undefined) yield* forgetAnsweredWakeReport(nativeThreadId, endRunId);
+          else yield* forgetOfferedWakeReports(nativeThreadId, end);
           for (const taskId of retiredTaskIds) {
             yield* clearPendingBackgroundTask(nativeThreadId, taskId);
             yield* clearTaskIdFromNativeThreadSet(
@@ -14081,6 +14130,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           if (isClaudeTaskNotificationOriginResult(message) && message.origin.runId !== undefined) {
             yield* forgetAnsweredWakeReport(liveQuery.nativeThreadId, message.origin.runId);
+          } else if (isClaudeProviderContinuationTurn(context.input)) {
+            yield* forgetOfferedWakeReports(liveQuery.nativeThreadId, message);
           }
 
           if (
@@ -14192,7 +14243,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
             }
             if (!isClaudeProviderContinuationTurn(context.input)) {
-              yield* markAbsorbedWake(liveQuery.nativeThreadId);
+              yield* markAbsorbedWake(liveQuery.nativeThreadId, message);
             }
             const usageLimited =
               context.authenticationFailureMessage === undefined &&
