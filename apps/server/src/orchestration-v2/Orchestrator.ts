@@ -13010,16 +13010,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const emitEvent = emit(events, command);
       const requestNode = context.node;
       // A live answer already reached the agent; clients fold its record into the question card.
+      // Without a stamped responder the answer stays only on the question, not as anyone's message.
       const userReply =
         command.feedback !== undefined
           ? {
               messageId: MessageId.make(`approval-feedback:${command.requestId}`),
               text: command.feedback,
+              createdBy: "user" as const,
+              creationSource: "server" as const,
             }
-          : runtimeRequest.responseCapability.type === "live" && replies.length > 0
+          : runtimeRequest.responseCapability.type === "live" &&
+              replies.length > 0 &&
+              command.createdBy !== undefined
             ? {
                 messageId: MessageId.make(`async-answer:${command.requestId}`),
                 text: replies.join("\n\n"),
+                createdBy: command.createdBy,
+                creationSource: command.creationSource ?? "server",
               }
             : undefined;
       if (userReply !== undefined) {
@@ -13040,8 +13047,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             text: userReply.text,
             attachments: [],
             streaming: false,
-            createdBy: "user",
-            creationSource: "server",
+            createdBy: userReply.createdBy,
+            creationSource: userReply.creationSource,
             createdAt: now,
             updatedAt: now,
           },
@@ -13079,8 +13086,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             inputIntent: "steer",
             text: userReply.text,
             attachments: [],
-            createdBy: "user",
-            creationSource: "server",
+            createdBy: userReply.createdBy,
+            creationSource: userReply.creationSource,
           },
         });
       }
