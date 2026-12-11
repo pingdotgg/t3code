@@ -417,13 +417,15 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   });
   const save = Effect.fnUntraced(function* (record: CodexChatGptCredentials, activate = true) {
     const saved = yield* readSessions;
+    const activeClientId = activate ? record.clientId : (saved.activeClientId ?? record.clientId);
     yield* writeSessions({
-      activeClientId: activate ? record.clientId : saved.activeClientId,
+      activeClientId,
       sessions: [
         ...saved.sessions.filter((session) => session.clientId !== record.clientId),
         record,
       ],
     });
+    return activeClientId === record.clientId;
   });
   const clearTokens = Effect.gen(function* () {
     const saved = yield* readSessions;
@@ -778,15 +780,16 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
           "ChatGPT returned an unsupported connection. Sign in again.",
         );
       const scopes = tokens.scope.split(/\s+/).filter(Boolean);
-      yield* withSessionLock(
+      const sharingEnabled = scopes.includes(REQUIRED_SCOPE);
+      const active = yield* withSessionLock(
         Effect.gen(function* () {
           yield* saveRegistration({
             clientId,
             redirectUri,
-            sharingEnabled: scopes.includes(REQUIRED_SCOPE),
+            sharingEnabled,
             ...identity,
           });
-          yield* save(
+          return yield* save(
             {
               clientId,
               accessToken: tokens.access_token,
@@ -798,14 +801,15 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
               scopes,
               ...identity,
             },
-            scopes.includes(REQUIRED_SCOPE) || Option.isNone(yield* read),
+            sharingEnabled,
           );
         }),
       );
-      if (!scopes.includes(REQUIRED_SCOPE))
+      if (active) yield* context.credentialsChanged;
+      if (!sharingEnabled)
         return yield* failure(
           "sharing",
-          previous && previous.clientId !== clientId
+          !active
             ? "Token sharing was not enabled for the new account. Your existing ChatGPT connection is unchanged."
             : "Signed in with ChatGPT, but token sharing is disabled. Sign in again and enable token sharing, or use another provider.",
         );
