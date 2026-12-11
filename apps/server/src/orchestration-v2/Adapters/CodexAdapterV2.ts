@@ -7882,19 +7882,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   return;
                 if (nativeThreadId != null) {
                   const interrupt = interruptStalledRetry(nativeThreadId, input.nativeTurnId);
-                  // A queued turn cannot be interrupted until turn/started. Keep it out of the next run.
-                  if (
+                  // The next prompt must wait for turn/completed, even when we can interrupt now.
+                  const queued =
                     input.context.nativeStartReady !== undefined &&
-                    !(yield* Deferred.isDone(input.context.nativeStartReady))
-                  ) {
-                    orphanTurns.set(nativeThreadId, {
-                      nativeTurnId: input.nativeTurnId,
-                      ended: yield* Deferred.make<void>(),
-                      onStart: interrupt,
-                    });
-                  } else {
-                    interruptAfterFinalize = interrupt;
-                  }
+                    !(yield* Deferred.isDone(input.context.nativeStartReady));
+                  orphanTurns.set(nativeThreadId, {
+                    nativeTurnId: input.nativeTurnId,
+                    ended: yield* Deferred.make<void>(),
+                    ...(queued ? { onStart: interrupt } : {}),
+                  });
+                  if (!queued) interruptAfterFinalize = interrupt;
                 }
                 input.context.latestProviderFailure ??= input.stalledRetry.failure;
               }
@@ -8856,7 +8853,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 );
                 if (Option.isNone(ended)) {
                   return yield* toProtocolError(
-                    `Codex did not report the end of the turn it started on load within ${CODEX_APP_SERVER_REQUEST_DEADLINE}; the new turn was not started.`,
+                    `Codex did not report the end of the previous turn within ${CODEX_APP_SERVER_REQUEST_DEADLINE}; the new turn was not started.`,
                   );
                 }
                 continue;
