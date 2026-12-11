@@ -1515,7 +1515,12 @@ export function PullRequestsPage() {
         rightPanelPresent ? (
           <span
             aria-hidden
-            className="pointer-events-none absolute inset-y-0 left-full w-7 [-webkit-app-region:no-drag]"
+            className={cn(
+              "pointer-events-none absolute inset-y-0 [-webkit-app-region:no-drag]",
+              panelSide === "left"
+                ? "right-[var(--workspace-inset-controls-right)] w-10"
+                : "left-full w-7",
+            )}
           />
         ) : (
           openPanelControls
