@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -280,12 +281,78 @@ export function nextPressureLevels(
   return { memory, cpu, io, disk };
 }
 
-const PRESSURE_INTERVAL = "5 seconds";
+const PRESSURE_INTERVAL = Duration.seconds(5);
+const CALM_PRESSURE_INTERVAL = Duration.seconds(60);
 // Sampling stops while nobody listens; after a longer gap a problem may have cleared and returned.
 const EPISODE_GAP_MS = 30_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
 const CPU_SAMPLE_MAX_AGE_MS = 30_000;
+
+export interface HostPressureActivityController {
+  readonly setDiagnosticsDemand: (enabled: boolean) => void;
+  readonly setClientActivity: (active: boolean) => void;
+  readonly setPortScannerAgentActivity: (active: boolean) => void;
+  readonly setProviderBusyTurnsActivity: (active: boolean) => void;
+  readonly isDiagnosticsDemand: () => boolean;
+  readonly isClientActive: () => boolean;
+  readonly isAgentActive: () => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+export function makeHostPressureActivityController(): HostPressureActivityController {
+  const state = {
+    diagnosticsDemand: false,
+    clientActive: false,
+    portScannerAgentActive: false,
+    providerBusyTurnsActive: false,
+  };
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch {}
+    }
+  };
+  return {
+    setDiagnosticsDemand: (enabled) => {
+      if (state.diagnosticsDemand === enabled) return;
+      state.diagnosticsDemand = enabled;
+      notify();
+    },
+    setClientActivity: (active) => {
+      if (state.clientActive === active) return;
+      state.clientActive = active;
+      notify();
+    },
+    setPortScannerAgentActivity: (active) => {
+      if (state.portScannerAgentActive === active) return;
+      state.portScannerAgentActive = active;
+      notify();
+    },
+    setProviderBusyTurnsActivity: (active) => {
+      if (state.providerBusyTurnsActive === active) return;
+      state.providerBusyTurnsActive = active;
+      notify();
+    },
+    isDiagnosticsDemand: () => state.diagnosticsDemand,
+    isClientActive: () => state.clientActive,
+    isAgentActive: () => state.portScannerAgentActive || state.providerBusyTurnsActive,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export class HostPressureActivity extends Context.Reference<
+  HostPressureActivityController | undefined
+>("t3/resourceTelemetry/HostResources/HostPressureActivity", {
+  defaultValue: () => undefined,
+}) {}
 
 /** Up to about an eighth coarser, so ordinary growth does not push an update every sample. */
 function roundCoarsely(bytes: number): number {
@@ -1093,11 +1160,14 @@ const make = Effect.fn("makeHostResources")(function* () {
             ),
           );
     return {
-      ...next,
-      diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
-      heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
-      severeSince: since,
-    } satisfies HostPressure;
+      pressure: {
+        ...next,
+        diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
+        heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
+        severeSince: since,
+      } satisfies HostPressure,
+      hasActiveAgents: agents !== undefined && agents.scopes.length > 0,
+    };
   });
 
   const sample = Effect.fn("HostResources.sample")(function* () {
@@ -1182,14 +1252,86 @@ const make = Effect.fn("makeHostResources")(function* () {
     };
   });
 
+  const providedActivity = yield* HostPressureActivity;
+  const activity = providedActivity ?? makeHostPressureActivityController();
   const cache = yield* Cache.make({
     capacity: 1,
     lookup: (_key: "host") => sample(),
     timeToLive: "5 seconds",
   });
-  const pressure = yield* Stream.fromEffectSchedule(
-    samplePressure(),
-    Schedule.spaced(PRESSURE_INTERVAL),
+  const pressure = yield* Stream.unwrap(
+    Effect.gen(function* () {
+      const wake = yield* Queue.sliding<void>(1);
+      const unsubscribe = activity.subscribe(() => {
+        Queue.offerUnsafe(wake, undefined);
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      let previous: {
+        readonly pressure: HostPressure;
+        readonly hasActiveAgents: boolean;
+      } | null = null;
+      return Stream.fromEffect(
+        Effect.gen(function* () {
+          if (previous !== null) {
+            while (true) {
+              const { pressure: prev, hasActiveAgents } = previous;
+              const activeResourcePressure =
+                prev.memory !== "none" ||
+                prev.cpu !== "none" ||
+                prev.io !== "none" ||
+                prev.disk !== "none" ||
+                prev.heaviestAgents.length > 0;
+              if (activeResourcePressure || hasActiveAgents) {
+                yield* Effect.sleep(PRESSURE_INTERVAL);
+                break;
+              }
+              if (activity.isAgentActive() || activity.isDiagnosticsDemand()) {
+                const woke = yield* Queue.take(wake).pipe(Effect.timeoutOption(PRESSURE_INTERVAL));
+                if (woke._tag === "None") {
+                  if (!activity.isAgentActive() && !activity.isDiagnosticsDemand()) {
+                    continue;
+                  }
+                  break;
+                }
+                continue;
+              }
+              if (activity.isClientActive()) {
+                const woke = yield* Queue.take(wake).pipe(
+                  Effect.timeoutOption(CALM_PRESSURE_INTERVAL),
+                );
+                if (woke._tag === "None") {
+                  if (
+                    !activity.isClientActive() &&
+                    !activity.isDiagnosticsDemand() &&
+                    !activity.isAgentActive()
+                  ) {
+                    continue;
+                  }
+                  break;
+                }
+                if (activity.isAgentActive() || activity.isDiagnosticsDemand()) {
+                  break;
+                }
+                continue;
+              }
+              // Calm host with no active agents, diagnostics, or recent interaction: pause until activity.
+              yield* Queue.take(wake);
+              if (
+                activity.isDiagnosticsDemand() ||
+                activity.isAgentActive() ||
+                activity.isClientActive()
+              ) {
+                break;
+              }
+            }
+          }
+          const next = yield* samplePressure();
+          yield* Queue.clear(wake);
+          previous = next;
+          return next.pressure;
+        }),
+      ).pipe(Stream.repeat(Schedule.forever));
+    }),
   ).pipe(
     Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
     Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),

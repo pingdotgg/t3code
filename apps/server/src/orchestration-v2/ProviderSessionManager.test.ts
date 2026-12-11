@@ -1847,29 +1847,46 @@ it.effect(
 );
 
 it.effect.each([
-  { resume: "native resume", supportsNativeResume: true, minutes: 2 },
-  { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
+  { resume: "native resume (shared)", supportsNativeResume: true, shared: true, seconds: 120 },
+  { resume: "native resume (exclusive)", supportsNativeResume: true, shared: false, seconds: 120 },
+  { resume: "no native resume", supportsNativeResume: false, shared: true, seconds: 30 * 60 },
+  {
+    resume: "no native resume (exclusive)",
+    supportsNativeResume: false,
+    shared: false,
+    seconds: 30 * 60,
+  },
   {
     resume: "turn resume but no restart resume",
     supportsNativeResume: true,
     canResumeAfterRestart: false,
-    minutes: 30,
+    shared: true,
+    seconds: 30 * 60,
+  },
+  {
+    resume: "turn resume but no restart resume (exclusive)",
+    supportsNativeResume: true,
+    canResumeAfterRestart: false,
+    shared: false,
+    seconds: 30 * 60,
   },
   {
     resume: "restart resume and its own idle timeout",
     supportsNativeResume: true,
     canResumeAfterRestart: true,
+    shared: true,
     runtimeIdleTimeoutMs: 30 * 60_000,
-    minutes: 30,
+    seconds: 30 * 60,
   },
 ])(
-  "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
-  ({ supportsNativeResume, canResumeAfterRestart, runtimeIdleTimeoutMs, minutes }) =>
+  "ProviderSessionManagerV2 releases an idle session with $resume after $seconds seconds",
+  ({ supportsNativeResume, canResumeAfterRestart, shared, runtimeIdleTimeoutMs, seconds }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
+      const baseCapabilities = shared ? CodexCapabilities : ExclusiveCapabilities;
       const capabilities = {
-        ...CodexCapabilities,
-        turns: { ...CodexCapabilities.turns, supportsNativeResume },
+        ...baseCapabilities,
+        turns: { ...baseCapabilities.turns, supportsNativeResume },
       };
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
@@ -1886,7 +1903,7 @@ it.effect.each([
           ],
         });
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
-        yield* TestClock.adjust(minutes * 60_000 - 1_000);
+        yield* TestClock.adjust(seconds * 1_000 - 1_000);
         assert.isTrue(yield* manager.isLive(providerSessionId));
         yield* TestClock.adjust("1 second");
         assert.isFalse(yield* manager.isLive(providerSessionId));
@@ -1898,6 +1915,131 @@ it.effect.each([
             ...(canResumeAfterRestart === undefined ? {} : { canResumeAfterRestart }),
             ...(runtimeIdleTimeoutMs === undefined ? {} : { runtimeIdleTimeoutMs }),
           }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 evicts an idle exclusive session past two only after a minute without a turn",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const listeningThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+      const portDiscoveryLayer = Layer.mock(PortScanner.PortDiscovery)({
+        trackAgent: () => () => undefined,
+        hasAgentServerForThreads: (threadIds) =>
+          Ref.get(listeningThreads).pipe(
+            Effect.map((active) => [...threadIds].some((id) => active.has(id))),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const openThread = Effect.fnUntraced(function* (name: string) {
+          const now = yield* DateTime.now;
+          const threadId = ThreadId.make(`thread-idle-cap-${name}`);
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+          });
+          const runtime = yield* manager.open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          });
+          const providerThread = makeProviderThread({
+            idAllocator,
+            threadId,
+            providerSessionId,
+            now,
+            nativeThreadId: `native-${threadId}`,
+          });
+          return { threadId, providerSessionId, runtime, providerThread };
+        });
+        const completeTurn = Effect.fnUntraced(function* (
+          session: Effect.Success<ReturnType<typeof openThread>>,
+          runOrdinal: number,
+        ) {
+          const { threadId, providerSessionId, runtime, providerThread } = session;
+          const subscriber = yield* runtime.subscribeEvents!;
+          const terminal = yield* subscriber.events.pipe(
+            Stream.filter((event) => event.type === "turn.terminal"),
+            Stream.runHead,
+            Effect.forkScoped,
+          );
+          const runId = idAllocator.derive.run({ threadId, ordinal: runOrdinal });
+          yield* runtime.resumeTurn!({
+            appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+            threadId,
+            runId,
+            runOrdinal,
+            providerTurnOrdinal: runOrdinal,
+            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+            rootNodeId: idAllocator.derive.rootNode({ runId }),
+            providerThread,
+            modelSelection,
+            runtimePolicy,
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: runOrdinal }),
+          });
+          yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
+            type: "turn.terminal",
+            driver: CODEX_DRIVER,
+            providerThreadId: providerThread.id,
+            providerTurnId: idAllocator.derive.providerTurn({
+              driver: CODEX_DRIVER,
+              nativeTurnId: `native-turn-${threadId}-${runOrdinal}`,
+            }),
+            runOrdinal,
+            status: "completed",
+            failure: null,
+            threadDisposition: "reusable",
+          });
+          yield* Fiber.join(terminal);
+        });
+
+        const first = yield* openThread("first");
+        yield* completeTurn(first, 1);
+        yield* TestClock.adjust("10 seconds");
+        const second = yield* openThread("second");
+        yield* completeTurn(second, 1);
+        const third = yield* openThread("third");
+        yield* completeTurn(third, 1);
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* manager.isLive(first.providerSessionId));
+
+        // A follow-up within a minute of its last turn finds the process still running.
+        yield* TestClock.adjust("25 seconds");
+        assert.isTrue(yield* manager.isLive(first.providerSessionId));
+        yield* completeTurn(first, 2);
+        yield* TestClock.adjust("10 seconds");
+        yield* completeTurn(second, 2);
+        yield* completeTurn(third, 2);
+
+        yield* TestClock.adjust("49 seconds");
+        assert.isTrue(yield* manager.isLive(first.providerSessionId));
+        yield* TestClock.adjust("2 seconds");
+        assert.isFalse(yield* manager.isLive(first.providerSessionId));
+        assert.isTrue(yield* manager.isLive(second.providerSessionId));
+        assert.isTrue(yield* manager.isLive(third.providerSessionId));
+
+        // A session whose thread has a listening agent server keeps its process past the cap.
+        yield* Ref.set(listeningThreads, new Set([second.threadId]));
+        const fourth = yield* openThread("fourth");
+        yield* completeTurn(fourth, 1);
+        yield* TestClock.adjust("10 seconds");
+        assert.isTrue(yield* manager.isLive(second.providerSessionId));
+        assert.isFalse(yield* manager.isLive(third.providerSessionId));
+        assert.isTrue(yield* manager.isLive(fourth.providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({ state, capabilities: ExclusiveCapabilities, portDiscoveryLayer }),
         ),
       );
     }),

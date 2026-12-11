@@ -1,7 +1,7 @@
 import { preloadChunk } from "../../lib/chunkReloadGuard";
 import type { RightPanelSurface } from "../../rightPanelStore";
 
-export const loadPullRequestDetailPanel = () =>
+const loadPullRequestDetailPanel = () =>
   import("../pullRequest/PullRequestDetailPanel").then((module) => ({
     default: module.PullRequestDetailPanel,
   }));

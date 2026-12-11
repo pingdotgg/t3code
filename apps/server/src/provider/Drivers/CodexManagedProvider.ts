@@ -11,12 +11,11 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import { ChildProcessSpawner } from "effect/process";
-import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { ProviderDriverError } from "../Errors.ts";
-import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { makeLazyCodexAdapterV2, makeLazyCodexTextGeneration } from "./CodexLazyRuntime.ts";
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
@@ -246,22 +245,12 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // Launch settings bind the refresh command to the signed-in profile. The registry
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
-  const orchestrationAdapter = yield* createCodexAdapterV2(input, {
+  const orchestrationAdapter = yield* makeLazyCodexAdapterV2(input, {
     onUsageLimits: (update) => snapshot.applyUsageLimits(update),
     models,
     resolveRuntime: runtime.resolve,
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProviderDriverError({
-          driver: DRIVER,
-          instanceId,
-          detail: "Failed to build Codex orchestration adapter.",
-          cause,
-        }),
-    ),
-  );
-  const nativeGeneration = yield* makeCodexTextGeneration(
+  });
+  const nativeGeneration = yield* makeLazyCodexTextGeneration(
     config,
     undefined,
     snapshot.getSnapshot,

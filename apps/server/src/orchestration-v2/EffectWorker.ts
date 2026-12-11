@@ -1060,10 +1060,10 @@ export const layerWithOptions = (
         awaitWork: outbox.awaitAvailable,
         runOnce,
         runRecoveryOnce: runOnce({ excludeRestartContinuations: true }),
-        // Idle workers poll this; a span per poll would bury useful traces.
+        // Idle workers poll this; disable tracing so empty deadline checks never wake tracers.
         nextClaimableAt: Effect.fnUntraced(
           function* (input) {
-            return yield* outbox.nextClaimableAt(input);
+            return yield* outbox.nextClaimableAt(input).pipe(Effect.withTracerEnabled(false));
           },
           Effect.mapError(
             (cause) =>
@@ -1092,7 +1092,7 @@ export interface OrchestrationEffectDaemonOptions {
 }
 
 const DEFAULT_EFFECT_WORKER_CONCURRENCY = 4;
-const DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS = 30_000;
+const DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS = 30 * 60_000;
 // A provider request can go unanswered indefinitely. After this wait the slot claims other work
 // while the execution keeps its running row (which blocks its own thread) and settles it later.
 const EFFECT_WORKER_SLOT_WAIT = Duration.seconds(30);
@@ -1113,8 +1113,9 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         : DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS;
       // Title generation can run for minutes; leave at least one worker free for turn work.
       const claimLimits = concurrency > 1 ? { maxRunningTitleGenerations: concurrency - 1 } : {};
-      // Notifications wake promptly; availableAt persists retry timing, and liveness polling recovers missed wakeups.
-      const runWorker = Effect.gen(function* () {
+      // Notifications wake promptly; availableAt persists retry timing. Only one worker keeps a
+      // liveness fallback timer when the outbox is empty so idle workers stay parked at 0 wakeups/s.
+      const makeWorker = Effect.fnUntraced(function* (ownsIdleLivenessPoll: boolean) {
         while (true) {
           const attempt = yield* worker.runOnce(claimLimits).pipe(
             Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
@@ -1149,6 +1150,10 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                 ).pipe(Effect.as(Option.none<DateTime.Utc>())),
               ),
             );
+          if (Option.isNone(nextClaimableAt) && !ownsIdleLivenessPoll) {
+            yield* worker.awaitWork;
+            continue;
+          }
           const now = DateTime.toEpochMillis(yield* DateTime.now);
           const sleepMs = Option.match(nextClaimableAt, {
             onNone: () => livenessPollIntervalMs,
@@ -1165,7 +1170,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
       });
 
       return yield* Effect.all(
-        Array.from({ length: concurrency }, () => runWorker),
+        Array.from({ length: concurrency }, (_, index) => makeWorker(index === 0)),
         {
           concurrency: "unbounded",
           discard: true,

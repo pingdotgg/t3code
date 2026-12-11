@@ -1,6 +1,5 @@
 import type { Clerk } from "@clerk/clerk-js";
 import { passkeys } from "@clerk/electron/passkeys";
-import { useAuth, useClerk } from "@clerk/react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
@@ -14,6 +13,12 @@ import { useClientSettings, useClientSettingsHydrationStatus } from "../../hooks
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { resolveClerkSignInProps } from "../clerk/authRedirect";
+import { useClerkAuth, useClerkInstance } from "../clerk/clerkBridge";
+import {
+  ElectronClerkBoundary,
+  type ManagedClerkInstance,
+  useElectronClerkShellFailed,
+} from "../clerk/DeferredElectronAuth";
 import { GitHubIcon, GoogleIcon } from "../Icons";
 import { Button, InlineButton } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
@@ -104,14 +109,16 @@ export function DesktopSignInStep({
     return children;
   }
   return (
-    <SignedOutGate
-      onSkip={() => {
-        setSkippedNow(true);
-        setSkipped(true);
-      }}
-    >
-      {children}
-    </SignedOutGate>
+    <ElectronClerkBoundary>
+      <SignedOutGate
+        onSkip={() => {
+          setSkippedNow(true);
+          setSkipped(true);
+        }}
+      >
+        {children}
+      </SignedOutGate>
+    </ElectronClerkBoundary>
   );
 }
 
@@ -123,25 +130,27 @@ function SignedOutGate({
   readonly onSkip: () => void;
   readonly children: ReactNode;
 }) {
-  const clerk = useClerk();
+  const clerk = useClerkInstance();
+  const shellFailed = useElectronClerkShellFailed();
   // Pending sessions count as signed in, as in Connect setup, so they never see this again.
-  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { isLoaded, isSignedIn } = useClerkAuth({ treatPendingAsSignedOut: false });
   // A failed Clerk load leaves nothing to sign in with; local setup goes on.
-  if (clerk.status === "error" || (isLoaded && isSignedIn)) return children;
+  if (shellFailed || clerk?.status === "error" || (isLoaded && isSignedIn)) return children;
   // Undefined while Clerk loads, so no method is clickable before it is known to work.
-  const methods = isLoaded ? availableMethods(clerk) : undefined;
+  const methods = isLoaded && clerk !== null ? availableMethods(clerk) : undefined;
   if (methods?.length === 0) return children;
-  return <SignInPage methods={methods} onSkip={onSkip} />;
+  return <SignInPage clerk={clerk} methods={methods} onSkip={onSkip} />;
 }
 
 function SignInPage({
+  clerk,
   methods,
   onSkip,
 }: {
+  readonly clerk: ManagedClerkInstance | null;
   readonly methods: readonly SignInMethod[] | undefined;
   readonly onSkip: () => void;
 }) {
-  const clerk = useClerk();
   const gt = useGT();
   // Skip and each new attempt retire older attempts, so those show no error or fallback modal.
   // This cannot cancel an OAuth grant that the browser already finished.
@@ -172,14 +181,15 @@ function SignInPage({
   };
 
   const signInWithProvider = async (
+    loaded: ManagedClerkInstance,
     strategy: "oauth_github" | "oauth_google",
     isCurrent: () => boolean,
   ) => {
     // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
-    const signIn = clerk.client?.signIn;
+    const signIn = loaded.client?.signIn;
     // Without the desktop transport Clerk would send this window away; its modal handles that.
-    if (!signIn || clerk.__internal_oauthTransport === null) {
-      clerk.openSignIn(signInModalProps());
+    if (!signIn || loaded.__internal_oauthTransport === null) {
+      loaded.openSignIn(signInModalProps());
       return;
     }
     // Backing out of the browser sends no callback, and the SDK waits minutes for one, so focus
@@ -213,26 +223,27 @@ function SignInPage({
           // A second factor or missing sign-up fields need Clerk's own screens, unless the
           // person has since skipped or started another method.
           __internal_navigate: async () => {
-            if (isCurrent()) clerk.openSignIn(signInModalProps());
+            if (isCurrent()) loaded.openSignIn(signInModalProps());
           },
         },
       })
       .finally(() => listener.abort());
   };
 
-  const signInWithPasskey = async (isCurrent: () => boolean) => {
+  const signInWithPasskey = async (loaded: ManagedClerkInstance, isCurrent: () => boolean) => {
     // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
-    const signIn = clerk.client?.signIn;
+    const signIn = loaded.client?.signIn;
     if (!signIn) return;
     const result = await signIn.authenticateWithPasskey({ flow: "discoverable" });
     if (result.status === "complete") {
-      await clerk.setActive({ session: result.createdSessionId });
+      await loaded.setActive({ session: result.createdSessionId });
     } else if (isCurrent()) {
-      clerk.openSignIn(signInModalProps());
+      loaded.openSignIn(signInModalProps());
     }
   };
 
   const signInWith = (method: SignInMethod) => {
+    if (clerk === null) return;
     if (method === "email") {
       attemptRef.current += 1;
       // Clerk's own email flow covers codes, passwords and new accounts; hide the providers.
@@ -244,8 +255,12 @@ function SignInPage({
     }
     void attempt((isCurrent) =>
       method === "passkey"
-        ? signInWithPasskey(isCurrent)
-        : signInWithProvider(method === "github" ? "oauth_github" : "oauth_google", isCurrent),
+        ? signInWithPasskey(clerk, isCurrent)
+        : signInWithProvider(
+            clerk,
+            method === "github" ? "oauth_github" : "oauth_google",
+            isCurrent,
+          ),
     );
   };
 

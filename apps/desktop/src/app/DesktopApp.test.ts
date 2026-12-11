@@ -137,6 +137,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           get: Effect.succeed({
             localEnvironmentEnabled: stub.localEnvironmentEnabled,
             serverExposureMode: "local-only",
+            theme: "system",
           }),
         } as unknown as DesktopAppSettings.DesktopAppSettings["Service"]),
         Effect.provideService(DesktopLifecycle.DesktopLifecycle, {
@@ -242,7 +243,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {}),
           Layer.mock(ElectronMenu.ElectronMenu, {}),
           Layer.mock(ElectronShell.ElectronShell, {}),
-          Layer.mock(ElectronTheme.ElectronTheme, {}),
+          Layer.mock(ElectronTheme.ElectronTheme, { setSource: () => Effect.void }),
           Layer.mock(ElectronWindow.ElectronWindow, {}),
           Layer.mock(MacPermissions.MacPermissions, {}),
           Layer.mock(AppleSpeech.AppleSpeech, {}),
@@ -321,11 +322,11 @@ it.effect.each([false])(
       yield* Deferred.await(windowStarted);
       yield* Deferred.succeed(releaseSnapShot, undefined);
       yield* Deferred.await(tokenRequested);
-      // The backend spawns before menus, and its token is minted without waiting for the renderer.
-      assert.deepEqual(
-        events.filter((event) => event !== "token"),
-        ["identity", "ready", "identity", "backend", "menu", "window"],
-      );
+      // App identity runs once pre-ready; main window and local backend start concurrently before native menus.
+      const nonTokenEvents = events.filter((event) => event !== "token");
+      assert.deepEqual(nonTokenEvents.slice(0, 2), ["identity", "ready"]);
+      assert.deepEqual(nonTokenEvents.slice(2, 4).sort(), ["backend", "window"]);
+      assert.deepEqual(nonTokenEvents.slice(4), ["menu"]);
       assert.isAbove(events.indexOf("token"), events.indexOf("backend"));
       assert.isFalse(yield* Deferred.isDone(registrationStopped));
       const shutdown = yield* DesktopShutdown.DesktopShutdown;

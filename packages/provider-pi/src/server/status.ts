@@ -55,6 +55,7 @@ import {
   withPiBuiltinSlashCommands,
   type PiDiscoveredCommands,
 } from "./commands.ts";
+import { PI_DEFAULT_MODEL } from "./disabledInstance.ts";
 
 const PI_PRESENTATION = {
   displayName: "Pi",
@@ -70,13 +71,6 @@ const PI_TEXT_GENERATION_DISCOVERY_TIMEOUT_MS = 5_000;
 const decodePiAuthCheck = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: Schema.optional(Schema.String) })),
 );
-
-const PI_DEFAULT_MODEL: ServerProviderModel = {
-  slug: "default",
-  name: "Pi default",
-  isCustom: false,
-  capabilities: EMPTY_PI_MODEL_CAPABILITIES,
-};
 
 interface PiDiscovery extends PiDiscoveredCommands {
   readonly models: ReadonlyArray<ServerProviderModel>;

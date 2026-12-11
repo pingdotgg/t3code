@@ -29,8 +29,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -549,7 +549,29 @@ export const make = Effect.gen(function* () {
     <E>(cause: Cause.Cause<E>): Effect.Effect<void, E> =>
       Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.logWarning(message, fields);
 
+  // Explicit lifecycle for the periodic full sweep so idle workspaces park at 0 wakeups/s
+  // without parking after a failed read or cancelling an active 1-minute sleep on targeted syncs.
+  type PeriodicSweepState =
+    | { readonly _tag: "Active" }
+    | { readonly _tag: "Idle" }
+    | { readonly _tag: "Parked" };
+  let periodicSweepState: PeriodicSweepState = { _tag: "Active" };
+  let trackedActivityVersion = 0;
+  const periodicSweepWake = yield* Queue.sliding<void>(1);
+  const noteTrackedPullRequestActivity = () => {
+    trackedActivityVersion += 1;
+    const wasParked = periodicSweepState._tag === "Parked";
+    periodicSweepState = { _tag: "Active" };
+    if (wasParked) {
+      Queue.offerUnsafe(periodicSweepWake, undefined);
+    }
+  };
+
   const sweep = Effect.fn("PullRequestSyncReactor.sweep")(function* (scope: "all" | "requested") {
+    const readVersion = trackedActivityVersion;
+    if (scope === "all") {
+      periodicSweepState = { _tag: "Active" };
+    }
     const threads = yield* projections.getThreadsWithPullRequests();
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -564,6 +586,11 @@ export const make = Effect.gen(function* () {
         entries.push({ thread, link });
         groups.set(key, entries);
       }
+    }
+    if (groups.size > 0) {
+      periodicSweepState = { _tag: "Active" };
+    } else if (scope === "all" && trackedActivityVersion === readVersion) {
+      periodicSweepState = { _tag: "Idle" };
     }
 
     // A host-level refresh reaches every project, each retaining its own pending retry.
@@ -987,12 +1014,13 @@ export const make = Effect.gen(function* () {
       Stream.runForEach(events, (event) => {
         switch (event.type) {
           case "thread.pull-request-link-updated":
+            noteTrackedPullRequestActivity();
             return requestUnsyncedLinks(event.threadId, [event.payload]);
-          case "thread.pull-request-synced":
-            return requestUnsyncedLinks(
-              event.threadId,
-              visibleThreadPullRequests(event.payload.pullRequests ?? []),
-            );
+          case "thread.pull-request-synced": {
+            const visibleLinks = visibleThreadPullRequests(event.payload.pullRequests ?? []);
+            if (visibleLinks.length > 0) noteTrackedPullRequestActivity();
+            return requestUnsyncedLinks(event.threadId, visibleLinks);
+          }
           // An agent can merge or close its pull request from a shell with its host's CLI, which
           // sends no merge notification. Read the thread's unmerged links fresh once that command
           // ends, while the agent usually still replies, so settlement can land before the run
@@ -1030,15 +1058,24 @@ export const make = Effect.gen(function* () {
     );
     yield* forkParked(
       Effect.gen(function* () {
-        yield* worker.enqueue("all");
-        yield* worker.drain;
-      }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.asVoid),
+        while (true) {
+          yield* worker.enqueue("all");
+          yield* worker.drain;
+          if (periodicSweepState._tag === "Idle") {
+            periodicSweepState = { _tag: "Parked" };
+            yield* Queue.take(periodicSweepWake);
+            continue;
+          }
+          yield* Effect.sleep("1 minute");
+        }
+      }),
     );
   });
 
   const requestSync: PullRequestSyncReactor["Service"]["requestSync"] = (key) =>
     Effect.suspend(() => {
       pendingRequests.add(threadPullRequestKeyOf(key));
+      noteTrackedPullRequestActivity();
       if (requestedSweepQueued) return Effect.void;
       requestedSweepQueued = true;
       return worker.enqueue("requested");

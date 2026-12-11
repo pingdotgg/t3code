@@ -49,23 +49,54 @@ function createRetainedContextPayloads(): RetainedContextPayloads {
   };
 }
 
+const retainedContextPayloadsBySlot = new WeakMap<object, Map<string, RetainedContextPayloads>>();
+
+function resolveRetainedContextPayloads(slot: object, targetKey: string): RetainedContextPayloads {
+  let byTarget = retainedContextPayloadsBySlot.get(slot);
+  if (byTarget === undefined) {
+    byTarget = new Map();
+    retainedContextPayloadsBySlot.set(slot, byTarget);
+  }
+  let payloads = byTarget.get(targetKey);
+  if (payloads === undefined) {
+    payloads = createRetainedContextPayloads();
+    byTarget.set(targetKey, payloads);
+  }
+  return payloads;
+}
+
+function clearRetainedContextPayloads(payloads: RetainedContextPayloads): void {
+  for (const map of Object.values(payloads)) {
+    map.clear();
+  }
+}
+
 // Deleted chips keep their payloads until their draft's undo history ends.
 export function useRetainedContextPayloads(draftTargetKey: string): RetainedContextPayloads {
-  const [draft, setDraft] = useState(() => ({
-    targetKey: draftTargetKey,
-    payloads: createRetainedContextPayloads(),
-  }));
-  if (draft.targetKey !== draftTargetKey) {
-    setDraft({ targetKey: draftTargetKey, payloads: createRetainedContextPayloads() });
-  }
-  const retained = draft.payloads;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the retained payload maps when the draft target changes or the composer unmounts
-  useEffect(
-    () => () => {
-      for (const payloads of Object.values(retained)) payloads.clear();
-    },
-    [retained],
-  );
+  const [slot] = useState(() => ({}));
+  const retained = resolveRetainedContextPayloads(slot, draftTargetKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears retained payload maps and prunes inactive draft targets on commit or unmount so concurrent renders never clobber the committed draft
+  useEffect(() => {
+    let byTarget = retainedContextPayloadsBySlot.get(slot);
+    if (byTarget === undefined) {
+      byTarget = new Map();
+      retainedContextPayloadsBySlot.set(slot, byTarget);
+    }
+    byTarget.set(draftTargetKey, retained);
+    for (const [key, entry] of byTarget) {
+      if (key !== draftTargetKey) {
+        clearRetainedContextPayloads(entry);
+        byTarget.delete(key);
+      }
+    }
+    return () => {
+      clearRetainedContextPayloads(retained);
+      const currentByTarget = retainedContextPayloadsBySlot.get(slot);
+      if (currentByTarget?.get(draftTargetKey) === retained) {
+        currentByTarget.delete(draftTargetKey);
+      }
+    };
+  }, [draftTargetKey, retained, slot]);
   return retained;
 }
 

@@ -15,6 +15,10 @@
       "types": "./src/server.ts",
       "import": "./src/server.ts"
     },
+    "./server/disabledInstance": {
+      "types": "./src/server/disabledInstance.ts",
+      "import": "./src/server/disabledInstance.ts"
+    },
     "./testing": {
       "types": "./src/testing.ts",
       "import": "./src/testing.ts"
@@ -26,6 +30,10 @@
     "./server/OpenCodeServerLedger": {
       "types": "./src/server/OpenCodeServerLedger.ts",
       "import": "./src/server/OpenCodeServerLedger.ts"
+    },
+    "./server/usage": {
+      "types": "./src/server/usage.ts",
+      "import": "./src/server/usage.ts"
     },
     "./server/v2/adapter": {
       "types": "./src/server/v2/adapter.ts",

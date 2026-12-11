@@ -1,6 +1,13 @@
+import { lazy, Suspense, useState } from "react";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
-import { RightPanelSheet } from "../RightPanelSheet";
-import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
+import type { RightPanelTabsProps } from "../RightPanelTabs";
+
+const LazyRightPanelSheet = lazy(() =>
+  import("../RightPanelSheet").then((module) => ({ default: module.RightPanelSheet })),
+);
+const LazyRightPanelTabs = lazy(() =>
+  import("../RightPanelTabs").then((module) => ({ default: module.RightPanelTabs })),
+);
 
 type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "maximized"> & {
   readonly sheet: boolean;
@@ -31,21 +38,32 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     container: workspaceLayoutElement,
     widthStorageKey,
   });
+  const shouldMount = tabs.open === true || tabs.surfaces.length > 0;
+  const [hasMounted, setHasMounted] = useState(shouldMount);
+  if (shouldMount && !hasMounted) setHasMounted(true);
+  if (!hasMounted) return null;
+
   if (!sheet) {
-    return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
+    return (
+      <Suspense fallback={null}>
+        <LazyRightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />
+      </Suspense>
+    );
   }
   return (
-    <RightPanelSheet
-      animationDurationMs={sheetAnimationDurationMs}
-      open={tabs.open === true}
-      onClose={onCloseSheet}
-    >
-      <RightPanelTabs
-        {...tabs}
-        mode="sheet"
-        inlineSize={inlineSize}
-        layoutControls={layoutControls}
-      />
-    </RightPanelSheet>
+    <Suspense fallback={null}>
+      <LazyRightPanelSheet
+        animationDurationMs={sheetAnimationDurationMs}
+        open={tabs.open === true}
+        onClose={onCloseSheet}
+      >
+        <LazyRightPanelTabs
+          {...tabs}
+          mode="sheet"
+          inlineSize={inlineSize}
+          layoutControls={layoutControls}
+        />
+      </LazyRightPanelSheet>
+    </Suspense>
   );
 }

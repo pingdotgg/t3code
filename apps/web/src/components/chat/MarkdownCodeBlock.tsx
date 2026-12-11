@@ -1,16 +1,15 @@
 import { useGT } from "gt-react";
 import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
-import React, { use, useEffect, useState, type ReactNode } from "react";
+import React, { use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
-import type { DiffThemeName } from "../../lib/diffRendering";
+import type { DiffThemeName } from "../../lib/diffThemeName";
 import {
   createIncrementalHighlightedDocument,
   highlightCodeToHast,
 } from "../../lib/incrementalHighlighting";
-import { LRUCache } from "../../lib/lruCache";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { cn } from "../../lib/utils";
 import {
@@ -29,13 +28,97 @@ import {
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
-const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
-const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 50 * 1024 * 1024;
+const MAX_HIGHLIGHT_CACHE_ENTRIES = 120;
+const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 8 * 1024 * 1024;
 
-const highlightedCodeCache = new LRUCache<string>(
-  MAX_HIGHLIGHT_CACHE_ENTRIES,
-  MAX_HIGHLIGHT_CACHE_MEMORY_BYTES,
-);
+interface HighlightedCodeCacheEntry {
+  readonly value: string;
+  readonly approximateSize: number;
+}
+
+const highlightedCodeCacheEntries = new Map<string, HighlightedCodeCacheEntry>();
+let highlightedCodeCacheBytes = 0;
+
+function trimHighlightedCodeCache(maxEntries: number, maxMemoryBytes: number): void {
+  while (
+    (highlightedCodeCacheEntries.size > maxEntries || highlightedCodeCacheBytes > maxMemoryBytes) &&
+    highlightedCodeCacheEntries.size > 0
+  ) {
+    const oldestKey = highlightedCodeCacheEntries.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestEntry = highlightedCodeCacheEntries.get(oldestKey);
+    if (oldestEntry !== undefined) {
+      highlightedCodeCacheBytes -= oldestEntry.approximateSize;
+    }
+    highlightedCodeCacheEntries.delete(oldestKey);
+  }
+}
+
+const highlightedCodeCache = {
+  get(key: string): string | null {
+    const entry = highlightedCodeCacheEntries.get(key);
+    if (entry === undefined) return null;
+    highlightedCodeCacheEntries.delete(key);
+    highlightedCodeCacheEntries.set(key, entry);
+    return entry.value;
+  },
+  set(key: string, value: string, approximateSize: number): void {
+    if (approximateSize > MAX_HIGHLIGHT_CACHE_MEMORY_BYTES) return;
+    const existing = highlightedCodeCacheEntries.get(key);
+    if (existing !== undefined) {
+      highlightedCodeCacheBytes -= existing.approximateSize;
+      highlightedCodeCacheEntries.delete(key);
+    }
+    trimHighlightedCodeCache(
+      MAX_HIGHLIGHT_CACHE_ENTRIES - 1,
+      Math.max(0, MAX_HIGHLIGHT_CACHE_MEMORY_BYTES - approximateSize),
+    );
+    highlightedCodeCacheEntries.set(key, { value, approximateSize });
+    highlightedCodeCacheBytes += approximateSize;
+  },
+};
+
+const selectionListeners = new Set<() => void>();
+let selectionChangeAttached = false;
+
+function hasActiveTextSelection(): boolean {
+  if (typeof window === "undefined" || typeof window.getSelection !== "function") return false;
+  const selection = window.getSelection();
+  return selection !== null && !selection.isCollapsed;
+}
+
+function notifySelectionListeners(): void {
+  for (const listener of selectionListeners) {
+    listener();
+  }
+}
+
+function subscribeActiveTextSelection(listener: () => void): () => void {
+  selectionListeners.add(listener);
+  if (!selectionChangeAttached && typeof document !== "undefined") {
+    selectionChangeAttached = true;
+    document.addEventListener("selectionchange", notifySelectionListeners);
+  }
+  return () => {
+    selectionListeners.delete(listener);
+    if (
+      selectionListeners.size === 0 &&
+      selectionChangeAttached &&
+      typeof document !== "undefined"
+    ) {
+      selectionChangeAttached = false;
+      document.removeEventListener("selectionchange", notifySelectionListeners);
+    }
+  };
+}
+
+function noopSelectionSubscribe(): () => void {
+  return () => {};
+}
+
+function returnFalse(): boolean {
+  return false;
+}
 
 const THREAD_FIND_IGNORE_PROPS = {
   "data-thread-find-ignore": "",
@@ -283,14 +366,21 @@ export function SuspenseShikiCodeBlock({
   themeName,
   isStreaming,
 }: SuspenseShikiCodeBlockProps) {
-  const [hasStreamed, setHasStreamed] = useState(isStreaming);
-  if (isStreaming && !hasStreamed) setHasStreamed(true);
+  const [preserveAfterStream, setPreserveAfterStream] = useState(isStreaming);
+  if (isStreaming && !preserveAfterStream) setPreserveAfterStream(true);
+  const watchingSelection = !isStreaming && preserveAfterStream;
+  const hasSelection = useSyncExternalStore(
+    watchingSelection ? subscribeActiveTextSelection : noopSelectionSubscribe,
+    watchingSelection ? hasActiveTextSelection : returnFalse,
+    returnFalse,
+  );
+  if (watchingSelection && !hasSelection) setPreserveAfterStream(false);
   const language = highlighterLanguageOf(extractFenceLanguage(className));
   const cacheKey = createHighlightCacheKey(code, language, themeName);
-  // Once lines are mounted individually, keep that renderer when streaming
-  // finishes so switching to cached HTML cannot clear an existing selection.
-  const cachedHighlightedHtml =
-    !isStreaming && !hasStreamed ? highlightedCodeCache.get(cacheKey) : null;
+  // Keep line-by-line nodes across completion only while the reader has an active text selection
+  // that switching to cached HTML could clear; once selection clears, freeze into static HTML.
+  const preserveLines = isStreaming || (preserveAfterStream && hasSelection);
+  const cachedHighlightedHtml = !preserveLines ? highlightedCodeCache.get(cacheKey) : null;
 
   if (cachedHighlightedHtml != null) {
     return (
@@ -308,7 +398,7 @@ export function SuspenseShikiCodeBlock({
       themeName={themeName}
       cacheKey={cacheKey}
       isStreaming={isStreaming}
-      preserveLines={isStreaming || hasStreamed}
+      preserveLines={preserveLines}
     />
   );
 }

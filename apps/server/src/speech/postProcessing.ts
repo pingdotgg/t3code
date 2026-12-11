@@ -13,7 +13,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "../textGeneration/TranscriptionPostProcessing.ts";
 import { applySpeechAliases } from "./customWords.ts";
-import { SpeechOperationError } from "./SpeechService.ts";
+import { SpeechOperationError } from "./SpeechServiceTag.ts";
 
 export class SpeechPostProcessing extends Context.Service<
   SpeechPostProcessing,

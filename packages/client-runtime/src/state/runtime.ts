@@ -941,6 +941,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
     if (existing !== undefined) return existing;
     const member = entry.active.pipe(
       revalidateOnMount(options.staleTimeMs ?? 30_000),
+      Atom.setIdleTTL(0),
       Atom.withLabel(`${options.label}:${key}${mountScope === undefined ? "" : `:${mountScope}`}`),
     );
     entry.members.set(mountScope, member);

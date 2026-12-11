@@ -70,6 +70,15 @@ export class PrimaryEnvironmentDisabledError extends Schema.TaggedError<PrimaryE
   }
 }
 
+export class PrimaryEnvironmentStartingError extends Schema.TaggedError<PrimaryEnvironmentStartingError>()(
+  "PrimaryEnvironmentStartingError",
+  {},
+) {
+  override get message(): string {
+    return "The local environment endpoint is still starting.";
+  }
+}
+
 export interface PrimaryEnvironmentTarget {
   readonly source: PrimaryEnvironmentTargetSource;
   readonly target: {
@@ -274,9 +283,12 @@ export function resolvePrimaryEnvironmentHttpUrl(
   pathname: string,
   searchParams?: Record<string, string>,
 ): string {
+  if (isLocalEnvironmentDisabled()) {
+    throw new PrimaryEnvironmentDisabledError();
+  }
   const primaryTarget = readPrimaryEnvironmentTarget();
   if (!primaryTarget) {
-    throw new PrimaryEnvironmentDisabledError();
+    throw new PrimaryEnvironmentStartingError();
   }
 
   const url = parseTargetUrl({
@@ -291,14 +303,21 @@ export function resolvePrimaryEnvironmentHttpUrl(
   return url.toString();
 }
 
-/** Null only for desktop with its local environment disabled; other hosts fall back to page origin. */
+/** Null on desktop when local execution is disabled or the local endpoint is still starting. */
 export function readPrimaryEnvironmentTarget(): PrimaryEnvironmentTarget | null {
   if (isLocalEnvironmentDisabled()) {
     return null;
   }
-  return (
-    resolveDesktopPrimaryTarget() ??
-    resolveConfiguredPrimaryTarget() ??
-    resolveWindowOriginPrimaryTarget()
-  );
+  const desktopTarget = resolveDesktopPrimaryTarget();
+  if (desktopTarget !== null) {
+    return desktopTarget;
+  }
+  const configuredTarget = resolveConfiguredPrimaryTarget();
+  if (configuredTarget !== null) {
+    return configuredTarget;
+  }
+  if (typeof window !== "undefined" && window.desktopBridge !== undefined) {
+    return null;
+  }
+  return resolveWindowOriginPrimaryTarget();
 }

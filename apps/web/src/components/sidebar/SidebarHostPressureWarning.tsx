@@ -50,7 +50,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
   // A timed hide ends on the minute it is due.
-  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const now = Date.parse(`${useNowMinute(dismissals.length > 0)}:00Z`);
   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
     const pressure = pressures.get(environmentId);
     // A disconnected machine's last sample is stale, not a current warning.

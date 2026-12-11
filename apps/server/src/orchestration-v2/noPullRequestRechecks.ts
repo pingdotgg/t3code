@@ -1,7 +1,17 @@
-const RECHECK_MIN_MS = 30 * 60 * 1_000;
-const RECHECK_MAX_MS = 24 * 60 * 60 * 1_000;
-const RECHECK_IDLE_DIVISOR = 12;
+export const NO_PR_RECHECK_MIN_MS = 30 * 60 * 1_000;
+const NO_PR_RECHECK_MAX_MS = 24 * 60 * 60 * 1_000;
+const NO_PR_RECHECK_IDLE_DIVISOR = 12;
 const RECHECKS_PER_SWEEP = 4;
+
+export function nextNoPullRequestRecheckAtMs(readAtMs: number, activityAtMs: number): number {
+  const linearDueAtMs = Math.ceil(
+    (NO_PR_RECHECK_IDLE_DIVISOR * readAtMs - activityAtMs) / (NO_PR_RECHECK_IDLE_DIVISOR - 1),
+  );
+  return Math.min(
+    readAtMs + NO_PR_RECHECK_MAX_MS,
+    Math.max(readAtMs + NO_PR_RECHECK_MIN_MS, linearDueAtMs),
+  );
+}
 
 /**
  * Schedules a sweep's branch lookups, so their git work does not grow with the number of idle
@@ -27,8 +37,11 @@ export function makeNoPullRequestRechecks() {
           continue;
         }
         const delayMs = Math.min(
-          Math.max((nowMs - branch.activityAtMs) / RECHECK_IDLE_DIVISOR, RECHECK_MIN_MS),
-          RECHECK_MAX_MS,
+          Math.max(
+            (nowMs - branch.activityAtMs) / NO_PR_RECHECK_IDLE_DIVISOR,
+            NO_PR_RECHECK_MIN_MS,
+          ),
+          NO_PR_RECHECK_MAX_MS,
         );
         if (read !== undefined && nowMs - read.readAtMs < delayMs) continue;
         due.push({ ...branch, readAtMs: read?.readAtMs ?? Number.NEGATIVE_INFINITY });

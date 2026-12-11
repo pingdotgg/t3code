@@ -49,6 +49,8 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       { readonly ignoreWhitespace?: boolean },
       OrchestrationGetTurnDiffResult
     >;
+    /** Overrides how long turn items, finished command output, and workflow scripts stay cached. */
+    readonly cacheTtlMs?: number;
   } = {},
 ) {
   const onCheckpointDiffAnswer =
@@ -60,14 +62,14 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     label: "environment-data:orchestration:turn-item",
     tag: ORCHESTRATION_V2_WS_METHODS.getTurnItem,
     staleTimeMs: 60_000,
-    idleTtlMs: 60_000,
+    idleTtlMs: options.cacheTtlMs ?? 60_000,
   });
   // A settled item's revision is its updatedAt, so the answer for it never goes stale.
   const settledTurnItem = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:turn-item",
     tag: ORCHESTRATION_V2_WS_METHODS.getTurnItem,
     staleTimeMs: Number.POSITIVE_INFINITY,
-    idleTtlMs: 5 * 60_000,
+    idleTtlMs: options.cacheTtlMs ?? 5 * 60_000,
   });
   const refreshThreadLookup = ({
     environmentId,
@@ -167,7 +169,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         tag: ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
         idleTtlMs: 0,
         completeWhen: (view: CommandOutputView) => !view.running,
-        completedTtlMs: 5 * 60_000,
+        completedTtlMs: options.cacheTtlMs ?? 5 * 60_000,
         // `scan` emits its seed first; skipping it keeps the row "loading" until the first frame.
         transform: (frames) =>
           frames.pipe(
@@ -191,7 +193,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:workflow-script",
       tag: ORCHESTRATION_V2_WS_METHODS.getWorkflowScript,
       staleTimeMs: 300_000,
-      idleTtlMs: 300_000,
+      idleTtlMs: options.cacheTtlMs ?? 300_000,
     }),
     // Mounted only while a subagent inspector is open; running children change between opens.
     nativeChildWork: createEnvironmentRpcQueryAtomFamily(runtime, {

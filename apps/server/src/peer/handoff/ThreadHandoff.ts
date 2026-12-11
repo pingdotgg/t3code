@@ -26,6 +26,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -591,6 +592,12 @@ const make = Effect.gen(function* () {
 
   /** The move itself, from `departing`: package, send, import, then mark departed. */
   const recovering = new Map<ThreadId, string>();
+  const recoveringWake = yield* Queue.sliding<void>(1);
+  const trackRecovering = (threadId: ThreadId, handoffId: string) => {
+    const wasEmpty = recovering.size === 0;
+    recovering.set(threadId, handoffId);
+    if (wasEmpty) Queue.offerUnsafe(recoveringWake, undefined);
+  };
   const departOnce = Effect.fn("ThreadHandoff.depart")(function* (
     thread: OrchestrationV2AppThread,
     handoff: Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>,
@@ -600,7 +607,7 @@ const make = Effect.gen(function* () {
       if (recovering.get(threadId) === handoff.handoffId) recovering.delete(threadId);
     };
     let uncertain = handoff.confirmingImport === true;
-    if (uncertain) recovering.set(threadId, handoff.handoffId);
+    if (uncertain) trackRecovering(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
       const projectId = yield* remoteProject(
@@ -760,7 +767,7 @@ const make = Effect.gen(function* () {
           },
           "confirming-import",
         ).pipe(
-          Effect.tap(() => Effect.sync(() => recovering.set(threadId, handoff.handoffId))),
+          Effect.tap(() => Effect.sync(() => trackRecovering(threadId, handoff.handoffId))),
           Effect.uninterruptible,
         );
       }
@@ -1293,6 +1300,25 @@ const make = Effect.gen(function* () {
           onNone: () => threads.streamDomainEvents,
           onSome: ({ snapshotSequence }) => threads.streamDomainEventsFrom(snapshotSequence),
         });
+        const recoveringRetries = Stream.unwrap(
+          Effect.gen(function* () {
+            const retries = yield* Queue.unbounded<ThreadId>();
+            yield* Effect.gen(function* () {
+              while (true) {
+                if (recovering.size === 0) {
+                  // Park at 0 wakeups/s when no handoffs are awaiting import confirmation.
+                  yield* Queue.take(recoveringWake);
+                  continue;
+                }
+                yield* Effect.sleep("30 seconds");
+                if (recovering.size > 0) {
+                  yield* Queue.offerAll(retries, [...recovering.keys()]);
+                }
+              }
+            }).pipe(Effect.forkScoped);
+            return Stream.fromQueue(retries);
+          }),
+        );
         yield* ended.pipe(
           Stream.filter(
             (event) =>
@@ -1302,11 +1328,7 @@ const make = Effect.gen(function* () {
               ),
           ),
           Stream.map((event) => event.threadId),
-          Stream.merge(
-            Stream.tick("30 seconds").pipe(
-              Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
-            ),
-          ),
+          Stream.merge(recoveringRetries),
           // Each thread settles on its own fiber: one stalled move must not hold up the others.
           Stream.runForEach((threadId) => settle(threadId).pipe(Effect.forkIn(handoffs))),
         );

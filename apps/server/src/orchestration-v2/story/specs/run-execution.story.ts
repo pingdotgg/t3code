@@ -196,61 +196,67 @@ describe("Spec: Run Execution", () => {
         Story.emit(Provider.assistantSnapshot(t1, { id: "paragraph-reply", text, streaming }));
       return paragraphs(
         Story.runningTurn(t1, "build and test"),
-        reply("First.\n\nWaiting on the build", true),
+        // The first snapshot shows at once, except for a code fence that is still open.
+        reply("First.\n\n```ts\nWaiting on the build", true),
         Story.projection(t1, (p) => assert.equal(messageText(p, "paragraph-reply"), "First.\n\n")),
 
-        // The provider idles mid-paragraph while a command runs; the held tail still shows.
-        Story.advance("2 seconds"),
+        // The provider idles mid-fence while a command runs; the held tail still shows. Nobody
+        // is viewing this thread, so held text is due after 4 seconds.
+        Story.advance("5 seconds"),
         Story.projection(t1, (p) =>
-          assert.equal(messageText(p, "paragraph-reply"), "First.\n\nWaiting on the build"),
+          assert.equal(messageText(p, "paragraph-reply"), "First.\n\n```ts\nWaiting on the build"),
         ),
 
         // An append is held, then the final snapshot lands before the append comes due.
-        reply("First.\n\nWaiting on the build.\n\nRunning tests", true),
-        reply("First.\n\nWaiting on the build.\n\nRunning tests passed.", false),
-        Story.advance("2 seconds"),
+        reply("First.\n\n```ts\nWaiting on the build\n```\n\nRunning tests", true),
+        reply("First.\n\n```ts\nWaiting on the build\n```\n\nRunning tests passed.", false),
+        Story.advance("5 seconds"),
         Story.projection(t1, (p) =>
           assert.equal(
             messageText(p, "paragraph-reply"),
-            "First.\n\nWaiting on the build.\n\nRunning tests passed.",
+            "First.\n\n```ts\nWaiting on the build\n```\n\nRunning tests passed.",
           ),
         ),
         Story.emit(Provider.turnCompleted(t1)),
       );
     });
 
-    it.effect("stores only the final reply of a turn that streams many tiny deltas", () => {
-      const t1 = Thread.ref("tiny-deltas");
-      const deltas = Array.from({ length: 400 }, (_, index) =>
-        Story.emit(
-          Provider.assistantSnapshot(t1, {
-            id: "tiny-reply",
-            text: "word ".repeat(index + 1),
-            streaming: true,
-          }),
-        ),
-      );
-      const final = `${"word ".repeat(400)}done.`;
-      return paragraphs(
-        Story.runningTurn(t1, "write a long sentence"),
-        deltas,
-        Story.emit(
-          Provider.assistantSnapshot(t1, { id: "tiny-reply", text: final, streaming: false }),
-        ),
-        Story.emit(Provider.turnCompleted(t1)),
-        // Held deltas never reach storage, so they cost no transactions.
-        Story.events(t1, (events) =>
-          assert.deepEqual(
-            events.flatMap((event) =>
-              event.type === "message.updated" && event.payload.id === "tiny-reply"
-                ? [event.payload.text === final]
-                : [],
-            ),
-            [true],
+    it.effect(
+      "stores the first delta and the final reply of a turn that streams many tiny deltas",
+      () => {
+        const t1 = Thread.ref("tiny-deltas");
+        const deltas = Array.from({ length: 400 }, (_, index) =>
+          Story.emit(
+            Provider.assistantSnapshot(t1, {
+              id: "tiny-reply",
+              text: "word ".repeat(index + 1),
+              streaming: true,
+            }),
           ),
-        ),
-      );
-    });
+        );
+        const final = `${"word ".repeat(400)}done.`;
+        return paragraphs(
+          Story.runningTurn(t1, "write a long sentence"),
+          deltas,
+          Story.emit(
+            Provider.assistantSnapshot(t1, { id: "tiny-reply", text: final, streaming: false }),
+          ),
+          Story.emit(Provider.turnCompleted(t1)),
+          // The first delta is stored at once. The other 399 are held and never reach storage,
+          // so they cost no transactions.
+          Story.events(t1, (events) =>
+            assert.deepEqual(
+              events.flatMap((event) =>
+                event.type === "message.updated" && event.payload.id === "tiny-reply"
+                  ? [event.payload.text === final]
+                  : [],
+              ),
+              [false, true],
+            ),
+          ),
+        );
+      },
+    );
 
     it.effect.each([
       { name: "completed", fails: false },
@@ -269,11 +275,11 @@ describe("Spec: Run Execution", () => {
             streaming: true,
           }),
         ),
-        // The root ends mid-paragraph: its tail is held and the run settles without it.
+        // The root ends mid-fence: its open fence is held and the run settles without it.
         Story.emit(
           Provider.assistantSnapshot(parent, {
             id: "root-tail",
-            text: "Root.\n\nhalf",
+            text: "Root.\n\n```ts\nhalf",
             streaming: true,
           }),
         ),

@@ -6,7 +6,9 @@ import {
   type ClientActivityReportInput,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
@@ -217,5 +219,34 @@ describe("BackgroundPolicy", () => {
         ),
       ),
     ),
+  );
+
+  it.effect("waitForOpportunisticWork parks until a foreground lease arrives", () =>
+    Effect.gen(function* () {
+      const policy = yield* BackgroundPolicy.BackgroundPolicy;
+      const woken = yield* Deferred.make<void>();
+      const waiter = yield* policy.waitForOpportunisticWork.pipe(
+        Effect.andThen(Deferred.succeed(woken, undefined)),
+        Effect.forkChild,
+      );
+      yield* Effect.yieldNow;
+      assert.isFalse(yield* Deferred.isDone(woken));
+
+      yield* policy.reportClientActivity(
+        AuthSessionId.make("session-1"),
+        RpcClientId.make(1),
+        makeReport({ visible: false, focused: false }),
+      );
+      yield* Effect.yieldNow;
+      assert.isFalse(yield* Deferred.isDone(woken));
+
+      yield* policy.reportClientActivity(
+        AuthSessionId.make("session-1"),
+        RpcClientId.make(1),
+        makeReport({ visible: true, focused: true, recentlyInteracted: true }),
+      );
+      yield* Deferred.await(woken);
+      yield* Fiber.await(waiter);
+    }).pipe(Effect.provide(layerFor(nominalHostPower))),
   );
 });

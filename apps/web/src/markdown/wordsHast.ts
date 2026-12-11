@@ -125,12 +125,60 @@ type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
-// Browsers can disable WebAssembly (JIT off by policy, CSP); renderToHtml then falls back below.
-try {
-  initWords(new WebAssembly.Module(wordsWasm));
-} catch {}
+// Pre-compile WASM off-thread when idle, falling back to sync compilation if markdown renders first.
+// Browsers can disable WebAssembly (JIT off, CSP) or disallow sync main-thread compilation of large
+// modules; renderToHtml then falls back below until async compilation completes.
+type WordsInitStatus = "idle" | "compiling" | "ready" | "sync-failed";
+let wordsInitStatus: WordsInitStatus = "idle";
+
+function initializeWordsWithModule(module: WebAssembly.Module): void {
+  if (wordsInitStatus === "ready") return;
+  initWords(module);
+  wordsInitStatus = "ready";
+}
+
+function compileWordsAsync(): void {
+  if (typeof WebAssembly === "undefined" || typeof WebAssembly.compile !== "function") {
+    return;
+  }
+  void WebAssembly.compile(wordsWasm)
+    .then((module) => {
+      try {
+        initializeWordsWithModule(module);
+      } catch {}
+    })
+    .catch(() => {});
+}
+
+function startAsyncWordsPrecompile(): void {
+  if (wordsInitStatus !== "idle") return;
+  wordsInitStatus = "compiling";
+  compileWordsAsync();
+}
+
+function ensureWordsInitialized(): void {
+  if (wordsInitStatus === "ready" || wordsInitStatus === "sync-failed") return;
+  const alreadyCompiling = wordsInitStatus === "compiling";
+  try {
+    initializeWordsWithModule(new WebAssembly.Module(wordsWasm));
+  } catch {
+    wordsInitStatus = "sync-failed";
+    if (!alreadyCompiling) {
+      compileWordsAsync();
+    }
+  }
+}
+
+if (typeof window !== "undefined") {
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(startAsyncWordsPrecompile, { timeout: 2_000 });
+  } else {
+    window.setTimeout(startAsyncWordsPrecompile, 500);
+  }
+}
 
 function renderToHtml(markdown: string, options: RenderOptions): Uint8Array {
+  ensureWordsInitialized();
   try {
     return wordsRenderToHtml(markdown, options);
   } catch {

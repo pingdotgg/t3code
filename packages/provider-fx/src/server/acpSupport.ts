@@ -1,10 +1,5 @@
 import type * as EffectAcpSchema from "effect-acp/compat";
-import {
-  type ModelSelection,
-  type ProviderOptionDescriptor,
-  ProviderDriverKind,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import { type ModelSelection, ProviderDriverKind, type RuntimeMode } from "@t3tools/contracts";
 import type { FxSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -23,35 +18,16 @@ import {
   type AcpPermissionDisposition,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  FX_DEFAULT_EFFORT,
+  FX_DEFAULT_MODEL_SLUG,
+  FX_EFFORT_CONFIG_ID,
+} from "./disabledInstance.ts";
 
 export const FX_DRIVER_KIND = ProviderDriverKind.make("fx");
-/** T3's slug for "Default": the model `fx status` reports, never an fx model id. */
-export const FX_DEFAULT_MODEL_SLUG = "default";
 const FX_PROVIDER_CONFIG_ID = "provider";
 const FX_MODEL_CONFIG_ID = "model";
 export const FX_MODE_CONFIG_ID = "mode";
-const FX_EFFORT_CONFIG_ID = "effort";
-const FX_DEFAULT_EFFORT = "medium";
-
-const FX_EFFORT_LABELS = {
-  auto: "Auto",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "Extra High",
-  max: "Max",
-} as const;
-
-export const FX_EFFORT_OPTION_DESCRIPTOR: ProviderOptionDescriptor = {
-  id: FX_EFFORT_CONFIG_ID,
-  label: "Effort",
-  type: "select",
-  options: Object.entries(FX_EFFORT_LABELS).map(([id, label]) => ({
-    id,
-    label,
-    ...(id === FX_DEFAULT_EFFORT ? { isDefault: true } : {}),
-  })),
-};
 
 /** Every fx offers these; the provider snapshot adds Full access where `fx status` lists `full-access`. */
 export const FX_SUPPORTED_RUNTIME_MODES = [

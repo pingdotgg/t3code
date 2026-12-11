@@ -23,9 +23,20 @@ export interface TimelineMinimapItem {
   readonly assistantText: string | null;
 }
 
+const minimapItemsCache = new WeakMap<
+  ReadonlyArray<MessagesTimelineRow>,
+  ReadonlyArray<TimelineMinimapItem>
+>();
+const minimapRowIndicesCache = new WeakMap<
+  ReadonlyArray<TimelineMinimapItem>,
+  ReadonlyArray<number>
+>();
+
 export function deriveTimelineMinimapItems(
   rows: ReadonlyArray<MessagesTimelineRow>,
-): TimelineMinimapItem[] {
+): ReadonlyArray<TimelineMinimapItem> {
+  const cached = minimapItemsCache.get(rows);
+  if (cached !== undefined) return cached;
   const items: TimelineMinimapItem[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -40,7 +51,18 @@ export function deriveTimelineMinimapItems(
       assistantText: resolveFinalAssistantTextForTurn(rows, index),
     });
   }
+  minimapItemsCache.set(rows, items);
   return items;
+}
+
+export function deriveTimelineMinimapRowIndices(
+  items: ReadonlyArray<TimelineMinimapItem>,
+): ReadonlyArray<number> {
+  const cached = minimapRowIndicesCache.get(items);
+  if (cached !== undefined) return cached;
+  const indices = items.map((item) => item.rowIndex);
+  minimapRowIndicesCache.set(items, indices);
+  return indices;
 }
 
 function resolveFinalAssistantTextForTurn(

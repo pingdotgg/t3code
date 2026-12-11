@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -6,44 +7,188 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, type TurnItemId } from "@t3tools/contracts";
+import { MessageId, type ScopedThreadRef, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useState } from "react";
+import { startTransition, use, useEffect, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
+import { msSinceLastComposerKeystroke } from "~/lib/composerTypingPriority";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
-import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
+import {
+  readAssistantMessageText,
+  readResponseSubagents,
+  readThreadTurnItems,
+  subscribeAssistantMessageText,
+} from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
-import { readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+// Coalesce passive streaming text deltas near frame cadence for smooth reading, and defer
+// further only while the user is actively typing in the composer so streams do not collide
+// with keystroke paints.
+const STREAMING_TEXT_PASSIVE_COALESCE_MS = 24;
+const STREAMING_TEXT_TYPING_COALESCE_MS = 100;
+const TYPING_PRIORITY_QUIET_MS = 100;
+const TYPING_PRIORITY_MAX_STALE_MS = 240;
+
+function nowMs(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
+function useCoalescedStreamingText(
+  threadRef: ScopedThreadRef | null,
+  itemId: string | undefined,
+  messageId: string,
+  fallbackText: string,
+  streaming: boolean,
+): string {
+  const environmentId = threadRef?.environmentId ?? null;
+  const threadId = threadRef?.threadId ?? null;
+  const [rendered, setRendered] = useState<{ readonly id: string; readonly text: string }>(() => ({
+    id: messageId,
+    text: (streaming ? readAssistantMessageText(threadRef, itemId) : null) ?? fallbackText,
+  }));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes directly to streaming text deltas with typing-priority coalescing so the row avoids re-rendering on every raw delta
+  useEffect(() => {
+    if (!streaming) return;
+    const subscriptionRef =
+      environmentId !== null && threadId !== null ? scopeThreadRef(environmentId, threadId) : null;
+    let committedText =
+      (subscriptionRef !== null && itemId !== undefined
+        ? readAssistantMessageText(subscriptionRef, itemId)
+        : null) ?? fallbackText;
+    let latestText = committedText;
+    let lastCommittedAt = committedText.trim().length > 0 ? nowMs() : 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const commit = () => {
+      clearTimer();
+      committedText = latestText;
+      lastCommittedAt = nowMs();
+      const nextText = latestText;
+      startTransition(() => {
+        setRendered((current) =>
+          current.id === messageId && current.text === nextText
+            ? current
+            : { id: messageId, text: nextText },
+        );
+      });
+    };
+
+    const scheduleFlush = () => {
+      if (latestText === committedText) return;
+      // Flush the first non-empty words immediately (0ms latency) to protect time-to-first-token.
+      if (committedText.trim().length === 0 && latestText.trim().length > 0) {
+        commit();
+        return;
+      }
+      if (timer !== null) return;
+      const now = nowMs();
+      const sinceCommit = now - lastCommittedAt;
+      const sinceKeystroke = msSinceLastComposerKeystroke();
+      const isActivelyTyping = sinceKeystroke < TYPING_PRIORITY_QUIET_MS;
+      const coalesceMs = isActivelyTyping
+        ? STREAMING_TEXT_TYPING_COALESCE_MS
+        : STREAMING_TEXT_PASSIVE_COALESCE_MS;
+      let delay = Math.max(0, coalesceMs - sinceCommit);
+      if (isActivelyTyping) {
+        const untilQuiet = TYPING_PRIORITY_QUIET_MS - sinceKeystroke;
+        const maxRemaining = Math.max(0, TYPING_PRIORITY_MAX_STALE_MS - sinceCommit);
+        delay = Math.min(Math.max(delay, untilQuiet), maxRemaining);
+      }
+      if (delay <= 0) {
+        commit();
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        if (latestText === committedText) return;
+        const checkSinceCommit = nowMs() - lastCommittedAt;
+        const checkSinceKeystroke = msSinceLastComposerKeystroke();
+        if (
+          checkSinceKeystroke < TYPING_PRIORITY_QUIET_MS &&
+          checkSinceCommit < TYPING_PRIORITY_MAX_STALE_MS
+        ) {
+          scheduleFlush();
+          return;
+        }
+        commit();
+      }, delay);
+    };
+
+    // Sync recycled rows or text that arrived before this effect subscribed.
+    const initialText = committedText;
+    startTransition(() => {
+      setRendered((current) =>
+        current.id === messageId && current.text === initialText
+          ? current
+          : { id: messageId, text: initialText },
+      );
+    });
+
+    if (subscriptionRef === null || itemId === undefined) {
+      return clearTimer;
+    }
+
+    const unsubscribe = subscribeAssistantMessageText(subscriptionRef, itemId, (live) => {
+      const next = live ?? fallbackText;
+      if (next === latestText) return;
+      latestText = next;
+      scheduleFlush();
+    });
+    return () => {
+      unsubscribe();
+      clearTimer();
+    };
+  }, [environmentId, fallbackText, itemId, messageId, streaming, threadId]);
+
+  if (!streaming) return fallbackText;
+  if (rendered.id !== messageId) {
+    return readAssistantMessageText(threadRef, itemId) ?? fallbackText;
+  }
+  return rendered.text;
+}
+
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const isStreaming = Boolean(row.message.streaming);
   // The timeline holds a streaming message's row while only its text grows.
-  const liveText = useAssistantMessageText(
-    row.message.streaming ? ctx.threadRef : null,
+  const text = useCoalescedStreamingText(
+    isStreaming ? ctx.threadRef : null,
     row.projectedItem?.item.id,
+    row.message.id,
+    row.message.text,
+    isStreaming,
   );
-  const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const messageText =
-    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
+    !isStreaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
       : text;
 

@@ -151,6 +151,8 @@ function makeTerminalContext(input: {
 function resetComposerDraftStore() {
   useComposerDraftStore.setState({
     rewindingThreadKeys: new Set(),
+    submittingDraftThreadKeys: new Set(),
+    pendingDraftNavigation: null,
     draftsByThreadKey: {},
     draftThreadsByThreadKey: {},
     logicalProjectDraftThreadKeyByLogicalProjectKey: {},

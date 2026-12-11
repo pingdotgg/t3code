@@ -4,6 +4,17 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { observeResize } from "~/lib/observeResize";
 
 const PROJECT_SLOT = "\uE000";
+const MAX_CACHED_PROJECT_FITS = 32;
+const lastFitsInlineByProject = new Map<string, boolean>();
+
+function rememberFitsInline(projectName: string, fits: boolean): void {
+  lastFitsInlineByProject.delete(projectName);
+  lastFitsInlineByProject.set(projectName, fits);
+  if (lastFitsInlineByProject.size > MAX_CACHED_PROJECT_FITS) {
+    const oldest = lastFitsInlineByProject.keys().next().value;
+    if (oldest !== undefined) lastFitsInlineByProject.delete(oldest);
+  }
+}
 
 export function DraftHeroProjectHeading({
   children,
@@ -22,7 +33,9 @@ export function DraftHeroProjectHeading({
   const buildInSuffix = after.trimEnd();
   const containerRef = useRef<HTMLDivElement>(null);
   const inlineRef = useRef<HTMLSpanElement>(null);
-  const [fitsInline, setFitsInline] = useState(false);
+  const [fitsInline, setFitsInline] = useState(
+    () => lastFitsInlineByProject.get(projectName) ?? false,
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the heading against its container via ResizeObserver to choose inline or stacked layout
   useLayoutEffect(() => {
@@ -32,13 +45,30 @@ export function DraftHeroProjectHeading({
 
     // Measure the full inline heading independently of its current layout, so
     // moving the name below it cannot make the fit check oscillate.
-    const update = () =>
-      setFitsInline(
-        inline.getBoundingClientRect().width <= container.getBoundingClientRect().width,
-      );
-    update();
-    return observeResize([container, inline], update);
-  }, []);
+    if (typeof ResizeObserver === "undefined") {
+      const nextFits =
+        inline.getBoundingClientRect().width <= container.getBoundingClientRect().width;
+      rememberFitsInline(projectName, nextFits);
+      setFitsInline(nextFits);
+      return;
+    }
+    let containerWidth: number | null = null;
+    let inlineWidth: number | null = null;
+    return observeResize(
+      [container, inline],
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.target === container) containerWidth = entry.contentRect.width;
+          else if (entry.target === inline) inlineWidth = entry.contentRect.width;
+        }
+        if (containerWidth === null || inlineWidth === null) return;
+        const nextFits = inlineWidth <= containerWidth;
+        rememberFitsInline(projectName, nextFits);
+        setFitsInline(nextFits);
+      },
+      { flush: false },
+    );
+  }, [projectName]);
 
   return (
     <div ref={containerRef} className="group/draft-hero relative w-full" data-inline={fitsInline}>

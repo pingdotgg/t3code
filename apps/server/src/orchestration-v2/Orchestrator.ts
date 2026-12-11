@@ -820,18 +820,24 @@ const decodeUserInputAnswers = Schema.decodeUnknownEffect(
   ),
 );
 
+// Defer initial thread title generation past the first-word critical window so it does not
+// spawn a competing text-generation subprocess or contend for SQLite locks during turn start.
+const INITIAL_THREAD_TITLE_GENERATION_DELAY_MS = 1_500;
+
 function pendingThreadTitleGenerationEffect(
   commandId: CommandId,
   threadId: ThreadId,
   kind:
     | { readonly type: "initial"; readonly messageId: MessageId }
     | { readonly type: "regenerate" },
+  availableAt?: DateTime.Utc,
 ): PendingOrchestrationEffectV2 {
   return {
     id: `effect:${commandId}:thread-title.generate`,
     commandId,
     threadId,
     request: { type: "thread-title.generate", kind },
+    ...(availableAt === undefined ? {} : { availableAt }),
   };
 }
 
@@ -8362,10 +8368,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       yield* Ref.update(effects, (existing) => [
         ...existing,
-        pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
-          type: "initial",
-          messageId: command.messageId,
-        }),
+        pendingThreadTitleGenerationEffect(
+          command.commandId,
+          command.threadId,
+          {
+            type: "initial",
+            messageId: command.messageId,
+          },
+          DateTime.add(now, { milliseconds: INITIAL_THREAD_TITLE_GENERATION_DELAY_MS }),
+        ),
       ]);
       projection = applyToProjection(projection, event);
     }

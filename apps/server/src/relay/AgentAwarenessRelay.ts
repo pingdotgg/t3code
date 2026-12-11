@@ -1023,14 +1023,13 @@ export const make = Effect.gen(function* () {
     return "published" as const;
   });
 
-  // Many environments never link, so while unlinked the retry backs off from 5
-  // s to 60 s. A linked environment keeps the 5 s retry, because `t3 connect
-  // publish` can turn publishing on from another process. Keep this untraced:
-  // an unlinked environment can retry for the lifetime of the process.
+  // Unlinked environments back off 60 s -> 5 min (in-process links wake via requestCatchUp).
+  // Linked environments keep the 5 s retry for out-of-process `t3 connect publish`.
+  // Untraced because an unlinked environment can retry for the lifetime of the process.
   const publishActiveThreadsWhenConfigured = Effect.fnUntraced(function* (
     logEnabledWhenReady: boolean,
   ) {
-    let unlinkedRetryDelayMs = 5_000;
+    let unlinkedRetryDelayMs = 60_000;
     while (true) {
       const result = yield* publishActiveThreadsUnsafe.pipe(
         Effect.orElseSucceed(() => "failed" as const),
@@ -1043,14 +1042,15 @@ export const make = Effect.gen(function* () {
           });
         }
         logEnabledWhenReady = false;
-        unlinkedRetryDelayMs = 5_000;
+        unlinkedRetryDelayMs = 60_000;
         yield* Queue.take(catchUpRequests);
         continue;
       }
-      const retryDelayMs = result === "unlinked" ? unlinkedRetryDelayMs : 5_000;
+      const backoffEligible = result === "unlinked" || result === "disabled";
+      const retryDelayMs = backoffEligible ? unlinkedRetryDelayMs : 5_000;
       yield* Effect.race(Effect.sleep(retryDelayMs), Queue.take(catchUpRequests));
-      if (result === "unlinked") {
-        unlinkedRetryDelayMs = Math.min(unlinkedRetryDelayMs * 2, 60_000);
+      if (backoffEligible) {
+        unlinkedRetryDelayMs = Math.min(unlinkedRetryDelayMs * 2, 5 * 60_000);
       }
     }
   });

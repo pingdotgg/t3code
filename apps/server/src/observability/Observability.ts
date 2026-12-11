@@ -13,6 +13,7 @@ import * as OtlpTracer from "effect/observability/OtlpTracer";
 import * as Statement from "effect/sql/Statement";
 
 import * as ServerConfig from "../config.ts";
+import { registerPreCompactCleanupListener } from "../persistence/idleHeapCompaction.ts";
 import * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 import * as ServerLogger from "../serverLogger.ts";
 import * as BrowserTraceCollector from "./BrowserTraceCollector.ts";
@@ -43,6 +44,7 @@ export const layer = Layer.unwrap(
         const sink = yield* makeTraceSink({
           filePath: config.serverTracePath,
           maxBytes: config.traceMaxBytes,
+          maxBufferBytes: Math.min(config.traceMaxBytes, 256 * 1024),
           maxFiles: config.traceMaxFiles,
           batchWindowMs: config.traceBatchWindowMs,
           onFlush: (stats) =>
@@ -54,6 +56,11 @@ export const layer = Layer.unwrap(
               durationMs: stats.durationMs,
             }),
         });
+        const runFork = Effect.runForkWith(yield* Effect.context<never>());
+        const unregisterIdleFlush = registerPreCompactCleanupListener(() => {
+          runFork(Effect.ignore(sink.flush));
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(unregisterIdleFlush));
         const delegate =
           config.otlpTracesUrl === undefined
             ? undefined

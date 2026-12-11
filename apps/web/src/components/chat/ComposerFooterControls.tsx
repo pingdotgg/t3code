@@ -195,6 +195,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   children?: React.ReactNode;
   speechAction?: React.ReactNode;
   speechNotice?: React.ReactNode;
+  stopScopeKey?: string;
   compact: boolean;
   canOperateThread: boolean;
   isPreparingWorktree: boolean;
@@ -234,6 +235,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
       <ComposerPrimaryActions
         speechAction={props.speechAction}
         speechNotice={props.speechNotice}
+        {...(props.stopScopeKey !== undefined ? { stopScopeKey: props.stopScopeKey } : {})}
         compact={props.compact}
         canOperateThread={props.canOperateThread}
         pendingAction={props.pendingAction}

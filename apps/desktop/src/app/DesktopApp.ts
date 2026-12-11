@@ -1,19 +1,22 @@
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import type * as Electron from "electron";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
-import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
+import { resolveLinuxPasswordStoreSwitch } from "../linuxSecretStorage.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
@@ -28,6 +31,7 @@ import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopIdleHeapCompaction from "./desktopIdleHeapCompaction.ts";
 import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopLinuxUrlHandler from "./DesktopLinuxUrlHandler.ts";
@@ -51,6 +55,66 @@ import { m } from "../i18n/messages.ts";
 const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
 const MAX_TCP_PORT = 65_535;
 const DESKTOP_BACKEND_PORT_PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
+// On Linux, binding 0.0.0.0 already detects any listener on 127.0.0.1.
+const LINUX_DESKTOP_BACKEND_PORT_PROBE_HOSTS = ["0.0.0.0", "::"] as const;
+const PORT_SCAN_BATCH_SIZE = 4;
+const DEFERRED_DESKTOP_SERVICES_LOAD_FALLBACK = Duration.seconds(5);
+const POST_BOOT_MAIN_HEAP_COMPACT_DELAY_MS = 5_100;
+const POST_BOOT_MAIN_HEAP_COMPACT_DEV_DELAY_MS = 8_100;
+const POST_BOOT_MAIN_HEAP_COMPACT_FALLBACK_DELAY_MS = 10_000;
+
+function isLiveBrowserWindow(window: unknown): window is Electron.BrowserWindow {
+  return (
+    typeof window === "object" &&
+    window !== null &&
+    "isDestroyed" in window &&
+    typeof window.isDestroyed === "function" &&
+    "once" in window &&
+    typeof window.once === "function" &&
+    "webContents" in window &&
+    typeof window.webContents === "object" &&
+    window.webContents !== null &&
+    "once" in window.webContents &&
+    typeof window.webContents.once === "function"
+  );
+}
+
+const awaitWindowFinishLoad = Effect.fn("desktop.awaitWindowFinishLoad")(function (
+  window: Electron.BrowserWindow,
+) {
+  return Effect.callback<void>((resume) => {
+    if (window.isDestroyed() || window.webContents.isDestroyed()) {
+      resume(Effect.void);
+      return;
+    }
+    const webContents = window.webContents;
+    let settled = false;
+    const cleanup = () => {
+      if (!window.isDestroyed()) {
+        window.removeListener("closed", finish);
+      }
+      if (!webContents.isDestroyed()) {
+        webContents.removeListener("did-finish-load", finish);
+        webContents.removeListener("did-fail-load", finish);
+        webContents.removeListener("destroyed", finish);
+      }
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resume(Effect.void);
+    };
+    window.once("closed", finish);
+    webContents.once("did-finish-load", finish);
+    webContents.once("did-fail-load", finish);
+    webContents.once("destroyed", finish);
+    if (!webContents.isLoadingMainFrame() && webContents.getURL() !== "") {
+      finish();
+    }
+    return Effect.sync(cleanup);
+  });
+});
 
 const LinuxDesktopSessionConfig = Config.all({
   current: Config.String("XDG_CURRENT_DESKTOP").pipe(Config.option),
@@ -100,20 +164,50 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
     } as const;
   }
 
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const net = yield* NetService.NetService;
-  for (let port = DEFAULT_DESKTOP_BACKEND_PORT; port <= MAX_TCP_PORT; port += 1) {
-    let availableOnEveryHost = true;
+  const probeHosts: readonly string[] =
+    environment.platform === "linux"
+      ? LINUX_DESKTOP_BACKEND_PORT_PROBE_HOSTS
+      : DESKTOP_BACKEND_PORT_PROBE_HOSTS;
 
-    for (const host of DESKTOP_BACKEND_PORT_PROBE_HOSTS) {
+  // Probe hosts sequentially per port: binding 0.0.0.0, 127.0.0.1, and :: concurrently on the same port self-collides.
+  const isPortAvailable = Effect.fnUntraced(function* (port: number) {
+    for (const host of probeHosts) {
       if (!(yield* net.canListenOnHost(port, host))) {
-        availableOnEveryHost = false;
-        break;
+        return false;
       }
     }
+    return true;
+  });
 
-    if (availableOnEveryHost) {
+  if (yield* isPortAvailable(DEFAULT_DESKTOP_BACKEND_PORT)) {
+    return {
+      port: DEFAULT_DESKTOP_BACKEND_PORT,
+      selectedByScan: true,
+    } as const;
+  }
+
+  // If the default port is occupied, scan subsequent ports in small parallel batches and take the lowest free port.
+  for (
+    let batchStart = DEFAULT_DESKTOP_BACKEND_PORT + 1;
+    batchStart <= MAX_TCP_PORT;
+    batchStart += PORT_SCAN_BATCH_SIZE
+  ) {
+    const batchEnd = Math.min(MAX_TCP_PORT, batchStart + PORT_SCAN_BATCH_SIZE - 1);
+    const ports: number[] = [];
+    for (let port = batchStart; port <= batchEnd; port += 1) {
+      ports.push(port);
+    }
+    const results = yield* Effect.forEach(
+      ports,
+      (port) => isPortAvailable(port).pipe(Effect.map((available) => ({ port, available }))),
+      { concurrency: "unbounded" },
+    );
+    const free = results.find((entry) => entry.available);
+    if (free !== undefined) {
       return {
-        port,
+        port: free.port,
         selectedByScan: true,
       } as const;
     }
@@ -122,7 +216,7 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
   return yield* new DesktopBackendPortUnavailableError({
     startPort: DEFAULT_DESKTOP_BACKEND_PORT,
     maxPort: MAX_TCP_PORT,
-    hosts: DESKTOP_BACKEND_PORT_PROBE_HOSTS,
+    hosts: probeHosts,
   });
 });
 
@@ -201,37 +295,67 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
   );
 });
 
-const startLocalBackend = Effect.gen(function* () {
-  const state = yield* DesktopState.DesktopState;
+const prepareDesktopRendererSurface = Effect.fn("desktop.prepareRendererSurface")(function* (
+  userDataPath: string,
+  updatesConfigured: Deferred.Deferred<void>,
+) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
-  const desktopWindow = yield* DesktopWindow.DesktopWindow;
-  yield* logBootstrapInfo("bootstrap start");
-
-  const settings = yield* desktopSettings.get;
   const electronProtocol = yield* ElectronProtocol.ElectronProtocol;
   const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
-  yield* electronProtocol.registerDesktopProtocol({
-    custom: frontend.current,
-    scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
-    ...(environment.isDevelopment
-      ? { targetOrigin: Option.getOrThrow(environment.devServerUrl) }
-      : { assetDirectory: environment.clientAssetsDir }),
-    clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
-  });
-  yield* installDesktopIpcHandlers();
-  yield* logBootstrapInfo("bootstrap ipc handlers registered");
-  // Before any window: the preload merges these items before the app reads storage.
-  yield* (yield* DesktopLegacyLocalStorage.DesktopLegacyLocalStorage).load(
-    yield* (yield* DesktopAppIdentity.DesktopAppIdentity).resolveUserDataPath,
+  const legacyLocalStorage = yield* DesktopLegacyLocalStorage.DesktopLegacyLocalStorage;
+  const previewPasskeys = yield* PreviewPasskeys.PreviewPasskeys;
+  const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
+  const updates = yield* DesktopUpdates.DesktopUpdates;
+  yield* logBootstrapInfo("bootstrap start");
+  // Close SnapShot's startup latch before IPC handlers and early main window creation so
+  // early renderer reads wait for deferred snapShot.initialize instead of seeing defaults.
+  yield* snapShot.markStartupPending ?? Effect.void;
+  // Before any window: protocol, custom frontend resolution, IPC handlers, updates capability,
+  // passkey WebAuthn config, and legacy storage must all be ready.
+  yield* Effect.all(
+    [
+      Effect.gen(function* () {
+        yield* electronProtocol.registerDesktopProtocol({
+          custom: frontend.current,
+          scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
+          ...(environment.isDevelopment
+            ? { targetOrigin: Option.getOrThrow(environment.devServerUrl) }
+            : { assetDirectory: environment.clientAssetsDir }),
+          clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
+        });
+        yield* installDesktopIpcHandlers();
+        yield* logBootstrapInfo("bootstrap ipc handlers registered");
+      }),
+      frontend.start,
+      previewPasskeys.configure.pipe(
+        Effect.catchCause((cause) =>
+          logStartupError("preview passkeys initialization failed", {
+            cause: Cause.pretty(cause),
+          }),
+        ),
+      ),
+      updates.configure.pipe(
+        Effect.catchCause((cause) =>
+          logStartupError("desktop updates initialization failed", { cause: Cause.pretty(cause) }),
+        ),
+        Effect.ensuring(Deferred.succeed(updatesConfigured, undefined)),
+      ),
+      legacyLocalStorage.load(userDataPath),
+    ],
+    { concurrency: "unbounded", discard: true },
   );
+});
 
+const prepareLocalBackend = Effect.gen(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+
+  const settings = yield* desktopSettings.get;
   if (!settings.localEnvironmentEnabled) {
     yield* logBootstrapInfo("bootstrap skipping local environment (disabled in settings)");
     return false;
   }
 
-  const primaryBackend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
   const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
 
   if (environment.isDevelopment && Option.isNone(environment.configuredBackendPort)) {
@@ -290,6 +414,16 @@ const startLocalBackend = Effect.gen(function* () {
       "bootstrap fell back to local-only because no advertised network host was available",
     );
   }
+  return true;
+}).pipe(Effect.withSpan("desktop.prepareLocalBackend"));
+
+const launchLocalBackend = Effect.gen(function* () {
+  const state = yield* DesktopState.DesktopState;
+  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
+  const primaryBackend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+  const settings = yield* desktopSettings.get;
 
   if (yield* Ref.get(state.quitting)) {
     return false;
@@ -304,32 +438,42 @@ const startLocalBackend = Effect.gen(function* () {
   yield* Effect.forkScoped(
     (yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth).getBearerToken.pipe(
       Effect.ignore,
+      Effect.ensuring(shellEnvironment.releaseStartupRefresh ?? Effect.void),
     ),
   );
   return true;
 }).pipe(Effect.withSpan("desktop.startLocalBackend"));
 
-const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: boolean) {
-  const state = yield* DesktopState.DesktopState;
+const startDeferredDesktopServices = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
-  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  const linuxUrlHandler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
   const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
-  const appActivation = yield* DesktopAppActivation.DesktopAppActivation;
-  const settings = yield* desktopSettings.get;
-  if (settings.localEnvironmentEnabled && (!backendStarted || (yield* Ref.get(state.quitting)))) {
-    return;
-  }
 
-  // Register capture shortcuts concurrently so window creation does not wait on OS shortcut APIs.
-  const snapShotInitFiber = yield* Effect.forkScoped(snapShot.initialize, {
-    startImmediately: true,
-  });
-  const startAppActivation = Fiber.join(snapShotInitFiber).pipe(
-    Effect.andThen(appActivation.start),
-    Effect.tap(() => logBootstrapInfo("desktop app control socket ready")),
-    Effect.catch((error) => logStartupError("desktop app control socket unavailable", { error })),
+  // Defer non-boot desktop setup to background fibers so it never delays backend spawn or main window creation.
+  // Do not query safeStorage.selectedStorageBackend eagerly: on Linux Electron's synchronous C++ call
+  // blocks the main thread on D-Bus/libsecret for ~1.7s.
+  yield* DesktopRemoteUpdates.listen.pipe(
+    Effect.catchCause((cause) =>
+      logStartupError("desktop remote updates listener failed", { cause: Cause.pretty(cause) }),
+    ),
+    Effect.forkScoped,
   );
+  yield* DesktopStartupRecovery.listen.pipe(
+    Effect.catchCause((cause) =>
+      logStartupError("desktop startup recovery listener failed", { cause: Cause.pretty(cause) }),
+    ),
+    Effect.forkScoped,
+  );
+  // Startup already closed DesktopSnapShot's latch via markStartupPending; initialize opens it on completion.
+  yield* Effect.forkScoped(
+    snapShot.initialize.pipe(
+      Effect.catchCause((cause) =>
+        logStartupError("desktop snapshot initialization failed", { cause: Cause.pretty(cause) }),
+      ),
+    ),
+    { startImmediately: true },
+  );
+  yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
   // Only the user's own login shell PATH shows every t3 a new terminal runs; a fresh install has
   // no cached one. Without it, the command is left to Settings.
   const installCli = (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch;
@@ -342,80 +486,185 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
       ),
     ),
   );
+});
+
+const bootstrap = Effect.fn("desktop.bootstrap")(function* (
+  backendStarted: boolean,
+  earlyMainWindow: Option.Option<Electron.BrowserWindow> = Option.none(),
+) {
+  const state = yield* DesktopState.DesktopState;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  const applicationMenu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
+  const appActivation = yield* DesktopAppActivation.DesktopAppActivation;
+  const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
+  const settings = yield* desktopSettings.get;
+  const startAppActivation = appActivation.start.pipe(
+    Effect.tap(() => logBootstrapInfo("desktop app control socket ready")),
+    Effect.catch((error) => logStartupError("desktop app control socket unavailable", { error })),
+  );
+  if (yield* Ref.get(state.quitting)) {
+    return;
+  }
+  if (settings.localEnvironmentEnabled && !backendStarted) {
+    if (Option.isSome(earlyMainWindow)) {
+      if (environment.platform !== "darwin") {
+        yield* applicationMenu.configure.pipe(
+          Effect.catchCause((cause) =>
+            logStartupError("desktop application menu initialization failed", {
+              cause: Cause.pretty(cause),
+            }),
+          ),
+        );
+      }
+      yield* shellEnvironment.releaseStartupRefresh ?? Effect.void;
+      yield* startDeferredDesktopServices;
+    }
+    return;
+  }
 
   if (!settings.localEnvironmentEnabled) {
-    // The backend config refreshes the launcher when the local environment runs; an update may move the app.
-    yield* DesktopCliShim.install;
-    if (!(yield* Ref.get(state.quitting))) {
-      yield* desktopWindow.createMainIfBackendReady;
+    yield* Effect.all(
+      [
+        Effect.gen(function* () {
+          if (!(yield* Ref.get(state.quitting))) {
+            yield* desktopWindow.createMainIfBackendReady;
+          }
+        }),
+        // The backend config refreshes the launcher when the local environment runs; an update may move the app.
+        DesktopCliShim.install,
+        // `t3 <dir>` still reaches the renderer, which opens it on this machine's connected service.
+        startAppActivation,
+      ],
+      { concurrency: "unbounded", discard: true },
+    );
+    if (environment.platform !== "darwin") {
+      yield* applicationMenu.configure;
     }
-    // `t3 <dir>` still reaches the renderer, which opens it on this machine's connected service.
-    yield* startAppActivation;
+    yield* shellEnvironment.releaseStartupRefresh ?? Effect.void;
+    yield* startDeferredDesktopServices;
+    yield* Effect.sync(() => {
+      DesktopIdleHeapCompaction.markMainBootSettled();
+      DesktopIdleHeapCompaction.scheduleMainIdleHeapCompaction(
+        POST_BOOT_MAIN_HEAP_COMPACT_FALLBACK_DELAY_MS,
+      );
+    });
     return;
   }
 
   const primaryBackend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
   const config = yield* primaryBackend.currentConfig;
+  let mainWindow: Electron.BrowserWindow | undefined = Option.getOrUndefined(earlyMainWindow);
   if (
+    Option.isNone(earlyMainWindow) &&
     !environment.isDevelopment &&
     Option.isSome(config) &&
     Option.isNone(config.value.preflightFailure)
   ) {
-    yield* desktopWindow.ensureMain;
+    mainWindow = yield* desktopWindow.ensureMain;
   }
-  yield* startAppActivation;
-  yield* Effect.forkScoped((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
+  const reconcileWsl = (yield* DesktopWslBackend.DesktopWslBackend).reconcile;
+  if (isLiveBrowserWindow(mainWindow)) {
+    // Keep native menus, control socket, WSL reconciliation, and non-boot services off
+    // the main thread until the main window finishes its initial load so t3code:// asset
+    // serving and renderer boot IPCs face zero contention.
+    yield* awaitWindowFinishLoad(mainWindow).pipe(
+      Effect.timeoutOption(DEFERRED_DESKTOP_SERVICES_LOAD_FALLBACK),
+      Effect.andThen(
+        Effect.all(
+          [
+            environment.platform === "darwin"
+              ? Effect.void
+              : applicationMenu.configure.pipe(
+                  Effect.catchCause((cause) =>
+                    logStartupError("desktop application menu initialization failed", {
+                      cause: Cause.pretty(cause),
+                    }),
+                  ),
+                ),
+            Effect.forkScoped(startAppActivation),
+            Effect.forkScoped(reconcileWsl),
+          ],
+          { concurrency: "unbounded", discard: true },
+        ),
+      ),
+      Effect.andThen(startDeferredDesktopServices),
+      Effect.andThen(
+        Effect.sync(() => {
+          DesktopIdleHeapCompaction.markMainBootSettled();
+          DesktopIdleHeapCompaction.scheduleMainIdleHeapCompaction(
+            environment.isDevelopment
+              ? POST_BOOT_MAIN_HEAP_COMPACT_DEV_DELAY_MS
+              : POST_BOOT_MAIN_HEAP_COMPACT_DELAY_MS,
+          );
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  } else {
+    if (environment.platform !== "darwin") {
+      yield* applicationMenu.configure;
+    }
+    yield* startDeferredDesktopServices;
+    yield* Effect.forkScoped(startAppActivation);
+    yield* Effect.forkScoped(reconcileWsl);
+    yield* Effect.sync(() => {
+      DesktopIdleHeapCompaction.markMainBootSettled();
+      DesktopIdleHeapCompaction.scheduleMainIdleHeapCompaction(
+        POST_BOOT_MAIN_HEAP_COMPACT_FALLBACK_DELAY_MS,
+      );
+    });
+  }
 });
 
 const startup = Effect.gen(function* () {
   const appIdentity = yield* DesktopAppIdentity.DesktopAppIdentity;
-  const applicationMenu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
   const electronApp = yield* ElectronApp.ElectronApp;
   const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-  const linuxUrlHandler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
   const clerk = yield* DesktopClerk.DesktopClerk;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const preReadyElectronOptions = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
-  const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
-  const updates = yield* DesktopUpdates.DesktopUpdates;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const previewPasskeys = yield* PreviewPasskeys.PreviewPasskeys;
 
-  yield* shellEnvironment.installIntoProcess;
+  yield* shellEnvironment.deferStartupRefresh ?? Effect.void;
+  const [, userDataPath, loadedSettings] = yield* Effect.all(
+    [shellEnvironment.installIntoProcess, appIdentity.resolveUserDataPath, desktopSettings.load],
+    { concurrency: "unbounded" },
+  );
   const hasCommandLinePasswordStore =
     preReadyElectronOptions.linuxPasswordStoreCommandLine !== null;
-  const linuxElectronOptions =
-    environment.platform === "linux" && !hasCommandLinePasswordStore
-      ? DesktopPreReadyPlatform.resolveEarlyLinuxElectronOptionsFromProcess(
-          yield* HostProcess.HomeDirectory,
-        )
-      : preReadyElectronOptions.linux;
-  if (linuxElectronOptions !== null && !hasCommandLinePasswordStore) {
+  let configuredLinuxPasswordStore: string | null =
+    preReadyElectronOptions.linux?.passwordStore ?? null;
+  if (environment.platform === "linux" && !hasCommandLinePasswordStore) {
+    const env = yield* HostProcess.Environment;
+    configuredLinuxPasswordStore = resolveLinuxPasswordStoreSwitch({
+      preference: loadedSettings.linuxPasswordStore,
+      env,
+    });
     if (
-      linuxElectronOptions.passwordStore !== null ||
+      configuredLinuxPasswordStore !== null ||
       preReadyElectronOptions.linux?.passwordStore !== null
     ) {
       yield* electronApp.removeCommandLineSwitch("password-store");
     }
-    if (linuxElectronOptions.passwordStore !== null) {
-      yield* electronApp.appendCommandLineSwitch(
-        "password-store",
-        linuxElectronOptions.passwordStore,
-      );
+    if (configuredLinuxPasswordStore !== null) {
+      yield* electronApp.appendCommandLineSwitch("password-store", configuredLinuxPasswordStore);
     }
   }
-  const userDataPath = yield* appIdentity.resolveUserDataPath;
   yield* electronApp.setPath("userData", userDataPath);
   yield* logStartupInfo("runtime logging configured", { logDir: environment.logDir });
-  yield* desktopSettings.load;
 
-  if (linuxElectronOptions !== null) {
+  if (
+    environment.platform === "linux" &&
+    (preReadyElectronOptions.linux !== null || !hasCommandLinePasswordStore)
+  ) {
     const xdgDesktop = yield* LinuxDesktopSessionConfig;
     yield* logStartupInfo("linux password store configured", {
       passwordStore: hasCommandLinePasswordStore
         ? "command-line"
-        : (linuxElectronOptions.passwordStore ?? "electron-default"),
+        : (configuredLinuxPasswordStore ?? "electron-default"),
       xdgCurrentDesktop: Option.getOrNull(xdgDesktop.current),
       xdgSessionDesktop: Option.getOrNull(xdgDesktop.session),
     });
@@ -430,31 +679,74 @@ const startup = Effect.gen(function* () {
     Effect.catchCause((cause) => fatalStartupCause("whenReady", cause)),
   );
   yield* logStartupInfo("app ready");
-  if (environment.platform === "linux") {
-    const selectedBackend = yield* safeStorage.selectedStorageBackend;
-    yield* logStartupInfo("safe storage ready", {
-      backend: Option.getOrElse(selectedBackend, () => "unknown"),
-    });
+  const state = yield* DesktopState.DesktopState;
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  const electronTheme = yield* ElectronTheme.ElectronTheme;
+  const applicationMenu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
+  const settings = loadedSettings ?? (yield* desktopSettings.get);
+  yield* electronTheme
+    .setSource(settings.theme)
+    .pipe(
+      Effect.catch((error) =>
+        logBootstrapWarning("failed to apply persisted desktop theme", { message: error.message }),
+      ),
+    );
+  // Open the main window and launch the local backend concurrently so neither blocks the other.
+  // On macOS, also configure the native menu bar immediately to prevent Electron's default menu flash.
+  const canCreateMainWindowEarly =
+    !environment.isDevelopment &&
+    settings.localEnvironmentEnabled &&
+    !(settings.wslOnly === true && settings.wslBackendEnabled === true);
+  let earlyMainWindow: Option.Option<Electron.BrowserWindow> = Option.none();
+  let backendStarted = false;
+  const configureMacosApplicationMenu =
+    environment.platform === "darwin"
+      ? Effect.gen(function* () {
+          if (yield* Ref.get(state.quitting)) return;
+          yield* applicationMenu.configure.pipe(
+            Effect.catchCause((cause) =>
+              logStartupError("desktop application menu initialization failed", {
+                cause: Cause.pretty(cause),
+              }),
+            ),
+          );
+        })
+      : Effect.void;
+  const rendererSurfaceReady = yield* Deferred.make<void>();
+  const updatesConfigured = yield* Deferred.make<void>();
+  if (state.rendererSurfaceReady !== undefined) {
+    yield* Ref.set(state.rendererSurfaceReady, rendererSurfaceReady);
   }
-  yield* appIdentity.configure;
-  // Sets canInstallUpdates, which the backend bootstrap payload reads.
-  yield* updates.configure;
-  yield* DesktopRemoteUpdates.listen;
-  yield* DesktopStartupRecovery.listen;
-  // Resolve the saved frontend alongside the backend so the first window usually loads it.
-  const frontendStarted = yield* Effect.forkScoped(
-    (yield* DesktopCustomFrontend.DesktopCustomFrontend).start,
-    { startImmediately: true },
-  );
-  const backendStarted = yield* startLocalBackend.pipe(
-    Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
-  );
-  yield* previewPasskeys.configure;
-  yield* Fiber.join(frontendStarted);
-  yield* applicationMenu.configure;
-  // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
-  yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
-  yield* bootstrap(backendStarted).pipe(
+  [, backendStarted] = yield* Effect.all(
+    [
+      Effect.gen(function* () {
+        yield* prepareDesktopRendererSurface(userDataPath, updatesConfigured).pipe(
+          Effect.ensuring(
+            Effect.all([
+              Deferred.succeed(updatesConfigured, undefined),
+              Deferred.succeed(rendererSurfaceReady, undefined),
+            ]),
+          ),
+        );
+        if (canCreateMainWindowEarly && !(yield* Ref.get(state.quitting))) {
+          const mainWindow = yield* desktopWindow.ensureMain;
+          earlyMainWindow = Option.some(mainWindow);
+        }
+      }),
+      Effect.gen(function* () {
+        const prepared = yield* prepareLocalBackend;
+        if (!prepared || (yield* Ref.get(state.quitting))) return false;
+        // Wait for updates.configure so DesktopBackendConfiguration reads the resolved canInstallUpdates flag.
+        yield* Deferred.await(updatesConfigured);
+        if (yield* Ref.get(state.quitting)) return false;
+        return yield* launchLocalBackend;
+      }),
+      configureMacosApplicationMenu,
+    ],
+    { concurrency: "unbounded" },
+  ).pipe(Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)));
+
+  yield* bootstrap(backendStarted, earlyMainWindow).pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
 }).pipe(Effect.withSpan("desktop.startup"));
@@ -472,6 +764,7 @@ const scopedProgram = Effect.scoped(
       // Quit can outrun layer finalizers; stop pooled backends here so they receive SIGTERM before OS teardown.
       stopAllPoolInstances().pipe(
         Effect.ensuring(rendererHistory.shutdown),
+        Effect.ensuring(Effect.sync(DesktopIdleHeapCompaction.cancelMainIdleHeapCompaction)),
         Effect.ensuring(shutdown.markComplete),
         Effect.withSpan("desktop.app.shutdown"),
       ),

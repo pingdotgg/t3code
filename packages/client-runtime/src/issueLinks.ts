@@ -80,9 +80,39 @@ const LINEAR_LINK_HINT_PATTERN = new RegExp(
   "i",
 );
 
+interface IssueLinkHintCacheEntry {
+  readonly text: string;
+  readonly found: boolean;
+}
+
+const MAX_ISSUE_LINK_HINT_CACHE = 8;
+const ISSUE_LINK_HINT_OVERLAP = LINEAR_HOST.length + 14;
+const issueLinkHintCache: IssueLinkHintCacheEntry[] = [];
+
+function recordIssueLinkHint(text: string, found: boolean, replaceIndex = -1): boolean {
+  if (replaceIndex !== -1) {
+    issueLinkHintCache[replaceIndex] = { text, found };
+    return found;
+  }
+  if (issueLinkHintCache.length >= MAX_ISSUE_LINK_HINT_CACHE) {
+    issueLinkHintCache.shift();
+  }
+  issueLinkHintCache.push({ text, found });
+  return found;
+}
+
 /** A cheap pre-check, so text without such a link never asks for the bindings. */
 export function mayContainStandaloneIssueLink(text: string): boolean {
-  return LINEAR_LINK_HINT_PATTERN.test(text);
+  for (let index = issueLinkHintCache.length - 1; index >= 0; index -= 1) {
+    const entry = issueLinkHintCache[index]!;
+    if (entry.text === text) return entry.found;
+    if (text.length > entry.text.length && text.startsWith(entry.text)) {
+      if (entry.found) return recordIssueLinkHint(text, true, index);
+      const start = Math.max(0, entry.text.length - ISSUE_LINK_HINT_OVERLAP);
+      return recordIssueLinkHint(text, LINEAR_LINK_HINT_PATTERN.test(text.slice(start)), index);
+    }
+  }
+  return recordIssueLinkHint(text, LINEAR_LINK_HINT_PATTERN.test(text));
 }
 
 /**

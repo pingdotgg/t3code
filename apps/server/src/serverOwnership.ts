@@ -10,6 +10,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 
@@ -270,39 +271,94 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     return yield* new OlderBootServiceError({ baseDir: olderServiceHome });
   }
 
-  yield* Effect.gen(function* () {
-    let lost = lock.replacedDuringAcquire;
-    let statWarningLogged = false;
-    while (!lost) {
-      yield* Effect.sleep("5 seconds");
-      // Closing another descriptor for this inode releases SQLite's POSIX locks. Stat by path only.
-      // Off the event loop: a synchronous stat freezes the server until the volume answers.
-      const current = yield* Effect.promise(() =>
-        NodeFS.promises.stat(lockPath, { bigint: true }).catch((cause: unknown) => {
-          const code = cause instanceof Error && "code" in cause ? String(cause.code) : "unknown";
-          // ENOTDIR: a file replaced the state directory, so the lock is gone too.
-          return code === "ENOENT" || code === "ENOTDIR" ? undefined : code;
-        }),
-      );
-      if (typeof current === "string") {
-        if (!statWarningLogged) {
-          yield* Effect.logWarning(
-            `Cannot check server ownership lock at ${lockPath} (${current}).`,
-          );
-          statWarningLogged = true;
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      let lost = lock.replacedDuringAcquire;
+      let statWarningLogged = false;
+      const checkLock = Effect.gen(function* () {
+        // Closing another descriptor for this inode releases SQLite's POSIX locks. Stat by path only.
+        // Off the event loop: a synchronous stat freezes the server until the volume answers.
+        const current = yield* Effect.promise(() =>
+          NodeFS.promises.stat(lockPath, { bigint: true }).catch((cause: unknown) => {
+            const code = cause instanceof Error && "code" in cause ? String(cause.code) : "unknown";
+            // ENOTDIR: a file replaced the state directory, so the lock is gone too.
+            return code === "ENOENT" || code === "ENOTDIR" ? undefined : code;
+          }),
+        );
+        if (typeof current === "string") {
+          if (!statWarningLogged) {
+            yield* Effect.logWarning(
+              `Cannot check server ownership lock at ${lockPath} (${current}).`,
+            );
+            statWarningLogged = true;
+          }
+          return false;
         }
-        continue;
+        statWarningLogged = false;
+        return (
+          current === undefined ||
+          current.dev !== lock.identity.dev ||
+          current.ino !== lock.identity.ino
+        );
+      });
+
+      if (!lost) {
+        const lockName = NodePath.basename(lockPath);
+        const stateDirName = NodePath.basename(stateDir);
+        const fallbackPollInterval = Duration.seconds(30);
+        const watchEvents = yield* Queue.sliding<void>(1);
+        let watchFailed = false;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            try {
+              const watcher = NodeFS.watch(stateDir, (event, filename) => {
+                if (
+                  event !== "rename" &&
+                  filename !== null &&
+                  filename !== lockName &&
+                  filename !== stateDirName
+                ) {
+                  return;
+                }
+                Queue.offerUnsafe(watchEvents, undefined);
+              });
+              watcher.on("error", () => {
+                watchFailed = true;
+                Queue.offerUnsafe(watchEvents, undefined);
+              });
+              watcher.on("close", () => {
+                watchFailed = true;
+                Queue.offerUnsafe(watchEvents, undefined);
+              });
+              watcher.unref?.();
+              return watcher;
+            } catch {
+              watchFailed = true;
+              return undefined;
+            }
+          }),
+          (watcher) =>
+            Effect.sync(() => {
+              watcher?.close();
+            }),
+        );
+        // Catch any replacement between acquiring the lock and arming fs.watch.
+        lost = yield* checkLock;
+        while (!lost) {
+          if (watchFailed) {
+            yield* Effect.sleep(fallbackPollInterval);
+          } else {
+            // Keep a calm fallback stat alongside fs.watch for FUSE/NFS mounts or dir replacements.
+            yield* Queue.take(watchEvents).pipe(Effect.timeoutOption(fallbackPollInterval));
+          }
+          lost = yield* checkLock;
+        }
       }
-      statWarningLogged = false;
-      lost =
-        current === undefined ||
-        current.dev !== lock.identity.dev ||
-        current.ino !== lock.identity.ino;
-    }
-    yield* Effect.logError(
-      `Server ownership lock at ${lockPath} was deleted or replaced. Another server may now share this T3 home. Stop any other server using this home, then restart this server. Do not delete server-owner.sqlite while a server is running.`,
-    );
-  }).pipe(Effect.forkScoped);
+      yield* Effect.logError(
+        `Server ownership lock at ${lockPath} was deleted or replaced. Another server may now share this T3 home. Stop any other server using this home, then restart this server. Do not delete server-owner.sqlite while a server is running.`,
+      );
+    }),
+  ).pipe(Effect.forkScoped);
 
   return {
     publish: (state: PersistedServerRuntimeState) =>

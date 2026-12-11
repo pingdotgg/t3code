@@ -57,6 +57,7 @@ import {
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
@@ -91,13 +92,37 @@ import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
 } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  cancelIdleHeapCompaction,
+  noteServerActivity,
+  scheduleIdleHeapCompaction,
+  setProviderBusyTurnsActive,
+} from "../persistence/idleHeapCompaction.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+const MAX_IDLE_EXCLUSIVE_SESSIONS = 2;
+// A session past the cap is evicted only after this long without a turn, so a thread the user is
+// still reading keeps its process while other threads finish.
+const MIN_IDLE_BEFORE_EVICTION_MS = 60 * 1000;
+const IDLE_EVICTION_OPEN_DELAY_MS = 600;
+const IDLE_EVICTION_AFTER_TURN_DELAY_MS = 200;
+const IDLE_EVICTION_GUARD_RETRY_MS = 400;
+const IDLE_EVICTION_MAX_GUARD_RETRIES = 10;
+// A pin found by the cap pass is reused this long within one idle generation, so repeated passes
+// skip the port scan and still notice a dev server that exits.
+const IDLE_PIN_REUSE_MS = 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const ACTIVE_IDLE_RELEASE_RUN_STATUSES: ReadonlyArray<OrchestrationV2Run["status"]> = [
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+];
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
@@ -365,6 +390,10 @@ interface LiveSessionEntry {
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
   readonly idleGeneration: number;
+  readonly idleOrder: number;
+  /** When the session last went idle or was picked up for a turn. */
+  readonly idleSinceMs: number;
+  readonly hasCompletedTurn: boolean;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly pinnedSinceMs: number | null;
@@ -539,6 +568,11 @@ export const layerWithOptions = (
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const agentScope = yield* AgentScope;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
+      const hostPressureActivity = yield* HostResources.HostPressureActivity;
+      const updateProviderBusyTurnsActive = (active: boolean) => {
+        setProviderBusyTurnsActive(active);
+        hostPressureActivity?.setProviderBusyTurnsActivity(active);
+      };
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
         Option.isNone(portDiscovery) || threadIds.size === 0
           ? Effect.succeed(false)
@@ -672,15 +706,27 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
+      let nextIdleOrder = 0;
+      let openingExclusiveSessions = 0;
+      const evictingIdleKeys = new Map<string, symbol>();
+      const rememberedIdlePins = new WeakMap<
+        ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        { readonly idleGeneration: number; readonly probedAtMs: number }
+      >();
+      // Set when the last cap pass evicted nothing; a request with the same candidates before
+      // `untilMs` cannot evict either, so it schedules no pass.
+      let idleCapBlocked: { readonly fingerprint: string; readonly untilMs: number } | null = null;
+      const canResumeSession = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
+        runtime.canResumeAfterRestart ??
+        runtime.providerSession.capabilities.turns.supportsNativeResume === true;
+      const isEvictableExclusiveResumable = (entry: LiveSessionEntry) =>
+        !entry.supportsMultipleProviderThreads && canResumeSession(entry.runtime);
       const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
         Math.max(
           1,
           options.idleTimeoutMs ??
             runtime.idleTimeoutMs ??
-            ((runtime.canResumeAfterRestart ??
-            runtime.providerSession.capabilities.turns.supportsNativeResume === true)
-              ? DEFAULT_IDLE_TIMEOUT_MS
-              : NO_RESUME_IDLE_TIMEOUT_MS),
+            (canResumeSession(runtime) ? DEFAULT_IDLE_TIMEOUT_MS : NO_RESUME_IDLE_TIMEOUT_MS),
         );
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
@@ -972,6 +1018,35 @@ export const layerWithOptions = (
 
       const cancelIdleFiber = (fiber: Fiber.Fiber<void, never> | null) =>
         fiber === null ? Effect.void : Fiber.interrupt(fiber).pipe(Effect.ignore);
+
+      const hasAnyBusyTurn = (current: ReadonlyMap<string, LiveSessionEntry>): boolean => {
+        for (const entry of current.values()) {
+          if (entry.busyTurns.size > 0) return true;
+        }
+        return false;
+      };
+
+      const excessIdleEvictionRef = yield* Ref.make<{
+        readonly generation: number;
+        readonly scheduledAtMs: number;
+        readonly fiber: Fiber.Fiber<void, never> | null;
+      }>({ generation: 0, scheduledAtMs: Number.POSITIVE_INFINITY, fiber: null });
+
+      const cancelExcessIdleEviction = Effect.gen(function* () {
+        const previous = yield* Ref.modify(
+          excessIdleEvictionRef,
+          (current) =>
+            [
+              current.fiber,
+              {
+                generation: current.generation + 1,
+                scheduledAtMs: Number.POSITIVE_INFINITY,
+                fiber: null,
+              },
+            ] as const,
+        );
+        yield* cancelIdleFiber(previous);
+      });
 
       const writeProviderSessionEvents = Effect.fn(
         "ProviderSessionManager.writeProviderSessionEvents",
@@ -1642,6 +1717,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly onlyIfIdleGeneration?: number;
+          readonly onlyIfIdleForMs?: number;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
         }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
@@ -1650,6 +1726,7 @@ export const layerWithOptions = (
           if (candidate === undefined) {
             return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
           }
+          const nowMs = yield* Clock.currentTimeMillis;
           const remove = (keepRequested: boolean) =>
             Effect.zip(
               Ref.modify(sessions, (current) => {
@@ -1661,6 +1738,12 @@ export const layerWithOptions = (
                   input.onlyIfIdleGeneration !== undefined &&
                   (existing.busyTurns.size > 0 ||
                     existing.idleGeneration !== input.onlyIfIdleGeneration)
+                ) {
+                  return ["kept", current] as const;
+                }
+                if (
+                  input.onlyIfIdleForMs !== undefined &&
+                  nowMs - existing.idleSinceMs < input.onlyIfIdleForMs
                 ) {
                   return ["kept", current] as const;
                 }
@@ -1743,6 +1826,7 @@ export const layerWithOptions = (
         readonly detachedThreadId?: ThreadId;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleGeneration?: number;
+        readonly onlyIfIdleForMs?: number;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
@@ -1767,6 +1851,11 @@ export const layerWithOptions = (
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
                   }
+                  yield* Effect.forEach(
+                    entry.idleThreadUnloads.values(),
+                    (pending) => cancelIdleFiber(pending.fiber),
+                    { discard: true },
+                  );
                   // Queued events can persist tool calls after the release-time scan.
                   const afterDrain = Effect.forEach(
                     releasedProviderThreads,
@@ -1823,30 +1912,42 @@ export const layerWithOptions = (
           ([entry]) =>
             Option.match(entry, {
               onNone: () => Effect.void,
-              onSome: (entry) =>
+              onSome: Effect.fnUntraced(function* (entry) {
                 // Revoke recorded credentials after process death, except those held by live replacements.
-                Ref.get(sessions).pipe(
-                  Effect.flatMap((current) =>
-                    Effect.forEach(
-                      entry.mcpCredentialIdByThread,
-                      ([threadId, mcpCredentialId]) => {
-                        // Only holders of this credential may prevent its revocation; stale credentials must not leak it.
-                        const heldElsewhere =
-                          isMcpCredentialReserved(threadId, mcpCredentialId) ||
-                          Array.from(current.values()).some(
-                            (other) =>
-                              other !== entry &&
-                              (other.attachedThreadIds.has(threadId) ||
-                                other.mcpCredentialIdByThread.get(threadId) === mcpCredentialId),
-                          );
-                        return heldElsewhere
-                          ? Effect.void
-                          : clearMcpSession(threadId, mcpCredentialId);
-                      },
-                      { discard: true },
-                    ),
-                  ),
-                ),
+                const current = yield* Ref.get(sessions);
+                yield* Effect.forEach(
+                  entry.mcpCredentialIdByThread,
+                  ([threadId, mcpCredentialId]) => {
+                    // Only holders of this credential may prevent its revocation; stale credentials must not leak it.
+                    const heldElsewhere =
+                      isMcpCredentialReserved(threadId, mcpCredentialId) ||
+                      Array.from(current.values()).some(
+                        (other) =>
+                          other !== entry &&
+                          (other.attachedThreadIds.has(threadId) ||
+                            other.mcpCredentialIdByThread.get(threadId) === mcpCredentialId),
+                      );
+                    return heldElsewhere ? Effect.void : clearMcpSession(threadId, mcpCredentialId);
+                  },
+                  { discard: true },
+                );
+                if (input.reason === "server_shutdown") {
+                  updateProviderBusyTurnsActive(false);
+                  return;
+                }
+                const remaining = yield* Ref.get(sessions);
+                const busy = hasAnyBusyTurn(remaining);
+                updateProviderBusyTurnsActive(busy);
+                // Compaction already ran after the last turn settled; skip repeating it on idle teardown.
+                const isIdleTimeoutRelease =
+                  input.reason === "idle_timeout" && entry.busyTurns.size === 0;
+                if (
+                  !isIdleTimeoutRelease &&
+                  (remaining.size === 0 || (entry.busyTurns.size > 0 && !busy))
+                ) {
+                  scheduleIdleHeapCompaction(yield* Clock.currentTimeMillis);
+                }
+              }),
             }),
         ).pipe(
           Effect.catchCause((cause) =>
@@ -1859,6 +1960,99 @@ export const layerWithOptions = (
             ),
           ),
         );
+
+      // Closing a session stops its agent scope and descendant tracker, which would kill a
+      // dev server the agent started while its thread is still active.
+      const probeIdlePin = Effect.fn("ProviderSessionManager.probeIdlePin")(function* (
+        entry: LiveSessionEntry,
+      ) {
+        const hasPendingRuntimeWork =
+          entry.runtime.hasPendingBackgroundWork === undefined
+            ? false
+            : yield* entry.runtime.hasPendingBackgroundWork.pipe(
+                Effect.catchCause(() => Effect.succeed(false)),
+              );
+        const runtimeProcessBound =
+          hasPendingRuntimeWork && entry.runtime.backgroundTasksEndWithProcess === true;
+        const hasListeningAgentServer = runtimeProcessBound
+          ? false
+          : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+        const pinned =
+          hasPendingRuntimeWork ||
+          hasListeningAgentServer ||
+          // Closing now would skip the archive of a child whose parent has not taken its result.
+          Option.isSome(
+            yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
+              delegatedChildArchive(threadId).pipe(
+                Effect.map((child) => child === "awaiting_delivery"),
+              ),
+            ),
+          );
+        // Closing the process would kill work that ends with it, so the pin cap never applies.
+        const processBound = runtimeProcessBound || hasListeningAgentServer;
+        return { pinned, processBound, hasListeningAgentServer };
+      });
+
+      // Only a pin is remembered: an unpinned session may start listening before the next pass.
+      // Untraced: a reuse is a map read, and a real probe gets probeIdlePin's span.
+      const isIdlePinnedForEviction = Effect.fnUntraced(function* (entry: LiveSessionEntry) {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const remembered = rememberedIdlePins.get(entry.runtime);
+        if (
+          remembered !== undefined &&
+          remembered.idleGeneration === entry.idleGeneration &&
+          nowMs - remembered.probedAtMs < IDLE_PIN_REUSE_MS
+        ) {
+          return true;
+        }
+        const { pinned } = yield* probeIdlePin(entry);
+        if (pinned) {
+          rememberedIdlePins.set(entry.runtime, {
+            idleGeneration: entry.idleGeneration,
+            probedAtMs: nowMs,
+          });
+        } else {
+          rememberedIdlePins.delete(entry.runtime);
+        }
+        return pinned;
+      });
+
+      // An unreadable projection keeps the session; the idle release still closes it.
+      const hasUnfinishedRecords = Effect.fn("ProviderSessionManager.hasUnfinishedRecords")(
+        function* (providerSessionId: ProviderSessionId, fallbackThreadIds: ReadonlySet<ThreadId>) {
+          const attached =
+            (yield* Ref.get(sessions)).get(sessionKey(providerSessionId))?.attachedThreadIds ??
+            fallbackThreadIds;
+          const flags = yield* Effect.forEach(attached, (threadId) =>
+            projectionStore
+              .getThreadRecords(threadId, ["runtimeRequests", "providerThreads", "runs"], {
+                runtimeRequestStatuses: ["pending"],
+                runStatuses: ACTIVE_IDLE_RELEASE_RUN_STATUSES,
+              })
+              .pipe(
+                Effect.map(
+                  (projection) =>
+                    projection.runtimeRequests.some(
+                      (request) =>
+                        request.responseCapability.type === "live" &&
+                        request.responseCapability.providerSessionId === providerSessionId,
+                    ) ||
+                    projection.providerThreads.some(
+                      (providerThread) =>
+                        providerThread.providerSessionId === providerSessionId &&
+                        (providerThread.pendingBackgroundTasks ?? []).length > 0,
+                    ) ||
+                    projection.runs.length > 0,
+                ),
+                Effect.catchTags({
+                  ProjectionStoreThreadNotFoundError: () => Effect.succeed(false),
+                }),
+              ),
+          );
+          return flags.some(Boolean);
+        },
+        Effect.orElseSucceed(() => true),
+      );
 
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
@@ -1877,61 +2071,44 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-          const hasPendingRuntimeWork =
-            probedRuntime.hasPendingBackgroundWork === undefined
-              ? false
-              : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
-                );
-          const runtimeProcessBound =
-            hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
-          // Closing a session stops its agent scope and descendant tracker, which would kill a
-          // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = runtimeProcessBound
-            ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
-          const hasPendingWork =
-            hasPendingRuntimeWork ||
-            hasListeningAgentServer ||
-            // Closing now would skip the archive of a child whose parent has not taken its result.
-            Option.isSome(
-              yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
-                delegatedChildArchive(threadId).pipe(
-                  Effect.map((child) => child === "awaiting_delivery"),
-                ),
-              ),
-            );
-          if (hasPendingWork) {
-            const now = yield* Clock.currentTimeMillis;
-            const pinnedSinceMs = entry.pinnedSinceMs ?? now;
-            // Closing the process would kill work that ends with it, so only cap pins it would survive.
-            const processBound = runtimeProcessBound || hasListeningAgentServer;
-            if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
-              const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
-                const latestEntry = latest.get(key);
-                if (
-                  latestEntry === undefined ||
-                  latestEntry.busyTurns.size > 0 ||
-                  latestEntry.idleGeneration !== input.generation ||
-                  latestEntry.runtime !== probedRuntime
-                ) {
-                  return [false, latest] as const;
-                }
-                const updated = new Map(latest);
-                updated.set(key, { ...latestEntry, pinnedSinceMs });
-                return [true, updated] as const;
-              });
-              if (!shouldContinuePin) {
-                return;
+          const pin = yield* probeIdlePin(entry);
+          const now = yield* Clock.currentTimeMillis;
+          const pinnedSinceMs = entry.pinnedSinceMs ?? now;
+          const pinExpired = now - pinnedSinceMs >= maxIdlePinMs;
+          const deferRelease = Effect.fnUntraced(function* (annotations: {
+            readonly listeningAgentServer?: true;
+          }) {
+            const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
+              const latestEntry = latest.get(key);
+              if (
+                latestEntry === undefined ||
+                latestEntry.busyTurns.size > 0 ||
+                latestEntry.idleGeneration !== input.generation ||
+                latestEntry.runtime !== probedRuntime
+              ) {
+                return [false, latest] as const;
               }
-              yield* Effect.logInfo("orchestration-v2.driver-session.idle-release-deferred", {
-                providerSessionId: input.providerSessionId,
-                pinnedForMs: now - pinnedSinceMs,
-                ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
-              });
-              // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
-              yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
-              return yield* releaseIfStillIdle(input);
+              const updated = new Map(latest);
+              updated.set(key, { ...latestEntry, pinnedSinceMs });
+              return [true, updated] as const;
+            });
+            if (!shouldContinuePin) {
+              return;
+            }
+            yield* Effect.logInfo("orchestration-v2.driver-session.idle-release-deferred", {
+              providerSessionId: input.providerSessionId,
+              pinnedForMs: now - pinnedSinceMs,
+              ...annotations,
+            });
+            // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
+            yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
+            return yield* releaseIfStillIdle(input);
+          });
+          if (pin.pinned) {
+            if (pin.processBound || !pinExpired) {
+              return yield* deferRelease(
+                pin.hasListeningAgentServer ? { listeningAgentServer: true } : {},
+              );
             }
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
               providerSessionId: input.providerSessionId,
@@ -1968,6 +2145,221 @@ export const layerWithOptions = (
         },
       );
 
+      const evictIdleEntry = Effect.fn("ProviderSessionManager.evictIdleEntry")(function* (input: {
+        readonly providerSessionId: ProviderSessionId;
+        /** The entry the cap pass found unpinned; probed again only if it has changed since. */
+        readonly unpinnedEntry: LiveSessionEntry;
+        readonly remainingRetries?: number;
+      }): Effect.fn.Return<void> {
+        const key = sessionKey(input.providerSessionId);
+        if (evictingIdleKeys.has(key)) return;
+        const evictionToken = Symbol(key);
+        evictingIdleKeys.set(key, evictionToken);
+        yield* Effect.gen(function* () {
+          const current = yield* Ref.get(sessions);
+          const entry = current.get(key);
+          if (
+            entry === undefined ||
+            entry.busyTurns.size > 0 ||
+            !entry.hasCompletedTurn ||
+            !isEvictableExclusiveResumable(entry) ||
+            (yield* Clock.currentTimeMillis) - entry.idleSinceMs < MIN_IDLE_BEFORE_EVICTION_MS
+          ) {
+            return;
+          }
+          const targetGeneration = entry.idleGeneration;
+          const probedRuntime = entry.runtime;
+          if (entry !== input.unpinnedEntry && (yield* isIdlePinnedForEviction(entry))) return;
+          yield* Effect.forEach(
+            entry.idleThreadUnloads,
+            ([providerThreadId, pending]) =>
+              unloadIdleThread({
+                providerSessionId: input.providerSessionId,
+                threadId: pending.threadId,
+                providerThreadId,
+                generation: pending.generation,
+                archiveOnly: true,
+              }),
+            { discard: true },
+          );
+          yield* releaseEntry({
+            providerSessionId: input.providerSessionId,
+            reason: "idle_timeout",
+            cancelIdleFiber: true,
+            onlyIfIdleGeneration: targetGeneration,
+            onlyIfIdleForMs: MIN_IDLE_BEFORE_EVICTION_MS,
+            keepIf: hasUnfinishedRecords(input.providerSessionId, entry.attachedThreadIds),
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.driver-session.idle-eviction-failed", {
+                providerSessionId: input.providerSessionId,
+                cause,
+              }),
+            ),
+          );
+          // Retry with fresh generations when run finalization, trailing events, or the guard
+          // delayed release.
+          const remainingRetries = input.remainingRetries ?? 0;
+          if (remainingRetries > 0) {
+            const stillPresent = (yield* Ref.get(sessions)).get(key);
+            if (
+              stillPresent !== undefined &&
+              stillPresent.runtime === probedRuntime &&
+              stillPresent.busyTurns.size === 0
+            ) {
+              const idleMs = idleTimeoutFor(probedRuntime);
+              const retryDelayMs = Math.min(IDLE_EVICTION_GUARD_RETRY_MS, idleMs);
+              if (retryDelayMs > 0 && retryDelayMs < idleMs) {
+                yield* Effect.sleep(Duration.millis(retryDelayMs));
+                if (evictingIdleKeys.get(key) === evictionToken) {
+                  evictingIdleKeys.delete(key);
+                }
+                yield* evictExcessIdleExclusiveSessions(undefined, remainingRetries - 1);
+              }
+            }
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (evictingIdleKeys.get(key) === evictionToken) {
+                evictingIdleKeys.delete(key);
+              }
+            }),
+          ),
+        );
+      });
+
+      const idleExclusiveCandidates = (
+        current: ReadonlyMap<string, LiveSessionEntry>,
+        excludeKey?: string,
+      ) => {
+        let activeExclusiveCount = openingExclusiveSessions;
+        const candidates: Array<{ readonly key: string; readonly entry: LiveSessionEntry }> = [];
+        for (const [key, entry] of current) {
+          if (!isEvictableExclusiveResumable(entry)) continue;
+          if (entry.busyTurns.size > 0 || !entry.hasCompletedTurn) {
+            activeExclusiveCount += 1;
+          } else if (key !== excludeKey && entry.idleFiber !== null) {
+            candidates.push({ key, entry });
+          }
+        }
+        const allowedIdle = Math.max(0, MAX_IDLE_EXCLUSIVE_SESSIONS - activeExclusiveCount);
+        // A changed generation resets idleSinceMs, so it cannot make anything evictable sooner.
+        const fingerprint = `${allowedIdle}|${candidates
+          .map(({ key, entry }) => `${key}@${entry.openGeneration}`)
+          .toSorted()
+          .join(",")}`;
+        return { candidates, allowedIdle, fingerprint };
+      };
+
+      // Past the cap, evicts the longest-idle exclusive CLIs once they have been idle for
+      // MIN_IDLE_BEFORE_EVICTION_MS, and checks again when the next one gets there.
+      const evictExcessIdleExclusiveSessions = Effect.fnUntraced(function* (
+        excludeKey?: string,
+        remainingRetries = 0,
+      ): Effect.fn.Return<void> {
+        const {
+          candidates: idleCandidates,
+          allowedIdle,
+          fingerprint,
+        } = idleExclusiveCandidates(yield* Ref.get(sessions), excludeKey);
+        idleCapBlocked = null;
+        if (idleCandidates.length <= allowedIdle) return;
+        idleCandidates.sort(
+          (left, right) =>
+            left.entry.idleSinceMs - right.entry.idleSinceMs ||
+            left.entry.idleOrder - right.entry.idleOrder,
+        );
+        const nowMs = yield* Clock.currentTimeMillis;
+        const excessCount = idleCandidates.length - allowedIdle;
+        const excess: typeof idleCandidates = [];
+        let blockedUntilMs = Number.POSITIVE_INFINITY;
+        for (const candidate of idleCandidates) {
+          if (excess.length >= excessCount) break;
+          if (nowMs - candidate.entry.idleSinceMs < MIN_IDLE_BEFORE_EVICTION_MS) continue;
+          // A pinned session stays, so the cap falls on the next-oldest one instead.
+          if (yield* isIdlePinnedForEviction(candidate.entry)) {
+            const pinnedAtMs = rememberedIdlePins.get(candidate.entry.runtime)?.probedAtMs ?? nowMs;
+            blockedUntilMs = Math.min(blockedUntilMs, pinnedAtMs + IDLE_PIN_REUSE_MS);
+            continue;
+          }
+          excess.push(candidate);
+        }
+        if (excess.length < excessCount) {
+          const nextEligible = idleCandidates.find(
+            ({ entry }) => nowMs - entry.idleSinceMs < MIN_IDLE_BEFORE_EVICTION_MS,
+          );
+          if (nextEligible !== undefined) {
+            const eligibleAtMs = nextEligible.entry.idleSinceMs + MIN_IDLE_BEFORE_EVICTION_MS;
+            blockedUntilMs = Math.min(blockedUntilMs, eligibleAtMs);
+            yield* scheduleExcessIdleEviction(eligibleAtMs - nowMs, excludeKey);
+          }
+        }
+        if (excess.length === 0) {
+          idleCapBlocked = { fingerprint, untilMs: blockedUntilMs };
+        }
+        for (const { entry } of excess) {
+          yield* evictIdleEntry({
+            providerSessionId: entry.runtime.providerSessionId,
+            unpinnedEntry: entry,
+            remainingRetries,
+          }).pipe(Effect.forkIn(layerScope));
+        }
+      });
+
+      const scheduleExcessIdleEviction = Effect.fnUntraced(function* (
+        delayMs: number,
+        excludeKey?: string,
+        remainingRetries = IDLE_EVICTION_MAX_GUARD_RETRIES,
+      ) {
+        const { candidates, allowedIdle, fingerprint } = idleExclusiveCandidates(
+          yield* Ref.get(sessions),
+          excludeKey,
+        );
+        if (candidates.length <= allowedIdle) {
+          return;
+        }
+        const targetAtMs = (yield* Clock.currentTimeMillis) + delayMs;
+        if (
+          idleCapBlocked !== null &&
+          idleCapBlocked.fingerprint === fingerprint &&
+          targetAtMs < idleCapBlocked.untilMs
+        ) {
+          return;
+        }
+        const scheduled = yield* Ref.modify(excessIdleEvictionRef, (current) => {
+          if (current.fiber !== null && current.scheduledAtMs <= targetAtMs) {
+            return [undefined, current] as const;
+          }
+          const nextGeneration = current.generation + 1;
+          return [
+            { previousFiber: current.fiber, generation: nextGeneration },
+            { generation: nextGeneration, scheduledAtMs: targetAtMs, fiber: null },
+          ] as const;
+        });
+        if (scheduled === undefined) return;
+        yield* cancelIdleFiber(scheduled.previousFiber);
+        const fiber = yield* Effect.gen(function* () {
+          yield* Effect.sleep(Duration.millis(delayMs));
+          const current = yield* Ref.get(excessIdleEvictionRef);
+          if (current.generation !== scheduled.generation) return;
+          yield* Ref.update(excessIdleEvictionRef, (latest) =>
+            latest.generation === scheduled.generation
+              ? { ...latest, scheduledAtMs: Number.POSITIVE_INFINITY, fiber: null }
+              : latest,
+          );
+          yield* evictExcessIdleExclusiveSessions(undefined, remainingRetries);
+        }).pipe(Effect.forkIn(layerScope));
+        const installed = yield* Ref.modify(excessIdleEvictionRef, (current) =>
+          current.generation === scheduled.generation && current.scheduledAtMs === targetAtMs
+            ? ([true, { ...current, fiber }] as const)
+            : ([false, current] as const),
+        );
+        if (!installed) {
+          yield* cancelIdleFiber(fiber);
+        }
+      });
+
       const withActivityError = <A, E, R>(
         providerSessionId: ProviderSessionId,
         effect: Effect.Effect<A, E, R>,
@@ -1991,6 +2383,7 @@ export const layerWithOptions = (
         providerSessionId: ProviderSessionId,
         options?: { readonly providerActivity?: boolean },
       ) {
+        if (options?.providerActivity === true) noteServerActivity();
         const key = sessionKey(providerSessionId);
         const current = yield* Ref.get(sessions);
         const entry = current.get(key);
@@ -1998,26 +2391,42 @@ export const layerWithOptions = (
           return;
         }
 
-        yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
+        const idleOrder = ++nextIdleOrder;
+        const idleSinceMs = yield* Clock.currentTimeMillis;
         const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
         );
-        yield* Ref.update(sessions, (latest) => {
+        const fiberToCancel = yield* Ref.modify(sessions, (latest) => {
           const latestEntry = latest.get(key);
-          if (latestEntry === undefined || latestEntry.busyTurns.size > 0) {
-            return latest;
+          if (
+            latestEntry === undefined ||
+            latestEntry.runtime !== entry.runtime ||
+            latestEntry.busyTurns.size > 0 ||
+            latestEntry.idleGeneration >= generation
+          ) {
+            return [idleFiber, latest] as const;
           }
           const updated = new Map(latest);
           updated.set(key, {
             ...latestEntry,
             idleGeneration: generation,
+            idleOrder,
+            idleSinceMs,
             idleFiber,
             ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
           });
-          return updated;
+          return [latestEntry.idleFiber, updated] as const;
         });
+        yield* cancelIdleFiber(fiberToCancel);
+        if (
+          options?.providerActivity === true &&
+          entry.hasCompletedTurn &&
+          isEvictableExclusiveResumable(entry)
+        ) {
+          yield* scheduleExcessIdleEviction(IDLE_EVICTION_AFTER_TURN_DELAY_MS);
+        }
       });
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>
@@ -2232,6 +2641,20 @@ export const layerWithOptions = (
             .pipe(Effect.ensuring(Effect.sync(dropReservation)));
         });
 
+      // A turn awaits attach work before markBusy; restarting the idle clock in the same step that
+      // reads the entry keeps a cap eviction from closing the session in that gap.
+      const pickUpForTurn = (key: string) =>
+        Effect.flatMap(Clock.currentTimeMillis, (nowMs) =>
+          Ref.modify(sessions, (current) => {
+            const entry = current.get(key);
+            if (entry === undefined || entry.busyTurns.size > 0) return [entry, current] as const;
+            const picked = { ...entry, idleSinceMs: nowMs };
+            const updated = new Map(current);
+            updated.set(key, picked);
+            return [picked, updated] as const;
+          }),
+        );
+
       // Marks only the entry this runtime belongs to: a released or replaced session must not
       // gain a busy turn that never ends. Succeeds with whether the turn was marked.
       const markBusy = (
@@ -2259,6 +2682,8 @@ export const layerWithOptions = (
             });
             if (marked === undefined) return false;
             yield* cancelIdleFiber(marked.idleFiber);
+            updateProviderBusyTurnsActive(true);
+            yield* scheduleExcessIdleEviction(IDLE_EVICTION_OPEN_DELAY_MS, key);
             return true;
           }),
         );
@@ -2272,22 +2697,28 @@ export const layerWithOptions = (
           providerSessionId,
           Effect.gen(function* () {
             const key = sessionKey(providerSessionId);
-            yield* Ref.update(sessions, (current) => {
+            const hasBusyTurns = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);
               if (entry === undefined) {
-                return current;
+                return [hasAnyBusyTurn(current), current] as const;
               }
               const busyTurns = new Set(entry.busyTurns);
               busyTurns.delete(busyTurnKey(providerThreadId, runOrdinal));
               const updated = new Map(current);
               updated.set(key, {
                 ...entry,
+                hasCompletedTurn: true,
                 busyTurns,
               });
-              return updated;
+              return [hasAnyBusyTurn(updated), updated] as const;
             });
             yield* scheduleIdleReleaseInternal(providerSessionId);
             yield* scheduleThreadUnload(providerSessionId, providerThreadId);
+            updateProviderBusyTurnsActive(hasBusyTurns);
+            yield* scheduleExcessIdleEviction(IDLE_EVICTION_AFTER_TURN_DELAY_MS);
+            if (!hasBusyTurns) {
+              scheduleIdleHeapCompaction(yield* Clock.currentTimeMillis);
+            }
           }),
         );
 
@@ -2586,7 +3017,10 @@ export const layerWithOptions = (
                   Ref.modify(sessions, (current) => {
                     const latest = current.get(key);
                     if (latest?.runtime !== entry.runtime || !unloadsLoadedThread) {
-                      return [false, current] as const;
+                      return [
+                        { detach: false, detachedCredentialId: undefined } as const,
+                        current,
+                      ] as const;
                     }
                     // Session updates go to every attached thread, so a shared process that kept
                     // its finished threads attached wrote each update once per thread ever run.
@@ -2597,22 +3031,49 @@ export const layerWithOptions = (
                         (other) => other.threadId === input.threadId,
                       );
                     const attachedThreadIds = new Set(latest.attachedThreadIds);
-                    if (detach) attachedThreadIds.delete(input.threadId);
+                    const mcpCredentialIdByThread = new Map(latest.mcpCredentialIdByThread);
+                    const detachedCredentialId = detach
+                      ? mcpCredentialIdByThread.get(input.threadId)
+                      : undefined;
+                    if (detach) {
+                      attachedThreadIds.delete(input.threadId);
+                      mcpCredentialIdByThread.delete(input.threadId);
+                    }
                     return [
-                      detach,
+                      { detach, detachedCredentialId } as const,
                       new Map(current).set(key, {
                         ...latest,
                         attachedThreadIds,
+                        mcpCredentialIdByThread,
                       }),
                     ] as const;
                   }),
                 ),
-                Effect.flatMap((detached) =>
-                  detached
+                Effect.flatMap(({ detach, detachedCredentialId }) =>
+                  detach
                     ? writeIdleDetachEvent({
                         runtime: entry.runtime,
                         threadId: input.threadId,
-                      })
+                      }).pipe(
+                        Effect.andThen(
+                          Effect.gen(function* () {
+                            if (detachedCredentialId === undefined) return;
+                            const current = yield* Ref.get(sessions);
+                            const heldElsewhere =
+                              isMcpCredentialReserved(input.threadId, detachedCredentialId) ||
+                              Array.from(current.values()).some(
+                                (other) =>
+                                  other.runtime !== entry.runtime &&
+                                  (other.attachedThreadIds.has(input.threadId) ||
+                                    other.mcpCredentialIdByThread.get(input.threadId) ===
+                                      detachedCredentialId),
+                              );
+                            if (!heldElsewhere) {
+                              yield* clearMcpSession(input.threadId, detachedCredentialId);
+                            }
+                          }),
+                        ),
+                      )
                     : Effect.void,
                 ),
                 Effect.catchCause((cause) =>
@@ -2743,14 +3204,17 @@ export const layerWithOptions = (
           >,
           run: () => Effect.Effect<void, E>,
         ) =>
-          observeActivity(
-            providerSessionId,
-            ensureThreadAttached({
-              providerSessionId,
-              threadId: input.threadId,
-              providerInstanceId: runtime.instanceId,
-            }),
-          ).pipe(
+          pickUpForTurn(sessionKey(providerSessionId)).pipe(
+            Effect.andThen(
+              observeActivity(
+                providerSessionId,
+                ensureThreadAttached({
+                  providerSessionId,
+                  threadId: input.threadId,
+                  providerInstanceId: runtime.instanceId,
+                }),
+              ),
+            ),
             // Failed or stopped starts may omit turn.terminal; clear their turns so sessions can idle.
             Effect.andThen(
               holdThreadLoaded({
@@ -3424,6 +3888,9 @@ export const layerWithOptions = (
       // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
       const sessionScopes = yield* Scope.make("parallel");
       const shutdown = Effect.gen(function* () {
+        updateProviderBusyTurnsActive(false);
+        cancelIdleHeapCompaction();
+        yield* cancelExcessIdleEviction;
         const activeSessions = [...(yield* Ref.get(sessions)).values()];
         yield* Effect.forEach(
           activeSessions,
@@ -3489,6 +3956,7 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              cancelIdleHeapCompaction();
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
@@ -3503,7 +3971,7 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
-              const existing = (yield* Ref.get(sessions)).get(key);
+              const existing = yield* pickUpForTurn(key);
               const target = {
                 providerSessionId: input.providerSessionId,
                 instanceId: input.modelSelection.instanceId,
@@ -3531,117 +3999,144 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
-              const prepared = yield* prepareMcpSession(
-                input.threadId,
-                input.modelSelection.instanceId,
+              const isExclusiveResumableOpen = yield* adapter.getCapabilities().pipe(
+                Effect.map(
+                  (caps) =>
+                    !caps.sessions.supportsMultipleProviderThreadsPerSession &&
+                    caps.turns.supportsNativeResume === true,
+                ),
+                Effect.catchCause(() => Effect.succeed(false)),
               );
-              const mcpCredentialId = prepared.mcpCredentialId;
-              let reservationDropped = mcpCredentialId === undefined;
-              const dropReservation = Effect.sync(() => {
-                if (!reservationDropped && mcpCredentialId !== undefined) {
-                  reservationDropped = true;
-                  dropMcpCredentialReservation(input.threadId, mcpCredentialId);
+              let trackedOpeningExclusive = false;
+              const releaseOpeningExclusive = () => {
+                if (!trackedOpeningExclusive) return;
+                trackedOpeningExclusive = false;
+                openingExclusiveSessions = Math.max(0, openingExclusiveSessions - 1);
+              };
+              const opened = yield* Effect.gen(function* () {
+                if (isExclusiveResumableOpen) {
+                  openingExclusiveSessions += 1;
+                  trackedOpeningExclusive = true;
+                  yield* scheduleExcessIdleEviction(IDLE_EVICTION_OPEN_DELAY_MS, key);
                 }
-              });
-              const sessionScope = yield* Scope.fork(sessionScopes);
-              // Keep port discovery scanning while any provider session is open, including ACP/Muse.
-              if (Option.isSome(portDiscovery)) {
-                const releaseAgent = portDiscovery.value.trackAgent();
-                yield* Scope.addFinalizer(sessionScope, Effect.sync(releaseAgent));
-              }
-              // Added before the adapter's finalizers so it runs after them: the pump drains shutdown events first.
-              const sessionClosed = yield* Deferred.make<void>();
-              yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
-              yield* agentScope.clear(input.threadId);
-              const runtime = yield* installationGate
-                .execute(
+                const prepared = yield* prepareMcpSession(
+                  input.threadId,
                   input.modelSelection.instanceId,
-                  adapter.openSession({
-                    threadId: input.threadId,
-                    providerSessionId: input.providerSessionId,
-                    modelSelection: input.modelSelection,
-                    runtimePolicy: input.runtimePolicy,
-                    promptSuggestions: promptSuggestionsEnabled,
-                    ...(input.resumeFromSession === undefined
-                      ? {}
-                      : { resumeFromSession: input.resumeFromSession }),
-                    ...(input.initialNativeThreadId === undefined
-                      ? {}
-                      : { initialNativeThreadId: input.initialNativeThreadId }),
-                    ...(input.initialProviderItemIdentityVersion === undefined
-                      ? {}
-                      : {
-                          initialProviderItemIdentityVersion:
-                            input.initialProviderItemIdentityVersion,
-                        }),
-                  }),
-                )
-                .pipe(
-                  Effect.provideService(Scope.Scope, sessionScope),
-                  // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
-                  Effect.onError(() =>
-                    dropReservation.pipe(
-                      Effect.andThen(
-                        prepared.issued
-                          ? clearMcpSession(input.threadId, mcpCredentialId)
-                          : Effect.void,
-                      ),
-                      Effect.ensuring(
-                        closeScopeWithin(sessionScope, {
-                          providerSessionId: input.providerSessionId,
-                          reason: "open_failed",
-                        }),
+                );
+                const mcpCredentialId = prepared.mcpCredentialId;
+                let reservationDropped = mcpCredentialId === undefined;
+                const dropReservation = Effect.sync(() => {
+                  if (!reservationDropped && mcpCredentialId !== undefined) {
+                    reservationDropped = true;
+                    dropMcpCredentialReservation(input.threadId, mcpCredentialId);
+                  }
+                });
+                const sessionScope = yield* Scope.fork(sessionScopes);
+                // Keep port discovery scanning while any provider session is open, including ACP/Muse.
+                if (Option.isSome(portDiscovery)) {
+                  const releaseAgent = portDiscovery.value.trackAgent();
+                  yield* Scope.addFinalizer(sessionScope, Effect.sync(releaseAgent));
+                }
+                // Added before the adapter's finalizers so it runs after them: the pump drains shutdown events first.
+                const sessionClosed = yield* Deferred.make<void>();
+                yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
+                yield* agentScope.clear(input.threadId);
+                const runtime = yield* installationGate
+                  .execute(
+                    input.modelSelection.instanceId,
+                    adapter.openSession({
+                      threadId: input.threadId,
+                      providerSessionId: input.providerSessionId,
+                      modelSelection: input.modelSelection,
+                      runtimePolicy: input.runtimePolicy,
+                      promptSuggestions: promptSuggestionsEnabled,
+                      ...(input.resumeFromSession === undefined
+                        ? {}
+                        : { resumeFromSession: input.resumeFromSession }),
+                      ...(input.initialNativeThreadId === undefined
+                        ? {}
+                        : { initialNativeThreadId: input.initialNativeThreadId }),
+                      ...(input.initialProviderItemIdentityVersion === undefined
+                        ? {}
+                        : {
+                            initialProviderItemIdentityVersion:
+                              input.initialProviderItemIdentityVersion,
+                          }),
+                    }),
+                  )
+                  .pipe(
+                    Effect.provideService(Scope.Scope, sessionScope),
+                    // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
+                    Effect.onError(() =>
+                      dropReservation.pipe(
+                        Effect.andThen(
+                          prepared.issued
+                            ? clearMcpSession(input.threadId, mcpCredentialId)
+                            : Effect.void,
+                        ),
+                        Effect.ensuring(
+                          closeScopeWithin(sessionScope, {
+                            providerSessionId: input.providerSessionId,
+                            reason: "open_failed",
+                          }),
+                        ),
                       ),
                     ),
-                  ),
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderSessionOpenError({
-                        instanceId: input.modelSelection.instanceId,
-                        providerSessionId: input.providerSessionId,
-                        cause,
-                      }),
-                  ),
-                  withMetrics({
-                    counter: providerSessionsTotal,
-                    attributes: { provider: adapter.driver, operation: "open" },
-                  }),
-                );
-              const eventSubscribers = yield* Ref.make<
-                ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
-              >(new Map());
-              const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
-              const entry: LiveSessionEntry = {
-                attachedThreadIds: new Set([input.threadId]),
-                loadedProviderThreadKeyByThread: new Map(),
-                mcpCredentialIdByThread:
-                  mcpCredentialId === undefined
-                    ? new Map()
-                    : new Map([[input.threadId, mcpCredentialId]]),
-                supportsMultipleProviderThreads:
-                  runtime.providerSession.capabilities.sessions
-                    .supportsMultipleProviderThreadsPerSession,
-                runtime,
-                exposedRuntime,
-                eventSubscribers,
-                requestEventPermit: yield* Semaphore.make(1),
-                scope: sessionScope,
-                openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
-                idleGeneration: 0,
-                busyTurns: new Set(),
-                idleFiber: null,
-                pinnedSinceMs: null,
-                idleThreadUnloads: new Map(),
-              };
-              // Publish the entry and its generation in one step, so an interruption cannot leave a
-              // live replacement whose release still looks stale.
-              yield* Ref.update(sessions, (current) => {
-                const updated = new Map(current);
-                updated.set(key, entry);
-                latestOpenGeneration.set(key, entry.openGeneration);
-                return updated;
-              });
-              yield* dropReservation;
+                    Effect.mapError(
+                      (cause) =>
+                        new ProviderSessionOpenError({
+                          instanceId: input.modelSelection.instanceId,
+                          providerSessionId: input.providerSessionId,
+                          cause,
+                        }),
+                    ),
+                    withMetrics({
+                      counter: providerSessionsTotal,
+                      attributes: { provider: adapter.driver, operation: "open" },
+                    }),
+                  );
+                const eventSubscribers = yield* Ref.make<
+                  ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
+                >(new Map());
+                const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
+                const entry: LiveSessionEntry = {
+                  attachedThreadIds: new Set([input.threadId]),
+                  loadedProviderThreadKeyByThread: new Map(),
+                  mcpCredentialIdByThread:
+                    mcpCredentialId === undefined
+                      ? new Map()
+                      : new Map([[input.threadId, mcpCredentialId]]),
+                  supportsMultipleProviderThreads:
+                    runtime.providerSession.capabilities.sessions
+                      .supportsMultipleProviderThreadsPerSession,
+                  runtime,
+                  exposedRuntime,
+                  eventSubscribers,
+                  requestEventPermit: yield* Semaphore.make(1),
+                  scope: sessionScope,
+                  openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
+                  idleGeneration: 0,
+                  idleOrder: 0,
+                  idleSinceMs: yield* Clock.currentTimeMillis,
+                  hasCompletedTurn: false,
+                  busyTurns: new Set(),
+                  idleFiber: null,
+                  pinnedSinceMs: null,
+                  idleThreadUnloads: new Map(),
+                };
+                // Publish the entry and its generation in one step, so an interruption cannot leave a
+                // live replacement whose release still looks stale.
+                yield* Ref.update(sessions, (current) => {
+                  const updated = new Map(current);
+                  updated.set(key, entry);
+                  latestOpenGeneration.set(key, entry.openGeneration);
+                  releaseOpeningExclusive();
+                  return updated;
+                });
+                yield* dropReservation;
+                return { runtime, exposedRuntime, entry, sessionClosed } as const;
+              }).pipe(Effect.ensuring(Effect.sync(releaseOpeningExclusive)));
+              const { runtime, exposedRuntime, entry, sessionClosed } = opened;
               // Deletion plans and commits under this lock: it either sees this attachment and
               // detaches it, or committed first and this open must not outlive the thread.
               yield* withActivityError(
@@ -3701,7 +4196,7 @@ export const layerWithOptions = (
             if (entry === undefined) {
               return Option.none<ProviderAdapter.ProviderAdapterV2SessionRuntime>();
             }
-            yield* touchActivity(providerSessionId);
+            // Read-only lookups and background title syncs must not extend idle lifetimes.
             return Option.some(entry.exposedRuntime);
           },
           (effect, providerSessionId) =>

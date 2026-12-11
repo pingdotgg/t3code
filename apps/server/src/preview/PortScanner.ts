@@ -19,13 +19,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
@@ -97,6 +98,10 @@ export interface AgentCommandStopWatcher {
 const PORT_DISCOVERY_ENV = "T3CODE_PORT_DISCOVERY";
 
 const POLL_INTERVAL = Duration.seconds(3);
+const INITIAL_RETAIN_SCAN_DELAY = Duration.seconds(2);
+const BACKGROUND_POLL_INTERVAL = Duration.seconds(30);
+const IDLE_STABLE_POLL_INTERVAL = Duration.minutes(5);
+const IDLE_STABLE_POLL_THRESHOLD = 2;
 const LSOF_TIMEOUT_MS = 5_000;
 const PROC_FD_WALK_LIMIT = 50_000;
 const SOCKET_OWNER_ATTEMPTS = 3;
@@ -1091,12 +1096,14 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const state = yield* Ref.get(stateRef);
     const terminalOwners = terminalOwnersOf(state);
     // A server an agent started can outlive the agent, so listeners are read while the last scan
-    // still found one.
+    // still found one. Exclude agent CLIs themselves, whose own ports are not preview servers.
     const agentsPossible =
       hostPlatform !== "win32" &&
       (runningAgents > 0 ||
         agentScanPending ||
-        [...(yield* Ref.get(agentThreadsRef)).values()].some((threadId) => threadId !== null));
+        [...(yield* Ref.get(agentThreadsRef)).values()].some(
+          (listener) => listener !== null && !listener.isAgentCli,
+        ));
     if (terminalOwners.size === 0 && configuredUrls.length === 0 && !agentsPossible) {
       return { discovered: [], configured: new Map() } satisfies WebProbeSnapshot;
     }
@@ -1131,7 +1138,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     yield* Ref.set(socketOwnersRef, new Map());
     yield* Ref.set(socketOwnerMissesRef, new Map());
     const threads = yield* Ref.getAndSet(agentThreadsRef, new Map());
-    if ([...threads.values()].some((listener) => listener !== null)) agentScanPending = true;
+    if ([...threads.values()].some((listener) => listener !== null && !listener.isAgentCli)) {
+      agentScanPending = true;
+    }
   });
 
   const hasAgentServerForThreads: PortDiscovery["Service"]["hasAgentServerForThreads"] = Effect.fn(
@@ -1183,24 +1192,136 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const scanSnapshot = (configuredUrls: ReadonlyArray<string>) =>
     scanSemaphore.withPermits(1)(scanUnlocked(configuredUrls));
 
-  const scanOnce: PortDiscovery["Service"]["scan"] = (configuredUrls = []) => {
+  const scanLive = (configuredUrls: ReadonlyArray<string> = []) => {
     const normalized = normalizeConfiguredUrls(configuredUrls);
     return scanSnapshot(normalized).pipe(
       Effect.map((snapshot) => projectWebProbeSnapshot(snapshot, normalized)),
-      Effect.withSpan("PortDiscovery.scan"),
     );
   };
 
+  const hostPressureActivity = yield* HostResources.HostPressureActivity;
+  const pollWake = yield* Queue.sliding<void>(1);
+  let ownedDiscoveredPortsCount = 0;
+  let stableIdlePolls = 0;
+  let pollDelay = POLL_INTERVAL;
+  const wakePoller = (resetDelay = true) => {
+    if (resetDelay) {
+      stableIdlePolls = 0;
+      pollDelay = POLL_INTERVAL;
+    }
+    Queue.offerUnsafe(pollWake, undefined);
+  };
+  let deferredInitialScan = false;
+  let lastPolledSnapshot: {
+    readonly snapshot: WebProbeSnapshot;
+    readonly configuredUrls: ReadonlySet<string>;
+    readonly scannedAtMs: number;
+  } | null = null;
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      hostPressureActivity?.setPortScannerAgentActivity(false);
+    }),
+  );
+
+  const webProbeSnapshotsEqual = (left: WebProbeSnapshot, right: WebProbeSnapshot): boolean => {
+    if (!serversEqual(left.discovered, right.discovered)) return false;
+    if (left.configured.size !== right.configured.size) return false;
+    for (const [key, server] of left.configured) {
+      const candidate = right.configured.get(key);
+      if (candidate === undefined || !serversEqual([server], [candidate])) return false;
+    }
+    return true;
+  };
+
+  const scanOnce: PortDiscovery["Service"]["scan"] = Effect.fn("PortDiscovery.scan")(function* (
+    configuredUrls = [],
+  ) {
+    const normalized = normalizeConfiguredUrls(configuredUrls);
+    const state = yield* Ref.get(stateRef);
+    const cached = lastPolledSnapshot;
+    if (state.retainCount > 0 && cached !== null) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (
+        nowMs - cached.scannedAtMs < Duration.toMillis(POLL_INTERVAL) &&
+        normalized.every((url) => cached.configuredUrls.has(url))
+      ) {
+        return projectWebProbeSnapshot(cached.snapshot, normalized);
+      }
+    }
+    const snapshot = yield* scanSnapshot(normalized);
+    if ((yield* Ref.get(stateRef)).retainCount > 0) {
+      deferredInitialScan = false;
+      lastPolledSnapshot = {
+        snapshot,
+        configuredUrls: new Set(normalized),
+        scannedAtMs: yield* Clock.currentTimeMillis,
+      };
+    }
+    return projectWebProbeSnapshot(snapshot, normalized);
+  });
+
+  const hasPollingWork = Effect.gen(function* () {
+    const state = yield* Ref.get(stateRef);
+    if (state.retainCount <= 0) return false;
+    if (ownedDiscoveredPortsCount > 0) return true;
+    for (const subscription of state.listeners.values()) {
+      if (subscription.configuredUrls.length > 0 || subscription.lastSnapshot.length > 0) {
+        return true;
+      }
+    }
+    if (!listenerDiscovery) return false;
+    if (state.terminalProcesses.size > 0) return true;
+    if (hostPlatform !== "win32") {
+      if (runningAgents > 0 || agentScanPending) return true;
+      for (const listener of (yield* Ref.get(agentThreadsRef)).values()) {
+        if (listener !== null && !listener.isAgentCli) return true;
+      }
+    }
+    return false;
+  });
+
+  const hasConfiguredUrls = Ref.get(stateRef).pipe(
+    Effect.map((state) => {
+      for (const subscription of state.listeners.values()) {
+        if (subscription.configuredUrls.length > 0) return true;
+      }
+      return false;
+    }),
+  );
+
   const pollTick = Effect.fnUntraced(
     function* () {
+      const stateBeforeScan = yield* Ref.get(stateRef);
       const configuredUrls = [
         ...new Set(
-          [...(yield* Ref.get(stateRef)).listeners.values()].flatMap(
+          [...stateBeforeScan.listeners.values()].flatMap(
             (subscription) => subscription.configuredUrls,
           ),
         ),
       ];
+      const previousSnapshot = lastPolledSnapshot?.snapshot ?? null;
       const snapshot = yield* scanSnapshot(configuredUrls);
+      const ownedCount = snapshot.discovered.filter(isOwned).length;
+      ownedDiscoveredPortsCount = ownedCount;
+      const unchanged =
+        previousSnapshot !== null && webProbeSnapshotsEqual(previousSnapshot, snapshot);
+      const stateAfterScan = yield* Ref.get(stateRef);
+      if (
+        runningAgents === 0 &&
+        stateAfterScan.terminalProcesses.size === 0 &&
+        configuredUrls.length === 0 &&
+        !agentScanPending
+      ) {
+        stableIdlePolls = unchanged ? stableIdlePolls + 1 : 0;
+      } else {
+        stableIdlePolls = 0;
+      }
+      deferredInitialScan = false;
+      lastPolledSnapshot = {
+        snapshot,
+        configuredUrls: new Set(configuredUrls),
+        scannedAtMs: yield* Clock.currentTimeMillis,
+      };
       const notifications = yield* Ref.modify(stateRef, (state) => {
         const listeners = new Map(state.listeners);
         const changed: Array<readonly [Listener, ReadonlyArray<DiscoveredLocalServer>]> = [];
@@ -1224,21 +1345,59 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const pollIfRetained = Ref.get(stateRef).pipe(
     Effect.flatMap((state) => (state.retainCount > 0 ? pollTick() : Effect.void)),
   );
-  const scheduledPoll = backgroundPolicy.shouldRunOpportunisticWork.pipe(
-    Effect.flatMap((foreground) => (foreground ? pollIfRetained : Effect.void)),
-  );
+
+  // Only tick every 3s while retained AND at least one agent, terminal process, configured URL,
+  // or changing owned port exists; back off when idle snapshots stabilize and park when empty.
   yield* Effect.forkScoped(
-    scheduledPoll.pipe(Effect.repeat(Schedule.spaced(POLL_INTERVAL)), withoutParentSpan),
+    Effect.gen(function* () {
+      while (true) {
+        if (!(yield* hasPollingWork)) {
+          deferredInitialScan = false;
+          pollDelay = POLL_INTERVAL;
+          stableIdlePolls = 0;
+          yield* Queue.take(pollWake);
+          continue;
+        }
+        const sleepDuration = deferredInitialScan ? INITIAL_RETAIN_SCAN_DELAY : pollDelay;
+        if (sleepDuration === POLL_INTERVAL || deferredInitialScan) {
+          yield* Effect.sleep(sleepDuration);
+        } else {
+          yield* Queue.take(pollWake).pipe(Effect.timeoutOption(sleepDuration));
+        }
+        if (!(yield* hasPollingWork)) continue;
+        if (yield* backgroundPolicy.shouldRunOpportunisticWork) {
+          deferredInitialScan = false;
+          // Clear queued wakes before scanning so wakes emitted during pollTick() are preserved.
+          yield* Queue.clear(pollWake);
+          yield* pollTick();
+          const state = yield* Ref.get(stateRef);
+          pollDelay =
+            !(yield* hasConfiguredUrls) &&
+            runningAgents === 0 &&
+            state.terminalProcesses.size === 0 &&
+            !agentScanPending &&
+            stableIdlePolls >= IDLE_STABLE_POLL_THRESHOLD
+              ? IDLE_STABLE_POLL_INTERVAL
+              : POLL_INTERVAL;
+        } else {
+          // Keep 3s cadence when configured preview URLs are subscribed; otherwise back off when backgrounded.
+          pollDelay = (yield* hasConfiguredUrls) ? POLL_INTERVAL : BACKGROUND_POLL_INTERVAL;
+        }
+      }
+    }).pipe(withoutParentSpan),
   );
 
   const acquireRetention = Effect.fn("PortDiscovery.retain")(function* () {
-    const wasIdle = yield* Ref.modify(stateRef, (state) => [
-      state.retainCount === 0,
+    const [wasIdle, hasListeners] = yield* Ref.modify(stateRef, (state) => [
+      [state.retainCount === 0, state.listeners.size > 0] as const,
       { ...state, retainCount: state.retainCount + 1 },
     ]);
-    if (wasIdle) {
+    if (wasIdle && hasListeners) {
       yield* pollTick();
+    } else if (wasIdle) {
+      deferredInitialScan = true;
     }
+    wakePoller(wasIdle);
   });
 
   const releaseRetention = Effect.gen(function* () {
@@ -1247,7 +1406,15 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       return [retainCount === 0, { ...state, retainCount }];
     });
     if (!idle) return;
-    yield* scanSemaphore.withPermits(1)(clearOwnerCaches);
+    yield* scanSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        ownedDiscoveredPortsCount = 0;
+        stableIdlePolls = 0;
+        deferredInitialScan = false;
+        lastPolledSnapshot = null;
+        yield* clearOwnerCaches;
+      }),
+    );
   });
 
   const retain: PortDiscovery["Service"]["retain"] = Effect.acquireRelease(
@@ -1255,25 +1422,34 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     () => releaseRetention,
   );
 
-  const subscribe: PortDiscovery["Service"]["subscribe"] = Effect.fn("PortDiscovery.subscribe")(
-    (input, listener) =>
-      Effect.acquireRelease(
+  const subscribe: PortDiscovery["Service"]["subscribe"] = Effect.fn("PortDiscovery.subscribe")((
+    input,
+    listener,
+  ) => {
+    const normalizedUrls = normalizeConfiguredUrls(input.configuredUrls);
+    return Effect.acquireRelease(
+      Ref.update(stateRef, (state) => {
+        const listeners = new Map(state.listeners);
+        listeners.set(listener, {
+          configuredUrls: normalizedUrls,
+          lastSnapshot: input.initialSnapshot,
+        });
+        return { ...state, listeners };
+      }).pipe(
+        Effect.tap(() =>
+          normalizedUrls.length > 0 || input.initialSnapshot.length > 0
+            ? Effect.sync(wakePoller)
+            : Effect.void,
+        ),
+      ),
+      () =>
         Ref.update(stateRef, (state) => {
           const listeners = new Map(state.listeners);
-          listeners.set(listener, {
-            configuredUrls: normalizeConfiguredUrls(input.configuredUrls),
-            lastSnapshot: input.initialSnapshot,
-          });
+          listeners.delete(listener);
           return { ...state, listeners };
         }),
-        () =>
-          Ref.update(stateRef, (state) => {
-            const listeners = new Map(state.listeners);
-            listeners.delete(listener);
-            return { ...state, listeners };
-          }),
-      ),
-  );
+    );
+  });
 
   const registerTerminalProcesses: PortDiscovery["Service"]["registerTerminalProcesses"] =
     Effect.fn("PortDiscovery.registerTerminalProcesses")(function* (input) {
@@ -1294,6 +1470,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         }
         return { ...state, terminalProcesses };
       });
+      if (processIds.size > 0) {
+        wakePoller();
+      }
     });
 
   const unregisterTerminal: PortDiscovery["Service"]["unregisterTerminal"] = Effect.fn(
@@ -1308,12 +1487,18 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
 
   const trackAgent: PortDiscovery["Service"]["trackAgent"] = () => {
     runningAgents += 1;
+    hostPressureActivity?.setPortScannerAgentActivity(true);
+    wakePoller();
     let released = false;
     return () => {
       if (released) return;
       released = true;
       runningAgents -= 1;
+      if (runningAgents <= 0) {
+        hostPressureActivity?.setPortScannerAgentActivity(false);
+      }
       agentScanPending = true;
+      wakePoller();
     };
   };
 
@@ -1429,7 +1614,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       return next;
     });
     agentScanPending = true;
-    const listed = (yield* scanOnce()).some(
+    const listed = (yield* scanLive()).some(
       (server) => server.pid === input.pid && server.port === input.port && isOwned(server),
     );
     if (!listed) return yield* new PreviewStopLocalServerError({ reason: "not-found" });
@@ -1485,7 +1670,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
 
   const stopServer: PortDiscovery["Service"]["stopServer"] = (input) =>
     // Subscribers see the server leave now rather than on the next poll.
-    signalUntilStopped(input).pipe(Effect.andThen(pollIfRetained));
+    signalUntilStopped(input).pipe(
+      Effect.tap(() => Effect.sync(() => wakePoller(true))),
+      Effect.andThen(pollIfRetained),
+    );
 
   return PortDiscovery.of({
     scan: scanOnce,

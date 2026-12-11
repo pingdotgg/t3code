@@ -5,7 +5,7 @@ import {
 } from "@t3tools/shared/projectFavicon";
 import { FolderCodeIcon } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
-import { createElement, lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { projectFaviconUrlAtom, refreshProjectFaviconUrl } from "../state/assets";
@@ -15,16 +15,10 @@ import { ProjectMonogram } from "./ProjectMonogram";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { cn } from "~/lib/utils";
 
-// All lucide icons load as one chunk, only once a project uses a lucide override.
-const LucideProjectIcon = lazy(() =>
-  import("../lib/lucideIconByName").then(({ lucideIconByName }) => ({
-    default: function LucideProjectIcon(props: { name: string; className: string }) {
-      return createElement(lucideIconByName(props.name) ?? FolderCodeIcon, {
-        className: props.className,
-      });
-    },
-  })),
-);
+// Two-hop lazy boundary: ProjectLucideIcon owns the dynamic import of lucideIconByName so
+// Vite's __vite__mapDeps preload table stays out of eager boot chunks until a project uses
+// a custom Lucide icon override.
+const LazyProjectLucideIcon = lazy(() => import("./ProjectLucideIcon"));
 
 function DynamicProjectIconFallback() {
   return <FolderCodeIcon className="size-full text-inherit" />;
@@ -81,7 +75,7 @@ function renderExplicitProjectIcon(
     return (
       <span aria-hidden="true" className={iconClassName}>
         <Suspense fallback={<DynamicProjectIconFallback />}>
-          <LucideProjectIcon
+          <LazyProjectLucideIcon
             name={project.projectIcon.name}
             className={cn("size-full", colorClassName)}
           />

@@ -28,6 +28,7 @@ import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import { resolveLinuxBackendMallocEnv } from "../app/linuxMallocEnv.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -524,6 +525,25 @@ const buildObservabilityFragment = (observabilitySettings: BackendObservabilityS
   }),
 });
 
+function resolveServerChildNodeArgs(
+  existingNodeOptions: string | undefined,
+): ReadonlyArray<string> {
+  const trimmed = existingNodeOptions?.trim();
+  const tokens = trimmed ? trimmed.split(/\s+/) : [];
+  const hasExposeGc = tokens.some((token) => token === "--expose-gc" || token === "--expose_gc");
+  const hasSemiSpace = tokens.some(
+    (token) =>
+      token === "--max-semi-space-size" ||
+      token === "--max_semi_space_size" ||
+      token.startsWith("--max-semi-space-size=") ||
+      token.startsWith("--max_semi_space_size="),
+  );
+  const args: Array<string> = [];
+  if (!hasExposeGc) args.push("--expose-gc");
+  if (!hasSemiSpace) args.push("--max-semi-space-size=4");
+  return args;
+}
+
 const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolvePrimary")(
   function* (
     input: SharedBootstrapInput & {
@@ -539,6 +559,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
   > {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+    const hostEnv = yield* HostProcess.Environment;
     const backendExposure = yield* serverExposure.backendConfig;
 
     const bootstrap = {
@@ -566,9 +587,11 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
 
     return {
       executablePath: process.execPath,
-      // Packaged builds have a separate cache; --require prevents cache settings leaking to provider subprocesses.
+      // Pass server V8 flags and compile-cache --require as CLI args (never NODE_OPTIONS) so user
+      // terminals and agent/MCP subprocesses never inherit server V8 flags.
       args: [
         ...(environment.isPackaged ? ["--require", environment.compileCachePath] : []),
+        ...resolveServerChildNodeArgs(hostEnv.NODE_OPTIONS),
         environment.backendEntryPath,
         "--bootstrap-fd",
         "3",
@@ -578,6 +601,10 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       env: {
         ...backendChildEnvPatch(),
         ELECTRON_RUN_AS_NODE: "1",
+        // Limit glibc malloc arenas and trim/mmap thresholds on Linux so the server child
+        // does not trap ~100 MB in per-core arenas or hold freed buffers indefinitely, and
+        // mark T3-injected defaults so binMain can strip them before spawning user subprocesses.
+        ...(environment.platform === "linux" ? resolveLinuxBackendMallocEnv(hostEnv) : {}),
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
@@ -832,20 +859,26 @@ export const make = Effect.gen(function* () {
   });
 
   const sharedInputs = Effect.gen(function* () {
-    const bootstrapSecret = yield* getOrCreateBootstrapSecret;
+    const [bootstrapSecret, observabilitySettings, resolvedHostScope] = yield* Effect.all(
+      [
+        getOrCreateBootstrapSecret,
+        readBackendObservabilitySettings.pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+        ),
+        hostScope,
+      ],
+      { concurrency: "unbounded" },
+    );
     const bootstrapToken = yield* currentDesktopBootstrapToken(
       bootstrapSecret,
       yield* Clock.currentTimeMillis,
     ).pipe(Effect.provideService(Mac.Mac, mac));
-    const observabilitySettings = yield* readBackendObservabilitySettings.pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
-    );
     return {
       bootstrapToken,
       bootstrapSecret,
       observabilitySettings,
-      hostScope: yield* hostScope,
+      hostScope: resolvedHostScope,
     } satisfies SharedBootstrapInput;
   });
 
@@ -872,22 +905,29 @@ export const make = Effect.gen(function* () {
   });
 
   const buildWindowsPrimaryConfig = Effect.gen(function* () {
-    const shared = yield* sharedInputs;
-    const resourceMonitorPath = yield* resolveResourceMonitorPath().pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
-    );
-    const cliPath = yield* DesktopCliShim.install.pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
-    );
-    const shellEnvironmentPrepared = yield* shellEnvironment.installIntoProcess;
+    const [shared, resourceMonitorPath, cliPath, shellEnvironmentPrepared, desktopAppUpdate] =
+      yield* Effect.all(
+        [
+          sharedInputs,
+          resolveResourceMonitorPath().pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+          ),
+          DesktopCliShim.install.pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+          ),
+          shellEnvironment.installIntoProcess,
+          Ref.get(desktopState.canInstallUpdates),
+        ],
+        { concurrency: "unbounded" },
+      );
     return yield* resolvePrimaryStartConfig({
       ...shared,
       resourceMonitorPath,
       cliPath,
       shellEnvironmentPrepared,
-      desktopAppUpdate: yield* Ref.get(desktopState.canInstallUpdates),
+      desktopAppUpdate,
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopServerExposure.DesktopServerExposure, serverExposure),

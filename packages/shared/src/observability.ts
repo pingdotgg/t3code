@@ -162,6 +162,7 @@ export function causeErrorTag(cause: Cause.Cause<unknown>): string {
 export interface TraceSinkOptions {
   readonly filePath: string;
   readonly maxBytes: number;
+  readonly maxBufferBytes?: number;
   readonly maxFiles: number;
   readonly batchWindowMs: number;
   readonly onFlush?: (stats: TraceSinkFlushStats) => Effect.Effect<void>;
@@ -431,9 +432,9 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
 
   let buffer: Array<{ readonly text: string; readonly bytes: number }> = [];
   let bufferBytes = 0;
-  const maxBufferBytes = Math.max(options.maxBytes, 4 * 1024 * 1024);
-  const wakeRequests = yield* Queue.sliding<void>(1);
-  const flushRequests = yield* Queue.sliding<void>(1);
+  const maxBufferBytes = options.maxBufferBytes ?? Math.max(options.maxBytes, 4 * 1024 * 1024);
+  const hasRecords = yield* Queue.sliding<void>(1);
+  const immediateFlush = yield* Queue.sliding<void>(1);
   const flushSemaphore = yield* Semaphore.make(1);
   let writeFailing = false;
   let droppedCount = 0;
@@ -530,14 +531,14 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
   yield* Effect.addFinalizer(() => flush.pipe(Effect.ignore));
   const waitForBatchWindow = Effect.gen(function* () {
     while (buffer.length < FLUSH_BUFFER_THRESHOLD) {
-      yield* Queue.take(flushRequests);
+      yield* Queue.take(immediateFlush);
     }
   }).pipe(Effect.timeoutOption(`${options.batchWindowMs} millis`));
   yield* Effect.forkScoped(
     Effect.gen(function* () {
       // Sleep while empty unless a non-disk-error backlog warning is waiting to report recovery.
       while (buffer.length === 0 && (!failureReported || writeFailing)) {
-        yield* Queue.take(wakeRequests);
+        yield* Queue.take(hasRecords);
       }
       if (buffer.length < FLUSH_BUFFER_THRESHOLD) yield* waitForBatchWindow;
       yield* flush;
@@ -558,10 +559,10 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
         buffer.push({ text, bytes });
         bufferBytes += bytes;
         if (buffer.length === 1) {
-          Queue.offerUnsafe(wakeRequests, undefined);
+          Queue.offerUnsafe(hasRecords, undefined);
         }
         if (buffer.length >= FLUSH_BUFFER_THRESHOLD) {
-          Queue.offerUnsafe(flushRequests, undefined);
+          Queue.offerUnsafe(immediateFlush, undefined);
         }
       } catch {
         return;

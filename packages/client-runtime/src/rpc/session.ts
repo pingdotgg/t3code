@@ -31,6 +31,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -65,6 +66,8 @@ import { recordServerClock } from "../clock.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
+// Fewer idle wakeups than the default, while a hung local server is still noticed in about 45s.
+const DESKTOP_LOOPBACK_PING_INTERVAL = Duration.seconds(30);
 const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
 
 const minBigInt = (a: bigint, b: bigint) => (a < b ? a : b);
@@ -175,6 +178,8 @@ export interface RpcSession {
   readonly inboundFrames: Effect.Effect<number>;
   /** Whether a request went out after the last frame came in. */
   readonly awaitingReply: Effect.Effect<boolean>;
+  /** Resolves once a request has been sent since the last inbound frame. */
+  readonly awaitAwaitingReply?: Effect.Effect<void>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -191,6 +196,8 @@ export interface RpcSessionOptions {
   readonly providerStatusDeltas?: boolean;
   readonly modelCapabilityProfiles?: boolean;
   readonly pingInterval?: Duration.Input;
+  /** Starts the unanswered-request check when a request goes out instead of polling every second. */
+  readonly unansweredCheckAfterRequest?: boolean;
   readonly onInitialConfig?: () => void;
 }
 
@@ -304,6 +311,16 @@ function socketFailureLocation(via: "relay" | "direct") {
   return { hop: via === "relay" ? "tunnel" : "server", via } as const;
 }
 
+function isLoopbackSocketUrl(url: URL): boolean {
+  const hostname = url.hostname.toLowerCase();
+  return (
+    hostname === "127.0.0.1" ||
+    hostname === "localhost" ||
+    hostname === "::1" ||
+    hostname === "[::1]"
+  );
+}
+
 /** @public */
 export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
@@ -411,6 +428,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // from this session's one socket.
     let inboundFrames = 0;
     let awaitingReply = false;
+    const replyAwaited = yield* Queue.sliding<void>(1);
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
@@ -422,13 +440,25 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const socketUrl = new URL(connection.socketUrl);
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
     socketUrl.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
+    const isDesktopPrimaryLoopback =
+      connection.target._tag === "PrimaryConnectionTarget" &&
+      isLoopbackSocketUrl(socketUrl) &&
+      typeof globalThis === "object" &&
+      globalThis !== null &&
+      "desktopBridge" in globalThis;
+    // Only slow idle Ping/Pong wakeups on Electron desktop's primary loopback connection to its
+    // local server; browser tabs and direct/bearer/relay/SSH targets (which may traverse ssh -L,
+    // kubectl port-forward, or container forwards) keep normal client pings.
+    const sessionPingInterval = isDesktopPrimaryLoopback
+      ? DESKTOP_LOOPBACK_PING_INTERVAL
+      : pingInterval;
     const layerSocket = Layer.effect(
       Socket.Socket,
       Effect.gen(function* () {
         const clock = yield* Clock.Clock;
         const socket = joinSocketFrameParts(yield* Effect.service(Socket.Socket));
         return withIdleOnlyClientPings(socket, clock, {
-          pingInterval,
+          pingInterval: sessionPingInterval,
           pingTimeout: PING_TIMEOUT_DURATION,
           onPingTimeout: () => {
             pingTimedOut = true;
@@ -480,7 +510,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           send: (clientId, request, transferables) =>
             Effect.suspend(() => {
               if (request._tag === "Request") {
+                const wasAwaiting = awaitingReply;
                 awaitingReply = true;
+                if (!wasAwaiting) {
+                  Queue.offerUnsafe(replyAwaited, undefined);
+                }
                 const id = String(request.id);
                 if (SOCKET_BYTE_WINDOWED_STREAMS.has(request.tag)) {
                   byteWindowedRequests.add(id);
@@ -913,6 +947,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply),
+      ...(options.unansweredCheckAfterRequest === true
+        ? {
+            awaitAwaitingReply: Effect.suspend(() =>
+              awaitingReply ? Effect.void : Queue.take(replyAwaited),
+            ),
+          }
+        : {}),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

@@ -4,6 +4,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -80,6 +81,7 @@ const nonnegative = (value: number): number | null =>
 
 const make = Effect.fn("DesktopRendererHistory.make")(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const clock = yield* Clock.Clock;
   const context = yield* Effect.context<never>();
@@ -88,20 +90,28 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
   const records = yield* Queue.sliding<RendererRecord>(256);
   const active = new Map<number, TrackedRenderer>();
   let accepting = true;
-  const writer = yield* makeRotatingLogFileWriter({
-    filePath: path.join(environment.logDir, "renderer-history.ndjson"),
-    maxBytes: 256 * 1024,
-    maxFiles: 2,
-  }).pipe(
-    Effect.catch(() =>
-      Effect.logWarning("Renderer incident history could not be opened.").pipe(
-        Effect.as({ writeText: (_chunk: string) => Effect.void }),
+  // Open the rotating log writer lazily on first write so layer construction stays off the disk.
+  const getWriter = yield* Effect.cached(
+    makeRotatingLogFileWriter({
+      filePath: path.join(environment.logDir, "renderer-history.ndjson"),
+      maxBytes: 256 * 1024,
+      maxFiles: 2,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.catch(() =>
+        Effect.logWarning("Renderer incident history could not be opened.").pipe(
+          Effect.as({ writeText: (_chunk: string) => Effect.void }),
+        ),
       ),
     ),
   );
 
   const writeRecord = (record: RendererRecord) =>
-    writer.writeText(`${JSON.stringify(record)}\n`).pipe(Effect.ignore);
+    getWriter.pipe(
+      Effect.flatMap((writer) => writer.writeText(`${JSON.stringify(record)}\n`)),
+      Effect.ignore,
+    );
   const writerFiber = yield* Effect.forever(
     Effect.uninterruptibleMask((restore) =>
       restore(Queue.take(records)).pipe(Effect.flatMap(writeRecord)),

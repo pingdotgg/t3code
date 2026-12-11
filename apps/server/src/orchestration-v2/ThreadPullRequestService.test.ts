@@ -135,6 +135,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         Layer.mock(BackgroundPolicy.BackgroundPolicy)({
           shouldRunScopeWork: () => Effect.succeed(false),
           shouldRunOpportunisticWork: Effect.succeed(false),
+          waitForOpportunisticWork: Effect.never,
         }),
         Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
         Layer.succeed(
@@ -208,6 +209,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
         Layer.mock(BackgroundPolicy.BackgroundPolicy)({
           shouldRunOpportunisticWork: Effect.succeed(false),
+          waitForOpportunisticWork: Effect.never,
         }),
         Layer.succeed(ServerActivation.ServerActivation, undefined),
         Layer.succeed(
@@ -448,6 +450,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             Layer.mock(BackgroundPolicy.BackgroundPolicy)({
               shouldRunScopeWork: () => Effect.succeed(false),
               shouldRunOpportunisticWork: Effect.succeed(false),
+              waitForOpportunisticWork: Effect.never,
             }),
             Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
             Layer.succeed(
@@ -873,6 +876,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         }),
         Layer.mock(BackgroundPolicy.BackgroundPolicy)({
           shouldRunOpportunisticWork: Effect.succeed(true),
+          waitForOpportunisticWork: Effect.void,
         }),
         Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
         Layer.succeed(
@@ -907,5 +911,98 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           : [],
       );
     }),
+  );
+
+  it.effect(
+    "backs off local no-remote repos across 5+ branches and parks while idle until opportunistic work resumes",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(DateTime.toEpochMillis(NOW));
+        const threads = Array.from({ length: 5 }, (_, index) => ({
+          ...threadShell(`local-branch-${index + 1}`),
+          branch: `feature/local-${index + 1}`,
+        }));
+        const project: OrchestrationProjectShell = {
+          id: threads[0]!.projectId,
+          title: "Local Project",
+          workspaceRoot: "/workspace/local-project",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-08-01T00:00:00.000Z",
+          updatedAt: "2026-08-01T00:00:00.000Z",
+        };
+        const activation = yield* Deferred.make<void>();
+        const sweeps = yield* Queue.unbounded<void>();
+        let opportunisticAllowed = true;
+        const opportunisticGate = yield* Deferred.make<void>();
+        let gitLookups = 0;
+        const dependencies = Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.never,
+            getPullRequestSnapshot: () =>
+              Queue.offer(sweeps, undefined).pipe(
+                Effect.as({
+                  schemaVersion: 2,
+                  snapshotSequence: 1,
+                  threads,
+                  archivedThreads: [],
+                }),
+              ),
+          }),
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            listShells: () => Effect.succeed([project]),
+            getShell: () => Effect.succeedSome(project),
+          }),
+          Layer.mock(GitManager.GitManager)({
+            branchPullRequest: () =>
+              Effect.sync(() => {
+                gitLookups += 1;
+                return null;
+              }),
+          }),
+          Layer.mock(PullRequestService.PullRequestService)({
+            notifyLinkedThreadsChanged: Effect.void,
+          }),
+          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+            resolve: () => Effect.succeed(null),
+          }),
+          Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+            shouldRunOpportunisticWork: Effect.sync(() => opportunisticAllowed),
+            waitForOpportunisticWork: Deferred.await(opportunisticGate),
+          }),
+          Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size).fill(1)),
+          ),
+          FileSystem.layerNoop({}),
+          Path.layer,
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Queue.take(sweeps);
+          yield* service.drain;
+          expect(gitLookups).toBe(0);
+
+          // Even with 5 branches (exceeding RECHECKS_PER_SWEEP=4), no-remote projects do not wake at 1m.
+          yield* TestClock.adjust("14 minutes");
+          yield* service.drain;
+          expect(yield* Queue.size(sweeps)).toBe(0);
+
+          // Once idle, even passing the 15-minute backoff parks with zero sweeps until activity resumes.
+          opportunisticAllowed = false;
+          yield* TestClock.adjust("30 minutes");
+          yield* service.drain;
+          expect(yield* Queue.size(sweeps)).toBe(0);
+
+          opportunisticAllowed = true;
+          yield* Deferred.succeed(opportunisticGate, undefined);
+          yield* Queue.take(sweeps);
+          yield* service.drain;
+          expect(gitLookups).toBe(0);
+        }).pipe(Effect.provide(dependencies));
+      }),
   );
 });

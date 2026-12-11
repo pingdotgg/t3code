@@ -25,20 +25,27 @@ export interface WorkspaceRevision {
   readonly pending: boolean;
 }
 
+function createWorkspaceVisit(
+  visitNumber: number,
+  input: WorkspaceVisitInput,
+  instanceId: string,
+): WorkspaceVisit {
+  return {
+    threadKey: input.threadKey,
+    visit: visitNumber,
+    revision: `visit:${instanceId}:${visitNumber}:${input.threadKey ?? ""}`,
+    awaitsBaseline: input.unloaded,
+    baseline: undefined,
+  };
+}
+
 export function advanceWorkspaceVisit(
   visit: WorkspaceVisit | null,
   input: WorkspaceVisitInput,
   instanceId: string,
 ): WorkspaceVisit {
   if (visit === null || visit.threadKey !== input.threadKey) {
-    const next = (visit?.visit ?? 0) + 1;
-    return {
-      threadKey: input.threadKey,
-      visit: next,
-      revision: `visit:${instanceId}:${next}:${input.threadKey ?? ""}`,
-      awaitsBaseline: input.unloaded,
-      baseline: undefined,
-    };
+    return createWorkspaceVisit((visit?.visit ?? 0) + 1, input, instanceId);
   }
   return visit.awaitsBaseline && visit.baseline === undefined && !input.unloaded
     ? { ...visit, baseline: input.mutationId }
@@ -54,6 +61,11 @@ export function workspaceRevisionOf(
   return { revision: mutationId === visit.baseline ? visit.revision : mutationId, pending: false };
 }
 
+interface WorkspaceRevisionState {
+  readonly active: WorkspaceVisit | null;
+  readonly visitCount: number;
+}
+
 /**
  * The revision a thread's workspace queries are read under. The mutation id a thread's history
  * loads with was made before the visit began, so the reads the visit already started cover it:
@@ -61,8 +73,22 @@ export function workspaceRevisionOf(
  */
 export function useWorkspaceRevision(input: WorkspaceVisitInput): WorkspaceRevision {
   const instanceId = useId();
-  const [visit, setVisit] = useState(() => advanceWorkspaceVisit(null, input, instanceId));
-  const current = advanceWorkspaceVisit(visit, input, instanceId);
-  if (current !== visit) setVisit(current);
+  const [state, setState] = useState<WorkspaceRevisionState>(() => {
+    if (!input.unloaded) return { active: null, visitCount: 0 };
+    return { active: createWorkspaceVisit(1, input, instanceId), visitCount: 1 };
+  });
+  if (!input.unloaded && (state.active === null || state.active.threadKey !== input.threadKey)) {
+    if (state.active !== null) {
+      setState({ active: null, visitCount: state.visitCount });
+    }
+    return { revision: input.mutationId, pending: false };
+  }
+  const current =
+    state.active === null || state.active.threadKey !== input.threadKey
+      ? createWorkspaceVisit(state.visitCount + 1, input, instanceId)
+      : advanceWorkspaceVisit(state.active, input, instanceId);
+  if (current !== state.active) {
+    setState({ active: current, visitCount: current.visit });
+  }
   return workspaceRevisionOf(current, input.mutationId);
 }

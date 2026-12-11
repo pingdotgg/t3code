@@ -6,6 +6,8 @@ import {
   type TokensResult,
 } from "@pierre/diffs";
 
+const NEWLINE_TEXT_NODE = { type: "text" as const, value: "\n" };
+
 function highlightedDocument(
   result: TokensResult,
   lines = renderTokenLines(result.tokens, {}),
@@ -36,7 +38,7 @@ function highlightedDocument(
             tagName: "code",
             properties: {},
             children: lines.flatMap((line, index) =>
-              index === 0 ? [line] : [{ type: "text" as const, value: "\n" }, line],
+              index === 0 ? [line] : [NEWLINE_TEXT_NODE, line],
             ),
           },
         ],

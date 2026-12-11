@@ -71,10 +71,12 @@ import {
 } from "./threadPreviewMiniPlayerState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
-interface Props {
+export interface ThreadPreviewMiniPlayerProps {
   readonly threadRef: ScopedThreadRef;
   readonly miniPlayer: PreviewMiniPlayerState;
 }
+
+type Props = ThreadPreviewMiniPlayerProps;
 
 const frameCornerRadius = () => PREVIEW_MINI_PLAYER_CORNER_RADIUS;
 

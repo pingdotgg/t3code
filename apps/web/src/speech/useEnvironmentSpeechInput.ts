@@ -205,20 +205,46 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     readonly prepared: PreparedConnection;
     readonly value: EnvironmentSpeechStatus | null;
   } | null>(null);
-  const [setup, setSetup] = useState(INITIAL_SETUP);
-  const [previousDestination, setPreviousDestination] = useState({ prepared, grantId });
-  const [previousOwner, setPreviousOwner] = useState({
-    key: input.ownerKey,
-    disabled: input.disabled,
-  });
-  if (previousDestination.prepared !== prepared || previousDestination.grantId !== grantId) {
-    setPreviousDestination({ prepared, grantId });
-    setSetup(INITIAL_SETUP);
-  }
-  if (previousOwner.key !== input.ownerKey || previousOwner.disabled !== input.disabled) {
-    setPreviousOwner({ key: input.ownerKey, disabled: input.disabled });
-    setSetup(INITIAL_SETUP);
-  }
+  const [setupRecord, setSetupRecord] = useState<{
+    readonly prepared: PreparedConnection | null;
+    readonly grantId: string | null;
+    readonly ownerKey: string;
+    readonly disabled: boolean | undefined;
+    readonly value: typeof INITIAL_SETUP;
+  } | null>(null);
+  const setup =
+    setupRecord !== null &&
+    setupRecord.prepared === prepared &&
+    setupRecord.grantId === grantId &&
+    setupRecord.ownerKey === input.ownerKey &&
+    setupRecord.disabled === input.disabled
+      ? setupRecord.value
+      : INITIAL_SETUP;
+  const setSetup = useStableCallback(
+    (next: typeof INITIAL_SETUP | ((current: typeof INITIAL_SETUP) => typeof INITIAL_SETUP)) => {
+      setSetupRecord((record) => {
+        const currentValue =
+          record !== null &&
+          record.prepared === prepared &&
+          record.grantId === grantId &&
+          record.ownerKey === input.ownerKey &&
+          record.disabled === input.disabled
+            ? record.value
+            : INITIAL_SETUP;
+        const value = typeof next === "function" ? next(currentValue) : next;
+        if (value === INITIAL_SETUP) {
+          return record === null ? record : null;
+        }
+        return {
+          prepared,
+          grantId,
+          ownerKey: input.ownerKey,
+          disabled: input.disabled,
+          value,
+        };
+      });
+    },
+  );
 
   const session = useRetainedVoiceInputSession({
     prepared,
@@ -316,7 +342,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [prepared, setup.downloading, setup.inline, setup.open, setupModelId]);
+  }, [prepared, setSetup, setup.downloading, setup.inline, setup.open, setupModelId]);
 
   const previousOwnerRef = useRef(input.ownerKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abandons a recording that cannot outlive its editor when the draft's owner changes

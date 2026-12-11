@@ -106,6 +106,8 @@ interface BranchToolbarBranchSelectorProps {
 }
 
 const WORKTREE_CHANGE_BLOCKED_MESSAGE = msg("Stop the current turn to switch worktrees.");
+const EMPTY_PICKER_ITEMS: string[] = [];
+const EMPTY_BRANCH_MAP = new Map<string, VcsRef>();
 
 // Both branch pickers for a draft share the latest selection.
 const latestDraftPicks = new Map<DraftId, { token: symbol; stop: () => void }>();
@@ -303,9 +305,12 @@ export function BranchToolbarBranchSelector({
     messages,
   );
   const refs = branchRefState.refs;
-  const branchByName = new Map(refs.map((refName) => [refName.name, refName] as const));
+  const branchByName =
+    refs.length === 0
+      ? EMPTY_BRANCH_MAP
+      : new Map(refs.map((refName) => [refName.name, refName] as const));
   const normalizedBranchQuery = trimmedBranchQuery.toLowerCase();
-  const prReference = parsePullRequestReference(trimmedBranchQuery);
+  const prReference = isBranchMenuOpen ? parsePullRequestReference(trimmedBranchQuery) : null;
   const isSelectingWorktreeBase =
     effectiveEnvMode === "worktree" && !envLocked && !activeWorktreePath;
   const isWorktreeChangeBlockedForRef = (refName: VcsRef) =>
@@ -327,20 +332,25 @@ export function BranchToolbarBranchSelector({
       ? `__checkout_pull_request__:${prReference}`
       : null;
   const canCreateBranch =
-    canChangeThreadBranch && !isSelectingWorktreeBase && trimmedBranchQuery.length > 0;
-  const newRefName = sanitizeNewRefName(trimmedBranchQuery);
-  const hasExactBranchMatch = branchByName.has(newRefName);
+    isBranchMenuOpen &&
+    canChangeThreadBranch &&
+    !isSelectingWorktreeBase &&
+    trimmedBranchQuery.length > 0;
+  const newRefName = canCreateBranch ? sanitizeNewRefName(trimmedBranchQuery) : "";
+  const hasExactBranchMatch = canCreateBranch && branchByName.has(newRefName);
   const createBranchItemValue = canCreateBranch
     ? `__create_new_branch__:${trimmedBranchQuery}`
     : null;
   const pickerCreateBranchItemValue = hasExactBranchMatch ? null : createBranchItemValue;
-  const branchPickerItems = [
-    ...(checkoutPullRequestItemValue ? [checkoutPullRequestItemValue] : []),
-    ...refs.map((refName) => refName.name),
-    ...(pickerCreateBranchItemValue ? [pickerCreateBranchItemValue] : []),
-  ];
+  const branchPickerItems = isBranchMenuOpen
+    ? [
+        ...(checkoutPullRequestItemValue ? [checkoutPullRequestItemValue] : []),
+        ...refs.map((refName) => refName.name),
+        ...(pickerCreateBranchItemValue ? [pickerCreateBranchItemValue] : []),
+      ]
+    : EMPTY_PICKER_ITEMS;
   const filteredBranchPickerItems =
-    normalizedBranchQuery.length === 0
+    !isBranchMenuOpen || normalizedBranchQuery.length === 0
       ? branchPickerItems
       : branchPickerItems.filter((itemValue) =>
           shouldIncludeBranchPickerItem({
@@ -382,15 +392,13 @@ export function BranchToolbarBranchSelector({
   );
   const listedActiveBranch =
     resolvedActiveBranch === null ? null : (branchByName.get(resolvedActiveBranch) ?? null);
-  const needsRemoteBranchCheck =
-    branchCwd !== null &&
-    resolvedActiveBranch !== null &&
-    listedActiveBranch === null &&
-    effectiveEnvMode === "worktree" &&
-    !activeWorktreePath &&
-    startFromOrigin;
+  const needsActiveBranchRemoteCheck =
+    effectiveEnvMode === "worktree" && !activeWorktreePath && startFromOrigin;
   const activeBranchRefQuery = useEnvironmentQuery(
-    needsRemoteBranchCheck
+    branchCwd !== null &&
+      resolvedActiveBranch !== null &&
+      listedActiveBranch === null &&
+      needsActiveBranchRemoteCheck
       ? vcsEnvironment.listRefs({
           environmentId,
           input: {
@@ -725,6 +733,7 @@ export function BranchToolbarBranchSelector({
     refreshRefsMissingStatusBranch(statusBranch);
   }, [statusBranch]);
 
+  // The server sets started threads' branches; defaulting here would detach the agent from its worktree.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes a default base branch to the server thread or draft once branches load for a new worktree thread
   useEffect(() => {
     if (
@@ -912,7 +921,7 @@ export function BranchToolbarBranchSelector({
       statusText={branchStatusText}
       isLoadingRefs={branchRefState.isLoadingFirstPage}
       notice={
-        refs.some((refName) => isWorktreeChangeBlockedForRef(refName))
+        isBranchMenuOpen && refs.some((refName) => isWorktreeChangeBlockedForRef(refName))
           ? messages(WORKTREE_CHANGE_BLOCKED_MESSAGE)
           : null
       }

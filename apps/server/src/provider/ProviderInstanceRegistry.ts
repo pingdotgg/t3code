@@ -518,6 +518,26 @@ const makeReconcile = <R>(input: {
       let presentationChanged = false;
       const previousOrder = [...previousEntries.keys()];
       const nextOrder: Array<ProviderInstanceId> = [];
+      type PlannedEntry =
+        | {
+            readonly kind: "reuse";
+            readonly instanceId: ProviderInstanceId;
+            readonly live: LiveEntry;
+          }
+        | {
+            readonly kind: "parked";
+            readonly instanceId: ProviderInstanceId;
+            readonly entry: ProviderInstanceConfig;
+            readonly snapshot: ServerProvider;
+          }
+        | {
+            readonly kind: "build";
+            readonly instanceId: ProviderInstanceId;
+            readonly rawInstanceId: string;
+            readonly entry: ProviderInstanceConfig;
+          };
+      const planned: Array<PlannedEntry> = [];
+      const toBuild: Array<Extract<PlannedEntry, { readonly kind: "build" }>> = [];
 
       for (const [rawInstanceId, entry] of nextRaw) {
         const instanceId = ProviderInstanceId.make(rawInstanceId);
@@ -526,10 +546,10 @@ const makeReconcile = <R>(input: {
         const existing = previousEntries.get(instanceId);
         if (existing !== undefined && !replacedIds.has(instanceId)) {
           if (entryEqual(existing.entry, entry)) {
-            builtEntries.set(instanceId, existing);
+            planned.push({ kind: "reuse", instanceId, live: existing });
           } else {
             existing.setPresentation(entry);
-            builtEntries.set(instanceId, { ...existing, entry });
+            planned.push({ kind: "reuse", instanceId, live: { ...existing, entry } });
             presentationChanged = true;
             if (existing.entry.usageAccess !== entry.usageAccess) {
               const { snapshot } = existing.instance;
@@ -544,26 +564,51 @@ const makeReconcile = <R>(input: {
         }
         const parked = parkedSnapshot(instanceId, entry);
         if (parked !== undefined) {
-          builtUnavailable.set(instanceId, parked);
-          builtSecretsUnreadable.set(instanceId, entry);
+          planned.push({ kind: "parked", instanceId, entry, snapshot: parked });
           continue;
         }
 
-        const result = yield* buildEntry({
-          driversById,
-          blockedReason,
-          parentScope,
+        const buildItem: Extract<PlannedEntry, { readonly kind: "build" }> = {
+          kind: "build",
           instanceId,
           rawInstanceId,
           entry,
-          deferSecrets,
-          carriedSecrets: carried.get(instanceId),
-        });
-        if (result.kind === "live") {
-          builtEntries.set(instanceId, result.live);
+        };
+        planned.push(buildItem);
+        toBuild.push(buildItem);
+      }
+
+      const builtResults = yield* Effect.forEach(
+        toBuild,
+        ({ instanceId, rawInstanceId, entry }) =>
+          buildEntry({
+            driversById,
+            blockedReason,
+            parentScope,
+            instanceId,
+            rawInstanceId,
+            entry,
+            deferSecrets,
+            carriedSecrets: carried.get(instanceId),
+          }).pipe(Effect.map((result) => [instanceId, result] as const)),
+        { concurrency: "unbounded" },
+      );
+      const builtById = new Map(builtResults);
+
+      for (const item of planned) {
+        if (item.kind === "reuse") {
+          builtEntries.set(item.instanceId, item.live);
+        } else if (item.kind === "parked") {
+          builtUnavailable.set(item.instanceId, item.snapshot);
+          builtSecretsUnreadable.set(item.instanceId, item.entry);
         } else {
-          builtUnavailable.set(instanceId, result.snapshot);
-          if (result.secretsUnreadable) builtSecretsUnreadable.set(instanceId, entry);
+          const result = builtById.get(item.instanceId)!;
+          if (result.kind === "live") {
+            builtEntries.set(item.instanceId, result.live);
+          } else {
+            builtUnavailable.set(item.instanceId, result.snapshot);
+            if (result.secretsUnreadable) builtSecretsUnreadable.set(item.instanceId, item.entry);
+          }
         }
       }
 
