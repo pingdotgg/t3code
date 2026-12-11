@@ -59,11 +59,22 @@ const make = Effect.gen(function* () {
         "relay.mobile.device_id": input.payload.deviceId,
         "relay.mobile.platform": input.payload.platform,
       });
+      const previous = (yield* liveActivities.listTargets({ userId: input.userId })).find(
+        (target) => target.device_id === input.payload.deviceId,
+      );
+      const oldKeys = previous
+        ? (parsePreferences(previous.preferences_json)?.mutedThreadKeys ?? [])
+        : [];
+      const newKeys = input.payload.preferences.mutedThreadKeys ?? [];
+      const restored = oldKeys.filter((key) => !newKeys.includes(key));
+      const muteChanged =
+        previous && (restored.length > 0 || newKeys.some((key) => !oldKeys.includes(key)));
       yield* devices.register({ userId: input.userId, registration: input.payload });
       yield* publisher
         .replayForLiveActivityRegistration({
           userId: input.userId,
           deviceId: input.payload.deviceId,
+          ...(muteChanged ? { restoredThreadKeys: restored } : {}),
         })
         .pipe(
           Effect.tapError((error) =>

@@ -64,6 +64,8 @@ export class ApnsDeliveryQueue extends Context.Service<
       readonly bundleId?: string | null;
       readonly apsEnvironment?: "sandbox" | "production" | null;
       readonly aggregate: ApnsDeliveryJobPayload["aggregate"];
+      readonly mutedThreadKeys?: ReadonlyArray<string> | undefined;
+      readonly restoredThreadKeys?: ReadonlyArray<string> | undefined;
       readonly alert?: ApnsDeliveryJobPayload["alert"];
     }) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryQueueError>;
     readonly enqueuePushNotification: (input: {

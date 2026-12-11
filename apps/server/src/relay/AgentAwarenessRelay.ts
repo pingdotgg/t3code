@@ -703,7 +703,8 @@ export const make = Effect.gen(function* () {
         quietBefore !== undefined &&
         (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, quietBefore))
       ) {
-        if (!hasLiveState) return;
+        // After restart an unmute can precede the confirmation of a queued withdrawal.
+        if (!hasLiveState && !unmutedAtByThread.has(threadId)) return;
         snapshot = { ...snapshot, state: null };
       }
     }

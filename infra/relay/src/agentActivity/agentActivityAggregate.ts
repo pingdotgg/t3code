@@ -92,6 +92,24 @@ export function isMutedForDevice(
   return keys?.includes(deviceThreadKey(row.environmentId, row.threadId)) === true;
 }
 
+/** A preference replay repaints silently. Keep undelivered transitions for the next event,
+ * while restoring newly unmuted rows silently at their current phase. */
+export function preferenceReplayBaseline(
+  previous: Pick<RelayAgentActivityAggregateState, "activities"> | null,
+  current: RelayAgentActivityAggregateState | null,
+  restoredThreadKeys: ReadonlyArray<string> | undefined,
+): RelayAgentActivityAggregateState | null {
+  if (!current || !restoredThreadKeys) return current;
+  const activities = current.activities.flatMap((row) => {
+    if (isMutedForDevice(restoredThreadKeys, row)) return [row];
+    const old = previous?.activities.find(
+      (entry) => entry.environmentId === row.environmentId && entry.threadId === row.threadId,
+    );
+    return old ? [old] : [];
+  });
+  return { ...current, activities };
+}
+
 export function makeAggregateState(input: {
   readonly mutedThreadKeys?: ReadonlyArray<string> | undefined;
   readonly activeStates: ReadonlyArray<RelayAgentActivityState>;

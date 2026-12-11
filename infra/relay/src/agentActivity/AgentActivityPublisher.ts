@@ -63,6 +63,7 @@ export class AgentActivityPublisher extends Context.Service<
     readonly replayForLiveActivityRegistration: (input: {
       readonly userId: string;
       readonly deviceId: string;
+      readonly restoredThreadKeys?: ReadonlyArray<string> | undefined;
     }) => Effect.Effect<RelayDeliveryResult | null, AgentActivityPublishError>;
     readonly endIdleLiveActivities: Effect.Effect<
       void,
@@ -136,7 +137,12 @@ const make = Effect.gen(function* () {
         return null;
       }
       if (target.platform === "android") {
-        return yield* fcmDeliveries.enqueue({ target, state: null, replay: true });
+        return yield* fcmDeliveries.enqueue({
+          target,
+          state: null,
+          replay: true,
+          restoredThreadKeys: input.restoredThreadKeys,
+        });
       }
       const now = yield* DateTime.now;
       const aggregate = makeAggregateState({
@@ -150,6 +156,7 @@ const make = Effect.gen(function* () {
         aggregate,
         nowMs: now.epochMilliseconds,
         replay: true,
+        restoredThreadKeys: input.restoredThreadKeys,
       });
     }),
     // An idle card receives no more publishes to clear its expired finished rows.

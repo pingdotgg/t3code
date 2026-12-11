@@ -1,4 +1,4 @@
-import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
+import { deviceThreadKey, filterMutedActivitySnapshot } from "@t3tools/shared/deviceThreadMute";
 // @effect-diagnostics globalTimers:off - Live Activity reconciliation and token waits run outside Effect.
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -95,7 +95,7 @@ let session: PushRegistrationSession | null = null;
 let generation = 0;
 let acceptedSignature: string | null = null;
 let lastPushToken: string | null = null;
-let running: Promise<void> | null = null;
+let running: Promise<boolean> | null = null;
 let rerun = false;
 let liveActivitiesOverride: boolean | undefined;
 let stopForegroundListener: (() => void) | null = null;
@@ -136,10 +136,10 @@ function appUrlScheme(bundleId: string): string {
   return bundleId.endsWith(".dev") ? "t3nitro-dev" : "t3nitro";
 }
 
-async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
+async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> {
   const current = session;
   const expected = generation;
-  if (current === null) return;
+  if (current === null) return true;
   const liveActivitiesEnabled = overrideLiveActivities ?? isLiveActivitiesEnabled();
   const build = t3Platform().getAppBuild();
   const isAndroid = build.apsEnvironment === "";
@@ -204,32 +204,33 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
         },
       };
   const signature = JSON.stringify(payload);
-  if (expected !== generation) return;
+  if (expected !== generation) return false;
   if (signature === acceptedSignature) {
     setState({ status: "registered", withPushToken: Boolean(pushToken) });
-    return;
+    return true;
   }
   markStartupPhase("Push registration authorization started");
   const clerkToken = await current
     .readClerkToken()
     .finally(() => markStartupPhase("Push registration authorization finished"));
-  if (expected !== generation) return;
+  if (expected !== generation) return false;
   if (!clerkToken) {
     setState({ status: "unknown", withPushToken: false });
-    return;
+    return false;
   }
   markStartupPhase("Push registration requested");
   const result = await runAtomCommand(appAtomRegistry, registerDevice, {
     clerkToken,
     payload,
   }).finally(() => markStartupPhase("Push registration finished"));
-  if (expected !== generation) return;
+  if (expected !== generation) return false;
   if (result._tag === "Success") {
     acceptedSignature = signature;
     setState({ status: "registered", withPushToken: Boolean(pushToken) });
   } else if (appAtomRegistry.get(pushRegistrationAtom).status !== "registered") {
     setState({ status: "failed", withPushToken: false });
   }
+  return result._tag === "Success";
 }
 
 async function registerLiveActivityTokenWithRelay(activityPushToken: string): Promise<boolean> {
@@ -307,7 +308,11 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
   const refreshWidget = async () => {
     if (!isCurrent()) return undefined;
     const read = ++widgetSnapshotReads;
-    const snapshot = await fetchAgentActivitySnapshot(current);
+    const response = await fetchAgentActivitySnapshot(current);
+    const snapshot = response && {
+      ...response,
+      aggregate: filterMutedActivitySnapshot(response.aggregate, readPreferences().mutedThreadKeys),
+    };
     if (!isCurrent() || read !== widgetSnapshotReads) return undefined;
     if (snapshot) {
       publishAgentActivityWidget({ kind: "snapshot", aggregate: snapshot.aggregate });
@@ -447,7 +452,7 @@ export function armLiveActivityForLocalWork(input: {
 }
 
 /** Registers (again) now, or after the registration already running; resolves when done. */
-export function refreshPushRegistration(): Promise<void> {
+export function refreshPushRegistration(): Promise<boolean> {
   if (running !== null) {
     rerun = true;
     return running;
@@ -456,17 +461,27 @@ export function refreshPushRegistration(): Promise<void> {
     setState({ status: "pending", withPushToken: false });
   }
   running = (async () => {
+    let synced: boolean;
     do {
       rerun = false;
-      await registerOnce().catch(() => {
+      synced = await registerOnce().catch(() => {
         if (appAtomRegistry.get(pushRegistrationAtom).status !== "registered") {
           setState({ status: "failed", withPushToken: false });
         }
+        return false;
       });
     } while (rerun);
     running = null;
+    return synced;
   })();
   return running;
+}
+
+export async function refreshDeviceMuteRegistration(): Promise<boolean> {
+  widgetSnapshotReads++;
+  const synced = await refreshPushRegistration();
+  await reconcileAgentActivityAndLiveActivities();
+  return synced;
 }
 
 /** Updates this device's relay registration with the new Live Activity preference immediately. */

@@ -1,4 +1,4 @@
-import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
+import { deviceThreadKey, filterMutedActivitySnapshot } from "@t3tools/shared/deviceThreadMute";
 import { type LiveActivity } from "expo-widgets";
 import {
   configureAndroidAgentNotifications,
@@ -894,6 +894,15 @@ export function updateAgentAwarenessRegistrationPreferences(
   });
 }
 
+export const refreshDeviceMuteRegistration = Effect.fn(
+  "remoteRegistration.refreshDeviceMuteRegistration",
+)(function* () {
+  widgetSnapshotReads++;
+  yield* updateAgentAwarenessRegistrationPreferences({}).pipe(
+    Effect.ensuring(refreshActiveLiveActivityRemoteRegistration()),
+  );
+});
+
 export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   pushTokenSubscription?.remove();
   pushTokenSubscription = null;
@@ -1079,7 +1088,16 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
       return undefined;
     }
     read = ++widgetSnapshotReads;
-    const snapshot = yield* readAgentActivitySnapshot();
+    const response = yield* readAgentActivitySnapshot();
+    const store = yield* MobilePreferencesStore;
+    const preferences = yield* store.load.pipe(Effect.orElseSucceed(() => null));
+    const snapshot =
+      response && preferences
+        ? {
+            ...response,
+            aggregate: filterMutedActivitySnapshot(response.aggregate, preferences.mutedThreadKeys),
+          }
+        : null;
     if (!isNewestRead()) {
       return undefined;
     }
@@ -1088,7 +1106,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     } else {
       publishWidget({ kind: "unavailable" });
     }
-    return { snapshot };
+    return { snapshot, preferences };
   });
 
   dismissEndedLocalLiveActivities();
@@ -1129,20 +1147,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     if (!widgetRead) {
       return;
     }
-    const { snapshot } = widgetRead;
-    const preferencesStore = yield* MobilePreferencesStore;
-    const preferences = yield* preferencesStore.load.pipe(
-      Effect.mapError(
-        (cause) =>
-          new AgentAwarenessOperationError({
-            operation: "load-live-activity-prime-preferences",
-            cause,
-          }),
-      ),
-      Effect.orElseSucceed(() => null),
-    );
-    // A sign-out, account switch, or newer read during the preference read
-    // makes this snapshot stale; priming now could bring old rows back.
+    const { snapshot, preferences } = widgetRead;
     if (!isNewestRead()) {
       return;
     }

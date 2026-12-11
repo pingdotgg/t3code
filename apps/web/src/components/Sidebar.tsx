@@ -3288,11 +3288,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
           case "device-mute":
           case "device-unmute":
-            await setDeviceThreadMuted(
-              threadRef.environmentId,
-              threadRef.threadId,
-              clicked.value === "device-mute",
-            );
+            try {
+              await setDeviceThreadMuted(
+                threadRef.environmentId,
+                threadRef.threadId,
+                clicked.value === "device-mute",
+              );
+            } catch (error) {
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt`Failed to update notifications`,
+                  description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+                }),
+              );
+            }
             return;
           case "mute":
           case "unmute": {

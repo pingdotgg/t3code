@@ -828,6 +828,34 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       }).pipe(Effect.provide(relay));
     });
 
+    it.effect(
+      "filters a snapshot from before the device mute without hiding other conversations",
+      () => {
+        const other = { ...aggregate.activities[0]!, threadId: "other" as ThreadId };
+        const relay = fakeRelay(() =>
+          Effect.succeed({
+            aggregate: {
+              ...aggregate,
+              activeCount: 2,
+              activities: [...aggregate.activities, other],
+            },
+          }),
+        );
+        vi.mocked(loadPreferences).mockResolvedValue({
+          liveActivitiesEnabled: false,
+          mutedThreadKeys: [JSON.stringify(["env-1", "thread-1"])],
+        } as Preferences);
+        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
+        return Effect.gen(function* () {
+          yield* refreshActiveLiveActivityRemoteRegistration();
+          expect(publishWidgetMock).toHaveBeenLastCalledWith({
+            kind: "snapshot",
+            aggregate: { ...aggregate, activities: [other] },
+          });
+        }).pipe(Effect.provide(relay));
+      },
+    );
+
     it.effect("drops a snapshot that arrives after a sign-out, even on re-sign-in", () =>
       Effect.gen(function* () {
         const requested = yield* Deferred.make<void>();

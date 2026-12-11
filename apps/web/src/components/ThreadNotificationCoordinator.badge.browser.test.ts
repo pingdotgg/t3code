@@ -477,11 +477,16 @@ it("gives each Windows notification for a thread its own tag and closes the prev
 it("silences only the chosen environment/thread on this device", async () => {
   await using app = setup();
   state.mutedThreadKeys = [JSON.stringify(["one", "thread"])];
+  state.mode = "notifications-and-sound";
   app.start();
   state.shells.set("one", shell({ hasPendingUserInput: true, pendingRequestId: "first" }));
   expect(TestNotification.sent).toHaveLength(0);
   state.shells.set("two", shell({ hasPendingUserInput: true, pendingRequestId: "second" }));
   expect(TestNotification.sent).toHaveLength(1);
+  const canPlay = state.sound.mock.lastCall?.[1];
+  expect(canPlay()).toBe(true);
+  state.mutedThreadKeys.push(JSON.stringify(["two", "thread"]));
+  expect(canPlay()).toBe(false);
 });
 
 it.each([

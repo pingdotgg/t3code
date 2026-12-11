@@ -23,7 +23,12 @@ import * as LiveActivities from "./LiveActivities.ts";
 import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as FcmClient from "./FcmClient.ts";
 import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayloads.ts";
-import { isMutedForDevice, makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import {
+  isMutedForDevice,
+  makeAggregateState,
+  preferenceReplayBaseline,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
 import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
 import {
   parsePreferences,
@@ -40,6 +45,7 @@ export const FcmDeliveryJob = Schema.Struct({
   state: Schema.NullOr(RelayAgentActivityState),
   queuedAt: Schema.Number,
   replay: Schema.optional(Schema.Boolean),
+  restoredThreadKeys: Schema.optional(Schema.Array(Schema.String)),
 });
 export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
 const decodeJob = Schema.decodeUnknownEffect(FcmDeliveryJob);
@@ -118,6 +124,7 @@ export class FcmDeliveries extends Context.Service<
       readonly target: LiveActivities.TargetRow;
       readonly state: RelayAgentActivityState | null;
       readonly replay?: boolean;
+      readonly restoredThreadKeys?: ReadonlyArray<string> | undefined;
     }) => Effect.Effect<RelayDeliveryResult | null, FcmDeliveryError>;
     readonly process: (
       body: unknown,
@@ -167,6 +174,7 @@ const make = Effect.gen(function* () {
           token: input.target.push_token,
           state: input.state,
           ...(input.replay ? { replay: true } : {}),
+          ...(input.restoredThreadKeys ? { restoredThreadKeys: input.restoredThreadKeys } : {}),
           queuedAt: now.epochMilliseconds,
         })
         .pipe(Effect.mapError((cause) => new FcmDeliveryError({ operation: "enqueue", cause })));
@@ -337,7 +345,11 @@ const make = Effect.gen(function* () {
           deviceId: job.deviceId,
           kind: active ? "live_activity_update" : "live_activity_end",
           // Retain terminal rows as the baseline so finished-card replays cannot alert again.
-          aggregate: preferences.liveActivitiesEnabled ? aggregate : null,
+          aggregate: preferenceReplayBaseline(
+            previousAggregate,
+            displayedAggregate,
+            job.restoredThreadKeys,
+          ),
           deliveredAt: DateTime.formatIso(now),
         });
       }

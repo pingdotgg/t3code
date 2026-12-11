@@ -295,6 +295,25 @@ describe("Android delivery routing", () => {
     },
   );
 
+  it.effect("a mute replay repaints without consuming another thread's pending completion", () => {
+    const h = harness();
+    h.current.target.last_aggregate_json = encodeJson(aggregateFor([state, secondState]));
+    h.current.target.preferences_json = encodeJson({
+      ...preferences,
+      mutedThreadKeys: [JSON.stringify([secondState.environmentId, secondState.threadId])],
+    });
+    h.current.state = { ...state, phase: "completed" };
+    h.current.otherStates = [secondState];
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.enqueue({ target, state: null, replay: true, restoredThreadKeys: [] });
+      yield* delivery.process(h.queued[0]);
+      expect(h.sent[0]?.alert).toBe(false);
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent[1]?.alert).toBe(true);
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect("registration replay establishes a baseline without alerting", () => {
     const h = harness();
     h.current.state = { ...state, phase: "waiting_for_approval" };

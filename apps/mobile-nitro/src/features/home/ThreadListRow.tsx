@@ -1,6 +1,6 @@
 import { deviceThreadKey, withThreadMute } from "@t3tools/shared/deviceThreadMute";
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
-import { refreshPushRegistration } from "../notifications/pushRegistration.ts";
+import { refreshDeviceMuteRegistration } from "../notifications/pushRegistration.ts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -1225,8 +1225,19 @@ function ThreadListRowView(props: ThreadRowData) {
             id === "device-mute",
           ),
         })
-          .then(refreshPushRegistration)
-          .then(() => true);
+          .then(refreshDeviceMuteRegistration)
+          .then((synced) => {
+            if (!synced)
+              alert(
+                m(msg("Failed to update notifications")),
+                m(
+                  msg(
+                    "The preference was saved on this device. Reconnect to sync push notifications.",
+                  ),
+                ),
+              );
+            return synced;
+          });
       case "mute":
       case "unmute":
         return Actions.setThreadMuted(thread, id === "mute");
@@ -1356,7 +1367,15 @@ function ThreadListRowView(props: ThreadRowData) {
         config?.environment.capabilities.threadProjectFromScratch === true,
       resolve: m,
     });
-    return triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
+    return canOperate
+      ? menu
+      : filterMenu(
+          menu,
+          (id) =>
+            id === "device-mute" ||
+            id === "device-unmute" ||
+            (triageOnly && TRIAGE_ACTION_IDS.has(id)),
+        );
   };
 
   const canSwipe =

@@ -859,6 +859,7 @@ describe("AgentAwarenessRelay", () => {
   const makeMuteRelay = Effect.fnUntraced(function* (
     confirmWithdrawal = true,
     holdCompletion = false,
+    previouslyPublished = true,
   ) {
     const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
     const pulls = yield* Queue.unbounded<void>();
@@ -883,8 +884,8 @@ describe("AgentAwarenessRelay", () => {
       yield* Queue.take(pulls);
       yield* harness.relay.drain;
     });
-    // Publish live work, then mute and let the withdrawal confirm.
-    yield* harness.relay.publishThread(THREAD_ID);
+    // A restarted host has no in-memory record of its previous live publish.
+    if (previouslyPublished) yield* harness.relay.publishThread(THREAD_ID);
     if (holdCompletion) {
       yield* Ref.set(
         harness.currentShell,
@@ -954,20 +955,27 @@ describe("AgentAwarenessRelay", () => {
       }),
   );
 
-  it.effect("clears a stale live card when unmuted before withdrawal confirms", () =>
-    Effect.gen(function* () {
-      const { relay, currentShell, publications, deliverMuteSet } = yield* makeMuteRelay(false);
-      const finishedAt = yield* DateTime.now;
-      yield* TestClock.adjust("1 second");
-      yield* Ref.set(
-        currentShell,
-        shell({ status: "completed", latestRunCompletedAt: finishedAt }),
-      );
-      yield* deliverMuteSet(null, yield* DateTime.now);
-      yield* TestClock.adjust("5 seconds");
-      yield* relay.drain;
-      assert.equal(publications.at(-1)?.state, null);
-    }),
+  it.effect.each([true, false])(
+    "clears a pending withdrawal (prior local publish: %s)",
+    (previouslyPublished) =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications, deliverMuteSet } = yield* makeMuteRelay(
+          false,
+          false,
+          previouslyPublished,
+        );
+        const finishedAt = yield* DateTime.now;
+        yield* TestClock.adjust("1 second");
+        yield* Ref.set(
+          currentShell,
+          shell({ status: "completed", latestRunCompletedAt: finishedAt }),
+        );
+        yield* deliverMuteSet(null, yield* DateTime.now);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.equal(publications.at(-1)?.state, null);
+        assert.equal(publications.length, previouslyPublished ? 2 : 1);
+      }),
   );
 
   it.effect("does not restore a muted completion held across settlement", () =>

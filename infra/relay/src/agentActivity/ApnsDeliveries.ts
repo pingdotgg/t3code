@@ -25,7 +25,12 @@ import {
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
 } from "./agentActivityPayloads.ts";
-import { isMutedForDevice, makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import {
+  isMutedForDevice,
+  makeAggregateState,
+  preferenceReplayBaseline,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
 import * as Apns from "./ApnsClient.ts";
 import {
   ApnsDeliveryJobLiveActivityAggregateMissing,
@@ -88,6 +93,7 @@ type ChosenPushNotificationDelivery = {
 type ChosenDelivery = ChosenLiveActivityDelivery | ChosenPushNotificationDelivery;
 
 export type ApnsDeliveryError =
+  | AgentActivityRows.AgentActivityRowListPersistenceError
   | ApnsDeliveryQueue.ApnsDeliveryQueueError
   | ApnsDeliveryJobVerificationError
   | ApnsDeliveryJobClaimInFlight
@@ -416,6 +422,9 @@ function expectedCurrentToken(input: {
 }
 
 interface SendLiveActivityDeliveryInputBase {
+  readonly mutedThreadKeys?: ReadonlyArray<string> | undefined;
+  readonly restoredThreadKeys?: ReadonlyArray<string> | undefined;
+
   readonly target: LiveActivityDeliveryTarget;
   readonly token: string;
   readonly sourceJobId: string;
@@ -478,6 +487,7 @@ export class ApnsDeliveries extends Context.Service<
       readonly aggregate: RelayAgentActivityAggregateState | null;
       readonly state?: RelayAgentActivityState | null;
       readonly nowMs: number;
+      readonly restoredThreadKeys?: ReadonlyArray<string> | undefined;
       readonly replay?: boolean;
     }) => Effect.Effect<RelayDeliveryResult | null, ApnsDeliveryError>;
     readonly sendLiveActivity: (
@@ -563,36 +573,6 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
-    readonly userId: string;
-    readonly aggregate: RelayAgentActivityAggregateState;
-  }) {
-    return yield* activityRows.listForUser({ userId: input.userId }).pipe(
-      Effect.map((currentStates) => {
-        const currentByThread = new Map(
-          currentStates.map((current) => [
-            `${current.environmentId}\u0000${current.threadId}`,
-            current,
-          ]),
-        );
-        return input.aggregate.activities.every((row) => {
-          const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
-          return (
-            current !== undefined &&
-            current.phase === row.phase &&
-            current.updatedAt === row.updatedAt
-          );
-        });
-      }),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
-          cause,
-          userId: input.userId,
-        }).pipe(Effect.as(false)),
-      ),
-    );
-  });
-
   const notificationStateIsCurrent = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly notification: ApnsNotificationPayload;
@@ -645,7 +625,7 @@ const make = Effect.gen(function* () {
     });
     let deliveryTarget = input.target;
     const now = yield* DateTime.now;
-    const aggregate =
+    let aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
     let alert = input.alert ?? null;
     const recoverTransportError = (cause: Apns.ApnsError) =>
@@ -686,37 +666,68 @@ const make = Effect.gen(function* () {
     }
     deliveryTarget = currentTarget;
     const preferences = parsePreferences(currentTarget.preferences_json);
+    const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
+    const currentKeys = preferences?.mutedThreadKeys ?? [];
+    const queuedKeys = input.mutedThreadKeys ?? [];
+    const selectionChanged =
+      queuedKeys.length !== currentKeys.length ||
+      queuedKeys.some((key) => !currentKeys.includes(key));
+    let alertAggregate = aggregate;
+    if (aggregate !== null) {
+      const states = yield* activityRows.listForUser({ userId: input.target.user_id });
+      const currentRows = aggregate.activities.filter(
+        (row) =>
+          !isMutedForDevice(currentKeys, row) &&
+          states.some(
+            (current) =>
+              current.threadId === row.threadId &&
+              current.environmentId === row.environmentId &&
+              current.phase === row.phase &&
+              current.updatedAt === row.updatedAt,
+          ),
+      );
+      if (
+        selectionChanged &&
+        alert &&
+        currentRows.length &&
+        input.kind === "live_activity_update"
+      ) {
+        // The queued alert may still belong to an unaffected thread. Rebuild the card and
+        // limit the alert to transitions already present in this job.
+        alertAggregate = { ...aggregate, activities: currentRows };
+        aggregate = makeAggregateState({
+          activeStates: states,
+          terminalState: null,
+          mutedThreadKeys: currentKeys,
+          nowMs: now.epochMilliseconds,
+        });
+      } else if (selectionChanged || currentRows.length !== aggregate.activities.length) {
+        aggregate = null;
+      }
+      if (aggregate === null) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "Stale agent activity state skipped.",
+        });
+        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
+    }
     if (alert) {
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
-        !preferences?.notificationsEnabled || !aggregate
+        !preferences?.notificationsEnabled || !alertAggregate
           ? null
           : (alertForAttentionTransition({
               previousAggregate,
-              nextAggregate: aggregate,
+              nextAggregate: alertAggregate,
               preferences,
             }) ??
             alertForNewlyTerminal({
               previousAggregate,
-              nextAggregate: aggregate,
+              nextAggregate: alertAggregate,
               preferences,
               nowMs: now.epochMilliseconds,
               includeUnobserved: true,
             }));
-    }
-    if (
-      aggregate !== null &&
-      (aggregate.activities.some((row) => isMutedForDevice(preferences?.mutedThreadKeys, row)) ||
-        !(yield* aggregateRowsAreCurrent({
-          userId: input.target.user_id,
-          aggregate,
-        })))
-    ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale agent activity state skipped.",
-      });
-      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     // A contentless end must not retire a card that newer work now owns. An
     // end for a device that turned Live Activities off still goes out.
@@ -755,7 +766,7 @@ const make = Effect.gen(function* () {
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
-        aggregate,
+        aggregate: preferenceReplayBaseline(previousAggregate, aggregate, input.restoredThreadKeys),
         deliveredAt: iso,
       });
     } else if (isPermanentApnsTokenFailure(result)) {
@@ -969,6 +980,8 @@ const make = Effect.gen(function* () {
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
+            mutedThreadKeys: payload.mutedThreadKeys,
+            restoredThreadKeys: payload.restoredThreadKeys,
           });
         case "live_activity_end":
           return sendLiveActivity({
@@ -983,6 +996,8 @@ const make = Effect.gen(function* () {
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
+            mutedThreadKeys: payload.mutedThreadKeys,
+            restoredThreadKeys: payload.restoredThreadKeys,
           });
         case "push_notification":
           if (payload.notification === null) {
@@ -1077,6 +1092,8 @@ const make = Effect.gen(function* () {
         bundleId: input.target.bundle_id,
         apsEnvironment: input.target.aps_environment,
         aggregate: delivery.aggregate,
+        mutedThreadKeys: parsePreferences(input.target.preferences_json)?.mutedThreadKeys,
+        restoredThreadKeys: input.restoredThreadKeys,
         alert,
       });
       if (delivery.kind === "live_activity_end" && notification && input.target.push_token) {

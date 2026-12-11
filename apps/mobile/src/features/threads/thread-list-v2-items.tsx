@@ -2,7 +2,7 @@ import { deviceThreadKey, withThreadMute } from "@t3tools/shared/deviceThreadMut
 import { AsyncResult } from "effect/reactivity";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { runtime } from "../../lib/runtime";
-import { updateAgentAwarenessRegistrationPreferences } from "../agent-awareness/remoteRegistration";
+import { refreshDeviceMuteRegistration } from "../agent-awareness/remoteRegistration";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
@@ -1388,7 +1388,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       });
       if (result._tag === "Success") {
         try {
-          await runtime.runPromise(updateAgentAwarenessRegistrationPreferences({}));
+          await runtime.runPromise(refreshDeviceMuteRegistration());
         } catch {
           Dialog.alert(
             gt`Failed to update notifications`,
@@ -1648,7 +1648,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           direct: [...direct, localized(LEGACY_MENU_ACTIONS[0]!)],
           reorder: reorderMenuItems,
           pin: pinMenuItems,
-          secondary: [...titleMenuItems, localized(LEGACY_MENU_ACTIONS[1]!)],
+          secondary: [
+            ...titleMenuItems,
+            ...threadSettingMenuItems,
+            localized(LEGACY_MENU_ACTIONS[1]!),
+          ],
         },
         m,
       );
@@ -2367,8 +2371,34 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       </RowPressable>
     );
 
-  if (props.preview || selectionMode || !canSwipe)
+  if (props.preview || selectionMode)
     return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
+
+  const localActions = threadSettingMenuItems.filter(
+    (action) => action.id === "device-mute" || action.id === "device-unmute",
+  );
+  const availableMenu = canOperateThread
+    ? menuActions
+    : [
+        ...(triageOnly
+          ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+          : []),
+        ...localActions,
+      ];
+  const rowMenu = (close: () => void) =>
+    availableMenu.length ? (
+      <Menu
+        accessibilityLabel={rowAccessibilityLabel}
+        actions={availableMenu}
+        onPressAction={handleMenuAction}
+        shouldOpenOnLongPress
+      >
+        {rowContent(close)}
+      </Menu>
+    ) : (
+      rowContent(close)
+    );
+  if (!canSwipe) return <View style={rowAppearance.swipeContainerStyle}>{rowMenu(() => {})}</View>;
 
   return (
     <View collapsable={false}>
@@ -2394,20 +2424,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         simultaneousWith={props.simultaneousSwipeGesture}
         threadTitle={thread.title}
       >
-        {(close) => (
-          <Menu
-            accessibilityLabel={rowAccessibilityLabel}
-            actions={
-              triageOnly
-                ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-                : menuActions
-            }
-            onPressAction={handleMenuAction}
-            shouldOpenOnLongPress
-          >
-            {rowContent(close)}
-          </Menu>
-        )}
+        {rowMenu}
       </ThreadSwipeable>
     </View>
   );

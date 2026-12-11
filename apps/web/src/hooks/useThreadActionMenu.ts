@@ -294,11 +294,15 @@ export function useThreadActionMenu(input: {
           return;
         case "device-mute":
         case "device-unmute":
-          await setDeviceThreadMuted(
-            threadRef.environmentId,
-            threadRef.threadId,
-            action === "device-mute",
-          );
+          try {
+            await setDeviceThreadMuted(
+              threadRef.environmentId,
+              threadRef.threadId,
+              action === "device-mute",
+            );
+          } catch (error) {
+            failureToast(m(msg("Failed to update notifications")), error);
+          }
           return;
         case "mute":
         case "unmute":

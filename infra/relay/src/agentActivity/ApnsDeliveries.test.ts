@@ -1,3 +1,4 @@
+import { makeAggregateState } from "./agentActivityAggregate.ts";
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
 import { ThreadId } from "@t3tools/contracts";
 import type {
@@ -1058,6 +1059,71 @@ describe("fast completion delivery", () => {
       ).toBe(true);
     }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs, currentTargets: [device] })));
   });
+  it.effect(
+    "filters a queued approval after a mute and discards the old replay after unmute",
+    () => {
+      const queued: SignedApnsDeliveryJob[] = [];
+      const requests: HttpClientRequest.HttpClientRequest[] = [];
+      const other = { ...state, threadId: ThreadId.make("other"), threadTitle: "Other thread" };
+      const waiting = { ...other, phase: "waiting_for_approval" as const };
+      const mutedKeys = [JSON.stringify([state.environmentId, state.threadId])];
+      const snapshot = (states: RelayAgentActivityState[], keys: string[] = []) =>
+        makeAggregateState({
+          activeStates: states,
+          terminalState: null,
+          mutedThreadKeys: keys,
+          nowMs: 0,
+        });
+      const device = { ...target, last_aggregate_json: JSON.stringify(snapshot([state, other])) };
+      return Effect.gen(function* () {
+        const d = yield* ApnsDeliveries.ApnsDeliveries;
+        yield* d.sendForTarget({ target: device, aggregate: snapshot([state, waiting]), nowMs: 0 });
+        device.preferences_json = JSON.stringify({
+          ...JSON.parse(enabledPreferences),
+          mutedThreadKeys: mutedKeys,
+        });
+        yield* d.sendForTarget({
+          target: device,
+          aggregate: snapshot([state, waiting], mutedKeys),
+          nowMs: 0,
+          replay: true,
+          restoredThreadKeys: [],
+        });
+        yield* d.processSignedJob(queued[0]!);
+        expect(requests).toHaveLength(1);
+        const body = requests[0]!.body;
+        if (body._tag === "Uint8Array") {
+          const { aps } = JSON.parse(new TextDecoder().decode(body.body));
+          expect(aps.alert.title).toContain("Other thread");
+          expect(
+            JSON.parse(aps["content-state"].props).activities.map(
+              (row: { threadId: string }) => row.threadId,
+            ),
+          ).toEqual([other.threadId]);
+        } else throw new Error("Expected encoded APNs body");
+        device.preferences_json = enabledPreferences;
+        const result = yield* d.processSignedJob(queued[1]!);
+        expect(result.apnsReason).toContain("Stale");
+        expect(requests).toHaveLength(1);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            attempts: [],
+            config: signingConfig,
+            queuedJobs: queued,
+            currentTargets: [device],
+            activityStates: [state, waiting],
+            execute: (request) =>
+              Effect.sync(() => {
+                requests.push(request);
+                return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+              }),
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("replays a newly visible completion without alerting", () => {
     const queuedJobs: SignedApnsDeliveryJob[] = [];
     const done = {
