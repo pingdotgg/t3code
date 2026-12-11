@@ -17,16 +17,10 @@ export function ComposerBannerDrawer({
   const Chevron = expanded ? ChevronDownIcon : ChevronUpIcon;
 
   return (
-    <ComposerBanner.Attachment className="group/banner relative [--drawer-peek:calc(1.25rem+1rem+1px)]">
+    <ComposerBanner.Attachment className="group/banner relative [--drawer-peek:calc(7px+1rem+1px)]">
       <span className="sr-only" role="alert">
         {expanded ? null : alertText}
       </span>
-      {!expanded && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 overflow-hidden before:absolute before:inset-x-4 before:inset-y-0 before:rounded-t-xl before:bg-neutral-200 after:absolute after:inset-x-0 after:top-2 after:bottom-0 after:rounded-t-xl after:bg-neutral-300 dark:before:bg-[#292929] dark:after:bg-[#363636]"
-        />
-      )}
       <button
         data-chat-composer-collapsed-controls="true"
         type="button"
@@ -34,7 +28,7 @@ export function ComposerBannerDrawer({
         aria-expanded={expanded}
         aria-controls={id}
         onClick={() => setExpanded(!expanded)}
-        className={`absolute left-1/2 z-10 flex w-16 -translate-x-1/2 cursor-pointer justify-center rounded-full ${expanded ? "-top-5 h-7 items-start pt-1" : "top-0 h-5 items-center"} text-muted-foreground opacity-0 transition-opacity group-hover/banner:opacity-100 focus-visible:opacity-100 focus-visible:outline-ring motion-reduce:transition-none [@media(hover:none)]:opacity-100`}
+        className={`absolute left-1/2 z-10 flex w-16 -translate-x-1/2 cursor-pointer justify-center rounded-full text-muted-foreground transition-opacity focus-visible:outline-ring motion-reduce:transition-none ${expanded ? "-top-5 h-7 items-start pt-1 opacity-0 group-hover/banner:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100" : "bottom-[calc(1rem+1px)] h-6 items-end"}`}
       >
         <span className="flex h-3.5 w-11 items-center justify-center rounded-full border border-border bg-card">
           <Chevron className="size-3" />
@@ -47,7 +41,7 @@ export function ComposerBannerDrawer({
         className={`grid transition-[grid-template-rows] duration-250 ease-in-out motion-reduce:transition-none ${expanded ? "grid-rows-[minmax(var(--drawer-peek),1fr)]" : "grid-rows-[minmax(var(--drawer-peek),0fr)]"}`}
       >
         <div
-          className={`min-h-0 overflow-clip [&_[data-slot=composer-banner]>*]:transition-opacity [&_[data-slot=composer-banner]>*]:duration-100 motion-reduce:[&_[data-slot=composer-banner]>*]:transition-none ${expanded ? "" : "invisible"}`}
+          className={`min-h-0 overflow-clip [&_[data-slot=composer-banner]>*]:transition-opacity [&_[data-slot=composer-banner]>*]:duration-100 motion-reduce:[&_[data-slot=composer-banner]>*]:transition-none ${expanded ? "" : "[&_[data-slot=composer-banner]]:before:bg-[var(--composer-drawer-peek,color-mix(in_srgb,var(--chat-composer-glass-surface,var(--card)),var(--foreground)_5%))]! [&_[data-slot=composer-banner]]:before:bg-none! [&_[data-slot=composer-banner]>*]:opacity-0 [&_[data-slot=composer-banner]>*]:delay-150"}`}
         >
           <ComposerBanner.Column>{children}</ComposerBanner.Column>
         </div>
