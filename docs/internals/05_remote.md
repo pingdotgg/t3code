@@ -55,7 +55,8 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   that stops its other tasks, which would leave the launch open to be asked again until it runs.
   Asked again, `orchestration_error` means no answer yet, and any other code is the receiving
   side's answer. A refusal that every retry would repeat must not be reported there as
-  `orchestration_error`. The refusal is stored with the launch, so a restart keeps it. Its thread
+  `orchestration_error`. The refusal is stored with the launch, so a restart keeps it, and the
+  launch is forgotten only after its task has failed with that refusal. Its thread
   is only looked for, by the id the receiving side derives from the link session and the key, for
   as long as an earlier send may still arrive, then followed or stopped.
 - **The linking side reads the receiving side's ids.** It takes the link session from the `sid`
