@@ -9,6 +9,7 @@ import type { ComposerImageAttachment } from "~/composerDraftStore";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentScope } from "~/state/session";
 
+import { ExternalBrowserBanner } from "./ExternalBrowserBanner";
 import { PreviewPanelShell, type PreviewPanelMode } from "./PreviewPanelShell";
 import { PreviewView } from "./PreviewView";
 
@@ -38,6 +39,7 @@ export function PreviewPanel({
   if (!canOperatePreview || !available) {
     return (
       <PreviewPanelShell mode={mode}>
+        <ExternalBrowserBanner threadRef={threadRef} />
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
           <p className="max-w-sm text-sm text-muted-foreground">
             {canOperatePreview
@@ -51,6 +53,7 @@ export function PreviewPanel({
 
   return (
     <PreviewPanelShell mode={mode}>
+      <ExternalBrowserBanner threadRef={threadRef} />
       <PreviewView
         threadRef={threadRef}
         {...(tabId !== undefined ? { tabId } : {})}
