@@ -6997,6 +6997,7 @@
   "2d761e289538592f": "Não foi possível negar o dispositivo",
   "2011a2b6ad6ad620": [["label"], ". Mostrar detalhes"],
   "235efc13ab0959f1": ["Abrir ", ["kind"], " ", ["label"], ": ", ["title"]],
+  "da60b023e109ece8": ["Imagem anexada, ", ["name"], ", ", ["size"], ", ", ["status"]],
   "d8b012879dd4aea8": ["Imagem anexada, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Contexto indisponível, ", ["label"]],
   "e1406cb6c1428090": "Escolha uma data e hora válidas no futuro.",

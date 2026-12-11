@@ -7003,6 +7003,7 @@
   "2d761e289538592f": "No se pudo denegar el dispositivo",
   "2011a2b6ad6ad620": [["label"], ". Mostrar detalles"],
   "235efc13ab0959f1": ["Abrir ", ["kind"], " ", ["label"], ": ", ["title"]],
+  "da60b023e109ece8": ["Imagen adjunta, ", ["name"], ", ", ["size"], ", ", ["status"]],
   "d8b012879dd4aea8": ["Imagen adjunta, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Contexto no disponible, ", ["label"]],
   "e1406cb6c1428090": "Elige una fecha y hora válidas en el futuro.",

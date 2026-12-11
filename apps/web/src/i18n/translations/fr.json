@@ -7047,6 +7047,7 @@
   "2d761e289538592f": "Impossible de refuser l’appareil",
   "2011a2b6ad6ad620": [["label"], ". Afficher les détails"],
   "235efc13ab0959f1": ["Ouvrir ", ["kind"], " ", ["label"], " : ", ["title"]],
+  "da60b023e109ece8": ["Image jointe, ", ["name"], ", ", ["size"], ", ", ["status"]],
   "d8b012879dd4aea8": ["Image jointe, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Contexte indisponible, ", ["label"]],
   "e1406cb6c1428090": "Choisissez une date et une heure valides dans le futur.",
