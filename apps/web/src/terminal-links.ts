@@ -122,13 +122,12 @@ function trimClosingDelimiters(rawValue: string, emphasis: string): string {
   );
   let end = output.length;
   // Walk the suffix in order so mixed wrappers such as `[(url)]` peel from the outside in.
-  for (let close = output.charAt(end - 1); (excess.get(close) ?? 0) > 0;) {
-    excess.set(close, (excess.get(close) ?? 0) - 1);
+  for (let close = output.charAt(end - 1); ; close = output.charAt(end - 1)) {
+    if ((excess.get(close) ?? 0) > 0) excess.set(close, (excess.get(close) ?? 0) - 1);
+    else if (!TRAILING_PUNCTUATION_PATTERN.test(close)) break;
     end -= 1;
-    close = output.charAt(end - 1);
   }
-  // Peeling a closer can expose sentence punctuation, as in `(see https://example.com/docs.)`.
-  const peeled = output.slice(0, end).replace(TRAILING_PUNCTUATION_PATTERN, "");
+  const peeled = output.slice(0, end);
   // It can also expose the closing marks, as in `(**https://example.com**)`, if none went yet.
   return !closesEmphasis && end < output.length && emphasis.length > 0 && peeled.endsWith(emphasis)
     ? trimClosingDelimiters(peeled.slice(0, -emphasis.length), "")
