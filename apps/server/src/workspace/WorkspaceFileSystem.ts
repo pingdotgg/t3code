@@ -300,47 +300,47 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  // Scan the real source once. Dirents let us skip symlinks and avoid a stat
-  // for every file in large folders, including dependency trees.
+  // Let the filesystem decide whether names such as "head" resolve as "HEAD".
+  const gitMarkers = async (folder: string) => {
+    const [head, commondir, objects, refs, dotGit] = await Promise.all(
+      ["HEAD", "commondir", "objects", "refs", ".git"].map((name) =>
+        NodeFSP.lstat(path.join(folder, name)).catch((error: NodeJS.ErrnoException) => {
+          // Any other failure leaves the folder unknown, so the write is refused.
+          if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+          throw error;
+        }),
+      ),
+    );
+    return {
+      repository: Boolean(head && (commondir || (objects && refs))),
+      worktree: dotGit?.isFile(),
+    };
+  };
+
+  // Only inspect candidate directories. Directory entries keep the walk off symlinks.
   const containsRepository = async (root: string) => {
     const pending = [root];
     while (pending.length > 0) {
       const folder = pending.pop()!;
       const entries = await NodeFSP.readdir(folder, { withFileTypes: true });
-      let head = false,
-        common = false,
-        objects = false,
-        refs = false;
+      let possibleHead = false;
       for (const entry of entries) {
         if (isGitMetadataName(entry.name)) return true;
-        if (entry.name === "HEAD") head = true;
-        if (entry.name === "commondir") common = true;
-        if (entry.name === "objects") objects = true;
-        if (entry.name === "refs") refs = true;
+        if (entry.name.toUpperCase() === "HEAD") possibleHead = true;
         if (entry.isDirectory()) pending.push(path.join(folder, entry.name));
       }
-      if (head && (common || (objects && refs))) return true;
+      if (possibleHead && (await gitMarkers(folder)).repository) return true;
     }
     return false;
   };
 
-  // Reject Git folders, including renamed bare repos whose config/hooks can execute; paths must be normalized.
   // Stop at linked worktrees' .git files since worktrees can sit inside bare repos.
   const isInGitFolder = async (absolutePath: string) => {
     if (absolutePath.split(path.sep).some(isGitMetadataName)) return true;
     for (let folder = path.dirname(absolutePath); ; folder = path.dirname(folder)) {
-      const [head, commondir, objects, refs, dotGit] = await Promise.all(
-        ["HEAD", "commondir", "objects", "refs", ".git"].map((name) =>
-          NodeFSP.lstat(path.join(folder, name)).catch((error: NodeJS.ErrnoException) => {
-            // Any other failure leaves the folder unknown, so the write is refused.
-            if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-            throw error;
-          }),
-        ),
-      );
-      // Git recognizes HEAD with commondir or objects/refs as a repository.
-      if (head && (commondir || (objects && refs))) return true;
-      if (dotGit?.isFile() || path.dirname(folder) === folder) return false;
+      const { repository, worktree } = await gitMarkers(folder);
+      if (repository) return true;
+      if (worktree || path.dirname(folder) === folder) return false;
     }
   };
 

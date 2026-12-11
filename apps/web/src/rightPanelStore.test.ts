@@ -592,23 +592,25 @@ describe("rightPanelStore", () => {
     const state = () =>
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     const ids = () => state().surfaces.map((surface) => surface.id);
-    store.openFile(refA, "src/a.ts");
+    store.openFile(refA, "Src/a.ts");
     store.openFile(refA, "src-old.ts");
     store.openFile(refA, "src/lib/b.ts");
     store.openFile(refA, "app/lib/b.ts", undefined, "preview");
 
-    store.renameFileSurfaces(refA, "src", "app");
+    store.applyFileMutation(refA, "C:/repo", "C:/repo/src", "C:/repo/app");
     expect(ids()).toEqual(["file:app/a.ts", "file:src-old.ts", "file:app/lib/b.ts"]);
     expect(state().activeSurfaceId).toBe("file:app/lib/b.ts");
     expect(isPreviewFileSurface(state().surfaces[2]!)).toBe(false);
 
-    store.closeFileSurfaces(refA, "app/lib");
+    store.applyFileMutation(refA, "C:/repo", "C:/repo/APP/Lib", null);
     expect(ids()).toEqual(["file:app/a.ts", "file:src-old.ts", "files"]);
     expect(state().activeSurfaceId).toBe("files");
 
-    store.closeFileSurfaces(refA, "app");
+    store.applyFileMutation(refA, "C:/repo", "C:/repo/app", null);
     expect(ids()).toEqual(["file:src-old.ts", "files"]);
     expect(state().isOpen).toBe(true);
+    store.applyFileMutation(refA, "C:/repo", "C:/repo", "C:/moved");
+    expect(ids()).toEqual([]);
   });
 
   it("keeps hosted and trailing-slash file previews consistently with openFile", () => {

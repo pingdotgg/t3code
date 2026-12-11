@@ -88,11 +88,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import {
-  isHostPath,
-  resolveWorkspaceFilePath,
-  workspaceRelativeFilePath,
-} from "@t3tools/shared/path";
+import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -1354,14 +1350,7 @@ function reconcileWorkspacePanels(origin: ScopedThreadRef, cwd: string, from: st
   const store = useRightPanelStore.getState();
   const source = resolveWorkspaceFilePath(from, cwd);
   const destination = to ? resolveWorkspaceFilePath(to, cwd) : null;
-  const update = (ref: ScopedThreadRef, workspace: string) => {
-    const oldPath = workspaceRelativeFilePath(source, workspace);
-    if (!oldPath || oldPath === ".") return;
-    const newPath = destination && workspaceRelativeFilePath(destination, workspace);
-    if (newPath && newPath !== ".") store.renameFileSurfaces(ref, oldPath, newPath);
-    else store.closeFileSurfaces(ref, oldPath);
-  };
-  update(host, cwd);
+  store.applyFileMutation(host, cwd, source, destination);
   for (const [key, panel] of Object.entries(store.byThreadKey)) {
     if (
       key === scopedThreadKey(host) ||
@@ -1376,7 +1365,7 @@ function reconcileWorkspacePanels(origin: ScopedThreadRef, cwd: string, from: st
     const workspace =
       owner.worktreePath ??
       readProject(scopeProjectRef(ref.environmentId, owner.projectId))?.workspaceRoot;
-    if (workspace) update(ref, workspace);
+    if (workspace) store.applyFileMutation(ref, workspace, source, destination);
   }
 }
 
