@@ -269,17 +269,12 @@ export function ScheduledTaskBranchScreen() {
                       {branch.name}
                     </Text>
                     {subtitle === undefined ? null : (
-                      <Text
-                        fontSize={12}
-                        color={theme.secondary}
-                        numberOfLines={1}
-                        iosRenderer="label"
-                      >
+                      <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
                         {subtitle}
                       </Text>
                     )}
                   </View>
-                  {selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+                  {selected ? <Icon name="checkmark" size={16} color={theme.icon} /> : null}
                 </View>
               </Pressable>
             );

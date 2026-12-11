@@ -39,7 +39,8 @@ export function SettingsScopeNotice({
   eligibleEnvironmentIds,
   inline = false,
 }: {
-  children: string;
+  /** A line above the choices; leave it out when the page already says what to pick. */
+  children?: string;
   /** Renders inside a section instead of as its own page. */
   inline?: boolean;
   target: "environment" | "all" | "project" | "checkout";
@@ -133,7 +134,7 @@ export function SettingsScopeNotice({
           ITEM_ROW_CLASSNAME,
           "flex w-full min-w-0 cursor-pointer items-center gap-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           target === "project" &&
-            "[content-visibility:auto] [contain-intrinsic-block-size:auto_60px]",
+            "[content-visibility:auto] [contain-intrinsic-block-size:auto_44px]",
         )}
         onClick={() => {
           if (targetId)
@@ -151,11 +152,11 @@ export function SettingsScopeNotice({
         }}
       >
         {choice.icon}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{choice.label}</span>
+        <span className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span className="min-w-0 truncate text-sm font-medium">{choice.label}</span>
           {choice.secondary ? (
             <SharedTooltipTrigger
-              render={<span className="block truncate text-xs text-muted-foreground" />}
+              render={<span className="min-w-16 flex-1 truncate text-xs text-muted-foreground" />}
               label={choice.secondary}
             >
               {choice.secondary}
@@ -168,9 +169,11 @@ export function SettingsScopeNotice({
   };
   const notice = (
     <div className="space-y-3">
-      <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
-        {children}
-      </p>
+      {children ? (
+        <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
+          {children}
+        </p>
+      ) : null}
       <div className="space-y-4">
         {choiceGroups.map((group) =>
           group?.displayName ? (

@@ -285,24 +285,31 @@ function definitionLabel(
 const hasDefinitionLabel = (lines: readonly string[], start: number) =>
   definitionLabel(lines, start) !== undefined;
 
-function endsDefinitionRun(line: string) {
+function endsDefinitionRun(line: string, texDelimiters: boolean) {
   // The preview treats display math as a block even when plain Remark would consume its opener.
+  // Only web's renderer reads `\[` as math; mobile's md4c keeps it as a definition destination.
   return (
     BLANK_LINE.test(line) ||
     BLOCK_QUOTE.test(line) ||
     ATX_HEADING.test(line) ||
     THEMATIC_BREAK.test(line) ||
     FENCE_OPEN.test(line) ||
-    DISPLAY_MATH_OPEN.test(line)
+    DISPLAY_MATH_OPEN.test(line) ||
+    (texDelimiters && BRACKET_MATH_OPEN.test(line))
   );
 }
 
-function findTitleEnd(lines: readonly string[], start: number, opener: RegExpExecArray) {
+function findTitleEnd(
+  lines: readonly string[],
+  start: number,
+  opener: RegExpExecArray,
+  texDelimiters: boolean,
+) {
   const closer = opener[1] === "(" ? ")" : opener[1];
   let column = opener[0].length;
   for (let index = start; index < lines.length; index++) {
     const line = lines[index]!;
-    if (endsDefinitionRun(line)) return;
+    if (endsDefinitionRun(line, texDelimiters)) return;
     for (; column < line.length; column++) {
       const char = line[column];
       if (char === closer) return BLANK_LINE.test(line.slice(column + 1)) ? index : undefined;
@@ -312,7 +319,7 @@ function findTitleEnd(lines: readonly string[], start: number, opener: RegExpExe
   }
 }
 
-function readLinkDefinitions(lines: readonly string[], start: number) {
+function readLinkDefinitions(lines: readonly string[], start: number, texDelimiters: boolean) {
   const definitions = new Map<number, { text?: string; end: number; identifier: string }>();
   let chars = lines[start]!.length;
   if (chars >= SHARED_DEFINITIONS_MAX_CHARS) return definitions;
@@ -320,7 +327,7 @@ function readLinkDefinitions(lines: readonly string[], start: number) {
   let capped = false;
   for (; end < lines.length; end++) {
     const line = lines[end]!;
-    if (endsDefinitionRun(line)) break;
+    if (endsDefinitionRun(line, texDelimiters)) break;
     chars += line.length + 1;
     if (chars >= SHARED_DEFINITIONS_MAX_CHARS) {
       capped = true;
@@ -353,7 +360,7 @@ function readLinkDefinitions(lines: readonly string[], start: number) {
     } else {
       const titleStart = definitions.get(start)!.end + 1;
       const opener = LINK_TITLE_START.exec(lines[titleStart]!)!;
-      const titleEnd = findTitleEnd(lines, titleStart, opener);
+      const titleEnd = findTitleEnd(lines, titleStart, opener, texDelimiters);
       if (titleEnd !== undefined && titleEnd >= end) {
         const full = definitionParser.parse(lines.slice(start, titleEnd + 1).join("\n"))
           .children[0];
@@ -992,9 +999,13 @@ export function splitMarkdown(
   text: string,
   targetChars = CHUNK_TARGET_CHARS,
   // Match the renderer: with math off, `$…$` and `\(…\)` are text and their footnotes render.
-  { math = true }: { readonly math?: boolean } = {},
+  // Web renders with remark-math, so it parses HTML flow with math too; mobile's md4c renderer does not.
+  {
+    math = true,
+    mathHtmlBlocks = false,
+  }: { readonly math?: boolean; readonly mathHtmlBlocks?: boolean } = {},
 ): SplitMarkdown {
-  return splitMarkdownBlocks(text, targetChars, undefined, math);
+  return splitMarkdownBlocks(text, targetChars, undefined, math, mathHtmlBlocks);
 }
 
 function splitMarkdownBlocks(
@@ -1002,6 +1013,7 @@ function splitMarkdownBlocks(
   targetChars: number,
   knownLines?: Map<number, FlowLineKind>,
   math = true,
+  mathHtmlBlocks = false,
 ): SplitMarkdown {
   const mayHaveFootnotes = text.includes("[^") && text.includes("]:");
   const chunks: MarkdownChunk[] = [];
@@ -1635,7 +1647,11 @@ function splitMarkdownBlocks(
               if (lineIndex < end) {
                 const flowText = sourceLines.slice(flowStart, end).join("\n");
                 parseBudget -= flowText.length;
-                const flow = flowParser.parse(flowText);
+                // Quoted display math can end before a raw HTML line that plain Remark reads as lazy text.
+                const flow =
+                  mathHtmlBlocks && math
+                    ? parseMarkdownWithMath(flowText)
+                    : flowParser.parse(flowText);
                 for (const node of flow.children) {
                   if (node.type === "html" && node.position) {
                     htmlStarts.add(flowStart + node.position.start.line - 1);
@@ -1683,7 +1699,11 @@ function splitMarkdownBlocks(
               definitionChars < SHARED_DEFINITIONS_MAX_CHARS &&
               hasDefinitionLabel(sourceLines, lineIndex)
             ) {
-              pendingDefinitions = readLinkDefinitions(sourceLines, lineIndex);
+              pendingDefinitions = readLinkDefinitions(
+                sourceLines,
+                lineIndex,
+                math && mathHtmlBlocks,
+              );
               definition = pendingDefinitions.get(lineIndex);
             }
             if (definition) {
