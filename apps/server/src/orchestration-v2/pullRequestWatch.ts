@@ -42,6 +42,12 @@ const isFailedCheck = (check: PullRequestCheck) =>
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
 
+// Hosts spell review states differently ("APPROVED", "approved", "changes_requested").
+function isVerdict(remark: PullRequestComment): boolean {
+  const state = remark.reviewState?.trim().toUpperCase().replaceAll("-", "_");
+  return state === "APPROVED" || state === "CHANGES_REQUESTED";
+}
+
 function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   return (
     remark.author?.login.toLowerCase().replace(/\[bot\]$/, "") === "coderabbitai" &&
@@ -235,11 +241,13 @@ export function evaluatePullRequestWatch(
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  // The agent's own remarks are skipped, except a verdict: when the agent's account reviews a PR
+  // another account opened, that approval or change request is the news the watch waits for.
   const fresh = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      remark.author?.login.toLowerCase() !== own
+      (remark.author?.login.toLowerCase() !== own || isVerdict(remark))
     );
   });
   const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));

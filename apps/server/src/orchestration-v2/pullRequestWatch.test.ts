@@ -704,6 +704,26 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
+  it("reports the agent account's verdict on a PR another account opened", () => {
+    const verdict = (reviewState: string, createdAt: string): PullRequestComment => ({
+      ...remark("agent-user", createdAt, ""),
+      id: `verdict-${reviewState}`,
+      kind: "review",
+      path: null,
+      reviewState,
+    });
+    const comments = [
+      remark("agent-user", "2026-10-02T12:05:00Z", "Fixed in the latest push."),
+      verdict("COMMENTED", "2026-10-02T12:05:00Z"),
+      verdict("APPROVED", "2026-10-02T12:06:00Z"),
+      verdict("changes_requested", "2026-10-02T12:07:00Z"),
+    ];
+    const botAuthored = detail({ author: { login: "bot-user", name: null, avatarUrl: null } });
+    const report = evaluatePullRequestWatch(watch(), botAuthored, comments);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: comments.slice(2) }]);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, botAuthored, comments).changes, []);
+  });
+
   it("keeps other replies and outcomes actionable beside CodeRabbit review progress", () => {
     const bodies = [
       codeRabbitReply("Full review triggered.", "Actions performed"),
