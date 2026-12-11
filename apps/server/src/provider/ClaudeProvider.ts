@@ -325,7 +325,7 @@ export type ClaudeCapabilitiesProbe = {
   readonly usageCheckedAt?: string;
   /** Each settings source's `maxEffortLevel` caps; Claude Code clamps every higher effort. */
   readonly effortCapSources?: ReadonlyArray<ClaudeEffortCapSource>;
-  /** `ANTHROPIC_BASE_URL` in Claude Code's merged settings, so launch and managed settings rank as the CLI ranks them. */
+  /** `ANTHROPIC_BASE_URL` in Claude Code's merged settings (or the launch --settings one when unavailable), so launch and managed settings rank as the CLI ranks them. */
   readonly settingsBaseUrl?: string;
 };
 
@@ -617,7 +617,7 @@ const probeClaudeCapabilities = (
           }),
         });
         const init = await q.initializationResult();
-        return { q, init, graceMs };
+        return { q, init, graceMs, launchBaseUrl: launchAuthEnv.ANTHROPIC_BASE_URL };
       },
       catch: (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "initialize", cause }),
     });
@@ -625,7 +625,7 @@ const probeClaudeCapabilities = (
     Effect.timeout(
       resolveProviderProbeTimeoutMs("claude", CAPABILITIES_PROBE_TIMEOUT_MS, environment),
     ),
-    Effect.flatMap(({ q, init, graceMs }) =>
+    Effect.flatMap(({ q, init, graceMs, launchBaseUrl }) =>
       Effect.gen(function* () {
         // Usage has its own deadline so a slow optional request cannot discard initialization.
         // Only the rate limits are read, so skip the local transcript scan that fills
@@ -665,7 +665,8 @@ const probeClaudeCapabilities = (
         const settings =
           settingsResult && Result.isSuccess(settingsResult) ? settingsResult.success : undefined;
         const effortCapSources = parseClaudeEffortCapSources(settings);
-        const settingsBaseUrl = claudeEffectiveBaseUrl(settings);
+        // Without the CLI's merged settings, the launch endpoint still outranks user files and env.
+        const settingsBaseUrl = settings ? claudeEffectiveBaseUrl(settings) : launchBaseUrl;
         const account = init.account as
           | {
               readonly email?: string;

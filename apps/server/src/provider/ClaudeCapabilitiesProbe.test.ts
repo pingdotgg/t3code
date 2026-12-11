@@ -9,6 +9,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
@@ -136,5 +137,37 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
     assert.notInclude(JSON.stringify(launched?.options), "synthetic-secret");
     assert.notInclude(JSON.stringify(launched?.options), "/evil");
     assert.isFalse(yield* fileSystem.exists(String(launched?.options?.settings)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the launch --settings endpoint when Claude Code cannot report its settings", () =>
+  Effect.gen(function* () {
+    const workspace = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const launchArgs = `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" } })}'`;
+    const settings = yield* decodeClaudeSettings({ binaryPath: "claude", launchArgs });
+    const probeWith = (getSettings: (() => Promise<unknown>) | undefined) => {
+      const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
+        () =>
+          ({
+            initializationResult: () => Promise.resolve({ commands: [] }),
+            usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: () =>
+              Promise.reject(new Error("synthetic")),
+            ...(getSettings ? { getSettings } : {}),
+          }) as unknown as ReturnType<typeof ClaudeSdk.query>,
+      );
+      return probeClaudeCapabilities(settings, { PATH: hostPath, HOME: workspace }, workspace).pipe(
+        Effect.ensuring(Effect.sync(() => query.mockRestore())),
+        Effect.provideService(HostProcess.HomeDirectory, workspace),
+      );
+    };
+
+    const managed = yield* probeWith(() =>
+      Promise.resolve({ effective: { env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:2" } } }),
+    );
+    assert.equal(managed.settingsBaseUrl, "http://127.0.0.1:2");
+    const unavailable = yield* probeWith(undefined);
+    assert.equal(unavailable.settingsBaseUrl, "http://127.0.0.1:1");
+    const rejected = yield* probeWith(() => Promise.reject(new Error("synthetic")));
+    assert.equal(rejected.settingsBaseUrl, "http://127.0.0.1:1");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
