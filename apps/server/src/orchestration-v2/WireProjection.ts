@@ -24,7 +24,6 @@ import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   omitToolOutputImageData,
-  toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import {
@@ -464,11 +463,12 @@ function boundStoredToolResult(
   toolName?: string | null,
   maxBytes = MAX_ON_DEMAND_BYTES,
 ): unknown {
-  const omitted = omitToolOutputImageData(output);
+  // Only image bytes are exempt from the storage limit.
+  const omitted = omitToolOutputImageData(output, "storage");
   const bounded = boundDynamicValue(omitted, maxBytes);
   if (bounded === omitted || typeof bounded !== "string") return output;
   const { isError, ...structuredContent } = compactDynamicToolOutput(output, toolName) ?? {};
-  const images = toolOutputImageBlocks(output);
+  const images = toolOutputImages(output).map((image) => ({ type: "image", ...image }));
   const hasMetadata = Object.keys(structuredContent).length > 0;
   if (!isError && !hasMetadata && images.length === 0) {
     return bounded;
@@ -480,7 +480,8 @@ function boundStoredToolResult(
     content: [block, ...images],
   };
   // The empty text field already accounts for the quotes. Image bytes are served separately.
-  const overhead = Buffer.byteLength(JSON.stringify(omitToolOutputImageData(result))) - 2;
+  const overhead =
+    Buffer.byteLength(JSON.stringify(omitToolOutputImageData(result, "storage"))) - 2;
   block.text = boundJsonText(bounded, maxBytes - overhead);
   return result;
 }

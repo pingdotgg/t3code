@@ -441,10 +441,19 @@ export function mcpToolResultOutput(result: {
   return structuredContent ?? result.content;
 }
 
-export function omitToolOutputImageData(value: unknown): unknown {
+export function omitToolOutputImageData(
+  value: unknown,
+  mode: "storage" | "detail" = "detail",
+): unknown {
   const omit = (block: unknown) => {
     const image = readToolOutputImage(block);
-    return image?.data === undefined ? block : { type: "image", mimeType: image.mimeType };
+    if (image?.data === undefined) return block;
+    if (mode === "storage" && Predicate.isObject(block)) {
+      return Predicate.isObject(block.source)
+        ? { ...block, source: { ...block.source, data: "" } }
+        : { ...block, data: "" };
+    }
+    return { type: "image", mimeType: image.mimeType };
   };
   if (Array.isArray(value)) return value.map(omit);
   if (Predicate.isObject(value) && Array.isArray(value.content)) {
