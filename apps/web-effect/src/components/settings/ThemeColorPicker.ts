@@ -160,6 +160,8 @@ export const ThemeColorPicker = Html.component({
           Popover.Content(h, popover, {
             padding: "none",
             popupClass: "w-72",
+            // Part of the theme editor, which Inspect and the usage spotlight leave alone.
+            popupAttributes: { "data-theme-editor-panel": "" },
             children: [
               h.div
                 .class("flex items-center justify-between border-b border-border/70 px-4 py-3")

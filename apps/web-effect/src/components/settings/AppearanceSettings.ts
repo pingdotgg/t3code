@@ -1,5 +1,6 @@
-import type { View } from "effect/ui";
-import { msg } from "gt-i18n";
+import { Mount, type View } from "effect/ui";
+import { msg, part, plural } from "gt-i18n";
+import { MousePointer2, X } from "lucide";
 import { asText } from "../../i18n/messages.ts";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
@@ -31,7 +32,12 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import type { ThemeAppearance, ThemeColors } from "@t3tools/shared/themePalettes";
+import {
+  THEME_COLOR_ROLES,
+  type ThemeAppearance,
+  type ThemeColorRole,
+  type ThemeColors,
+} from "@t3tools/shared/themePalettes";
 import {
   STANDARD_THEME_PREVIEW_COLORS,
   THEME_PREVIEW_RENDER_SPECS,
@@ -83,16 +89,28 @@ import {
   buttonClass,
   Dialog,
   Input,
+  LucideIcon,
   Menu,
   Settings,
   Skeleton,
   Slider,
   Switch,
+  Tooltip,
 } from "../../ui/index.ts";
 import { ThemeJsonEditor } from "./CoreThemeJsonEditor.ts";
 import { ThemeSearch } from "./CoreThemeSearch.ts";
 import { SidebarRowLayoutSettings } from "./SidebarRowLayoutSettings.ts";
 import { ThemeColorPicker } from "./ThemeColorPicker.ts";
+import {
+  isThemeColorRole,
+  themeEditorRoleLabel,
+  themeRoleUsageRoles,
+} from "./themeEditorFamilies.ts";
+import {
+  InspectThemeColors,
+  RevealThemeColorRow,
+  ShowThemeRoleUsage,
+} from "./themeEditorInspect.ts";
 
 // Port of apps/web/src/components/settings/AppearanceSettingsPanel.tsx, the theme library's mode
 // tiles and theme cards (ThemeSettings.tsx), and TypographySettings.tsx.
@@ -655,7 +673,11 @@ function ThemeImportDialog(
   });
 }
 
-function ThemeEditorDialog(
+/**
+ * apps/web's ThemeEditorPanel: a panel beside the app rather than a modal, so a color's uses can
+ * be spotlit in the app and Inspect can pick a color from it.
+ */
+function ThemeEditorPanel(
   h: CoreFormH,
   m: M,
   state: CoreThemeState,
@@ -665,6 +687,11 @@ function ThemeEditorDialog(
   const colorQuery = dialog.colorQuery ?? "";
   const roles = themeRolesMatching(colorQuery, m);
   const mergeTarget = themeMergeTarget(state, dialog.name, dialog.editingId);
+  const inspecting = dialog.inspecting === true;
+  const selected =
+    dialog.selectedRole !== undefined && isThemeColorRole(dialog.selectedRole)
+      ? dialog.selectedRole
+      : null;
   const appearanceOption = (appearance: ThemeAppearance, label: string) => {
     const lock = themeEditorLock(state, dialog, appearance);
     return {
@@ -674,6 +701,7 @@ function ThemeEditorDialog(
       ...(lock === null ? {} : { description: resolveCopy(m, lock) }),
     };
   };
+  const title = dialog.editingId ? m(msg("Edit theme")) : m(msg("Create theme"));
   const saveLabel =
     dialog.editingId !== null
       ? mergeTarget !== null
@@ -684,115 +712,236 @@ function ThemeEditorDialog(
           ? m(msg("Add light palette"))
           : m(msg("Add dark palette"))
         : m(msg("Create theme"));
-  return Dialog.Root(h, {
-    key: "theme-editor",
-    props: { open: true },
-    onEmit: Dialog.events(h, { onClose: () => CoreFormMessage.ClosedThemeDialog() }),
-    view: (parts) =>
-      Dialog.Content(h, parts, {
-        size: "lg",
-        children: [
-          Dialog.Header(h).children(
-            Dialog.Title(h, parts).children(
-              dialog.editingId ? m(msg("Edit theme")) : m(msg("Create theme")),
-            ),
-            Dialog.Description(h, parts).children(
-              m(msg("Pick the main colors. Every other color follows the standard palette.")),
-            ),
-          ),
-          Dialog.Panel(h).children(
-            h.div.class("flex flex-col gap-4").children(
-              h.div.class("flex flex-wrap items-end gap-3").children(
-                h.label.class("flex min-w-48 flex-1 flex-col gap-1.5 text-xs font-medium").children(
-                  m(msg("Theme name")),
-                  Input(h, {
-                    value: dialog.name,
-                    size: "sm",
-                    onUpdate: (value) => CoreFormMessage.UpdatedThemeEditorName({ value }),
-                  })
-                    .attr("aria-label", m(msg("Theme name")))
-                    .attr(
-                      "placeholder",
-                      dialog.editingId === null ? m(msg("e.g. Rosewood")) : m(msg("Theme name")),
-                    )
-                    .attr("maxlength", "48"),
+  const usageCount = dialog.usageCount ?? 0;
+  const status = inspecting
+    ? m(msg("Select an element · Esc to cancel"))
+    : selected !== null
+      ? m(
+          msg`${{ label: themeEditorRoleLabel(selected, m) }} · ${plural({ count: usageCount }, { one: part`${{ count: usageCount }} use`, other: part`${{ count: usageCount }} uses` })}`,
+        )
+      : m(msg("Select a color below"));
+  return h.div
+    .key("theme-editor")
+    .attr("role", "dialog")
+    .attr("aria-label", title)
+    .attr("data-theme-editor-panel", "")
+    .class(
+      "dialog-glass fixed right-4 bottom-4 z-[110] flex max-h-[min(42rem,calc(100dvh-6rem))] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border text-popover-foreground",
+    )
+    .on(
+      "keydown",
+      ({ key, composing }) =>
+        key === "Escape" && !composing ? CoreFormMessage.ClosedThemeDialog() : undefined,
+      { preventDefault: true },
+    )
+    .children(
+      selected !== null && !inspecting
+        ? h.span
+            .key("usage")
+            .class("hidden")
+            .onMount(
+              ShowThemeRoleUsage({ roles: themeRoleUsageRoles(selected) }).pipe(
+                Mount.map((count) => CoreFormMessage.CountedThemeRoleUsage({ count })),
+              ),
+            )
+        : null,
+      inspecting
+        ? h.span
+            .key("inspect")
+            .class("hidden")
+            .onMount(
+              InspectThemeColors({
+                labels: Object.fromEntries(
+                  THEME_COLOR_ROLES.map((role) => [role, themeEditorRoleLabel(role, m)]),
                 ),
-                h.label.class("flex flex-col gap-1.5 text-xs font-medium").children(
-                  m(msg("Appearance")),
-                  SettingsSelect(h, {
-                    key: "theme-appearance",
-                    label: m(msg("Theme appearance")),
-                    value: dialog.appearance,
-                    options: [
-                      appearanceOption("light", m(msg("Light"))),
-                      appearanceOption("dark", m(msg("Dark"))),
-                    ],
-                    onChange: (appearance) =>
-                      CoreFormMessage.SelectedThemeEditorAppearance({ appearance }),
-                    width: "w-32",
-                  }),
+              }).pipe(
+                Mount.map((event) =>
+                  event._tag === "Picked"
+                    ? CoreFormMessage.PickedInspectedThemeRole({ role: event.role })
+                    : event._tag === "Disarmed"
+                      ? CoreFormMessage.DisarmedThemeInspect()
+                      : CoreFormMessage.CancelledThemeInspect(),
                 ),
               ),
-              ThemeWireframe(h, [{ colors }]),
+            )
+        : null,
+      h.div.class("flex items-center gap-1 border-b border-border/70 px-3 py-2").children(
+        h.div
+          .class("flex min-w-0 flex-1 items-baseline gap-2")
+          .children(
+            h.h2.class("shrink-0 truncate text-sm font-medium").children(title),
+            h.p.class("truncate text-xs text-muted-foreground").children(status),
+          ),
+        Tooltip.Trigger(h, {
+          key: "inspect",
+          label: inspecting
+            ? m(msg("Cancel and clear the selection"))
+            : m(msg("Pick a color from the app")),
+          render: (trigger) =>
+            Button(h, {
+              element: trigger(h.button),
+              size: "xs",
+              variant: inspecting ? "secondary" : "ghost",
+              onPress: CoreFormMessage.PressedInspectThemeColors(),
+            })
+              .attr(
+                "aria-label",
+                inspecting ? m(msg("Cancel inspecting app colors")) : m(msg("Inspect app colors")),
+              )
+              .attr("aria-pressed", inspecting ? "true" : "false")
+              .children(
+                LucideIcon(h, MousePointer2, { size: 14 }),
+                inspecting ? m(msg("Cancel")) : m(msg("Inspect")),
+              ),
+        }),
+        Button(h, {
+          size: "icon-xs",
+          variant: "ghost",
+          onPress: CoreFormMessage.ClosedThemeDialog(),
+        })
+          .attr("aria-label", m(msg("Close the theme editor")))
+          .children(LucideIcon(h, X, { size: 14 })),
+      ),
+      h.div.class("min-h-0 flex-1 overflow-y-auto p-3").children(
+        h.div.class("flex flex-col gap-4").children(
+          h.div.class("flex flex-wrap items-end gap-3").children(
+            h.label.class("flex min-w-48 flex-1 flex-col gap-1.5 text-xs font-medium").children(
+              m(msg("Theme name")),
               Input(h, {
-                value: colorQuery,
+                value: dialog.name,
                 size: "sm",
-                onUpdate: (value) => CoreFormMessage.UpdatedThemeColorFilter({ value }),
+                onUpdate: (value) => CoreFormMessage.UpdatedThemeEditorName({ value }),
               })
-                .attr("aria-label", m(msg("Filter colors")))
-                .attr("placeholder", m(msg("Filter colors")))
-                .on(
-                  "keydown",
-                  ({ key, composing, alt, ctrl, meta, shift }) =>
-                    key === "Escape" &&
-                    colorQuery.length > 0 &&
-                    !composing &&
-                    !(alt || ctrl || meta || shift)
-                      ? CoreFormMessage.UpdatedThemeColorFilter({ value: "" })
-                      : undefined,
-                  { preventDefault: true },
-                ),
-              roles.length === 0
-                ? h.p.class("text-xs text-muted-foreground").children(m(msg("No matches.")))
-                : null,
-              h.div.class("grid gap-2 sm:grid-cols-2").children(
-                roles.map(([role, label]) =>
-                  h.div
-                    .key(role)
-                    .attr("data-theme-color-role", role)
-                    .class("flex items-center gap-2 text-xs text-foreground")
-                    .children(
-                      ThemeColorPicker(h, {
-                        key: `color:${role}`,
-                        props: { label: m(label), value: colors[role], id: `theme-color-${role}` },
-                        onEmit: ({ value }) =>
-                          CoreFormMessage.UpdatedThemeEditorColor({ role, value }),
-                      }),
-                      h.span.class("min-w-0 flex-1 truncate").children(m(label)),
-                      h.code.class("text-[11px] text-muted-foreground").children(colors[role]),
-                    ),
-                ),
-              ),
-              dialog.error
-                ? Alert(h, { variant: "error", size: "sm" }).children(resolveCopy(m, dialog.error))
-                : null,
+                .attr("aria-label", m(msg("Theme name")))
+                .attr(
+                  "placeholder",
+                  dialog.editingId === null ? m(msg("e.g. Rosewood")) : m(msg("Theme name")),
+                )
+                .attr("maxlength", "48"),
+            ),
+            h.label.class("flex flex-col gap-1.5 text-xs font-medium").children(
+              m(msg("Appearance")),
+              SettingsSelect(h, {
+                key: "theme-appearance",
+                label: m(msg("Theme appearance")),
+                value: dialog.appearance,
+                options: [
+                  appearanceOption("light", m(msg("Light"))),
+                  appearanceOption("dark", m(msg("Dark"))),
+                ],
+                onChange: (appearance) =>
+                  CoreFormMessage.SelectedThemeEditorAppearance({ appearance }),
+                width: "w-32",
+              }),
             ),
           ),
-          Dialog.Footer(h).children(
-            Button(h, {
-              variant: "outline",
-              size: "sm",
-              onPress: CoreFormMessage.ClosedThemeDialog(),
-            }).children(m(msg("Cancel"))),
-            Button(h, {
-              size: "sm",
-              disabled: dialog.name.trim() === "",
-              onPress: CoreFormMessage.PressedSaveTheme(),
-            }).children(saveLabel),
+          ThemeWireframe(h, [{ colors }]),
+          Input(h, {
+            value: colorQuery,
+            size: "sm",
+            onUpdate: (value) => CoreFormMessage.UpdatedThemeColorFilter({ value }),
+          })
+            .attr("aria-label", m(msg("Filter colors")))
+            .attr("placeholder", m(msg("Filter colors")))
+            .on(
+              "keydown",
+              ({ key, composing, alt, ctrl, meta, shift }) =>
+                key === "Escape" &&
+                colorQuery.length > 0 &&
+                !composing &&
+                !(alt || ctrl || meta || shift)
+                  ? CoreFormMessage.UpdatedThemeColorFilter({ value: "" })
+                  : undefined,
+              { preventDefault: true },
+            ),
+          roles.length === 0
+            ? h.p.class("text-xs text-muted-foreground").children(m(msg("No matches.")))
+            : null,
+          h.div.class("grid gap-1").children(
+            roles.map(([role, label]) =>
+              ThemeColorRow(h, m, {
+                role,
+                label: m(label),
+                value: colors[role],
+                selected: selected === role,
+                reveal: selected === role ? (dialog.picks ?? 0) : 0,
+              }),
+            ),
           ),
-        ],
+          dialog.error
+            ? Alert(h, { variant: "error", size: "sm" }).children(resolveCopy(m, dialog.error))
+            : null,
+        ),
+      ),
+      h.div
+        .class("flex items-center justify-end gap-2 border-t border-border/70 px-3 py-2")
+        .children(
+          Button(h, {
+            variant: "ghost",
+            size: "sm",
+            onPress: CoreFormMessage.ClosedThemeDialog(),
+          }).children(m(msg("Cancel"))),
+          Button(h, {
+            size: "sm",
+            disabled: dialog.name.trim() === "",
+            onPress: CoreFormMessage.PressedSaveTheme(),
+          }).children(saveLabel),
+        ),
+    );
+}
+
+/** apps/web's ThemeColorField: the color's name toggles its usage spotlight beside its swatch. */
+function ThemeColorRow(
+  h: CoreFormH,
+  m: M,
+  row: {
+    readonly role: ThemeColorRole;
+    readonly label: string;
+    readonly value: string;
+    readonly selected: boolean;
+    /** Above zero, the pick that scrolls this row into view. */
+    readonly reveal: number;
+  },
+) {
+  const { role, label, selected } = row;
+  return h.div
+    .key(role)
+    .attr("data-theme-color-role", role)
+    .class(
+      "flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 transition-[background-color,box-shadow]",
+      selected ? "bg-accent/60 inset-ring inset-ring-ring" : "",
+    )
+    .children(
+      row.reveal > 0
+        ? h.span.key(`reveal:${row.reveal}`).class("hidden").onMount(RevealThemeColorRow({ role }))
+        : null,
+      Tooltip.Trigger(h, {
+        key: `usage:${role}`,
+        label: selected
+          ? m(msg`Hide where ${{ label }} is used`)
+          : m(msg`Show where ${{ label }} is used`),
+        render: (trigger) =>
+          trigger(h.button.attr("type", "button"))
+            .attr(
+              "aria-label",
+              selected ? m(msg`Hide ${{ label }} usage`) : m(msg`Show ${{ label }} usage`),
+            )
+            .attr("aria-pressed", selected ? "true" : "false")
+            .class(
+              "flex min-w-0 flex-1 cursor-pointer items-center rounded-md text-left text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            )
+            .on("click", () => CoreFormMessage.ToggledThemeRoleUsage({ role }))
+            .children(h.span.class("min-w-0 flex-1 truncate").children(label)),
       }),
-  });
+      h.div.class("ml-auto flex shrink-0 items-center gap-2").children(
+        ThemeColorPicker(h, {
+          key: `color:${role}`,
+          props: { label, value: row.value, id: `theme-color-${role}` },
+          onEmit: ({ value }) => CoreFormMessage.UpdatedThemeEditorColor({ role, value }),
+        }),
+        h.code.class("text-[11px] text-muted-foreground").children(row.value),
+      ),
+    );
 }
 
 function RemoveThemeDialog(h: CoreFormH, m: M, label: string) {
@@ -957,7 +1106,7 @@ function ThemeLibrary(h: CoreFormH, { m, model, theme: state }: CoreFormContext)
           )
         : null,
       model.themeDialog?._tag === "Editor"
-        ? ThemeEditorDialog(h, m, state, model.themeDialog)
+        ? ThemeEditorPanel(h, m, state, model.themeDialog)
         : null,
       removing ? RemoveThemeDialog(h, m, removing.label) : null,
     );

@@ -48,6 +48,7 @@ import {
   NotificationPermission,
 } from "../../domain/settings/CoreSettingsDomain.ts";
 import { parseThemeFiles } from "./CoreThemeImport.ts";
+import { editableThemeRoleFor, isThemeColorRole } from "./themeEditorFamilies.ts";
 import { formatBytes } from "./DataFormat.ts";
 import {
   CoreAppearanceMode,
@@ -157,6 +158,14 @@ export const CoreThemeDialog = Schema.Union([
     syntax: Schema.optionalKey(CoreThemeSyntax),
     /** The "Filter colors" field's text. */
     colorQuery: Schema.optionalKey(Schema.String),
+    /** The color whose uses the app spotlights, as apps/web's selected role. */
+    selectedRole: Schema.optionalKey(Schema.String),
+    /** How many places the spotlight found, once it has looked. */
+    usageCount: Schema.optionalKey(Schema.Number),
+    /** Inspect is armed: the next press in the app picks the color under it. */
+    inspecting: Schema.optionalKey(Schema.Boolean),
+    /** Counts picks, so each one scrolls its row into view once. */
+    picks: Schema.optionalKey(Schema.Number),
     error: Schema.NullOr(Schema.String),
   }),
 ]);
@@ -238,6 +247,12 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
   SelectedThemeEditorAppearance: { appearance: Schema.Literals(["light", "dark"]) },
   UpdatedThemeEditorColor: { role: Schema.String, value: Schema.String },
   UpdatedThemeColorFilter: { value: Schema.String },
+  ToggledThemeRoleUsage: { role: Schema.String },
+  CountedThemeRoleUsage: { count: Schema.Number },
+  PressedInspectThemeColors: {},
+  PickedInspectedThemeRole: { role: Schema.String },
+  DisarmedThemeInspect: {},
+  CancelledThemeInspect: {},
   PressedSaveTheme: {},
   ClosedThemeDialog: {},
   PressedRemoveTheme: { id: Schema.String },
@@ -491,6 +506,19 @@ function editorColorsFor(
 }
 
 /** The draft shown in `appearance`, the colors of the one it leaves kept. */
+/** apps/web clearInspectorSelection: Inspect off and nothing spotlit. */
+const withoutInspection = ({
+  inspecting: _inspecting,
+  selectedRole: _role,
+  usageCount: _count,
+  ...dialog
+}: ThemeEditor): ThemeEditor => dialog;
+
+const inEditor =
+  (edit: (dialog: ThemeEditor) => ThemeEditor) =>
+  (dialog: CoreThemeDialog | null): CoreThemeDialog | null =>
+    dialog?._tag === "Editor" ? edit(dialog) : dialog;
+
 function withEditorAppearance(
   dialog: ThemeEditor,
   editing: CoreThemeDefinition | null,
@@ -1178,6 +1206,42 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             themeDialog: (dialog) =>
               dialog?._tag === "Editor" ? { ...dialog, colorQuery: value } : dialog,
           }),
+        ToggledThemeRoleUsage: ($, { role }) =>
+          $.evolve({
+            themeDialog: inEditor((dialog) => {
+              const { selectedRole, usageCount: _count, ...rest } = dialog;
+              return selectedRole === role ? rest : { ...rest, selectedRole: role };
+            }),
+          }),
+        CountedThemeRoleUsage: ($, { count }) =>
+          $.evolve({
+            themeDialog: inEditor((dialog) =>
+              dialog.selectedRole === undefined ? dialog : { ...dialog, usageCount: count },
+            ),
+          }),
+        PressedInspectThemeColors: ($) =>
+          $.evolve({
+            themeDialog: inEditor((dialog) =>
+              dialog.inspecting === true
+                ? withoutInspection(dialog)
+                : { ...dialog, inspecting: true },
+            ),
+          }),
+        // apps/web selectThemeRole: the editor's row for the picked color, revealed.
+        PickedInspectedThemeRole: ($, { role }) =>
+          $.evolve({
+            themeDialog: inEditor((dialog) => {
+              const { usageCount: _count, colorQuery: _query, ...rest } = dialog;
+              return {
+                ...rest,
+                selectedRole: isThemeColorRole(role) ? (editableThemeRoleFor(role) ?? role) : role,
+                picks: (dialog.picks ?? 0) + 1,
+              };
+            }),
+          }),
+        DisarmedThemeInspect: ($) =>
+          $.evolve({ themeDialog: inEditor(({ inspecting: _inspecting, ...dialog }) => dialog) }),
+        CancelledThemeInspect: ($) => $.evolve({ themeDialog: inEditor(withoutInspection) }),
         PressedSaveTheme: ($) => {
           const dialog = $.model.themeDialog;
           const state = loaded($.queries.theme);
