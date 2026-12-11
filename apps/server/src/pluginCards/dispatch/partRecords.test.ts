@@ -11,6 +11,7 @@ import * as ProcessRunner from "../../processRunner.ts";
 import type { DispatchLiveInitiative } from "./liveRegistry.ts";
 import {
   partWorktree,
+  readPairSummary,
   readSpecPhases,
   readSpendCeiling,
   readWorktreeBranch,
@@ -254,6 +255,178 @@ it.layer(NodeServices.layer)("dispatch part records", (it) => {
         assert.strictEqual(yield* read("alpha"), 4);
       }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
     }),
+  );
+
+  it.effect("reports both named sessions with their own model and incarnation count", () =>
+    Effect.gen(function* () {
+      const { root, record, write } = yield* files;
+      yield* write(
+        record,
+        JSON.stringify({
+          state: "running",
+          closed_at: "2026-11-20T00:00:00Z",
+          spend_ceiling_usd: 25,
+          roles: {
+            driver: { session_id: "driver-session", model: "", incarnation: 1 },
+            supervisor: { session_id: "supervisor-session", model: "opus", incarnation: 52 },
+          },
+        }),
+      );
+
+      assert.deepStrictEqual(yield* readPairSummary(root, "alpha"), {
+        ceilingUsd: 25,
+        open: true,
+        seats: [
+          {
+            role: "driver",
+            model: null,
+            incarnations: 1,
+            open: true,
+            sessionId: "driver-session",
+          },
+          {
+            role: "supervisor",
+            model: "opus",
+            incarnations: 52,
+            open: true,
+            sessionId: "supervisor-session",
+          },
+        ],
+      });
+    }),
+  );
+
+  it.effect.each([
+    ["an explicit closed state", { state: "closed", closed_at: "" }, false],
+    ["an empty state present", { state: "", closed_at: "2026-11-20T00:00:00Z" }, true],
+    ["a legacy close timestamp", { closed_at: "2026-11-20T00:00:00Z" }, false],
+    ["an empty legacy timestamp", { closed_at: "" }, true],
+    ["no legacy timestamp", {}, true],
+  ] as const)("reads pair and seat openness with %s", ([, fields, open]) =>
+    Effect.gen(function* () {
+      const { root, record, write } = yield* files;
+      yield* write(
+        record,
+        JSON.stringify({ ...fields, roles: { supervisor: { session_id: "session" } } }),
+      );
+      assert.deepStrictEqual(yield* readPairSummary(root, "alpha"), {
+        ceilingUsd: null,
+        open,
+        seats: [{ role: "supervisor", model: null, incarnations: 1, open, sessionId: "session" }],
+      });
+    }),
+  );
+
+  it.effect.each([
+    ["missing", {}, 1],
+    ["null", { incarnation: null }, 1],
+    ["zero", { incarnation: 0 }, 1],
+    ["negative", { incarnation: -1 }, 1],
+    ["one past the minimum", { incarnation: 2 }, 2],
+    ["large", { incarnation: 53 }, 53],
+    ["malformed", { incarnation: "52" }, 1],
+  ] as const)("reads a model-only seat with a %s incarnation", ([, fields, incarnations]) =>
+    Effect.gen(function* () {
+      const { root, record, write } = yield* files;
+      yield* write(
+        record,
+        JSON.stringify({ roles: { driver: { ...fields, session_id: "", model: "sonnet" } } }),
+      );
+      assert.deepStrictEqual(yield* readPairSummary(root, "alpha"), {
+        ceilingUsd: null,
+        open: true,
+        seats: [{ role: "driver", model: "sonnet", incarnations, open: true, sessionId: null }],
+      });
+    }),
+  );
+
+  it.effect.each([
+    ["missing roles", {}],
+    ["null roles", { roles: null }],
+    ["missing and null seats", { roles: { supervisor: null } }],
+    ["empty identifiers", { roles: { driver: { session_id: "", model: "", incarnation: 3 } } }],
+    ["null identifiers", { roles: { driver: { session_id: null, model: null } } }],
+  ] as const)("reports no seats for %s", ([, fields]) =>
+    Effect.gen(function* () {
+      const { root, record, write } = yield* files;
+      yield* write(record, JSON.stringify(fields));
+      assert.deepStrictEqual(yield* readPairSummary(root, "alpha"), {
+        ceilingUsd: null,
+        open: true,
+        seats: [],
+      });
+    }),
+  );
+
+  it.effect("ignores malformed seat metadata while preserving a readable seat and ceiling", () =>
+    Effect.gen(function* () {
+      const { root, record, write } = yield* files;
+      yield* write(
+        record,
+        JSON.stringify({
+          spend_ceiling_usd: 12.5,
+          roles: { driver: false, supervisor: { session_id: "session", model: 7 } },
+        }),
+      );
+      assert.deepStrictEqual(yield* readPairSummary(root, "alpha"), {
+        ceilingUsd: 12.5,
+        open: true,
+        seats: [
+          { role: "supervisor", model: null, incarnations: 1, open: true, sessionId: "session" },
+        ],
+      });
+      assert.strictEqual(yield* readSpendCeiling(root, "alpha"), 12.5);
+    }),
+  );
+
+  it.effect("returns null for a missing pair record without warning", () =>
+    Effect.gen(function* () {
+      const { root } = yield* files;
+      const warnings: Array<unknown> = [];
+      const logger = Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") warnings.push(message);
+      });
+      const summary = yield* readPairSummary(root, "alpha").pipe(
+        Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+      );
+      assert.strictEqual(summary, null);
+      assert.deepStrictEqual(warnings, []);
+    }),
+  );
+
+  it.effect.each(["empty JSON", "malformed JSON", "a non-object record", "a directory"] as const)(
+    "returns null for %s and warns once across readers before recovering",
+    (kind) =>
+      Effect.gen(function* () {
+        const { fs, root, record, write } = yield* files;
+        if (kind === "a directory") yield* fs.makeDirectory(record, { recursive: true });
+        else
+          yield* write(record, kind === "empty JSON" ? "" : kind === "malformed JSON" ? "{" : "42");
+        const warnings: Array<unknown> = [];
+        const logger = Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") warnings.push(message);
+        });
+        yield* Effect.gen(function* () {
+          assert.deepStrictEqual(
+            yield* Effect.all([readPairSummary(root, "alpha"), readSpendCeiling(root, "alpha")], {
+              concurrency: "unbounded",
+            }),
+            [null, null],
+          );
+          assert.strictEqual(yield* readPairSummary(root, "alpha"), null);
+          assert.deepStrictEqual(warnings, [
+            ["dispatch pair record is unreadable", { path: record }],
+          ]);
+
+          if (kind === "a directory") yield* fs.remove(record, { recursive: true });
+          yield* write(record, '{"spend_ceiling_usd":0}');
+          assert.deepStrictEqual(yield* readPairSummary(root, "alpha"), {
+            ceilingUsd: null,
+            open: true,
+            seats: [],
+          });
+        }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+      }),
   );
 
   it.effect.each(["conventional", "explicit"] as const)(

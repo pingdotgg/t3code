@@ -7,10 +7,47 @@ import * as Schema from "effect/Schema";
 import { runLocalJson } from "../sources/shared/runLocal.ts";
 import type { DispatchLiveInitiative } from "./liveRegistry.ts";
 
+// Older readers accepted the ceiling independently of any seat metadata.
+const optionalPairField = <S extends Schema.Constraint>(schema: S) =>
+  Schema.optionalKey(
+    Schema.NullOr(schema).pipe(Schema.catchDecoding(() => Effect.succeedSome(null))),
+  );
+
+const PairRoleRecord = Schema.Struct({
+  session_id: optionalPairField(Schema.String),
+  model: optionalPairField(Schema.String),
+  incarnation: optionalPairField(Schema.Finite),
+});
 const decodePairRecord = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ spend_ceiling_usd: Schema.optionalKey(Schema.Unknown) })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      spend_ceiling_usd: Schema.optionalKey(Schema.Unknown),
+      state: optionalPairField(Schema.String),
+      closed_at: optionalPairField(Schema.String),
+      roles: optionalPairField(
+        Schema.Struct({
+          driver: optionalPairField(PairRoleRecord),
+          supervisor: optionalPairField(PairRoleRecord),
+        }),
+      ),
+    }),
+  ),
 );
 const unreadablePairRecords = new Set<string>();
+
+export interface PairSeat {
+  readonly role: "driver" | "supervisor";
+  readonly model: string | null;
+  readonly incarnations: number;
+  readonly open: boolean;
+  readonly sessionId: string | null;
+}
+
+export interface PairSummary {
+  readonly ceilingUsd: number | null;
+  readonly open: boolean;
+  readonly seats: ReadonlyArray<PairSeat>;
+}
 
 const SpecPhases = Schema.Array(
   Schema.Struct({
@@ -76,10 +113,10 @@ export const readWorktreeBranch = Effect.fn("DispatchReader.readWorktreeBranch")
   Effect.orElseSucceed(() => null),
 );
 
-export const readSpendCeiling = Effect.fn("DispatchReader.readSpendCeiling")(function* (
+export const readPairSummary = Effect.fn("DispatchReader.readPairSummary")(function* (
   initiativesRoot: string,
   slug: string,
-) {
+): Effect.fn.Return<PairSummary | null, never, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(initiativesRoot, ".pairs", slug, "record.json");
@@ -97,8 +134,30 @@ export const readSpendCeiling = Effect.fn("DispatchReader.readSpendCeiling")(fun
     }
     return null;
   }
-  const ceiling = record.value.spend_ceiling_usd;
-  return typeof ceiling === "number" && Number.isFinite(ceiling) && ceiling > 0 ? ceiling : null;
+  const { spend_ceiling_usd: ceiling, state, closed_at: closedAt, roles } = record.value;
+  const open = state == null ? !closedAt : state !== "closed";
+  const seats: Array<PairSeat> = [];
+  for (const role of ["driver", "supervisor"] as const) {
+    const seat = roles?.[role];
+    const sessionId = seat?.session_id || null;
+    const model = seat?.model || null;
+    if (sessionId === null && model === null) continue;
+    seats.push({ role, model, incarnations: Math.max(1, seat?.incarnation ?? 0), open, sessionId });
+  }
+  return {
+    ceilingUsd:
+      typeof ceiling === "number" && Number.isFinite(ceiling) && ceiling > 0 ? ceiling : null,
+    open,
+    seats,
+  };
+});
+
+export const readSpendCeiling = Effect.fn("DispatchReader.readSpendCeiling")(function* (
+  initiativesRoot: string,
+  slug: string,
+) {
+  const pair = yield* readPairSummary(initiativesRoot, slug);
+  return pair?.ceilingUsd ?? null;
 });
 
 export const readSpecPhases = Effect.fn("DispatchReader.readSpecPhases")(function* (
