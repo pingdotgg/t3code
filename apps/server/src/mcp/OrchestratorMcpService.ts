@@ -538,14 +538,15 @@ function providerConstraints(
     constraints.push("No V2 provider adapter is registered.");
   }
   if (provider === undefined) return constraints;
-  if (!isProviderAvailable(provider)) {
+  const available = isProviderAvailable(provider);
+  if (!available) {
     constraints.push(provider.unavailableReason ?? "Provider driver is unavailable.");
   }
   if (!provider.enabled) {
     constraints.push("Provider instance is disabled.");
-    // Disabled snapshots contain placeholders for installation, health, and auth.
-    return constraints;
   }
+  // Disabled and unavailable snapshots contain placeholders for installation, health, and auth.
+  if (!available || !provider.enabled) return constraints;
   if (!provider.installed) constraints.push("Provider executable is not installed.");
   if (provider.status === "error" || provider.status === "disabled") {
     constraints.push(provider.message ?? `Provider status is ${provider.status}.`);
