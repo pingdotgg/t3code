@@ -412,6 +412,14 @@ describe("local placement decisions", () => {
       decideProfile(book, { ...input, providers: [reading(t0 + 60_000)], now: t0 + 60_001 })?.next,
     ).toEqual(david);
     expect(placementLimitedUntil(book, david, t0 + 60_001)).toBeNull();
+
+    // Every sweep records the failed thread's refusal again; a reading already ended it.
+    recordPlacementLimit(book, david, t0, t0 + 30 * 24 * 3_600_000);
+    expect(
+      decideProfile(book, { ...input, providers: [reading(t0 - 1)], now: t0 + 120_000 })?.next,
+    ).toEqual(david);
+    recordPlacementLimit(book, david, t0 + 180_000, t0 + 30 * 24 * 3_600_000);
+    expect(placementLimitedUntil(book, david, t0 + 180_001)).not.toBeNull();
   });
 
   it("skips an account a linked environment reports spent, until its reset", () => {
