@@ -144,12 +144,7 @@ function NoteCaptureUnavailable({ environmentLabel }: { environmentLabel: string
                 again.
               </T>
             ) : (
-              gt(
-                "Notes cannot be saved to {environment} right now. Reconnect it, then try again.",
-                {
-                  environment: environmentLabel,
-                },
-              )
+              gt`Notes cannot be saved to ${{ environment: environmentLabel }} right now. Reconnect it, then try again.`
             )}
           </DialogDescription>
         </DialogHeader>
@@ -253,13 +248,13 @@ function NoteCaptureForm({
     let error: string | null = null;
     for (const file of incoming) {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-        error = gt("This connection cannot upload attachments.");
+        error = gt`This connection cannot upload attachments.`;
       } else if (fileLimit === null) {
-        error = gt("This server does not support file attachments.");
+        error = gt`This server does not support file attachments.`;
       } else if (stagedFiles.current.size + accepted.length >= NOTE_MAX_FILES) {
-        error = gt("A note can have up to {max} files.", { max: NOTE_MAX_FILES });
+        error = gt`A note can have up to ${{ max: NOTE_MAX_FILES }} files.`;
       } else if (file.size <= 0) {
-        error = gt("''{name}'' is empty or could not be read.", { name: file.name });
+        error = gt`'${{ name: file.name }}' is empty or could not be read.`;
       } else if (file.size > fileLimit) {
         error = fileAttachmentTooLargeMessage(file.name, fileLimit, m);
       } else {
@@ -296,7 +291,7 @@ function NoteCaptureForm({
     setFileError(null);
   };
 
-  const fileFolderError = () => setFileError(gt("Folders cannot be attached to a note."));
+  const fileFolderError = () => setFileError(gt`Folders cannot be attached to a note.`);
   const dropHandlers = () =>
     makeWorkspaceFileDropHandlers({ setDragActive, addFiles, addFolders: fileFolderError });
 
@@ -307,7 +302,7 @@ function NoteCaptureForm({
     setSaveError(null);
     const controller = new AbortController();
     const deadline = setTimeout(
-      () => controller.abort(new Error(gt("The server did not answer."))),
+      () => controller.abort(new Error(gt`The server did not answer.`)),
       SAVE_TIMEOUT_MS,
     );
     const outcome = await runNoteSave({
@@ -357,12 +352,12 @@ function NoteCaptureForm({
     if (outcome.kind === "failed") {
       saveInFlight.current = false;
       attempt.current = outcome.attempt;
-      setSaveError(readableFailure(outcome.error, gt("The note could not be saved.")));
+      setSaveError(readableFailure(outcome.error, gt`The note could not be saved.`));
       setSaving(false);
       return;
     }
     refreshIssueLists(environmentId);
-    toastManager.add({ type: "success", title: gt("Note saved") });
+    toastManager.add({ type: "success", title: gt`Note saved` });
     closeNoteCapture();
   };
 
@@ -373,7 +368,7 @@ function NoteCaptureForm({
       return;
     }
     const confirmation = requestConfirmDialog(
-      gt("Discard this note?\nWhat you wrote and any attached files will be lost."),
+      gt`Discard this note?\nWhat you wrote and any attached files will be lost.`,
       { variant: "destructive" },
     );
     if (!confirmation) {
@@ -516,7 +511,7 @@ function NoteCaptureForm({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={gt("Attach files")}
+                  aria-label={gt`Attach files`}
                   onClick={() => fileInput.current?.click()}
                 >
                   <PaperclipIcon aria-hidden />

@@ -22,7 +22,7 @@ export function PairTimelineSlot(props: {
   if (found === null || found.role !== "planner") return null;
   const { pair } = found;
   const unreadable = snapshot !== null && snapshot.status !== "ready";
-  const staleText = gt("Dispatch can't be read right now. Showing what it last reported.");
+  const staleText = gt`Dispatch can't be read right now. Showing what it last reported.`;
 
   return (
     <div className="chat-content-lane">
@@ -30,9 +30,7 @@ export function PairTimelineSlot(props: {
         <PairStartCard environmentId={environmentId} plannerThreadId={threadId} pair={pair} />
       ) : pair.lifecycle === "declined" ? (
         <p data-pair-declined="" className="px-1 py-1.5 text-xs text-muted-foreground">
-          {gt("The {initiative} pair isn't running from this chat.", {
-            initiative: pair.initiative,
-          })}
+          {gt`The ${{ initiative: pair.initiative }} pair isn't running from this chat.`}
         </p>
       ) : (
         <PairCard environmentId={environmentId} pair={pair} />

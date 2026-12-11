@@ -6,7 +6,10 @@ import {
 import type { PluginRunRole, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import type { ThreadFeedActivity, ThreadFeedEntry } from "../../lib/threadActivity";
+import type {
+  ThreadFeedActivity,
+  ThreadFeedEntry,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 
 export type RunActionFailure =
   | "interrupted"

@@ -57,7 +57,7 @@ function SuggestProjectActionsSetting() {
   const { target, targets } = useSettingsScope();
   const canWriteSettings = useScopedSettingsWriteAllowed();
   const updateSettings = useUpdateScopedSettings();
-  const title = gt("Suggest actions");
+  const title = gt`Suggest actions`;
   const defaultValue = DEFAULT_SERVER_SETTINGS.suggestProjectActions;
   const checked = target?.settings.suggestProjectActions ?? defaultValue;
   const differsFromDefault = targets.some(
@@ -69,13 +69,11 @@ function SuggestProjectActionsSetting() {
       serverScoped
       settingKeys={["suggestProjectActions"]}
       title={title}
-      description={gt(
-        "When a project has no actions, read its scripts with the text generation model and add a few. You can edit or remove them.",
-      )}
+      description={gt`When a project has no actions, read its scripts with the text generation model and add a few. You can edit or remove them.`}
       resetAction={
         differsFromDefault ? (
           <SettingResetButton
-            ariaLabel={gt("Reset Suggest actions to default")}
+            ariaLabel={gt`Reset Suggest actions to default`}
             onClick={() => updateSettings({ suggestProjectActions: defaultValue })}
           />
         ) : null

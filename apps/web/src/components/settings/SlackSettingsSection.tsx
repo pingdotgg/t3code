@@ -47,17 +47,15 @@ export function SlackSettingsSection({ environmentId }: { readonly environmentId
   };
 
   return (
-    <SettingsSection id={searchableSetting("slack").id} title={gt("Slack")}>
+    <SettingsSection id={searchableSetting("slack").id} title={gt`Slack`}>
       <SettingsRow
-        title={gt("Connection")}
-        description={gt(
-          "RuCode reads Slack, read-only, through the MCP gateway CLI on the server's machine, using that CLI's login.",
-        )}
+        title={gt`Connection`}
+        description={gt`RuCode reads Slack, read-only, through the MCP gateway CLI on the server's machine, using that CLI's login.`}
         status={<SlackStatus view={view} />}
         control={
           view.kind === "failed" ? (
             <Button size="xs" variant="outline" onClick={query.refresh}>
-              {gt("Retry")}
+              {gt`Retry`}
             </Button>
           ) : (
             <Button
@@ -66,7 +64,7 @@ export function SlackSettingsSection({ environmentId }: { readonly environmentId
               disabled={checking}
               onClick={() => void checkAgain()}
             >
-              {gt("Check again")}
+              {gt`Check again`}
             </Button>
           )
         }
@@ -79,10 +77,10 @@ export function SlackSettingsSection({ environmentId }: { readonly environmentId
 function SlackStatus({ view }: { readonly view: StatusView }) {
   const gt = useGT();
   if (view.kind === "failed") {
-    return <span role="status">{gt("Couldn't check the Slack connection")}</span>;
+    return <span role="status">{gt`Couldn't check the Slack connection`}</span>;
   }
   if (view.kind === "checking") {
-    return <span role="status">{gt("Checking…")}</span>;
+    return <span role="status">{gt`Checking…`}</span>;
   }
   const { status } = view;
   const connected = status._tag === "connected";
@@ -97,10 +95,10 @@ function SlackStatus({ view }: { readonly view: StatusView }) {
           )}
         />
         {connected
-          ? gt("Connected")
+          ? gt`Connected`
           : status._tag === "reconnecting"
-            ? gt("Reconnecting")
-            : gt("Not connected")}
+            ? gt`Reconnecting`
+            : gt`Not connected`}
       </span>
       {status._tag === "not-connected" ? (
         <span>
@@ -116,18 +114,18 @@ function SlackCommandRow() {
   const stored = useScopedSettings((settings) => settings.slack.command);
   const updateSettings = useUpdateScopedSettings();
   const shown = stored === SLACK_DEFAULT_COMMAND ? "" : stored;
-  const title = gt("CLI command");
+  const title = gt`CLI command`;
 
   return (
     <SettingsRow
       title={title}
-      description={gt("The command that starts the MCP gateway CLI on the server's machine.")}
+      description={gt`The command that starts the MCP gateway CLI on the server's machine.`}
       serverScoped
       settingKeys={["slack"]}
       resetAction={
         shown !== "" ? (
           <SettingResetButton
-            ariaLabel={gt("Reset CLI command to default")}
+            ariaLabel={gt`Reset CLI command to default`}
             onClick={() => updateSettings({ slack: { command: SLACK_DEFAULT_COMMAND } })}
           />
         ) : null

@@ -428,7 +428,7 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "handoff",
                 label: "/handoff",
-                description: gt("Hand this work off to a fresh thread"),
+                description: gt`Hand this work off to a fresh thread`,
               },
             ] as const)
           : []),

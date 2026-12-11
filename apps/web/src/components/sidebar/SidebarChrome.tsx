@@ -10,7 +10,7 @@ import {
   SlackIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
@@ -292,7 +292,7 @@ const SidebarSlackItem = memo(function SidebarSlackItem({
         count > 0
           ? {
               text: count > 99 ? "99+" : String(count),
-              accessibleLabel: gt("Slack, {count, plural, one {# new} other {# new}}", { count }),
+              accessibleLabel: gt`Slack, ${plural({ count }, { one: part`${{ count }} new`, other: part`${{ count }} new` })}`,
             }
           : undefined
       }
@@ -324,14 +324,11 @@ const SidebarBoardItem = memo(function SidebarBoardItem({
   return (
     <SidebarUtilityItem
       icon={<LayoutDashboardIcon />}
-      label={gt("Board")}
+      label={gt`Board`}
       indicator={
         count > 0
           ? {
-              accessibleLabel: gt(
-                "Board, {count, plural, one {# decision waiting} other {# decisions waiting}}",
-                { count },
-              ),
+              accessibleLabel: gt`Board, ${plural({ count }, { one: part`${{ count }} decision waiting`, other: part`${{ count }} decisions waiting` })}`,
             }
           : undefined
       }

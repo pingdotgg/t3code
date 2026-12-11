@@ -343,7 +343,7 @@ export function keybindingRowShortcutLabel(
   platform = navigator.platform,
 ): string {
   if (row.isUnassigned) {
-    return m(msg("Unassigned", { $context: "keyboard shortcut with no key assigned" }));
+    return m(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`);
   }
   const label = formatShortcutLabel(row.binding.shortcut, platform);
   return row.prefixShortcut

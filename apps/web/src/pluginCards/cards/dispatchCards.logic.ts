@@ -5,7 +5,7 @@ import type {
   PluginCheckState,
 } from "@t3tools/contracts";
 import { formatUsd } from "@t3tools/shared/usageFormat";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cardAction } from "./shared/cardFormat.logic";
@@ -41,10 +41,7 @@ export function planSummary(
   if (data.phases.length === 0) return resolve(msg("No phases yet"));
   const waves = new Set(data.phases.map((phase) => phase.wave)).size;
   return resolve(
-    msg(
-      "{phases, plural, one {{phases} phase} other {{phases} phases}} in {waves, plural, one {{waves} wave} other {{waves} waves}}",
-      { phases: data.phases.length, waves },
-    ),
+    msg`${plural({ phases: data.phases.length }, { one: part`${{ phases: data.phases.length }} phase`, other: part`${{ phases: data.phases.length }} phases` })} in ${plural({ waves }, { one: part`${{ waves }} wave`, other: part`${{ waves }} waves` })}`,
   );
 }
 
@@ -70,13 +67,13 @@ export function phaseStatus(
       return {
         icon: "check",
         tone: "success",
-        label: resolve(msg("Done", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Done`),
       };
     case "failed":
       return {
         icon: "x",
         tone: "destructive",
-        label: resolve(msg("Failed", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Failed`),
       };
     case "running":
     case "executing":
@@ -107,37 +104,37 @@ export function checkTone(
       return {
         icon: "check",
         tone: "success",
-        label: resolve(msg("Pass", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Pass`),
       };
     case "fail":
       return {
         icon: "x",
         tone: "destructive",
-        label: resolve(msg("Fail", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Fail`),
       };
     case "stale":
       return {
         icon: "history",
         tone: "warning",
-        label: resolve(msg("Stale", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Stale`),
       };
     case "running":
       return {
         icon: "dashed",
         tone: "muted",
-        label: resolve(msg("Running", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Running`),
       };
     case "pending":
       return {
         icon: "circle",
         tone: "muted",
-        label: resolve(msg("Pending", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Pending`),
       };
     case "skipped":
       return {
         icon: "minus",
         tone: "muted",
-        label: resolve(msg("Skipped", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Skipped`),
       };
   }
 }
@@ -148,10 +145,7 @@ export function runSummary(
 ): string {
   const done = data.phases.filter((phase) => phase.state === "done").length;
   const progress = resolve(
-    msg("{done} of {total, plural, one {{total} phase} other {{total} phases}}", {
-      done,
-      total: data.phasesTotal,
-    }),
+    msg`${{ done }} of ${plural({ total: data.phasesTotal }, { one: part`${{ total: data.phasesTotal }} phase`, other: part`${{ total: data.phasesTotal }} phases` })}`,
   );
   return data.costUsd === null ? progress : `${progress} · ${formatUsd(data.costUsd)}`;
 }
@@ -163,13 +157,13 @@ type RunOutcome = DispatchRunProgressCardData["outcome"];
 export function outcomeLabel(outcome: RunOutcome, resolve: MessageResolver = m): string {
   switch (outcome) {
     case "running":
-      return resolve(msg("Running", { $context: "status of a check, phase or run" }));
+      return resolve(msg({ context: "status of a check, phase or run" })`Running`);
     case "passed":
-      return resolve(msg("Passed", { $context: "status of a check, phase or run" }));
+      return resolve(msg({ context: "status of a check, phase or run" })`Passed`);
     case "failed":
-      return resolve(msg("Failed", { $context: "status of a check, phase or run" }));
+      return resolve(msg({ context: "status of a check, phase or run" })`Failed`);
     default:
-      return resolve(msg("Aborted", { $context: "status of a check, phase or run" }));
+      return resolve(msg({ context: "status of a check, phase or run" })`Aborted`);
   }
 }
 
@@ -195,7 +189,7 @@ export function settledReason(
 }
 
 export function attemptLabel(attempt: number | null, resolve: MessageResolver = m): string | null {
-  return attempt !== null && attempt > 1 ? resolve(msg("attempt {attempt}", { attempt })) : null;
+  return attempt !== null && attempt > 1 ? resolve(msg`attempt ${{ attempt }}`) : null;
 }
 
 export function runStepTrailing(

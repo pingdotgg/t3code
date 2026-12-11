@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { DispatchPairRpcError, type DispatchPair, type EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { readLocalApi } from "~/localApi";
@@ -39,15 +39,15 @@ export function useReportPairCommand(): (result: AtomCommandResult<unknown, unkn
     if (isServerRefusal(error)) {
       toastManager.add({
         type: "error",
-        title: gt("Dispatch couldn't do that"),
+        title: gt`Dispatch couldn't do that`,
         description: error.message,
       });
       return false;
     }
     toastManager.add({
       type: "info",
-      title: gt("RuCode couldn't confirm that."),
-      description: gt("The card updates when dispatch reports it."),
+      title: gt`RuCode couldn't confirm that.`,
+      description: gt`The card updates when dispatch reports it.`,
     });
     return false;
   };
@@ -103,18 +103,12 @@ export function usePairActions(
     const { partsMerged, partsTotal, partsRunning } = target.progress;
     const notStarted = Math.max(0, partsTotal - partsMerged - partsRunning);
     const message = [
-      gt("Stop the {slug} pair?", { slug: target.initiative }),
+      gt`Stop the ${{ slug: target.initiative }} pair?`,
       [
-        gt("The driver stops now; parts that are running keep their branches."),
-        gt(
-          "{merged, plural, one {{merged} merged part stays merged} other {{merged} merged parts stay merged}} and {notStarted, plural, one {{notStarted} part won't start} other {{notStarted} parts won't start}}.",
-          { merged: partsMerged, notStarted },
-        ),
-        gt("The supervisor stops checking in."),
-        gt("{total} of the {ceiling} ceiling is spent so far.", {
-          total: formatUsd(target.spend.totalUsd),
-          ceiling: formatUsd(target.spend.ceilingUsd),
-        }),
+        gt`The driver stops now; parts that are running keep their branches.`,
+        gt`${plural({ merged: partsMerged }, { one: part`${{ merged: partsMerged }} merged part stays merged`, other: part`${{ merged: partsMerged }} merged parts stay merged` })} and ${plural({ notStarted }, { one: part`${{ notStarted }} part won't start`, other: part`${{ notStarted }} parts won't start` })}.`,
+        gt`The supervisor stops checking in.`,
+        gt`${{ total: formatUsd(target.spend.totalUsd) }} of the ${{ ceiling: formatUsd(target.spend.ceilingUsd) }} ceiling is spent so far.`,
       ].join(" "),
     ].join("\n");
     const answer = await settlePromise(() =>

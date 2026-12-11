@@ -2,7 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, Iter8Page, Iter8ReviewSnapshot } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 
 import { iter8ReviewAtomFamily } from "~/rpc/iter8";
 import { type Iter8PageMatch, type Iter8RoundStatus, matchIter8Page } from "./iter8Review.logic";
@@ -77,16 +77,13 @@ export function useIter8RoundLabel(): (
     if (round === null) return null;
     switch (status.kind) {
       case "drafts":
-        return gt("R{round} · {count, plural, one {# draft} other {# drafts}}", {
-          round,
-          count: status.count,
-        });
+        return gt`R${{ round }} · ${plural({ count: status.count }, { one: part`${{ count: status.count }} draft`, other: part`${{ count: status.count }} drafts` })}`;
       case "sent":
-        return gt("R{round} sent", { round });
+        return gt`R${{ round }} sent`;
       case "resolved":
-        return gt("R{round} resolved", { round });
+        return gt`R${{ round }} resolved`;
       case "undelivered":
-        return gt("R{round} not delivered", { round });
+        return gt`R${{ round }} not delivered`;
       case "none":
         return null;
     }

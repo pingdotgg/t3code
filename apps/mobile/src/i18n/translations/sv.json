@@ -7249,6 +7249,46 @@
       }
     ]
   ],
+  "f63e53da4a5126e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste ", ["count"], " Slack-konversation"],
+        "other": ["Läste ", ["count"], " Slack-konversationer"]
+      }
+    ]
+  ],
+  "5895d7781d187c32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa ", ["count"], " Slack-konversation"],
+        "other": ["Försökte läsa ", ["count"], " Slack-konversationer"]
+      }
+    ]
+  ],
+  "c1336a1bf5088ab5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte i Slack ", ["count"], " gång"],
+        "other": ["Sökte i Slack ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "362661a13f84300a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka i Slack ", ["count"], " gång"],
+        "other": ["Försökte söka i Slack ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "7b7048dd26546035": [
     [
       "count",
@@ -10717,6 +10757,7 @@
   "5faec3ddac1f17be": "Skärmen kunde inte visas",
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
   "7cbaaa60f257a398": "Försök igen. Om det fortsätter att hända kopierar du detaljerna till en felrapport.",
+  "8eab9be95b0f6a4f": "Ru",
   "aa068f21963581f9": ["Kunde inte ta bort den lokala anslutningskatalogen: ", ["cause"]],
   "8bac05ba4a2e72e0": ["Kunde inte migrera den lokala anslutningskatalogen: ", ["cause"]],
   "fae7a198c6fa085d": ["Kunde inte läsa in den mobila enhetsidentiteten: ", ["cause"]],
@@ -11270,6 +11311,7 @@
   "f85063dff043ecce": ["Adress ", ["url"], ". Visa webbläsarens kontroller"],
   "c2e9b932ea44799a": "Avsluta bild-i-bild",
   "ae2afe28c1d8d481": "Bild-i-bild",
+  "79055fa6e6fa9e59": "Du kan lägga till granskningsanteckningar för den här sidan i RuCode på datorn eller på webben. Där öppnas granskningen bredvid chatten.",
   "ca6caf15eddf0fb3": "Uppladdningen nekades.",
   "1e1462aa94650d01": "Kunde inte spara nedladdningen",
   "e0dba26c06830eb7": "Välj filer",
@@ -12146,6 +12188,121 @@
   "2c5bf0d0534bc852": "Kunde inte läsa in diffen. Välj filen för att försöka igen.",
   "8787cd7cbc42d9c9": "Välj en diff",
   "96e7eff0afd7ffac": "Uppdatera aktuell diff",
+  "b2c2a7536fe6651e": "Övervakaren behöver dig",
+  "0079cc9b84ea119f": "Utföraren väntar på inmatning",
+  "69531dfb4b633b32": "Körningens status har inte uppdaterats nyligen",
+  "7c0bbe0ebc45ee28": "Övervakarens avstämning är försenad",
+  "d3e8b8c2c4e7fcc6": "Kostnaden närmar sig taket",
+  "a9e0df9834cbcb7c": "Övervakarens nästa avstämning är inte schemalagd",
+  "86c607dfde3818cc": "Ingen övervakar utföraren",
+  "39a9bc57aa410f44": "Körningen är klar",
+  "b8b5fcf331027459": "Dispatch lyfte en flagga",
+  "26ea1bc60a71e117": "Väntar på dig",
+  "2dfcddda6f9c0acc": "Övervakare",
+  "9a726dafca1759f6": "Svara",
+  "1b8f19dcb9f50e85": "Svara övervakaren",
+  "22f868d2a6cd5690": "Skickandet återupptas när anslutningen är tillbaka",
+  "ceff71378ab990f5": "Meddelanden är inte tillgängliga i den här miljön",
+  "a9872b996d1c32d5": "Du kan inte skicka meddelanden i den här miljön",
+  "dcf510ed24e224e3": "Den här körningen är stängd",
+  "15c8c8d7cd2398dc": "Kommandon kan inte skrivas in i en pågående session. Säg det med ord.",
+  "c1554a7f90a539d8": "Meddelandet är för långt för att skickas",
+  "a166ee3a899a9664": "Det är för många bilagor för att skicka",
+  "9e6c508692b5097b": "En bilaga är för stor för att skickas",
+  "519aad830fd746a9": "Skriv ett meddelande för att skicka det",
+  "ce0712d9f81650e2": "Skickas som en enda rad",
+  "ac9b63a819c429a2": "Skickas som en fil som sessionen läser",
+  "1b248dba95d408eb": "Går förbi övervakaren",
+  "e0350fc43f90b80b": "Väntar tills sessionen tar emot det",
+  "c73c584dca704f2c": ["Köas till ", ["time"]],
+  "17fe99eabc21a98e": "Läses vid nästa avstämning",
+  "98b9eafd55a57a34": "Till: utföraren",
+  "8719eaa0074b79f3": "Till: övervakaren",
+  "6b841ed86e53896b": "Utförare",
+  "d3670dd0bf51ecfb": "Skriv till utföraren",
+  "8e30a2e0950fb691": "Skriv till övervakaren",
+  "e3ab2e2511c53475": "Skickar",
+  "712c8e0c90f7bf17": "Från övervakaren",
+  "f44aefac0eddabe7": "Utföraren har ingen session ännu",
+  "13ffe03370b58a86": "Övervakaren har ingen session ännu",
+  "cc694b0d1e54b3ba": "Inga meddelanden ännu",
+  "bcf043fde6bca68a": "Ladda om det här flödet",
+  "695bcae81e231e91": ["Visa ", ["count"], " tidigare steg"],
+  "d8a7215083b7f7a6": "Tråden kunde inte läsas in.",
+  "9ca107719784bf4f": "Misslyckades · Sessionen var upptagen",
+  "2671c72a4e741f7b": "Misslyckades · Sessionen väntade på inmatning i terminalen",
+  "15c13a8a8187bfb1": "Misslyckades · Sessionen hade redan ett utkast",
+  "da6427bbd38384f3": "Misslyckades · En annan åtgärd pågick",
+  "0c42f0f4cbdaab19": "Misslyckades · Mottagaren har ingen session",
+  "0aea602026d4c3f9": "Misslyckades · En tidigare sändning väntar fortfarande",
+  "78d91ec1a96507e6": "Misslyckades · Målsessionen kunde inte identifieras",
+  "534ce6f784abeb18": "Misslyckades · Sessionen hittades inte",
+  "003b0cf36fdc9761": "Misslyckades · Sessionens terminal var inte tillgänglig",
+  "f69ae1abb056738a": "Misslyckades · Verktyget för att skicka meddelanden saknas",
+  "7ae196ac262324f4": "Misslyckades · Sessionen bekräftade inte leveransen",
+  "4ff345a22785121e": "Misslyckades · Sessionen avvisade meddelandet",
+  "c33930810ebe8d2b": "Misslyckades · Dispatch saknas i den här miljön",
+  "a1e3472b539263fa": "Misslyckades · Den här versionen av Dispatch kan inte skicka meddelanden",
+  "993eaa87b127aeec": "Misslyckades · Dispatch kunde inte skicka meddelandet",
+  "5853b469b303b61a": "Misslyckades · Den här körningen är stängd",
+  "1be706f76bd587cc": "Det gick inte att skicka",
+  "d3ba661b83b7b138": ["Fastnat · inte levererat efter ", ["elapsed"]],
+  "4d3231636ea19645": "Köat · skickas när utföraren är ledig",
+  "8ae937a490ff64e9": "Köat · skickas när övervakaren är ledig",
+  "cb138af6a16a6835": "Obekräftat · kan ha missat att komma fram",
+  "2e9e06dff0460b3a": "Fastnat",
+  "6757ec66f97fa369": "Starta om sessionen från en dator",
+  "de5dd95927ea9cdb": "Skicka igen",
+  "e2f26f07f6a902b2": "Anslutningen bröts innan servern svarade.",
+  "359c516fb3156472": "Du kan inte skicka meddelanden i den här miljön.",
+  "95c599a3254c51e0": "Den här körningen har stängts.",
+  "a38416f1ef92abde": "Den här körningen hittades inte.",
+  "b9dd02f3cfd03883": "Servern avvisade meddelandet.",
+  "293464ec5bd7d88c": "Meddelanden är inte tillgängliga i den här miljön.",
+  "821eb67b3127879b": "Dispatch kunde inte ta emot meddelandet.",
+  "b4ae011a58ee5ffe": "Servern bekräftade det inte.",
+  "fc2fc54bc6c31dd4": [
+    "Ditt meddelande bekräftades inte och kan ha missat att komma fram. ",
+    ["reason"]
+  ],
+  "f94d4bfb3438bd0c": ["Ditt meddelande skickades inte. ", ["reason"]],
+  "73336100fd045060": ["Det gick inte att skicka meddelandet igen. ", ["reason"]],
+  "01e8afc775db0699": ["Det gick inte att avbryta meddelandet. ", ["reason"]],
+  "f1d9d03ed8b4e4f9": [
+    "Dispatch är inte installerat på ",
+    ["env"],
+    ", så den här körningen kan inte få meddelanden."
+  ],
+  "e853afae1b5104c7": [
+    "Dispatch på ",
+    ["env"],
+    " är för gammalt för att skicka meddelanden till den här körningen."
+  ],
+  "128a99eda6b73e06": [
+    "Dispatch misslyckades på ",
+    ["env"],
+    ", så den här körningen kan inte få meddelanden."
+  ],
+  "8a033356e89f9283": [
+    "Claude är utloggat på ",
+    ["env"],
+    ", så den här körningen kan inte få meddelanden."
+  ],
+  "02c417011d1b91b0": "Öppna övervakarens tråd",
+  "1fe02a9931b69f60": "Öppna utförarens tråd",
+  "8215a6dd5b8a2a2f": "Åtgärder för körningen",
+  "424717919359fb08": "Övervakarens avstämningar",
+  "8e87a705b94895b2": "Pågår",
+  "983b2b056cdc3088": "Försämrad",
+  "8432fc3da9afe707": "Begränsad av hastighetsgräns",
+  "387d6283f678b9e9": ["Återansluter till ", ["env"], "…"],
+  "160298de99c037d9": [["env"], " är offline"],
+  "d025a1f5888387e9": ["senast sedd ", ["time"]],
+  "80a64bca19cd9466": "1 flagga",
+  "71a6b424f16e835b": [["count"], " flaggor"],
+  "00b7b89b2a433a35": ["återupptas ", ["time"]],
+  "f97efca0bf982a2b": ["våg ", ["current"], " av ", ["total"]],
+  "4ed72c237a4fbf1e": [["usd"], " av ~", ["ceiling"]],
   "9c239cd8bbce4799": "Kontonamn",
   "58e26374ba52ebca": [["provider"], "-konfigurationsmapp"],
   "2ba0f280f63fb82d": ["Sök ", ["provider"], "-modeller"],
@@ -13162,6 +13319,7 @@
   ],
   "de533f3b7a625f7b": "Modellen är inte tillgänglig",
   "a7a253c5faa4cd0d": "Konfigurera leverantören på webben eller skrivbordet, eller välj en annan modell.",
+  "cec2dfbe062f4b14": "Läsa och föreslå",
   "eb063890f20c2cbb": "Katalog",
   "a146ee1d9ef69ff7": "Hantera dolda modeller",
   "645c4ef157beeaf7": "Kunde inte uppdatera modeller",
@@ -13348,10 +13506,6 @@
   "898d04352debc06e": "Öppnar tråden",
   "aee6ee218f9a6d73": "Avmarkerar denna tråd.",
   "7e2ae05570ad9a39": "Markerar denna tråd.",
-  "8e87a705b94895b2": "Pågår",
-  "26ea1bc60a71e117": "Väntar på dig",
-  "983b2b056cdc3088": "Försämrad",
-  "8432fc3da9afe707": "Begränsad av hastighetsgräns",
   "290697130e4e1406": "Återansluter",
   "0e3b37cc185d5fdf": [
     [

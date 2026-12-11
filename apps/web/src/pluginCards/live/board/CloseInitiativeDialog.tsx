@@ -114,24 +114,22 @@ function CloseDialogBody({
       <DialogHeader>
         <DialogTitle>
           {target.kind === "dropped"
-            ? gt("Drop {title}?", { title: target.title })
-            : gt("Close {title}?", { title: target.title })}
+            ? gt`Drop ${{ title: target.title }}?`
+            : gt`Close ${{ title: target.title }}?`}
         </DialogTitle>
         {target.environmentLabel !== null && (
           <p className="text-xs text-muted-foreground">
-            {gt("On {environment}", { environment: target.environmentLabel })}
+            {gt`On ${{ environment: target.environmentLabel }}`}
           </p>
         )}
         <DialogDescription>
-          {gt(
-            "Closing is recorded in the dispatch ledger. Choose Reopen… on the card in Done to bring it back.",
-          )}
+          {gt`Closing is recorded in the dispatch ledger. Choose Reopen… on the card in Done to bring it back.`}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
         {target.kind === "done" && (
           <RadioGroup
-            aria-label={gt("Outcome")}
+            aria-label={gt`Outcome`}
             value={state.outcome}
             disabled={busy || checkoutChanged}
             onValueChange={(value) =>
@@ -144,18 +142,18 @@ function CloseDialogBody({
             <label className="flex items-start gap-2 text-sm">
               <Radio value="verified" className="mt-0.5" />
               <span className="flex flex-col">
-                {gt("Verified")}
+                {gt`Verified`}
                 <span className="text-xs text-muted-foreground">
-                  {gt("The result was used. The evidence is recorded.")}
+                  {gt`The result was used. The evidence is recorded.`}
                 </span>
               </span>
             </label>
             <label className="flex items-start gap-2 text-sm">
               <Radio value="unverified" className="mt-0.5" />
               <span className="flex flex-col">
-                {gt("Unverified")}
+                {gt`Unverified`}
                 <span className="text-xs text-muted-foreground">
-                  {gt("Finished, but the result has not been used yet.")}
+                  {gt`Finished, but the result has not been used yet.`}
                 </span>
               </span>
             </label>
@@ -163,7 +161,7 @@ function CloseDialogBody({
         )}
         {target.kind === "dropped" && (
           <p className="text-xs text-muted-foreground">
-            {gt("Dropped: the work was abandoned. The review check is skipped.")}
+            {gt`Dropped: the work was abandoned. The review check is skipped.`}
           </p>
         )}
         <div className="flex flex-col gap-1.5">
@@ -181,16 +179,14 @@ function CloseDialogBody({
         {state.skipRevealed && (
           <div className="flex flex-col gap-1.5">
             <label htmlFor={skipId} className="text-sm font-medium">
-              {gt("Skip the review check")}
+              {gt`Skip the review check`}
             </label>
             <Textarea
               id={skipId}
               rows={2}
               value={state.skipReason}
               readOnly={busy}
-              placeholder={gt("Why skip it? At least {count} words.", {
-                count: CONSULT_SKIP_MIN_WORDS,
-              })}
+              placeholder={gt`Why skip it? At least ${{ count: CONSULT_SKIP_MIN_WORDS }} words.`}
               onChange={(event) => dispatch({ type: "skipReason", value: event.target.value })}
             />
           </div>
@@ -209,9 +205,7 @@ function CloseDialogBody({
         )}
         <div className="flex flex-col gap-1.5">
           <span className="text-xs text-muted-foreground">
-            {lines.length > 1
-              ? gt("These commands will run, in order")
-              : gt("This command will run")}
+            {lines.length > 1 ? gt`These commands will run, in order` : gt`This command will run`}
           </span>
           <pre
             tabIndex={0}
@@ -224,11 +218,11 @@ function CloseDialogBody({
       <DialogFooter>
         {!target.interactive && (
           <p className="self-center text-sm text-muted-foreground max-sm:order-1 max-sm:text-center sm:mr-auto">
-            {gt("This card can't be closed right now.")}
+            {gt`This card can't be closed right now.`}
           </p>
         )}
         <DialogClose render={<Button variant="outline" disabled={busy} />}>
-          {checkoutChanged ? gt("Close") : gt("Cancel")}
+          {checkoutChanged ? gt`Close` : gt`Cancel`}
         </DialogClose>
         {!checkoutChanged && (
           <Button
@@ -237,7 +231,7 @@ function CloseDialogBody({
             onClick={() => void confirm()}
           >
             {submitting && <Spinner size="sm" />}
-            {target.kind === "dropped" ? gt("Drop initiative") : gt("Close initiative")}
+            {target.kind === "dropped" ? gt`Drop initiative` : gt`Close initiative`}
           </Button>
         )}
       </DialogFooter>

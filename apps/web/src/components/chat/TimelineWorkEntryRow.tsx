@@ -902,7 +902,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           ) : null}
           {codexChild ? (
             <InlineButton
-              aria-label={gt("Open agent: {title}", { title: codexChild.title })}
+              aria-label={gt`Open agent: ${{ title: codexChild.title }}`}
               onClick={(event) => {
                 event.stopPropagation();
                 ctx.onOpenThread(codexChild.threadId);

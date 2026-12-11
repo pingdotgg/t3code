@@ -1149,7 +1149,7 @@ function ThreadSettingsOptionsItem(props: {
             isLast
             label={gt({ context: "agent permission mode setting" })`Runtime`}
             value={(() => {
-              if (session.runtimeReadOnly) return gt("Read and propose");
+              if (session.runtimeReadOnly) return gt`Read and propose`;
               const label = session.runtimeModeChoices.find(
                 (choice) => choice.mode === session.runtimeMode,
               )?.label;

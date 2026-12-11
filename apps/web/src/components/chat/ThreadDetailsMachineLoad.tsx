@@ -273,34 +273,34 @@ export function ThreadDetailsMachineLoad({
 function RefereeRow({ status }: { readonly status: RefereeStatus }) {
   const gt = useGT();
   const modeLabel = useRefereeModeLabel();
-  const label = gt("Referee", { $context: "machine load row label" });
+  const label = gt({ context: "machine load row label" })`Referee`;
   if (status.status === "unreadable") {
     return (
       <UsageRow
         label={label}
         fill={null}
         tone={null}
-        value={gt("Unavailable")}
+        value={gt`Unavailable`}
         tooltip={
           <span className="text-foreground">
-            {gt("RuCode couldn't read the referee's status. It tries again every few seconds.")}
+            {gt`RuCode couldn't read the referee's status. It tries again every few seconds.`}
           </span>
         }
       />
     );
   }
   if (status.status === "absent") {
-    const linuxOnly = gt("dispatch's referee runs only on Linux.");
+    const linuxOnly = gt`dispatch's referee runs only on Linux.`;
     const copy = {
-      mac: { value: gt("Not on this Mac"), tooltip: linuxOnly },
-      "unsupported-platform": { value: gt("Not on this machine"), tooltip: linuxOnly },
+      mac: { value: gt`Not on this Mac`, tooltip: linuxOnly },
+      "unsupported-platform": { value: gt`Not on this machine`, tooltip: linuxOnly },
       "not-running": {
-        value: gt("Not running"),
-        tooltip: gt("dp referee status found no referee running on this machine."),
+        value: gt`Not running`,
+        tooltip: gt`dp referee status found no referee running on this machine.`,
       },
       "dp-missing": {
-        value: gt("Not installed"),
-        tooltip: gt("dp isn't installed on this machine."),
+        value: gt`Not installed`,
+        tooltip: gt`dp isn't installed on this machine.`,
       },
     } satisfies Record<RefereeAbsent["reason"], object>;
     const { value, tooltip } = copy[status.reason];
@@ -319,17 +319,11 @@ function RefereeRow({ status }: { readonly status: RefereeStatus }) {
   const count = status.runningCount;
   const value =
     status.queuedCount > 0
-      ? gt("{mode} · {count} queued", { mode, count: status.queuedCount })
+      ? gt`${{ mode }} · ${{ count: status.queuedCount }} queued`
       : overview.runningLabelKind === "gates"
-        ? gt("{mode} · {count, plural, one {{count} gate running} other {{count} gates running}}", {
-            mode,
-            count,
-          })
+        ? gt`${{ mode }} · ${plural({ count }, { one: part`${{ count }} gate running`, other: part`${{ count }} gates running` })}`
         : overview.runningLabelKind === "jobs"
-          ? gt("{mode} · {count, plural, one {{count} job running} other {{count} jobs running}}", {
-              mode,
-              count,
-            })
+          ? gt`${{ mode }} · ${plural({ count }, { one: part`${{ count }} job running`, other: part`${{ count }} jobs running` })}`
           : mode;
   return (
     <UsageRow
@@ -340,10 +334,7 @@ function RefereeRow({ status }: { readonly status: RefereeStatus }) {
       tooltip={
         <>
           <span className="text-foreground">
-            {gt("Memory for agents: {free} free of {budget}", {
-              free: formatBytes(status.memory.freeBytes),
-              budget: formatBytes(status.memory.budgetBytes),
-            })}
+            {gt`Memory for agents: ${{ free: formatBytes(status.memory.freeBytes) }} free of ${{ budget: formatBytes(status.memory.budgetBytes) }}`}
           </span>
           {overview.head ? (
             <span lang="en" className="text-muted-foreground">
@@ -365,23 +356,19 @@ function RefereeQueueNote({ status }: { readonly status: RefereePresent }) {
   const place =
     ahead === 0
       ? gate
-        ? gt("A gate is queued, next in line.")
-        : gt("A job is queued, next in line.")
+        ? gt`A gate is queued, next in line.`
+        : gt`A job is queued, next in line.`
       : gate
-        ? gt("A gate is queued behind {count, plural, one {{count} job} other {{count} jobs}}.", {
-            count: ahead,
-          })
-        : gt("A job is queued behind {count, plural, one {{count} job} other {{count} jobs}}.", {
-            count: ahead,
-          });
+        ? gt`A gate is queued behind ${plural({ count: ahead }, { one: part`${{ count: ahead }} job`, other: part`${{ count: ahead }} jobs` })}.`
+        : gt`A job is queued behind ${plural({ count: ahead }, { one: part`${{ count: ahead }} job`, other: part`${{ count: ahead }} jobs` })}.`;
   const start =
     head.blocking === "mode"
-      ? gt("It starts when the referee's mode allows new jobs.")
+      ? gt`It starts when the referee's mode allows new jobs.`
       : head.blocking === "memory"
-        ? gt("It starts when agents have memory to spare.")
+        ? gt`It starts when agents have memory to spare.`
         : head.blocking === "gate-turn"
-          ? gt("It starts when the gate ahead of it finishes.")
-          : gt("It starts when the referee admits it.");
+          ? gt`It starts when the gate ahead of it finishes.`
+          : gt`It starts when the referee admits it.`;
   return (
     <div className="mt-1 flex flex-col gap-1.5 px-2.5 text-xs">
       <div className="flex items-start gap-2 text-warning-foreground">
@@ -392,7 +379,7 @@ function RefereeQueueNote({ status }: { readonly status: RefereePresent }) {
       </div>
       {suggestModeAuto ? (
         <>
-          <p className="text-muted-foreground">{gt("Let the referee pick the mode again:")}</p>
+          <p className="text-muted-foreground">{gt`Let the referee pick the mode again:`}</p>
           <CommandBlock command={REFEREE_MODE_AUTO_COMMAND} />
         </>
       ) : null}

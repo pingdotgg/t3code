@@ -1,5 +1,5 @@
 import type { GatewayToolView as GatewayToolViewModel } from "@t3tools/shared/commandViews/types";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 
 import { Badge } from "../../ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../ui/table";
@@ -21,7 +21,7 @@ export function GatewayToolView({ view }: { readonly view: GatewayToolViewModel 
         {view.toolName ? <span className="font-mono text-foreground">{view.toolName}</span> : null}
         {view.service ? <Badge variant="outline">{view.service}</Badge> : null}
         <span>
-          {gt("{count, plural, one {# result} other {# results}}", { count: table?.total ?? 0 })}
+          {gt`${plural({ count: table?.total ?? 0 }, { one: part`${{ count: table?.total ?? 0 }} result`, other: part`${{ count: table?.total ?? 0 }} results` })}`}
         </span>
       </div>
       {view.scalars.length > 0 ? (
@@ -42,11 +42,7 @@ export function GatewayToolView({ view }: { readonly view: GatewayToolViewModel 
         <div>
           <div className="pt-1.5 pb-0.5 font-medium text-muted-foreground">
             {table.total > table.rows.length
-              ? gt("{key}: showing {shown} of {total}", {
-                  key: table.key,
-                  shown: table.rows.length,
-                  total: table.total,
-                })
+              ? gt`${{ key: table.key }}: showing ${{ shown: table.rows.length }} of ${{ total: table.total }}`
               : table.key}
           </div>
           <Table>

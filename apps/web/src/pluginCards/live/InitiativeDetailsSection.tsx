@@ -33,7 +33,7 @@ export function InitiativeDetailsSection({
   return (
     <ThreadDetailsSection
       headingId="thread-details-initiative-heading"
-      title={gt("Initiative", { $context: "a multi-part plan an agent runs" })}
+      title={gt({ context: "a multi-part plan an agent runs" })`Initiative`}
       actions={
         <span className="text-3xs leading-none text-muted-foreground">
           {formatAsOf(initiative.asOf, `${nowMinute}:00Z`, messages)}

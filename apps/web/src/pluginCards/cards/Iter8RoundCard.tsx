@@ -1,4 +1,4 @@
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { PanelRightIcon } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
 
@@ -34,13 +34,13 @@ export function Iter8RoundCard({
     if (result.kind === "opened") return;
     toastManager.add({
       type: "error",
-      title: gt("Could not open the page"),
+      title: gt`Could not open the page`,
       description:
         result.kind === "failed"
           ? result.message
           : result.reason === "no-preview"
-            ? gt("No preview is available in this thread.")
-            : gt("This is not an iter8 page address."),
+            ? gt`No preview is available in this thread.`
+            : gt`This is not an iter8 page address.`,
     });
   };
 
@@ -48,7 +48,7 @@ export function Iter8RoundCard({
     void openReview(pageUrl(data.page, data.pagePath)).then(reportUnopened, (error: unknown) => {
       reportUnopened({
         kind: "failed",
-        message: error instanceof Error ? error.message : gt("The page could not be opened."),
+        message: error instanceof Error ? error.message : gt`The page could not be opened.`,
       });
     });
   };
@@ -68,21 +68,19 @@ export function Iter8RoundCard({
   return (
     <div className="@container/iter8-round">
       <PluginCardShell
-        label={gt("Review round")}
+        label={gt`Review round`}
         title={
           <span className="inline-flex min-w-0 items-center gap-x-3">
             {pageOpened ? (
               <span className="min-w-0 truncate">
-                {gt("Review of {page}", { page: pageLabel(data.page, data.pagePath) })}
+                {gt`Review of ${{ page: pageLabel(data.page, data.pagePath) }}`}
               </span>
             ) : null}
-            <span className="shrink-0">{gt("Round {round}", { round: data.round })}</span>
+            <span className="shrink-0">{gt`Round ${{ round: data.round }}`}</span>
             <span className="shrink-0 font-normal text-muted-foreground">
               {data.notes.length === 0
-                ? gt("No notes yet")
-                : gt("{count, plural, one {{count} note} other {{count} notes}}", {
-                    count: data.notes.length,
-                  })}
+                ? gt`No notes yet`
+                : gt`${plural({ count: data.notes.length }, { one: part`${{ count: data.notes.length }} note`, other: part`${{ count: data.notes.length }} notes` })}`}
             </span>
             {isOpenablePage(data.page) && !pageOpened ? (
               <span className="min-w-0 truncate font-normal text-muted-foreground">
@@ -102,17 +100,17 @@ export function Iter8RoundCard({
                     type="button"
                     size="xs"
                     variant="ghost-muted"
-                    aria-label={gt("Open page beside chat")}
+                    aria-label={gt`Open page beside chat`}
                     onClick={openPage}
                   />
                 }
               >
                 <PanelRightIcon className="size-3" />
                 <span className="hidden @[28rem]/iter8-round:inline">
-                  {gt("Open page beside chat")}
+                  {gt`Open page beside chat`}
                 </span>
               </TooltipTrigger>
-              <TooltipPopup side="top">{gt("Open page beside chat")}</TooltipPopup>
+              <TooltipPopup side="top">{gt`Open page beside chat`}</TooltipPopup>
             </Tooltip>
           ) : null
         }
@@ -153,7 +151,7 @@ export function Iter8RoundCard({
                       </>
                     ) : (
                       <span className="text-muted-foreground">
-                        {gt("Resolved", { $context: "a review note's state" })}
+                        {gt({ context: "a review note's state" })`Resolved`}
                       </span>
                     )}
                   </div>

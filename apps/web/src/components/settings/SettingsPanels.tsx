@@ -907,7 +907,7 @@ export function GeneralSettingsPanel() {
         />
       </SettingsSection>
 
-      <SettingsSection id="claude-terminal" title={gt("Claude Code")}>
+      <SettingsSection id="claude-terminal" title={gt`Claude Code`}>
         <SettingsRow
           serverScoped
           settingKeys={["claudeTerminalSessions"]}
@@ -921,7 +921,7 @@ export function GeneralSettingsPanel() {
           resetAction={
             settings.claudeTerminalSessions !== null ? (
               <SettingResetButton
-                ariaLabel={gt("Reset Claude terminal sessions to default")}
+                ariaLabel={gt`Reset Claude terminal sessions to default`}
                 onClick={() => updateSettings({ claudeTerminalSessions: null })}
               />
             ) : null
@@ -933,7 +933,7 @@ export function GeneralSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ claudeTerminalSessions: Boolean(checked) })
               }
-              aria-label={gt("Show Claude terminal sessions")}
+              aria-label={gt`Show Claude terminal sessions`}
             />
           }
         />

@@ -1,5 +1,5 @@
 import type { EnvironmentId, SlackConversationSummary, SlackRow } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { MessageSquareIcon, XIcon } from "lucide-react";
 import { memo, type ReactNode } from "react";
 
@@ -29,20 +29,20 @@ function where(gt: Gt, conversation: SlackConversationSummary): string {
     case "private-channel":
       return `#${conversation.name ?? conversation.id}`;
     case "dm":
-      return gt("Direct message");
+      return gt`Direct message`;
     case "group-dm":
-      return conversation.name ?? gt("Group message");
+      return conversation.name ?? gt`Group message`;
   }
 }
 
 function reasonLabel(gt: Gt, row: SlackRow): string | null {
   switch (row.reason) {
     case "mention":
-      return gt("Mentioned you");
+      return gt`Mentioned you`;
     case "dm":
-      return row.conversation.kind === "group-dm" ? gt("Group message") : gt("Direct message");
+      return row.conversation.kind === "group-dm" ? gt`Group message` : gt`Direct message`;
     case "thread":
-      return gt("Replied in your thread");
+      return gt`Replied in your thread`;
     case undefined:
       return null;
   }
@@ -58,9 +58,7 @@ function metaParts(
   if (row.unreadCount !== null && row.unreadCount > 0) {
     parts.push({
       key: "unread",
-      node: gt("{count, plural, one {# new message} other {# new messages}}", {
-        count: row.unreadCount,
-      }),
+      node: gt`${plural({ count: row.unreadCount }, { one: part`${{ count: row.unreadCount }} new message`, other: part`${{ count: row.unreadCount }} new messages` })}`,
     });
   }
   if (row.replyCount !== undefined && row.replyCount > 0) {
@@ -69,7 +67,7 @@ function metaParts(
       node: (
         <span className="inline-flex items-center gap-0.5">
           <MessageSquareIcon aria-hidden className="size-3" />
-          {gt("{count, plural, one {# reply} other {# replies}}", { count: row.replyCount })}
+          {gt`${plural({ count: row.replyCount }, { one: part`${{ count: row.replyCount }} reply`, other: part`${{ count: row.replyCount }} replies` })}`}
         </span>
       ),
     });
@@ -92,7 +90,7 @@ function SlackConversationRowImpl({
       {row.unread ? (
         <>
           <span aria-hidden className="absolute top-4.25 left-1 size-1.5 rounded-full bg-info" />
-          <span className="sr-only">{`${gt("Unread")}, `}</span>
+          <span className="sr-only">{`${gt`Unread`}, `}</span>
         </>
       ) : null}
       <span
@@ -109,7 +107,7 @@ function SlackConversationRowImpl({
               row.unread ? "font-medium text-foreground" : "text-foreground/80",
             )}
           >
-            {authorName ?? gt("Unknown person")}
+            {authorName ?? gt`Unknown person`}
           </span>
           <span aria-hidden className="text-muted-foreground/60">
             ·
@@ -132,7 +130,7 @@ function SlackConversationRowImpl({
           </span>
         ) : (
           <span className="block truncate text-sm text-muted-foreground">
-            {gt("Can't show this here")}
+            {gt`Can't show this here`}
           </span>
         )}
         {meta.length > 0 ? (
@@ -198,14 +196,14 @@ function SlackConversationRowImpl({
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Dismiss")}
+                  aria-label={gt`Dismiss`}
                   onClick={() => onDismiss(row)}
                 />
               }
             >
               <XIcon aria-hidden className="size-3.5" />
             </TooltipTrigger>
-            <TooltipPopup>{gt("Dismiss")}</TooltipPopup>
+            <TooltipPopup>{gt`Dismiss`}</TooltipPopup>
           </Tooltip>
         ) : null}
       </span>

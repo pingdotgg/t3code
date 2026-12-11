@@ -464,6 +464,7 @@ describe("updating while work is running", () => {
           serverLabel="Test server"
           fromVersion={undefined}
           targetVersion="0.0.31"
+          switchedOn
         />
         <ConfirmDialogHost />
       </>,

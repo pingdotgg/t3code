@@ -8032,6 +8032,54 @@
       }
     ]
   ],
+  "f63e53da4a5126e3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przeczytano ", ["count"], " rozmowy ze Slacka"],
+        "many": ["Przeczytano ", ["count"], " rozmów ze Slacka"],
+        "one": ["Przeczytano ", ["count"], " rozmowę ze Slacka"],
+        "other": ["Przeczytano ", ["count"], " rozmowy ze Slacka"]
+      }
+    ]
+  ],
+  "5895d7781d187c32": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano przeczytać ", ["count"], " rozmowy ze Slacka"],
+        "many": ["Próbowano przeczytać ", ["count"], " rozmów ze Slacka"],
+        "one": ["Próbowano przeczytać ", ["count"], " rozmowę ze Slacka"],
+        "other": ["Próbowano przeczytać ", ["count"], " rozmowy ze Slacka"]
+      }
+    ]
+  ],
+  "c1336a1bf5088ab5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przeszukano Slacka ", ["count"], " razy"],
+        "many": ["Przeszukano Slacka ", ["count"], " razy"],
+        "one": ["Przeszukano Slacka ", ["count"], " raz"],
+        "other": ["Przeszukano Slacka ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "362661a13f84300a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano przeszukać Slacka ", ["count"], " razy"],
+        "many": ["Próbowano przeszukać Slacka ", ["count"], " razy"],
+        "one": ["Próbowano przeszukać Slacka ", ["count"], " raz"],
+        "other": ["Próbowano przeszukać Slacka ", ["count"], " razy"]
+      }
+    ]
+  ],
   "7b7048dd26546035": [
     [
       "count",
@@ -11602,6 +11650,7 @@
   "5faec3ddac1f17be": "Nie udało się wyświetlić tego ekranu",
   "2a1bb6d6e945a5e9": "Skopiuj szczegóły",
   "7cbaaa60f257a398": "Spróbuj ponownie. Jeśli to się powtarza, skopiuj szczegóły do zgłoszenia błędu.",
+  "8eab9be95b0f6a4f": "Ru",
   "aa068f21963581f9": ["Nie udało się usunąć lokalnego katalogu połączeń: ", ["cause"]],
   "8bac05ba4a2e72e0": [
     "Nie udało się przeprowadzić migracji lokalnego katalogu połączeń: ",
@@ -12356,6 +12405,7 @@
   "f85063dff043ecce": ["Adres ", ["url"], ". Pokaż kontrolki przeglądarki"],
   "c2e9b932ea44799a": "Wyjdź z obrazu w obrazie",
   "ae2afe28c1d8d481": "Obraz w obrazie",
+  "79055fa6e6fa9e59": "Notatki do tej strony możesz dodawać w aplikacji RuCode na komputerze lub w przeglądarce. Przegląd otwiera się tam obok czatu.",
   "ca6caf15eddf0fb3": "Wysyłka została odrzucona.",
   "1e1462aa94650d01": "Nie udało się zapisać pobrania",
   "e0dba26c06830eb7": "Wybierz pliki",
@@ -13283,6 +13333,121 @@
   "2c5bf0d0534bc852": "Nie udało się wczytać diffu. Zaznacz plik, aby spróbować ponownie.",
   "8787cd7cbc42d9c9": "Wybierz diff",
   "96e7eff0afd7ffac": "Odśwież bieżący diff",
+  "b2c2a7536fe6651e": "Nadzorca cię potrzebuje",
+  "0079cc9b84ea119f": "Wykonawca czeka na dane wejściowe",
+  "69531dfb4b633b32": "Stan przebiegu nie był ostatnio aktualizowany",
+  "7c0bbe0ebc45ee28": "Kontrola nadzorcy się spóźnia",
+  "d3e8b8c2c4e7fcc6": "Wydatki zbliżają się do limitu",
+  "a9e0df9834cbcb7c": "Następna kontrola nadzorcy nie jest zaplanowana",
+  "86c607dfde3818cc": "Nikt nie nadzoruje wykonawcy",
+  "39a9bc57aa410f44": "Przebieg zakończony",
+  "b8b5fcf331027459": "Dispatch zgłosił flagę",
+  "26ea1bc60a71e117": "Czeka na ciebie",
+  "2dfcddda6f9c0acc": "Nadzorca",
+  "9a726dafca1759f6": "Odpowiedz",
+  "1b8f19dcb9f50e85": "Odpowiedz nadzorcy",
+  "22f868d2a6cd5690": "Wysyłanie wznowi się po ponownym połączeniu",
+  "ceff71378ab990f5": "Wysyłanie wiadomości nie jest dostępne w tym środowisku",
+  "a9872b996d1c32d5": "Nie możesz wysyłać wiadomości w tym środowisku",
+  "dcf510ed24e224e3": "Ten przebieg jest zamknięty",
+  "15c8c8d7cd2398dc": "Poleceń nie można wpisywać w działającej sesji. Napisz to słowami.",
+  "c1554a7f90a539d8": "Ta wiadomość jest za długa, aby ją wysłać",
+  "a166ee3a899a9664": "Za dużo załączników do wysłania",
+  "9e6c508692b5097b": "Załącznik jest za duży, aby go wysłać",
+  "519aad830fd746a9": "Napisz wiadomość, aby ją wysłać",
+  "ce0712d9f81650e2": "Wysyłane jako jedna linia",
+  "ac9b63a819c429a2": "Wysyłane jako plik, który czyta sesja",
+  "1b248dba95d408eb": "Omija nadzorcę",
+  "e0350fc43f90b80b": "Czeka, aż sesja ją przyjmie",
+  "c73c584dca704f2c": ["W kolejce do ", ["time"]],
+  "17fe99eabc21a98e": "Przeczyta ją przy następnej kontroli",
+  "98b9eafd55a57a34": "Do: wykonawcy",
+  "8719eaa0074b79f3": "Do: nadzorcy",
+  "6b841ed86e53896b": "Wykonawca",
+  "d3670dd0bf51ecfb": "Napisz do wykonawcy",
+  "8e30a2e0950fb691": "Napisz do nadzorcy",
+  "e3ab2e2511c53475": "Wysyłanie",
+  "712c8e0c90f7bf17": "Od nadzorcy",
+  "f44aefac0eddabe7": "Wykonawca nie ma jeszcze sesji",
+  "13ffe03370b58a86": "Nadzorca nie ma jeszcze sesji",
+  "cc694b0d1e54b3ba": "Brak wiadomości",
+  "bcf043fde6bca68a": "Załaduj ten kanał ponownie",
+  "695bcae81e231e91": ["Pokaż wcześniejsze kroki: ", ["count"]],
+  "d8a7215083b7f7a6": "Nie udało się załadować tego wątku.",
+  "9ca107719784bf4f": "Nieudane · Sesja była zajęta",
+  "2671c72a4e741f7b": "Nieudane · Sesja czekała na dane wejściowe w terminalu",
+  "15c13a8a8187bfb1": "Nieudane · Sesja miała już szkic",
+  "da6427bbd38384f3": "Nieudane · Trwała inna operacja",
+  "0c42f0f4cbdaab19": "Nieudane · Odbiorca nie ma sesji",
+  "0aea602026d4c3f9": "Nieudane · Poprzednie wysyłanie nadal trwa",
+  "78d91ec1a96507e6": "Nieudane · Nie udało się zidentyfikować sesji docelowej",
+  "534ce6f784abeb18": "Nieudane · Nie znaleziono sesji",
+  "003b0cf36fdc9761": "Nieudane · Terminal sesji był niedostępny",
+  "f69ae1abb056738a": "Nieudane · Brakuje narzędzia do wysyłania wiadomości",
+  "7ae196ac262324f4": "Nieudane · Sesja nie potwierdziła dostarczenia",
+  "4ff345a22785121e": "Nieudane · Sesja odrzuciła wiadomość",
+  "c33930810ebe8d2b": "Nieudane · Dispatch nie jest zainstalowany w tym środowisku",
+  "a1e3472b539263fa": "Nieudane · Ta wersja Dispatch nie może wysyłać wiadomości",
+  "993eaa87b127aeec": "Nieudane · Dispatch nie mógł wysłać wiadomości",
+  "5853b469b303b61a": "Nieudane · Ten przebieg jest zamknięty",
+  "1be706f76bd587cc": "Nie udało się wysłać",
+  "d3ba661b83b7b138": ["Zablokowane · niedostarczone po ", ["elapsed"]],
+  "4d3231636ea19645": "W kolejce · zostanie wysłana, gdy wykonawca będzie bezczynny",
+  "8ae937a490ff64e9": "W kolejce · zostanie wysłana, gdy nadzorca będzie bezczynny",
+  "cb138af6a16a6835": "Niepotwierdzone · mogła nie dotrzeć",
+  "2e9e06dff0460b3a": "Zablokowane",
+  "6757ec66f97fa369": "Uruchom sesję ponownie z komputera",
+  "de5dd95927ea9cdb": "Wyślij ponownie",
+  "e2f26f07f6a902b2": "Połączenie zostało przerwane, zanim serwer odpowiedział.",
+  "359c516fb3156472": "Nie możesz wysyłać wiadomości w tym środowisku.",
+  "95c599a3254c51e0": "Ten przebieg został zamknięty.",
+  "a38416f1ef92abde": "Nie znaleziono tego przebiegu.",
+  "b9dd02f3cfd03883": "Serwer odrzucił wiadomość.",
+  "293464ec5bd7d88c": "Wysyłanie wiadomości nie jest dostępne w tym środowisku.",
+  "821eb67b3127879b": "Dispatch nie przyjął wiadomości.",
+  "b4ae011a58ee5ffe": "Serwer tego nie potwierdził.",
+  "fc2fc54bc6c31dd4": [
+    "Twoja wiadomość nie została potwierdzona i mogła nie dotrzeć. ",
+    ["reason"]
+  ],
+  "f94d4bfb3438bd0c": ["Twoja wiadomość nie została wysłana. ", ["reason"]],
+  "73336100fd045060": ["Nie udało się ponownie wysłać tej wiadomości. ", ["reason"]],
+  "01e8afc775db0699": ["Nie udało się anulować tej wiadomości. ", ["reason"]],
+  "f1d9d03ed8b4e4f9": [
+    "Dispatch nie jest zainstalowany w środowisku ",
+    ["env"],
+    ", więc nie można wysyłać wiadomości do tego przebiegu."
+  ],
+  "e853afae1b5104c7": [
+    "Dispatch w środowisku ",
+    ["env"],
+    " jest zbyt stary, aby wysyłać wiadomości do tego przebiegu."
+  ],
+  "128a99eda6b73e06": [
+    "Dispatch zawiódł w środowisku ",
+    ["env"],
+    ", więc nie można wysyłać wiadomości do tego przebiegu."
+  ],
+  "8a033356e89f9283": [
+    "Claude jest wylogowany w środowisku ",
+    ["env"],
+    ", więc nie można wysyłać wiadomości do tego przebiegu."
+  ],
+  "02c417011d1b91b0": "Otwórz wątek nadzorcy",
+  "1fe02a9931b69f60": "Otwórz wątek wykonawcy",
+  "8215a6dd5b8a2a2f": "Akcje przebiegu",
+  "424717919359fb08": "Kontrole nadzorcy",
+  "8e87a705b94895b2": "W toku",
+  "983b2b056cdc3088": "Pogorszona",
+  "8432fc3da9afe707": "Ograniczona limitem",
+  "387d6283f678b9e9": ["Ponowne łączenie z ", ["env"], "…"],
+  "160298de99c037d9": [["env"], " jest offline"],
+  "d025a1f5888387e9": ["ostatnio widziano ", ["time"]],
+  "80a64bca19cd9466": "1 flaga",
+  "71a6b424f16e835b": ["Flagi: ", ["count"]],
+  "00b7b89b2a433a35": ["wznowi ", ["time"]],
+  "f97efca0bf982a2b": ["fala ", ["current"], " z ", ["total"]],
+  "4ed72c237a4fbf1e": [["usd"], " z ~", ["ceiling"]],
   "9c239cd8bbce4799": "Nazwa konta",
   "58e26374ba52ebca": ["Folder konfiguracji ", ["provider"]],
   "2ba0f280f63fb82d": ["Szukaj modeli ", ["provider"]],
@@ -14332,6 +14497,7 @@
   ],
   "de533f3b7a625f7b": "Model niedostępny",
   "a7a253c5faa4cd0d": "Skonfiguruj tego dostawcę na webie lub desktopie albo wybierz inny model.",
+  "cec2dfbe062f4b14": "Odczyt i propozycje",
   "eb063890f20c2cbb": "Katalog",
   "a146ee1d9ef69ff7": "Zarządzaj ukrytymi modelami",
   "645c4ef157beeaf7": "Nie udało się odświeżyć modeli",
@@ -14541,10 +14707,6 @@
   "898d04352debc06e": "Otwiera wątek",
   "aee6ee218f9a6d73": "Odznacza ten wątek.",
   "7e2ae05570ad9a39": "Zaznacza ten wątek.",
-  "8e87a705b94895b2": "W toku",
-  "26ea1bc60a71e117": "Czeka na ciebie",
-  "983b2b056cdc3088": "Pogorszona",
-  "8432fc3da9afe707": "Ograniczona limitem",
   "290697130e4e1406": "Ponowne łączenie",
   "0e3b37cc185d5fdf": [
     [

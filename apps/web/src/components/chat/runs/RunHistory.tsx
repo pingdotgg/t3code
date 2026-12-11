@@ -99,7 +99,7 @@ function RoleHistory({
       error:
         outcome.kind === "refused"
           ? outcome.error.message
-          : gt("Couldn't load earlier sessions. Check the connection and try again."),
+          : gt`Couldn't load earlier sessions. Check the connection and try again.`,
     });
   };
 
@@ -119,7 +119,7 @@ function RoleHistory({
           className={cn(THREAD_DETAILS_PANEL_CHEVRON_CLASS, expanded && "rotate-90")}
         />
         <span className="min-w-0 flex-1 truncate">
-          {gt("{role} history · {count}", { role: roleLabel, count: incarnations })}
+          {gt`${{ role: roleLabel }} history · ${{ count: incarnations }}`}
         </span>
       </ThreadDetailsControl>
       {expanded && history !== null ? (
@@ -139,22 +139,20 @@ function RoleHistory({
               role="status"
             >
               <Spinner size="sm" />
-              {gt("Loading sessions…")}
+              {gt`Loading sessions…`}
             </div>
           ) : history.request === "failed" ? (
             <div className="flex flex-col items-start gap-1.5 px-2.5 py-1.5" role="alert">
               <p className="text-xs text-muted-foreground">{history.error}</p>
               <Button size="xs" variant="outline" onClick={retry}>
-                {gt("Try again")}
+                {gt`Try again`}
               </Button>
             </div>
           ) : history.sessions.length === 0 ? (
-            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
-              {gt("No earlier sessions")}
-            </p>
+            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">{gt`No earlier sessions`}</p>
           ) : history.next !== null ? (
             <ThreadDetailsControl tone="muted" onClick={() => void load(history.next)}>
-              {gt("Show older")}
+              {gt`Show older`}
             </ThreadDetailsControl>
           ) : null}
         </div>
@@ -175,17 +173,17 @@ function SessionRow({
   readonly now: number;
 }) {
   const gt = useGT();
-  const label = gt("Session {incarnation}", { incarnation: session.incarnation });
+  const label = gt`Session ${{ incarnation: session.incarnation }}`;
   const detail = current
-    ? gt("Current")
+    ? gt`Current`
     : session.endedAt === null
       ? null
-      : gt("ended {ago}", { ago: formatRelativeTimeLabel(session.endedAt, now) });
+      : gt`ended ${{ ago: formatRelativeTimeLabel(session.endedAt, now) }}`;
   if (session.threadId === null) {
     return (
       <div className="flex min-h-7 items-center gap-2 px-2.5 text-xs text-foreground/80">
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        <span className="shrink-0 text-muted-foreground">{gt("Not synced")}</span>
+        <span className="shrink-0 text-muted-foreground">{gt`Not synced`}</span>
       </div>
     );
   }

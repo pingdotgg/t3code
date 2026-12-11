@@ -512,10 +512,8 @@ export function PreviewView({
     iter8ExternalRoute?.kind !== "unavailable"
       ? null
       : iter8ExternalRoute.reason === "no-forward"
-        ? gt("Forward port {port} from the agent's machine to open this page here", {
-            port: iter8PageAddress(url)?.port ?? "",
-          })
-        : gt("This computer has no route to the agent's machine");
+        ? gt`Forward port ${{ port: iter8PageAddress(url)?.port ?? "" }} from the agent's machine to open this page here`
+        : gt`This computer has no route to the agent's machine`;
   const handleOpenIter8Externally = () => {
     if (iter8ExternalRoute === null) {
       handleOpenInBrowser();

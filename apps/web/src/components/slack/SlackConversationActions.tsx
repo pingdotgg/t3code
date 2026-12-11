@@ -57,14 +57,14 @@ export function SlackConversationActions({
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Open in Slack")}
+                  aria-label={gt`Open in Slack`}
                   render={link}
                 />
               }
             >
               <ExternalLinkIcon aria-hidden className="size-3.5" />
             </TooltipTrigger>
-            <TooltipPopup>{gt("Open in Slack")}</TooltipPopup>
+            <TooltipPopup>{gt`Open in Slack`}</TooltipPopup>
           </Tooltip>
         )}
       </>
@@ -77,7 +77,7 @@ export function SlackConversationActions({
       {link === null ? null : (
         <Button size="sm" variant="outline" render={link}>
           <ExternalLinkIcon aria-hidden />
-          {gt("Open in Slack")}
+          {gt`Open in Slack`}
         </Button>
       )}
     </div>

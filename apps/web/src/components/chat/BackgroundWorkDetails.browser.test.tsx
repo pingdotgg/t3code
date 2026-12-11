@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { EMPTY_TERMINAL_OUTPUT } from "@t3tools/shared/terminalOutput";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -23,9 +24,10 @@ vi.mock(import("./CommandOutputPanel"), () => ({
   useCommandOutputStreaming: () => true,
   CommandOutputPanel: () => <div>Command output stream</div>,
 }));
+type CommandOutputResult = AsyncResult.AsyncResult<CommandOutputView, Cause.NoSuchElementError>;
 const commandOutput = (text: string) =>
-  Atom.make(
-    AsyncResult.success<CommandOutputView, Error>({
+  Atom.make<CommandOutputResult>(
+    AsyncResult.success({
       output: { ...EMPTY_TERMINAL_OUTPUT, text },
       running: true,
     }),
@@ -333,8 +335,8 @@ it("offers Details when output cannot be loaded and the line fits", async () => 
       commandOutputAtom = original;
     },
   };
-  commandOutputAtom = Atom.make<AsyncResult.AsyncResult<CommandOutputView, Error>>(
-    AsyncResult.fail(new Error("Offline")),
+  commandOutputAtom = Atom.make<CommandOutputResult>(
+    AsyncResult.fail(new Cause.NoSuchElementError("Offline")),
   );
   await using screen = await render(backgroundCommandView(600));
   await screen.getByRole("button", { name: "Details", exact: true }).click();

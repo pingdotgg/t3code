@@ -46,7 +46,7 @@ export function ReviewAskMenuItem({
   if (open === null) return null;
   return (
     <ThreadDetailsControl type="button" variant="ghost" size="sm" part="meta" onClick={open}>
-      {gt("Ask for review")}
+      {gt`Ask for review`}
     </ThreadDetailsControl>
   );
 }
@@ -63,7 +63,7 @@ export function useReviewAskPaletteItem(
     kind: "action",
     value: "action:review-ask",
     searchTerms: ["ask for review", "reviewer", "slack", "merge request", "pull request"],
-    title: gt("Ask for review"),
+    title: gt`Ask for review`,
     icon: <MessageSquareShareIcon className={ITEM_ICON_CLASS} />,
     run: async () => state.openEditor(),
   };

@@ -70,15 +70,13 @@ function ThreadFactsRow() {
       serverScoped
       {...searchableSetting("thread-facts-beta")}
       settingKeys={["threadFactsEnabled"]}
-      description={gt(
-        "Give the agent a short card of this thread's worktree, branch, linked pull requests and issues on each turn, and again after its context is compacted.",
-      )}
+      description={gt`Give the agent a short card of this thread's worktree, branch, linked pull requests and issues on each turn, and again after its context is compacted.`}
       control={
         <ScopedSwitch
           settingKeys={["threadFactsEnabled"]}
           checked={settings.threadFactsEnabled}
           onCheckedChange={(checked) => updateSettings({ threadFactsEnabled: Boolean(checked) })}
-          aria-label={gt("Thread facts")}
+          aria-label={gt`Thread facts`}
         />
       }
     />
@@ -314,15 +312,13 @@ function ReviewAskRow() {
       serverScoped
       {...searchableSetting("review-ask-beta")}
       settingKeys={["reviewAskEnabled"]}
-      description={gt(
-        "When a merge request's pipeline passes, offer to ask a reviewer in Slack from above the composer. Nothing is sent until you click Send. Web and desktop only.",
-      )}
+      description={gt`When a merge request's pipeline passes, offer to ask a reviewer in Slack from above the composer. Nothing is sent until you click Send. Web and desktop only.`}
       control={
         <ScopedSwitch
           settingKeys={["reviewAskEnabled"]}
           checked={settings.reviewAskEnabled}
           onCheckedChange={(checked) => updateSettings({ reviewAskEnabled: Boolean(checked) })}
-          aria-label={gt("Ask for review")}
+          aria-label={gt`Ask for review`}
         />
       }
     />
@@ -440,9 +436,7 @@ function WhoseTurnCardRow() {
       serverScoped
       {...searchableSetting("reviewdesk-whose-turn")}
       settingKeys={["reviewdeskQueueCardEnabled"]}
-      description={gt(
-        "Show the merge requests waiting on you when an agent runs reviewdesk queue --mine.",
-      )}
+      description={gt`Show the merge requests waiting on you when an agent runs reviewdesk queue --mine.`}
       control={
         <ScopedSwitch
           settingKeys={["reviewdeskQueueCardEnabled"]}
@@ -450,7 +444,7 @@ function WhoseTurnCardRow() {
           onCheckedChange={(checked) =>
             updateSettings({ reviewdeskQueueCardEnabled: Boolean(checked) })
           }
-          aria-label={gt("Whose turn from reviewdesk")}
+          aria-label={gt`Whose turn from reviewdesk`}
         />
       }
     />

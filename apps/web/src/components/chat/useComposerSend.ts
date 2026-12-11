@@ -1,5 +1,5 @@
 import * as Equal from "effect/Equal";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -536,10 +536,7 @@ export function useComposerSend(input: ComposerSendInput) {
       stackedThreadToast({
         type: "warning",
         title: m(
-          msg(
-            "{count, plural, one {The message was sent, but its note wasn't linked to the thread} other {The message was sent, but # notes weren't linked to the thread}}",
-            { count: unlinked.length },
-          ),
+          msg`${plural({ count: unlinked.length }, { one: "The message was sent, but its note wasn't linked to the thread", other: part`The message was sent, but ${{ count: unlinked.length }} notes weren't linked to the thread` })}`,
         ),
         description: unlinked.map((note) => note.title).join(", "),
       }),

@@ -8,7 +8,6 @@ import {
   type PluginCard,
   type PluginCardAction,
 } from "@t3tools/contracts";
-import { decodeMsg } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { planScopedSettingsPatch } from "~/components/settings/scopedSettings";
@@ -278,7 +277,7 @@ describe("reviewdesk queue in Labs", () => {
     (query) => {
       const results = searchSettings(query).filter((item) => item.id === "reviewdesk-whose-turn");
       expect(
-        results.map(({ id, title, to, scope }) => ({ id, title: decodeMsg(title), to, scope })),
+        results.map(({ id, title, to, scope }) => ({ id, title: m(title), to, scope })),
       ).toStrictEqual([
         {
           id: "reviewdesk-whose-turn",

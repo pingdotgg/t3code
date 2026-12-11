@@ -1,4 +1,7 @@
-import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
+import {
+  threadContextRecord,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   makeThreadRequestsResolvedAnnouncer,
@@ -376,7 +379,7 @@ it.each([
     composerContextRecords: new Map(),
     composerImages: [],
     pendingThreadImportsRef: { current: new Map() },
-    addComposerFilesToDraft: () => [],
+    addComposerFilesToDraft: () => ({ committedIds: [] }),
   };
   const ready = (value: Importer) => {
     importer = value;
@@ -495,7 +498,7 @@ it.each([
         composerContextRecords: new Map(),
         composerImages: [],
         pendingThreadImportsRef: { current: new Map() },
-        addComposerFilesToDraft: () => [],
+        addComposerFilesToDraft: () => ({ committedIds: [] }),
       }}
       ready={(value) => {
         importer = value;

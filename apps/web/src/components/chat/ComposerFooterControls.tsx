@@ -58,11 +58,11 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
             data-composer-control-label
             className={cn("truncate", size === "sm" && "@max-[560px]/composer-surface:sr-only")}
           >
-            {gt("Read and propose")}
+            {gt`Read and propose`}
           </span>
         </TooltipTrigger>
         <TooltipPopup id={jarvisTooltipId} role="tooltip" side="top">
-          {gt("Jarvis can read and propose here. You confirm every action.")}
+          {gt`Jarvis can read and propose here. You confirm every action.`}
         </TooltipPopup>
       </Tooltip>
     );

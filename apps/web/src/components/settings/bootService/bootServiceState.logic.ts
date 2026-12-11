@@ -58,19 +58,15 @@ function failureSentence(
 ): string {
   switch (reason) {
     case "user-manager-unavailable":
-      return resolve(msg("{machine} has no systemd user manager for your account.", { machine }));
+      return resolve(msg`${{ machine }} has no systemd user manager for your account.`);
     case "linger-unavailable":
       return resolve(
-        msg("{machine} can't report whether your services keep running after you sign out.", {
-          machine,
-        }),
+        msg`${{ machine }} can't report whether your services keep running after you sign out.`,
       );
     case "runtime-download-failed":
       return resolve(msg("The RuCode runtime for this version couldn't be downloaded."));
     case "other-home-installed":
-      return resolve(
-        msg("The service on {machine} already runs a different RuCode home.", { machine }),
-      );
+      return resolve(msg`The service on ${{ machine }} already runs a different RuCode home.`);
     case "update-pending":
       return resolve(msg("A service update is still in progress. Try again once it finishes."));
     case "command-failed":
@@ -95,14 +91,10 @@ function unavailableSentence(
         msg("This is a development server, so it never installs a background service."),
       );
     case "unsupported-platform":
-      return resolve(
-        msg("RuCode can't run as a background service on {machine} yet.", { machine }),
-      );
+      return resolve(msg`RuCode can't run as a background service on ${{ machine }} yet.`);
     case "no-service-manager":
       return resolve(
-        msg("{machine} has no service manager RuCode can use, such as systemd or launchd.", {
-          machine,
-        }),
+        msg`${{ machine }} has no service manager RuCode can use, such as systemd or launchd.`,
       );
   }
 }
@@ -127,13 +119,10 @@ export function bootServiceRowModel(
   const login = startTrigger(view, platform) === "login";
   const base = {
     title: login
-      ? resolve(msg("Start RuCode when you log in to {machine}", { machine }))
-      : resolve(msg("Start RuCode when {machine} boots", { machine })),
+      ? resolve(msg`Start RuCode when you log in to ${{ machine }}`)
+      : resolve(msg`Start RuCode when ${{ machine }} boots`),
     description: resolve(
-      msg(
-        "Installs RuCode on {machine} as a background service, so agents there keep working after a reboot and with no app connected.",
-        { machine },
-      ),
+      msg`Installs RuCode on ${{ machine }} as a background service, so agents there keep working after a reboot and with no app connected.`,
     ),
     linger: null,
   };
@@ -156,7 +145,7 @@ export function bootServiceRowModel(
           }
         : {
             ...base,
-            status: muted(resolve(msg("Needs a newer RuCode on {machine}", { machine }))),
+            status: muted(resolve(msg`Needs a newer RuCode on ${{ machine }}`)),
             control: null,
           };
     case "ready":
@@ -169,7 +158,7 @@ export function bootServiceRowModel(
         ...base,
         status: muted(
           status.turnOnRestartsServer
-            ? resolve(msg("Not installed · agents here stop if {machine} restarts", { machine }))
+            ? resolve(msg`Not installed · agents here stop if ${{ machine }} restarts`)
             : login
               ? resolve(msg("Doesn't start at login · service running until it stops"))
               : resolve(msg("Doesn't start at boot · service running until it stops")),
@@ -195,13 +184,11 @@ export function bootServiceRowModel(
     case "needs-lingering":
       return {
         ...base,
-        status: muted(
-          resolve(msg("Service running · stops when you sign out of {machine}", { machine })),
-        ),
+        status: muted(resolve(msg`Service running · stops when you sign out of ${{ machine }}`)),
         control: toggle(true),
         linger: {
           instruction: resolve(
-            msg("Run this once on {machine} so it keeps running after you sign out:", { machine }),
+            msg`Run this once on ${{ machine }} so it keeps running after you sign out:`,
           ),
           command: status.lingerCommand,
         },
@@ -213,14 +200,10 @@ export function bootServiceRowModel(
           text:
             status.reason === "another-server-running"
               ? resolve(
-                  msg("Another RuCode server is running on {machine}, so the service is waiting", {
-                    machine,
-                  }),
+                  msg`Another RuCode server is running on ${{ machine }}, so the service is waiting`,
                 )
               : resolve(
-                  msg("Couldn't install the service: {reason}", {
-                    reason: failureSentence(status.reason, machine, resolve),
-                  }),
+                  msg`Couldn't install the service: ${{ reason: failureSentence(status.reason, machine, resolve) }}`,
                 ),
           tone: "destructive",
           detail: status.detail,

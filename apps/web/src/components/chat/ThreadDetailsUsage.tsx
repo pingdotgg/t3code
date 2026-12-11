@@ -19,7 +19,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { msg, useGT, useLocale, useMessages } from "gt-react";
+import { msg, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useId, useRef, useState, type JSX, type ReactNode } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -162,7 +162,7 @@ export function ThreadDetailsUsageMeter({
   const now = Date.parse(`${nowMinute}:00Z`);
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const environment = useEnvironment(environmentId);
-  const environmentLabel = environment?.label ?? gt("Unknown environment");
+  const environmentLabel = environment?.label ?? gt`Unknown environment`;
   const environmentConnected = environment?.connection.phase === "connected";
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -179,32 +179,30 @@ export function ThreadDetailsUsageMeter({
     account?.displayName?.trim() ||
     provider.displayName?.trim() ||
     (String(provider.instanceId) === String(provider.driver) ? providerName : provider.instanceId);
-  const accountName = instanceName.includes("@") ? gt("Hidden account") : instanceName;
+  const accountName = instanceName.includes("@") ? gt`Hidden account` : instanceName;
   const plan = account?.plan ?? provider.auth.label;
   const accountLabel = plan ? `${accountName} · ${plan}` : accountName;
-  const title = gt("{provider} usage", { provider: providerName });
-  const unavailable = gt("Usage unavailable");
+  const title = gt`${{ provider: providerName }} usage`;
+  const unavailable = gt`Usage unavailable`;
   const stale = model.freshness === "stale";
   const staleNotice =
     model.staleReason === "disconnected"
-      ? gt("Reconnecting to {environment}… Showing the last known usage.", {
-          environment: environmentLabel,
-        })
+      ? gt`Reconnecting to ${{ environment: environmentLabel }}… Showing the last known usage.`
       : model.staleReason === "window-reset"
-        ? gt("This window has reset. Waiting for the next reading.")
+        ? gt`This window has reset. Waiting for the next reading.`
         : null;
   const notice =
     model.notice === "No limits reported."
-      ? gt("No limits reported.")
+      ? gt`No limits reported.`
       : model.notice === "This account has no subscription limits."
-        ? gt("This account has no subscription limits.")
+        ? gt`This account has no subscription limits.`
         : model.notice === "Could not read limits."
-          ? gt("Could not read limits.")
+          ? gt`Could not read limits.`
           : model.notice;
   const paceLabels = {
-    ahead: gt("Ahead of pace"),
-    on: gt("On pace"),
-    under: gt("Under pace"),
+    ahead: gt`Ahead of pace`,
+    on: gt`On pace`,
+    under: gt`Under pace`,
   } satisfies Record<LimitPace, string>;
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" });
   const rows = model.rows.map((row) => {
@@ -214,13 +212,10 @@ export function ThreadDetailsUsageMeter({
       const untilReset = row.resetsAt - now;
       const time = formatUpcomingTimestamp(row.window.resetsAt, timestampFormat, now, undefined, m);
       const duration = formatDuration(untilReset, m);
-      reset =
-        untilReset < 0
-          ? gt("Reset {time}", { time })
-          : gt("Resets {time} · in {duration}", { time, duration });
+      reset = untilReset < 0 ? gt`Reset ${{ time }}` : gt`Resets ${{ time }} · in ${{ duration }}`;
       resetHint =
         untilReset < 0
-          ? gt("Reset")
+          ? gt`Reset`
           : untilReset < 24 * 60 * 60_000
             ? duration.split(" ")[0]
             : weekday.format(row.resetsAt);
@@ -228,19 +223,15 @@ export function ThreadDetailsUsageMeter({
     const count = Number.parseInt(row.shortLabel, 10);
     const hours = row.shortLabel.endsWith("h");
     const shortLabel =
-      row.lengthLabel === null
-        ? row.shortLabel
-        : hours
-          ? gt("{count}h", { count })
-          : gt("{count}d", { count });
+      row.lengthLabel === null ? row.shortLabel : hours ? gt`${{ count }}h` : gt`${{ count }}d`;
     const length =
       row.lengthLabel === null
         ? null
         : hours
-          ? gt("{count, plural, one {# hour} other {# hours}}", { count })
-          : gt("{count, plural, one {# day} other {# days}}", { count });
+          ? gt`${plural({ count }, { one: part`${{ count }} hour`, other: part`${{ count }} hours` })}`
+          : gt`${plural({ count }, { one: part`${{ count }} day`, other: part`${{ count }} days` })}`;
     const label = length === null ? row.window.label : `${row.window.label} · ${length}`;
-    const used = gt("{used}% used", { used: row.usedPercent });
+    const used = gt`${{ used: row.usedPercent }}% used`;
     const pace = row.pace === null ? null : paceLabels[row.pace];
     return { row, shortLabel, label, used, pace, reset, resetHint };
   });
@@ -250,9 +241,7 @@ export function ThreadDetailsUsageMeter({
     accountLabel,
     notice === null ? staleNotice : unavailable,
     ...header.map(({ label, used, pace, reset }) =>
-      [label, used, pace ?? gt("Pace unavailable"), reset ?? gt("Reset time unavailable")].join(
-        ", ",
-      ),
+      [label, used, pace ?? gt`Pace unavailable`, reset ?? gt`Reset time unavailable`].join(", "),
     ),
   ]
     .filter(Boolean)
@@ -297,7 +286,7 @@ export function ThreadDetailsUsageMeter({
                   <span className="max-w-16 truncate text-muted-foreground">{shortLabel}</span>
                   <UsageMeterTrack row={row} stale={stale} compact />
                   <span className={meterPercentClass(row, stale)}>
-                    {gt("{used}%", { used: row.usedPercent })}
+                    {gt`${{ used: row.usedPercent }}%`}
                   </span>
                   {resetHint ? <span className="text-muted-foreground">{resetHint}</span> : null}
                 </span>
@@ -332,7 +321,7 @@ export function ThreadDetailsUsageMeter({
                     <UsageMeterTrack row={row} stale={stale} />
                     <div className="flex flex-wrap items-center justify-between gap-x-2 text-muted-foreground tabular-nums">
                       {!stale && row.tone !== null ? (
-                        <span>{gt("{left}% left", { left: 100 - row.usedPercent })}</span>
+                        <span>{gt`${{ left: 100 - row.usedPercent }}% left`}</span>
                       ) : row.pace !== null ? (
                         <span className="inline-flex items-center gap-1.5">
                           <PaceIcon pace={row.pace} />
@@ -344,7 +333,7 @@ export function ThreadDetailsUsageMeter({
                   </div>
                 ))}
                 <p className="text-muted-foreground">
-                  {gt("The line is where even spending would be.")}
+                  {gt`The line is where even spending would be.`}
                 </p>
               </>
             ) : (

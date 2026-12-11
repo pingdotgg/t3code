@@ -7281,6 +7281,46 @@
       }
     ]
   ],
+  "f63e53da4a5126e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Slack-Unterhaltung gelesen"],
+        "other": [["count"], " Slack-Unterhaltungen gelesen"]
+      }
+    ]
+  ],
+  "5895d7781d187c32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versuch, ", ["count"], " Slack-Unterhaltung zu lesen"],
+        "other": ["Versuch, ", ["count"], " Slack-Unterhaltungen zu lesen"]
+      }
+    ]
+  ],
+  "c1336a1bf5088ab5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Slack ", ["count"], " Mal durchsucht"],
+        "other": ["Slack ", ["count"], " Mal durchsucht"]
+      }
+    ]
+  ],
+  "362661a13f84300a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versuch, Slack ", ["count"], " Mal zu durchsuchen"],
+        "other": ["Versuch, Slack ", ["count"], " Mal zu durchsuchen"]
+      }
+    ]
+  ],
   "7b7048dd26546035": [
     [
       "count",
@@ -10829,6 +10869,7 @@
   "5faec3ddac1f17be": "Diese Ansicht konnte nicht angezeigt werden",
   "2a1bb6d6e945a5e9": "Details kopieren",
   "7cbaaa60f257a398": "Versuch es erneut. Wenn es weiterhin passiert, kopiere die Details für einen Fehlerbericht.",
+  "8eab9be95b0f6a4f": "Ru",
   "aa068f21963581f9": ["Der lokale Verbindungskatalog konnte nicht gelöscht werden: ", ["cause"]],
   "8bac05ba4a2e72e0": ["Der lokale Verbindungskatalog konnte nicht migriert werden: ", ["cause"]],
   "fae7a198c6fa085d": ["Die Identität des Mobilgeräts konnte nicht geladen werden: ", ["cause"]],
@@ -11386,6 +11427,7 @@
   "f85063dff043ecce": ["Adresse ", ["url"], ". Browser-Steuerelemente anzeigen"],
   "c2e9b932ea44799a": "Bild-in-Bild beenden",
   "ae2afe28c1d8d481": "Bild-in-Bild",
+  "79055fa6e6fa9e59": "Notizen zu dieser Seite kannst du in RuCode auf dem Desktop oder im Web hinzufügen. Dort öffnet sich das Review neben dem Chat.",
   "ca6caf15eddf0fb3": "Der Upload wurde abgelehnt.",
   "1e1462aa94650d01": "Der Download konnte nicht gespeichert werden",
   "e0dba26c06830eb7": "Dateien auswählen",
@@ -12278,6 +12320,121 @@
   "2c5bf0d0534bc852": "Diff konnte nicht geladen werden. Wähle die Datei, um es erneut zu versuchen.",
   "8787cd7cbc42d9c9": "Diff auswählen",
   "96e7eff0afd7ffac": "Aktuellen Diff aktualisieren",
+  "b2c2a7536fe6651e": "Der Supervisor braucht dich",
+  "0079cc9b84ea119f": "Der Ausführer wartet auf Eingaben",
+  "69531dfb4b633b32": "Der Status des Laufs wurde länger nicht aktualisiert",
+  "7c0bbe0ebc45ee28": "Der Check-in des Supervisors ist überfällig",
+  "d3e8b8c2c4e7fcc6": "Die Ausgaben nähern sich der Obergrenze",
+  "a9e0df9834cbcb7c": "Der nächste Check-in des Supervisors ist nicht geplant",
+  "86c607dfde3818cc": "Niemand überwacht den Ausführer",
+  "39a9bc57aa410f44": "Der Lauf ist beendet",
+  "b8b5fcf331027459": "Dispatch hat eine Markierung gesetzt",
+  "26ea1bc60a71e117": "Wartet auf dich",
+  "2dfcddda6f9c0acc": "Supervisor",
+  "9a726dafca1759f6": "Antworten",
+  "1b8f19dcb9f50e85": "Dem Supervisor antworten",
+  "22f868d2a6cd5690": "Das Senden geht weiter, sobald die Verbindung wieder steht",
+  "ceff71378ab990f5": "Nachrichten sind in dieser Umgebung nicht verfügbar",
+  "a9872b996d1c32d5": "Du kannst in dieser Umgebung keine Nachrichten senden",
+  "dcf510ed24e224e3": "Dieser Lauf ist geschlossen",
+  "15c8c8d7cd2398dc": "Befehle lassen sich nicht in eine laufende Sitzung tippen. Sag es in Worten.",
+  "c1554a7f90a539d8": "Diese Nachricht ist zu lang zum Senden",
+  "a166ee3a899a9664": "Es sind zu viele Anhänge zum Senden",
+  "9e6c508692b5097b": "Ein Anhang ist zu groß zum Senden",
+  "519aad830fd746a9": "Schreibe eine Nachricht, um sie zu senden",
+  "ce0712d9f81650e2": "Wird als eine Zeile gesendet",
+  "ac9b63a819c429a2": "Wird als Datei gesendet, die die Sitzung liest",
+  "1b248dba95d408eb": "Geht am Supervisor vorbei",
+  "e0350fc43f90b80b": "Wartet, bis die Sitzung sie annimmt",
+  "c73c584dca704f2c": ["Wartet bis ", ["time"]],
+  "17fe99eabc21a98e": "Wird beim nächsten Check-in gelesen",
+  "98b9eafd55a57a34": "An: Ausführer",
+  "8719eaa0074b79f3": "An: Supervisor",
+  "6b841ed86e53896b": "Ausführer",
+  "d3670dd0bf51ecfb": "Ausführer benachrichtigen",
+  "8e30a2e0950fb691": "Supervisor benachrichtigen",
+  "e3ab2e2511c53475": "Wird gesendet",
+  "712c8e0c90f7bf17": "Vom Supervisor",
+  "f44aefac0eddabe7": "Der Ausführer hat noch keine Sitzung",
+  "13ffe03370b58a86": "Der Supervisor hat noch keine Sitzung",
+  "cc694b0d1e54b3ba": "Noch keine Nachrichten",
+  "bcf043fde6bca68a": "Diesen Feed neu laden",
+  "695bcae81e231e91": [["count"], " frühere Schritte anzeigen"],
+  "d8a7215083b7f7a6": "Dieser Thread konnte nicht geladen werden.",
+  "9ca107719784bf4f": "Fehlgeschlagen · Die Sitzung war beschäftigt",
+  "2671c72a4e741f7b": "Fehlgeschlagen · Die Sitzung wartete auf eine Terminal-Eingabe",
+  "15c13a8a8187bfb1": "Fehlgeschlagen · Die Sitzung hatte bereits einen Entwurf",
+  "da6427bbd38384f3": "Fehlgeschlagen · Ein anderer Vorgang lief gerade",
+  "0c42f0f4cbdaab19": "Fehlgeschlagen · Der Empfänger hat keine Sitzung",
+  "0aea602026d4c3f9": "Fehlgeschlagen · Ein früheres Senden ist noch offen",
+  "78d91ec1a96507e6": "Fehlgeschlagen · Die Zielsitzung konnte nicht identifiziert werden",
+  "534ce6f784abeb18": "Fehlgeschlagen · Die Sitzung wurde nicht gefunden",
+  "003b0cf36fdc9761": "Fehlgeschlagen · Das Terminal der Sitzung war nicht verfügbar",
+  "f69ae1abb056738a": "Fehlgeschlagen · Das Tool zum Senden von Nachrichten fehlt",
+  "7ae196ac262324f4": "Fehlgeschlagen · Die Sitzung hat die Zustellung nicht bestätigt",
+  "4ff345a22785121e": "Fehlgeschlagen · Die Sitzung hat die Nachricht abgelehnt",
+  "c33930810ebe8d2b": "Fehlgeschlagen · Dispatch fehlt in dieser Umgebung",
+  "a1e3472b539263fa": "Fehlgeschlagen · Diese Version von Dispatch kann keine Nachrichten senden",
+  "993eaa87b127aeec": "Fehlgeschlagen · Dispatch konnte die Nachricht nicht senden",
+  "5853b469b303b61a": "Fehlgeschlagen · Dieser Lauf ist geschlossen",
+  "1be706f76bd587cc": "Senden fehlgeschlagen",
+  "d3ba661b83b7b138": ["Hängt · nach ", ["elapsed"], " nicht zugestellt"],
+  "4d3231636ea19645": "In der Warteschlange · wird gesendet, sobald der Ausführer frei ist",
+  "8ae937a490ff64e9": "In der Warteschlange · wird gesendet, sobald der Supervisor frei ist",
+  "cb138af6a16a6835": "Unbestätigt · ist eventuell nicht angekommen",
+  "2e9e06dff0460b3a": "Hängt",
+  "6757ec66f97fa369": "Starte die Sitzung von einem Computer aus neu",
+  "de5dd95927ea9cdb": "Erneut senden",
+  "e2f26f07f6a902b2": "Die Verbindung brach ab, bevor der Server geantwortet hat.",
+  "359c516fb3156472": "Du kannst in dieser Umgebung keine Nachrichten senden.",
+  "95c599a3254c51e0": "Dieser Lauf wurde geschlossen.",
+  "a38416f1ef92abde": "Dieser Lauf wurde nicht gefunden.",
+  "b9dd02f3cfd03883": "Der Server hat die Nachricht abgelehnt.",
+  "293464ec5bd7d88c": "Nachrichten sind in dieser Umgebung nicht verfügbar.",
+  "821eb67b3127879b": "Dispatch konnte die Nachricht nicht annehmen.",
+  "b4ae011a58ee5ffe": "Der Server hat es nicht bestätigt.",
+  "fc2fc54bc6c31dd4": [
+    "Deine Nachricht wurde nicht bestätigt und ist eventuell nicht angekommen. ",
+    ["reason"]
+  ],
+  "f94d4bfb3438bd0c": ["Deine Nachricht wurde nicht gesendet. ", ["reason"]],
+  "73336100fd045060": ["Die Nachricht konnte nicht erneut gesendet werden. ", ["reason"]],
+  "01e8afc775db0699": ["Die Nachricht konnte nicht abgebrochen werden. ", ["reason"]],
+  "f1d9d03ed8b4e4f9": [
+    "Dispatch ist auf ",
+    ["env"],
+    " nicht installiert, daher kann diesem Lauf keine Nachricht gesendet werden."
+  ],
+  "e853afae1b5104c7": [
+    "Dispatch auf ",
+    ["env"],
+    " ist zu alt, um diesem Lauf eine Nachricht zu senden."
+  ],
+  "128a99eda6b73e06": [
+    "Dispatch ist auf ",
+    ["env"],
+    " fehlgeschlagen, daher kann diesem Lauf keine Nachricht gesendet werden."
+  ],
+  "8a033356e89f9283": [
+    "Claude ist auf ",
+    ["env"],
+    " abgemeldet, daher kann diesem Lauf keine Nachricht gesendet werden."
+  ],
+  "02c417011d1b91b0": "Supervisor-Thread öffnen",
+  "1fe02a9931b69f60": "Ausführer-Thread öffnen",
+  "8215a6dd5b8a2a2f": "Lauf-Aktionen",
+  "424717919359fb08": "Check-ins des Supervisors",
+  "8e87a705b94895b2": "Läuft",
+  "983b2b056cdc3088": "Beeinträchtigt",
+  "8432fc3da9afe707": "Ratenbegrenzt",
+  "387d6283f678b9e9": ["Verbindung zu ", ["env"], " wird wiederhergestellt…"],
+  "160298de99c037d9": [["env"], " offline"],
+  "d025a1f5888387e9": ["zuletzt gesehen ", ["time"]],
+  "80a64bca19cd9466": "1 Markierung",
+  "71a6b424f16e835b": [["count"], " Markierungen"],
+  "00b7b89b2a433a35": ["weiter ", ["time"]],
+  "f97efca0bf982a2b": ["Welle ", ["current"], " von ", ["total"]],
+  "4ed72c237a4fbf1e": [["usd"], " von ~", ["ceiling"]],
   "9c239cd8bbce4799": "Kontoname",
   "58e26374ba52ebca": [["provider"], "-Konfigurationsordner"],
   "2ba0f280f63fb82d": [["provider"], "-Modelle suchen"],
@@ -13314,6 +13471,7 @@
   ],
   "de533f3b7a625f7b": "Modell nicht verfügbar",
   "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
+  "cec2dfbe062f4b14": "Lesen und Vorschläge machen",
   "eb063890f20c2cbb": "Katalog",
   "a146ee1d9ef69ff7": "Ausgeblendete Modelle verwalten",
   "645c4ef157beeaf7": "Modelle konnten nicht aktualisiert werden",
@@ -13508,10 +13666,6 @@
   "898d04352debc06e": "Öffnet den Thread",
   "aee6ee218f9a6d73": "Hebt die Auswahl dieses Threads auf.",
   "7e2ae05570ad9a39": "Wählt diesen Thread aus.",
-  "8e87a705b94895b2": "Läuft",
-  "26ea1bc60a71e117": "Wartet auf dich",
-  "983b2b056cdc3088": "Beeinträchtigt",
-  "8432fc3da9afe707": "Ratenbegrenzt",
   "290697130e4e1406": "Verbindung wird wiederhergestellt",
   "0e3b37cc185d5fdf": [
     [

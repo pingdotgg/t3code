@@ -349,7 +349,7 @@ function UserMessageNoteChip(props: {
     <ContextChip
       kind="note"
       render={<button type="button" />}
-      aria-label={m(msg("{kind}, {label}", { kind: kindLabel, label }))}
+      aria-label={m(msg`${{ kind: kindLabel }}, ${{ label }}`)}
       data-slot="context-chip"
       data-markdown-copy={props.copyMarkdown}
     >

@@ -8,7 +8,13 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { AGENT_DEVICE_SHELL, deviceFailure, makeDeviceTools, type ShellCall } from "./devices.ts";
+import {
+  AGENT_DEVICE_SHELL,
+  deviceFailure,
+  type DeviceWorld,
+  makeDeviceTools,
+  type ShellCall,
+} from "./devices.ts";
 import {
   buildBase,
   buildMessages,
@@ -33,7 +39,7 @@ const world = {
     },
   ],
   deviceHosts: { [MAC]: "build-mac" },
-};
+} satisfies DeviceWorld;
 const screenshotFailure = {
   _tag: "DeviceOperationError",
   operation: "screenshot",

@@ -1,5 +1,5 @@
 import type { RecallView as RecallViewModel } from "@t3tools/shared/commandViews/types";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { HistoryIcon } from "lucide-react";
 
 import { usePrimarySettings } from "~/hooks/useSettings";
@@ -48,23 +48,18 @@ export function RecallView({ view }: { readonly view: RecallViewModel }) {
       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-muted-foreground">
         {view.view === "recall.turns" ? (
           <span>
-            {gt(
-              "{passages, plural, one {# passage} other {# passages}} from {sessions, plural, one {# session} other {# sessions}}",
-              { passages: view.passages.length, sessions: sessionCount },
-            )}
+            {gt`${plural({ passages: view.passages.length }, { one: part`${{ passages: view.passages.length }} passage`, other: part`${{ passages: view.passages.length }} passages` })} from ${plural({ sessions: sessionCount }, { one: part`${{ sessions: sessionCount }} session`, other: part`${{ sessions: sessionCount }} sessions` })}`}
           </span>
         ) : (
           <span>
-            {gt("{count, plural, one {# session} other {# sessions}}", { count: sessionCount })}
+            {gt`${plural({ count: sessionCount }, { one: part`${{ count: sessionCount }} session`, other: part`${{ count: sessionCount }} sessions` })}`}
           </span>
         )}
         <span aria-hidden className="text-muted-foreground/60">
           ·
         </span>
         <span>
-          {gt("{count, plural, one {# session searched} other {# sessions searched}}", {
-            count: view.sessionsSearched,
-          })}
+          {gt`${plural({ count: view.sessionsSearched }, { one: part`${{ count: view.sessionsSearched }} session searched`, other: part`${{ count: view.sessionsSearched }} sessions searched` })}`}
         </span>
       </div>
       {rows.length > 0 ? (

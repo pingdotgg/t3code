@@ -29,7 +29,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { CircleArrowUpIcon } from "lucide-react";
 import { type ComponentProps, useRef, useState } from "react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -114,18 +114,14 @@ async function sendConfirmingRunningWork<R extends AtomCommandResult<unknown, un
       ? []
       : [
           m(
-            msg("{workingThreads, plural, one {# thread is} other {# threads are}} working", {
-              workingThreads,
-            }),
+            msg`${plural({ workingThreads }, { one: part`${{ workingThreads }} thread is`, other: part`${{ workingThreads }} threads are` })} working`,
           ),
         ]),
     ...(runningParts === 0
       ? []
       : [
           m(
-            msg("{runningParts, plural, one {# part is} other {# parts are}} running in dispatch", {
-              runningParts,
-            }),
+            msg`${plural({ runningParts }, { one: part`${{ runningParts }} part is`, other: part`${{ runningParts }} parts are` })} running in dispatch`,
           ),
         ]),
     m(

@@ -73,7 +73,7 @@ export function ReopenInitiativeDialog({
     inFlight.current = false;
     setBusy(false);
     if (outcome.type === "reopened") {
-      toastManager.add({ type: "success", title: gt("Reopened {title}", { title: target.title }) });
+      toastManager.add({ type: "success", title: gt`Reopened ${{ title: target.title }}` });
       dismiss();
     } else {
       setNotice(outcome);
@@ -89,17 +89,17 @@ export function ReopenInitiativeDialog({
     >
       <DialogPopup showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle>{gt("Reopen {title}?", { title: target.title })}</DialogTitle>
+          <DialogTitle>{gt`Reopen ${{ title: target.title }}?`}</DialogTitle>
           {environmentLabel !== null && (
             <p className="text-xs text-muted-foreground">
-              {gt("On {environment}", { environment: environmentLabel })}
+              {gt`On ${{ environment: environmentLabel }}`}
             </p>
           )}
         </DialogHeader>
         <DialogPanel>
           <div className="flex flex-col gap-1.5">
             <label htmlFor={reasonId} className="text-sm font-medium">
-              {gt("Reason")}
+              {gt`Reason`}
             </label>
             <Textarea
               id={reasonId}
@@ -120,11 +120,11 @@ export function ReopenInitiativeDialog({
           )}
           {notice?.type === "unknown" && (
             <p role="alert" className="text-xs wrap-anywhere text-warning-foreground">
-              {gt("RuCode couldn't confirm the reopen. Check the Board before trying again.")}
+              {gt`RuCode couldn't confirm the reopen. Check the Board before trying again.`}
             </p>
           )}
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs text-muted-foreground">{gt("This command will run")}</span>
+            <span className="text-xs text-muted-foreground">{gt`This command will run`}</span>
             <pre
               tabIndex={0}
               className="max-h-48 overflow-y-auto whitespace-pre-wrap break-all rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs"
@@ -135,11 +135,11 @@ export function ReopenInitiativeDialog({
         </DialogPanel>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>
-            {gt("Cancel")}
+            {gt`Cancel`}
           </DialogClose>
           <Button aria-busy={busy} disabled={!canConfirm} onClick={() => void confirm()}>
             {busy && <Spinner aria-hidden size="sm" />}
-            {gt("Reopen initiative")}
+            {gt`Reopen initiative`}
           </Button>
         </DialogFooter>
       </DialogPopup>

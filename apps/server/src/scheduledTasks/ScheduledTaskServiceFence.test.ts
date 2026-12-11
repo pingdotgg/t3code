@@ -33,6 +33,8 @@ import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const noon = new Date(2026, 11, 10, 12).getTime();
 const nextNoon = new Date(2026, 11, 11, 12).toISOString();
+const nextNoonTime = new Date(2026, 11, 11, 12).getTime();
+const noonAfterNext = new Date(2026, 11, 12, 12).toISOString();
 const timestamp = (time: number) => new Date(time).toISOString();
 const threadId = ThreadId.make("thread:launched");
 const interval = { type: "interval", everyMs: 60_000 } as const;
@@ -316,24 +318,22 @@ it.effect("waits for the current fixed-time slot when the clock steps back durin
     const { service, tick, launches } = yield* withService(fence);
     const first = taskInput("a-interval");
     const daily = taskInput("b-daily", fixedTime);
-    const currentSlot = new Date(2026, 11, 11, 12).getTime();
-    const followingSlot = new Date(2026, 11, 12, 12).toISOString();
     yield* service.upsert(first);
     yield* service.upsert(daily);
     yield* service.registerRunHandler(first.id, () =>
-      TestClock.setTime(currentSlot - 1).pipe(Effect.as({ threadId })),
+      TestClock.setTime(nextNoonTime - 1).pipe(Effect.as({ threadId })),
     );
 
-    yield* TestClock.setTime(currentSlot);
+    yield* TestClock.setTime(nextNoonTime);
     yield* tick;
     assert.deepEqual(yield* launches, []);
     assert.deepEqual(yield* runState(daily.id), neverRun(timestamp(noon)));
 
-    yield* TestClock.setTime(currentSlot);
+    yield* TestClock.setTime(nextNoonTime);
     yield* tick;
     yield* tick;
     assert.deepEqual(yield* launches, [daily.id]);
-    assert.deepEqual(yield* runState(daily.id), succeeded(currentSlot, followingSlot));
+    assert.deepEqual(yield* runState(daily.id), succeeded(nextNoonTime, noonAfterNext));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

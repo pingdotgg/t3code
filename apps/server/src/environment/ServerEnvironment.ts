@@ -384,7 +384,7 @@ export const make = Effect.gen(function* () {
     Effect.map(Option.orElse(() => serverSettings)),
     Effect.flatMap(
       Option.match({
-        onNone: () => Effect.succeed(undefined),
+        onNone: () => Effect.undefined,
         onSome: (settings) => settings.getSettings,
       }),
     ),

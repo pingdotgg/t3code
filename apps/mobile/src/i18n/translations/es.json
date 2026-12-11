@@ -7292,6 +7292,46 @@
       }
     ]
   ],
+  "f63e53da4a5126e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Leyó ", ["count"], " conversación de Slack"],
+        "other": ["Leyó ", ["count"], " conversaciones de Slack"]
+      }
+    ]
+  ],
+  "5895d7781d187c32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó leer ", ["count"], " conversación de Slack"],
+        "other": ["Intentó leer ", ["count"], " conversaciones de Slack"]
+      }
+    ]
+  ],
+  "c1336a1bf5088ab5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Buscó en Slack ", ["count"], " vez"],
+        "other": ["Buscó en Slack ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "362661a13f84300a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó buscar en Slack ", ["count"], " vez"],
+        "other": ["Intentó buscar en Slack ", ["count"], " veces"]
+      }
+    ]
+  ],
   "7b7048dd26546035": [
     [
       "count",
@@ -10808,6 +10848,7 @@
   "5faec3ddac1f17be": "No se pudo mostrar esta pantalla",
   "2a1bb6d6e945a5e9": "Copiar detalles",
   "7cbaaa60f257a398": "Inténtalo de nuevo. Si sigue pasando, copia los detalles para un informe de error.",
+  "8eab9be95b0f6a4f": "Ru",
   "aa068f21963581f9": ["No se pudo eliminar el catálogo de conexiones local: ", ["cause"]],
   "8bac05ba4a2e72e0": ["No se pudo migrar el catálogo de conexiones local: ", ["cause"]],
   "fae7a198c6fa085d": ["No se pudo cargar la identidad del dispositivo móvil: ", ["cause"]],
@@ -11367,6 +11408,7 @@
   "f85063dff043ecce": ["Dirección ", ["url"], ". Mostrar los controles del navegador"],
   "c2e9b932ea44799a": "Salir de imagen en imagen",
   "ae2afe28c1d8d481": "Imagen en imagen",
+  "79055fa6e6fa9e59": "Puedes añadir notas sobre esta página en RuCode para escritorio o en la web. Allí, la revisión se abre junto al chat.",
   "ca6caf15eddf0fb3": "Se rechazó la subida.",
   "1e1462aa94650d01": "No se pudo guardar la descarga",
   "e0dba26c06830eb7": "Elegir archivos",
@@ -12262,6 +12304,118 @@
   "2c5bf0d0534bc852": "No se pudo cargar el diff. Selecciona el archivo para reintentarlo.",
   "8787cd7cbc42d9c9": "Selecciona un diff",
   "96e7eff0afd7ffac": "Actualizar diff actual",
+  "b2c2a7536fe6651e": "El supervisor te necesita",
+  "0079cc9b84ea119f": "El conductor está esperando una respuesta",
+  "69531dfb4b633b32": "El estado de la ejecución no se ha actualizado recientemente",
+  "7c0bbe0ebc45ee28": "El reporte del supervisor llega tarde",
+  "d3e8b8c2c4e7fcc6": "El gasto está cerca del límite",
+  "a9e0df9834cbcb7c": "El próximo reporte del supervisor no está programado",
+  "86c607dfde3818cc": "Nadie está vigilando al conductor",
+  "39a9bc57aa410f44": "La ejecución terminó",
+  "b8b5fcf331027459": "Dispatch levantó una alerta",
+  "26ea1bc60a71e117": "Esperándote",
+  "2dfcddda6f9c0acc": "Supervisor",
+  "9a726dafca1759f6": "Responder",
+  "1b8f19dcb9f50e85": "Responder al supervisor",
+  "22f868d2a6cd5690": "El envío se reanuda cuando se reconecte",
+  "ceff71378ab990f5": "La mensajería no está disponible en este entorno",
+  "a9872b996d1c32d5": "No puedes enviar mensajes en este entorno",
+  "dcf510ed24e224e3": "Esta ejecución está cerrada",
+  "15c8c8d7cd2398dc": "No se pueden escribir comandos en una sesión en ejecución. Dilo con palabras.",
+  "c1554a7f90a539d8": "Este mensaje es demasiado largo para enviarlo",
+  "a166ee3a899a9664": "Hay demasiados adjuntos para enviar",
+  "9e6c508692b5097b": "Un adjunto es demasiado grande para enviarlo",
+  "519aad830fd746a9": "Escribe un mensaje para enviarlo",
+  "ce0712d9f81650e2": "Se envía como una sola línea",
+  "ac9b63a819c429a2": "Se envía como un archivo que lee la sesión",
+  "1b248dba95d408eb": "Evita al supervisor",
+  "e0350fc43f90b80b": "Espera hasta que la sesión lo acepte",
+  "c73c584dca704f2c": ["En cola hasta ", ["time"]],
+  "17fe99eabc21a98e": "Lo lee en su próximo reporte",
+  "98b9eafd55a57a34": "Para: Conductor",
+  "8719eaa0074b79f3": "Para: Supervisor",
+  "6b841ed86e53896b": "Conductor",
+  "d3670dd0bf51ecfb": "Enviar mensaje al conductor",
+  "8e30a2e0950fb691": "Enviar mensaje al supervisor",
+  "e3ab2e2511c53475": "Enviando",
+  "712c8e0c90f7bf17": "Del supervisor",
+  "f44aefac0eddabe7": "El conductor aún no tiene sesión",
+  "13ffe03370b58a86": "El supervisor aún no tiene sesión",
+  "cc694b0d1e54b3ba": "Aún no hay mensajes",
+  "bcf043fde6bca68a": "Recargar este feed",
+  "695bcae81e231e91": ["Mostrar ", ["count"], " pasos anteriores"],
+  "d8a7215083b7f7a6": "No se pudo cargar este hilo.",
+  "9ca107719784bf4f": "Falló · La sesión estaba ocupada",
+  "2671c72a4e741f7b": "Falló · La sesión esperaba entrada del terminal",
+  "15c13a8a8187bfb1": "Falló · La sesión ya tenía un borrador",
+  "da6427bbd38384f3": "Falló · Había otra operación en curso",
+  "0c42f0f4cbdaab19": "Falló · El destinatario no tiene sesión",
+  "0aea602026d4c3f9": "Falló · Un envío anterior sigue pendiente",
+  "78d91ec1a96507e6": "Falló · No se pudo identificar la sesión de destino",
+  "534ce6f784abeb18": "Falló · No se encontró la sesión",
+  "003b0cf36fdc9761": "Falló · El terminal de la sesión no estaba disponible",
+  "f69ae1abb056738a": "Falló · Falta la herramienta para enviar mensajes",
+  "7ae196ac262324f4": "Falló · La sesión no confirmó la entrega",
+  "4ff345a22785121e": "Falló · La sesión rechazó el mensaje",
+  "c33930810ebe8d2b": "Falló · Dispatch no está en este entorno",
+  "a1e3472b539263fa": "Falló · Esta versión de Dispatch no puede enviar mensajes",
+  "993eaa87b127aeec": "Falló · Dispatch no pudo enviar el mensaje",
+  "5853b469b303b61a": "Falló · Esta ejecución está cerrada",
+  "1be706f76bd587cc": "Error al enviar",
+  "d3ba661b83b7b138": ["Atascado · no entregado tras ", ["elapsed"]],
+  "4d3231636ea19645": "En cola · se envía cuando el conductor esté libre",
+  "8ae937a490ff64e9": "En cola · se envía cuando el supervisor esté libre",
+  "cb138af6a16a6835": "Sin confirmar · puede que no haya llegado",
+  "2e9e06dff0460b3a": "Atascado",
+  "6757ec66f97fa369": "Reinicia la sesión desde un ordenador",
+  "de5dd95927ea9cdb": "Enviar de nuevo",
+  "e2f26f07f6a902b2": "La conexión se cortó antes de que el servidor respondiera.",
+  "359c516fb3156472": "No puedes enviar mensajes en este entorno.",
+  "95c599a3254c51e0": "Esta ejecución se ha cerrado.",
+  "a38416f1ef92abde": "No se encontró esta ejecución.",
+  "b9dd02f3cfd03883": "El servidor rechazó el mensaje.",
+  "293464ec5bd7d88c": "La mensajería no está disponible en este entorno.",
+  "821eb67b3127879b": "Dispatch no pudo aceptar el mensaje.",
+  "b4ae011a58ee5ffe": "El servidor no lo confirmó.",
+  "fc2fc54bc6c31dd4": ["Tu mensaje no se confirmó y puede que no haya llegado. ", ["reason"]],
+  "f94d4bfb3438bd0c": ["Tu mensaje no se envió. ", ["reason"]],
+  "73336100fd045060": ["No se pudo volver a enviar ese mensaje. ", ["reason"]],
+  "01e8afc775db0699": ["No se pudo cancelar ese mensaje. ", ["reason"]],
+  "f1d9d03ed8b4e4f9": [
+    "Dispatch no está instalado en ",
+    ["env"],
+    ", así que no se pueden enviar mensajes a esta ejecución."
+  ],
+  "e853afae1b5104c7": [
+    "Dispatch en ",
+    ["env"],
+    " es demasiado antiguo para enviar mensajes a esta ejecución."
+  ],
+  "128a99eda6b73e06": [
+    "Dispatch falló en ",
+    ["env"],
+    ", así que no se pueden enviar mensajes a esta ejecución."
+  ],
+  "8a033356e89f9283": [
+    "Claude tiene la sesión cerrada en ",
+    ["env"],
+    ", así que no se pueden enviar mensajes a esta ejecución."
+  ],
+  "02c417011d1b91b0": "Abrir el hilo del supervisor",
+  "1fe02a9931b69f60": "Abrir el hilo del conductor",
+  "8215a6dd5b8a2a2f": "Acciones de la ejecución",
+  "424717919359fb08": "Reportes del supervisor",
+  "8e87a705b94895b2": "En curso",
+  "983b2b056cdc3088": "Degradado",
+  "8432fc3da9afe707": "Límite de tasa alcanzado",
+  "387d6283f678b9e9": ["Reconectando con ", ["env"], "…"],
+  "160298de99c037d9": [["env"], " sin conexión"],
+  "d025a1f5888387e9": ["visto por última vez ", ["time"]],
+  "80a64bca19cd9466": "1 alerta",
+  "71a6b424f16e835b": [["count"], " alertas"],
+  "00b7b89b2a433a35": ["se reanuda ", ["time"]],
+  "f97efca0bf982a2b": ["oleada ", ["current"], " de ", ["total"]],
+  "4ed72c237a4fbf1e": [["usd"], " de ~", ["ceiling"]],
   "9c239cd8bbce4799": "Nombre de la cuenta",
   "58e26374ba52ebca": ["Carpeta de configuración de ", ["provider"]],
   "2ba0f280f63fb82d": ["Buscar modelos de ", ["provider"]],
@@ -13281,6 +13435,7 @@
   ],
   "de533f3b7a625f7b": "Modelo no disponible",
   "a7a253c5faa4cd0d": "Configura este proveedor en la web o el escritorio, o selecciona otro modelo.",
+  "cec2dfbe062f4b14": "Leer y proponer",
   "eb063890f20c2cbb": "Catálogo",
   "a146ee1d9ef69ff7": "Gestionar modelos ocultos",
   "645c4ef157beeaf7": "No se pudieron actualizar los modelos",
@@ -13472,10 +13627,6 @@
   "898d04352debc06e": "Abre el hilo",
   "aee6ee218f9a6d73": "Deselecciona este hilo.",
   "7e2ae05570ad9a39": "Selecciona este hilo.",
-  "8e87a705b94895b2": "En curso",
-  "26ea1bc60a71e117": "Esperándote",
-  "983b2b056cdc3088": "Degradado",
-  "8432fc3da9afe707": "Límite de tasa alcanzado",
   "290697130e4e1406": "Reconectando",
   "0e3b37cc185d5fdf": [
     [

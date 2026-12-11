@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { HandIcon } from "lucide-react";
 import { useId, type Dispatch, type SetStateAction } from "react";
 
@@ -64,10 +64,10 @@ export function NeedsYouGroup({
       const error = isAtomCommandInterrupted(result) ? null : squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Couldn't confirm your answer was sent"),
+        title: gt`Couldn't confirm your answer was sent`,
         description:
           error === null
-            ? gt("Check the decision in its chat.")
+            ? gt`Check the decision in its chat.`
             : error instanceof Error
               ? error.message
               : String(error),
@@ -76,12 +76,12 @@ export function NeedsYouGroup({
 
     let pending = true;
     const id = toastManager.add({
-      title: gt("Answered: {option}", { option: label }),
+      title: gt`Answered: ${{ option: label }}`,
       description: item.question,
       timeout: 6000,
       data: { actionVariant: "outline" },
       actionProps: {
-        children: gt("Undo"),
+        children: gt`Undo`,
         onClick: () => {
           if (!pending) return;
           pending = false;
@@ -103,7 +103,7 @@ export function NeedsYouGroup({
         <section aria-labelledby={headingId}>
           <div className="flex h-8 items-center gap-2 px-2.5 text-xs font-medium text-foreground/80">
             <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
-            <h3 id={headingId}>{gt("Needs you")}</h3>
+            <h3 id={headingId}>{gt`Needs you`}</h3>
             <span className="ms-auto font-normal text-muted-foreground tabular-nums">
               {visibleCount}
             </span>
@@ -117,19 +117,13 @@ export function NeedsYouGroup({
               const minutes = minutesUntil(item.applyAfter, now);
               continuation =
                 minutes > 0
-                  ? gt(
-                      "Continues with {option} in {minutes, plural, one {# minute} other {# minutes}}",
-                      {
-                        option: defaultOption.label,
-                        minutes,
-                      },
-                    )
-                  : gt("Continuing with {option}", { option: defaultOption.label });
+                  ? gt`Continues with ${{ option: defaultOption.label }} in ${plural({ minutes }, { one: part`${{ minutes }} minute`, other: part`${{ minutes }} minutes` })}`
+                  : gt`Continuing with ${{ option: defaultOption.label }}`;
             }
             const details = [
               item.part,
               continuation,
-              item.protection === null ? null : gt("Asks for confirmation in its chat"),
+              item.protection === null ? null : gt`Asks for confirmation in its chat`,
             ]
               .filter(Boolean)
               .join(" · ");
@@ -171,11 +165,11 @@ export function NeedsYouGroup({
                               />
                             }
                           >
-                            {gt("Open chat")}
+                            {gt`Open chat`}
                           </Button>
                         ) : (
                           <span className="text-xs text-muted-foreground">
-                            {gt("Answer it where it was asked")}
+                            {gt`Answer it where it was asked`}
                           </span>
                         )}
                       </div>

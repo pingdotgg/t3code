@@ -26,7 +26,7 @@ export function SlackContextChip(props: {
           <ContextChip
             kind="slack"
             render={render}
-            aria-label={gt("Slack, {label}", { label })}
+            aria-label={gt`Slack, ${{ label }}`}
             tabIndex={render ? undefined : 0}
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"

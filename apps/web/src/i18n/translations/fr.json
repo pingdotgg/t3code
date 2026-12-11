@@ -2620,6 +2620,46 @@
       }
     ]
   ],
+  "f63e53da4a5126e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read ", ["count"], " Slack conversation"],
+        "other": ["Read ", ["count"], " Slack conversations"]
+      }
+    ]
+  ],
+  "5895d7781d187c32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read ", ["count"], " Slack conversation"],
+        "other": ["Tried to read ", ["count"], " Slack conversations"]
+      }
+    ]
+  ],
+  "c1336a1bf5088ab5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched Slack ", ["count"], " time"],
+        "other": ["Searched Slack ", ["count"], " times"]
+      }
+    ]
+  ],
+  "362661a13f84300a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search Slack ", ["count"], " time"],
+        "other": ["Tried to search Slack ", ["count"], " times"]
+      }
+    ]
+  ],
   "7b7048dd26546035": [
     [
       "count",
@@ -6810,6 +6850,7 @@
   "521642b9445bb6f1": "Afficher les éléments associés",
   "1157f537c401b4c1": "Afficher les sous-agents",
   "ee6c5844f9bfa854": "Partager avec un invité",
+  "5d03c1e833f36136": "Continue in terminal",
   "2d3d7b18b952105e": "Redémarrer la session de l’agent",
   "9f8126ae246984b2": "La session de l’agent va redémarrer",
   "d9bbb9ad8b910a4f": "Votre prochain message redémarre l’agent. Cette conversation est conservée.",
@@ -6818,6 +6859,11 @@
   "5e80a98bcdfca4b7": "Ouvrir un dossier WSL",
   "62b66356b58cb841": "Ouvrir les pull requests",
   "6e63446be265174c": "Ouvrir les tickets",
+  "8aee23987f89a680": "New note",
+  "2435486c36e33869": "Open notes",
+  "3ee681e5d4c251e3": "Open Slack",
+  "85409ca587990be9": "Open board",
+  "f4d8818c0323eded": "Open Jarvis",
   "65cc2999554bb9c0": "Utiliser RuCode dans une autre app (MCP)",
   "c4a57796810f295b": "Ouvrir les workflows",
   "cb786d50180baabf": "Ouvrir l’utilisation",
@@ -7572,16 +7618,37 @@
   "6e30afb274560bad": [["action"], " (", ["shortcut"], ")"],
   "f1dbe77128fab63a": ["Échec de l’import de « ", ["name"], " »."],
   "4cd9e3c9e76dcc21": "Échec de l’import de l’action.",
+  "9251ccc5daf015ed": "this project",
+  "4377ff1635d7457f": "No actions found",
+  "bcb48be2d8a79eb4": ["Nothing in ", ["project"], " looked like a command to suggest."],
+  "b4cd63074aa1f14c": "Could not suggest actions",
+  "8d6d10f0963ce8f5": "Could not remove the added actions",
+  "af49412891d7f546": [
+    "Added ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " action"],
+        "other": [["count"], " actions"]
+      }
+    ]
+  ],
+  "c9d86f68f5e2e61f": "Annuler",
   "3988622e7c9694b3": "Importer",
   "3245c3d5a462059a": ["Modifier ", ["name"]],
+  "940db3d87f0cf9ea": "Suggest more actions",
   "4c40c9be772c27e6": "Ajouter un script de projet",
   "f551cf1d56d50a62": "Ajouter une action",
+  "7f0d927a00c63d09": ["Finding actions in ", ["project"]],
   "eff1bc5c16169972": "Scripts du projet",
   "f008cbebd1e81691": ["Exécuter ", ["name"]],
   "5c78d121fdf9e908": "Appairez à nouveau ce client avec l’autorisation d’exécuter des commandes dans le terminal.",
   "cbb2708b99542877": "Actions de script",
   "6df768015a79947c": "Actions du projet",
   "6eca3de3fc47c4cc": "Choisir une action de projet",
+  "84a391bbf0ad76a1": ["Read ", ["project"], " and suggest actions"],
+  "e0b6f35b68da10c7": "Suggest",
   "09f14bc819313528": [
     "Depuis ",
     {
@@ -7939,6 +8006,28 @@
   "bff2cac3aec08574": "Téléchargement…",
   "e0f68c2e11d6a0a1": "Redémarrage…",
   "b6885df4b4a71681": "Redémarrer alors que du travail est en cours ?",
+  "8cf289053921f8c5": [
+    [
+      "workingThreads",
+      "plural",
+      {
+        "one": [["workingThreads"], " thread is"],
+        "other": [["workingThreads"], " threads are"]
+      }
+    ],
+    " working"
+  ],
+  "0f35ebafdc850496": [
+    [
+      "runningParts",
+      "plural",
+      {
+        "one": [["runningParts"], " part is"],
+        "other": [["runningParts"], " parts are"]
+      }
+    ],
+    " running in dispatch"
+  ],
   "6af8e06c67b53758": "Le redémarrage les arrête. Les fils reprennent après le redémarrage quand c’est possible, et dispatch vérifie ses exécutions avant de lancer d’autres travaux.",
   "491e1fd59fdc6bdf": "Redémarrer quand même",
   "b9a9dfcbe4b1749e": [["serverLabel"], " non mis à jour"],
@@ -8947,7 +9036,27 @@
       }
     ]
   ],
-  "5df44fd0e2d5d8ab": "{count, plural, one {{count} fil clos} other {{count} fils clos}} et {notes, plural, one {{notes} note marquée comme terminée} other {{notes} notes marquées comme terminées}}",
+  "b29ba03412967f7e": [
+    "Settled ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    " and marked ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " note"],
+        "other": [["notes"], " notes"]
+      }
+    ],
+    " done"
+  ],
   "0571a101175a0207": [
     "Clôture annulée pour ",
     [
@@ -9004,8 +9113,10 @@
     ]
   ],
   "5c08b15651d839e7": [["shortcut"], " pour annuler"],
-  "c9d86f68f5e2e61f": "Annuler",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
+  "704e800b2e5ce390": "Couldn't continue in a terminal",
+  "d31097ea13eee137": "Copied. Run it in a terminal",
+  "8d42e332cca9b3fd": "Run this in a terminal",
   "1cb8a5dbdef2d085": ["L’API Presse-papiers n’est pas disponible pour copier ", ["target"], "."],
   "7ee89f8b69b18700": ["Échec de la copie de ", ["target"], " dans le presse-papiers."],
   "d1904a749c9a71c2": "L’API Presse-papiers n’est pas disponible pour copier le texte.",
@@ -9100,8 +9211,112 @@
   "d76787f796274a3c": ["Désépingler le fil « ", ["title"], " » ?"],
   "6695b76e97426e7a": "Le fil sera retiré de votre section des épinglés.",
   "d87195520fdeccd9": "Supprimer le fil « ce fil » ?",
+  "3091c49599294498": "Fix",
+  "d253b9898166cedc": "Change",
+  "cd510d9826cff631": "Question",
+  "a51e035ce74eef1f": "Keep",
+  "d3d6ffe51070229a": ["Note on ", ["path"]],
+  "55fdd3fb9a90b411": "Intent",
+  "f645ece3b0ebb6b2": "Save note",
+  "0f5b427987aa98b9": "Draft",
+  "8add4081e25298b3": "Answered",
+  "2263d9174fc07d1d": "Resolved",
+  "39724cea2bdac199": "Couldn't save the note",
+  "cce49a6819116ac9": "Edit note",
+  "50d7fef327a64c76": "Couldn't delete the note",
+  "06f70e1e22915276": ["Note ", ["label"], ", ", ["intent"], ": ", ["excerpt"]],
+  "ca5f9da157b9e762": "Delete note",
+  "6fdc42a1ea139379": ["Pairs with ", ["label"], " on send"],
+  "f64a92515d0560ae": "Choose a session to pair with",
+  "97959aa11802b030": "No agent session in this thread is connected to iter8. Ask the agent to run:",
+  "afca48a06f415b6a": ["Round goes to ", ["label"]],
+  "052e77c7e6312e32": ["Will pair with ", ["label"], " on send"],
+  "fa7de5b27d4622aa": "Open in new tab",
+  "959646233aed8088": "Add notes with iter8 in a normal browser tab",
+  "026b27ff510236f8": "iter8 review",
+  "0f1cf0d6e93cc59d": "Add note",
+  "5f902e94aa04e7a9": "Close the note form (Esc)",
+  "c1947c26d485ad53": "Write a note about this page",
+  "8f0a56b47d81d553": "Stop adding notes (Esc)",
+  "72735906c9fcaad0": "Pin a note on an element (N)",
+  "86d4b678dae0fe30": ["Page: ", ["path"]],
+  "d709f5b9ca38b7d9": "Envoi…",
+  "3cbaab2a844ca08a": "Send round",
+  "d2f4fee4add1fc4b": "iter8 is not running",
+  "5674d4023a2d7f5d": "iter8 is not serving this page",
+  "d0b4a04a28644a73": "No session owns this page",
+  "ff66ed70c4f16fce": "The session that owns this page has ended",
+  "53df28725bbf8b65": "Page reopened. Reload to send.",
+  "ed298b649353716f": "iter8 reopened this page since it loaded. Reload it, then send again.",
+  "643ebc68fe12b933": [
+    "Send ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " note"],
+        "other": [["count"], " notes"]
+      }
+    ],
+    " as one round (",
+    ["shortcut"],
+    ")"
+  ],
+  "6d0ca11c51243b0c": "Add a note first",
+  "058ff959f175b0af": "The round may not have been sent",
+  "f2b16efdde7e1d44": "Retrying is safe. It won't send the round twice.",
+  "c13684b8f6fdfbdf": "Couldn't start adding a note",
+  "d16d423d56d69495": "Your text is still in the note form.",
+  "a7a5c9f3bd57ff6b": "No notes yet.",
+  "edc5820640ef5aee": "No notes yet. Use Add note to write one about this page.",
+  "7eea07dfe1943293": "No notes yet. Use Add note to pin one on the page.",
+  "0496730ea4b49d84": "No notes yet. Open the page in a new tab to add notes with iter8.",
+  "1bdcb9486b88d8c8": "Review list",
+  "5d70d8f4b4a9f151": "Notes",
+  "a9346ae6fb2973e6": "Sessions",
+  "70cbf6c5539f985e": "Couldn't read iter8's review state.",
+  "8e87a705b94895b2": "En cours",
+  "1be55b1db636492b": "Fin",
+  "fac8137f5777a084": "No iter8 sessions.",
+  "e82459004a28f1e9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " page"],
+        "other": [["count"], " pages"]
+      }
+    ]
+  ],
+  "14553b1ed5d29e15": [["count"], " open"],
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " note"],
+        "other": [["count"], " notes"]
+      }
+    ]
+  ],
   "cce95a80188da0c0": "L’ouverture de la page a été interrompue.",
   "1b3a518cd4a7d1fa": "Impossible d’ouvrir la page.",
+  "8876dd5626104d62": [
+    "R",
+    ["round"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " draft"],
+        "other": [["count"], " drafts"]
+      }
+    ]
+  ],
+  "5f9df5560bdaf59d": ["R", ["round"], " sent"],
+  "784af672affb40d0": ["R", ["round"], " resolved"],
+  "744a5ba25b2267a2": ["R", ["round"], " not delivered"],
   "73ea724d46b688d0": "Barre latérale affichée",
   "1ed74c01ee24f8c4": "Barre latérale masquée",
   "6df8a4887307f8cb": "Trop volumineux pour être copié.",
@@ -9595,6 +9810,13 @@
   "a296bc3c238859b9": "commande",
   "b6ef047cb7b6c0dd": "moniteur",
   "c3395b0598ed5d35": "tâche en arrière-plan",
+  "7b5a5065c1aea994": "Codex run",
+  "87d9fff2bd603dde": "Command",
+  "014fa4b777e09303": "Waiting",
+  "d3287679a6193a80": "Running",
+  "56457b8e4671549b": ["Open agent: ", ["title"]],
+  "f171602fc732804c": "Masquer la commande",
+  "baeff3aad0343559": "Afficher la commande",
   "2188eee8f81b0f51": "Ouvrir le sous-agent",
   "8d37c446ad245515": "Ouvrir l’agent",
   "513141578368cac0": [
@@ -9699,6 +9921,14 @@
   "83d23a73a0803165": "Audio indisponible",
   "7695b309fcb3dad0": "Vidéo indisponible",
   "e97a2d246812a23c": "Image indisponible",
+  "839e1e23e7e2ed55": ["Audio from ", ["host"]],
+  "85168106d271d71d": ["Video from ", ["host"]],
+  "137da0d0e830bfd2": ["Image from ", ["host"]],
+  "99def76550b3ab55": ["Load audio from ", ["host"]],
+  "81f15fa88ee982b4": ["Load video from ", ["host"]],
+  "30cebab9e1d6b59e": ["Load image from ", ["host"]],
+  "bbf301dae03aec4e": "Load",
+  "db27fa55ef31986b": ["Loading image from ", ["host"]],
   "8ad0c5cca6bc8209": "Chargement de l’image",
   "b0869ddd3f0cf8c2": "Cette connexion ne peut pas lire les fichiers de l’hôte. Appairez à nouveau avec un nouveau lien pour les voir.",
   "1651eb07eccaf7ce": [
@@ -9732,6 +9962,25 @@
     }
   ],
   "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
+  "40149cfc72f02040": "Échec de l’archivage du projet",
+  "9216ddbb52e4ec73": "Couldn't archive the project.",
+  "05466a8c4bc42b07": "Terminal sync created this project",
+  "3865c150a32efa89": "Archive it to hide it from project pickers. Its chats are kept, and Settings › Projects can unarchive it.",
+  "85db6c2f67c430d1": "Archiving…",
+  "1e8868890c6605c5": "Archiver",
+  "f53eab56ad90954e": "Keep",
+  "f0f6f1993c8b30aa": "Open in a terminal",
+  "a85d242b435bec46": "Open in another Claude process",
+  "f93922a9de93c2fb": "en cours",
+  "42b0d5acfda4164b": "idle",
+  "1660902cc50de207": "running a command",
+  "4e0f3f6a99ad65de": "A turn here is still finishing; restart the terminal session to see it.",
+  "15199532270354a0": "Background work started here is still running and may add to this chat.",
+  "93095ef582d04524": "Couldn't take over the terminal session.",
+  "14b85c40ecdfb69b": "Exit it there, or take over here.",
+  "06eafb4080681b4b": "Exit it there to continue here.",
+  "821a061890ef5750": "Taking over…",
+  "3530f8f9c35d9746": "Take over",
   "410ca2b79a82f31f": [
     "Impossible de charger la sortie : ",
     {
@@ -9796,7 +10045,6 @@
   "aa1023c0da042671": "Skill système",
   "6f176bfd1cc995af": "Fournisseur",
   "a0723eefb9a880c7": "Skill du fournisseur",
-  "5d70d8f4b4a9f151": "Notes",
   "cd358c393d027b01": "Aucun skill trouvé. Essayez / pour parcourir les commandes du fournisseur.",
   "9b58ae686ab3c847": "Aucun fichier ni dossier correspondant.",
   "c073826b4a985c97": "Aucune commande correspondante.",
@@ -9807,6 +10055,8 @@
   "868c5460ca1ae356": "Impossible de copier l’ID du fil",
   "134dda79db45a126": "Copier l’ID",
   "faa445c38ffaeb3f": "Ignorer l’avis de commentaires",
+  "cec2dfbe062f4b14": "Read and propose",
+  "d499d5da591c6882": "Jarvis can read and propose here. You confirm every action.",
   "aca49af80df5d1da": ["Autorisations : ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Autorisations : ", ["mode"]],
   "77a5a402f217da4b": "Autorisations",
@@ -9844,6 +10094,19 @@
   "8d81f55316b149aa": "Masquer la question et ses options",
   "2b5e43938bc6c7cf": "Ignorer la question sans répondre",
   "271e17a1d7f9d0f5": "La connexion a été interrompue avant la confirmation de la réponse.",
+  "c839a808fdd4ac49": ["Holding off at ", ["time"], " unless you approve"],
+  "ef3d76ebf72441cb": ["Going with ", ["option"], " at ", ["time"]],
+  "05ddde84ab1a664a": ["Default ", ["option"], " is overdue; nothing applied it"],
+  "f3b2207af4aa2296": ["Default ", ["option"], " was due at ", ["time"], "; nothing applied it"],
+  "70fb076243470059": "Recording answer…",
+  "54aa046892677e0e": "Réessayer",
+  "83ce48cd2032875b": "Your answer is posted as a message in this chat.",
+  "4be7dd7ba3b5f2d9": ["Default · ", ["time"]],
+  "450acca483a82fef": "Recommended",
+  "d312218ee8e3bee1": "Show the decision and its options",
+  "85039db6c651ce04": "Hide the decision and its options",
+  "702dfc8165c92ebe": "Answer",
+  "7595656755ad52ea": "Go with it",
   "16ebdbace05e09f3": [
     "Recommandé :",
     " ",
@@ -10803,6 +11066,72 @@
   "2a38ecc77815d9a8": "Les agents attendent sans cesse que le système libère de la mémoire.",
   "b4d3e3d43fd03323": "Disque",
   "41301931ddd142c7": [["used"], " sur ", ["total"], " utilisés, ", ["free"], " libres"],
+  "d81dadb7998cb3d8": "Referee",
+  "13a57ff070ea1263": "RuCode couldn't read the referee's status. It tries again every few seconds.",
+  "05f44af83f9fe099": "dispatch's referee runs only on Linux.",
+  "8ca2184f734504fe": "Not on this Mac",
+  "542ee93c34590ecc": "Not on this machine",
+  "5ed9495418623c58": "Non lancé",
+  "526dfc234d061844": "dp referee status found no referee running on this machine.",
+  "0ff2465b58b32b0c": "Non installé",
+  "436969331732a9c6": "dp isn't installed on this machine.",
+  "723b201727d04eb7": [["mode"], " · ", ["count"], " queued"],
+  "fdd9facb844b84bf": [
+    ["mode"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " gate running"],
+        "other": [["count"], " gates running"]
+      }
+    ]
+  ],
+  "37008e10dd8ccec7": [
+    ["mode"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " job running"],
+        "other": [["count"], " jobs running"]
+      }
+    ]
+  ],
+  "7af8992eeee1a71f": ["Memory for agents: ", ["free"], " free of ", ["budget"]],
+  "e1636ed585db4396": "A gate is queued, next in line.",
+  "39d5910df4365dc2": "A job is queued, next in line.",
+  "9199d5b1f89892bc": [
+    "A gate is queued behind ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " job"],
+        "other": [["count"], " jobs"]
+      }
+    ],
+    "."
+  ],
+  "57c647b94730d43f": [
+    "A job is queued behind ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " job"],
+        "other": [["count"], " jobs"]
+      }
+    ],
+    "."
+  ],
+  "030b5e9229198dfa": "It starts when the referee's mode allows new jobs.",
+  "9d9e8d903fa0a2ed": "It starts when agents have memory to spare.",
+  "2c2f6877a37c6d53": "It starts when the gate ahead of it finishes.",
+  "a98be048c13d2d6d": "It starts when the referee admits it.",
+  "2c96597b60f0fd3e": "Let the referee pick the mode again:",
   "8ab1235557b08956": "Choisir ce qui s’affiche",
   "f3e7ef7251a8e6f4": "Ajouté à la zone de saisie",
   "14f9582ca9470f21": "La tâche est dans la zone de saisie. Relisez-la, puis envoyez.",
@@ -10954,7 +11283,6 @@
   "159ddd0d146a0f22": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit. Cliquez pour arrêter.",
   "1cbc8b5db51b4c77": "Fusionner",
   "9f6da3c4955bdd3a": "Non commencé",
-  "8e87a705b94895b2": "En cours",
   "923f23c203c37117": "Tâches",
   "4cfac1a091aae90a": "Tout est terminé",
   "89ff0ce41685e2e8": ["Replier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
@@ -10962,18 +11290,53 @@
   "b00acc791a8e0a29": "En avance sur le rythme",
   "552e139c0166cffe": "Dans le rythme",
   "e9a32d3bc6c4b17d": "En dessous du rythme",
+  "6ab423696be33960": "Unknown environment",
+  "1d75773b5a1e5557": "Compte masqué",
+  "9f8b1dc3189467cc": [["provider"], " usage"],
+  "a4f7fe786d6bc60d": "Usage unavailable",
+  "c7abfca57c684f06": ["Reconnecting to ", ["environment"], "… Showing the last known usage."],
+  "28c234cee52db3ee": "This window has reset. Waiting for the next reading.",
+  "d476966d0432c477": ["Réinitialisé ", ["time"]],
+  "6f63f5595ad55a79": ["Resets ", ["time"], " · in ", ["duration"]],
+  "b35f3e01cce70c76": "Reset",
+  "d0af065480b04e24": [["count"], "h"],
+  "cea9408a178e3019": [["count"], "d"],
+  "86df38dc79ddadb3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hour"],
+        "other": [["count"], " hours"]
+      }
+    ]
+  ],
+  "999562c318a5feab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " jour"],
+        "other": [["count"], " jours"]
+      }
+    ]
+  ],
+  "0f31682a17c49180": [["used"], " % utilisé"],
+  "558e603b86567fd2": "Pace unavailable",
+  "d4111b58decfa721": "Reset time unavailable",
+  "e1e1855d69212bbc": [["used"], "%"],
+  "97e259062514b692": [["left"], " % restant"],
+  "a252a291392b80cb": "The line is where even spending would be.",
   "0424f7ef1bbd30f8": "Limites",
   "4dd4656ecbf1e048": "Configurer",
   "f70dcd91536eb023": "Fenêtre de contexte",
   "000eb0d8ff801e9b": "Contexte",
-  "0f31682a17c49180": [["used"], " % utilisé"],
   "dd447f5d45485234": [["usedTokens"], " tokens utilisés"],
   "a082cfba804653ff": ["Contexte : ", ["used"], " % utilisé"],
   "c881c77ced4aa81e": ["Contexte : ", ["usedTokens"], " tokens utilisés"],
   "e284d76bb8a2f715": [["used"], " tokens sur ", ["max"]],
   "95937b8d260b6a03": [["timeLeft"], " % de la fenêtre restant"],
   "faee49a94a7f52f7": ["Réinitialisation dans ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": [["left"], " % restant"],
   "ce5c14971ba74aae": [["label"], " : ", ["used"], " % utilisé"],
   "b2623d5adf5b4887": [["label"], " : ", ["left"], " % restant"],
   "8e3bdf76bd97ef90": "Comptes connectés",
@@ -11013,7 +11376,6 @@
   "99203222db28dd1c": "Cette copie est en lecture seule.",
   "be370e07948a1bd6": ["Ouvrir sur ", ["machine"]],
   "8b89c0dbe806dc05": ["Impossible de déplacer vers ", ["machine"]],
-  "54aa046892677e0e": "Réessayer",
   "ad21c43bec138cbf": ["Impossible de déplacer le fil vers ", ["machine"]],
   "eb1ec0903b8ed338": "Cette machine n’a aucune machine associée.",
   "36b67972144524cb": "Associez-en une dans les Paramètres",
@@ -11072,6 +11434,8 @@
   "7b4623d8a8c40d19": "Impossible d’ouvrir la conversation",
   "7e2cba596d81ca14": "Le fil parent a été supprimé",
   "c36891b39cfcfbe0": "La conversation a été supprimée",
+  "2f1d644f2b28ff93": "Connect to the linked environment to open this thread",
+  "78a41fc3f77873fb": ["Open thread on ", ["label"]],
   "d31763024acacb68": [
     "Délégué depuis ",
     ["label"],
@@ -11080,6 +11444,8 @@
   "31c8f30f37ec949b": "Délégué depuis un environnement associé. Connectez-vous-y pour ouvrir le fil parent.",
   "a11ac76703e592b9": ["Ouvrir l’agent parent sur ", ["label"]],
   "2f1833ad03b2c8e2": "Agents précédents",
+  "d04dc28cff411ddc": "Handed off from",
+  "095094e2545d9e93": "Handed off to",
   "a5e8accd9ab1ecdd": "Impossible de fusionner en retour",
   "23d9cb78e50a71b5": "Impossible de déconnecter la session de l’agent",
   "7816664d19416de2": ["Fusionner dans ", ["parentTitle"]],
@@ -11369,7 +11735,6 @@
     }
   ],
   "46119b67f9a0235a": ["Reprise ", ["time"]],
-  "d476966d0432c477": ["Réinitialisé ", ["time"]],
   "48ccf4190b671dc7": ["Réinitialisation ", ["time"]],
   "80dfbd830cae1af9": "Heure de réinitialisation indisponible ; réessayez manuellement",
   "79a3055f03746fc2": "Limite d’utilisation ChatGPT atteinte",
@@ -11382,12 +11747,11 @@
   "f10b3c4292c41962": "Réveiller maintenant",
   "ed41217140d59b44": "Reporter jusqu’à la réinitialisation",
   "114274f13a0c0d40": "Ce contexte n’est plus disponible.",
-  "d709f5b9ca38b7d9": "Envoi…",
+  "f8fb53241aca51c6": [["kind"], ", ", ["label"]],
   "2209c5cc5fccb393": ["Vidéo jointe, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Fichier joint, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["Élément du navigateur, ", ["label"]],
   "4d7b4ca0905606d4": [["kind"], ", ", ["label"], ", ", ["title"]],
-  "f8fb53241aca51c6": [["kind"], ", ", ["label"]],
   "3bc2316a45168232": ["Annotation de l’aperçu, ", ["label"]],
   "cebc83d08a9ca1ac": "La sortie n’est plus disponible.",
   "9a96cfddf03ad9f6": "Image de sortie de l’outil",
@@ -11546,9 +11910,33 @@
   "2fbf442ae750c8f8": "les images peuvent peser jusqu’à 10 Mio",
   "a63830b42e8b748c": "les fichiers peuvent peser jusqu’à 50 Mio",
   "8beb6c31d48d48c2": "les images peuvent totaliser jusqu’à 80 Mio",
+  "5954c4e65e482edc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "A note's file wasn't attached",
+        "other": [["count"], " note files weren't attached"]
+      }
+    ]
+  ],
+  "572753eb9ca9d5fa": [["name"], ": ", ["reason"]],
   "28846ef77c2a6f87": "Message non envoyé",
+  "457153bc4b74ec54": [
+    "The note \"",
+    ["title"],
+    "\" is on another machine. Remove it, or switch back to its machine to send."
+  ],
+  "ad6e10d239f40366": ["Couldn't read the note \"", ["title"], "\""],
   "6aac85661e9161c7": "Elle a peut-être été supprimée. Réessayez, ou retirez-la et envoyez de nouveau.",
   "6a187fabca0bb56a": "La machine n’a pas répondu à temps. Réessayez, ou retirez-la et envoyez de nouveau.",
+  "8febcdc6b909d16c": [
+    "With its notes' files this message carries ",
+    ["count"],
+    " files, over the limit of ",
+    ["max"],
+    ". Remove some files or notes, then send again."
+  ],
   "4de003568e8815a2": "Vérification des ressources des machines",
   "f78afb774a96163b": "Les vérifications des ressources sont en cours. Vous pouvez choisir une machine dans la zone de saisie.",
   "07d96b279f79c972": "Choisissez une machine pour continuer",
@@ -11587,6 +11975,11 @@
   "3891abbe6d922b98": "Dissocier du fil",
   "7e82ef7092c343b4": "(invité)",
   "c1a07f59c7c5db2e": "Relancez ou retirez les envois en échec avant d’enregistrer.",
+  "c1b4c08eee9424fe": "At the desk",
+  "84020bc95c9f7c2d": "Gaming",
+  "c1fae3b7f8fb0da4": "No new jobs",
+  "b61200d3a3bca042": "Full machine",
+  "a08cb6dfe9a549ea": ["Mode ", ["name"]],
   "bd992b8d589981a8": "Supervisé",
   "112aa42155af0019": "Demander avant les commandes et les modifications de fichiers.",
   "1d90e83ff6260ec8": "Accepter les modifications automatiquement",
@@ -11720,6 +12113,7 @@
   "7622fc5f36567f48": "Poser une question annexe dans une nouvelle discussion annexe",
   "fc03ea4f0b8998b7": "Identique à /side",
   "cdba0f49a3696806": "Démarrer une nouvelle session ; les messages précédents restent visibles",
+  "ea9585147a15f7f8": "Hand this work off to a fresh thread",
   "5b64e8bec77304dd": "Exécuter une commande du fournisseur",
   "e9be2b28ba668425": ["Skill ", ["scope"]],
   "574819fc38a37ad1": "Exécuter un skill du fournisseur",
@@ -11729,6 +12123,16 @@
   "44de1e00d6788061": "Aucune pull request trouvée dans ce dépôt.",
   "3dfea5720723bed0": "Impossible de reprendre le fil.",
   "ca484df60f14fa3b": "Retirer la note",
+  "9b66bc50820a62db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "The message was sent, but its note wasn't linked to the thread",
+        "other": ["The message was sent, but ", ["count"], " notes weren't linked to the thread"]
+      }
+    ]
+  ],
   "6d933a30db34b594": "Annotation jointe au brouillon",
   "e6df81b10404ce9e": "L’envoi est indisponible pour le moment. Terminez l’action en cours, puis envoyez.",
   "02da35530eecabd3": "Envoi de votre message précédent en cours.",
@@ -11961,6 +12365,12 @@
   "fdf333d770d205eb": "Impossible de créer un fork depuis cette réponse.",
   "9c6f5ea8d239c0b5": "Le fork a été créé, mais les données de son fil ne sont pas parvenues à ce client. Reconnectez-vous et essayez de l’ouvrir depuis la barre latérale.",
   "073385b60f0e5c2c": "Les limites d’utilisation ne sont pas disponibles pour ce fournisseur",
+  "ecb05f894dfb409f": "Dismiss usage warning",
+  "a2b90c234088a5b7": ["Dismiss until the ", ["window"], " window resets"],
+  "5b74f73bce8fd71e": ["Dismiss until the ", ["count"], "-hour window resets"],
+  "d88ae32c52b09e77": ["Dismiss until the ", ["count"], "-day window resets"],
+  "aac88553579e54a3": [["provider"], " usage · ", ["window"], " at ", ["used"], "%"],
+  "e5e8ba5c8b18773d": ["Resets in ", ["duration"]],
   "4640f697bfdc6447": "approbations",
   "cba84391fe8c5d31": "demandes de réponse",
   "ff97ee611373f57a": "fins de tâche",
@@ -12445,11 +12855,9 @@
   "ad766ee78d4207ae": [["tool"], " : version ", ["version"], ". Afficher les détails"],
   "31ad731a32e4dfe4": [["tool"], " : non installé. Afficher les détails"],
   "95dc8e41958f66ae": [["tool"], " : version inconnue. Afficher les détails"],
-  "0ff2465b58b32b0c": "Non installé",
   "43958d41c4759e96": "Version inconnue",
   "75fbeae8ec601c58": "Versions indisponibles",
   "43fcfd1dcb02d09d": "Versions",
-  "5ed9495418623c58": "Non lancé",
   "277c54422507ab47": "Aucune",
   "23ff609ac6345c85": ["Géré par ", ["owner"], "."],
   "0c3df6a672267e1c": "Les outils se mettent à jour automatiquement sur cet hôte si nécessaire.",
@@ -12805,16 +13213,6 @@
       }
     ]
   ],
-  "e82459004a28f1e9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " page"],
-        "other": [["count"], " pages"]
-      }
-    ]
-  ],
   "26d7347b2c4ebb6d": "Feuille précédente",
   "824833fb91b7bd13": "Page précédente",
   "469b418f19575d8e": "Diapositive précédente",
@@ -13067,8 +13465,11 @@
   "07e4b3fa9dab4118": "Les personnes n’ont pas pu être lues.",
   "f68c98020a1dcb99": "Il existe plus de personnes que celles listées ici.",
   "44f66a3d0b227aa6": "Assigné",
+  "d46e74ed554cd822": "Edit repository",
+  "6eb0b319e7038701": "owner/name",
   "483ba9a20f8226cc": "Impossible de charger ce ticket",
   "49e9fd60a80f16b4": ["État du ticket, ", ["state"]],
+  "9f25feb90583ab95": "Rouvrir",
   "03d3f7ee253e43a3": ["Ouvrir ", ["issue"], " sur ", ["provider"]],
   "a246ca71ed45239b": "Actualiser le ticket",
   "920a5aff23fb3601": "Impossible d’actualiser ce ticket",
@@ -13081,6 +13482,7 @@
   "43fd78982dfdb01f": "Description",
   "5409427d66947407": "Modifier la description",
   "0b1272e86761a7d9": "_Aucune description fournie._",
+  "509a461bc24d0107": "Attachments",
   "7a35b2050efbd057": ["Activité (", ["count"], ")"],
   "7bab2b82defa0500": "Vous ne pouvez pas commenter ici.",
   "516def6f5a881e00": "Ferme ce ticket",
@@ -13177,11 +13579,34 @@
   "50d0eefcbc70f840": "Aucun ticket avec ces filtres.",
   "c9cae7bac5f42342": "Charger plus",
   "54f59582f641cbaf": "Tickets",
+  "aa3c5c45127d9a8a": [
+    "Notes cannot be saved to ",
+    ["environment"],
+    " right now. Reconnect it, then try again."
+  ],
+  "1b206d59ab809768": ["A note can have up to ", ["max"], " files."],
+  "0059c4babef3eed3": "Folders cannot be attached to a note.",
+  "ee11644a16b1efa6": "Impossible d’enregistrer la note.",
+  "19f883f02ed3cc3b": "Note saved",
+  "7a8f888b8a3713ac": "Discard this note?\nWhat you wrote and any attached files will be lost.",
   "e807fee27e5cd426": "Nouvelle note",
   "d092cc2c9c43cbb0": "Les notes nécessitent un environnement connecté qui prend en charge les tickets. Connectez-en un, puis réessayez.",
   "db046871e24073f1": "Aujourd’hui",
   "b0f1e8b56f2b870c": "Téléversement…",
+  "6702f7aab5b10522": "Untitled note",
   "5e187b57c02408b8": "Tickets qui me sont assignés",
+  "f12e2049a3cea9ff": "Open today's thread",
+  "7c4c5a83757fae57": "Today's Jarvis thread couldn't be started.",
+  "06e280e295260c67": "Today's thread isn't open yet.",
+  "eabf362e6fd7378a": "You need permission to operate this environment.",
+  "b87f2737445da595": "Connect an environment to open Jarvis.",
+  "5f2806b4fecbe341": "Loading Jarvis…",
+  "f7b3afe2638e1ffb": "Jarvis is off in this environment's settings.",
+  "226ecd2cb5c35449": "Jarvis isn't installed where this environment expects it.",
+  "2fd570a300ec650a": "Jarvis needs updating before RuCode can use it.",
+  "61fbd69813e84da8": "I can't reach this environment right now.",
+  "ddea65abfbc10171": ["About ", ["title"]],
+  "48061a7ad7d384e7": "Remove card context",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Accès",
   "11940688ec3a7047": "Connexion",
@@ -13344,22 +13769,85 @@
   "c437138069a08cb9": "Cette image est trop grande ou n’a pas de dimensions exploitables. Essayez plutôt de l’enregistrer.",
   "4f4ef19ac038646d": "La copie d’image n’est pas disponible dans ce navigateur.",
   "d884ad0270324bcf": "Impossible de convertir l’image en PNG.",
+  "c2c82181d4a223c5": "Note",
+  "9c14882e16c9eef8": "Write in Markdown…",
   "0b8a2ba9136ac92a": "Une modification de la note n’a pas été enregistrée",
   "71a1401dfadd2fb9": "L’image n’a pas pu être ajoutée à la note",
   "e28d812163ff33a6": "L’image n’a pas pu être supprimée",
   "4abb0695a24093cd": "Impossible de démarrer un fil",
   "c478d9b8723a6185": "Choisissez d’abord un projet.",
+  "f11acc164058bfc8": "Could not load this note",
+  "2828ec48ace3ca4a": "Loading note",
+  "803ee70776dc2c8b": "No thread to attach to in this environment",
+  "9379173e6c147326": ["Added to composer in ", ["thread"]],
+  "58f04cd10c2f65f4": "Not saved",
+  "a88a5f313dac798f": "Enregistré",
+  "7c24754fe77b45de": ["State: ", ["state"]],
+  "8e20b5af172d2f89": ["Edited ", ["time"]],
+  "60c54e004697225e": "The last change was not saved. Check that the notes folder can be written, then try again.",
   "889b218a00d9a042": "Cette note n’existe plus",
   "37a74541de282a04": "Elle a été supprimée ou déplacée hors du dossier des notes.",
   "05385af216ab6232": "Retour aux notes",
   "ae06f62edb38e3d3": "Collez ou déposez des images",
   "09f6ea1ae2f3bc09": "Joindre au fil actuel",
   "ff6c392262a3629b": "Démarrer un fil",
+  "4188ef53a7b02ef1": "Images",
+  "a1a8e753e204c7eb": ["Uploading ", ["name"]],
+  "40b75f2fafc953d2": "No labels",
+  "253b8bd431ae8c2c": ["Labels: ", ["labels"]],
+  "b87ff4af3f216878": "Search or add a label",
+  "db1c7cd174d52c7c": ["Add '", ["name"], "'"],
+  "ea65d62bf7fd0bec": "No repository",
+  "ed48395f3ac7253f": ["Repository: ", ["repository"]],
+  "8423b5defc361946": "Type owner/name to add a repository.",
+  "c7b7fd4db922a693": ["Use '", ["repository"], "'"],
+  "22f4a5f8f7d20c9b": "Title",
+  "3e76b57b48e8f693": "A note needs a title.",
+  "b149fb469599d6d0": "Clear selection",
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sélectionné"],
+        "other": [["count"], " sélectionnés"]
+      }
+    ]
+  ],
   "105682e782028eaf": "Démarrer un fil",
   "d196bbded33998b4": "Marquer comme terminé",
-  "e0e91ed51a11a530": "{count, plural, one {{count} note marquée comme terminée} other {{count} notes marquées comme terminées}}",
-  "ee11644a16b1efa6": "Impossible d’enregistrer la note.",
+  "2126a947cb7ea840": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Marked ", ["count"], " note done"],
+        "other": ["Marked ", ["count"], " notes done"]
+      }
+    ]
+  ],
   "9f4d50b3ff7f21bc": "Ces notes se trouvent sur des machines différentes. Sélectionnez des notes d’une seule machine.",
+  "f043eb737a4d0fd9": "Today",
+  "ba778c5b743409cb": "Yesterday",
+  "b0ebcfba068f7a47": ["Mark done: ", ["title"]],
+  "a881f20ee1d07f09": "Mark done",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " image"],
+        "other": [["count"], " images"]
+      }
+    ]
+  ],
+  "871ae331a7185ea9": ["In thread: ", ["title"]],
+  "dd0e66edfc365dd3": ["Select ", ["title"]],
+  "a0518588a8db12ac": "Add to today…",
+  "6ec30ce0d6ff3436": ["Done · ", ["count"]],
+  "dac859f03d2eab0b": "Search notes",
+  "922e861cced3ac2b": "RuCode home/notes",
+  "c257ea139abe9e8b": "Loading notes",
   "443f5bebd629aa63": "Modifier dans les paramètres",
   "9c8054771608b879": "Aucune note pour l’instant",
   "97d58e11f42ed9b7": "Notez quelque chose maintenant et démarrez-en un fil plus tard.",
@@ -13382,6 +13870,7 @@
     },
     " Affichage des notes chargées."
   ],
+  "492568806c801061": "Notes breadcrumb",
   "7c5750478fb94f6c": "Sélectionnez une note",
   "3fc5498946fd417b": "Notes",
   "4c55f95d7bf70897": "Impossible de lire les paramètres",
@@ -13410,8 +13899,6 @@
   "3cb18bcc0f51cfd2": "Lancement du programme d'installation officiel…",
   "fafa2027faa4bc6f": "S'installe avec le programme d'installation officiel.",
   "1f9bc880de61009e": "Installer",
-  "f171602fc732804c": "Masquer la commande",
-  "baeff3aad0343559": "Afficher la commande",
   "173661b658bcef5b": ["Se connecter à ", ["agent"]],
   "80a8c489bfe923f6": "Impossible de se connecter.",
   "da3538849237eff4": "Vérification de la connexion…",
@@ -13805,6 +14292,12 @@
   "c51251c6922d0597": "Saisissez une URL http ou https.",
   "2f9542c477979901": "Impossible de changer l’onglet du navigateur",
   "b689fecbf96f33a1": "La recherche dans la page n’est pas disponible pour cette page",
+  "057ca2453a157a9a": [
+    "Forward port ",
+    ["port"],
+    " from the agent's machine to open this page here"
+  ],
+  "0d1c99c5ab09cf03": "This computer has no route to the agent's machine",
   "44a1fc45caa3f78e": "Ouvrir dans le navigateur de l’environnement",
   "22c2d1815cdc19fc": ["Ouvrir dans le navigateur de ", ["environment"]],
   "c0c5d11e62f78c5a": "Ouvrir sur cet ordinateur",
@@ -14877,16 +15370,6 @@
   "3979310f441ddd5c": "Tout le monde",
   "d14bfd1e3c33026c": "Aucun label trouvé",
   "5570e40493f0df67": "Impossible de rechercher des labels sur l’hôte",
-  "8738fbeb3a1cf5db": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " sélectionné"],
-        "other": [["count"], " sélectionnés"]
-      }
-    ]
-  ],
   "fe4d961437e66da1": "État",
   "336454176dc64618": "Brouillon",
   "724d858915fac684": "Revue",
@@ -15007,7 +15490,6 @@
   "83676e3ac809d081": "Fusionner immédiatement",
   "ee3a20f49c8b9af2": ["Marquer #", ["number"], " comme prête pour la revue"],
   "e5fcab747adf049d": "Marquer comme prête pour la revue immédiatement",
-  "9f25feb90583ab95": "Rouvrir",
   "257dd12afa7a13d4": ["Rouvrir #", ["number"]],
   "9cf3a541a162820a": "Rouvrir immédiatement",
   "69f7891b457c0e93": [
@@ -15886,6 +16368,73 @@
     ]
   ],
   "095a31bac63ac346": "Impossible de mettre à jour la pull request du fil",
+  "4928dd04d0a13988": "Demander une revue",
+  "5a683f67691aa1ca": [["label"], " thread"],
+  "5fd29429f1fc7bb9": "where this work started",
+  "49057424c797f97b": "Slack thread",
+  "dd41022ce2ab00df": "where you asked last time",
+  "bae05e9f8633c60e": "Direct message",
+  "8264206bbd7d5952": ["with ", ["name"]],
+  "d81ef6a37de29e50": ["Couldn't mark ", ["ref"], " ready, so nothing was sent."],
+  "0027d4db9c6d606c": "Slack doesn't know this reviewer. Pick them from Slack search.",
+  "adcb23ad72f7bacf": "Review asks are off. Turn them on in Settings, Labs.",
+  "28daca2f90add6f6": "Slack refused the draft.",
+  "ff6445502a493ec2": "Slack refused the message.",
+  "37179183bfc3e109": ["Slack refused the draft: ", ["detail"]],
+  "f6d904c64e74f3fa": ["Slack refused the message: ", ["detail"]],
+  "cafe7da12f914f63": "Couldn't save the draft. Nothing was saved.",
+  "933bde57829dc35c": "Couldn't send the ask. Nothing went out.",
+  "28f215a7cb873727": "Send now (⌘↵)",
+  "6a5104f75fbe8c7c": [
+    "Your messages with ",
+    ["name"],
+    " already hold a draft. Slack keeps one per conversation, so send this one now or finish the old draft in Slack."
+  ],
+  "de405066c21db981": "That thread already holds a draft. Slack keeps one per conversation, so send this one now or finish the old draft in Slack.",
+  "d54e094789dca1ac": "Slack didn't confirm the draft. Check your Slack drafts before you save again, so you don't end up with two.",
+  "be15c11c6f336f74": "Slack didn't confirm the send. Check Slack before you send again, so it doesn't go out twice.",
+  "e1dee77e4ff8f995": "This message is too long. Shorten it to send or save it.",
+  "b06b276a16ba8361": "Saving draft…",
+  "23255466c9abfa85": "Sends as you, from your Slack account.",
+  "05f25d229af5970e": "Open in Slack",
+  "34888c6b15250903": "Send instead",
+  "55d00eaebb099131": "Put it in your Slack drafts to finish there",
+  "bdc4a6c3e2531ea9": "Save as draft",
+  "bb686683966a78d6": "Send",
+  "5dcf398bd47258a7": "From GitLab approval rules",
+  "e5329c0141e0a826": "Suggested by reviewdesk",
+  "4b475fd6d9e8cdbb": "Hide the ask",
+  "55a6540aac81b994": "To",
+  "89a763a64e7d2222": "Finding reviewers…",
+  "2ae29d6aeb17f55f": "Choose a reviewer",
+  "cccffa973fa4b054": "Search people in Slack",
+  "0337fee29609d948": "Couldn't load suggestions",
+  "e50546fe90e3df84": "In Slack",
+  "c06eecd6fb2355bf": "Couldn't search Slack",
+  "d5cb82c46d8d53cc": "Searching Slack…",
+  "23c83541fd9ef99a": "No one in Slack matches",
+  "448838cc5943aeb6": "Where",
+  "df5ce7dbd85d05eb": "Message",
+  "71d1472b2d0dc56b": ["Mark ", ["ref"], " ready first"],
+  "368b40b267e49e33": "Pick in Slack",
+  "4390aa53b2a2bb4a": [
+    ["reviewer"],
+    " could you review ",
+    ["prRef"],
+    " when you have a moment? ",
+    ["title"]
+  ],
+  "3f65d405530a9763": "Not now. Ask for review stays on the MR chip.",
+  "c4bd585a0a811782": [["ref"], " passed its pipeline"],
+  "54a90321927084e0": ["Suggested reviewer: ", ["name"]],
+  "67369ce7524d76f4": "Ask for review…",
+  "3b11ecc4e38098e9": ["Watching ", ["ref"], " for approval"],
+  "4e029ad2e0b70b8c": ["Draft saved in Slack for ", ["name"], ", not sent yet"],
+  "83813e328f753f16": "Draft saved in the Slack thread, not sent yet",
+  "c1f8d8ed710d6f43": "Dismiss",
+  "64a14e873515fa51": [["ref"], " approved"],
+  "75344c62cc2c5926": "Open MR",
+  "94fb39735bf1ed00": ["Waiting on ", ["name"], ", asked ", ["time"]],
   "8ea93270a64cab1d": "Rechercher dans le contenu du projet…",
   "3a69e037cacc240b": ["Rechercher dans le contenu des fichiers de ", ["project"]],
   "add8167a1410648f": "Respecter la casse",
@@ -17169,7 +17718,6 @@
   "c4cff8f4d61cd9fd": "Span",
   "b2174f1ce1985736": "Cause",
   "3b5b767e7f5cb670": "Durée",
-  "1be55b1db636492b": "Fin",
   "f8d774cd63910456": "Chargement des échecs...",
   "e16e6c3287976323": "Aucun span en échec trouvé.",
   "134868bb47a51f28": "Échecs les plus fréquents",
@@ -17702,6 +18250,8 @@
   "7a4464dfc6c856e5": "Effacer les données",
   "a7c420e54506ca34": "Gestionnaires de tickets",
   "6098c24bf1ab71d1": "Impossible de charger les gestionnaires de tickets",
+  "d13955276c29bbc9": ["Could not save the notes folder: ", ["reason"]],
+  "2ba0b9380ab67a95": "Notes folder",
   "81166a3a6d78cf1e": ["Saisissez d’abord ", ["field"], "."],
   "0d38cd39d91bbb34": ["Afficher ou masquer les détails de ", ["tracker"]],
   "97b38194c60f3fc7": ["Déconnecter ", ["tracker"]],
@@ -17732,6 +18282,7 @@
   "f5293dc1049d47c1": "Zone de saisie",
   "356ea4cc1804d63c": "Aperçu et diff",
   "4b286598d9c558e5": "Autre",
+  "5cc061b32f25fe0a": "Non attribué",
   "4a8e8711b4bc9801": "Zone de saisie : action inverse (file d’attente ou réorientation)",
   "e576e5296c0e150a": "Zone de saisie : démarrer en arrière-plan",
   "306462f7543ee037": "Zone de saisie : envoyer et démarrer un nouveau fil",
@@ -17833,7 +18384,6 @@
   "f6000f71c73b475d": "Toujours",
   "43f352fb68f0096a": "Expression when",
   "9ccdc3db777ed5db": ["Modifier le raccourci de ", ["command"], " : ", ["shortcut"]],
-  "5cc061b32f25fe0a": "Non attribué",
   "8ef4d5c2e49aae58": ["Raccourci clavier de ", ["command"]],
   "a7fa3bb3284419c4": "Non attribué",
   "4f66e4567e415898": ["Actions pour ", ["command"]],
@@ -17870,6 +18420,8 @@
   "c78934e1585176fc": "À votre demande, les agents vous présentent un court rapport sur RuCode et l'envoient à l'équipe T3 si vous l'approuvez.",
   "e1243dba2445b8a0": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans RuCode, comme un outil T3 qui échoue.",
   "9d32746c0e493ffb": "Bêta",
+  "c865da84f9dee60c": "Give the agent a short card of this thread's worktree, branch, linked pull requests and issues on each turn, and again after its context is compacted.",
+  "680fd406888192db": "Informations du fil",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "450a2adc716f74ab": "Garde ensemble dans la barre latérale les fils liés de cette machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Tant qu'il est désactivé, ses fils gardent leurs groupes, mais rien ne les affiche.",
@@ -17883,6 +18435,7 @@
   "1c1929d5704758d3": "Environnements associés",
   "64fbdc2964e54336": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
   "b43641ed4dc3539a": "Workflows",
+  "98b9c13a94a1bf19": "When a merge request's pipeline passes, offer to ask a reviewer in Slack from above the composer. Nothing is sent until you click Send. Web and desktop only.",
   "1740c3938dd7faa9": "Nombre d’exécutions ignorées que chaque workflow conserve dans son historique. Les exécutions ignorées plus anciennes sont supprimées ; celles qui ont fait quelque chose sont toujours conservées.",
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
@@ -17891,6 +18444,8 @@
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "67b165372b342418": "Les agents accèdent aux serveurs MCP HTTP via RuCode, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
   "889c35cc22f62748": "Passerelle MCP",
+  "80251982808ce236": "Show the merge requests waiting on you when an agent runs reviewdesk queue --mine.",
+  "022a3979bea58960": "À qui le tour dans reviewdesk",
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
   "976395a84cbff589": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier RuCode home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
@@ -18246,6 +18801,9 @@
   "cb07d6a2663a0d1d": "Aucune action configurée.",
   "b6153d9339da71e2": "à la clôture",
   "bb6cd3da051f9de8": "aperçu · bureau uniquement",
+  "f8ca3fb7e596e6d4": "Suggest actions",
+  "ef96a5eb1b6d8116": "When a project has no actions, read its scripts with the text generation model and add a few. You can edit or remove them.",
+  "074127665c2a4250": "Reset Suggest actions to default",
   "1b183aaa62d2de13": "Commandes exécutées dans le checkout de ce projet ou dans son worktree, avec des raccourcis facultatifs.",
   "ad1f1aefc728e522": "Actions différentes selon les checkouts",
   "05cca2c86b13b183": "Réduisez la sélection ci-dessus à un seul checkout pour modifier sa liste. Ajouter une action ici l’ajoute à chaque checkout sélectionné.",
@@ -18378,8 +18936,6 @@
   "3da73251e71a30f9": "Archives",
   "cae1a7e34f4bb4f7": "Masqué dans les sélecteurs de projet. Les fils et les fichiers sont conservés.",
   "ae211d5b43d0bd29": "Masque le projet dans les sélecteurs de projet. Les fils et les fichiers sont conservés.",
-  "40149cfc72f02040": "Échec de l’archivage du projet",
-  "1e8868890c6605c5": "Archiver",
   "49acdb7e15af8e7b": "Zone dangereuse",
   "a7e28cc09bb85621": "Supprimer le checkout",
   "728196a992e71c49": "Supprimer ce projet partout",
@@ -19498,16 +20054,6 @@
   "efc2eb36edee473b": "Hériter",
   "2cceb4a0925c8b62": "Activé",
   "a11352ac52199199": "Désactivé",
-  "999562c318a5feab": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " jour"],
-        "other": [["count"], " jours"]
-      }
-    ]
-  ],
   "414e3f6e0e5b0df9": "Vide",
   "de3f2fa2c1500ee8": [
     [
@@ -19658,6 +20204,9 @@
   "921adb918d97c345": ["Seront réinitialisés : ", ["settings"], "."],
   "ca14743711c0ef6a": "Impossible de restaurer les paramètres du thème",
   "6fe6f36c8f891637": "Jours d’inactivité avant la clôture automatique",
+  "4c04a4d24e2ad838": "Claude Code",
+  "4ea21043b485df52": "Reset Claude terminal sessions to default",
+  "4e944fce4d9fd73f": "Afficher les sessions Claude du terminal",
   "6274c9c302ffafc6": "Barre latérale",
   "d3fcfd3978110b84": "Réinitialiser le regroupement des projets à la valeur par défaut",
   "dc07aa37cbf0c321": "Regroupement des projets",
@@ -20118,6 +20667,12 @@
     },
     " pointe vers cette passerelle."
   ],
+  "4b600395ccdec9fc": "Connection",
+  "6363707e254e42dd": "RuCode reads Slack, read-only, through the MCP gateway CLI on the server's machine, using that CLI's login.",
+  "0a38f687bb2d0bd4": "Couldn't check the Slack connection",
+  "f5ae96de7d745483": "CLI command",
+  "257226be20a38ccb": "The command that starts the MCP gateway CLI on the server's machine.",
+  "d72335dab944cba1": "Reset CLI command to default",
   "aea955d43377a7fc": "Vérification des captures…",
   "47c140553625f808": "Non pris en charge sur cette plateforme.",
   "b86ef3ff81126e2d": "Activez cette option pour configurer les captures.",
@@ -20298,7 +20853,6 @@
     },
     " options"
   ],
-  "1d75773b5a1e5557": "Compte masqué",
   "963b4ce2bc568961": ["Afficher ou masquer le compte de gestion de versions: ", ["account"]],
   "f4e96c8d0d637a89": "Afficher ou masquer le compte de gestion de versions",
   "b3ecd2fef85e360b": ["Masquer les comptes ", ["label"]],
@@ -20661,6 +21215,20 @@
     " ",
     "/ 30 s"
   ],
+  "8eaca83676c25e41": "Linked both ways",
+  "792ef4f2beedd769": "Needs SSH key or agent sign-in",
+  "7a68c18c4f87e015": "Couldn't open the connection; retries when you reconnect",
+  "401ef688d6007615": "Connection dropped; retries when you reconnect",
+  "5278d548b4e4ee2d": "The SSH server shares forwarded ports with its network; link stopped",
+  "560be76efa93d32b": "Couldn't confirm the return port is private; link stopped",
+  "4d0dd89c37c21320": "This Mac's local server is off",
+  "707013a8436307a5": "Off",
+  "acc2751536664b61": "Can't keep this machine linked over this connection",
+  "a37c1b2f6f795572": "Turn on Linked environments in Labs on both machines",
+  "69b63fd21c474cef": "This device can't manage links there",
+  "48d7f46fbf316015": "Couldn't link; reconnect to try again",
+  "6623276a88a5ef84": "While RuCode is open, this Mac and your connected SSH machines can reach each other, so threads can move between them in either direction.",
+  "133c4d5b6235407f": "No SSH machines connected",
   "cabd8a3de13ec801": "Tous les fichiers locaux",
   "4d6851557ad60082": "Modifications non commitées",
   "768b9a26068535b1": "Fichiers suivis modifiés",
@@ -21664,13 +22232,10 @@
   "88a0f175a2ee5030": "bêta partager invité invitation lien coéquipier regarder t3 connect tunnel",
   "5100b41c18d510a4": "bêta associer une autre machine vps pair agents y travaillent déléguer",
   "250a9fc4b7e8bbda": "bêta workflow exécutions durables automatisation étapes planification webhook dossier",
-  "680fd406888192db": "Informations du fil",
   "97f5c1d0cbe94ec9": "bêta informations du fil contexte worktree branche pull request ticket compactage agent",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
-  "4928dd04d0a13988": "Demander une revue",
   "4a6a08d0f1cd91f5": "bêta Slack relecteur merge request pipeline réussi approbation demande revue reviewdesk",
   "7e4e0b984dd8e00d": "bêta tab autocomplétion prédire prochain message claude codex texte fantôme",
-  "022a3979bea58960": "À qui le tour dans reviewdesk",
   "d61d2cf0de0cf37e": "bêta reviewdesk demande de fusion revue file d’attente à ton tour en attente",
   "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
   "6c09c8eca7fa5da8": "Hôtes d’appareils Simlock (alpha)",
@@ -21701,7 +22266,6 @@
   "6481013eafb34fdb": "pull request inactivité clôture automatique fusion fermeture barre latérale",
   "f1c5283ef348ebb4": "fil délai activité barre latérale",
   "06fc34ffaa476b64": "notification son alerte fin saisie approbation bureau",
-  "4e944fce4d9fd73f": "Afficher les sessions Claude du terminal",
   "44456b184c08863d": "claude code cli tmux sessions de terminal synchronisation reprendre",
   "e53926e46882fb86": "notification toast popup fin saisie approbation échec",
   "5ac8ffe5a0115823": "langue traduction locale english anglais deutsch allemand español espagnol français french português portugais brasil brésilien chinois 中文 japonais 日本語 coréen 한국어 russe русский suédois swedish svenska sprache idioma langue 语言 言語 언어 язык",
@@ -21891,6 +22455,29 @@
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
   "6cbd7d3dbe48f5de": "Accueil RuCode",
+  "3cd7c1f67b941c26": [
+    "Slack, ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " new"],
+        "other": [["count"], " new"]
+      }
+    ]
+  ],
+  "8bd7c4a230951341": "Board",
+  "9b5cad4502dc5df5": [
+    "Board, ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " decision waiting"],
+        "other": [["count"], " decisions waiting"]
+      }
+    ]
+  ],
   "e5477d441f3585ce": "Notes",
   "aba2fe3ecdb4e1ed": [
     [
@@ -21947,6 +22534,10 @@
   "4845d80ee1fe19a3": "Jusqu’à résolution",
   "8ecce321b138f497": "Pendant 1 heure",
   "ade891d044b9530c": "Jusqu’à demain",
+  "4e36ecfa529e06a6": "Approbation",
+  "853f8ef3cf7eddc8": "Réponse",
+  "70494bb74704e241": [["role"], " · ", ["status"], " · ", ["model"]],
+  "d9383ab8ec293657": [["role"], " · ", ["status"], " · ", ["model"], " on ", ["machine"]],
   "7737f15cc36390b8": ", a besoin de vous",
   "47b0ec14afc8d78e": ", en échec",
   "d65c42826207b5ea": ", terminé",
@@ -21967,6 +22558,16 @@
   "ec7b0cdfbad3781b": "Recherches récentes",
   "864ca44018ff0359": "Effacer l'historique de recherche",
   "fb3e47fd490abb12": "Effacer la recherche de fils",
+  "4154797b1c849db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " waiting"],
+        "other": [["count"], " waiting"]
+      }
+    ]
+  ],
   "dc86c8aff6df73a3": ["Nouveau fil dans le projet actuel : Shift+clic (", ["shortcut"], ")"],
   "632c589328065f7f": "Nouveau fil dans le projet actuel : Shift+clic",
   "0470729a34dd357e": [
@@ -21991,18 +22592,28 @@
   ],
   "5b43574dce682f85": "Une erreur s’est produite",
   "f923e3ed6cf7fd31": "Reporter le fil",
+  "7c2eccd4073906ff": ["Jarvis · ", ["day"]],
   "9440a93941cd8f94": "Configuration",
   "9d97a7f9e1151ede": "Objectif",
   "a64bf8a49e0b84ca": "En cours",
   "9842880493c5d4b3": "En attente",
-  "4e36ecfa529e06a6": "Approbation",
-  "853f8ef3cf7eddc8": "Réponse",
   "ac42ae3fc40376dc": "Décision",
   "6a2627f2d443b9d1": "Demande",
   "4e2cda7e59c8b279": "Limité",
   "f2c2d92538d121a6": "Échec",
   "615d2fdc0a93bb24": "Réveillé",
   "3289313a9cc92802": "Terminé",
+  "a95bda5fce4a6b27": "In terminal",
+  "40988a11adcd6145": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " waiting on you"],
+        "other": [["count"], " waiting on you"]
+      }
+    ]
+  ],
   "915c92ecde05b381": "En attente",
   "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -22511,6 +23122,73 @@
     " depuis le bouton de mise à jour."
   ],
   "9e415f0ae5ad30e1": "Mise à jour du fournisseur interrompue",
+  "caee6f5ab3c36e74": "Connect Slack",
+  "d9f5b161dc8967f2": "Live updates paused. Reconnecting…",
+  "fe065981f78ff26a": "Slack isn't available here right now.",
+  "c6986c4f6c5bccfb": "Unknown person",
+  "5184e6d4ef8a5468": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " new reply"],
+        "other": [["count"], " new replies"]
+      }
+    ]
+  ],
+  "e777d2ead82c76d0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " new message"],
+        "other": [["count"], " new messages"]
+      }
+    ]
+  ],
+  "d3c7d3d7c457c952": "you",
+  "6697777f0efc4822": "Mark as unread",
+  "8c49180123dd9205": "Can't show this here",
+  "f741503d1fffa4a3": "Slack is busy. Try again in a moment.",
+  "e671b6460c95ad85": [
+    "Slack is busy. Try again in ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " second"],
+        "other": [["count"], " seconds"]
+      }
+    ],
+    "."
+  ],
+  "67266207d99f1939": "Couldn't load this conversation",
+  "cc694b0d1e54b3ba": "No messages yet",
+  "d7c5dbadc4aeee66": "Show more replies",
+  "c690df069fc010ca": "Show earlier messages",
+  "f37b67633999152e": "Group message",
+  "b9b6a36e551e90ef": "Channel",
+  "33db9717f03232b4": "Unread",
+  "13079b77a5167cec": "Mentioned you",
+  "1c0cdbf5d0407231": "Replied in your thread",
+  "4e4e43e162b49612": "Nothing here",
+  "3fd64d96d03e35ca": "Mentions and direct messages show up here",
+  "5003257c6e2f7e8a": "Mentions, direct messages and replies in your threads show up here",
+  "929542200fbf35bf": "Filtrer",
+  "4b4347a583a51a97": "Needs you",
+  "cc3183749483a0bd": "Mentions and direct messages",
+  "cc61c0e08d01bcfe": "All",
+  "029cbb3a7e500cb9": "Also replies in threads you're in",
+  "8ebcb4bfde96e0b7": "Slack options",
+  "029b9ba1bf45f29f": "Slack settings",
+  "196258d9ffd472f9": "Install the MCP gateway CLI on the server's machine, or set its command in Settings.",
+  "0ec41cb6f644a1f5": "Install the MCP gateway CLI on the server's machine, or set its command.",
+  "030dc17ca5c39c68": ["Run ", ["command"], " on the server's machine."],
+  "99045174d4bc5b78": "The gateway account has no Slack access.",
+  "c0362ecef9798e0e": "Slack can't be reached right now.",
+  "0475363ab0dea4b0": "New",
+  "6df1ea6bc820ea5f": "Earlier",
+  "58d2f89f470f1f63": "Dismissed",
   "aed147971ae54e39": "Échec de la copie",
   "6f1987ad33d55517": ["Saturation et luminosité de ", ["label"]],
   "7370efcc114209eb": ["Saturation de ", ["label"]],
@@ -22801,7 +23479,6 @@
   "8f20500901849848": "Les tarifs de cache vides utilisent le prix d’entrée. Saisissez 0 pour des tokens gratuits. L’utilisation d’un modèle mis en correspondance est comptée comme celle du modèle cible.",
   "e3b21669ee91d865": "Les cellules mixtes gardent le tarif de chaque environnement jusqu’à ce que vous les modifiiez.",
   "c85fc464592e4a64": ["Non enregistré · ", ["error"]],
-  "a88a5f313dac798f": "Enregistré",
   "842d1da3568f931c": ["Les modifications s’appliquent à ", ["destination"]],
   "e9c2ea712df2dc1c": "Abandonner les modifications en attente",
   "a96c8598ac960564": "Abandonner les modifications",
@@ -22913,7 +23590,6 @@
   "fe37795066feca8e": "Aucune exécution de workflow pour l’instant",
   "7f9ba1635ae9dda1": "Exécutions de workflow",
   "7782481f5c90d8ae": "Questions en attente de votre réponse",
-  "929542200fbf35bf": "Filtrer",
   "6ab17ee6d574224b": "Filtrer les exécutions",
   "d3f471b112c784d1": "Filtrer les questions",
   "7a14fd27fb7d2023": "Workflow",
@@ -23133,7 +23809,6 @@
   "8abb35a2b7c99f0a": "Étapes jusqu’ici",
   "06e22c4e59d9e3e0": "attend ton approbation",
   "f96ef44f51316f7c": "démarre",
-  "f93922a9de93c2fb": "en cours",
   "27476552e042a3c1": ["réveil dans ", ["duration"]],
   "02a653303ed085cc": "réveil imminent",
   "5b5e1f0f58bc6344": "en cours",
@@ -23321,6 +23996,15 @@
   "eeb1387135b7fac1": "Délai dépassé en attendant la session authentifiée après l’amorçage.",
   "aee0d3fc14ca731a": "Saisissez un jeton d’appairage pour continuer.",
   "819c3ca502415a0b": "L’environnement local est désactivé.",
+  "47829283eafc226d": "Plan",
+  "e4c005f53b231b05": ["Wave ", ["wave"]],
+  "40ad6043a48b4e8d": "Risk",
+  "5b75f06ad506d1be": "Run",
+  "420d636ca848b841": ["wave ", ["wave"]],
+  "4faa01f89b96d4e9": "Verify",
+  "ea3dda10dba57522": "Check",
+  "314bea7a3a1d539c": "Result",
+  "0d8612c26e8c061f": "Status",
   "c4094879df813f74": [
     "à",
     " ",
@@ -23334,7 +24018,27 @@
     }
   ],
   "69febed171c016a1": "Aucun contrôle pour l’instant",
+  "b23f85a777e5e54b": "Conflit de merge",
+  "7e29b8c1beedb828": "Conflict",
   "23714927ee794827": "Résolvez-le dans votre éditeur",
+  "e5676d643d2c9299": "Push in batches",
+  "d9c568382521ee69": "not pushed",
+  "ddd3d3555e0097ad": "Draft",
+  "1d694421a246aa23": "Merge request",
+  "ab2f698eb696e0b2": "Could not open the page",
+  "6fcb1d116697a388": "No preview is available in this thread.",
+  "f6cbffb19f8b1ae0": "This is not an iter8 page address.",
+  "8c2ca74b90fd8280": "Review round",
+  "9814fc29b8e4cec6": ["Review of ", ["page"]],
+  "c0632754a7f9a225": ["Round ", ["round"]],
+  "bbbd136830f44c8a": "Aucune note pour l’instant",
+  "6d831769d2593635": "Open page beside chat",
+  "f1233f70356a687b": "Resolved",
+  "cdd6040fe1ae2686": "Starting",
+  "225601f2a6979882": "aucun signal de vie",
+  "8f1c7c416e344c56": "Live check in progress",
+  "d48f77f9767a7584": "Checking",
+  "fa417e83b452f6ab": "Latest",
   "4bef1629d1694a54": [
     "signal de vie",
     " ",
@@ -23343,16 +24047,79 @@
       "v": "v"
     }
   ],
+  "0c09433588b4d5d6": "Live check result",
+  "df229e19d9a635f8": ["Preview ", ["caption"]],
   "12bf1d7dbdebf6e9": "Aucune phase pour l’instant",
-  "225601f2a6979882": "aucun signal de vie",
+  "f66fc3341128f559": [
+    [
+      "phases",
+      "plural",
+      {
+        "one": [["phases"], " phase"],
+        "other": [["phases"], " phases"]
+      }
+    ],
+    " in ",
+    [
+      "waves",
+      "plural",
+      {
+        "one": [["waves"], " wave"],
+        "other": [["waves"], " waves"]
+      }
+    ]
+  ],
+  "202f6812f1e4ea40": "Done",
+  "a8a9c26cf4b2feb8": "Failed",
+  "34b63e02d4c068d9": "Pass",
+  "474a55b4594a9e97": "Fail",
+  "88face5bbd8662ee": "Stale",
+  "bc2b2b8d20663fac": "Running",
+  "5307ace983d7266a": "Pending",
+  "b9e635c277786c46": "Skipped",
+  "16bd7ef32bce049c": [
+    ["done"],
+    " of ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " phase"],
+        "other": [["total"], " phases"]
+      }
+    ]
+  ],
+  "9e5f4d4e3de9e6ca": "Passed",
+  "7017d86330d972c5": "Aborted",
+  "fe3f31c14de7c45b": ["attempt ", ["attempt"]],
+  "d15fadbf6f0ff926": ["Note ", ["id"]],
+  "1ac78e4c8e36d066": "Push",
+  "0818d9b33318930d": "Pushing",
+  "422b93524bacc082": "Pushed",
   "cc8bfacd43ff20ad": "Rien à pousser pour l’instant",
+  "9454d3c6cf2b6157": [
+    ["done"],
+    " of ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " batch"],
+        "other": [["total"], " batches"]
+      }
+    ]
+  ],
   "bc9e92b74f8e05da": "Pipeline en cours",
   "93eaea5d078c55c1": "Pipeline réussi",
   "652048da4ef87b64": "Pipeline en échec",
+  "053b27301cd8f009": "Blocked",
+  "44dd07bd1ade990f": "Error",
   "ca6750fa8ea17c72": "L’exécution s’est terminée sans résultat",
+  "9ddb289647a7ac78": ["step ", ["current"], " of ", ["total"]],
+  "89c0dfa999c2369d": ["step ", ["current"]],
+  "ac27691990dae05b": "Waiting",
   "fad43e7696c3df84": "Vérification en direct",
-  "bbbd136830f44c8a": "Aucune note pour l’instant",
-  "b23f85a777e5e54b": "Conflit de merge",
+  "94c42625e67e608e": ["Checking ", ["target"]],
   "f43e4d5376054714": "Impossible de lire reviewdesk",
   "585819e58407f97f": "À ton tour",
   "dcb47916fc66aaf5": "Rien n’attend ton intervention",
@@ -23362,16 +24129,384 @@
   "74e7fb54be49d33f": "Répondez dans la zone de saisie.",
   "78263d7a3c86beba": "Impossible d’enregistrer votre réponse.",
   "5a09ac39b251b36d": "Le serveur n’enregistre plus cette réponse.",
+  "04fa5dfa578ed127": [["initiative"], " · wave ", ["wave"]],
+  "984463fb81785f29": "Decision",
   "1440bd93b9c8ecb7": "En attente sauf si vous approuvez",
+  "3b27b0d0cbc3aea1": [["option"], " at ", ["time"]],
+  "13c1e5c55cd7d46d": "Answered",
+  "850246c340316adb": "Superseded",
+  "294653b9f243b847": "Default",
+  "921c53e5aec31071": "You",
+  "a588252ccea17b1d": "Agent",
+  "5134762e46f79854": "Defaulted",
+  "4036830a4c2625f1": ["Defaulted to ", ["option"]],
+  "4698ef8a6737cdc7": ["Superseded by ", ["chooser"]],
+  "a14cd05459c6a7aa": "Board breadcrumb",
+  "c3c2e6387e4fb5e5": [["merged"], " of ", ["total"], " parts merged"],
+  "5d38ce8040af2a3e": [
+    "Dispatch isn't installed on ",
+    ["environment"],
+    ", so nothing from it shows here."
+  ],
+  "c14c77f6b8bff54f": [
+    "Can't read the board placements on ",
+    ["environment"],
+    ", so moving and closing are off there: ",
+    ["detail"]
+  ],
+  "0a747fca060c08cf": ["Couldn't read dispatch on ", ["environment"], "."],
+  "c1f69b178630d524": [
+    "Couldn't read dispatch on ",
+    ["environment"],
+    ". ",
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Last read under a minute ago.",
+        "other": ["Last read ", ["count"], " min ago."]
+      }
+    ]
+  ],
+  "4933a47692285f49": ["Dropped ", ["title"]],
+  "8c257401d969cdb6": ["Closed ", ["title"], " as Verified"],
+  "b167b26b04e86eb1": ["Closed ", ["title"], " as Unverified"],
+  "c105ea8ccaeca47a": "The board changed elsewhere",
+  "4cd0938538a669e9": "It now shows the latest placement. Move the card again if you still want to.",
+  "e5f9986d6c9b1104": ["Couldn't add ", ["title"]],
+  "e6fb348d3ebf7688": ["Couldn't remove ", ["title"]],
+  "e3f55671a876cf78": ["Couldn't move ", ["title"]],
+  "5cc8c920aa965b7c": "RuCode couldn't confirm the add. The card appears once the board records it.",
+  "456894f7e8f7904f": "RuCode couldn't confirm the removal. The card leaves once the board records it.",
+  "4374df49aa314048": "RuCode couldn't confirm the move. The card moves once the board records it.",
+  "7a93e1c66a5951bc": "Review open initiatives",
+  "ca920a4f18c77212": "Add initiative",
+  "bb83972220ace6a2": "Nothing on the board yet",
+  "13bd774424c24932": "A card appears when a chat starts planning an initiative, or when you add one.",
+  "c910681684cbdeeb": "This initiative's environment isn't connected",
+  "2b12e204890094b2": "It opens when that environment reconnects.",
+  "27def4732b056e9f": "Initiative",
+  "5e9673aced6d0224": "Exact",
+  "dd800c01808c482b": "Estimated",
   "c81d5cbe0a0c3e00": "Incomplet : certaines exécutions n’ont pas encore de coût",
+  "675f7a7f9f2a5973": "Unknown",
+  "88331679d036b1aa": "Spend",
+  "fa9b766119f55654": "Unknown",
+  "4cb2157c0816268b": ["Wave ", ["current"], " of ", ["total"]],
+  "9ed5417cdc5e0496": "None",
+  "233ffcdde41fea1e": [
+    ["settled"],
+    " of ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " part"],
+        "other": [["total"], " parts"]
+      }
+    ]
+  ],
+  "d5b9230cf4ba5b29": ["Parts settled in wave ", ["current"], " of ", ["total"]],
   "8a5e7f12dae0b0b0": "Exécutions terminées",
+  "135da465e56d2ce3": [["count"], " of ", ["total"]],
   "56589c922095b184": "Exécutions terminées sur l’ensemble des exécutions lancées",
   "b8a96cad987b5e9d": "Exécutions en cours en ce moment",
+  "fdfb9198e4f60a48": "Decisions",
   "c4cf1e5273d280d4": "Décisions en attente de réponse",
   "24a5b8bf85508afc": "mis à jour à l’instant",
+  "a6c5ec6553106ab7": ["updated ", ["count"], "m ago"],
+  "0fa5fe6d43ab9ca7": ["updated ", ["count"], "h ago"],
+  "c38e253dfdbb049b": ["updated ", ["count"], "d ago"],
   "79183ccad52902e4": "Saisie du terminal",
   "44d5235a44eca3e1": "Historique du terminal",
+  "a01d6738328a013f": ["“", ["query"], "”"],
+  "d2293dbffcc442e2": "Get issue",
+  "f5e3501edea29dc6": "Search issues for",
+  "60405f69c1b25c7f": "Search messages for",
+  "f9d543dd870e13fc": "Read channel",
+  "1a021901039cd0c1": "Search pages for",
+  "01f9ad187834d87a": "Read page",
+  "1a51b0d0192aeca0": "List jobs in pipeline",
+  "d91ce13a7f56a9e9": "Search conversations for",
+  "270933cd200e14ac": "Find sessions for",
+  "4b702f373f2e3331": "every repo",
+  "7e6c099260f7ef06": ["since ", ["value"]],
+  "af2ddf3eb88b3d02": ["in ", ["repo"]],
+  "fd33ef5e929623f3": ["on ", ["branch"]],
+  "9842009ea30e38ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " call"],
+        "other": [["count"], " calls"]
+      }
+    ]
+  ],
+  "4093bd424482c0c3": "Calling the gateway…",
+  "f6d1f3079070417c": "Called the gateway",
+  "6e332e76fd320060": ["Consulting ", ["services"], "…"],
+  "b1186d45e26e71fb": ["Consulted ", ["services"]],
+  "7557fd1fe8277573": "Searching past sessions…",
+  "ef8826687c80238a": "Searched past sessions",
+  "96a3b78f94c5e6bf": "Checking GitLab…",
+  "cfaca1f40d4ffd4b": "Checked GitLab",
+  "b65b8c539f39ef1e": "Checking dispatch…",
+  "47921ce3007b817d": "Checked dispatch",
+  "d0a97a31a6f9efd7": ["Running ", ["program"], "…"],
+  "359ba545c57e988e": ["exit ", ["code"]],
+  "34db35b6e76c229b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " passage"],
+        "other": [["count"], " passages"]
+      }
+    ]
+  ],
+  "7a3fbaac3170fbda": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " session"],
+        "other": [["count"], " sessions"]
+      }
+    ]
+  ],
+  "555b6cd70adc9a09": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message"],
+        "other": [["count"], " messages"]
+      }
+    ]
+  ],
+  "a4ec171ab540e840": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " channel"],
+        "other": [["count"], " channels"]
+      }
+    ]
+  ],
+  "43dcc6d24a8f5b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " result"],
+        "other": [["count"], " results"]
+      }
+    ]
+  ],
+  "e9c8e201f6b48556": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " job"],
+        "other": [["count"], " jobs"]
+      }
+    ]
+  ],
+  "7d04b60f57cfa3bf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " part"],
+        "other": [["count"], " parts"]
+      }
+    ]
+  ],
+  "4b04f576f23106a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " flag"],
+        "other": [["count"], " flags"]
+      }
+    ]
+  ],
+  "4f9da4505df4dce3": [["count"], " unresolved"],
+  "020705f27fea0c97": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " stage"],
+        "other": [["count"], " stages"]
+      }
+    ]
+  ],
+  "69bd7d05f3d63925": [["count"], " of ", ["total"], " stages"],
+  "554ec22894c2945f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " approval"],
+        "other": [["count"], " approvals"]
+      }
+    ]
+  ],
+  "0981b1a1190c62ca": [["count"], " of ", ["total"], " approvals"],
+  "b51c6bd6509e58cb": [["count"], " merged"],
+  "194ed3cc46cae679": [["count"], " of ", ["total"], " merged"],
+  "dbdffed780a0b652": ["Wave ", ["count"]],
+  "1556f5165de6c1f5": ["Wave ", ["count"], " of ", ["total"]],
+  "5b7e30963b6ab99c": [["spent"], " of ", ["budget"]],
+  "c30d5644b645931f": ["Searching past sessions for “", ["query"], "”…"],
+  "d0210d6570e492d2": ["Searched past sessions for “", ["query"], "”"],
+  "e491351fbaf2111b": ["Couldn't search past sessions for “", ["query"], "”"],
+  "8108c99bdac61e51": "Couldn't search past sessions",
+  "361de0ef2af9fbf4": ["Reading review on ", ["ref"], "…"],
+  "fcfe2d1c529f1fe7": "Reading review…",
+  "fb2bed914ec1ff36": ["Read review on ", ["ref"]],
+  "8986c20dae38e7a4": "Read review",
+  "e0f3ba09b5349be4": ["Couldn't read review on ", ["ref"]],
+  "83a3b4f12b226c33": "Couldn't read review",
+  "30dff11693edb1ba": ["Checking pipeline ", ["ref"], "…"],
+  "d7b0c70fd11aa5bf": "Checking pipeline…",
+  "9ac36fd634a633d5": ["Checked pipeline ", ["ref"]],
+  "e153d371f9299898": "Checked pipeline",
+  "546ea196f5d27c9a": ["Couldn't check pipeline ", ["ref"]],
+  "e2b19da878b5047b": "Couldn't check the pipeline",
+  "9e32244b62fb0822": ["Checking initiative ", ["ref"], "…"],
+  "2815602489e43887": "Checking initiative…",
+  "c3dbe5220657701b": ["Checked initiative ", ["ref"]],
+  "e7083511f663d104": "Checked initiative",
+  "f3d0eaa2a2cc1b1d": ["Couldn't check initiative ", ["ref"]],
+  "0d02d627093d0c71": "Couldn't check the initiative",
+  "26a5fa7a4793ec70": ["Checking run ", ["ref"], "…"],
+  "722efa408cb65ea3": "Checking run…",
+  "3905ce38c7fc1488": ["Checked run ", ["ref"]],
+  "33880a1b8d2eb5c9": "Checked run",
+  "20c947afe50d0d88": ["Couldn't check run ", ["ref"]],
+  "51a70c44ab1e361f": "Couldn't check the run",
+  "aecb6a348bcb7bfe": ["Calling ", ["tool"], " in ", ["service"], "…"],
+  "2b93bb06bc046165": ["Calling ", ["tool"], "…"],
+  "98948f56db81c026": ["Calling ", ["service"], "…"],
+  "9a3db4ad1a7cc5df": "Calling a tool…",
+  "dcb4e79d3c8c9ab8": ["Called ", ["tool"], " in ", ["service"]],
+  "f7a814b3012ae715": ["Called ", ["tool"]],
+  "21f7d82eaf3066eb": ["Called ", ["service"]],
+  "88aac80cd1d066f2": "Called a tool",
+  "adadc0527ef58076": ["Couldn't call ", ["tool"], " in ", ["service"]],
+  "8aefac79c55917b9": ["Couldn't call ", ["tool"]],
+  "ccb0edf9641457e5": ["Couldn't call ", ["service"]],
+  "66ae403abfd3e3d3": "Couldn't call the tool",
+  "98caead75add9c64": "Raw output",
+  "79b0864aa8274031": "Run",
+  "e20c080e1e45a3f1": "Spend",
+  "a111f7f0c1a778fb": [["spent"], " of ", ["ceiling"]],
+  "ac759a4ab9608ecd": "Spend against ceiling",
+  "d82cb1b58145d2b6": "Flags",
+  "523870e1ab8d7b54": "Last check-in",
+  "30dd899b44485d9c": ["Wave ", ["wave"], " of ", ["total"]],
+  "7dacbdfdd4de9bd1": [["key"], ": showing ", ["shown"], " of ", ["total"]],
+  "e1609479ef833e4e": "Conflicts",
+  "bab25199d0de671d": "Unresolved threads",
+  "aa75c0bf809e88a6": "into",
+  "d66931fd37a74223": ["Pipeline #", ["id"]],
+  "4bc361c630d97cea": "Open merge request",
+  "7b0aa21dde485b57": "Open",
+  "d60b6b409d88cae5": "Merged",
+  "e8fcf70960200c95": "Allowed to fail",
+  "8b442b36e4dd2d70": ["Open the ", ["job"], " log"],
+  "4fe33dcf7d2554b8": "Open log",
+  "80b95665c293096e": ["Finished ", ["time"]],
+  "0ea7badb2bf3f1b7": "View pipeline",
+  "ed5620d4eaf3b618": "Pipeline stages",
+  "d8009a71d3c760b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Failed job",
+        "other": "Failed jobs"
+      }
+    ]
+  ],
+  "90ccec40604a0e75": "Passed",
+  "29dee37f2f93f5d4": "Canceled",
+  "3621b68bdaed7854": "Skipped",
+  "e9295133fa37e235": "pending",
+  "2a0606d6abc55260": "passed with warnings",
+  "eda72db08522aee2": "passed",
+  "95cb323d0cbca788": "skipped",
+  "2f2ea701220e5166": ["Updated ", ["time"]],
+  "70c19b23c2161635": "Open in Jira",
+  "acee01b983c81357": ["Command ", ["name"]],
+  "eb6c7e6f6f7ac780": [
+    [
+      "passages",
+      "plural",
+      {
+        "one": [["passages"], " passage"],
+        "other": [["passages"], " passages"]
+      }
+    ],
+    " from ",
+    [
+      "sessions",
+      "plural",
+      {
+        "one": [["sessions"], " session"],
+        "other": [["sessions"], " sessions"]
+      }
+    ]
+  ],
+  "484897c16df09802": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " session searched"],
+        "other": [["count"], " sessions searched"]
+      }
+    ]
+  ],
+  "fc844b58ce08f2f7": "Questions from the agent",
+  "2bd0cee66a480fa8": ["Question ", ["number"], ": ", ["text"]],
+  "dae43f6e05bd09a8": "Pick any",
+  "ae16b3195b531f4a": ["Answers to question ", ["number"]],
+  "b29b2ce9590a5018": "my pick",
+  "1576ca9943828f5c": "Yes",
+  "8d237c21512045de": "No",
+  "0ef5f08743365669": [["answered"], " of ", ["total"], " answered"],
+  "5b622c0a98f835a6": "Pick",
+  "35b5f23e2ae52540": "Earlier",
+  "3b05728cb13ed3f7": ["Today · ", ["repository"]],
+  "f52ea763f57f5e82": "No open notes",
+  "1311ac92d7062b46": "No notes match",
+  "d9923c1b9b9b32f5": "Move",
+  "6b9a9acebe42c1e4": "Attach",
+  "b0e7a71c9c020f76": [
+    "Attach ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " note"],
+        "other": [["count"], " notes"]
+      }
+    ]
+  ],
   "f679287273c3edcd": "Ouvrir la note",
+  "a163abe89e5b0a14": ["As sent at ", ["time"]],
+  "f4065b476114933f": ["Move to the ", ["account"], " account and start the pair?"],
+  "aa8ea62629900cb4": ["Move to ", ["machine"], " and start the pair?"],
+  "2620a3d657dca56f": "Moving and starting…",
+  "3f40eed0f22f818c": ["Move to the ", ["account"], " account and start"],
+  "834c06f6ef33995c": ["Move to ", ["machine"], " and start"],
   "090ca11b85464d5d": [
     "Désormais, cette discussion vit dans le compte ",
     {
@@ -23404,6 +24539,125 @@
     },
     " : le planificateur, le pilote et le superviseur s’y exécutent tous."
   ],
+  "0f7de14650c48d72": "Ceiling reached",
+  "d2138c22dea45019": [["percent"], "% of ceiling"],
+  "dc32faba4a4a16c7": [["total"], " of ", ["ceiling"]],
+  "05758b21ef70b061": "Gate queued, next in line",
+  "69790dc73ea36286": "Job queued, next in line",
+  "33ec55e1d9b4063d": [
+    "Gate queued behind ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " job"],
+        "other": [["count"], " jobs"]
+      }
+    ]
+  ],
+  "22baf2a8f9cc0a26": [
+    "Job queued behind ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " job"],
+        "other": [["count"], " jobs"]
+      }
+    ]
+  ],
+  "b88592080d90547a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " gate running"],
+        "other": [["count"], " gates running"]
+      }
+    ]
+  ],
+  "3794aa180ba1056c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " job running"],
+        "other": [["count"], " jobs running"]
+      }
+    ]
+  ],
+  "4932f4cd9cf6edeb": "Stops when this Mac sleeps",
+  "4a597557f4e2eb2c": ["CPU ", ["percent"], "%"],
+  "048e3f57190ed76a": [["used"], " of ", ["total"], " GB"],
+  "7b144202c99191ae": ["Not linked to ", ["machine"]],
+  "7099cbdbb23aa348": "Machine to run the pair on",
+  "a7fe57707edc3770": "Dispatch isn't installed",
+  "ea88a3248f5b814c": "Needs a newer dispatch",
+  "57978268d683c713": ["Update RuCode on ", ["machine"]],
+  "00847d26b6fb1328": ["Dispatch on ", ["machine"], " isn't accepting RuCode"],
+  "7d963aa1658e8ef5": ["Can't read dispatch on ", ["machine"]],
+  "956a5e39ac9b280d": ["This connection can't start pairs on ", ["machine"]],
+  "c2fcd18c848ab8ca": ["Open this project on ", ["machine"], " first"],
+  "4b9a3bfe3624653e": "Starts at boot",
+  "3ed0ca0c09ef2a4e": "Starts at login",
+  "35175de5b28db099": "Doesn't start at boot",
+  "2e8778fd4e2374ee": "Doesn't start at login",
+  "1c96b0cf6c602484": "This chat's machine",
+  "1b764da4032f13e4": ["Account ", ["account"]],
+  "939056593188e5a6": ["Referee: ", ["mode"]],
+  "11bd89684c731d11": [["slug"], " pair actions"],
+  "9a23f2a460ddbcca": "Message supervisor",
+  "d753f596cce45abc": [["seat"], " · ", ["status"]],
+  "d40f9ba0c08f4c51": "Seat",
+  "ac02a42dd7e5f83d": "Switch seat",
+  "2cb77aa17f29ce78": ["Seat: ", ["seat"]],
+  "8d0d03fb0b31d95f": ["Seat: ", ["seat"], " · ", ["flagged"]],
+  "ccfa4e65d80097e4": ["Start the ", ["slug"], " pair"],
+  "b752b86502f686d5": "RuCode couldn't confirm whether the pair started.",
+  "f699cc65299fea39": [
+    "The pair started on ",
+    ["machine"],
+    ", but the copy here wasn't cleaned up."
+  ],
+  "af156ce98cc85539": ["This chat moved to ", ["machine"], ", but the pair did not come with it."],
+  "fd572427eff7e5bc": "Nothing changed; the pair is still ready to start here.",
+  "4f6d8bbdc02d12d7": "RuCode couldn't confirm whether the move finished.",
+  "79324d8738cfd183": [
+    "Ready to start · ",
+    [
+      "parts",
+      "plural",
+      {
+        "one": [["parts"], " part"],
+        "other": [["parts"], " parts"]
+      }
+    ],
+    " in ",
+    [
+      "waves",
+      "plural",
+      {
+        "one": [["waves"], " wave"],
+        "other": [["waves"], " waves"]
+      }
+    ]
+  ],
+  "e1c9d33285f589f8": [["amount"], " ceiling"],
+  "10d0675b4fb56f3c": [["driver"], " driver · ", ["supervisor"], " supervisor"],
+  "626ded5cae0ec1fc": "The pair starts here, next to this chat.",
+  "e58af1b153b26d7e": [
+    "This chat moves to the ",
+    ["account"],
+    " account first, so the planner and the pair share it."
+  ],
+  "e0898c888048c970": [
+    "This chat moves to ",
+    ["machine"],
+    " first, so the planner and the pair share it."
+  ],
+  "72644d9df0351131": "Start pair",
+  "282906e4f31cdee4": ["Move to the ", ["account"], " account and start…"],
+  "6e2d40f433e4f5d0": ["Move to ", ["machine"], " and start…"],
   "8d5851fc1068f11e": [
     {
       "t": "span",
@@ -23417,6 +24671,251 @@
     "· Non démarré"
   ],
   "6c89cb40cb5f3eac": "Démarrer…",
+  "81e40e943783a18c": "Dispatch can't be read right now. Showing what it last reported.",
+  "1ebfa0cc4f232287": ["The ", ["initiative"], " pair isn't running from this chat."],
+  "10c0bc8caee55ec6": "Raise ceiling",
+  "b38eddd1e34907da": ["Raise the ", ["slug"], " ceiling"],
+  "27e03738f4425878": [["total"], " of the ", ["ceiling"], " ceiling is spent so far."],
+  "91b5fd5ed736352f": "New ceiling in dollars",
+  "97abf77e2fbc1fe1": ["Must be more than ", ["amount"]],
+  "2d3693edd02935bf": "Sending",
+  "cb26e8a6a17f54c9": "Queued · waiting to be read",
+  "f88a7162eba51ca5": "Read",
+  "47b968280bb50078": "Not delivered",
+  "fbada718084c8a33": "The driver reads a steer between steps, after a running command finishes.",
+  "4cb39f79cd4f9508": "The driver reads this when its current turn ends.",
+  "39e64217e95ce3db": "Plan",
+  "cb5739a550247067": "Driver",
+  "d15c21ac98408010": "Supervisor",
+  "65308d0b2cf3f8cd": "Starting",
+  "7a1368ee9f51deb9": "Working",
+  "aac00ab1e846c3be": "Idle",
+  "57096bdd367c471d": "Decision",
+  "a3f9f92976692882": "Paused",
+  "f7e488e6a49d398b": "Late",
+  "2e40108fc14edc4f": "Stuck",
+  "ce53cfd2587f0b92": "Failed",
+  "74363ed196b133d4": "Stopped",
+  "fa45dee27eff9858": "Done",
+  "d43c285acf41b3f2": "Dispatch couldn't do that",
+  "5b870e46254e8106": "RuCode couldn't confirm that.",
+  "de60ed5f7f68d674": "The card updates when dispatch reports it.",
+  "725dd09b6247bfd9": ["Stop the ", ["slug"], " pair?"],
+  "deebfba034d2b4fa": "The driver stops now; parts that are running keep their branches.",
+  "420dc756543d5f45": [
+    [
+      "merged",
+      "plural",
+      {
+        "one": [["merged"], " merged part stays merged"],
+        "other": [["merged"], " merged parts stay merged"]
+      }
+    ],
+    " and ",
+    [
+      "notStarted",
+      "plural",
+      {
+        "one": [["notStarted"], " part won't start"],
+        "other": [["notStarted"], " parts won't start"]
+      }
+    ],
+    "."
+  ],
+  "b5e872ed584382ce": "The supervisor stops checking in.",
+  "168051732de98cd2": ["Paused at the ", ["ceiling"], " ceiling"],
+  "1677896d69042dd7": ["Paused at the ", ["ceiling"], " ceiling since ", ["time"]],
+  "a946df8364fb29ef": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " part left."],
+        "other": [["count"], " parts left."]
+      }
+    ]
+  ],
+  "ba9a508f08d7dd35": [["percent"], "% of the ", ["ceiling"], " ceiling spent"],
+  "615a637b14d6d6d0": ["Dispatch pauses the pair at ", ["ceiling"], "."],
+  "aec08fc0332b87ea": "Driver stopped with an error",
+  "5515096846b9b088": "Message driver",
+  "5ac3f5e05470c0ec": ["Driver stuck on ", ["part"]],
+  "3eada02c5b03261f": "Supervisor hasn't checked in",
+  "1905134a0e45c57f": ["Supervisor hasn't checked in for ", ["duration"]],
+  "ec95583ea9ce79a7": "The driver is still working unsupervised.",
+  "e41a7005a1f35c2d": "RuCode restarted",
+  "5d0a4d33b829ddca": ["RuCode restarted at ", ["time"]],
+  "ab94ecbea095f3ec": "Dispatch is checking which parts finished before the driver continues.",
+  "f4d075e109dd6c97": "Continued after the restart",
+  "83ffe428e571e1ff": ["Continued at ", ["time"], " after the restart"],
+  "d37a71a8bb110c00": "Dispatch reports a problem with this pair",
+  "b2c2a7536fe6651e": "The supervisor needs you",
+  "6202cd730d0f5694": "Open supervisor",
+  "f000d0d8b2ca17c5": "Supervision paused",
+  "2c03724e1a1ee563": "The driver keeps working; no check-ins until you resume.",
+  "7eab52fc2644f989": "Pair stopped",
+  "3fd7254538010f69": ["Pair stopped at ", ["time"]],
+  "2b72f87d032da3ee": "Slash commands can't be sent to a terminal session",
+  "c2f332d7b71c8071": "Shell commands can't be sent to a terminal session",
+  "07a332a42d0dab2f": "Too long to send",
+  "351a9b97d2178fb7": "At most 4 attachments",
+  "35ee87089910de22": "Each attachment must be under 5 MB",
+  "0c4f6d03780958e3": "Later messages are blocked until the session restarts",
+  "ac9b63a819c429a2": "Sent as a file the session reads",
+  "ce0712d9f81650e2": "Sent as one line",
+  "bee0e65a653b91db": "Goes around the supervisor; it won't see this message.",
+  "31391221849533b5": "To",
+  "93578cfe5d20a3bc": "Send to",
+  "2dfcddda6f9c0acc": "Supervisor",
+  "b27573faeadebb2a": "Earlier session",
+  "1c84eb9f8121e732": "Open the current driver",
+  "bc72fa0ef09a872f": "Open the current supervisor",
+  "925ee0776715c69c": ["Show pair status: ", ["status"]],
+  "3d9e880423aaa41f": "More pair actions",
+  "3eea836c20b0c924": "Couldn't load earlier sessions. Check the connection and try again.",
+  "8289203422e26e7d": [["role"], " history · ", ["count"]],
+  "f3df3ef84126e598": "Loading sessions…",
+  "17e274ae5f81c83d": "No earlier sessions",
+  "3ab2fcddb6f9a5c7": "Show older",
+  "57fb2eaa6b491cec": ["Session ", ["incarnation"]],
+  "fa8b82a342f63f95": "Current",
+  "5da574d1789c06db": ["ended ", ["ago"]],
+  "5bbf2eac46cb9e21": "Not synced",
+  "8b99904f2766e2b6": "Couldn't cancel the message",
+  "a8d84e8709848835": "This message already moved on",
+  "6f84ca0f9db7c1d2": "Couldn't retry the message",
+  "ceef48e4bdc34757": "1 attachment",
+  "ac36faac1884a8e6": [["count"], " attachments"],
+  "76d98635bb6dcc76": "Open in terminal",
+  "9cb4f3bdf16682f5": "Queued · sends when the session is idle",
+  "93d09b982a05c1cd": "Delivered",
+  "a8c88685f72c999d": "Couldn't confirm it arrived. Check the session",
+  "601586102a103675": ["Failed: ", ["reason"]],
+  "d0bd5fa3c7da21a9": "the session is mid-turn",
+  "bbe37dfda28b3fb4": "the session is waiting on the terminal",
+  "4abb1a61dab1ddbf": "someone is typing in the terminal",
+  "9c1ebc96920a1113": "no session for this role yet",
+  "72e81e0834acdaea": "the run has closed",
+  "623f762ac2c2456e": "dispatch is missing on this machine",
+  "64c7d67116ac79c6": "the session refused it",
+  "0524f004f4186e26": "it could not be sent",
+  "c17fb1875c633ba3": "Pair status",
+  "7820c2e4a7925fb8": ["Supervisor asks · ", ["time"]],
+  "9a726dafca1759f6": "Reply",
+  "f7c2865012251176": ["Last check-in ", ["ago"], ": ", ["text"]],
+  "35915e4726ad0325": [
+    "Claude's usage window on ",
+    ["environment"],
+    " is spent; the run can't answer until the window resets."
+  ],
+  "36561a7585511bcd": "Last known state; it may have moved on.",
+  "56a46bd29756b83f": "Retrying.",
+  "f033cc238599d4de": [
+    "Running · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " flag"],
+        "other": [["count"], " flags"]
+      }
+    ]
+  ],
+  "26ea1bc60a71e117": "Waiting on you",
+  "8432fc3da9afe707": "Rate-limited",
+  "8ee33b0652c3d927": ["Rate-limited · resumes ", ["time"]],
+  "1ad0dc957b02e2fa": [["environment"], " offline"],
+  "9d68b025d2e7765a": [["environment"], " offline · last seen ", ["ago"]],
+  "983b2b056cdc3088": "Degraded",
+  "9856785f5486f7c7": "The supervisor wraps up near the budget; it isn't a hard stop.",
+  "b019cbc9eb4acaa5": "Spend unknown",
+  "84a82bb8596fcf40": ["~", ["usd"]],
+  "6d4d21142a229a45": ["~", ["usd"], " of ~", ["ceiling"]],
+  "4ed72c237a4fbf1e": [["usd"], " of ~", ["ceiling"]],
+  "6c8fdbee0eccea06": ["part ", ["part"]],
+  "9b334ead8c749171": ["part ", ["part"], ", ", ["phase"]],
+  "cab719486c6b1275": ["checked in ", ["ago"]],
+  "4e6eeb790936d49e": "Asks you a question",
+  "0d894b7d99d4e0db": "The driver is waiting",
+  "a7b0b390a8204429": "The pair's status is out of date",
+  "6e4760ff536fbbc3": "A check-in is late",
+  "d6e203c50cb556c2": "Spend is near the budget",
+  "214448e4a82dfd29": "The run finished",
+  "57d49fc7c439c3a8": "The supervisor's check-in timer isn't set",
+  "86c607dfde3818cc": "Nothing is watching the driver",
+  "7f6e0f7df5b0d55e": "Open driver in terminal",
+  "9801ccc1e62e1863": "Open supervisor in terminal",
+  "a0fa029cd94fd8f6": "Close pair…",
+  "9e2dea324110f895": "Take over driver…",
+  "4b34d7411b72cb21": "Take over supervisor…",
+  "215cef74f69338d7": "Copied the attach command",
+  "5b33875fb08d4f53": ["Copied · run it on ", ["environment"]],
+  "b4665df91cb50559": ["Run this in a terminal on ", ["environment"]],
+  "1dd87628cd3b1c19": "This dispatch is too old to close pairs from RuCode · copied the close command",
+  "a37a5b8a6a9af817": [
+    "This dispatch is too old to close pairs from RuCode · copied the close command, for ",
+    ["environment"]
+  ],
+  "e9be9b3c70636b8f": "This dispatch is too old to close pairs from RuCode · run this in a terminal",
+  "2ee94e7dd8cf9c91": [
+    "This dispatch is too old to close pairs from RuCode · run this in a terminal on ",
+    ["environment"]
+  ],
+  "72b1db5d70515ed0": "Say why you're abandoning it.",
+  "c2ee520697476858": "Closed the pair",
+  "69b012e52561f601": "Closing the pair",
+  "c8bb3159f4b85298": "It finishes once the supervisor has cleaned up.",
+  "6db21ae4721c6df3": "Couldn't confirm the pair closed. Check the card, or try again.",
+  "5448c6e10ad16cdd": "Took over the driver",
+  "c80e62fce58b62b0": "Took over the supervisor",
+  "871bb98693acd87f": "Couldn't confirm the take-over. Check whether the session still runs in its terminal, or try again.",
+  "cf4e2c993e3e9a47": "Abandon this pair?",
+  "d11530d1b6d96459": "Close this pair?",
+  "48adb98096c53055": "Dispatch still lists unfinished work, so the pair can only be abandoned. That ends it without marking the work merged. Both threads stay here to read.",
+  "72a0961aede67f4a": "This closes the pair through dispatch. Both threads stay here to read.",
+  "9e2b719e9cc3f06c": "Also close the initiative",
+  "4c1bd45caf4e2a6f": "The next step asks for the outcome. Closing an initiative can't be undone.",
+  "e861546c2df47d46": "Motif",
+  "59921b07c9ccd7e9": "Required. Recorded with the pair.",
+  "55bea654c78aad23": "Optional. Recorded with the pair.",
+  "db45694f654ddf56": "Abandon pair",
+  "dd493e69bef48539": "Close pair",
+  "b2d3d1163550c0a6": "Take over the supervisor?",
+  "e10fbe5a543578b4": "Take over the driver?",
+  "fb86bb59c5e4f4b9": [
+    "This detaches the supervisor from its pair. The driver keeps going without check-ins or flags, and the session moves out of tmux into RuCode on ",
+    ["environment"],
+    ". To steer without detaching, keep using the composer."
+  ],
+  "26198985419f449d": [
+    "This detaches the driver from its pair. The supervisor stops steering it and check-ins stop counting its work, and the session moves out of tmux into RuCode on ",
+    ["environment"],
+    ". To steer without detaching, keep using the composer."
+  ],
+  "cd47de92e78f666e": "Take over supervisor",
+  "5401a7d7c8a1d9ba": "Take over driver",
+  "6b6fb2b63992caba": "This pair is closed",
+  "64126643c3a4f41a": ["Dispatch isn't installed on ", ["environment"]],
+  "dba5d6cc3fc94157": ["Update dispatch on ", ["environment"], " to steer this run"],
+  "b6067b6cd63d34c1": ["Couldn't check dispatch on ", ["environment"]],
+  "bb85c231461e1ffe": ["Sign in to Claude on ", ["environment"], " to steer this run"],
+  "8b5364536ef45a62": ["Terminal sessions aren't available on ", ["environment"]],
+  "62f2695b6f776093": ["Claude Code isn't installed on ", ["environment"]],
+  "9e85436cc6470849": ["Steering is unavailable on ", ["environment"]],
+  "d3670dd0bf51ecfb": "Message the driver",
+  "8e30a2e0950fb691": "Message the supervisor",
+  "9cea6fa7c3e68ba0": "Reattach the file to send it",
+  "4cfcca0952b48d2f": "Only text, images and files can be sent to a run",
+  "dfc3893285b413cf": "Couldn't confirm the message was queued. Sending again won't duplicate it.",
+  "29ace1bcc01aa853": "It was running when last seen. Sending resumes when it's back.",
+  "ea3f59e81be69900": [
+    "Claude's usage window on ",
+    ["environment"],
+    " is spent. Messages are still delivered, but the run can't act on them until the window resets."
+  ],
+  "fe966ae4414a9f63": ["Reconnecting to ", ["environment"], "…"],
+  "061212197f225053": "Pair closed",
+  "1955c39c74b79492": [["settled"], " of ", ["total"], " waves merged, ", ["budget"]],
   "b10c32722fb81062": ["Diapositive ", ["number"]],
   "d27c0abf15356201": "Ce navigateur ne peut pas afficher les diapositives.",
   "687612b219717474": "Aperçu limité aux présentations de 1 à 500 diapositives.",
@@ -23499,16 +24998,6 @@
     " ne sont pas dans le diff chargé."
   ],
   "400e883fd0e1a9b6": "Ouvrir dans Code",
-  "67d8d81163c601bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " note"],
-        "other": [["count"], " notes"]
-      }
-    ]
-  ],
   "00e01016036ec853": "Notes sur cette étape",
   "21f01eabc7b5096e": "Visite de revue",
   "16d94435a8c5fa70": [
@@ -23569,27 +25058,464 @@
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
   "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "6bf6a47ce327e039": ["Start RuCode when you log in to ", ["machine"], "?"],
+  "1b5b79527e7558e1": ["Start RuCode when ", ["machine"], " boots?"],
+  "a2a7f61fc9ff0ae9": [
+    "RuCode installs a background service on ",
+    ["machine"],
+    " and restarts its server under that service."
+  ],
+  "8adf7dff5fd0068d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "The agent running there (",
+          ["names"],
+          ") restarts with it and carries on from its last step."
+        ],
+        "other": [
+          "The ",
+          ["count"],
+          " agents running there (",
+          ["names"],
+          ") restart with it and carry on from their last step."
+        ]
+      }
+    ]
+  ],
+  "f7ed49ac6bcc9317": "Your threads and history are unaffected, and this app reconnects on its own.",
   "81f1d0ed2d4d9257": "Redémarrer et activer",
+  "148602fd8ca61937": [["machine"], " doesn't start ", ["product"], " when you log in"],
+  "d1ccca3aea3d51d0": [["machine"], " doesn't start ", ["product"], " at boot"],
   "25f460590915259a": "Les agents qui s’y trouvent s’arrêtent s’il redémarre.",
   "70eb84cb9194fe2d": "Activer…",
   "9145a516edab8a43": "Pas maintenant",
   "a6b9954e0e59620f": "L’API du presse-papiers n’est pas disponible pour copier la commande.",
   "4cba54cc296325af": "Impossible de copier la commande dans le presse-papiers.",
+  "a854b1ea0d27aa51": "Could not copy the command",
+  "8312e0b9d404b4f7": ["This connection can't manage RuCode on ", ["machine"], "."],
+  "870511541a33a9d7": "Copy",
   "cdd62cfda13b358c": "Comment corriger",
+  "06ce10eec2a4831a": [["machine"], " has no systemd user manager for your account."],
+  "2e2630f17860853f": [
+    ["machine"],
+    " can't report whether your services keep running after you sign out."
+  ],
   "910eb420f3002e6c": "Le runtime RuCode de cette version n’a pas pu être téléchargé.",
+  "dc9b50dea8e017b4": ["The service on ", ["machine"], " already runs a different RuCode home."],
   "eb85dafb616c3387": "Une mise à jour du service est en cours. Réessayez une fois qu’elle est terminée.",
   "d7560d8231f46f20": "Une commande du gestionnaire de services a échoué.",
   "e90a27fc7b5ee449": "L’app RuCode de cet ordinateur exécute RuCode ici, il ne peut donc pas aussi tourner comme service d’arrière-plan.",
   "7a4e46f59bef6bec": "Ceci est un serveur de développement, il n’installe donc jamais de service d’arrière-plan.",
+  "3e65a8e782d17a4a": ["RuCode can't run as a background service on ", ["machine"], " yet."],
+  "1887e14a5947c366": [
+    ["machine"],
+    " has no service manager RuCode can use, such as systemd or launchd."
+  ],
+  "1538ee1679e7ae1e": ["Start RuCode when you log in to ", ["machine"]],
+  "d590baa3af30c54c": ["Start RuCode when ", ["machine"], " boots"],
+  "b841f7a1a463d1ae": [
+    "Installs RuCode on ",
+    ["machine"],
+    " as a background service, so agents there keep working after a reboot and with no app connected."
+  ],
   "fec13ba9255a531f": "Impossible de vérifier le service",
+  "2151dd4cdbb4825a": ["Needs a newer RuCode on ", ["machine"]],
+  "93957ae236585db0": ["Not installed · agents here stop if ", ["machine"], " restarts"],
   "5d5f8af43422d28f": "Ne démarre pas à la connexion · service actif jusqu’à son arrêt",
   "8f8a366f5ff50434": "Ne démarre pas au démarrage · service actif jusqu’à son arrêt",
   "8b476b35d07d5130": "Installation du service…",
   "cc2a7b9863653888": "Démarre à la connexion · service actif",
   "4e2aabc111c7040e": "Démarre au démarrage · service actif",
+  "ea975b4791e4e4a1": ["Service running · stops when you sign out of ", ["machine"]],
+  "7c621129c979e7db": [
+    "Run this once on ",
+    ["machine"],
+    " so it keeps running after you sign out:"
+  ],
+  "588676e433d741b5": [
+    "Another RuCode server is running on ",
+    ["machine"],
+    ", so the service is waiting"
+  ],
+  "f7aaa179cbed7808": ["Couldn't install the service: ", ["reason"]],
+  "ca681bb56c4a8498": ["Couldn't turn on the service on ", ["machine"]],
+  "17cf79157be6ed99": ["Couldn't turn off the service on ", ["machine"]],
+  "507e1abc4832fdf6": ["Slack, ", ["label"]],
+  "fb5e3dcd0d98f40d": "Mention in composer",
+  "1bafefe7248cdf6c": "thread",
+  "47b657ecc02030eb": "Answer the agent's question before mentioning a Slack conversation",
+  "7aed1c4fd3da8a5f": "Start a thread on this machine to mention this conversation",
+  "c942c849eb98b7cd": "Slack breadcrumb",
+  "af8a9f77162ad936": "Pick a conversation to read it here",
+  "3ff606206ff9e93e": "No direct messages yet",
+  "cb473948f027ac57": "Threads you've replied in show up here",
+  "5edec9eda0576fd4": "No recent channels",
+  "d9d5112920aa2a3e": "Channels you've posted or been mentioned in show up here",
+  "5bce8aa2892a239b": "Couldn't load conversations",
+  "ba8a8b860650e1fb": "Slack's search limit was reached, so this list may be out of date.",
+  "ac29b0467dc525e8": "Recent",
+  "21d92cbd6dcb8a06": "Showing channels you've been active in recently.",
+  "223a9b95ce7ee2c5": "DMs",
+  "c60de310b3db4c73": "Channels",
+  "699225b94f8e4227": "You're all caught up",
+  "7feaf4e4d6aabb3d": "Mentions, replies in your threads and direct messages show up here",
+  "27347e3c7da089cc": "Search Slack",
+  "7396d44bd1e6a2d7": "Clear search",
+  "11ad858c7144dc58": "Slack lists",
+  "2d071dc2c15ec608": "No messages match",
+  "70738c2fff6b8848": "Try fewer words, or Slack filters like in:#channel or from:@name",
+  "ccd424f503970f04": ["Today and yesterday · ", ["count"]],
+  "6b864edc4eb42fac": ["Older · ", ["count"]],
+  "5b7a10450b9b39b8": "No results",
+  "ba37b7db2601fb7f": "The action couldn't be run.",
+  "c9f6fab93f8e9c38": "Answers",
+  "b4be82e1eecc674d": "Something else…",
+  "e57403cf31560e7d": "Your reply",
+  "a6fda38751532229": "What runs",
+  "a92e22d42beab8ad": "Ask Jarvis for this answer",
+  "5fd3e9d8430ef53c": "Queued",
+  "5fbe7c53be3a04a2": "Tell Jarvis…",
+  "e6a303e4c6bade09": "View thread",
+  "559b9c2584333c37": "View",
+  "6538532736ab1e83": "Review reply",
+  "8813bbbf04ac22c8": "Session waiting",
+  "cf8187cc1cac23eb": "Continue session",
+  "b3a613904a8ad9df": "Stop session",
+  "8e558be3e07b3431": "Jump to session",
+  "23b412674e418978": "Retry pipeline",
+  "9311682f95850abb": "Proposal",
+  "c98a684f9ec2f2b6": "Post reply",
+  "e72fde0355deef79": "Send answer",
+  "423bf0fb5c489b8d": "Confirm",
+  "174f17107d60d4bc": ["Posted to ", ["source"]],
+  "afaf1b27d053c9c7": ["Delivered · ", ["title"]],
+  "fd6d30414deeb68f": ["Failed · ", ["title"]],
+  "ee5e02b2c7f207e1": ["Outcome unknown · ", ["title"]],
+  "1b64be3fc291c12a": ["Jarvis refused · ", ["title"]],
+  "e31fa7d7392ffe8b": ["Let go · ", ["title"]],
+  "2ba0e8e5cfecd2de": ["Expired · ", ["title"]],
+  "884ca781a4f4e6e9": "Refresh",
+  "7590d98839e48fd4": "Could not open the merge request",
+  "d4450728e3e0ad86": "Whose turn",
+  "426e6b85c7b5da80": "reviewdesk did not answer. Refresh to try again.",
+  "15b4d57c825fca32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more in reviewdesk"],
+        "other": [["count"], " more in reviewdesk"]
+      }
+    ]
+  ],
   "6526cd1062dd717e": "lu à l’instant",
+  "a108e70633636438": ["read ", ["age"], " ago"],
+  "539c2029ea3a5582": ["waiting on ", ["name"]],
+  "bfa569cce5a43944": [["age"], " ago"],
+  "831172c5ec6e0bc6": ["Could not ", ["action"]],
+  "c05be5693792b179": [["machine"], " · No parts yet"],
+  "ba7b1173ffeb8656": [["machine"], " · ", ["merged"], " of ", ["total"], " merged"],
+  "41b0411803211581": "Add to Next",
+  "5a14fdf5e3749030": "Add an open initiative to the board…",
+  "06a74b9b1b6aee01": "Open, not on the board",
+  "c8ba91de7f3e5123": "Every open initiative is already on the board.",
+  "af4eb22819464a2f": "No open initiative matches.",
+  "eec89a33c0d4242f": ["Dropped ", ["age"]],
+  "12b0b821a015d361": ["Closed ", ["age"]],
+  "bd34bb06956a4c5f": ["Idle ", ["age"]],
+  "7260c5e8cabca8f1": "Working",
+  "8d71ab05c53c961c": ["Working ", ["duration"]],
+  "7cc16b9b2cd53127": "Input",
+  "21905c040b5f484d": "Decision",
+  "4f624833ec413014": "Paused",
+  "3509e7d1645fe29b": "Failed",
+  "147ecc76cb6ee466": "Stuck",
+  "1ad9263cf1a14441": "Offline",
+  "9fb5adf64c437feb": [["ceiling"], " ceiling reached"],
+  "0f7fde8243f92dba": "Reopen…",
+  "6929e010f62d0286": [["machine"], " is offline. Moving and closing return when it reconnects."],
+  "9488f34ffcea4a58": "No parts yet",
+  "1054a8a8caac7e71": [["merged"], " of ", ["total"], " merged"],
+  "a5627bb85b22532f": ["→ Moved itself from ", ["lane"]],
+  "ffcfc3d5389fdadb": "Open chat",
+  "b7e516bfb83821e4": "Move to",
+  "845b6bfc090c8677": "Remove from board",
+  "6814c29b6893aec9": "Close…",
+  "ec378904032b2386": "Drop…",
+  "ca4009c86589fc6c": "Unknown",
+  "3960c60b8c00b206": "Unverified",
+  "5371f2f352aced8b": "Dropped",
+  "de136deda1c9922f": ["Drop ", ["title"], "…"],
+  "42c66ff649c83ce6": ["Close ", ["title"], "…"],
+  "a8f0966637fdbc4a": "Nothing open",
+  "acf3c144858fcc4a": "Every initiative is closed.",
+  "c1792bc2cfdda8d8": "Last activity",
+  "7babc2cceaf32bd5": "Parts",
+  "e7c5095532619ab5": "Suggested",
+  "e645072020f674c1": "Columns out of view on the left",
+  "e54b3b18bc108cb7": "Columns out of view on the right",
+  "253b944f9d487916": [["lane"], " ", ["count"]],
+  "34950dd190698d5a": [["settled"], " of ", ["total"]],
+  "ca2e4faaf3fa4b5e": [["value"], " of ", ["ceiling"]],
+  "e969dfa74af38774": "Exact",
+  "9b67559901c633b8": "Estimated",
+  "3d08eca2d7d43f67": "Incomplete",
+  "e54e96fe09f3a402": "Nothing",
+  "6066b49833c6fc60": [
+    ["title"],
+    " and ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more part"],
+        "other": [["count"], " more parts"]
+      }
+    ]
+  ],
+  "72b3db472e5983a9": [
+    [
+      "parts",
+      "plural",
+      {
+        "one": [["parts"], " part"],
+        "other": [["parts"], " parts"]
+      }
+    ],
+    " in ",
+    [
+      "waves",
+      "plural",
+      {
+        "one": [["waves"], " wave"],
+        "other": [["waves"], " waves"]
+      }
+    ]
+  ],
+  "0924dc2d9dd668f2": " · started just now",
+  "6bc48007dbd2e706": [" · started ", ["age"], " ago"],
+  "2b2fd2a7caf0ff03": " · updated just now",
+  "85f295497359bbaa": [" · updated ", ["age"], " ago"],
+  "7e0180f10967162b": "Updates paused: showing the board as of just now",
+  "69a59806ecda211e": ["Updates paused: showing the board as of ", ["age"], " ago"],
+  "6e540c18723fd32a": "Parts settled",
+  "fb260d8aa63cff45": [
+    ["settled"],
+    " of ",
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " part"],
+        "other": [["total"], " parts"]
+      }
+    ],
+    " settled"
+  ],
+  "e7d279ea20c34fb7": "This initiative is closed.",
+  "5f12fd6b095f5676": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "A decision needs your answer.",
+        "other": [["count"], " decisions need your answer."]
+      }
+    ]
+  ],
+  "8a1bb9af9988fad1": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": ["A decision from ", ["part"], " needs your answer."],
+        "other": [["count"], " decisions need your answer, the oldest from ", ["part"], "."]
+      }
+    ]
+  ],
+  "244afc779cd26281": [["part"], " failed its gate."],
+  "d90021547794b332": [
+    ["part"],
+    " failed its gate with ",
+    [
+      "count",
+      "plural",
+      {
+        "=1": "one failing check",
+        "other": [["count"], " failing checks"]
+      }
+    ],
+    "."
+  ],
+  "0d0188d3a63093e4": [["part"], " is running its gate."],
+  "d63710a6304c7721": [["part"], " is running."],
+  "8f16ef58d491df23": [["part"], " is on phase ", ["index"], " of ", ["total"], "."],
+  "74f37d0a53ed638c": [["running"], " ", ["next"], " is next."],
+  "6961a35efe006f21": "Waiting for the next wave to open.",
+  "4473c03320b419f0": ["Waiting to start ", ["part"], "."],
+  "a2621f7b31adc16c": "Every part is settled.",
+  "5c973bc9f8a8c096": ["Drop ", ["title"], "?"],
+  "82e64e23dc2561d9": ["Close ", ["title"], "?"],
+  "6c4164f24180e0ec": ["On ", ["environment"]],
+  "ac791ab529c81b80": "Closing is recorded in the dispatch ledger. Choose Reopen… on the card in Done to bring it back.",
+  "a60d1dc88ea7ef30": "Outcome",
+  "098b9e2f07fce0ea": "Verified",
+  "c8fb8853ce597b1b": "The result was used. The evidence is recorded.",
+  "e5234ad6bf042e05": "Finished, but the result has not been used yet.",
+  "90709959c84b39b8": "Dropped: the work was abandoned. The review check is skipped.",
+  "b2a677f84c937acf": "Skip the review check",
+  "0a5a0c58ae6ec340": ["Why skip it? At least ", ["count"], " words."],
+  "97ac72da2685626b": "These commands will run, in order",
+  "269833ecdfdc744f": "This command will run",
+  "811b2b637238f45f": "This card can't be closed right now.",
+  "c3920f13303b1c9c": "Drop initiative",
+  "90d57dad114b8195": "Close initiative",
+  "9de47d96fdb0ee3b": "Initiative not found",
+  "448dae0d73fb7414": "Can't read this initiative right now",
+  "e6d92aa478fa2685": "No open initiative with this name was found on a connected environment.",
+  "bf0261edfdd4d676": "The board refreshes when the server reconnects.",
+  "42ed18a3253c14b6": "The server didn't return this initiative's board.",
+  "6ea2085f126c9e85": "All initiatives",
+  "2033f8c98ef1ed9b": ["Cards leave Done after ", ["count"], " days."],
+  "a050cafbff119261": ["Picked up ", ["title"], "."],
+  "4c56ad3bb00b1ff7": [["title"], " is not over a column."],
+  "0ea0c53fd6fd8c90": [["title"], " is over ", ["section"], "."],
+  "903e3c153b315911": [["title"], " was put back."],
+  "5c0d8eed1d6b9eda": [["title"], " was dropped on ", ["section"], "."],
+  "7dbfda3b885462ac": "To move an initiative with the keyboard, use its actions menu.",
+  "d46963729b2b2373": "Couldn't confirm your answer was sent",
+  "1167479e7118c363": "Check the decision in its chat.",
+  "8c7c6f2279021d33": ["Answered: ", ["option"]],
+  "eea78b3ca9981f4f": [
+    "Continues with ",
+    ["option"],
+    " in ",
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [["minutes"], " minute"],
+        "other": [["minutes"], " minutes"]
+      }
+    ]
+  ],
+  "bb551bd43b8051b9": ["Continuing with ", ["option"]],
+  "c8e76b1d902e4465": "Asks for confirmation in its chat",
+  "c47cc159805a484d": "Answer it where it was asked",
+  "a9aa3cec035efa0b": "Planned",
+  "b76dfd80cb2d7746": "Briefed",
+  "82dcafa9eb74c97c": "Spec written",
+  "ec45aa4c7ab36bd5": [
+    "Spec written · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " phase"],
+        "other": [["count"], " phases"]
+      }
+    ]
+  ],
+  "453a001b3505691b": "Up next",
+  "529149678d8c2d3e": ["Phase ", ["index"], " of ", ["total"]],
+  "24bad8e6465ac31d": ["Phase ", ["index"], " of ", ["total"], " · ", ["name"]],
+  "a4ba87803a0e7477": [["where"], " failed"],
+  "6ed3751cdb8207fe": [["where"], " · phase ", ["failed"], " failed"],
+  "5c7d127ad8ba5fe5": "Running the gate",
+  "13ce6c0e941af539": "Gate failed",
+  "57570ad89a399a3b": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "One gate check failing",
+        "other": [["count"], " gate checks failing"]
+      }
+    ]
+  ],
+  "08db8770da65e9ba": [["failure"], " · attempt ", ["attempt"]],
+  "40a208f54d00b26f": "Gate passed",
+  "eecab07879cf800a": "MR open",
+  "4c11a723493a6c91": "MR after gate",
+  "0921f28641c3b4f6": [["part"], ", ", ["status"]],
+  "adf57d9f524c3dc4": [["title"], ", ", ["status"], ". Open details"],
+  "bb260b414d34fe40": [["done"], " of ", ["total"], " phases done"],
+  "31035321e526d81f": [["done"], "/", ["total"]],
+  "83c8b1cd47559c36": [["cost"], " · ", ["age"]],
+  "7a3ecdbd47bd6023": "Stale",
+  "69f51cd8de1c5a3c": ["Phases · ", ["done"], " of ", ["total"], " done"],
+  "5eb8c8980296dbfb": "Next",
+  "c24b3da1144e3da6": [["status"], " · attempt ", ["attempt"]],
+  "9c1eef8d76737d7d": ["Gate · ", ["state"]],
+  "7071813d688702e4": ["Gate · ", ["state"], " · ", ["age"]],
+  "4df6bc4723d89e38": "No check details yet",
+  "952011964368fd9c": ["Wave ", ["number"], " · ", ["wave"], " · ", ["status"]],
+  "15acbdd27654d20e": "Created when the part starts",
+  "b61f298d226b0ff1": "Opens after the gate passes",
+  "d9e1765307098ba6": "Started",
+  "fd0a7c2b18ce228b": "Not started",
+  "d1dd092aa7be747d": "No activity yet",
+  "a6d75dea6219c522": "Nothing spent yet",
+  "67fed16ba0d6a03e": "Copy branch",
+  "0e9520e0800933ef": "Open MR",
+  "5c8dfb4143b0f7a2": ["Reopened ", ["title"]],
+  "7361415dbddb0076": ["Reopen ", ["title"], "?"],
+  "d6dc7906c924ab8d": "RuCode couldn't confirm the reopen. Check the Board before trying again.",
+  "8ed6d8ff6dd26275": "Reopen initiative",
+  "3e4a8d99e3627e5a": [
+    ["name"],
+    " and ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more part"],
+        "other": [["count"], " more parts"]
+      }
+    ]
+  ],
+  "6f61b499d44413cb": "in progress",
+  "0322b1988e813dfd": ["waits on ", ["name"]],
+  "18e3948d7b68a0e3": [["settled"], " of ", ["total"], " settled"],
+  "8ea80056903bae35": ["Wave ", ["number"], " of ", ["total"], " · ", ["state"]],
+  "cd10398cd5606b7c": "Parked",
+  "0652a3683a341a9d": "Later",
+  "5bd04ca785a1f391": "Next",
+  "8f0cf0f5879262e3": "Now",
+  "6c36be72fff7eb67": "Done",
   "2389a341f7962b64": "Le checkout de cette initiative a changé pendant que la boîte de dialogue était ouverte, donc la commande ci-dessus est périmée. Fermez-la et examinez la carte actualisée.",
   "0de7fe488e7bb021": "RuCode n’a pas pu confirmer si dispatch l’a clôturée. La carte ne se déplace que lorsque dispatch consigne la clôture.",
   "e4a8231595b1df3b": "Preuve",
-  "e861546c2df47d46": "Motif"
+  "836b74819b1ee5ce": "Dispatch summary",
+  "c7f5b5951c634a57": ["Updated ", ["age"]],
+  "5a5ab073eb54a544": ["Cached copy from ", ["environment"]],
+  "222febaf80bd2401": "Out of date",
+  "7b79d961477d4e6b": "Attention",
+  "1f7d06a45224793e": "Weekly allowance",
+  "a4bfa7b55be046cb": [["account"], " · Usage unknown"],
+  "1b94b715007c1d4b": [["account"], " · ", ["percent"], " used"],
+  "d6c607a0a786f88d": ["Runs out ", ["time"]],
+  "c59b1794dfab8bef": ["Runs out ", ["time"], " (", ["hours", "number"], " h left)"],
+  "239b60aa6c1a2684": "What to pause",
+  "c4cea6e0ab5f7c2a": [["initiative"], " · ", ["rate"], "/h"],
+  "cc1fff136688b2d2": [
+    ["needsYou"],
+    " waiting on you · ",
+    [
+      "openPairs",
+      "plural",
+      {
+        "one": [["openPairs"], " open pair"],
+        "other": [["openPairs"], " open pairs"]
+      }
+    ],
+    " · ",
+    ["running"],
+    " running · ",
+    ["queued"],
+    " queued"
+  ]
 }

@@ -854,7 +854,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const jarvisDay = jarvisRowDay(thread.source);
   const jarvisDayLabel = jarvisDay === null ? null : formatJarvisDay(jarvisDay, locale);
   const displayTitle =
-    jarvisDayLabel === null ? thread.title : gt("Jarvis · {day}", { day: jarvisDayLabel });
+    jarvisDayLabel === null ? thread.title : gt`Jarvis · ${{ day: jarvisDayLabel }}`;
   const jarvisWaitingCount = useJarvisWaitingCount(
     props.isPinned && isJarvisThread(thread.source) ? threadRef : null,
   );
@@ -1259,12 +1259,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
 
-  const inTerminalLabel = gt("In terminal");
+  const inTerminalLabel = gt`In terminal`;
   const jarvisWaitingLabel =
     jarvisWaitingCount !== null && jarvisWaitingCount > 0
-      ? gt("{count, plural, one {# waiting on you} other {# waiting on you}}", {
-          count: jarvisWaitingCount,
-        })
+      ? gt`${plural({ count: jarvisWaitingCount }, { one: part`${{ count: jarvisWaitingCount }} waiting on you`, other: part`${{ count: jarvisWaitingCount }} waiting on you` })}`
       : null;
   const accessibility = resolveSidebarRowAccessibility({
     title: displayTitle,
@@ -1578,9 +1576,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) : null;
   const cliSessionActivity =
     cliSession?.status === "busy"
-      ? gt("working")
+      ? gt`working`
       : cliSession?.status === "shell"
-        ? gt("running a command")
+        ? gt`running a command`
         : null;
   // Sits beside the status word and never replaces it, so a finished terminal run still reads Done.
   const inTerminalTag =

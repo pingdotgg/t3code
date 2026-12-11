@@ -103,36 +103,36 @@ export function useRunComposer(input: {
     const environment = environmentLabel;
     switch (block.kind) {
       case "closed":
-        return gt("This pair is closed");
+        return gt`This pair is closed`;
       case "offline": {
         const ago =
           block.lastSeenAt === null
             ? null
             : formatRelativeTime(block.lastSeenAt, Date.parse(`${nowMinute}:00.000Z`));
         return ago === null
-          ? gt("{environment} offline", { environment })
-          : gt("{environment} offline · last seen {ago}", { environment, ago: ago.value });
+          ? gt`${{ environment }} offline`
+          : gt`${{ environment }} offline · last seen ${{ ago: ago.value }}`;
       }
       case "dp-missing":
-        return gt("Dispatch isn't installed on {environment}", { environment });
+        return gt`Dispatch isn't installed on ${{ environment }}`;
       case "dp-incompatible":
-        return gt("Update dispatch on {environment} to steer this run", { environment });
+        return gt`Update dispatch on ${{ environment }} to steer this run`;
       case "dp-failed":
-        return gt("Couldn't check dispatch on {environment}", { environment });
+        return gt`Couldn't check dispatch on ${{ environment }}`;
       case "claude-signed-out":
-        return gt("Sign in to Claude on {environment} to steer this run", { environment });
+        return gt`Sign in to Claude on ${{ environment }} to steer this run`;
       case "steering-unavailable":
         switch (block.reason) {
           case "dp-missing":
-            return gt("Dispatch isn't installed on {environment}", { environment });
+            return gt`Dispatch isn't installed on ${{ environment }}`;
           case "dp-incompatible":
-            return gt("Update dispatch on {environment} to steer this run", { environment });
+            return gt`Update dispatch on ${{ environment }} to steer this run`;
           case "terminal-unavailable":
-            return gt("Terminal sessions aren't available on {environment}", { environment });
+            return gt`Terminal sessions aren't available on ${{ environment }}`;
           case "tool-missing":
-            return gt("Claude Code isn't installed on {environment}", { environment });
+            return gt`Claude Code isn't installed on ${{ environment }}`;
           default:
-            return gt("Steering is unavailable on {environment}", { environment });
+            return gt`Steering is unavailable on ${{ environment }}`;
         }
     }
   };
@@ -144,8 +144,7 @@ export function useRunComposer(input: {
     run?.messages.some((message) => message.to === recipient && message.status === "stuck") ??
     false;
   const placeholder =
-    blockedReason ??
-    (recipient === "driver" ? gt("Message the driver") : gt("Message the supervisor"));
+    blockedReason ?? (recipient === "driver" ? gt`Message the driver` : gt`Message the supervisor`);
 
   const setRecipient = useStableCallback((next: PluginRunRole) => {
     if (run === null) return;
@@ -170,8 +169,8 @@ export function useRunComposer(input: {
     if (payload.kind === "refused") {
       warn(
         payload.reason === "reattach"
-          ? gt("Reattach the file to send it")
-          : gt("Only text, images and files can be sent to a run"),
+          ? gt`Reattach the file to send it`
+          : gt`Only text, images and files can be sent to a run`,
       );
       return;
     }
@@ -215,7 +214,7 @@ export function useRunComposer(input: {
       })),
     ).catch(() => null);
     if (attachments === null) {
-      warn(gt("Reattach the file to send it"));
+      warn(gt`Reattach the file to send it`);
       return null;
     }
     const result = await sendRunMessage({
@@ -243,9 +242,9 @@ export function useRunComposer(input: {
         store.clearComposerContent(draftTarget);
       }
     } else if (outcome.kind === "refused") {
-      warn(gt("Message not sent"), outcome.message);
+      warn(gt`Message not sent`, outcome.message);
     } else {
-      warn(gt("Couldn't confirm the message was queued. Sending again won't duplicate it."));
+      warn(gt`Couldn't confirm the message was queued. Sending again won't duplicate it.`);
     }
     return outcome;
   };

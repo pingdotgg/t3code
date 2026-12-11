@@ -28,7 +28,7 @@ export function LivecheckProgressCard({
   const steps =
     data.steps.length === 0 ? (
       <p className="px-1 py-1 text-sm text-muted-foreground">
-        {gt("Starting", { $context: "a live check that has no steps yet" })}
+        {gt({ context: "a live check that has no steps yet" })`Starting`}
       </p>
     ) : (
       data.steps.map((step) => (
@@ -38,7 +38,7 @@ export function LivecheckProgressCard({
           label={step.label}
           trailing={
             step.state === "stale"
-              ? gt("no heartbeat")
+              ? gt`no heartbeat`
               : step.durationMs === null
                 ? null
                 : formatDuration(step.durationMs)
@@ -49,11 +49,11 @@ export function LivecheckProgressCard({
 
   return (
     <PluginCardShell
-      label={gt("Live check in progress")}
+      label={gt`Live check in progress`}
       title={
         <span className="inline-flex min-w-0 items-center gap-x-3">
           <span className="shrink-0">
-            {gt("Checking", { $context: "title of a live check under way, before its target" })}
+            {gt({ context: "title of a live check under way, before its target" })`Checking`}
           </span>
           <span className="min-w-0 truncate font-normal">{data.target}</span>
           {stepMeta === null && data.heartbeatAt === null ? null : (
@@ -92,7 +92,7 @@ export function LivecheckProgressCard({
               threadRef={threadRef}
               cardId={card.id}
               assetId={data.latestAssetId}
-              caption={gt("Latest", { $context: "the most recent screenshot" })}
+              caption={gt({ context: "the most recent screenshot" })`Latest`}
               failed={false}
             />
           </div>

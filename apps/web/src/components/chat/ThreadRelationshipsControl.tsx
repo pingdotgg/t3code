@@ -524,8 +524,8 @@ function LinkedRelationshipRow(props: {
             hint={
               handoffLabel !== undefined
                 ? environment === null
-                  ? gt("Connect to the linked environment to open this thread")
-                  : gt("Open thread on {label}", { label: environment.label })
+                  ? gt`Connect to the linked environment to open this thread`
+                  : gt`Open thread on ${{ label: environment.label }}`
                 : environment === null
                   ? label
                     ? gt`Delegated from ${{ label }}. Connect to it to open the parent thread.`
@@ -807,8 +807,8 @@ export function ThreadRelationshipsPanel(props: {
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
-  const handedOffFromLabel = gt("Handed off from");
-  const handedOffToLabel = gt("Handed off to");
+  const handedOffFromLabel = gt`Handed off from`;
+  const handedOffToLabel = gt`Handed off to`;
   const separateHandoffLinks = [
     { link: handedOffFrom, label: handedOffFromLabel, direction: "from" },
     { link: handedOffTo, label: handedOffToLabel, direction: "to" },

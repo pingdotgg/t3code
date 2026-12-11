@@ -163,10 +163,10 @@ function BackgroundTask(props: {
   const descriptionTitle = description || null;
   const title =
     run !== null
-      ? (run.child?.title ?? descriptionTitle ?? gt("Codex run"))
+      ? (run.child?.title ?? descriptionTitle ?? gt`Codex run`)
       : (descriptionTitle ??
         (command
-          ? gt("Command", { $context: "title of a background shell command" })
+          ? gt({ context: "title of a background shell command" })`Command`
           : kindLabel(task.kind)));
   const commandHidden = run?.child != null && !commandOpen;
   const indent = run === null ? undefined : "ps-6";
@@ -188,14 +188,14 @@ function BackgroundTask(props: {
         )}
         <span className="shrink-0 text-xs text-muted-foreground">
           {backgroundWorkHoldsCompletion([task])
-            ? gt("Waiting", { $context: "status of background work" })
-            : gt("Running", { $context: "status of background work" })}
+            ? gt({ context: "status of background work" })`Waiting`
+            : gt({ context: "status of background work" })`Running`}
         </span>
       </div>
       {run?.child != null ? (
         <div className="flex items-baseline gap-3 ps-6">
           <InlineButton
-            aria-label={gt("Open agent: {title}", { title })}
+            aria-label={gt`Open agent: ${{ title }}`}
             onClick={() => {
               props.onClose();
               props.onOpenThread(run.child!.threadId);
@@ -208,7 +208,7 @@ function BackgroundTask(props: {
             aria-expanded={commandOpen}
             onClick={() => setCommandOpen(!commandOpen)}
           >
-            {commandOpen ? gt("Hide command") : gt("Show command")}
+            {commandOpen ? gt`Hide command` : gt`Show command`}
           </InlineButton>
         </div>
       ) : null}

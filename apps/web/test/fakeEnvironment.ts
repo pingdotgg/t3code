@@ -4,7 +4,6 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
-  EventId,
   ExecutionEnvironmentDescriptor,
   MessageId,
   OrchestrationV2DispatchCommandError,
@@ -710,8 +709,6 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
   };
 }
 
-type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
-
 /**
  * Ends the live session and refuses reconnects as blocked, which the app shows as offline, until
  * restored. A blocked connection waits for a retry, so after `restore` something must ask for one.
@@ -731,21 +728,4 @@ export async function dropConnection(): Promise<{ readonly restore: () => void }
     sessionLost = Deferred.makeUnsafe();
   };
   return { restore, [Symbol.dispose]: restore };
-}
-
-/** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
-export async function emitThreadEvent(
-  threadId: ThreadId,
-  event: Pick<ThreadEvent, "type" | "payload">,
-): Promise<void> {
-  const queue = threadSubscribers.get(threadId);
-  if (!queue) throw new Error(`No live subscription for ${threadId}`);
-  sequence += 1;
-  await Effect.runPromise(
-    Queue.offer(queue, {
-      kind: "event",
-      sequence,
-      event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
-    } as OrchestrationV2ThreadStreamItem),
-  );
 }

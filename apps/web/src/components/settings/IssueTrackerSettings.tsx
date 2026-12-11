@@ -153,9 +153,7 @@ function NotesFolderInput({
     const error = squashAtomCommandFailure(result);
     setClearFailed(notesDirectory === null);
     setFailure(
-      gt("Could not save the notes folder: {reason}", {
-        reason: error instanceof Error && error.message ? error.message : gt("The request failed."),
-      }),
+      gt`Could not save the notes folder: ${{ reason: error instanceof Error && error.message ? error.message : gt`The request failed.` }}`,
     );
   };
   const submit = () => {
@@ -165,7 +163,7 @@ function NotesFolderInput({
 
   return (
     <SettingsRow
-      title={gt("Notes")}
+      title={gt`Notes`}
       description={
         <>
           <T>Where notes and their attachments are saved. Default: RuCode home/notes.</T>
@@ -177,11 +175,11 @@ function NotesFolderInput({
           <Input
             size="sm"
             className="min-w-0 flex-1"
-            aria-label={gt("Notes folder")}
+            aria-label={gt`Notes folder`}
             autoCapitalize="none"
             autoComplete="off"
             spellCheck={false}
-            placeholder={gt("RuCode home/notes")}
+            placeholder={gt`RuCode home/notes`}
             value={draft}
             disabled={!canEdit || saving}
             onChange={(event) => {

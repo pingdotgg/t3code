@@ -83,14 +83,14 @@ function SentMessage(props: {
   const cancel = useGuardedAction(runsAtoms.cancelRunMessage, {
     environmentId,
     input: ref,
-    failureTitle: gt("Couldn't cancel the message"),
-    movedTitle: gt("This message already moved on"),
+    failureTitle: gt`Couldn't cancel the message`,
+    movedTitle: gt`This message already moved on`,
   });
   const retry = useGuardedAction(runsAtoms.retryRunMessage, {
     environmentId,
     input: ref,
-    failureTitle: gt("Couldn't retry the message"),
-    movedTitle: gt("This message already moved on"),
+    failureTitle: gt`Couldn't retry the message`,
+    movedTitle: gt`This message already moved on`,
   });
   const actions = messageActions(message);
   const line = deliveryLine(message);
@@ -107,9 +107,9 @@ function SentMessage(props: {
   return (
     <div className="flex flex-col items-end gap-1" data-run-message-status={message.status}>
       <div className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
-        <span>{gt("To")}</span>
+        <span>{gt`To`}</span>
         <Badge variant="secondary" size="sm">
-          {message.to === "driver" ? gt("Driver") : gt("Supervisor")}
+          {message.to === "driver" ? gt`Driver` : gt`Supervisor`}
         </Badge>
       </div>
       <div className="max-w-[80%] min-w-0 rounded-2xl bg-message p-3 text-sm leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-message-foreground">
@@ -118,8 +118,8 @@ function SentMessage(props: {
           <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
             <PaperclipIcon aria-hidden="true" className="size-3 shrink-0" />
             {message.attachmentCount === 1
-              ? gt("1 attachment")
-              : gt("{count} attachments", { count: message.attachmentCount })}
+              ? gt`1 attachment`
+              : gt`${{ count: message.attachmentCount }} attachments`}
           </div>
         ) : null}
       </div>
@@ -144,7 +144,7 @@ function SentMessage(props: {
                   disabled={retry.pending}
                   onClick={retry.run}
                 >
-                  {gt("Retry")}
+                  {gt`Retry`}
                 </Button>
               );
             case "cancel":
@@ -157,7 +157,7 @@ function SentMessage(props: {
                   disabled={cancel.pending}
                   onClick={cancel.run}
                 >
-                  {gt("Cancel")}
+                  {gt`Cancel`}
                 </Button>
               );
             case "open-in-terminal":
@@ -169,7 +169,7 @@ function SentMessage(props: {
                   variant="ghost"
                   onClick={() => props.onOpenInTerminal(message.to)}
                 >
-                  {gt("Open in terminal")}
+                  {gt`Open in terminal`}
                 </Button>
               );
           }
@@ -182,40 +182,40 @@ function SentMessage(props: {
 function deliveryText(message: PluginRunMessage, gt: ReturnType<typeof useGT>): string {
   switch (deliveryLine(message).code) {
     case "queued":
-      return gt("Queued · sends when the session is idle");
+      return gt`Queued · sends when the session is idle`;
     case "sending":
-      return gt("Sending…");
+      return gt`Sending…`;
     case "delivered":
-      return gt("Delivered");
+      return gt`Delivered`;
     case "unconfirmed":
-      return gt("Couldn't confirm it arrived. Check the session");
+      return gt`Couldn't confirm it arrived. Check the session`;
     case "failed":
-      return gt("Failed: {reason}", { reason: reasonText(message, gt) });
+      return gt`Failed: ${{ reason: reasonText(message, gt) }}`;
     case "stuck":
-      return gt("Later messages are blocked until the session restarts");
+      return gt`Later messages are blocked until the session restarts`;
     case "cancelled":
-      return gt("Cancelled");
+      return gt`Cancelled`;
   }
 }
 
 function reasonText(message: PluginRunMessage, gt: ReturnType<typeof useGT>): string {
   switch (reasonCode(message.reason)) {
     case "busy":
-      return gt("the session is mid-turn");
+      return gt`the session is mid-turn`;
     case "waiting-on-terminal":
-      return gt("the session is waiting on the terminal");
+      return gt`the session is waiting on the terminal`;
     case "composer-not-empty":
-      return gt("someone is typing in the terminal");
+      return gt`someone is typing in the terminal`;
     case "role-unbound":
-      return gt("no session for this role yet");
+      return gt`no session for this role yet`;
     case "run-closed":
-      return gt("the run has closed");
+      return gt`the run has closed`;
     case "dp-missing":
-      return gt("dispatch is missing on this machine");
+      return gt`dispatch is missing on this machine`;
     case "refused":
-      return gt("the session refused it");
+      return gt`the session refused it`;
     case "generic":
-      return gt("it could not be sent");
+      return gt`it could not be sent`;
   }
 }
 

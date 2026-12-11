@@ -49,36 +49,36 @@ function tokenText(gt: Gt, token: CommandCallToken): string {
     case "shaping":
       return token.flag;
     case "allRepos":
-      return gt("every repo");
+      return gt`every repo`;
     case "since":
-      return gt("since {value}", { value: token.value });
+      return gt`since ${{ value: token.value }}`;
     case "repo":
-      return gt("in {repo}", { repo: token.value });
+      return gt`in ${{ repo: token.value }}`;
     case "branch":
-      return gt("on {branch}", { branch: token.value });
+      return gt`on ${{ branch: token.value }}`;
   }
 }
 
 function verbText(gt: Gt, verb: NonNullable<CommandCallDetail["verb"]>): string {
   switch (verb) {
     case "getIssue":
-      return gt("Get issue");
+      return gt`Get issue`;
     case "searchIssues":
-      return gt("Search issues for");
+      return gt`Search issues for`;
     case "searchMessages":
-      return gt("Search messages for");
+      return gt`Search messages for`;
     case "readChannel":
-      return gt("Read channel");
+      return gt`Read channel`;
     case "searchPages":
-      return gt("Search pages for");
+      return gt`Search pages for`;
     case "readPage":
-      return gt("Read page");
+      return gt`Read page`;
     case "listPipelineJobs":
-      return gt("List jobs in pipeline");
+      return gt`List jobs in pipeline`;
     case "searchConversations":
-      return gt("Search conversations for");
+      return gt`Search conversations for`;
     case "findSessions":
-      return gt("Find sessions for");
+      return gt`Find sessions for`;
   }
 }
 
@@ -113,7 +113,7 @@ export function CommandRunCallLabel({
       </span>
       {subject ? (
         <span className="min-w-0 shrink truncate font-medium text-foreground">
-          {detail?.quoted ? gt("“{query}”", { query: subject }) : subject}
+          {detail?.quoted ? gt`“${{ query: subject }}”` : subject}
         </span>
       ) : null}
       {detail && detail.tokens.length > 0 ? (

@@ -67,7 +67,7 @@ export function LivecheckResultCard({
 
   return (
     <PluginCardShell
-      label={gt("Live check result")}
+      label={gt`Live check result`}
       title={
         <span className="inline-flex min-w-0 items-center gap-x-3">
           <span

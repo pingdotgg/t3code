@@ -474,7 +474,7 @@ function NoteRepositoryRow({
     setDraft(null);
   };
   return (
-    <PullRequestMetaRow icon={<GitBranchIcon className="size-3.5" />} label={gt("Repository")}>
+    <PullRequestMetaRow icon={<GitBranchIcon className="size-3.5" />} label={gt`Repository`}>
       {draft === null ? (
         <span className="group flex min-w-0 items-center gap-1">
           {repository === undefined ? (
@@ -486,7 +486,7 @@ function NoteRepositoryRow({
           )}
           {canEdit ? (
             <PullRequestEditButton
-              aria-label={gt("Edit repository")}
+              aria-label={gt`Edit repository`}
               onClick={() => setDraft(repository ?? "")}
             />
           ) : null}
@@ -504,8 +504,8 @@ function NoteRepositoryRow({
           <Input
             autoFocus
             className="min-w-40 flex-1"
-            aria-label={gt("Repository")}
-            placeholder={gt("owner/name")}
+            aria-label={gt`Repository`}
+            placeholder={gt`owner/name`}
             value={draft}
             disabled={saving}
             onChange={(event) => setDraft(event.target.value)}
@@ -812,7 +812,7 @@ export function IssueDetailPanel({
                   aria-hidden
                   className={cn("size-3.5 shrink-0", presentation.toneClassName)}
                 />
-                {reopen ? gt("Reopen") : state.name}
+                {reopen ? gt`Reopen` : state.name}
               </MenuItem>
             );
           })}
@@ -1108,7 +1108,7 @@ export function IssueDetailPanel({
         {note === null ? null : (
           <PullRequestSection
             key={`attachments:${detail.url}`}
-            title={gt("Attachments")}
+            title={gt`Attachments`}
             defaultOpen={false}
           >
             <NoteAttachmentList files={detail.attachments ?? []} />

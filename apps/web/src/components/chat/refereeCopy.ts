@@ -9,15 +9,15 @@ export function useRefereeModeLabel(): (mode: {
   return ({ name, kind }) => {
     switch (kind) {
       case "desk":
-        return gt("At the desk", { $context: "referee mode" });
+        return gt({ context: "referee mode" })`At the desk`;
       case "game":
-        return gt("Gaming", { $context: "referee mode" });
+        return gt({ context: "referee mode" })`Gaming`;
       case "no-new-jobs":
-        return gt("No new jobs", { $context: "referee mode" });
+        return gt({ context: "referee mode" })`No new jobs`;
       case "full":
-        return gt("Full machine", { $context: "referee mode" });
+        return gt({ context: "referee mode" })`Full machine`;
       case "other":
-        return gt("Mode {name}", { name, $context: "referee mode" });
+        return gt({ context: "referee mode" })`Mode ${{ name }}`;
     }
   };
 }

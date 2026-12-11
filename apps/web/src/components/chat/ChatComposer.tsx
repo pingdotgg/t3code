@@ -3069,7 +3069,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const openNotePicker = () => {
     noteMentionAnchor.current = null;
     dismissComposerTrigger(composerTrigger);
-    setIsStashMenuOpen(false);
+    closeStashMenu();
     setNotePickerTargetKey(attachmentTargetKey);
   };
   const openNotePickerStable = useStableCallback(openNotePicker);

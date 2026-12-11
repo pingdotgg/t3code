@@ -34,12 +34,12 @@ export function Iter8NoteComposer({
 
   const intentLabel = (value: Iter8Intent) =>
     value === "fix"
-      ? gt("Fix")
+      ? gt`Fix`
       : value === "change"
-        ? gt("Change")
+        ? gt`Change`
         : value === "question"
-          ? gt("Question")
-          : gt("Keep");
+          ? gt`Question`
+          : gt`Keep`;
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -72,14 +72,14 @@ export function Iter8NoteComposer({
     <div
       className="mb-1 flex flex-col gap-2 border-b border-border px-2 pt-1.5 pb-2.5"
       role="group"
-      aria-label={gt("New note")}
+      aria-label={gt`New note`}
       onKeyDown={onKeyDown}
     >
       <span className="truncate text-xs text-muted-foreground">
-        {gt("Note on {path}", { path: pathLabel })}
+        {gt`Note on ${{ path: pathLabel }}`}
       </span>
       <ToggleGroup
-        aria-label={gt("Intent")}
+        aria-label={gt`Intent`}
         value={[intent]}
         onValueChange={(next) => {
           const value = next[0];
@@ -93,7 +93,7 @@ export function Iter8NoteComposer({
         ))}
       </ToggleGroup>
       <Textarea
-        aria-label={gt("Note")}
+        aria-label={gt`Note`}
         size="sm"
         value={body}
         readOnly={saving}
@@ -102,10 +102,10 @@ export function Iter8NoteComposer({
       />
       <div className="flex justify-end gap-1">
         <Button size="xs" variant="ghost" disabled={saving} onClick={onCancel}>
-          {gt("Cancel")}
+          {gt`Cancel`}
         </Button>
         <Button size="xs" variant="default" disabled={!canSubmit} onClick={submit}>
-          {saving ? gt("Saving…") : gt("Save note")}
+          {saving ? gt`Saving…` : gt`Save note`}
         </Button>
       </div>
     </div>

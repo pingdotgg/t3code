@@ -18,10 +18,10 @@ export function DispatchVerifyCard({
   const revision = shortSha(data.revision);
   return (
     <PluginCardShell
-      label={gt("Verify", { $context: "noun, a verification run" })}
+      label={gt({ context: "noun, a verification run" })`Verify`}
       title={
         <span className="inline-flex min-w-0 items-center gap-x-3">
-          <span className="shrink-0">{gt("Verify", { $context: "noun, a verification run" })}</span>
+          <span className="shrink-0">{gt({ context: "noun, a verification run" })`Verify`}</span>
           <span className="min-w-0 truncate font-mono font-normal">{data.task}</span>
           {revision === null ? null : (
             <span className="shrink-0 font-normal text-muted-foreground">
@@ -53,9 +53,9 @@ export function DispatchVerifyCard({
           <table>
             <thead>
               <tr>
-                <th>{gt("Check", { $context: "table column: the check's name" })}</th>
-                <th>{gt("Result", { $context: "table column: what the check found" })}</th>
-                <th>{gt("Status", { $context: "table column: pass, fail or running" })}</th>
+                <th>{gt({ context: "table column: the check's name" })`Check`}</th>
+                <th>{gt({ context: "table column: what the check found" })`Result`}</th>
+                <th>{gt({ context: "table column: pass, fail or running" })`Status`}</th>
               </tr>
             </thead>
             <tbody>

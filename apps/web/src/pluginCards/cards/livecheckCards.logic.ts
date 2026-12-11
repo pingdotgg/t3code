@@ -18,25 +18,25 @@ export function verdictPresentation(
   switch (verdict) {
     case "pass":
       return {
-        label: resolve(msg("Passed", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Passed`),
         icon: "check",
         tone: "success",
       };
     case "fail":
       return {
-        label: resolve(msg("Failed", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Failed`),
         icon: "x",
         tone: "destructive",
       };
     case "blocked":
       return {
-        label: resolve(msg("Blocked", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Blocked`),
         icon: "alert",
         tone: "warning",
       };
     case "error":
       return {
-        label: resolve(msg("Error", { $context: "status of a check, phase or run" })),
+        label: resolve(msg({ context: "status of a check, phase or run" })`Error`),
         icon: "alert",
         tone: "warning",
       };
@@ -85,8 +85,6 @@ export function progressMeta(
 ): string | null {
   if (data.currentStep === null) return null;
   return data.totalSteps > data.currentStep
-    ? resolve(
-        msg("step {current} of {total}", { current: data.currentStep, total: data.totalSteps }),
-      )
-    : resolve(msg("step {current}", { current: data.currentStep }));
+    ? resolve(msg`step ${{ current: data.currentStep }} of ${{ total: data.totalSteps }}`)
+    : resolve(msg`step ${{ current: data.currentStep }}`);
 }

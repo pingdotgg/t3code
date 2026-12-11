@@ -35,7 +35,7 @@ export function CommandViewPanel(props: CommandViewPanelProps) {
     <div className="space-y-1.5">
       <div className="flex justify-end font-sans whitespace-normal">
         <Toggle variant="ghost" size="xs" pressed={showRaw} onPressedChange={setShowRaw}>
-          {gt("Raw output")}
+          {gt`Raw output`}
         </Toggle>
       </div>
       {showRaw ? (

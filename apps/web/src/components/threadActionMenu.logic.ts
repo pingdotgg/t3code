@@ -1,6 +1,6 @@
 import type { ContextMenuItem, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import type { PairAction, PairActionItem } from "./chat/pair/pairView.logic";
@@ -195,7 +195,7 @@ export function isThreadTriageAction(action: string): boolean {
 }
 
 // Same source strings as the pair card's menu, so both share one translation.
-const PAIR_ACTION_LABELS: Record<PairAction, string> = {
+const PAIR_ACTION_LABELS: Record<PairAction, string | Msg> = {
   "pause-supervision": msg({ context: "dispatch pair action" })`Pause supervision`,
   "resume-supervision": msg({ context: "dispatch pair action" })`Resume supervision`,
   "check-in": msg({ context: "dispatch pair action" })`Check in now`,

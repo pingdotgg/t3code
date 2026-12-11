@@ -235,17 +235,17 @@ export function ChatMarkdownRemoteMedia(props: {
   const host = props.host;
   const source =
     props.kind === "audio"
-      ? gt("Audio from {host}", { host })
+      ? gt`Audio from ${{ host }}`
       : props.kind === "video"
-        ? gt("Video from {host}", { host })
-        : gt("Image from {host}", { host });
+        ? gt`Video from ${{ host }}`
+        : gt`Image from ${{ host }}`;
   const loadLabel =
     props.kind === "audio"
-      ? gt("Load audio from {host}", { host })
+      ? gt`Load audio from ${{ host }}`
       : props.kind === "video"
-        ? gt("Load video from {host}", { host })
-        : gt("Load image from {host}", { host });
-  const load = gt("Load", { $context: "verb, fetches remote media into the chat" });
+        ? gt`Load video from ${{ host }}`
+        : gt`Load image from ${{ host }}`;
+  const load = gt({ context: "verb, fetches remote media into the chat" })`Load`;
   const approve = (event: ReactMouseEvent) => {
     // The placeholder can sit inside a link that wraps the image.
     event.preventDefault();
@@ -401,7 +401,7 @@ export function ChatMarkdownImage(props: {
         <span className="inline-flex max-w-full items-center gap-1.5">
           <ImageIcon aria-hidden className="size-3.5 shrink-0" />
           <span className="min-w-0 truncate">
-            {gt("Loading image from {host}", { host: props.remoteHost })}
+            {gt`Loading image from ${{ host: props.remoteHost }}`}
           </span>
         </span>
         <img
@@ -453,7 +453,7 @@ export function ChatMarkdownImage(props: {
               >
                 <span className="inline-flex items-center gap-1.5">
                   <ImageIcon aria-hidden className="size-3.5 shrink-0" />
-                  {gt("Loading image")}
+                  {gt`Loading image`}
                 </span>
               </span>
             ) : null}

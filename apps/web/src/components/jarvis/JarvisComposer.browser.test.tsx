@@ -87,6 +87,7 @@ type ControlsProps = Omit<
 >;
 const controlsProps: ControlsProps = {
   environmentId: threadRef.environmentId,
+  onAddProvider: undefined,
   workspaceCwd: null,
   routeKind: "server",
   routeThreadRef: threadRef,

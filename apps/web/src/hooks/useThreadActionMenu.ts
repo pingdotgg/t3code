@@ -195,7 +195,7 @@ export function useThreadActionMenu(input: {
         readEnvironmentProviders(threadRef.environmentId) ?? [],
       )
         ? {
-            label: gt("Continue in terminal"),
+            label: gt`Continue in terminal`,
             disabled: readThreadCliSession(threadRef.environmentId, threadRef.threadId) !== null,
           }
         : null,

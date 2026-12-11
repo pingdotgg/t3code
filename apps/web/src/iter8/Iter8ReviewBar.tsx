@@ -44,8 +44,8 @@ function BindingRow({ binding }: { binding: Iter8BindingView }) {
             <LinkIcon />
             <span className="max-w-60 truncate">
               {selected
-                ? gt("Pairs with {label} on send", { label: selected.label })
-                : gt("Choose a session to pair with")}
+                ? gt`Pairs with ${{ label: selected.label }} on send`
+                : gt`Choose a session to pair with`}
             </span>
             <ChevronDownIcon className="size-3.5 opacity-70" />
           </MenuTrigger>
@@ -72,7 +72,7 @@ function BindingRow({ binding }: { binding: Iter8BindingView }) {
     return (
       <div className="flex shrink-0 flex-col gap-1 px-2 py-1 text-xs text-muted-foreground">
         <span>
-          {gt("No agent session in this thread is connected to iter8. Ask the agent to run:")}
+          {gt`No agent session in this thread is connected to iter8. Ask the agent to run:`}
         </span>
         <code className="w-fit max-w-full rounded-sm bg-foreground/10 px-1 font-mono text-xs break-all text-foreground select-all">
           {binding.command}
@@ -82,8 +82,8 @@ function BindingRow({ binding }: { binding: Iter8BindingView }) {
   }
   const text =
     binding.kind === "bound"
-      ? gt("Round goes to {label}", { label: binding.label })
-      : gt("Will pair with {label} on send", { label: binding.label });
+      ? gt`Round goes to ${{ label: binding.label }}`
+      : gt`Will pair with ${{ label: binding.label }} on send`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -110,7 +110,7 @@ function OpenInNewTab({
 }) {
   const gt = useGT();
   const reasonId = useId();
-  const label = gt("Open in new tab");
+  const label = gt`Open in new tab`;
   const icon = <ExternalLinkIcon />;
   const size = compact ? "icon-xs" : "xs";
   const content = compact ? (
@@ -163,7 +163,7 @@ function OpenInNewTab({
       >
         {content}
       </TooltipTrigger>
-      <TooltipPopup>{gt("Add notes with iter8 in a normal browser tab")}</TooltipPopup>
+      <TooltipPopup>{gt`Add notes with iter8 in a normal browser tab`}</TooltipPopup>
     </Tooltip>
   );
 }
@@ -232,7 +232,7 @@ export function Iter8ReviewBar({
     <>
       <div
         role="toolbar"
-        aria-label={gt("iter8 review")}
+        aria-label={gt`iter8 review`}
         className="flex h-8 shrink-0 items-center gap-1 px-2"
         onKeyDown={onKeyDown}
       >
@@ -252,16 +252,16 @@ export function Iter8ReviewBar({
               }
             >
               <MessageSquarePlusIcon />
-              {gt("Add note")}
+              {gt`Add note`}
             </TooltipTrigger>
             <TooltipPopup>
               {addNoteMode === "compose"
                 ? picking
-                  ? gt("Close the note form (Esc)")
-                  : gt("Write a note about this page")
+                  ? gt`Close the note form (Esc)`
+                  : gt`Write a note about this page`
                 : picking
-                  ? gt("Stop adding notes (Esc)")
-                  : gt("Pin a note on an element (N)")}
+                  ? gt`Stop adding notes (Esc)`
+                  : gt`Pin a note on an element (N)`}
             </TooltipPopup>
           </Tooltip>
         ) : null}
@@ -278,7 +278,7 @@ export function Iter8ReviewBar({
               <Button
                 size="xs"
                 variant="ghost"
-                aria-label={gt("Page: {path}", { path })}
+                aria-label={gt`Page: ${{ path }}`}
                 className="min-w-0"
               />
             }
@@ -330,7 +330,7 @@ export function Iter8ReviewBar({
               onClick={onSend}
             >
               <SendIcon />
-              {sending ? gt("Sending…") : gt("Send round")}
+              {sending ? gt`Sending…` : gt`Send round`}
             </Button>
             {!statusNotice && sendReason !== null ? (
               <span id={sendReasonId} className="sr-only">

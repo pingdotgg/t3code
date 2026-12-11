@@ -32,7 +32,7 @@ export function readAgeLabel(iso: string, now: number, resolve: MessageResolver 
   const age = elapsedAge(iso, now);
   if (age === "") return "";
   if (age === "just now") return resolve(msg("read just now"));
-  return resolve(msg("read {age} ago", { age }));
+  return resolve(msg`read ${{ age }} ago`);
 }
 
 export function rowMeta(
@@ -44,13 +44,13 @@ export function rowMeta(
   if (row.why !== null) meta.push(row.why.text);
   const turn = rowTurn(row);
   if (turn !== null && turn !== "you") {
-    meta.push(resolve(msg("waiting on {name}", { name: turn.waitingOn })));
+    meta.push(resolve(msg`waiting on ${{ name: turn.waitingOn }}`));
   }
   const age = elapsedAge(rowAgeIso(row), now);
   if (age === "just now") {
     meta.push(resolve(msg("just now")));
   } else if (age !== "") {
-    meta.push(resolve(msg("{age} ago", { age })));
+    meta.push(resolve(msg`${{ age }} ago`));
   }
   return meta.join(" · ");
 }

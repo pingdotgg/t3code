@@ -14,23 +14,23 @@ function RunFlagRow({ flag }: { readonly flag: PluginRunFlag }) {
   const sentence = (() => {
     switch (flag.kind) {
       case "needs-person":
-        return gt("The supervisor needs you");
+        return gt`The supervisor needs you`;
       case "driver-waiting":
-        return gt("The driver is waiting for input");
+        return gt`The driver is waiting for input`;
       case "status-stale":
-        return gt("The run's status hasn't updated recently");
+        return gt`The run's status hasn't updated recently`;
       case "heartbeat-late":
-        return gt("The supervisor's check-in is late");
+        return gt`The supervisor's check-in is late`;
       case "spend-near-ceiling":
-        return gt("Spend is close to the ceiling");
+        return gt`Spend is close to the ceiling`;
       case "arm-missing":
-        return gt("The supervisor's next check-in isn't scheduled");
+        return gt`The supervisor's next check-in isn't scheduled`;
       case "watch-missing":
-        return gt("Nothing is watching the driver");
+        return gt`Nothing is watching the driver`;
       case "run-done":
-        return gt("The run is done");
+        return gt`The run is done`;
       case "other":
-        return gt("Dispatch raised a flag");
+        return gt`Dispatch raised a flag`;
     }
   })();
   return (
@@ -84,9 +84,9 @@ export function RunAttentionList(props: {
               />
               <Text className="min-w-0 flex-1 text-2xs text-foreground-muted" numberOfLines={1}>
                 <Text className="font-t3-medium text-2xs text-foreground">
-                  {gt("Waiting on you")}
+                  {gt`Waiting on you`}
                 </Text>
-                {` · ${gt("Supervisor")} · ${relativeTime(item.raisedAt, props.now)}`}
+                {` · ${gt`Supervisor`} · ${relativeTime(item.raisedAt, props.now)}`}
               </Text>
             </View>
             <Text selectable className="text-sm">
@@ -94,8 +94,8 @@ export function RunAttentionList(props: {
             </Text>
             <View className="flex-row justify-end">
               <Button
-                label={gt("Reply")}
-                accessibilityLabel={gt("Reply to the supervisor")}
+                label={gt`Reply`}
+                accessibilityLabel={gt`Reply to the supervisor`}
                 icon="arrow.uturn.backward"
                 tone="contrast"
                 size="compact"

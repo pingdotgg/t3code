@@ -24,7 +24,7 @@ import {
   WrenchIcon,
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
-import { T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 
 import { commandForProjectScript, primaryProjectScript } from "~/projectScripts";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -220,7 +220,7 @@ export default function ProjectScriptsControl({
     });
   };
 
-  const projectLabel = suggestions?.projectName ?? gt("this project");
+  const projectLabel = suggestions?.projectName ?? gt`this project`;
   const suggesting = suggestions?.suggesting === true;
   const canSuggest = suggestions?.available === true && !suggesting;
 
@@ -235,16 +235,14 @@ export default function ProjectScriptsControl({
     } else if (notice.kind === "none-found") {
       toastManager.add({
         type: "info",
-        title: gt("No actions found"),
-        description: gt("Nothing in {project} looked like a command to suggest.", {
-          project: projectLabel,
-        }),
+        title: gt`No actions found`,
+        description: gt`Nothing in ${{ project: projectLabel }} looked like a command to suggest.`,
       });
     } else {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not suggest actions"),
+          title: gt`Could not suggest actions`,
           description: notice.message,
         }),
       );
@@ -259,8 +257,8 @@ export default function ProjectScriptsControl({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not remove the added actions"),
-          description: thrownErrorMessage(error, m) ?? gt("An unexpected error occurred."),
+          title: gt`Could not remove the added actions`,
+          description: thrownErrorMessage(error, m) ?? gt`An unexpected error occurred.`,
         }),
       );
     }
@@ -309,12 +307,10 @@ export default function ProjectScriptsControl({
       // 8px clear of the card: the actions row sits 9px inside it (section padding plus border).
       positionerProps: { anchor, side: "left", sideOffset: 17 },
       data: { actionVariant: "outline" },
-      title: gt("Added {count, plural, one {# action} other {# actions}}", {
-        count: addedScripts.length,
-      }),
+      title: gt`Added ${plural({ count: addedScripts.length }, { one: part`${{ count: addedScripts.length }} action`, other: part`${{ count: addedScripts.length }} actions` })}`,
       description: names,
       actionProps: {
-        children: gt("Undo"),
+        children: gt`Undo`,
         onClick: () => {
           anchoredToastManager.close(toastId);
           void undoAddedStable(projectId, addedScripts);
@@ -410,7 +406,7 @@ export default function ProjectScriptsControl({
       {canSuggest && (
         <MenuItem density="default" onClick={() => void runSuggest("manual")}>
           <LightbulbIcon className="size-4" />
-          <MenuItemLabel>{gt("Suggest more actions")}</MenuItemLabel>
+          <MenuItemLabel>{gt`Suggest more actions`}</MenuItemLabel>
         </MenuItem>
       )}
       <MenuItem density={presentation === "menu" ? "touch" : "default"} onClick={openAddDialog}>
@@ -504,7 +500,7 @@ export default function ProjectScriptsControl({
         >
           <Skeleton className="size-4 shrink-0" />
           <span className={cn("min-w-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-            {gt("Finding actions in {project}", { project: projectLabel })}
+            {gt`Finding actions in ${{ project: projectLabel }}`}
           </span>
         </div>
       ) : primaryScript ? (
@@ -666,11 +662,11 @@ export default function ProjectScriptsControl({
                   onClick={() => void runSuggest("manual")}
                 />
               }
-              label={gt("Read {project} and suggest actions", { project: projectLabel })}
+              label={gt`Read ${{ project: projectLabel }} and suggest actions`}
               side="left"
             >
               <LightbulbIcon className="size-3.5" />
-              {gt("Suggest")}
+              {gt`Suggest`}
             </SharedTooltipTrigger>
           </div>
         </div>

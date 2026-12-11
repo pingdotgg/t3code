@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { HistoryIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
@@ -138,7 +138,7 @@ export function SidebarThreadHeader({
         {/* Stays while the filter is on, even at zero, so it can always be turned off. */}
         {waitingCount > 0 || waitingFilterOn ? (
           <Toggle size="compact" pressed={waitingFilterOn} onPressedChange={onWaitingFilterChange}>
-            {gt("{count, plural, one {# waiting} other {# waiting}}", { count: waitingCount })}
+            {gt`${plural({ count: waitingCount }, { one: part`${{ count: waitingCount }} waiting`, other: part`${{ count: waitingCount }} waiting` })}`}
           </Toggle>
         ) : null}
         {hasProjects ? projectScope : null}

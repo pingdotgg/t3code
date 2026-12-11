@@ -49,7 +49,7 @@ export function PairMenu(props: {
               size="icon-xs"
               variant="ghost"
               data-pair-menu={pair.initiative}
-              aria-label={gt("{slug} pair actions", { slug: pair.initiative })}
+              aria-label={gt`${{ slug: pair.initiative }} pair actions`}
             />
           }
         >
@@ -79,7 +79,7 @@ export function PairMenu(props: {
               });
             }}
           >
-            {gt("Message supervisor")}
+            {gt`Message supervisor`}
           </MenuItem>
         </MenuPopup>
       </Menu>

@@ -1,5 +1,5 @@
 import type { Iter8ReviewSnapshot } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import {
   ActivityIcon,
   ChevronDownIcon,
@@ -21,7 +21,7 @@ function SessionStatus({ status }: { status: Iter8SessionStatus }) {
     return (
       <span className="inline-flex items-center gap-1 font-medium text-success-foreground">
         <CircleCheckIcon aria-hidden className="size-3.5" />
-        {gt("Done")}
+        {gt`Done`}
       </span>
     );
   }
@@ -30,7 +30,7 @@ function SessionStatus({ status }: { status: Iter8SessionStatus }) {
   return (
     <span className="inline-flex items-center gap-1 font-medium text-muted-foreground">
       <Icon aria-hidden className="size-3.5" />
-      {status === "working" ? gt("Working") : status === "running" ? gt("Running") : gt("Ended")}
+      {status === "working" ? gt`Working` : status === "running" ? gt`Running` : gt`Ended`}
     </span>
   );
 }
@@ -57,7 +57,7 @@ export function Iter8SessionList({
   );
 
   if (rows.length === 0) {
-    return <p className="px-2 py-3 text-sm text-muted-foreground">{gt("No iter8 sessions.")}</p>;
+    return <p className="px-2 py-3 text-sm text-muted-foreground">{gt`No iter8 sessions.`}</p>;
   }
 
   const toggle = (ownerId: string) =>
@@ -76,9 +76,9 @@ export function Iter8SessionList({
       row.round,
     );
     const meta = [
-      gt("{count, plural, one {# page} other {# pages}}", { count: pathCount }),
+      gt`${plural({ count: pathCount }, { one: part`${{ count: pathCount }} page`, other: part`${{ count: pathCount }} pages` })}`,
       round,
-      row.openCount > 0 ? gt("{count} open", { count: row.openCount }) : null,
+      row.openCount > 0 ? gt`${{ count: row.openCount }} open` : null,
     ]
       .filter((part) => part !== null)
       .join(" · ");
@@ -141,7 +141,7 @@ export function Iter8SessionList({
                     <span className="min-w-0 flex-1 truncate">{path}</span>
                     {count > 0 ? (
                       <span className="text-xs tabular-nums text-secondary-label">
-                        {gt("{count, plural, one {# note} other {# notes}}", { count })}
+                        {gt`${plural({ count }, { one: part`${{ count }} note`, other: part`${{ count }} notes` })}`}
                       </span>
                     ) : null}
                   </button>

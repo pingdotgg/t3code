@@ -13,7 +13,7 @@ import type {
   PreviewAnnotationSubmissionResult,
 } from "@t3tools/contracts";
 import { iter8PageAddress } from "@t3tools/shared/preview";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -240,9 +240,9 @@ export function Iter8ReviewFrame({
   const instance = match.instance ?? null;
   const writeBlocked =
     instance !== null && !instance.canWrite
-      ? gt("iter8 is not running")
+      ? gt`iter8 is not running`
       : page.served === false
-        ? gt("iter8 is not serving this page")
+        ? gt`iter8 is not serving this page`
         : null;
   const binding = pageBinding(snapshot, page, threadCwd);
   const selectedOwner = chosenOwner?.pageId === page.id ? chosenOwner.ownerId : null;
@@ -266,14 +266,14 @@ export function Iter8ReviewFrame({
     reason: "no-session" | "session-ended" | "choose-session" | Iter8SendRefusal,
   ) =>
     reason === "no-session" || reason === "no-pairing"
-      ? { text: gt("No session owns this page"), detail: null }
+      ? { text: gt`No session owns this page`, detail: null }
       : reason === "session-ended" || reason === "session-gone"
-        ? { text: gt("The session that owns this page has ended"), detail: null }
+        ? { text: gt`The session that owns this page has ended`, detail: null }
         : reason === "choose-session"
-          ? { text: gt("Choose a session to pair with"), detail: null }
+          ? { text: gt`Choose a session to pair with`, detail: null }
           : {
-              text: gt("Page reopened. Reload to send."),
-              detail: gt("iter8 reopened this page since it loaded. Reload it, then send again."),
+              text: gt`Page reopened. Reload to send.`,
+              detail: gt`iter8 reopened this page since it loaded. Reload it, then send again.`,
             };
   const blockedBy =
     activeRefusal ??
@@ -292,11 +292,8 @@ export function Iter8ReviewFrame({
     noticeDetail ??
     notice ??
     (availability.kind === "ready"
-      ? gt("Send {count, plural, one {# note} other {# notes}} as one round ({shortcut})", {
-          count: availability.noteIds.length,
-          shortcut,
-        })
-      : gt("Add a note first"));
+      ? gt`Send ${plural({ count: availability.noteIds.length }, { one: part`${{ count: availability.noteIds.length }} note`, other: part`${{ count: availability.noteIds.length }} notes` })} as one round (${{ shortcut }})`
+      : gt`Add a note first`);
   const paths = [...new Set(["/", path, ...groupNotesByPath(page).map((group) => group.path)])];
   const bindingLine = bindingView(binding, selectedOwner, (ownerId) =>
     setChosenOwner({ pageId: page.id, ownerId }),
@@ -331,10 +328,10 @@ export function Iter8ReviewFrame({
     // An interrupted send dropped its connection mid-flight, so its outcome is unknown too.
     const toastId = toastManager.add({
       type: "error",
-      title: gt("The round may not have been sent"),
-      description: gt("Retrying is safe. It won't send the round twice."),
+      title: gt`The round may not have been sent`,
+      description: gt`Retrying is safe. It won't send the round twice.`,
       actionProps: {
-        children: gt("Retry"),
+        children: gt`Retry`,
         onClick: () => {
           toastManager.close(toastId);
           void send(input, refusalContext);
@@ -376,7 +373,7 @@ export function Iter8ReviewFrame({
     if (pickRef.current?.cancel === cancel) pickRef.current = null;
     setPick((current) => (current === started ? null : current));
     if (picked === "failed") {
-      toastManager.add({ type: "error", title: gt("Couldn't start adding a note") });
+      toastManager.add({ type: "error", title: gt`Couldn't start adding a note` });
       return;
     }
     if (picked === null) return;
@@ -384,13 +381,13 @@ export function Iter8ReviewFrame({
     const input = createNoteInput(page, picked.annotation, randomUUID());
     if (input === null) {
       if (body !== "") {
-        toastManager.add({ type: "error", title: gt("Couldn't save the note"), description: body });
+        toastManager.add({ type: "error", title: gt`Couldn't save the note`, description: body });
       }
       return;
     }
     const result = await createNote({ environmentId, input });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      toastManager.add({ type: "error", title: gt("Couldn't save the note"), description: body });
+      toastManager.add({ type: "error", title: gt`Couldn't save the note`, description: body });
     }
   };
 
@@ -411,8 +408,8 @@ export function Iter8ReviewFrame({
   const noteNotSaved = () => {
     toastManager.add({
       type: "error",
-      title: gt("Couldn't save the note"),
-      description: gt("Your text is still in the note form."),
+      title: gt`Couldn't save the note`,
+      description: gt`Your text is still in the note form.`,
     });
     return false;
   };

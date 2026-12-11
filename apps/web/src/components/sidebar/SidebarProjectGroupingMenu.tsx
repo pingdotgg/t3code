@@ -23,7 +23,7 @@ export function SidebarProjectGroupingMenu() {
   const mode = useClientSettings((settings) => settings.sidebarProjectGroupingMode);
   return (
     <Menu>
-      <MenuTrigger render={<SidebarHeaderIconButton label={gt("Project grouping")} />}>
+      <MenuTrigger render={<SidebarHeaderIconButton label={gt`Project grouping`} />}>
         <LayersIcon />
       </MenuTrigger>
       <MenuPopup align="end" sideOffset={6}>

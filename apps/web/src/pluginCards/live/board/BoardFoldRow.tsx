@@ -33,8 +33,8 @@ export function BoardFoldRow({
             role="group"
             aria-label={
               side === "left"
-                ? gt("Columns out of view on the left")
-                : gt("Columns out of view on the right")
+                ? gt`Columns out of view on the left`
+                : gt`Columns out of view on the right`
             }
             className={cn(
               "flex shrink-0 items-center text-muted-foreground",
@@ -54,7 +54,7 @@ export function BoardFoldRow({
                   onClick={() => onReveal(lane, side)}
                 >
                   {side === "left" && index === 0 ? <ChevronLeftIcon aria-hidden /> : null}
-                  {gt("{lane} {count}", { lane: labels[lane], count: count(lane) })}
+                  {gt`${{ lane: labels[lane] }} ${{ count: count(lane) }}`}
                   {side === "right" && index === lanes.length - 1 ? (
                     <ChevronRightIcon aria-hidden />
                   ) : null}

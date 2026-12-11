@@ -182,7 +182,7 @@ export function PairSeatSwitcher(props: {
   const seatWords = (seat: SwitcherSeat) =>
     seat.status === null || SEAT_MARKERS[seat.status] === null
       ? roleLabel(seat.role)
-      : gt("{seat} · {status}", { seat: roleLabel(seat.role), status: statusLabel(seat.status) });
+      : gt`${{ seat: roleLabel(seat.role) }} · ${{ status: statusLabel(seat.status) }}`;
   const shortcut = <SwitcherShortcut previous={previousShortcut} next={nextShortcut} />;
   const CurrentIcon = ROLE_ICONS[current.role];
   const flagged = FOLDED_MARKER_ORDER.flatMap((status) =>
@@ -193,7 +193,7 @@ export function PairSeatSwitcher(props: {
     <div className={cn("flex shrink-0 items-center", props.className)}>
       <div className="hidden @md/thread-header:block">
         <ToggleGroup
-          aria-label={gt("Seat")}
+          aria-label={gt`Seat`}
           size="sm"
           value={[current.role]}
           onValueChange={(next) => openSeat(next[0])}
@@ -215,7 +215,7 @@ export function PairSeatSwitcher(props: {
                     <span>{seatWords(seat)}</span>
                     {hasShortcut ? (
                       <span className="flex items-center gap-2">
-                        {gt("Switch seat")}
+                        {gt`Switch seat`}
                         {shortcut}
                       </span>
                     ) : null}
@@ -237,11 +237,8 @@ export function PairSeatSwitcher(props: {
           <MenuTrigger
             aria-label={
               flagged === undefined
-                ? gt("Seat: {seat}", { seat: roleLabel(current.role) })
-                : gt("Seat: {seat} · {flagged}", {
-                    seat: roleLabel(current.role),
-                    flagged: seatWords(flagged),
-                  })
+                ? gt`Seat: ${{ seat: roleLabel(current.role) }}`
+                : gt`Seat: ${{ seat: roleLabel(current.role) }} · ${{ flagged: seatWords(flagged) }}`
             }
             render={<Button variant="ghost" size="sm" />}
           >
@@ -278,7 +275,7 @@ export function PairSeatSwitcher(props: {
               <>
                 <MenuSeparator />
                 <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
-                  {gt("Switch seat")}
+                  {gt`Switch seat`}
                   {shortcut}
                 </div>
               </>

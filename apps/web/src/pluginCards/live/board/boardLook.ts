@@ -88,11 +88,11 @@ export const BOARD_CARD_STATUS_LOOK: Readonly<
 export function useBoardLaneLabels(): Readonly<Record<PluginBoardLane, string>> {
   const gt = useGT();
   return {
-    parked: gt("Parked", { $context: "board column" }),
-    later: gt("Later", { $context: "board column" }),
-    next: gt("Next", { $context: "board column" }),
-    now: gt("Now", { $context: "board column" }),
-    done: gt("Done", { $context: "board column" }),
+    parked: gt({ context: "board column" })`Parked`,
+    later: gt({ context: "board column" })`Later`,
+    next: gt({ context: "board column" })`Next`,
+    now: gt({ context: "board column" })`Now`,
+    done: gt({ context: "board column" })`Done`,
   };
 }
 

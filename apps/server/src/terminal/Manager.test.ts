@@ -3067,10 +3067,15 @@ it.layer(
       const { manager, baseDir } = yield* createManager(5, {
         sessionHost,
         shellResolver: () => "/bin/bash",
+        resolveProviderInstanceEnvironment: (_providerInstanceId, env) =>
+          Effect.succeed({ env: env ?? {}, unset: ["INSTANCE_TOKEN"] }),
       }).pipe(Effect.provide(layerWithHostPlatform("linux")));
 
       const kept = yield* manager.open(
-        openInput({ env: { A: "1", B: "2" }, unsetEnv: ["INSTANCE_TOKEN"] }),
+        openInput({
+          env: { A: "1", B: "2" },
+          providerInstanceId: ProviderInstanceId.make("codex_work"),
+        }),
       );
 
       expect(kept).toMatchObject({ pid: 4242, status: "running" });

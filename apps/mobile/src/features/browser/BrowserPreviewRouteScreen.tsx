@@ -209,12 +209,10 @@ function BrowserPreviewScreen({
             {showIter8Notice && tab ? (
               <View className="px-4 pb-3">
                 <Notice
-                  message={gt(
-                    "Review notes for this page are added from RuCode on desktop or the web, where the review opens beside the chat.",
-                  )}
+                  message={gt`Review notes for this page are added from RuCode on desktop or the web, where the review opens beside the chat.`}
                   icon="info.circle"
                   onDismiss={() => setDismissedNoticeTabIds((ids) => new Set(ids).add(tab.tabId))}
-                  dismissLabel={gt("Dismiss")}
+                  dismissLabel={gt`Dismiss`}
                 />
               </View>
             ) : null}

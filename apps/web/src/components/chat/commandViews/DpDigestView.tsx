@@ -34,7 +34,7 @@ export function DpDigestView({ view }: { readonly view: DpPairDigestView }) {
   return (
     <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3">
       {view.state || view.mode ? (
-        <DigestRow label={gt("Run")}>
+        <DigestRow label={gt`Run`}>
           {view.state ? <span>{view.state}</span> : null}
           {view.state && view.mode ? (
             <span aria-hidden className="text-muted-foreground/60">
@@ -45,24 +45,18 @@ export function DpDigestView({ view }: { readonly view: DpPairDigestView }) {
         </DigestRow>
       ) : null}
       {spend ? (
-        <DigestRow label={gt("Spend")}>
+        <DigestRow label={gt`Spend`}>
           <span className="tabular-nums">
-            {gt("{spent} of {ceiling}", {
-              spent: usd.format(spend.spentUsd),
-              ceiling: usd.format(spend.ceilingUsd),
-            })}
+            {gt`${{ spent: usd.format(spend.spentUsd) }} of ${{ ceiling: usd.format(spend.ceilingUsd) }}`}
           </span>
           {spendRatio === undefined ? null : (
             <span
               role="meter"
-              aria-label={gt("Spend against ceiling")}
+              aria-label={gt`Spend against ceiling`}
               aria-valuemin={0}
               aria-valuemax={spend.ceilingUsd}
               aria-valuenow={Math.min(spend.spentUsd, spend.ceilingUsd)}
-              aria-valuetext={gt("{spent} of {ceiling}", {
-                spent: usd.format(spend.spentUsd),
-                ceiling: usd.format(spend.ceilingUsd),
-              })}
+              aria-valuetext={gt`${{ spent: usd.format(spend.spentUsd) }} of ${{ ceiling: usd.format(spend.ceilingUsd) }}`}
               className="relative h-1 w-20 overflow-hidden rounded-full bg-muted"
             >
               <span
@@ -78,7 +72,7 @@ export function DpDigestView({ view }: { readonly view: DpPairDigestView }) {
         </DigestRow>
       ) : null}
       {view.flags.length > 0 ? (
-        <DigestRow label={gt("Flags")}>
+        <DigestRow label={gt`Flags`}>
           {view.flags.map((flag) => (
             <Badge key={flag} variant="warning">
               {flag}
@@ -86,9 +80,7 @@ export function DpDigestView({ view }: { readonly view: DpPairDigestView }) {
           ))}
         </DigestRow>
       ) : null}
-      {lastCheckInText ? (
-        <DigestRow label={gt("Last check-in")}>{lastCheckInText}</DigestRow>
-      ) : null}
+      {lastCheckInText ? <DigestRow label={gt`Last check-in`}>{lastCheckInText}</DigestRow> : null}
     </dl>
   );
 }

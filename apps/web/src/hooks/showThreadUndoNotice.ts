@@ -76,9 +76,8 @@ const SUMMARY = {
     )}`,
 } satisfies Record<UndoOptions["action"], (values: { count: number }) => string | Msg>;
 
-const SETTLED_WITH_NOTES = msg(
-  "Settled {count, plural, one {{count} thread} other {{count} threads}} and marked {notes, plural, one {{notes} note} other {{notes} notes}} done",
-);
+const settledWithNotes = (count: number, notes: number) =>
+  msg`Settled ${plural({ count }, { one: part`${{ count }} thread`, other: part`${{ count }} threads` })} and marked ${plural({ notes }, { one: part`${{ notes }} note`, other: part`${{ notes }} notes` })} done`;
 
 const UNDONE = {
   Settled: ({ count }: { count: number }) =>
@@ -125,7 +124,7 @@ const UNDONE = {
 
 function threadUndoNoticeSummary({ action, count, notesMarkedDone }: UndoNotice): string {
   if (action === "Settled" && notesMarkedDone > 0) {
-    return m(SETTLED_WITH_NOTES, { count, notes: notesMarkedDone });
+    return m(settledWithNotes(count, notesMarkedDone));
   }
   return m(SUMMARY[action]({ count }));
 }

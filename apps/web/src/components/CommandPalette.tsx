@@ -1786,7 +1786,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:continue-in-terminal",
       searchTerms: ["terminal", "tmux", "claude", "resume", "hand off", "cli"],
-      title: gt("Continue in terminal"),
+      title: gt`Continue in terminal`,
       disabled: readThreadCliSession(activeThread.environmentId, activeThread.id) !== null,
       icon: <SquareTerminalIcon className={ITEM_ICON_CLASS} />,
       run: () => continueInTerminal(threadRef),
@@ -1979,7 +1979,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:notes-new",
       searchTerms: ["note", "notes", "new note", "capture", "jot", "idea", "todo"],
-      title: gt("New note"),
+      title: gt`New note`,
       icon: <NotebookPenIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "notes.capture",
       run: async () => {
@@ -1990,7 +1990,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:notes-open",
       searchTerms: ["note", "notes", "open notes", "captured", "inbox"],
-      title: gt("Open notes"),
+      title: gt`Open notes`,
       icon: <StickyNoteIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/notes", search: notesSearchFromUrl({}) });
@@ -2002,7 +2002,7 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:slack",
     searchTerms: ["slack", "messages", "mentions", "dms", "threads", "channels"],
-    title: gt("Open Slack"),
+    title: gt`Open Slack`,
     icon: <SlackIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "slack.open",
     run: () => navigate({ to: "/slack" }),
@@ -2011,7 +2011,7 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:board",
     searchTerms: ["board", "initiatives", "dispatch"],
-    title: gt("Open board"),
+    title: gt`Open board`,
     icon: <LayoutDashboardIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "board.open",
     run: () => navigate({ to: "/board" }),
@@ -2021,7 +2021,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:jarvis",
       searchTerms: ["jarvis", "today", "morning", "brief", "proposals"],
-      title: gt("Open Jarvis"),
+      title: gt`Open Jarvis`,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: () => navigate({ to: "/jarvis" }),
     });

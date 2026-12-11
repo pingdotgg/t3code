@@ -89,7 +89,7 @@ export function NotesPage() {
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-          <WorkspaceBreadcrumb ariaLabel={gt("Notes breadcrumb")}>
+          <WorkspaceBreadcrumb ariaLabel={gt`Notes breadcrumb`}>
             <WorkspaceBreadcrumbItem current>
               <h1 className="truncate">
                 <T context="page title, list of notes">Notes</T>

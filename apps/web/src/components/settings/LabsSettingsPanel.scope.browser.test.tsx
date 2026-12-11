@@ -73,6 +73,7 @@ const environments: EnvironmentPresentation[] = [
     connection: { phase: "connected", error: null, traceId: null },
     refusedRouteIds: [],
     serverConfig: config,
+    pinned: false,
   },
 ];
 const environmentsAtom = Atom.make(environments).pipe(Atom.keepAlive);

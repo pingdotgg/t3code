@@ -7319,6 +7319,46 @@
       }
     ]
   ],
+  "f63e53da4a5126e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversation Slack lue"],
+        "other": [["count"], " conversations Slack lues"]
+      }
+    ]
+  ],
+  "5895d7781d187c32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lecture de ", ["count"], " conversation Slack"],
+        "other": ["Tentative de lecture de ", ["count"], " conversations Slack"]
+      }
+    ]
+  ],
+  "c1336a1bf5088ab5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Recherche dans Slack effectuée ", ["count"], " fois"],
+        "other": ["Recherche dans Slack effectuée ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "362661a13f84300a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de recherche dans Slack ", ["count"], " fois"],
+        "other": ["Tentative de recherche dans Slack ", ["count"], " fois"]
+      }
+    ]
+  ],
   "7b7048dd26546035": [
     [
       "count",
@@ -10845,6 +10885,7 @@
   "5faec3ddac1f17be": "Cet écran n’a pas pu être affiché",
   "2a1bb6d6e945a5e9": "Copier les détails",
   "7cbaaa60f257a398": "Réessayez. Si le problème persiste, copiez les détails pour un rapport de bug.",
+  "8eab9be95b0f6a4f": "Ru",
   "aa068f21963581f9": ["Impossible de supprimer le catalogue local des connexions : ", ["cause"]],
   "8bac05ba4a2e72e0": ["Impossible de migrer le catalogue local des connexions : ", ["cause"]],
   "fae7a198c6fa085d": ["Impossible de charger l’identité de l’appareil mobile : ", ["cause"]],
@@ -11410,6 +11451,7 @@
   "f85063dff043ecce": ["Adresse ", ["url"], ". Afficher les commandes du navigateur"],
   "c2e9b932ea44799a": "Quitter l’image dans l’image",
   "ae2afe28c1d8d481": "Image dans l’image",
+  "79055fa6e6fa9e59": "Vous pouvez ajouter des notes sur cette page dans RuCode sur ordinateur ou sur le Web. La relecture s’y ouvre à côté de la conversation.",
   "ca6caf15eddf0fb3": "L’envoi a été refusé.",
   "1e1462aa94650d01": "Impossible d’enregistrer le téléchargement",
   "e0dba26c06830eb7": "Choisir des fichiers",
@@ -12304,6 +12346,121 @@
   "2c5bf0d0534bc852": "Impossible de charger le diff. Sélectionnez le fichier pour réessayer.",
   "8787cd7cbc42d9c9": "Sélectionnez un diff",
   "96e7eff0afd7ffac": "Actualiser le diff actuel",
+  "b2c2a7536fe6651e": "Le superviseur a besoin de vous",
+  "0079cc9b84ea119f": "Le pilote attend une saisie",
+  "69531dfb4b633b32": "L’état de l’exécution n’a pas été mis à jour récemment",
+  "7c0bbe0ebc45ee28": "Le point de suivi du superviseur est en retard",
+  "d3e8b8c2c4e7fcc6": "La dépense approche du plafond",
+  "a9e0df9834cbcb7c": "Le prochain point de suivi du superviseur n’est pas planifié",
+  "86c607dfde3818cc": "Personne ne surveille le pilote",
+  "39a9bc57aa410f44": "L’exécution est terminée",
+  "b8b5fcf331027459": "Dispatch a levé une alerte",
+  "26ea1bc60a71e117": "En attente de vous",
+  "2dfcddda6f9c0acc": "Superviseur",
+  "9a726dafca1759f6": "Répondre",
+  "1b8f19dcb9f50e85": "Répondre au superviseur",
+  "22f868d2a6cd5690": "L’envoi reprendra à la reconnexion",
+  "ceff71378ab990f5": "La messagerie n’est pas disponible sur cet environnement",
+  "a9872b996d1c32d5": "Vous ne pouvez pas envoyer de messages sur cet environnement",
+  "dcf510ed24e224e3": "Cette exécution est fermée",
+  "15c8c8d7cd2398dc": "On ne peut pas saisir de commandes dans une session en cours. Dites-le avec des mots.",
+  "c1554a7f90a539d8": "Ce message est trop long pour être envoyé",
+  "a166ee3a899a9664": "Il y a trop de pièces jointes à envoyer",
+  "9e6c508692b5097b": "Une pièce jointe est trop volumineuse pour être envoyée",
+  "519aad830fd746a9": "Écrivez un message pour l’envoyer",
+  "ce0712d9f81650e2": "Envoyé sur une seule ligne",
+  "ac9b63a819c429a2": "Envoyé sous forme de fichier lu par la session",
+  "1b248dba95d408eb": "Contourne le superviseur",
+  "e0350fc43f90b80b": "Attend que la session l’accepte",
+  "c73c584dca704f2c": ["En file d’attente jusqu’à ", ["time"]],
+  "17fe99eabc21a98e": "Lu au prochain point de suivi",
+  "98b9eafd55a57a34": "À : Pilote",
+  "8719eaa0074b79f3": "À : Superviseur",
+  "6b841ed86e53896b": "Pilote",
+  "d3670dd0bf51ecfb": "Écrire au pilote",
+  "8e30a2e0950fb691": "Écrire au superviseur",
+  "e3ab2e2511c53475": "Envoi en cours",
+  "712c8e0c90f7bf17": "Du superviseur",
+  "f44aefac0eddabe7": "Le pilote n’a pas encore de session",
+  "13ffe03370b58a86": "Le superviseur n’a pas encore de session",
+  "cc694b0d1e54b3ba": "Aucun message pour l’instant",
+  "bcf043fde6bca68a": "Recharger ce flux",
+  "695bcae81e231e91": ["Afficher ", ["count"], " étapes précédentes"],
+  "d8a7215083b7f7a6": "Impossible de charger cette conversation.",
+  "9ca107719784bf4f": "Échec · La session était occupée",
+  "2671c72a4e741f7b": "Échec · La session attendait une saisie dans le terminal",
+  "15c13a8a8187bfb1": "Échec · La session avait déjà un brouillon",
+  "da6427bbd38384f3": "Échec · Une autre opération était en cours",
+  "0c42f0f4cbdaab19": "Échec · Le destinataire n’a pas de session",
+  "0aea602026d4c3f9": "Échec · Un envoi précédent est encore en attente",
+  "78d91ec1a96507e6": "Échec · La session cible n’a pas pu être identifiée",
+  "534ce6f784abeb18": "Échec · La session est introuvable",
+  "003b0cf36fdc9761": "Échec · Le terminal de la session était indisponible",
+  "f69ae1abb056738a": "Échec · L’outil d’envoi de messages est absent",
+  "7ae196ac262324f4": "Échec · La session n’a pas confirmé la remise",
+  "4ff345a22785121e": "Échec · La session a refusé le message",
+  "c33930810ebe8d2b": "Échec · Dispatch est absent de cet environnement",
+  "a1e3472b539263fa": "Échec · Cette version de Dispatch ne peut pas envoyer de messages",
+  "993eaa87b127aeec": "Échec · Dispatch n’a pas pu envoyer le message",
+  "5853b469b303b61a": "Échec · Cette exécution est fermée",
+  "1be706f76bd587cc": "Échec de l’envoi",
+  "d3ba661b83b7b138": ["Bloqué · non remis après ", ["elapsed"]],
+  "4d3231636ea19645": "En file d’attente · envoyé quand le pilote est libre",
+  "8ae937a490ff64e9": "En file d’attente · envoyé quand le superviseur est libre",
+  "cb138af6a16a6835": "Non confirmé · il n’est peut-être pas arrivé",
+  "2e9e06dff0460b3a": "Bloqué",
+  "6757ec66f97fa369": "Redémarrez la session depuis un ordinateur",
+  "de5dd95927ea9cdb": "Renvoyer",
+  "e2f26f07f6a902b2": "La connexion a été coupée avant la réponse du serveur.",
+  "359c516fb3156472": "Vous ne pouvez pas envoyer de messages sur cet environnement.",
+  "95c599a3254c51e0": "Cette exécution est fermée.",
+  "a38416f1ef92abde": "Cette exécution est introuvable.",
+  "b9dd02f3cfd03883": "Le serveur a refusé le message.",
+  "293464ec5bd7d88c": "La messagerie n’est pas disponible sur cet environnement.",
+  "821eb67b3127879b": "Dispatch n’a pas pu prendre le message.",
+  "b4ae011a58ee5ffe": "Le serveur ne l’a pas confirmé.",
+  "fc2fc54bc6c31dd4": [
+    "Votre message n’a pas été confirmé et n’est peut-être pas arrivé. ",
+    ["reason"]
+  ],
+  "f94d4bfb3438bd0c": ["Votre message n’a pas été envoyé. ", ["reason"]],
+  "73336100fd045060": ["Impossible de renvoyer ce message. ", ["reason"]],
+  "01e8afc775db0699": ["Impossible d’annuler ce message. ", ["reason"]],
+  "f1d9d03ed8b4e4f9": [
+    "Dispatch n’est pas installé sur ",
+    ["env"],
+    " ; impossible d’envoyer un message à cette exécution."
+  ],
+  "e853afae1b5104c7": [
+    "Dispatch sur ",
+    ["env"],
+    " est trop ancien pour envoyer un message à cette exécution."
+  ],
+  "128a99eda6b73e06": [
+    "Dispatch a échoué sur ",
+    ["env"],
+    " ; impossible d’envoyer un message à cette exécution."
+  ],
+  "8a033356e89f9283": [
+    "Claude est déconnecté sur ",
+    ["env"],
+    " ; impossible d’envoyer un message à cette exécution."
+  ],
+  "02c417011d1b91b0": "Ouvrir la conversation du superviseur",
+  "1fe02a9931b69f60": "Ouvrir la conversation du pilote",
+  "8215a6dd5b8a2a2f": "Actions de l’exécution",
+  "424717919359fb08": "Points de suivi du superviseur",
+  "8e87a705b94895b2": "En cours",
+  "983b2b056cdc3088": "Dégradé",
+  "8432fc3da9afe707": "Limite de débit atteinte",
+  "387d6283f678b9e9": ["Reconnexion à ", ["env"], "…"],
+  "160298de99c037d9": [["env"], " hors ligne"],
+  "d025a1f5888387e9": ["vu pour la dernière fois ", ["time"]],
+  "80a64bca19cd9466": "1 alerte",
+  "71a6b424f16e835b": [["count"], " alertes"],
+  "00b7b89b2a433a35": ["reprend ", ["time"]],
+  "f97efca0bf982a2b": ["vague ", ["current"], " sur ", ["total"]],
+  "4ed72c237a4fbf1e": [["usd"], " sur ~", ["ceiling"]],
   "9c239cd8bbce4799": "Nom du compte",
   "58e26374ba52ebca": ["Dossier de configuration ", ["provider"]],
   "2ba0f280f63fb82d": ["Rechercher des modèles ", ["provider"]],
@@ -13320,6 +13477,7 @@
   ],
   "de533f3b7a625f7b": "Modèle indisponible",
   "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",
+  "cec2dfbe062f4b14": "Lire et proposer",
   "eb063890f20c2cbb": "Catalogue",
   "a146ee1d9ef69ff7": "Gérer les modèles masqués",
   "645c4ef157beeaf7": "Impossible d’actualiser les modèles",
@@ -13514,10 +13672,6 @@
   "898d04352debc06e": "Ouvre le fil",
   "aee6ee218f9a6d73": "Désélectionne ce fil.",
   "7e2ae05570ad9a39": "Sélectionne ce fil.",
-  "8e87a705b94895b2": "En cours",
-  "26ea1bc60a71e117": "En attente de vous",
-  "983b2b056cdc3088": "Dégradé",
-  "8432fc3da9afe707": "Limite de débit atteinte",
   "290697130e4e1406": "Reconnexion",
   "0e3b37cc185d5fdf": [
     [

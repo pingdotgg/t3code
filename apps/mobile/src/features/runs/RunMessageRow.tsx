@@ -13,39 +13,39 @@ function FailedMessageStatus({ reason }: { readonly reason: PluginRunMessageReas
   const gt = useGT();
   switch (reason) {
     case "busy":
-      return gt("Failed · The session was busy");
+      return gt`Failed · The session was busy`;
     case "waiting-on-terminal":
-      return gt("Failed · The session was waiting for terminal input");
+      return gt`Failed · The session was waiting for terminal input`;
     case "composer-not-empty":
-      return gt("Failed · The session already had a draft");
+      return gt`Failed · The session already had a draft`;
     case "operation-in-progress":
-      return gt("Failed · Another operation was in progress");
+      return gt`Failed · Another operation was in progress`;
     case "role-unbound":
-      return gt("Failed · The recipient has no session");
+      return gt`Failed · The recipient has no session`;
     case "unsettled-send":
-      return gt("Failed · An earlier send is still pending");
+      return gt`Failed · An earlier send is still pending`;
     case "ambiguous":
-      return gt("Failed · The target session could not be identified");
+      return gt`Failed · The target session could not be identified`;
     case "target-missing":
-      return gt("Failed · The session could not be found");
+      return gt`Failed · The session could not be found`;
     case "terminal-unavailable":
-      return gt("Failed · The session's terminal was unavailable");
+      return gt`Failed · The session's terminal was unavailable`;
     case "tool-missing":
-      return gt("Failed · The tool for sending messages is missing");
+      return gt`Failed · The tool for sending messages is missing`;
     case "not-confirmed":
-      return gt("Failed · The session did not confirm delivery");
+      return gt`Failed · The session did not confirm delivery`;
     case "refused":
-      return gt("Failed · The session refused the message");
+      return gt`Failed · The session refused the message`;
     case "dp-missing":
-      return gt("Failed · Dispatch is missing from this environment");
+      return gt`Failed · Dispatch is missing from this environment`;
     case "dp-incompatible":
-      return gt("Failed · This version of Dispatch cannot send messages");
+      return gt`Failed · This version of Dispatch cannot send messages`;
     case "dp-failed":
-      return gt("Failed · Dispatch could not send the message");
+      return gt`Failed · Dispatch could not send the message`;
     case "run-closed":
-      return gt("Failed · This run is closed");
+      return gt`Failed · This run is closed`;
     case null:
-      return gt("Failed to send");
+      return gt`Failed to send`;
   }
 }
 
@@ -66,7 +66,7 @@ function StuckMessageStatus({ timestamp }: { readonly timestamp: string }) {
   };
   const snapshot = () => relativeTime(timestamp);
   const elapsed = useSyncExternalStore(subscribe, snapshot, snapshot);
-  return gt("Stuck · not delivered after {elapsed}", { elapsed });
+  return gt`Stuck · not delivered after ${{ elapsed }}`;
 }
 
 function RunMessageStatus({ view }: { readonly view: ReturnType<typeof runMessageRowView> }) {
@@ -74,17 +74,17 @@ function RunMessageStatus({ view }: { readonly view: ReturnType<typeof runMessag
   switch (view.status) {
     case "queued":
       return view.idleRecipient === "driver"
-        ? gt("Queued · sends when the driver is idle")
-        : gt("Queued · sends when the supervisor is idle");
+        ? gt`Queued · sends when the driver is idle`
+        : gt`Queued · sends when the supervisor is idle`;
     case "sending":
-      return gt("Sending");
+      return gt`Sending`;
     case "unconfirmed":
-      return gt("Unconfirmed · may not have arrived");
+      return gt`Unconfirmed · may not have arrived`;
     case "failed":
       return <FailedMessageStatus reason={view.reason} />;
     case "stuck":
       return view.stuckSince === null ? (
-        gt("Stuck")
+        gt`Stuck`
       ) : (
         <StuckMessageStatus timestamp={view.stuckSince} />
       );
@@ -128,16 +128,16 @@ export function RunMessageRow(props: {
       </Text>
       {view.wayOut === "restart-session" ? (
         <Text className="text-xs text-danger-foreground">
-          {gt("Restart the session from a computer")}
+          {gt`Restart the session from a computer`}
         </Text>
       ) : null}
       {view.canRetry || view.canCancel ? (
         <View className="flex-row flex-wrap justify-end gap-2">
           {view.canCancel ? (
-            <Button label={gt("Cancel")} size="compact" onPress={props.onCancel} />
+            <Button label={gt`Cancel`} size="compact" onPress={props.onCancel} />
           ) : null}
           {view.canRetry ? (
-            <Button label={gt("Send again")} size="compact" onPress={props.onRetry} />
+            <Button label={gt`Send again`} size="compact" onPress={props.onRetry} />
           ) : null}
         </View>
       ) : null}

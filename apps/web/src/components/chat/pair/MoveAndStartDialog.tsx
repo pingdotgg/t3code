@@ -46,8 +46,8 @@ export function MoveAndStartDialog({
         <DialogHeader>
           <DialogTitle>
             {otherAccount
-              ? gt("Move to the {account} account and start the pair?", { account })
-              : gt("Move to {machine} and start the pair?", { machine })}
+              ? gt`Move to the ${{ account }} account and start the pair?`
+              : gt`Move to ${{ machine }} and start the pair?`}
           </DialogTitle>
           <DialogDescription>
             {otherAccount ? (
@@ -86,12 +86,12 @@ export function MoveAndStartDialog({
             {running ? (
               <>
                 <Spinner size="sm" />
-                {gt("Moving and starting…")}
+                {gt`Moving and starting…`}
               </>
             ) : otherAccount ? (
-              gt("Move to the {account} account and start", { account })
+              gt`Move to the ${{ account }} account and start`
             ) : (
-              gt("Move to {machine} and start", { machine })
+              gt`Move to ${{ machine }} and start`
             )}
           </Button>
         </DialogFooter>
