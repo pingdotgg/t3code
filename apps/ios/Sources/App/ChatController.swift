@@ -1056,7 +1056,7 @@ final class ChatController: UIViewController {
         let title = thread?.title ?? String(localized: "New thread")
         let machines = workspace?.sessions?.machines.map(\.environment) ?? []
         let host = machines.count > 1 ? MachineInbox.name(environment, among: machines) : nil
-        composer.destination = host
+        composer.destination = host.map { visibleApprovalText("\($0) · \(project.title)") }
         // Find hides the controls, including the connection banner.
         let status: String?
         if let bannerMessage {

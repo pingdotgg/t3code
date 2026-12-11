@@ -1318,10 +1318,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         guard let file = insertionTarget(from: reply)?.file, file.hasInsertionPoint else { return nil }
         let selection = file.text.selectedRange
         let title = selection.length == 0 ? String(localized: "Insert at cursor") : String(localized: "Replace selection")
-        // The menu has room for three lines. Keep the line number next to the file.
-        let path = file.displayPath + (file.text.selectedLine.map { ":\($0)" } ?? "")
-        let target = visibleApprovalText("\(path)\n\(file.machine) · \(file.fileLocation)")
-        return UIAction(title: title + "\n" + target) { [weak reply, weak file] _ in
+        // UIKit clips menu titles after three lines. Keep the destination above long filenames.
+        let name = CheckoutPath.folderName(file.displayPath)
+        let line = file.text.selectedLine.map { ":\($0)" } ?? ""
+        let target = visibleApprovalText("\(file.machine) · \(file.fileLocation)\n\(name)\(line)")
+        let action = UIAction(title: title + "\n" + target) { [weak reply, weak file] _ in
             guard let reply, let window = reply.window, let file, let target = insertionTarget(from: reply),
                   target.file === file, file.hasInsertionPoint,
                   file.text.selectedRange == selection, let source = code(), !source.isEmpty else { return }
@@ -1335,6 +1336,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             file.text.insertBlock(source)
             file.text.scrollRangeToVisible(file.text.selectedRange)
         }
+        action.accessibilityLabel = title + "\n" + visibleApprovalText(file.destination + line)
+        return action
     }
 
     private func configureEditorButtons() {

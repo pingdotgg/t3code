@@ -524,11 +524,11 @@ final class ConnectViewController: UITableViewController {
         func add(_ title: String, _ decision: ConnectRelay.Decision) {
             alert.addAction(UIAlertAction(title: title, style: decision == .reject ? .destructive : .default) { [weak self] _ in
                 self?.run(title) { page in
-                    try await page.client.decide(host, decision, for: session)
+                    let result = try await page.client.decide(host, decision, for: session)
                     if decision == .approve { page.followLinkUntil = .now.addingTimeInterval(120) }
-                    page.hostRows.removeAll {
-                        guard case .host(let old) = $0 else { return false }
-                        return old.requestId == host.requestId
+                    page.hostRows = page.hostRows.compactMap { row in
+                        guard case .host(let old) = row, old.requestId == host.requestId else { return row }
+                        return result.isLive ? .host(result) : nil
                     }
                     page.refreshConnections()
                     try await page.loadEnvironments()

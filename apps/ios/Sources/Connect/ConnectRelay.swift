@@ -111,7 +111,7 @@ struct ConnectRelay {
 
     enum Decision: String { case approve, reject }
 
-    func decide(_ host: ConnectHostRequest, _ decision: Decision, token: String) async throws {
+    func decide(_ host: ConnectHostRequest, _ decision: Decision, token: String) async throws -> ConnectHostRequest {
         guard host.isLive else { throw ConnectError.unavailable }
         let url = origin.appending(path: "v1/client/host-requests").appending(component: host.requestId)
             .appending(component: decision.rawValue)
@@ -126,6 +126,7 @@ struct ConnectRelay {
         guard result.requestId == host.requestId, result.environmentId == host.environmentId,
               result.hostKeyThumbprint == host.hostKeyThumbprint,
               result.status == (decision == .approve ? "approved" : "rejected") else { throw ConnectError.badResponse }
+        return result
     }
 
     func deregister(_ machine: LinkedEnvironment, token: String) async throws {

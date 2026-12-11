@@ -137,10 +137,11 @@ final class ConnectClient {
         return result
     }
 
-    func decide(_ request: ConnectHostRequest, _ decision: ConnectRelay.Decision, for current: ConnectSession) async throws {
+    func decide(_ request: ConnectHostRequest, _ decision: ConnectRelay.Decision, for current: ConnectSession) async throws -> ConnectHostRequest {
         try await auth.requireAccount(current.account)
-        try await relay.decide(request, decision, token: token(for: current))
+        let result = try await relay.decide(request, decision, token: token(for: current))
         guard session == current else { throw ConnectError.signedOut }
+        return result
     }
 
     func deregister(_ machine: LinkedEnvironment, for current: ConnectSession) async throws {

@@ -1598,6 +1598,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         var config = UIButton.Configuration.plain()
         config.attributedTitle = AttributedString(title)
         config.titleLineBreakMode = .byTruncatingTail
+        if let destination {
+            config.attributedSubtitle = AttributedString(destination, attributes: AttributeContainer()
+                .font(UIFont.preferredFont(forTextStyle: .caption2)).foregroundColor(UIColor.label.withAlphaComponent(0.8)))
+            config.subtitleLineBreakMode = .byTruncatingTail
+            config.titleAlignment = .leading
+        }
         if models.isEnabled {
             config.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
         }
