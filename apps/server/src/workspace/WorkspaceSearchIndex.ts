@@ -307,7 +307,7 @@ function foldsCase(query: string): boolean {
   if (letters.some((letter) => letter.toLowerCase() !== letter)) return true;
   return (
     letters.some((letter) => caseForms(letter).length > 1) &&
-    !/(?:^|\s)type:|\/(?:\s|$)|\s\S*\//.test(query)
+    !/(?:^|\s)type:|\/$|\/.*\s|\s.*\//.test(query)
   );
 }
 
