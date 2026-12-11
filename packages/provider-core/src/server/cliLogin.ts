@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type * as ProviderAuth from "./auth.ts";
 import * as ProviderAuthFlow from "./providerAuthFlow.ts";
@@ -283,29 +284,42 @@ export interface CliLoginMethod {
   readonly detectSignIn?: boolean;
 }
 
+type CliRuntime = { readonly binaryPath: string; readonly environment: NodeJS.ProcessEnv };
+
 /**
  * Sign-in for a provider whose CLI owns its credentials: each method runs the CLI's own login
- * command through `runCliLogin`, then `verify` reads the provider's status again.
+ * command through `runCliLogin`, then `isSignedIn` reads the provider's status again.
  */
 export const makeCliLoginAuth = Effect.fn("makeCliLoginAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly credentialBinding: NonNullable<ProviderAuth.ProviderAuthController["credentialBinding"]>;
   /** The CLI and env to run, held for the whole sign-in (a managed runtime stays in place). */
-  readonly runtime: Effect.Effect<
-    { readonly binaryPath: string; readonly environment: NodeJS.ProcessEnv },
-    never,
-    Scope.Scope
-  >;
+  readonly runtime: Effect.Effect<CliRuntime, never, Scope.Scope>;
   readonly cwd: string;
   /** An effect when the methods depend on what the installed CLI supports. */
-  readonly methods: ReadonlyArray<CliLoginMethod> | Effect.Effect<ReadonlyArray<CliLoginMethod>>;
-  /** Fails when the provider still reports no sign-in for the method after its command exited. */
-  readonly verify: (methodId: string) => Effect.Effect<void, ProviderSetupError>;
-  readonly logout: Effect.Effect<void | string, ProviderSetupError>;
+  readonly methods:
+    | ReadonlyArray<CliLoginMethod>
+    | Effect.Effect<ReadonlyArray<CliLoginMethod>, never, ChildProcessSpawner.ChildProcessSpawner>;
+  readonly isSignedIn: (
+    methodId: string,
+  ) => Effect.Effect<boolean, never, ChildProcessSpawner.ChildProcessSpawner>;
+  /**
+   * Fails unless the credential is confirmed gone. `run` runs the CLI and fails with `detail`
+   * unless it exits 0.
+   */
+  readonly logout: (
+    run: (args: ReadonlyArray<string>, detail: string) => Effect.Effect<void, ProviderSetupError>,
+  ) => Effect.Effect<void, ProviderSetupError, ChildProcessSpawner.ChildProcessSpawner>;
+  /** Runs after every sign-in and sign-out attempt so the snapshot reads the new state. */
+  readonly onChanged: Effect.Effect<void>;
 }) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const withSpawner = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner);
   const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
+  const failure = (operation: string, detail: string) =>
+    new ProviderSetupError({ instanceId: options.instanceId, operation, detail });
   const loginMethods = Effect.isEffect(options.methods)
-    ? options.methods
+    ? options.methods.pipe(withSpawner)
     : Effect.succeed(options.methods);
   const methods = loginMethods.pipe(
     Effect.map((methods) =>
@@ -317,26 +331,33 @@ export const makeCliLoginAuth = Effect.fn("makeCliLoginAuth")(function* (options
       })),
     ),
   );
+  const run = (args: ReadonlyArray<string>, detail: string) =>
+    Effect.scoped(
+      options.runtime.pipe(
+        Effect.flatMap(({ binaryPath, environment }) =>
+          runCliCommand(binaryPath, args, environment),
+        ),
+      ),
+    ).pipe(
+      withSpawner,
+      Effect.flatMap((output) =>
+        Option.exists(output, (output) => output.code === 0)
+          ? Effect.void
+          : Effect.fail(failure("logout", detail)),
+      ),
+    );
   return yield* ProviderAuthFlow.make({
     instanceId: options.instanceId,
     credentialBinding: options.credentialBinding,
     methods: Option.isSome(pty)
       ? methods
       : Effect.fail(
-          new ProviderSetupError({
-            instanceId: options.instanceId,
-            operation: "methods",
-            detail: "Interactive provider login is unavailable on this environment.",
-          }),
+          failure("methods", "Interactive provider login is unavailable on this environment."),
         ),
     authenticate: Effect.fnUntraced(function* (methodId, context) {
       const method = (yield* loginMethods).find((candidate) => candidate.id === methodId);
       if (!method || Option.isNone(pty))
-        return yield* new ProviderSetupError({
-          instanceId: options.instanceId,
-          operation: "start",
-          detail: "The provider did not advertise this sign-in method.",
-        });
+        return yield* failure("start", "The provider did not advertise this sign-in method.");
       const runtime = yield* options.runtime;
       yield* runCliLogin({
         instanceId: options.instanceId,
@@ -351,8 +372,13 @@ export const makeCliLoginAuth = Effect.fn("makeCliLoginAuth")(function* (options
         detectSignIn: method.detectSignIn ?? true,
       }).pipe(Effect.scoped);
       yield* context.verifying;
-      yield* options.verify(methodId);
+      // Refreshes only once the login command finished; an abandoned sign-in changed nothing.
+      const signedIn = yield* options
+        .isSignedIn(methodId)
+        .pipe(withSpawner, Effect.ensuring(options.onChanged));
+      if (!signedIn)
+        return yield* failure("verify", "The provider did not save a sign-in for this method.");
     }),
-    logout: options.logout,
+    logout: options.logout(run).pipe(withSpawner, Effect.ensuring(options.onChanged)),
   });
 });

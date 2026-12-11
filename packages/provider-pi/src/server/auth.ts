@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { piHome, piLaunchAgentDir } from "./usage.ts";
 
@@ -37,7 +36,6 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
   readonly version: Effect.Effect<string | null>;
   readonly onChanged: Effect.Effect<void>;
 }) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
   const command = options.binaryPath || "pi";
   const home = piHome(options.environment, options.home, yield* HostProcess.Platform);
@@ -54,10 +52,7 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
   const agentDir = configuredAgentDir
     ? path.resolve(expandHomePath(configuredAgentDir, home))
     : path.join(home, ".pi", "agent");
-  const run = (args: ReadonlyArray<string>) =>
-    CliLogin.runCliCommand(command, args, environment).pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    );
+  const run = (args: ReadonlyArray<string>) => CliLogin.runCliCommand(command, args, environment);
   // `pi auth login` and `pi auth logout` arrived in Pi 1.5.1; `pi auth check` in 0.84.1.
   let shellLoginProbe: { readonly version: string; readonly supported: boolean } | undefined;
   const hasShellLogin = Effect.gen(function* () {
@@ -100,67 +95,52 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
         ),
       ),
     ),
-    verify: (provider) =>
+    isSignedIn: (provider) =>
       check(provider).pipe(
-        Effect.flatMap((result) =>
-          Option.exists(result, (check) => check.status === "ready")
-            ? Effect.void
-            : Effect.fail(
-                new ProviderSetupError({
-                  instanceId: options.instanceId,
-                  operation: "verify",
-                  detail: "Pi did not save a sign-in for this account.",
-                }),
-              ),
-        ),
-        Effect.ensuring(options.onChanged),
+        Effect.map((result) => Option.exists(result, (check) => check.status === "ready")),
       ),
     // Removes account sign-ins only; API keys and environment variables stay.
-    logout: Effect.forEach(
-      PI_ACCOUNT_LOGINS,
-      (login) =>
-        check(login.id).pipe(
-          // Pi prints `invalid` when it cannot read its credentials, which proves nothing is gone.
-          Effect.map(
-            Option.filter((check) => check.status === "ready" || check.status === "not_ready"),
-          ),
-          Effect.flatMap((result) =>
-            Option.isNone(result)
-              ? Effect.fail(
-                  new ProviderSetupError({
-                    instanceId: options.instanceId,
-                    operation: "logout",
-                    detail: `Pi could not read whether ${login.name} is signed in, so it was not signed out. Run pi auth check --provider ${login.id} to see why.`,
-                  }),
-                )
-              : result.value.authType === "oauth"
-                ? Effect.filterOrFail(
-                    hasShellLogin,
-                    (supported) => supported,
-                    () =>
-                      new ProviderSetupError({
-                        instanceId: options.instanceId,
-                        operation: "logout",
-                        detail: `This Pi version cannot sign out from T3 Code. Run /logout ${login.id} in Pi, or update Pi.`,
-                      }),
-                  ).pipe(
-                    Effect.andThen(run(["auth", "logout", login.id])),
-                    Effect.flatMap((output) =>
-                      Option.exists(output, (output) => output.code === 0)
-                        ? Effect.void
-                        : Effect.fail(
-                            new ProviderSetupError({
-                              instanceId: options.instanceId,
-                              operation: "logout",
-                              detail: `Pi could not sign out of ${login.name}.`,
-                            }),
-                          ),
-                    ),
+    onChanged: options.onChanged,
+    logout: (runLogout) =>
+      Effect.forEach(
+        PI_ACCOUNT_LOGINS,
+        (login) =>
+          check(login.id).pipe(
+            // Pi prints `invalid` when it cannot read its credentials, which proves nothing is gone.
+            Effect.map(
+              Option.filter((check) => check.status === "ready" || check.status === "not_ready"),
+            ),
+            Effect.flatMap((result) =>
+              Option.isNone(result)
+                ? Effect.fail(
+                    new ProviderSetupError({
+                      instanceId: options.instanceId,
+                      operation: "logout",
+                      detail: `Pi could not read whether ${login.name} is signed in, so it was not signed out. Run pi auth check --provider ${login.id} to see why.`,
+                    }),
                   )
-                : Effect.void,
+                : result.value.authType === "oauth"
+                  ? Effect.filterOrFail(
+                      hasShellLogin,
+                      (supported) => supported,
+                      () =>
+                        new ProviderSetupError({
+                          instanceId: options.instanceId,
+                          operation: "logout",
+                          detail: `This Pi version cannot sign out from T3 Code. Run /logout ${login.id} in Pi, or update Pi.`,
+                        }),
+                    ).pipe(
+                      Effect.andThen(
+                        runLogout(
+                          ["auth", "logout", login.id],
+                          `Pi could not sign out of ${login.name}.`,
+                        ),
+                      ),
+                    )
+                  : Effect.void,
+            ),
           ),
-        ),
-      { discard: true },
-    ).pipe(Effect.ensuring(options.onChanged)),
+        { discard: true },
+      ),
   });
 });
