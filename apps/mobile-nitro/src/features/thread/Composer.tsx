@@ -533,6 +533,8 @@ export function Composer(props: {
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
+  // The handed-off text stays visible, so this keeps a second tap from sending it again.
+  const [handingOff, setHandingOff] = useState(false);
   const { followUpBehavior, composerEnterBehavior } = useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
@@ -713,7 +715,8 @@ export function Composer(props: {
     !operateDenied &&
     !modelUnavailable &&
     !savingEdit &&
-    !uploading;
+    !uploading &&
+    !handingOff;
   const canSend = hasContent && sendOpen && !dictating;
   // Dictation's send finishes the recording; the draft's content is checked once the transcript lands.
   const canSendDictation =
@@ -859,9 +862,14 @@ export function Composer(props: {
       // The text stays until the receiver leaves this screen; the thread's composer reads the
       // stored draft, so only that clears. Held until it answers, so a running upload finishes.
       clearComposerDraft(composerKey);
+      setHandingOff(true);
       const failure = await props.onSend(text, sending, context);
-      if (failure === null) release();
-      else settle(failure);
+      if (failure === null) {
+        release();
+        return;
+      }
+      setHandingOff(false);
+      settle(failure);
       return;
     }
     clearDraft();
