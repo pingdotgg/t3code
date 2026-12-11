@@ -39,6 +39,9 @@ const manifest = (target: Target) => ({
   // Scripting a page, and hearing from `webRequest` which address answered a tab, take access
   // to every page. Chromium's `debugger` already asks the user for as much.
   host_permissions: ["<all_urls>"],
+  // Firefox's default adds upgrade-insecure-requests, which turns the ws:// socket to a plain
+  // HTTP environment into wss:// and so never connects.
+  content_security_policy: { extension_pages: "script-src 'self'" },
   background:
     target === "firefox"
       ? { scripts: ["background.js"], type: "module" }
