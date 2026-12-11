@@ -16,6 +16,13 @@ export interface TerminalLinkMatch {
    * holds those characters, so this stands in when `text` as a whole is not a file.
    */
   fallback?: { text: string; end: number };
+  /**
+   * The paths inside a quoted candidate whose first segment holds `,`, `&` or `!`. Only the
+   * filesystem can tell the name `'Q&A notes/file.md'` from the sentence
+   * `"Bad config, config/app.yaml:12"`, so the one under the pointer stands in when `text` is
+   * not a file.
+   */
+  inner?: TerminalLinkMatch[];
 }
 
 export interface TerminalBufferLineLike {
@@ -53,14 +60,17 @@ const FILE_PATH_PATTERN = new RegExp(
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
-// Its first segment keeps ' or ’ between letters or digits, as a bare path does. A name or first
-// folder may end in the `(1)` or `[draft]` that makes ls quote it, as in `'Project (1)/Report.pdf'`.
-const QUOTED_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._ -]|(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}])|${JOINER})`;
+// Its first segment keeps ' or ’ between letters or digits, as a bare path does, and `,&!` as in
+// `'Smith, John.pdf'` or `'Q&A notes/file.md'`. A name or first folder may end in the `(1)` or
+// `[draft]` that makes ls quote it, as in `'Project (1)/Report.pdf'`.
+const QUOTED_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._ ,&!-]|(?<=[\p{L}\p{N}])['’](?=[\p{L}\p{N}])|${JOINER})`;
 const QUOTED_SUFFIX = /(?:\([\p{L}\p{M}\p{N} _-]*\)|\[[\p{L}\p{M}\p{N} _-]*\])/u.source;
 const QUOTED_PATH_CONTENT_PATTERN = new RegExp(
   String.raw`^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|${QUOTED_CHAR}+${QUOTED_SUFFIX}?[\\/])[^\r\n]*|${QUOTED_CHAR}+(?:${QUOTED_SUFFIX}(?:\.[\p{L}\p{M}\p{N}_-]+)*)?\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})$`,
   "u",
 );
+// A first segment with `,&!` may as well be prose, as in `"cd app && ./run.sh"`.
+const QUOTED_PROSE_PATTERN = /^[^\\/]*[,&!]/u;
 const POSITION_AFTER_QUOTE_PATTERN = /(?::\d+){0,2}/uy;
 const LATIN_WORD_CHARACTER_PATTERN = /^[\p{Script=Latin}\p{N}]$/u;
 // The prefix of a string literal, as in Python's `b'my dir/a.txt'`.
@@ -381,30 +391,38 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
     separatedLine.matchAll(URL_PATTERN),
     promptMatches,
   );
+  const isPath = (match: TerminalLinkMatch) =>
+    !nonPathRanges.some((range) => overlaps(match, range)) &&
+    !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
+  const isProse = (match: TerminalLinkMatch) => QUOTED_PROSE_PATTERN.test(match.text);
+  // Prose that cannot be a path leaves the paths inside it to link on their own.
   const quotedMatches = collectMatches(line, "path", quotedPathCandidates(line), [
     ...promptMatches,
     ...urlMatches,
-  ]);
+  ]).filter((match) => !isProse(match) || isPath(match));
   const folderMatches =
     folder !== undefined && /\s/u.test(folder)
       ? collectMatches(line, "path", spacedFolderCandidates(line, folder), [
           ...promptMatches,
           ...urlMatches,
-          ...quotedMatches,
         ])
       : [];
-  const pathMatches = collectMatches(line, "path", separatedLine.matchAll(FILE_PATH_PATTERN), [
+  const bareMatches = collectMatches(line, "path", separatedLine.matchAll(FILE_PATH_PATTERN), [
     ...promptMatches,
     ...urlMatches,
-    ...quotedMatches,
     ...folderMatches,
   ]);
-  return [...promptMatches, ...urlMatches, ...quotedMatches, ...folderMatches, ...pathMatches]
+  const unquotedMatches: TerminalLinkMatch[] = [];
+  for (const match of [...folderMatches, ...bareMatches]) {
+    const quoted = quotedMatches.find((other) => overlaps(match, other));
+    if (!quoted) unquotedMatches.push(match);
+    else if (isProse(quoted) && isPath(match)) (quoted.inner ??= []).push(match);
+  }
+  return [...promptMatches, ...urlMatches, ...quotedMatches, ...unquotedMatches]
     .filter(
       (match) =>
         (match.kind === "url" && !fileMatches.some((file) => overlaps(match, file))) ||
-        (!nonPathRanges.some((range) => overlaps(match, range)) &&
-          !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end)),
+        isPath(match),
     )
     .concat(fileMatches)
     .toSorted((a, b) => a.start - b.start);
