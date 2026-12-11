@@ -61,7 +61,8 @@ export function McpSignInSheet(props: {
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
   // A server T3 gives agents is switched in Settings; the agent's own one is turned off.
-  const ownServer = settings != null && !isT3McpServer(settings, server);
+  // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
+  const ownServer = settings != null && !isT3McpServer(settings, server) && !server.includes(".");
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "stop MCP sign-in notices",
     reportFailure: false,

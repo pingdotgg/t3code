@@ -138,7 +138,11 @@ function McpSignIn(props: {
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
   // A server T3 gives agents is switched in Settings; the agent's own one is turned off.
-  const ownServer = settings != null && !isT3McpServer(settings, props.target.server);
+  // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
+  const ownServer =
+    settings != null &&
+    !isT3McpServer(settings, props.target.server) &&
+    !props.target.server.includes(".");
   const [url, setUrl] = useState<string | null>(null);
   const callbackUrl = useRef("");
   const [hasCallback, setHasCallback] = useState(false);
