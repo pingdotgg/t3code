@@ -2,7 +2,12 @@ import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Predicate from "effect/Predicate";
 
-import { OfficePreviewMessage, OfficePreviewNoDeps, OpenOffice } from "./OfficePreview.ts";
+import {
+  OfficePreviewMessage,
+  OfficePreviewNoDeps,
+  OpenOffice,
+  selectedContentsOption,
+} from "./OfficePreview.ts";
 
 const book = {
   first: 0,
@@ -42,4 +47,17 @@ it("EPUB chapter and zoom buttons keep keyboard focus in the reader at their lim
   const next = started();
   next.send(OfficePreviewMessage.PressedChapter({ index: 1 }));
   assert.isTrue(focusesReader(next));
+});
+
+it("EPUB chapter picker marks the current chapter when its contents link has an anchor", () => {
+  const options = [
+    { index: 0, anchor: null, title: "One" },
+    { index: 1, anchor: "start", title: "Two" },
+    { index: 1, anchor: "later", title: "Two, later" },
+  ];
+  assert.strictEqual(selectedContentsOption(options, { index: 1, anchor: null })?.title, "Two");
+  assert.strictEqual(
+    selectedContentsOption(options, { index: 1, anchor: "later" })?.title,
+    "Two, later",
+  );
 });

@@ -445,6 +445,14 @@ const chapterRequest = (model: OfficePreviewModel, location: EpubLocation) =>
         commands: [ask({ type: "epub-page", index: location.index })],
       };
 
+/** A contents link with an anchor still marks its chapter when the reader is elsewhere in it. */
+export const selectedContentsOption = <A extends EpubLocation>(
+  options: ReadonlyArray<A>,
+  location: EpubLocation,
+) =>
+  options.find((option) => option.index === location.index && option.anchor === location.anchor) ??
+  options.find((option) => option.index === location.index);
+
 const columnLabel = (index: number) => {
   let label = "";
   for (let value = index + 1; value > 0; value = Math.floor((value - 1) / 26))
@@ -662,9 +670,7 @@ export const OfficePreviewNoDeps = Html.component({
         ),
       ].sort((a, b) => a.index - b.index);
       const optionValue = (option: EpubLocation) => `${option.index}#${option.anchor ?? ""}`;
-      const selected = options.find(
-        (option) => option.index === index && option.anchor === model.location.anchor,
-      );
+      const selected = selectedContentsOption(options, model.location);
       const previous = book.chapters.findLastIndex((item, i) => i < index && item.linear);
       const next = book.chapters.findIndex((item, i) => i > index && item.linear);
       const narration =
