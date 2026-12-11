@@ -799,6 +799,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./usage-preferences": {
+      "types": "./src/usagePreferences.ts",
+      "default": "./src/usagePreferences.ts"
     }
   },
   "scripts": {

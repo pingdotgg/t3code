@@ -1,5 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
+import {
+  normalizeUsagePagePreferences,
+  selectedUsageEnvironmentSet,
+  serializeUsageEnvironmentSelection,
+  toggleUsageEnvironment,
+  type UsagePagePreferences,
+  type UsagePageWindowDays,
+} from "@t3tools/client-runtime/usage-preferences";
 import { type EnvironmentId, type UsageProviderKind } from "@t3tools/contracts";
 import {
   enumerateDays,
@@ -17,13 +25,14 @@ import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -37,7 +46,6 @@ import {
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
-import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
 import { PROVIDER_LABEL } from "./usageProviders.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -82,15 +90,40 @@ export function UsageScreen() {
   const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const insets = useSafeArea("left", "right", "bottom");
-  const [view, setView] = useState<UsageView>("limits");
+  const savedUsagePreferences = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.usagePagePreferences,
+  );
+  const updateUsagePreferences = (
+    transform: (current: UsagePagePreferences) => UsagePagePreferences,
+  ) => {
+    void savePreferences({
+      usagePagePreferences: normalizeUsagePagePreferences(
+        transform(readPreferences().usagePagePreferences),
+      ),
+    });
+  };
+  const view: UsageView = savedUsagePreferences.metric;
+  const setView = (metric: UsageView) =>
+    updateUsagePreferences((current) => ({ ...current, metric }));
+  const savedWindowDays = savedUsagePreferences.windowDays;
   const [windowSelection, setWindowSelection] = useState(() => ({
-    days: 30,
-    window: makeWindow(30),
+    days: savedWindowDays,
+    window: makeWindow(savedWindowDays, undefined, savedWindowDays === 1 ? "hour" : "day"),
   }));
+  if (windowSelection.days !== savedWindowDays) {
+    setWindowSelection({
+      days: savedWindowDays,
+      window: makeWindow(savedWindowDays, undefined, savedWindowDays === 1 ? "hour" : "day"),
+    });
+  }
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const savedEnvironmentIds = savedUsagePreferences.selectedEnvironmentIds ?? null;
+  const selectedEnvironmentIds = useMemo(
+    () => selectedUsageEnvironmentSet(savedEnvironmentIds),
+    [savedEnvironmentIds],
+  );
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
@@ -118,8 +151,10 @@ export function UsageScreen() {
     m,
   );
 
-  const selectWindow = (days: number) =>
+  const selectWindow = (days: UsagePageWindowDays) => {
     setWindowSelection({ days, window: makeWindow(days, undefined, days === 1 ? "hour" : "day") });
+    updateUsagePreferences((current) => ({ ...current, windowDays: days }));
+  };
   const refreshWindow = () => {
     if (refreshingRef.current) return;
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
@@ -154,9 +189,19 @@ export function UsageScreen() {
 
   const showEnvironmentFilter = environments.length > 1 || selectedEnvironmentIds !== null;
   const selectEnvironment = (id: EnvironmentId | null) =>
-    setSelectedEnvironmentIds((selected) =>
-      id === null ? null : toggleUsageEnvironment(selected, environments, id),
-    );
+    updateUsagePreferences((current) => ({
+      ...current,
+      selectedEnvironmentIds:
+        id === null
+          ? null
+          : serializeUsageEnvironmentSelection(
+              toggleUsageEnvironment(
+                selectedUsageEnvironmentSet(current.selectedEnvironmentIds),
+                environments,
+                id,
+              ),
+            ),
+    }));
 
   const environmentFilter = {
     items: [
