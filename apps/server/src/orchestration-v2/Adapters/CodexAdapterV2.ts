@@ -9032,7 +9032,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 current === null ? "No goal is set." : describeCodexGoal(current),
               );
             }
-            goalsPausedForWake.delete(threadId);
+            // activateGoal consumes the wait marker when it starts a resume.
+            if (command.type !== "resume") goalsPausedForWake.delete(threadId);
             restartLoads.delete(threadId);
             if (command.type === "clear") {
               const { cleared } = yield* client.request("thread/goal/clear", { threadId });

@@ -1005,6 +1005,14 @@ function withPullRequestWatch(
   return ended === undefined ? rest : { ...rest, endedWatch: ended };
 }
 
+/** An operator stop keeps the registration history and cancels any outstanding release. */
+function stopPullRequestWatch(link: ThreadPullRequestLink): ThreadPullRequestLink {
+  const ended = withPullRequestWatch(link, undefined);
+  if (!ended.endedWatch?.pendingGoalReleaseId) return ended;
+  const { pendingGoalReleaseId: _release, ...registration } = ended.endedWatch;
+  return { ...ended, endedWatch: registration };
+}
+
 function syncedPullRequestWatch(
   existing: ThreadPullRequestWatch | undefined,
   command: {
@@ -5634,7 +5642,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             archivedAt: now,
             titleRegeneration: null,
             guestShare: null,
-            pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
+            pullRequests: thread.pullRequests?.map(stopPullRequestWatch),
             updatedAt: now,
           };
         case "thread.unarchive":
@@ -5651,7 +5659,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             limitRecovery: thread.limitRecovery
               ? { ...thread.limitRecovery, autoResume: false, snooze: false }
               : thread.limitRecovery,
-            pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
+            pullRequests: thread.pullRequests?.map(stopPullRequestWatch),
             unsettledAt: null,
             pinnedAt: null,
             pinOrderKey: null,
@@ -5976,7 +5984,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : keepsTombstone
                   ? [
                       {
-                        ...withPullRequestWatch(link, undefined),
+                        ...stopPullRequestWatch(link),
                         source: "stack-dismissed" as const,
                       },
                     ]
@@ -6104,12 +6112,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : linked;
           const existing = links.find(visible);
           if (existing === undefined) return thread;
+          const userStopped = command.type === "thread.pull-request.watch" && !command.watching;
           const watch =
             command.type === "thread.pull-request-watch.sync"
               ? existing.watch?.startedAt === command.startedAt
                 ? syncedPullRequestWatch(existing.watch, command)
                 : existing.watch
-              : !command.watching
+              : userStopped
                 ? undefined
                 : withWatchSettings(
                     existing.watch ?? {
@@ -6165,16 +6174,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             watch === existing.watch &&
             links === linked &&
+            !(userStopped && pendingPullRequestRelease(existing)) &&
             final?.pendingGoalReleaseId === existing.endedWatch?.pendingGoalReleaseId
           )
             return thread;
+          const next = userStopped
+            ? stopPullRequestWatch(existing)
+            : withPullRequestWatch(final ? { ...existing, watch: final } : existing, watch);
           return {
             ...thread,
-            pullRequests: links.map((link) =>
-              link === existing
-                ? withPullRequestWatch(final ? { ...link, watch: final } : link, watch)
-                : link,
-            ),
+            pullRequests: links.map((link) => (link === existing ? next : link)),
             updatedAt: command.type === "thread.pull-request.watch" ? now : thread.updatedAt,
           };
         }
@@ -15225,7 +15234,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const pullRequests = thread.pullRequests ?? [];
-    if (pullRequests.some((link) => link.watch !== undefined)) {
+    if (pullRequests.some((link) => link.watch !== undefined || pendingPullRequestRelease(link))) {
       yield* emitEvent({
         type: "thread.pull-request-synced",
         threadId: thread.id,
@@ -15233,7 +15242,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: input.now,
         payload: {
           ...thread,
-          pullRequests: pullRequests.map((link) => withPullRequestWatch(link, undefined)),
+          pullRequests: pullRequests.map(stopPullRequestWatch),
         },
       });
     }

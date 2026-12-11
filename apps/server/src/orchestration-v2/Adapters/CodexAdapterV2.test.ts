@@ -12406,15 +12406,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     );
 
-    it.effect("pauses a goal at once while a delegated task will wake the thread", () =>
+    const resumePaths = ["automatic", "explicit"] as const;
+    it.effect.each(resumePaths)("pauses a goal at once and resumes it (%s)", (resume) =>
       Effect.gen(function* () {
         const lookupStarted = yield* Deferred.make<void>();
         const lookupAnswered = yield* Deferred.make<void>();
-        const turnStart = (id: number, text: string) =>
+        const turnStart = (id: number, text?: string) =>
           Effect.map(
             CodexAdapterV2.buildCodexTurnStartParams({
               nativeThreadId,
-              codexInput: [{ type: "text", text }],
+              codexInput: text === undefined ? [] : [{ type: "text", text }],
               runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
               modelSelection: CODEX_TEST_MODEL_SELECTION,
               hasT3Mcp: true,
@@ -12431,9 +12432,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ...sessionStart,
             yield* turnStart(3, "Delegate and wait"),
             ...withReplayRequestId(
-              codexReplayPreamble({ nativeThreadId, nativeTurnId: "goal-turn", prompt: "" }).slice(
-                6,
-              ),
+              codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId: "goal-turn",
+                prompt: "",
+              }).slice(6),
               3,
             ),
             notification("goal active", "thread/goal/updated", {
@@ -12491,11 +12494,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               { threadId: nativeThreadId },
               { goal: codexGoal("paused", 10) },
             ),
-            yield* turnStart(8, "Child finished"),
+            yield* turnStart(8, resume === "explicit" ? undefined : "Child finished"),
             ...withReplayRequestId(
-              codexReplayPreamble({ nativeThreadId, nativeTurnId: "wake-turn", prompt: "" }).slice(
-                6,
-              ),
+              codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId: "wake-turn",
+                prompt: "",
+              }).slice(6),
               8,
             ),
             notification("empty final before activation", "item/completed", {
@@ -12577,8 +12582,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         );
         // Inspecting the goal must not cancel its resume on the wake.
-        yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "/goal"));
-        yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "Child finished"));
+        if (resume === "automatic")
+          yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "/goal"));
+        yield* harness.runtime.startTurn(
+          yield* goalTurnInput(harness, resume === "explicit" ? "/goal resume" : "Child finished"),
+        );
         yield* harness.until(() => providerGoals(harness.events).at(-1) === "active");
         assert.isFalse(
           harness.events.some(

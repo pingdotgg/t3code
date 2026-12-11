@@ -275,8 +275,17 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
     }),
   );
 
-  it.effect.each(["policy", "reopened", "cleared", "own-merge", "policy-ended"] as const)(
-    "retains only an eligible quiet PR release (%s)",
+  const releaseScenarios = [
+    "policy",
+    "reopened",
+    "cleared",
+    "own-merge",
+    "policy-ended",
+    "unwatch",
+    "stop-ended",
+  ] as const;
+  it.effect.each(releaseScenarios)(
+    "retains only an eligible quiet PR release across policy and watch changes (%s)",
     (scenario) =>
       Effect.gen(function* () {
         const engine = yield* Orchestrator.OrchestratorV2;
@@ -284,8 +293,10 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
         const threadId = ThreadId.make(`quiet-release-${scenario}`);
         yield* createThread(threadId);
         yield* engine.dispatch(sendMessage(threadId, `${threadId}:goal`));
-        const blocked = scenario === "policy" || scenario === "policy-ended";
-        const ended = scenario === "own-merge" || scenario === "policy-ended";
+        const cancel = scenario === "unwatch" || scenario === "stop-ended";
+        const blocked = scenario === "policy" || scenario === "policy-ended" || cancel;
+        const ended =
+          scenario === "own-merge" || scenario === "policy-ended" || scenario === "stop-ended";
         const key = { threadId, host: "github.com", repository: "test/repo", number: 1 };
         yield* engine.dispatch({
           type: "thread.pull-request.watch",
@@ -386,6 +397,22 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
             "the thread stays unsettled until its deferred wake is handled",
           );
           if (!ended) yield* sync("repeat-blocked", false);
+          if (cancel) {
+            yield* engine.dispatch(
+              scenario === "unwatch"
+                ? {
+                    type: "thread.pull-request.watch",
+                    commandId: CommandId.make(`${threadId}:unwatch`),
+                    ...key,
+                    watching: false,
+                  }
+                : { type: "thread.stop", commandId: CommandId.make(`${threadId}:stop`), threadId },
+            );
+            const ended = (yield* engine.getThreadShell(threadId))?.pullRequests?.[0]?.endedWatch;
+            assert.equal(ended?.startedAt, watch.startedAt);
+            assert.isUndefined(ended?.pendingGoalReleaseId);
+            assert.isFalse(yield* pending);
+          }
           yield* engine.dispatch({
             type: "thread.runtime-mode.set",
             commandId: CommandId.make(`${threadId}:lower`),
@@ -406,7 +433,7 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
           assert.isFalse(yield* pending, "a started release cannot wait for itself");
           assert.deepEqual(
             (yield* releaseRuns).map((r) => [r.status, r.userMessageId]),
-            [["starting", marker]],
+            cancel ? [] : [["starting", marker]],
           );
         } else {
           assert.deepEqual(
