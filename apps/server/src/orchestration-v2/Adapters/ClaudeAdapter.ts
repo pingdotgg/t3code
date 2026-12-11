@@ -7404,6 +7404,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             );
           };
+        // Claude can answer a task's Stop after the caller's deadline. The session keeps the call, so
+        // a late rejection still takes that Stop back. A closed query rejects its calls and ends it.
+        const outlivingItsCaller = <A, E>(stop: Effect.Effect<A, E>) =>
+          stop.pipe(
+            Effect.forkIn(sessionScope, { startImmediately: true }),
+            Effect.flatMap(Fiber.join),
+          );
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
         const settledTurnByNativeThread = new Map<string, ActiveClaudeTurnContext>();
         const subagentStopOutcomes = new Map<
@@ -18570,6 +18577,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             workflowStops.set(taskId, stop);
             yield* liveQuery.query.stopTask(taskId).pipe(
               closingToolRequests(task),
+              Effect.tap(() => Effect.sync(() => (stop.accepted = true))),
+              Effect.onError(() =>
+                Effect.sync(() => {
+                  // Another Stop of this run, or of the run after it, is not what Claude rejected.
+                  if (!unrejectedStops.has(task.launch) && workflowStops.get(taskId) === stop) {
+                    workflowStops.delete(taskId);
+                  }
+                }),
+              ),
+              outlivingItsCaller,
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterProtocolError({
@@ -18578,16 +18595,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     cause,
                   }),
               ),
-              Effect.onError(() =>
-                Effect.sync(() => {
-                  // A reopened task may hold a later Stop by now; this rejection is not about that one.
-                  if (!stop.accepted && workflowStops.get(taskId) === stop) {
-                    workflowStops.delete(taskId);
-                  }
-                }),
-              ),
             );
-            stop.accepted = true;
           }),
           awaitBackgroundTasks: Effect.fn("ClaudeAdapter.awaitBackgroundTasks")(
             function* ({ providerThread, taskIds, awaited, needsUserAction }) {
@@ -18694,6 +18702,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             const confirmedOutcome = yield* existing.query.stopTask(input.nativeTaskId).pipe(
               closingToolRequests(subagent),
+              outlivingItsCaller,
               Effect.andThen(Deferred.await(outcome)),
               Effect.timeout("2 seconds"),
               Effect.mapError(
