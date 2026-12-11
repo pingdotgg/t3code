@@ -1,8 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -153,22 +151,13 @@ describe("Spec: Provider Event Ingestion", () => {
           assert.isNotNull(p.thread.archivedAt);
           assert.equal(p.thread.lineage.parentThreadId, coordinator);
         }),
-        Story.action("the member was created once and updated twice", (ctx) =>
-          ctx.orchestrator
-            .streamStoredEventsFrom({ threadId: member, throughSequence: Number.MAX_SAFE_INTEGER })
-            .pipe(
-              Stream.runCollect,
-              Effect.map((stored) =>
-                assert.deepEqual(
-                  stored
-                    .map(({ event }) => event.type)
-                    .filter(
-                      (type) => type === "thread.created" || type === "thread.metadata-updated",
-                    ),
-                  ["thread.created", "thread.metadata-updated", "thread.metadata-updated"],
-                ),
-              ),
-            ),
+        Story.events(member, (events) =>
+          assert.deepEqual(
+            events
+              .map((event) => event.type)
+              .filter((type) => type === "thread.created" || type === "thread.metadata-updated"),
+            ["thread.created", "thread.metadata-updated", "thread.metadata-updated"],
+          ),
         ),
         Story.emit(Provider.nativeChild(parent, { child: coordinator, status: "completed" })),
         Story.emit(Provider.turnCompleted(parent)),

@@ -49,7 +49,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
         // Provider accepts interruptTurn but never sends turn.terminal; 2s timeout settles it.
         Story.succeed(Provider.interruptTurn),
         Story.advance("2 seconds"),
-        Story.action("resumeQueuedRuns", (ctx) => ctx.orchestrator.resumeQueuedRuns),
+        Story.resumeQueuedRuns(),
         Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
       );
     },

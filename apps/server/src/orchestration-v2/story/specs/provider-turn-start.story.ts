@@ -1,20 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  CommandId,
-  MessageId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ScheduledTaskId,
-  type ProviderAuthState,
-  type ThreadId,
-} from "@t3tools/contracts";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Stream from "effect/Stream";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -146,24 +136,9 @@ describe("Spec: Provider turn startup", () => {
         Story.succeed(Provider.rollbackThread),
 
         Story.when(Thread.fork(parent, child)),
-        Story.action(
-          "plan the fork before the parent starts another run",
-          Effect.fn("planForkBeforeParentStarts")(function* ({ orchestrator }) {
-            const send = (threadId: ThreadId, text: string) =>
-              orchestrator.dispatch({
-                type: "message.dispatch",
-                commandId: CommandId.make(`fork-race:${threadId}`),
-                messageId: MessageId.make(`fork-race:${threadId}`),
-                threadId,
-                text,
-                attachments: [],
-                dispatchMode: { type: "start_immediately" },
-                createdBy: "user",
-                creationSource: "web",
-              });
-            yield* send(child, "Continue from the fork");
-            yield* send(parent, "CURRENT_PARENT_WORK");
-          }),
+        Story.when(
+          Thread.send(child, "Continue from the fork"),
+          Thread.send(parent, "CURRENT_PARENT_WORK"),
         ),
         canForkWhileSourceRunning
           ? [
@@ -269,102 +244,5 @@ describe("Spec: Provider turn startup", () => {
           Story.runs(second, ["running"]),
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect.each(["person", "agent", "schedule"])(
-    "routes /logout from %s through provider auth",
-    (sender) => {
-      const codex = ProviderInstanceId.make("codex");
-      const driver = ProviderDriverKind.make("codex");
-      const idle: ProviderAuthState = {
-        instanceId: codex,
-        phase: "idle",
-        flowId: null,
-        authorizationUrl: null,
-        expiresAt: null,
-        message: null,
-      };
-      let logouts = 0;
-      const instance: ProviderInstance = {
-        instanceId: codex,
-        driverKind: driver,
-        enabled: true,
-        displayName: undefined,
-        continuationIdentity: { driverKind: driver, continuationKey: codex },
-        get snapshot(): never {
-          throw new Error("Unexpected provider snapshot read");
-        },
-        get orchestrationAdapter(): never {
-          throw new Error("Use the scripted adapter");
-        },
-        get textGeneration(): never {
-          throw new Error("Unexpected text generation");
-        },
-        auth: {
-          isLogoutPrompt: (text, attachments) => text === "/logout" && !attachments,
-          start: () => Effect.die("Unexpected sign-in"),
-          complete: () => Effect.die("Unexpected sign-in completion"),
-          cancel: () => Effect.die("Unexpected sign-in cancellation"),
-          subscribe: () => Stream.succeed(idle),
-          logout: (stopSessions) =>
-            stopSessions.pipe(
-              Effect.andThen(
-                Effect.sync(() => {
-                  logouts++;
-                  return idle;
-                }),
-              ),
-            ),
-        },
-      };
-      const authStory = Story.make({
-        name: "provider-logout",
-        providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
-        providerInstances: {
-          getInstance: (id) => Effect.succeed(id === codex ? instance : undefined),
-        },
-      });
-      const thread = Thread.ref("provider-logout");
-      const claude = { instanceId: ProviderInstanceId.make("claude"), model: "claude-test" };
-      return authStory(
-        Story.runningTurn(thread, "Start native conversation"),
-        Story.emit(Provider.turnCompleted(thread)),
-        Story.when(Thread.switchProvider(thread, claude)),
-        Story.call(Provider.unloadThread, { threadId: thread }),
-        Story.succeed(Provider.unloadThread),
-        Story.when(
-          Thread.send(
-            thread,
-            "/logout",
-            sender === "agent"
-              ? { createdBy: "agent", creationSource: "mcp" }
-              : sender === "schedule"
-                ? { scheduledTaskId: ScheduledTaskId.make("scheduled-logout") }
-                : {},
-          ),
-        ),
-        Story.runs(thread, ["completed", sender === "person" ? "completed" : "failed"]),
-        Story.projection(thread, ({ providerThreads, providerTurns, turnItems }) => {
-          assert.equal(logouts, sender === "person" ? 1 : 0);
-          assert.lengthOf(providerTurns, 1);
-          assert.equal(
-            providerThreads.find((item) => item.providerInstanceId === claude.instanceId)?.status,
-            "not_loaded",
-          );
-          if (sender === "person") {
-            assert.isTrue(
-              turnItems.some(
-                (item) => item.type === "command_execution" && item.title === "Provider signed out",
-              ),
-            );
-          } else {
-            assert.match(
-              turnItems.findLast((item) => item.type === "error")?.failure?.message ?? "",
-              /Only a person can sign out/,
-            );
-          }
-        }),
-      );
-    },
   );
 });

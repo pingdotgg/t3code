@@ -30,7 +30,6 @@ import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Calls from "./Calls.ts";
@@ -49,11 +48,7 @@ const STEP_TIMEOUT = "5 seconds";
  */
 const QUIET_TURNS = 16;
 
-type ReplayOptions = NonNullable<Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]>;
-
 export interface StoryOptions {
-  readonly providerInstances?: ReplayOptions["providerInstances"];
-  readonly worktreeSetup?: ReplayOptions["worktreeSetup"];
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
   readonly threadGroupsEnabled?: boolean;
@@ -102,10 +97,6 @@ const run = Effect.fn("Story.run")(function* (
         ProviderAdapterRegistry.layerFromAdapters(adapters),
         {
           databaseLayer: layerDatabase,
-          ...(options.providerInstances === undefined
-            ? {}
-            : { providerInstances: options.providerInstances }),
-          ...(options.worktreeSetup === undefined ? {} : { worktreeSetup: options.worktreeSetup }),
           runEffectWorker: false,
           runContinuationWorker: options.runContinuationWorker ?? true,
           ...(options.continueThreadsAfterServerUpdate === undefined
@@ -124,7 +115,6 @@ const run = Effect.fn("Story.run")(function* (
   const orchestrator = Context.get(runtime, Orchestrator.OrchestratorV2);
   const eventSink = Context.get(runtime, EventSink.EventSinkV2);
   const worker = Context.get(runtime, EffectWorker.OrchestrationEffectWorkerV2);
-  const sessions = Context.get(runtime, ProviderSessionManager.ProviderSessionManagerV2);
   const recovery = Context.get(
     runtime,
     ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
@@ -226,24 +216,26 @@ const run = Effect.fn("Story.run")(function* (
     }
     switch (step._tag) {
       case "When": {
-        const { command: builder } = step;
-        const threadId = resolve(builder.threadId);
-        touched.add(threadId);
-        const command =
-          builder.peerId === undefined
-            ? yield* builder.build(commandContext, threadId)
-            : yield* builder.build(commandContext, threadId, resolve(builder.peerId));
-        const result = yield* orchestrator.dispatch(command).pipe(Effect.result);
-        if (result._tag === "Success") {
-          lastOutcome = { _tag: "Accepted" };
-          const bound = builder.bindAlias?.(result.success.storedEvents);
-          if (bound !== undefined) {
-            aliases.set(bound.alias, bound.threadId);
-            touched.add(bound.threadId);
+        for (const builder of step.commands) {
+          const threadId = resolve(builder.threadId);
+          touched.add(threadId);
+          const command =
+            builder.peerId === undefined
+              ? yield* builder.build(commandContext, threadId)
+              : yield* builder.build(commandContext, threadId, resolve(builder.peerId));
+          const result = yield* orchestrator.dispatch(command).pipe(Effect.result);
+          if (result._tag === "Success") {
+            lastOutcome = { _tag: "Accepted" };
+            const bound = builder.bindAlias?.(result.success.storedEvents);
+            if (bound !== undefined) {
+              aliases.set(bound.alias, bound.threadId);
+              touched.add(bound.threadId);
+            }
+          } else {
+            lastOutcome = { _tag: "Rejected", error: result.failure };
+            unasserted = { step: index, error: rejectionText(result.failure) };
+            break;
           }
-        } else {
-          lastOutcome = { _tag: "Rejected", error: result.failure };
-          unasserted = { step: index, error: rejectionText(result.failure) };
         }
         return yield* settle;
       }
@@ -312,6 +304,22 @@ const run = Effect.fn("Story.run")(function* (
             }),
         });
       }
+      case "Events": {
+        const threadId = resolve(step.threadId);
+        touched.add(threadId);
+        const stored = yield* eventSink
+          .stream({ threadId, throughSequence: Number.MAX_SAFE_INTEGER })
+          .pipe(Stream.runCollect, Effect.orDie);
+        const events = stored.map(({ event }) => event);
+        return yield* Effect.try({
+          try: () => step.check(events),
+          catch: (cause) =>
+            new StepFailed({
+              message: cause instanceof Error ? cause.message : String(cause),
+              label: threadId,
+            }),
+        });
+      }
       case "Runs": {
         const threadId = resolve(step.threadId);
         touched.add(threadId);
@@ -332,6 +340,45 @@ const run = Effect.fn("Story.run")(function* (
         }
         return;
       }
+      case "Absent": {
+        const threadId = resolve(step.threadId);
+        const result = yield* orchestrator.getThreadProjection(threadId).pipe(Effect.result);
+        if (result._tag === "Success") {
+          return yield* new StepFailed({
+            message: `${threadId} exists but was expected to be absent`,
+            label: threadId,
+          });
+        }
+        if (
+          result.failure._tag !== "OrchestratorProjectionError" ||
+          !/ThreadNotFound/.test(String(result.failure.cause))
+        ) {
+          return yield* new StepFailed({
+            message: `unexpected projection error for ${threadId}: ${result.failure.message}`,
+            label: threadId,
+          });
+        }
+        return;
+      }
+      case "BrowserFocus": {
+        const threadId = resolve(step.threadId);
+        const active = yield* previewActivity.active(threadId);
+        if (active !== step.expected) {
+          return yield* new StepFailed({
+            message: `${threadId} browser focus mismatch`,
+            label: threadId,
+            expected: String(step.expected),
+            actual: String(active),
+          });
+        }
+        return;
+      }
+      case "ResumeQueuedRuns": {
+        yield* orchestrator.resumeQueuedRuns.pipe(
+          Effect.mapError((cause) => new StepFailed({ message: cause.message })),
+        );
+        return yield* settle;
+      }
       case "Advance": {
         yield* TestClock.adjust(step.by);
         return yield* settle;
@@ -350,12 +397,6 @@ const run = Effect.fn("Story.run")(function* (
           .reconcile(step.trigger)
           .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
         if (step.trigger === "startup") yield* orchestrator.recoverDelegatedTasks;
-        return yield* settle;
-      }
-      case "Action": {
-        yield* step
-          .run({ orchestrator, recovery, eventSink, sessions, previewActivity })
-          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
         return yield* settle;
       }
     }

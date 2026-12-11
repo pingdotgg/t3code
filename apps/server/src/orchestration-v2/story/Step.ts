@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ThreadId,
@@ -8,13 +9,7 @@ import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import type * as Scope from "effect/Scope";
-
-import type * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
-import type * as EventSink from "../EventSink.ts";
-import type * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import type * as Orchestrator from "../Orchestrator.ts";
-import type * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
 import type { CallMatcher, CallOutcome, Calls } from "./Calls.ts";
 import { summarize } from "./Match.ts";
 import { type ProviderEventBuilder, ProviderEvents } from "./ProviderEvents.ts";
@@ -33,17 +28,8 @@ export type RunStatusSpec = OrchestrationV2Run["status"] | `${OrchestrationV2Run
 
 export type RejectionTag = Orchestrator.OrchestratorV2Error["_tag"];
 
-export interface ActionContext {
-  readonly orchestrator: Orchestrator.OrchestratorV2["Service"];
-  readonly eventSink: EventSink.EventSinkV2["Service"];
-  readonly sessions: ProviderSessionManager.ProviderSessionManagerV2["Service"];
-  readonly recovery: ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService["Service"];
-  /** Whether the server browser keeps an agent's tab focused for a thread. */
-  readonly previewActivity: PreviewAgentActivity.PreviewAgentActivity["Service"];
-}
-
 export type Step =
-  | { readonly _tag: "When"; readonly command: CommandBuilder }
+  | { readonly _tag: "When"; readonly commands: ReadonlyArray<CommandBuilder> }
   | { readonly _tag: "Rejected"; readonly errorTag: RejectionTag; readonly message?: RegExp }
   | { readonly _tag: "Call"; readonly op: ProviderOp; readonly args?: unknown }
   | {
@@ -59,22 +45,27 @@ export type Step =
       readonly check: (projection: OrchestrationV2ThreadProjection) => void;
     }
   | {
+      readonly _tag: "Events";
+      readonly threadId: ThreadId;
+      readonly check: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => void;
+    }
+  | {
       readonly _tag: "Runs";
       readonly threadId: ThreadId;
       readonly expected: ReadonlyArray<RunStatusSpec>;
     }
+  | { readonly _tag: "Absent"; readonly threadId: ThreadId }
+  | {
+      readonly _tag: "BrowserFocus";
+      readonly threadId: ThreadId;
+      readonly expected: boolean;
+    }
+  | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
       readonly _tag: "Reconcile";
       readonly trigger: "startup" | "shutdown";
       readonly abortInFlightCalls: boolean;
-    }
-  | {
-      readonly _tag: "Action";
-      readonly label: string;
-      readonly run: (
-        ctx: ActionContext,
-      ) => Effect.Effect<unknown, { readonly message: string }, Scope.Scope>;
     };
 
 /** Story steps may be grouped; the runner flattens groups so reports point at the inner step. */
@@ -83,7 +74,10 @@ export type Steps = Step | ReadonlyArray<Step>;
 /** Operation tokens that match a call on any provider instance. */
 export const anyProvider = makeProviderOps();
 
-export const when = (command: CommandBuilder): Step => ({ _tag: "When", command });
+export const when = (...commands: readonly [CommandBuilder, ...Array<CommandBuilder>]): Step => ({
+  _tag: "When",
+  commands,
+});
 
 /** Dispatch errors only differ by cause, so they need a message pattern. */
 export function rejected(errorTag: "OrchestratorDispatchError", message: RegExp): Step;
@@ -133,11 +127,26 @@ export const projection = (
   check: (projection: OrchestrationV2ThreadProjection) => void,
 ): Step => ({ _tag: "Projection", threadId, check });
 
+export const events = (
+  threadId: ThreadId,
+  check: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => void,
+): Step => ({ _tag: "Events", threadId, check });
+
 export const runs = (threadId: ThreadId, expected: ReadonlyArray<RunStatusSpec>): Step => ({
   _tag: "Runs",
   threadId,
   expected,
 });
+
+export const absent = (threadId: ThreadId): Step => ({ _tag: "Absent", threadId });
+
+export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
+  _tag: "BrowserFocus",
+  threadId,
+  expected,
+});
+
+export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
 
@@ -149,12 +158,6 @@ export const reconcile = (
   _tag: "Reconcile",
   trigger,
   abortInFlightCalls: options.abortInFlightCalls === true,
-});
-
-export const action = (label: string, run: Extract<Step, { _tag: "Action" }>["run"]): Step => ({
-  _tag: "Action",
-  label,
-  run,
 });
 
 /** The provider receives a turn on `threadId`, accepts it, and reports it running. */

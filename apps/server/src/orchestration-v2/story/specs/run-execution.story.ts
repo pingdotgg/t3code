@@ -2,22 +2,10 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
   ChatFileAttachment,
-  CommandId,
   type OrchestrationV2ThreadProjection,
-  type ThreadId,
 } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 
 import { Provider, Story, Thread } from "../Story.ts";
-
-/** The server browser keeps an agent's tab focused while this holds. */
-const browserFocus = (threadId: ThreadId, focused: boolean) =>
-  Story.action(`browser focus ${focused ? "held" : "released"} on ${threadId}`, (ctx) =>
-    ctx.previewActivity
-      .active(threadId)
-      .pipe(Effect.tap((active) => Effect.sync(() => assert.equal(active, focused)))),
-  );
 
 const messageText = (projection: OrchestrationV2ThreadProjection, id: string) =>
   projection.messages.find((message) => message.id === id)?.text;
@@ -65,12 +53,12 @@ describe("Spec: Run Execution", () => {
       Story.runningTurn(parent, "spawn a reviewer"),
       Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
       Story.emit(Provider.nativeChildTurn(parent, { child, ordinal: 1, status: "running" })),
-      browserFocus(parent, true),
+      Story.browserFocus(parent, true),
 
       // The root finishes while its child keeps working.
       Story.emit(Provider.turnCompleted(parent)),
       Story.runs(parent, ["completed"]),
-      browserFocus(parent, true),
+      Story.browserFocus(parent, true),
 
       // The child's later output still lands on its own thread.
       Story.emit(
@@ -85,7 +73,7 @@ describe("Spec: Run Execution", () => {
       Story.emit(
         Provider.nativeChild(parent, { child, status: "completed", result: "REVIEW_DONE" }),
       ),
-      browserFocus(parent, false),
+      Story.browserFocus(parent, false),
       Story.projection(child, (p) => {
         assert.include(
           p.messages.map((message) => message.text),
@@ -135,19 +123,7 @@ describe("Spec: Run Execution", () => {
 
         // A child the ended root never owned is not adopted.
         Story.emit(Provider.noWait(Provider.nativeGrandchild(parent, { parent, child: stray }))),
-        Story.action("the stray child was never created", (ctx) =>
-          ctx.orchestrator.getThreadProjection(stray).pipe(
-            Effect.match({
-              onSuccess: () => assert.fail(`${stray} was adopted`),
-              onFailure: (error) => {
-                assert.equal(error._tag, "OrchestratorProjectionError");
-                if (error._tag === "OrchestratorProjectionError") {
-                  assert.match(String(error.cause), /ThreadNotFound/);
-                }
-              },
-            }),
-          ),
-        ),
+        Story.absent(stray),
         Story.emit(Provider.nativeChild(parent, { child: coordinator, status: "completed" })),
       );
     },
@@ -167,7 +143,7 @@ describe("Spec: Run Execution", () => {
             : Provider.turnFailed(t1, { message: "model overloaded" }),
         ),
         // Only a background command remains, which does not hold the agent's tab.
-        browserFocus(t1, false),
+        Story.browserFocus(t1, false),
         Story.emit(Provider.backgroundTasks(t1, [])),
         Story.projection(t1, (p) => {
           assert.deepEqual(
@@ -187,11 +163,8 @@ describe("Spec: Run Execution", () => {
     return story(
       Story.runningTurn(parent, "spawn a helper then move to a worktree"),
       Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
-      Story.action("move the thread to a worktree", (ctx) =>
-        ctx.orchestrator.dispatch({
-          type: "thread.metadata.update",
-          commandId: CommandId.make("handoff-move"),
-          threadId: parent,
+      Story.when(
+        Thread.updateMetadata(parent, {
           worktreePath: "/story/worktrees/handoff",
           expectedWorktreePath: null,
         }),
@@ -266,26 +239,15 @@ describe("Spec: Run Execution", () => {
         ),
         Story.emit(Provider.turnCompleted(t1)),
         // Held deltas never reach storage, so they cost no transactions.
-        Story.action("only the final reply was stored", (ctx) =>
-          ctx.orchestrator
-            .streamStoredEventsFrom({
-              threadId: t1,
-              eventType: "message.updated",
-              throughSequence: Number.MAX_SAFE_INTEGER,
-            })
-            .pipe(
-              Stream.runCollect,
-              Effect.map((stored) =>
-                assert.deepEqual(
-                  stored.flatMap(({ event }) =>
-                    event.type === "message.updated" && event.payload.id === "tiny-reply"
-                      ? [event.payload.text === final]
-                      : [],
-                  ),
-                  [true],
-                ),
-              ),
+        Story.events(t1, (events) =>
+          assert.deepEqual(
+            events.flatMap((event) =>
+              event.type === "message.updated" && event.payload.id === "tiny-reply"
+                ? [event.payload.text === final]
+                : [],
             ),
+            [true],
+          ),
         ),
       );
     });

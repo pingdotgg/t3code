@@ -33,7 +33,7 @@ export class StepFailed extends Schema.TaggedError<StepFailed>()("StepFailed", {
 export const describeStep = (step: Step): string => {
   switch (step._tag) {
     case "When":
-      return `${step.command.threadId}: ${step.command.label}`;
+      return step.commands.map((command) => `${command.threadId}: ${command.label}`).join(" + ");
     case "Rejected":
       return step.message === undefined
         ? step.errorTag
@@ -46,14 +46,20 @@ export const describeStep = (step: Step): string => {
       return `${step.event.threadId}: ${step.event.label}`;
     case "Projection":
       return step.threadId;
+    case "Events":
+      return `${step.threadId} events`;
     case "Runs":
       return `${step.threadId}: [${step.expected.join(", ")}]`;
+    case "Absent":
+      return `${step.threadId} absent`;
+    case "BrowserFocus":
+      return `${step.threadId} focus=${String(step.expected)}`;
+    case "ResumeQueuedRuns":
+      return "resumeQueuedRuns";
     case "Advance":
       return `+${typeof step.by === "string" ? step.by : String(step.by)}`;
     case "Reconcile":
       return step.abortInFlightCalls ? `${step.trigger} (abort in-flight calls)` : step.trigger;
-    case "Action":
-      return step.label;
   }
 };
 

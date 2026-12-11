@@ -348,8 +348,11 @@ export default defineConfig({
         rules: { "t3code/prefer-effect-fn": "off" },
       },
       {
-        // Ban vi.mock / vi.doMock / Layer.mock in all new tests; ratchet down the legacy allowlist as suites migrate to Story / scenarios.
-        files: ["**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"],
+        // Ban vi.mock / vi.doMock / Layer.mock in all new tests and story helpers; ratchet down the legacy allowlist as suites migrate to Story / scenarios.
+        files: [
+          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "apps/server/src/orchestration-v2/story/**/*.{ts,tsx}",
+        ],
         excludeFiles: legacyMockSoupAllowlist,
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },

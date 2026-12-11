@@ -554,6 +554,27 @@ export const Thread = {
       };
     }),
   }),
+
+  updateMetadata: (
+    threadId: ThreadId,
+    fields: {
+      readonly title?: string;
+      readonly branch?: string | null;
+      readonly worktreePath?: string | null;
+      readonly expectedWorktreePath?: string | null;
+    },
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.metadata.update",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.metadata.update",
+        commandId: ctx.nextCommandId("metadata"),
+        threadId: tid,
+        ...fields,
+      }),
+  }),
 };
 
 function delegatedTaskCommand(

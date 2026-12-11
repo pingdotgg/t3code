@@ -5,33 +5,19 @@ import {
   MessageId,
   type OrchestrationV2ThreadProjection,
   ProviderInstanceId,
-  type ThreadId,
 } from "@t3tools/contracts";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 
 import * as ServerConfig from "../../../config.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import { Provider, Story, Thread } from "../Story.ts";
-import type { ActionContext } from "../Step.ts";
 
 const codex = ProviderInstanceId.make("codex");
-
-/** The JSON of every event of `eventType` stored on `threadId`, as written to SQLite. */
-const storedJson = (
-  ctx: ActionContext,
-  threadId: ThreadId,
-  eventType: "turn-item.updated" | "node.updated" | "thread.metadata-updated",
-) =>
-  ctx.eventSink.stream({ threadId, eventType, throughSequence: Number.MAX_SAFE_INTEGER }).pipe(
-    Stream.runCollect,
-    Effect.map((stored) => stored.map(({ event }) => JSON.stringify(event))),
-  );
 
 const layerGit = GitVcsDriver.layer.pipe(
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ingestor-story-git-" })),
@@ -133,15 +119,14 @@ describe("Regressions: Provider Event Ingestion", () => {
             },
           }),
         ),
-        Story.action("only the screenshot's bytes were stored", (ctx) =>
-          storedJson(ctx, t1, "turn-item.updated").pipe(
-            Effect.map((events) => {
-              const json = events.join("\n");
-              assert.isFalse(json.includes(readBase64));
-              assert.isTrue(json.includes(screenshotBase64));
-            }),
-          ),
-        ),
+        Story.events(t1, (events) => {
+          const json = events
+            .filter((event) => event.type === "turn-item.updated")
+            .map((event) => JSON.stringify(event))
+            .join("\n");
+          assert.isFalse(json.includes(readBase64));
+          assert.isTrue(json.includes(screenshotBase64));
+        }),
         Story.projection(t1, (p) => {
           const output = (id: string) => {
             const item = p.turnItems.find((candidate) => candidate.id === id);
@@ -247,14 +232,14 @@ describe("Regressions: Provider Event Ingestion", () => {
           diffStr: smallDiff,
         }),
       ),
-      Story.action("the stored events stay small", (ctx) =>
-        storedJson(ctx, t1, "turn-item.updated").pipe(
-          Effect.map((events) => {
-            assert.isAbove(largeDiff.length, 2_000_000);
-            assert.isBelow(events.join("").length, 100_000);
-          }),
-        ),
-      ),
+      Story.events(t1, (events) => {
+        const stored = events
+          .filter((event) => event.type === "turn-item.updated")
+          .map((event) => JSON.stringify(event))
+          .join("");
+        assert.isAbove(largeDiff.length, 2_000_000);
+        assert.isBelow(stored.length, 100_000);
+      }),
       Story.projection(t1, (p) => {
         const diffOf = (id: string) => {
           const item = p.turnItems.find((candidate) => candidate.id === id);
@@ -272,53 +257,49 @@ describe("Regressions: Provider Event Ingestion", () => {
   it.effect("[PR #19429] stores nothing when an adapter repeats an unchanged node", () => {
     const t1 = Thread.ref("repeated-node");
     let before = -1;
-    const countNodes = (label: string, check: (count: number) => void) =>
-      Story.action(label, (ctx) =>
-        storedJson(ctx, t1, "node.updated").pipe(Effect.map((events) => check(events.length))),
-      );
+    const nodeUpdateCount = (events: ReadonlyArray<{ readonly type: string }>) =>
+      events.filter((event) => event.type === "node.updated").length;
     return story(
       Story.runningTurn(t1, "stream a reply"),
-      countNodes("count stored node updates", (count) => {
-        before = count;
+      Story.events(t1, (events) => {
+        before = nodeUpdateCount(events);
       }),
       Story.emit(Provider.rootNodeRepeated(t1)),
       Story.emit(Provider.rootNodeRepeated(t1)),
-      countNodes("no node update was stored", (count) => assert.equal(count, before)),
+      Story.events(t1, (events) => assert.equal(nodeUpdateCount(events), before)),
       Story.emit(Provider.turnCompleted(t1)),
     );
   });
 
-  it.effect("[PR #39284] starting a native subagent records no failed projection read span", () => {
-    const parent = Thread.ref("native-child-span");
-    const child = Thread.ref("native-child-span-child");
-    const failedSpans: Array<string> = [];
-    const tracer = Tracer.make({
-      span(options) {
-        const span = new Tracer.NativeSpan(options);
-        const end = span.end.bind(span);
-        span.end = (time, exit) => {
-          end(time, exit);
-          if (Exit.isFailure(exit)) failedSpans.push(span.name);
-        };
-        return span;
-      },
-    });
-    return story(
-      Story.runningTurn(parent, "spawn a helper"),
-      Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
-      Story.emit(Provider.nativeChild(parent, { child, status: "completed" })),
-      Story.emit(Provider.turnCompleted(parent)),
+  it.effect("[PR #39284] starting a native subagent records no failed projection read span", () =>
+    Effect.gen(function* () {
+      const parent = Thread.ref("native-child-span");
+      const child = Thread.ref("native-child-span-child");
+      const failedSpans: Array<string> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (time, exit) => {
+            end(time, exit);
+            if (Exit.isFailure(exit)) failedSpans.push(span.name);
+          };
+          return span;
+        },
+      });
+      yield* story(
+        Story.runningTurn(parent, "spawn a helper"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.emit(Provider.nativeChild(parent, { child, status: "completed" })),
+        Story.emit(Provider.turnCompleted(parent)),
+      ).pipe(Effect.withTracer(tracer));
       // A new child's existence check expects a miss; a failed span there reads as an error in Tempo.
-      Story.action("no projection read span failed", () =>
-        Effect.sync(() =>
-          assert.deepEqual(
-            failedSpans.filter((name) => name.startsWith("ProjectionStore")),
-            [],
-          ),
-        ),
-      ),
-    ).pipe(Effect.withTracer(tracer));
-  });
+      assert.deepEqual(
+        failedSpans.filter((name) => name.startsWith("ProjectionStore")),
+        [],
+      );
+    }),
+  );
 
   it.effect.each([
     { name: "follows its parent's renamed branch", renamed: true },
@@ -340,9 +321,10 @@ describe("Regressions: Provider Event Ingestion", () => {
           assert.equal(p.thread.branch, renamed ? "generated-branch" : branch);
           assert.equal(p.thread.worktreePath, worktree.worktreePath);
         }),
-        Story.action("the child's branch was corrected only when stale", (ctx) =>
-          storedJson(ctx, child, "thread.metadata-updated").pipe(
-            Effect.map((events) => assert.lengthOf(events, renamed ? 1 : 0)),
+        Story.events(child, (events) =>
+          assert.lengthOf(
+            events.filter((event) => event.type === "thread.metadata-updated"),
+            renamed ? 1 : 0,
           ),
         ),
         Story.emit(Provider.nativeChild(parent, { child, status: "completed" })),
