@@ -1,10 +1,15 @@
-// @effect-diagnostics globalTimers:off globalDate:off - The composer prewarm timer runs in UI clients outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- The composer prewarm timer runs in UI clients outside an Effect runtime.
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2PrewarmThreadInput,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 
+import { scopedThreadKey } from "../environment/scoped.ts";
 import { runAtomCommand, type AtomCommand } from "./runtime.ts";
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
 
@@ -84,40 +89,36 @@ export function composerRunsDraftLocally(input: {
 const COMPOSER_PREWARM_DELAY_MS = 1_500;
 const COMPOSER_PREWARM_COOLDOWN_MS = 60_000;
 
-export interface ComposerPrewarmTarget {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}
+const coolingDown = new Set<string>();
 
 /** Asks the server to reopen an idle thread's provider session soon after typing starts. */
 export function createComposerSessionPrewarm(
   registry: AtomRegistry.AtomRegistry,
   command: AtomCommand<
-    { readonly environmentId: EnvironmentId; readonly input: { readonly threadId: ThreadId } },
+    { readonly environmentId: EnvironmentId; readonly input: OrchestrationV2PrewarmThreadInput },
     void,
     unknown
   >,
 ) {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let last: { readonly key: string; readonly at: number } | null = null;
-  const cancel = () => {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
+  let pending: { key: string; timer: ReturnType<typeof setTimeout> } | undefined;
+  const cancel = (key?: string | null) => {
+    if (!pending || (key !== undefined && pending.key !== key)) return;
+    clearTimeout(pending.timer);
+    pending = undefined;
   };
   return {
-    /** Pass null while the thread is busy, a draft, or not operable. */
-    onInput: (target: ComposerPrewarmTarget | null, text: string) => {
-      if (target === null || text.trim().length === 0) return cancel();
-      const key = `${target.environmentId}\u0000${target.threadId}`;
-      if (
-        timer !== null ||
-        (last?.key === key && Date.now() - last.at < COMPOSER_PREWARM_COOLDOWN_MS)
-      ) {
-        return;
-      }
-      timer = setTimeout(() => {
-        timer = null;
-        last = { key, at: Date.now() };
+    cancel,
+    onInput: (target: ScopedThreadRef | null, text: string) => {
+      if (!target || !text.trim()) return cancel();
+      const key = scopedThreadKey(target);
+      if (pending?.key === key) return;
+      cancel();
+      if (coolingDown.has(key)) return;
+      const timer = setTimeout(() => {
+        pending = undefined;
+        if (coolingDown.has(key)) return;
+        coolingDown.add(key);
+        setTimeout(() => coolingDown.delete(key), COMPOSER_PREWARM_COOLDOWN_MS);
         void runAtomCommand(
           registry,
           command,
@@ -125,7 +126,7 @@ export function createComposerSessionPrewarm(
           { reportFailure: false, reportDefect: false },
         );
       }, COMPOSER_PREWARM_DELAY_MS);
+      pending = { key, timer };
     },
-    cancel,
   };
 }

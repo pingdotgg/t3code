@@ -27,7 +27,6 @@ import {
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
-import * as Predicate from "effect/Predicate";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
@@ -390,37 +389,41 @@ export function boundFileChangeForStorage(item: OrchestrationV2TurnItem): Orches
 export function boundToolOutputForStorage(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   if (item.type === "command_execution") {
     const output = item.output;
-    if (output === undefined || Buffer.byteLength(output, "utf8") <= MAX_ON_DEMAND_BYTES) {
+    if (
+      output === undefined ||
+      (output.length <= MAX_ON_DEMAND_BYTES && Buffer.byteLength(output) <= MAX_ON_DEMAND_BYTES)
+    ) {
       return item;
     }
     const bytes = Buffer.from(output.slice(-MAX_ON_DEMAND_BYTES), "utf8");
-    const tail = bytes.subarray(bytes.length - MAX_ON_DEMAND_BYTES).toString("utf8");
+    let start = bytes.length - MAX_ON_DEMAND_BYTES;
+    // Skip only continuation bytes of a split UTF-8 character, keeping literal replacement characters.
+    while ((bytes[start]! & 0xc0) === 0x80) start++;
+    const tail = bytes.toString("utf8", start);
     // Start on a whole line when one is near, so a split character or escape sequence is dropped.
     const newline = tail.indexOf("\n");
     // The cut can drop a leading failure message that the wire projection reads.
     const failed = commandIndicatesFailure(item);
     return {
       ...item,
-      output: newline !== -1 && newline < 4096 ? tail.slice(newline + 1) : tail.replace(/^�+/u, ""),
+      output: newline !== -1 && newline < 4096 ? tail.slice(newline + 1) : tail,
       ...(failed ? { outputIndicatesFailure: true } : {}),
     };
   }
   if (item.type !== "dynamic_tool") return item;
   const { output } = item;
-  const app =
-    Predicate.isObject(output) && "result" in output && MCP_APP_OUTPUT_KEY in output
-      ? readMcpAppReference(output[MCP_APP_OUTPUT_KEY])
-      : undefined;
-  const bounded =
-    app === undefined
-      ? boundStoredToolResult(output, item.toolName)
-      : boundStoredMcpAppOutput(output as { readonly result: unknown }, item.toolName);
+  if (
+    typeof output === "object" &&
+    output !== null &&
+    "result" in output &&
+    MCP_APP_OUTPUT_KEY in output &&
+    readMcpAppReference(output[MCP_APP_OUTPUT_KEY])
+  ) {
+    const result = boundStoredToolResult(output.result, item.toolName);
+    return result === output.result ? item : { ...item, output: { ...output, result } };
+  }
+  const bounded = boundStoredToolResult(output, item.toolName);
   return bounded === output ? item : { ...item, output: bounded };
-}
-
-function boundStoredMcpAppOutput(output: { readonly result: unknown }, toolName?: string | null) {
-  const result = boundStoredToolResult(output.result, toolName);
-  return result === output.result ? output : { ...output, result };
 }
 
 /** Keeps the failure flag, compact metadata, and served images that the timeline reads. */
@@ -430,16 +433,22 @@ function boundStoredToolResult(output: unknown, toolName?: string | null): unkno
   if (bounded === omitted || typeof bounded !== "string") return output;
   const { isError, ...structuredContent } = compactDynamicToolOutput(output, toolName) ?? {};
   const images = toolOutputImageBlocks(output);
-  if (isError !== true && Object.keys(structuredContent).length === 0 && images.length === 0) {
+  const hasMetadata = Object.keys(structuredContent).length > 0;
+  if (!isError && !hasMetadata && images.length === 0) {
     return bounded;
   }
-  // Half the budget leaves room for re-escaping the text inside the envelope.
-  const text = truncateDetail(bounded, MAX_ON_DEMAND_BYTES / 2);
-  return {
+  const textBudget = MAX_ON_DEMAND_BYTES / 2;
+  const block = { type: "text", text: truncateDetail(bounded, textBudget) };
+  const result = {
     ...(isError === true ? { isError } : {}),
-    ...(Object.keys(structuredContent).length === 0 ? {} : { structuredContent }),
-    content: [{ type: "text", text }, ...images],
+    ...(hasMetadata ? { structuredContent } : {}),
+    content: [block, ...images],
   };
+  // Escaping can double the text size. Count metadata and image markers, not served bytes.
+  const excess =
+    Buffer.byteLength(JSON.stringify(omitToolOutputImageData(result))) - MAX_ON_DEMAND_BYTES;
+  if (excess > 0) block.text = truncateDetail(bounded, textBudget - excess);
+  return result;
 }
 
 function summarizeDynamicValue(value: unknown): unknown {

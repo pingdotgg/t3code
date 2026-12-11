@@ -452,60 +452,27 @@ describe("desktop readiness proof", () => {
 });
 
 describe("desktop active runs probe", () => {
-  const serveRoute = (
-    sql: SqlClient.SqlClient,
-    overrides: Partial<ServerConfig.ServerConfig["Service"]>,
-  ) =>
-    Effect.acquireRelease(
-      Effect.sync(() =>
-        HttpRouter.toWebHandler(
-          ServerHttp.layerDesktopActiveRunsRoute.pipe(
-            Layer.provideMerge(
-              Layer.effect(
-                ServerConfig.ServerConfig,
-                Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, ...overrides })),
-              ).pipe(
-                Layer.provide(
-                  ServerConfig.layerTest(process.cwd(), { prefix: "http-active-runs-test-" }),
-                ),
-              ),
-            ),
-            Layer.provideMerge(
-              ProjectionStoreV2.layer.pipe(
-                Layer.provide(
-                  Layer.merge(Layer.succeed(SqlClient.SqlClient, sql), NodeCrypto.layerDigest),
-                ),
-              ),
-            ),
-            Layer.provideMerge(NodeCrypto.layerMac),
-            Layer.provide(NodeServices.layer),
-          ),
-          { disableLogger: true },
-        ),
-      ),
-      ({ dispose }) => Effect.promise(() => dispose()),
-    ).pipe(
-      Effect.map(
-        ({ handler }) =>
-          (token?: string) =>
-            Effect.promise(() =>
-              handler(
-                new Request(
-                  `http://172.20.84.98:3773${DESKTOP_ACTIVE_RUNS_PATH}`,
-                  token === undefined
-                    ? undefined
-                    : { headers: { authorization: `Bearer ${token}` } },
-                ),
-              ),
-            ),
-      ),
-    );
-
-  // The web handler runs on its own runtime, so HMAC tokens need wall-clock time.
-  it.live("reports active runs only to callers presenting a valid active-runs token", () =>
+  it.effect("reports active runs only to callers presenting a valid active-runs token", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const get = yield* serveRoute(sql, { desktopBootstrapSecret: "launch-secret" });
+      const config = yield* ServerConfig.ServerConfig;
+      const route = yield* HttpRouter.toHttpEffect(ServerHttp.layerDesktopActiveRunsRoute);
+      const get = (token?: string, secret: string | null = "launch-secret") =>
+        route.pipe(
+          Effect.provideService(ServerConfig.ServerConfig, {
+            ...config,
+            desktopBootstrapSecret: secret ?? undefined,
+          }),
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            HttpServerRequest.fromWeb(
+              new Request(`http://172.20.84.98:3773${DESKTOP_ACTIVE_RUNS_PATH}`, {
+                headers: token ? { authorization: `Bearer ${token}` } : {},
+              }),
+            ),
+          ),
+          Effect.map((response) => HttpServerResponse.toWeb(response)),
+        );
       const nowMs = (yield* DateTime.now).epochMilliseconds;
       const token = yield* currentDesktopActiveRunsToken("launch-secret", nowMs);
       const bootstrapToken = yield* currentDesktopBootstrapToken("launch-secret", nowMs);
@@ -529,23 +496,12 @@ describe("desktop active runs probe", () => {
       const completedResponse = yield* get(token);
       expect(yield* Effect.promise(() => completedResponse.json())).toEqual({ active: false });
 
-      yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({
-        run_id: "run-active",
-        thread_id: "thread-1",
-        ordinal: 2,
-        provider: "codex",
-        status: "running",
-        requested_at: "2026-01-01T00:01:00.000Z",
-        payload_json: "{}",
-      })}`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'running' WHERE run_id = 'run-done'`;
       const activeResponse = yield* get(token);
       expect(yield* Effect.promise(() => activeResponse.json())).toEqual({ active: true });
 
-      const standalone = yield* serveRoute(sql, { desktopBootstrapSecret: undefined });
-      expect((yield* standalone(token)).status).toBe(404);
-
-      const emptySecret = yield* serveRoute(sql, { desktopBootstrapSecret: "" });
-      expect((yield* emptySecret(token)).status).toBe(404);
+      expect((yield* get(token, null)).status).toBe(404);
+      expect((yield* get(token, "")).status).toBe(404);
 
       // SQLite query failures must return 503 rather than claiming { active: false }.
       yield* sql`DROP TABLE orchestration_v2_projection_runs`;
@@ -554,7 +510,13 @@ describe("desktop active runs probe", () => {
       expect(failedProbe.headers.get("cache-control")).toBe("no-store");
     }).pipe(
       Effect.scoped,
-      Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layerMac)),
+      Effect.provide(ProjectionStoreV2.layer),
+      Effect.provide([
+        SqlitePersistence.layerMemory,
+        NodeCrypto.layer,
+        ServerConfig.layerTest(process.cwd(), { prefix: "http-active-runs-test-" }),
+      ]),
+      Effect.provide(NodeServices.layer),
     ),
   );
 });

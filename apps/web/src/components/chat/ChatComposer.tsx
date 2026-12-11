@@ -818,6 +818,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentUnavailable === null
       ? { environmentId, threadId: activeThreadId }
       : null;
+  const prewarmKey = prewarmTarget && scopedThreadKey(prewarmTarget);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel the timer when the composer leaves this idle thread
+  useEffect(() => () => sessionPrewarm.cancel(prewarmKey), [sessionPrewarm, prewarmKey]);
   // A layout effect so the timeline never paints a held approval as answerable.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes held requests to the timeline without lifting per-keystroke typing state
   useLayoutEffect(() => {

@@ -574,6 +574,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     !isSubmissionLocked
       ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
       : null;
+  const prewarmKey = prewarmTarget && composerOwnerKey;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel the timer when the composer leaves this idle thread
+  useEffect(() => () => sessionPrewarm.cancel(prewarmKey), [sessionPrewarm, prewarmKey]);
   const handleFocus = () => {
     setIsFocused(true);
     settingsSheetPresentation.onEditorFocusChange(true);

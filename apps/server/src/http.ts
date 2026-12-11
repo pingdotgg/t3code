@@ -628,11 +628,7 @@ export const layerDesktopActiveRunsRoute = Layer.unwrap(
         const config = yield* ServerConfig.ServerConfig;
         const request = yield* HttpServerRequest.HttpServerRequest;
         const secret = config.desktopBootstrapSecret;
-        const authorization = request.headers.authorization?.trim();
-        const token =
-          authorization !== undefined && /^Bearer\s+/i.test(authorization)
-            ? authorization.replace(/^Bearer\s+/i, "").trim()
-            : undefined;
+        const token = EnvironmentAuth.parseBearerToken(request);
         if (
           !secret ||
           !token ||
@@ -640,18 +636,12 @@ export const layerDesktopActiveRunsRoute = Layer.unwrap(
         ) {
           return HttpServerResponse.empty({ status: 404 });
         }
+        const headers = { "cache-control": "no-store" };
         return yield* projectionStore.hasActiveRuns.pipe(
-          Effect.map((active) =>
-            HttpServerResponse.jsonUnsafe({ active }, { headers: { "cache-control": "no-store" } }),
-          ),
+          Effect.map((active) => HttpServerResponse.jsonUnsafe({ active }, { headers })),
           Effect.catch((cause) =>
             Effect.logWarning("Failed to query active runs for desktop probe", { cause }).pipe(
-              Effect.as(
-                HttpServerResponse.empty({
-                  status: 503,
-                  headers: { "cache-control": "no-store" },
-                }),
-              ),
+              Effect.as(HttpServerResponse.empty({ status: 503, headers })),
             ),
           ),
         );

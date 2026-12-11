@@ -449,22 +449,17 @@ const startup = Effect.gen(function* () {
   const backendStarted = yield* startLocalBackend.pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
-  // Defer non-critical background services past backend start so they never block window creation.
-  yield* previewPasskeys.configure.pipe(
-    Effect.catchCauseIf(
-      (cause) => !Cause.hasInterruptsOnly(cause),
-      (cause) => logStartupError("preview passkeys configuration failed", { cause }),
-    ),
-    Effect.forkScoped,
-  );
+  const configureInBackground = (name: string, configure: Effect.Effect<void>) =>
+    configure.pipe(
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) => logStartupError(`${name} configuration failed`, { cause }),
+      ),
+      Effect.forkScoped,
+    );
+  yield* configureInBackground("preview passkeys", previewPasskeys.configure);
   yield* Fiber.join(frontendStarted);
-  yield* applicationMenu.configure.pipe(
-    Effect.catchCauseIf(
-      (cause) => !Cause.hasInterruptsOnly(cause),
-      (cause) => logStartupError("application menu configuration failed", { cause }),
-    ),
-    Effect.forkScoped,
-  );
+  yield* configureInBackground("application menu", applicationMenu.configure);
   // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
   yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
   yield* bootstrap(backendStarted).pipe(

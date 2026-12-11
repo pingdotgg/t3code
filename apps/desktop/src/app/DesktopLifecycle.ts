@@ -313,9 +313,11 @@ export const make = DesktopLifecycle.of({
     const backendPool = yield* Effect.serviceOption(DesktopBackendPool.DesktopBackendPool);
     const httpClient = yield* Effect.serviceOption(HttpClient.HttpClient);
     const mac = yield* Effect.serviceOption(Mac.Mac);
-    const destroyBackgroundTray = () => {
-      if (Option.isNone(electronTray)) return;
-      void runEffect(electronTray.value.destroy.pipe(Effect.ignore));
+    const state = yield* DesktopState.DesktopState;
+    const destroyTray = Option.isSome(electronTray) ? electronTray.value.destroy : Effect.void;
+    const leaveBackground = () => {
+      windowActivityGeneration += 1;
+      void runEffect(destroyTray);
     };
     yield* electronTheme.onUpdated(() => {
       void runEffect(
@@ -326,8 +328,7 @@ export const make = DesktopLifecycle.of({
       // Electron's updater owns the remaining quit/install/relaunch sequence.
       // Cancelling the following app "before-quit" event breaks that sequence,
       // most visibly on macOS where the native updater performs the relaunch.
-      windowActivityGeneration += 1;
-      destroyBackgroundTray();
+      leaveBackground();
       quit.phase = "allowed";
       // This event is synchronous and the updater's quit proceeds as soon as
       // the listener returns, so a forked destroyAll would race the quit
@@ -347,16 +348,10 @@ export const make = DesktopLifecycle.of({
     const showBackgroundTray = Effect.fn("desktop.lifecycle.showBackgroundTray")(function* (
       generation: number,
     ) {
-      if (Option.isNone(electronTray)) return;
-      const state = yield* DesktopState.DesktopState;
-      const iconPath = Option.isSome(desktopAssets)
-        ? yield* desktopAssets.value.iconPaths.pipe(
-            Effect.map((paths) =>
-              Option.getOrUndefined(environment.platform === "win32" ? paths.ico : paths.png),
-            ),
-            Effect.orElseSucceed(() => undefined),
-          )
-        : undefined;
+      if (Option.isNone(electronTray)) return yield* desktopWindow.activate.pipe(Effect.ignore);
+      const paths = Option.isSome(desktopAssets) ? yield* desktopAssets.value.iconPaths : undefined;
+      const iconPath =
+        paths && Option.getOrUndefined(environment.platform === "win32" ? paths.ico : paths.png);
       const stale = Effect.map(
         Ref.get(state.quitting),
         (quitting) => quitting || generation !== windowActivityGeneration,
@@ -387,23 +382,15 @@ export const make = DesktopLifecycle.of({
           ),
         );
     });
-    yield* Effect.addFinalizer(() =>
-      Option.isSome(electronTray) ? electronTray.value.destroy.pipe(Effect.ignore) : Effect.void,
-    );
-
-    yield* electronApp.on("browser-window-created", () => {
-      windowActivityGeneration += 1;
-      destroyBackgroundTray();
-    });
+    yield* Effect.addFinalizer(() => destroyTray);
+    yield* electronApp.on("browser-window-created", leaveBackground);
     yield* electronApp.on("before-quit", (event: Electron.Event) => {
-      windowActivityGeneration += 1;
-      destroyBackgroundTray();
+      leaveBackground();
       handleBeforeQuit(event, runEffect, quit);
     });
     yield* electronApp.on("activate", () => {
       void runEffect(
         Effect.gen(function* () {
-          const state = yield* DesktopState.DesktopState;
           if (yield* Ref.get(state.quitting)) return;
           yield* desktopWindow.activate;
         }).pipe(Effect.withSpan("desktop.lifecycle.activate")),
@@ -413,8 +400,6 @@ export const make = DesktopLifecycle.of({
       const generation = ++windowActivityGeneration;
       void runEffect(
         Effect.gen(function* () {
-          const app = yield* ElectronApp.ElectronApp;
-          const state = yield* DesktopState.DesktopState;
           if (environment.platform === "darwin" || (yield* Ref.get(state.quitting))) {
             return;
           }
@@ -434,7 +419,7 @@ export const make = DesktopLifecycle.of({
             yield* showBackgroundTray(generation);
             return;
           }
-          yield* app.quit;
+          yield* electronApp.quit;
         }).pipe(Effect.withSpan("desktop.lifecycle.windowAllClosed")),
       );
     });

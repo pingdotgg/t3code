@@ -358,97 +358,71 @@ describe("DesktopLifecycle", () => {
       waitForReady: () => Effect.succeed(true),
     };
 
-    /** Closes every window once and reports whether the app quit, showed the tray, or reopened. */
-    const closeAllWindows = (input: {
-      readonly respond: () => Response;
-      readonly trayFails?: boolean;
-    }) =>
-      Effect.gen(function* () {
-        const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
-        const outcome = yield* Deferred.make<"quit" | "tray" | "window">();
-        const authorizations: Array<string | undefined> = [];
-        const layer = DesktopLifecycle.layer.pipe(
-          Layer.provideMerge(
+    it.effect.each([
+      { active: false, trayFails: false, expected: "quit" },
+      { active: true, trayFails: false, expected: "tray" },
+      { active: null, trayFails: false, expected: "tray" },
+      { active: true, trayFails: true, expected: "window" },
+    ])(
+      "chooses $expected with active=$active and tray failure=$trayFails",
+      ({ active, trayFails, expected }) =>
+        Effect.gen(function* () {
+          const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+          const outcome = yield* Deferred.make<"quit" | "tray" | "window">();
+          let authorization: string | undefined;
+          const layer = Layer.mergeAll(
+            DesktopLifecycle.layer,
             layerElectronApp(appListeners, Deferred.succeed(outcome, "quit").pipe(Effect.asVoid)),
-          ),
-          Layer.provideMerge(layerElectronTheme),
-          Layer.provideMerge(layerElectronWindow()),
-          Layer.provideMerge(
+            layerElectronTheme,
+            layerElectronWindow(),
             layerDesktopWindow({
               activate: Deferred.succeed(outcome, "window").pipe(Effect.asVoid),
             }),
-          ),
-          Layer.provideMerge(
             Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
               platform: "win32",
               isDevelopment: false,
             } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
-          ),
-          Layer.provideMerge(
             Layer.succeed(ElectronTray.ElectronTray, {
               show: () =>
-                input.trayFails === true
+                trayFails
                   ? Effect.fail(new ElectronTray.ElectronTrayError({ cause: "no tray" }))
                   : Deferred.succeed(outcome, "tray").pipe(Effect.asVoid),
               destroy: Effect.void,
             }),
-          ),
-          Layer.provideMerge(DesktopBackendPool.layerTest([backend])),
-          Layer.provideMerge(
+            DesktopBackendPool.layerTest([backend]),
             Layer.succeed(
               HttpClient.HttpClient,
               HttpClient.make((request) =>
                 Effect.sync(() => {
                   assert.equal(request.url, `http://172.27.0.99:3774${DESKTOP_ACTIVE_RUNS_PATH}`);
-                  authorizations.push(request.headers.authorization);
-                  return HttpClientResponse.fromWeb(request, input.respond());
+                  authorization = request.headers.authorization;
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    active === null
+                      ? new Response(null, { status: 503 })
+                      : Response.json({ active }),
+                  );
                 }),
               ),
             ),
-          ),
-          Layer.provideMerge(NodeCrypto.layerMac),
-          Layer.provideMerge(DesktopShutdown.layer),
-          Layer.provideMerge(DesktopState.layer),
-        );
-        return yield* Effect.gen(function* () {
-          yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
-          appListeners.get("window-all-closed")?.();
-          const result = yield* Deferred.await(outcome);
-          const token = authorizations[0]?.replace(/^Bearer /, "") ?? "";
-          assert.isTrue(
-            yield* isValidDesktopActiveRunsToken(
-              "launch-secret",
-              token,
-              yield* Clock.currentTimeMillis,
-            ),
+            NodeCrypto.layerMac,
+            DesktopShutdown.layer,
+            DesktopState.layer,
           );
-          return result;
-        }).pipe(Effect.provide(layer), Effect.scoped);
-      });
-    const json = (body: unknown) => () =>
-      new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
-
-    it.effect("quits when no run is active", () =>
-      Effect.gen(function* () {
-        assert.equal(yield* closeAllWindows({ respond: json({ active: false }) }), "quit");
-      }),
-    );
-    it.effect("stays in the tray while a run is active or the backend cannot answer", () =>
-      Effect.gen(function* () {
-        assert.equal(yield* closeAllWindows({ respond: json({ active: true }) }), "tray");
-        assert.equal(
-          yield* closeAllWindows({ respond: () => new Response(null, { status: 503 }) }),
-          "tray",
-        );
-      }),
-    );
-    it.effect("reopens the window when the tray cannot be created", () =>
-      Effect.gen(function* () {
-        assert.equal(
-          yield* closeAllWindows({ respond: json({ active: true }), trayFails: true }),
-          "window",
-        );
-      }),
+          yield* Effect.gen(function* () {
+            yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+            appListeners.get("window-all-closed")?.();
+            assert.equal(yield* Deferred.await(outcome), expected);
+            const token = authorization?.replace(/^Bearer /, "") ?? "";
+            assert.isTrue(
+              yield* isValidDesktopActiveRunsToken(
+                "launch-secret",
+                token,
+                yield* Clock.currentTimeMillis,
+              ),
+            );
+          }).pipe(Effect.provide(layer), Effect.scoped);
+        }),
     );
   });
 });

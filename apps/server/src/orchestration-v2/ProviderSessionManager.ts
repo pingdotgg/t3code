@@ -9,6 +9,7 @@ import {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderSession,
   type OrchestrationV2PromptSuggestion,
+  type OrchestrationV2PrewarmThreadInput,
   type OrchestrationV2RestartCancelledBackgroundWork as Work,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
@@ -346,13 +347,27 @@ export interface ProviderSessionManagerV2Shape {
     threadId: ThreadId,
   ) => Stream.Stream<OrchestrationV2PromptSuggestion>;
   /** Reopens an idle thread's released session ahead of its next send. Never fails. */
-  readonly prewarmThread: (input: { readonly threadId: ThreadId }) => Effect.Effect<void>;
+  readonly prewarmThread: (input: OrchestrationV2PrewarmThreadInput) => Effect.Effect<void>;
 }
 
 export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2,
   ProviderSessionManagerV2Shape
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
+
+export function sessionResumeOptions(
+  thread: OrchestrationV2ProviderThread,
+  session: OrchestrationV2ProviderSession | undefined,
+) {
+  const nativeId = thread.status === "error" ? null : thread.nativeThreadRef?.nativeId;
+  const version = thread.nativeMetadata?.itemIdentityVersion;
+  return {
+    expectedDriver: thread.nativeThreadRef?.driver ?? thread.driver,
+    ...(session === undefined ? {} : { resumeFromSession: session }),
+    ...(nativeId == null ? {} : { initialNativeThreadId: nativeId }),
+    ...(version === undefined ? {} : { initialProviderItemIdentityVersion: version }),
+  };
+}
 
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
@@ -3486,7 +3501,7 @@ export const layerWithOptions = (
         );
 
       const prewarmThread = Effect.fn("ProviderSessionManagerV2.prewarmThread")(
-        function* ({ threadId }: { readonly threadId: ThreadId }) {
+        function* ({ threadId }: OrchestrationV2PrewarmThreadInput) {
           if (shutdownSignal.received || Option.isNone(runtimePolicy)) return;
           const { thread, runs, providerThreads, providerSessions } =
             yield* projectionStore.getThreadRecords(
@@ -3506,9 +3521,10 @@ export const layerWithOptions = (
             runs.length > 0 ||
             providerThread === undefined ||
             providerSessionId == null ||
-            providerThread.nativeThreadRef === null ||
+            providerThread.nativeThreadRef?.nativeId == null ||
+            providerThread.providerInstanceId !== thread.modelSelection.instanceId ||
             providerThread.status === "error" ||
-            (yield* Ref.get(sessions)).has(sessionKey(providerSessionId))
+            (yield* manager.isLive(providerSessionId))
           ) {
             return;
           }
@@ -3537,17 +3553,7 @@ export const layerWithOptions = (
               thread,
               modelSelection: thread.modelSelection,
             }),
-            expectedDriver: providerThread.nativeThreadRef.driver,
-            ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
-            ...(providerThread.nativeThreadRef.nativeId == null
-              ? {}
-              : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
-            ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
-              ? {}
-              : {
-                  initialProviderItemIdentityVersion:
-                    providerThread.nativeMetadata.itemIdentityVersion,
-                }),
+            ...sessionResumeOptions(providerThread, existingSession),
           });
         },
         (effect, { threadId }) =>

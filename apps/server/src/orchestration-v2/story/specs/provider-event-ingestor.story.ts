@@ -29,15 +29,22 @@ describe("Spec: Provider Event Ingestion", () => {
           status: "completed",
           toolName: "mcp__logs__read",
           input: {},
-          output: { isError: true, content: [{ type: "text", text: big }] },
+          output: {
+            isError: true,
+            content: [{ type: "text", text: '"'.repeat(400_000) }],
+            structuredContent: { threadId: "useful-project-thread" },
+          },
         }),
       ),
       Story.projection(thread, ({ turnItems }) => {
         const command = turnItems.find((item) => item.type === "command_execution");
-        assert.equal(command?.output, big.slice(5 - 256 * 1024) + "\nTAIL");
+        assert.equal(command?.output, (big + "\nTAIL").slice(-256 * 1024));
         assert.isTrue(command?.outputIndicatesFailure);
         const tool = turnItems.find((item) => item.type === "dynamic_tool");
-        assert.isTrue(compactDynamicToolOutput(tool?.output)?.isError);
+        assert.deepEqual(compactDynamicToolOutput(tool?.output), {
+          isError: true,
+          threadId: "useful-project-thread",
+        });
         assert.isAtMost(Buffer.byteLength(JSON.stringify(tool?.output)), 256 * 1024);
       }),
       Story.emit(Provider.turnCompleted(thread)),

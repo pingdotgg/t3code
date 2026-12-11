@@ -13,7 +13,7 @@ export class ElectronTrayError extends Schema.TaggedError<ElectronTrayError>()(
   }
 }
 
-export interface ElectronTrayConfig {
+interface ElectronTrayConfig {
   readonly iconPath: string | undefined;
   readonly tooltip: string;
   readonly menu: ReadonlyArray<Electron.MenuItemConstructorOptions>;
@@ -29,38 +29,34 @@ export class ElectronTray extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronTray") {}
 
-/** @public */
-export const make = Effect.sync(() => {
+export const layer = Layer.sync(ElectronTray, () => {
   let tray: Electron.Tray | null = null;
 
-  const destroy = Effect.sync(() => {
+  const destroy = () => {
     if (tray !== null && !tray.isDestroyed()) tray.destroy();
     tray = null;
-  });
+  };
 
   const show = (config: ElectronTrayConfig) =>
     Effect.try({
       try: () => {
         if (tray !== null && !tray.isDestroyed()) return;
-        const icon =
-          config.iconPath === undefined
-            ? Electron.nativeImage.createEmpty()
-            : Electron.nativeImage.createFromPath(config.iconPath);
+        if (!config.iconPath) throw new Error("Missing tray icon path");
+        const icon = Electron.nativeImage.createFromPath(config.iconPath);
+        if (icon.isEmpty()) throw new Error("Could not load tray icon");
         // An .ico carries its own tray size; a full-size PNG overflows the tray.
-        const next = new Electron.Tray(
-          icon.isEmpty() || config.iconPath?.endsWith(".ico")
-            ? icon
-            : icon.resize({ width: 16, height: 16 }),
+        tray = new Electron.Tray(
+          config.iconPath.endsWith(".ico") ? icon : icon.resize({ width: 16, height: 16 }),
         );
-        next.setToolTip(config.tooltip);
-        next.setContextMenu(Electron.Menu.buildFromTemplate([...config.menu]));
-        next.on("click", config.onClick);
-        tray = next;
+        tray.setToolTip(config.tooltip);
+        tray.setContextMenu(Electron.Menu.buildFromTemplate([...config.menu]));
+        tray.on("click", config.onClick);
       },
-      catch: (cause) => new ElectronTrayError({ cause }),
+      catch: (cause) => {
+        destroy();
+        return new ElectronTrayError({ cause });
+      },
     });
 
-  return ElectronTray.of({ show, destroy });
+  return ElectronTray.of({ show, destroy: Effect.sync(destroy) });
 });
-
-export const layer = Layer.effect(ElectronTray, make);

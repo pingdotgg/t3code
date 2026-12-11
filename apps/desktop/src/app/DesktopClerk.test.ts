@@ -171,7 +171,7 @@ describe("DesktopClerk", () => {
     },
   );
 
-  it.effect.each(["before configure", "after configure"] as const)(
+  it.effect.each(["before configure", "after configure", "from the tray"] as const)(
     "reveals the running window when a second instance launches %s",
     (entry) => {
       storageMock.mockReturnValue(storageAdapter);
@@ -180,6 +180,9 @@ describe("DesktopClerk", () => {
       const listeners = new Map<string, (...args: unknown[]) => void>();
       const revealed = Promise.withResolvers<unknown>();
       const window = { id: 1 };
+      const fromTray = entry === "from the tray";
+      const platform = fromTray ? "linux" : "darwin";
+      let activations = 0;
       const electronApp = {
         quit: Effect.sync(quit),
         on: (eventName: string, listener: (...args: unknown[]) => void) =>
@@ -188,7 +191,7 @@ describe("DesktopClerk", () => {
           }),
       } as unknown as ElectronApp.ElectronApp["Service"];
       const electronWindow = {
-        currentMainOrFirst: Effect.succeedSome(window),
+        currentMainOrFirst: fromTray ? Effect.succeedNone : Effect.succeedSome(window),
         reveal: (value: unknown) => Effect.sync(() => revealed.resolve(value)),
       } as unknown as ElectronWindow.ElectronWindow["Service"];
 
@@ -198,11 +201,25 @@ describe("DesktopClerk", () => {
         yield* clerk.configure;
 
         assert.equal(quit.mock.calls.length, 0);
-        if (entry === "after configure") listeners.get("second-instance")!({}, ["t3"]);
-        assert.strictEqual(yield* Effect.promise(() => revealed.promise), window);
+        if (entry !== "before configure") listeners.get("second-instance")!({}, ["t3"]);
+        assert.strictEqual(
+          yield* Effect.promise(() => revealed.promise),
+          fromTray ? "activated" : window,
+        );
+        assert.equal(activations, fromTray ? 1 : 0);
       }).pipe(
         Effect.scoped,
-        Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
+        Effect.provide([
+          layerDesktopClerk(true, [], platform, undefined, undefined, listeners),
+          fromTray
+            ? Layer.succeed(DesktopWindow.DesktopWindow, {
+                activate: Effect.sync(() => {
+                  activations++;
+                  revealed.resolve("activated");
+                }),
+              } as unknown as DesktopWindow.DesktopWindow["Service"])
+            : Layer.empty,
+        ]),
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
         Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
         Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
@@ -478,44 +495,6 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
           setRendererReady: () => Effect.void,
         }),
       ),
-    );
-  }),
-);
-
-it.effect("activates desktop window on a second-instance launch with no app link", () =>
-  Effect.gen(function* () {
-    storageMock.mockReturnValue(storageAdapter);
-    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
-    const listeners = new Map<string, (...args: unknown[]) => void>();
-    const electronApp = {
-      whenReady: Effect.void,
-      on: (name: string, listener: (...args: unknown[]) => void) =>
-        Effect.sync(() => {
-          listeners.set(name, listener);
-        }),
-    } as unknown as ElectronApp.ElectronApp["Service"];
-    let activateCount = 0;
-
-    yield* Effect.gen(function* () {
-      const clerk = yield* DesktopClerk.DesktopClerk;
-      yield* clerk.configure;
-      listeners.get("second-instance")?.({}, ["t3code"]);
-      yield* Effect.yieldNow;
-      assert.strictEqual(activateCount, 1);
-    }).pipe(
-      Effect.provide(layerDesktopClerk(true, [], "linux", undefined, undefined, listeners)),
-      Effect.provideService(HostProcess.Arguments, ["t3code"]),
-      Effect.provideService(ElectronApp.ElectronApp, electronApp),
-      Effect.provideService(
-        ElectronWindow.ElectronWindow,
-        {} as ElectronWindow.ElectronWindow["Service"],
-      ),
-      Effect.provideService(DesktopWindow.DesktopWindow, {
-        activate: Effect.sync(() => {
-          activateCount += 1;
-        }),
-      } as unknown as DesktopWindow.DesktopWindow["Service"]),
-      Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
     );
   }),
 );

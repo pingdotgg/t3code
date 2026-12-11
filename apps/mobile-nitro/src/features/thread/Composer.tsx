@@ -855,8 +855,10 @@ export function Composer(props: {
     queuedEdit === null &&
     !uploading &&
     !savingEdit
-      ? { environmentId, threadId: props.threadRef.threadId }
+      ? props.threadRef
       : null;
+  const prewarmKey = prewarmTarget && composerKey;
+  useEffect(() => () => sessionPrewarm.cancel(prewarmKey), [sessionPrewarm, prewarmKey]);
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const send = async (followUp?: ActiveTurnComposerAction) => {
