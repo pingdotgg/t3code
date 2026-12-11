@@ -180,6 +180,21 @@ effectIt.effect.each([false, true])(
         expect(body).toMatchObject({ provider: "xai", reason: "unavailable" });
         expect(body).not.toHaveProperty("cause");
         expect(JSON.stringify(body)).not.toContain("private provider diagnostic");
+        start.mockReturnValueOnce(
+          Effect.fail(
+            new SpeechSynthesisError({
+              provider: "elevenlabs",
+              reason: "rejected-key",
+              missingPermission: "text_to_speech",
+            }),
+          ),
+        );
+        // The permission a restricted key lacks reaches the client.
+        const lacking = yield* call(payload.text, "elevenlabs");
+        expect(yield* Effect.promise(() => lacking.json())).toMatchObject({
+          reason: "rejected-key",
+          missingPermission: "text_to_speech",
+        });
       } else {
         expect(synthesisModels).not.toHaveBeenCalled();
       }
