@@ -1161,6 +1161,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
+  const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
@@ -1256,7 +1257,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       onCommit={() => onCommitRename(threadRef, renamingTitle)}
       onCancel={onCancelRename}
       // Card lines clip their overflow, so only padded slim and folder rows can let the frame bleed.
-      className={variant === "card" ? undefined : "-mx-1"}
+      // Stretched, so a spacer on the title's line cannot take half the field.
+      className={cn(
+        sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true),
+        variant !== "card" && "-mx-1",
+      )}
     />
   ) : (
     <span
@@ -1622,7 +1627,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         );
       case "spacer":
-        return <span className={sidebarRowItemFlexClassName(token, titleStretches)} />;
+        return (
+          <span
+            className={cn(
+              sidebarRowItemFlexClassName(token, titleStretches),
+              // An empty spacer still adds a gap, which would cut a truncated title short.
+              variant === "card" && "-ml-1.5",
+            )}
+          />
+        );
       case "time":
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
@@ -2126,23 +2139,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   "group/sidebar-status-slot relative ml-auto flex h-5 shrink-0 items-stretch justify-end text-xs",
-                  // Room for the time or status only when the slot shows one.
-                  statusInSlot && "min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
               >
                 <span
                   className={cn(
-                    isWokeStatus && statusInSlot && !pendingSync
-                      ? "pointer-events-auto"
-                      : cn(
-                          "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
-                          // The open menu takes the row's hover, so it holds the label where hover
-                          // put it. A Woke label stays in the layout, or the buttons slide from
-                          // under the pointer.
-                          snoozeMenuOpen && "absolute right-0 opacity-0",
-                        ),
+                    // With no controls to swap in, the label stays put and hover cannot reflow the title.
+                    !hasStatusSlotControls
+                      ? undefined
+                      : isWokeStatus && statusInSlot && !pendingSync
+                        ? "pointer-events-auto"
+                        : cn(
+                            "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
+                            // The open menu takes the row's hover, so it holds the label where hover
+                            // put it. A Woke label stays in the layout, or the buttons slide from
+                            // under the pointer.
+                            snoozeMenuOpen && "absolute right-0 opacity-0",
+                          ),
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                   )}
                 >
@@ -2152,7 +2166,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                   ) : null}
                 </span>
-                {props.settlementSupported || showSnoozeButton || hasUnsentDraft ? (
+                {hasStatusSlotControls ? (
                   <span
                     className={cn(
                       // Mouse clicks leave Settle focused; focus-within would pin controls over
