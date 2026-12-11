@@ -148,18 +148,7 @@ final class GitDiffViewController: UITableViewController {
         // Editing a line twice can leave the Git summary unchanged.
         if !liveSource.staged, let path = bookmark?.path {
             fileWatch?.cancel()
-            fileWatch = Task { [weak self] in
-                let input: JSON = ["cwd": .string(workspace.cwd), "relativePath": .string(path)]
-                guard let versions = try? await workspace.rpc.stream("subscribeProjectFile", input) else { return }
-                var previous: JSON?
-                do {
-                    for try await version in versions {
-                        guard !Task.isCancelled else { return }
-                        if let previous, previous != version { self?.changed() }
-                        previous = version
-                    }
-                } catch { /* The Git subscription and pull to refresh are independent. */ }
-            }
+            fileWatch = workspace.observeWorkingFile(path) { [weak self] in self?.changed() }
         }
     }
 

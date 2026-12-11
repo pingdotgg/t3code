@@ -18,6 +18,7 @@ final class GitViewController: UITableViewController {
     private var local: JSON = .null
     private var remote: JSON = .null
     private var subscription: Task<Void, Never>?
+    private var fileRefresh: Task<Void, Never>?
     private var folderRequest: Task<Void, Never>?
     private var taskFolder: JSON = .null
     private var supportsGuardedAdd = false
@@ -63,6 +64,7 @@ final class GitViewController: UITableViewController {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
     deinit {
         subscription?.cancel()
+        fileRefresh?.cancel()
         folderRequest?.cancel()
     }
 
@@ -77,6 +79,7 @@ final class GitViewController: UITableViewController {
         guard !self.cwd.utf8.elementsEqual(cwd.utf8) else { return }
         self.cwd = cwd
         subscription?.cancel()
+        fileRefresh?.cancel()
         folderRequest?.cancel()
         taskFolder = .null
         local = .null
@@ -130,6 +133,7 @@ final class GitViewController: UITableViewController {
         super.viewDidDisappear(animated)
         subscription?.cancel()
         subscription = nil
+        fileRefresh?.cancel()
         folderRequest?.cancel()
     }
 
@@ -137,6 +141,9 @@ final class GitViewController: UITableViewController {
         loadTaskFolder()
         subscription?.cancel()
         subscription = Task { [weak self, rpc, cwd] in
+            var watched: [Data] = []
+            var watches: [Task<Void, Never>] = []
+            defer { for watch in watches { watch.cancel() } }
             do {
                 let updates = try await rpc.stream("subscribeVcsStatus", ["cwd": .string(cwd)])
                 for try await event in updates {
@@ -149,6 +156,20 @@ final class GitViewController: UITableViewController {
                     case "remoteUpdated": remote = event["remote"]
                     default: continue
                     }
+                    // A shell can restore the working copy without changing HEAD or the index.
+                    // Only watch the named shortcuts, and only while staging can change their destination.
+                    let paths = hasStagedChanges && permissions.contains("filesystem:read")
+                        ? shortcutFiles.compactMap { $0["path"].string }.filter { !$0.hasSuffix("/") } : []
+                    let keys = paths.map { Data($0.utf8) }
+                    if keys != watched {
+                        watched = keys
+                        for watch in watches { watch.cancel() }
+                        let root = local["workingTree"]["rootPath"].string ?? cwd
+                        let files = WorkspaceFiles(rpc: rpc, environment: environment, cwd: root)
+                        watches = paths.map { path in
+                            files.observeWorkingFile(path, includeInitial: true) { [weak self] in self?.workingFileChanged() }
+                        }
+                    }
                     statusError = nil
                     render()
                     openPendingWorkingTree()
@@ -159,6 +180,21 @@ final class GitViewController: UITableViewController {
                 pendingWorkingTree = false
                 render()
             }
+        }
+    }
+
+    private var shortcutFiles: ArraySlice<JSON> {
+        (local["workingTree"]["files"].array ?? []).prefix(3)
+    }
+
+    private func workingFileChanged() {
+        fileRefresh?.cancel()
+        fileRefresh = Task { [rpc, cwd] in
+            // Coalesce the initial versions and changes from a single multi-file restore.
+            do {
+                try await Task.sleep(for: .milliseconds(100))
+                _ = try await rpc.call("vcs.refreshStatus", ["cwd": .string(cwd), "localOnly": true, "omitResult": true])
+            } catch { /* Pull to refresh still works. */ }
         }
     }
 
@@ -374,7 +410,7 @@ final class GitViewController: UITableViewController {
             summary.append(review(.staged, staged, "checkmark.square"))
         }
         // Status lacks rename metadata. Resolve the exact path in the fresh preview before opening it.
-        for file in files.prefix(3) {
+        for file in shortcutFiles {
             guard let path = file["path"].string else { continue }
             let indexOnly = file["indexOnly"] == true
             let heading = indexOnly ? staged : title

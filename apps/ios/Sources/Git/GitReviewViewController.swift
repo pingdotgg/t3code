@@ -439,6 +439,21 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 }
 
 extension WorkspaceFiles {
+    @MainActor func observeWorkingFile(_ path: String, includeInitial: Bool = false,
+                                       refresh: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task { [rpc, cwd] in
+            let input: JSON = ["cwd": .string(cwd), "relativePath": .string(path)]
+            var previous: JSON?
+            do {
+                for try await version in try await rpc.stream("subscribeProjectFile", input) {
+                    guard !Task.isCancelled else { return }
+                    if (includeInitial || previous != nil), previous != version { refresh() }
+                    previous = version
+                }
+            } catch { /* The Git subscription and pull to refresh are independent. */ }
+        }
+    }
+
     // Start the preview after the snapshot so a commit cannot slip between reading and subscribing.
     // Reconnect sends another snapshot, even if the line counts are unchanged.
     @MainActor func observeWorkingTree(in directory: String, refresh: @escaping @MainActor (Bool) -> Void) -> Task<Void, Never> {
