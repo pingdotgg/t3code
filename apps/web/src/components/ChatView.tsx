@@ -3908,13 +3908,13 @@ export default function ChatView(props: ChatViewProps) {
     "rightPanel.toggleMaximized",
   );
   const panelToggleControls = (
-    <>
-      {activeThreadRef ? <SnippetBoxTriggerButton threadRef={activeThreadRef} /> : null}
-      <PanelLayoutControls
-        {...panelToggleControlProps}
-        showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
-      />
-    </>
+    <PanelLayoutControls
+      {...panelToggleControlProps}
+      paneLeadingControl={
+        activeThreadRef ? <SnippetBoxTriggerButton threadRef={activeThreadRef} /> : null
+      }
+      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+    />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (

@@ -52,7 +52,7 @@ export const SnippetBoxTriggerButton = memo(function SnippetBoxTriggerButton({
       {count > 0 ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute -right-1 -bottom-1 flex h-3 min-w-3 items-center justify-center rounded-full bg-foreground px-0.5 font-mono text-5xs leading-none text-background"
+          className="pointer-events-none absolute -top-1 -right-1 flex h-3 min-w-3 items-center justify-center rounded-full bg-foreground px-0.5 font-mono text-5xs leading-none text-background"
         >
           {count > 99 ? "99+" : count}
         </span>
