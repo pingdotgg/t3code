@@ -1,14 +1,8 @@
-import type {
-  EnvironmentId,
-  PluginAgentRun,
-  PluginLiveInitiative,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { ChevronRightIcon, LayersIcon } from "lucide-react";
 
-import { ProviderInstanceIcon } from "~/components/chat/ProviderInstanceIcon";
 import { ThreadDetailsControl } from "~/components/chat/ThreadDetailsControl";
 import { ThreadDetailsSection } from "~/components/chat/ThreadDetailsSection";
 import {
@@ -20,58 +14,8 @@ import { UsageRow } from "~/components/chat/ThreadDetailsUsage";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 
-import { agentModelName, engineDriverKind, useAgentModelCatalog } from "./agentModels.logic";
 import { useThreadInitiative } from "./liveAtoms";
 import { formatAsOf, initiativeMetrics } from "./liveStateIndex";
-
-function RunningAgentsTooltip({
-  environmentId,
-  agents,
-  parts,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly agents: ReadonlyArray<PluginAgentRun>;
-  readonly parts: PluginLiveInitiative["parts"];
-}) {
-  const gt = useGT();
-  const messages = useMessages();
-  const catalog = useAgentModelCatalog(environmentId);
-  const partTitles = new Map(parts.map(({ id, title }) => [id, title]));
-  const roles = {
-    driver: gt("driver", { $context: "agent role" }),
-    supervisor: gt("supervisor", { $context: "agent role" }),
-    executor: gt("executor", { $context: "agent role" }),
-    reviewer: gt("reviewer", { $context: "agent role" }),
-    fixer: gt("fixer", { $context: "agent role" }),
-    judge: gt("judge", { $context: "agent role" }),
-    other: gt("other", { $context: "agent role" }),
-  };
-  const seen = new Map<string, number>();
-  return agents.map((agent) => {
-    const model = agentModelName(agent, catalog, messages);
-    const driverKind = engineDriverKind(agent.engine);
-    const role = roles[agent.role];
-    const identity = JSON.stringify([agent.engine, agent.model, agent.role, agent.part]);
-    const occurrence = seen.get(identity) ?? 0;
-    seen.set(identity, occurrence + 1);
-    return (
-      <span key={`${identity}#${occurrence}`} className="flex items-center gap-1.5 text-foreground">
-        {driverKind === null ? null : (
-          <ProviderInstanceIcon driverKind={driverKind} displayName={model} size="compact" />
-        )}
-        <span>
-          {agent.part === null
-            ? gt("{model} · {role}", { model, role })
-            : gt("{model} · {role}, {part}", {
-                model,
-                role,
-                part: partTitles.get(agent.part) ?? agent.part,
-              })}
-        </span>
-      </span>
-    );
-  });
-}
 
 export function InitiativeDetailsSection({
   environmentId,
@@ -114,17 +58,7 @@ export function InitiativeDetailsSection({
               fill={metric.fill === null ? null : metric.fill * 100}
               tone={metric.tone}
               value={metric.value}
-              tooltip={
-                metric.agents?.length ? (
-                  <RunningAgentsTooltip
-                    environmentId={environmentId}
-                    agents={metric.agents}
-                    parts={initiative.parts}
-                  />
-                ) : (
-                  <span className="text-foreground">{metric.tooltip}</span>
-                )
-              }
+              tooltip={<span className="text-foreground">{metric.tooltip}</span>}
             />
           ))}
         </div>

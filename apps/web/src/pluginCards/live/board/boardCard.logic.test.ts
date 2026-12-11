@@ -1,7 +1,5 @@
 import {
   EnvironmentId,
-  ProviderDriverKind,
-  type PluginAgentRun,
   type PluginBoardCard,
   type PluginLiveInitiative,
   type PluginRun,
@@ -10,7 +8,6 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  boardCardAgentsLine,
   boardCardSpend,
   boardCardStatus,
   boardCardWaitsOnYou,
@@ -80,56 +77,11 @@ function card(overrides: Partial<BoardLaneCard> = {}): BoardLaneCard {
     run: null,
     waitingDecisions: 0,
     initiativeSpendUsd: null,
-    agentsRunning: [],
     checkout: null,
     repoRoots: [],
     ...overrides,
   };
 }
-
-const opus: PluginAgentRun = {
-  engine: "claude",
-  model: "opus-alias",
-  role: "driver",
-  part: null,
-};
-const sonnet: PluginAgentRun = {
-  engine: "claude",
-  model: "claude-sonnet-5",
-  role: "supervisor",
-  part: null,
-};
-const sol: PluginAgentRun = {
-  engine: "codex",
-  model: "gpt-6.2-sol",
-  role: "executor",
-  part: "api",
-};
-
-describe("boardCardAgentsLine", () => {
-  const catalog = [
-    {
-      driverKind: ProviderDriverKind.make("claudeAgent"),
-      models: [{ slug: "claude-opus-5", aliases: ["opus-alias"], name: "Claude Opus 5" }],
-    },
-  ];
-
-  it.each([
-    ["no agents", [], null],
-    ["one agent", [sol], "1 agent · Sol"],
-    ["four agents with duplicates", [sonnet, opus, sol, opus], "4 agents · Opus ×2, Sonnet, Sol"],
-    [
-      "unrecorded model",
-      [{ engine: null, model: null, role: "other", part: null }],
-      "1 agent · Model not recorded",
-    ],
-  ] satisfies Array<[string, ReadonlyArray<PluginAgentRun>, string | null]>)(
-    "formats %s",
-    (_name, agentsRunning, expected) => {
-      expect(boardCardAgentsLine(card({ agentsRunning }), catalog)).toBe(expected);
-    },
-  );
-});
 
 const stale = { kind: "status-stale", raw: "status-stale-20m" } as const;
 const stopped = pair({

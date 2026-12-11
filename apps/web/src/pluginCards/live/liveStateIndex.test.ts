@@ -256,8 +256,9 @@ it("cliSessionForThread finds the thread's terminal session, and none from an ol
 
 it("metrics for zero parts have no bars and the stated wording", () => {
   expect(initiativeMetrics(initiative())).toMatchObject([
-    { label: "Wave 1 of 1", value: "0 of 0 merged", fill: null, tone: null, tooltip: "" },
-    { label: "Agents", value: "0 running", fill: null, tone: null },
+    { label: "Wave 1 of 1", value: "None", fill: null, tone: null },
+    { label: "Runs settled", value: "None", fill: null, tone: null },
+    { label: "Running", value: "0", fill: null, tone: null },
     { label: "Decisions", value: "None", fill: null, tone: null },
     { label: "Spend", value: "Unknown", fill: null, tone: null },
   ]);
@@ -266,57 +267,29 @@ it("metrics for zero parts have no bars and the stated wording", () => {
 it("metrics omit the wave row for an initiative with no waves", () => {
   const unsplit = initiative({ wave: { current: 0, total: 0, partsSettled: 0, partsTotal: 0 } });
   expect(initiativeMetrics(unsplit).map((metric) => metric.label)).toStrictEqual([
-    "Agents",
+    "Runs settled",
+    "Running",
     "Decisions",
     "Spend",
   ]);
 });
 
-it("counts merged parts across waves, omits zero buckets and keeps decisions in their own row", () => {
+it("metrics show bar shares, running count and open decisions with a warning tone", () => {
   const metrics = initiativeMetrics(
     initiative({
-      wave: { current: 2, total: 4, partsSettled: 1, partsTotal: 3 },
+      wave: { current: 2, total: 3, partsSettled: 1, partsTotal: 4 },
       settled: { count: 6, total: 8 },
       running: 2,
-      openDecisions: 1,
-      parts: [
-        { ...part("a", [], 1), status: "merged" },
-        { ...part("b", [], 2), status: "mr-open" },
-        { ...part("c", [], 2), status: "gate-pass" },
-        { ...part("d", [], 2), status: "gating" },
-        { ...part("e", [], 3), status: "gate-fail" },
-        { ...part("f", [], 4), status: "planned" },
-        { ...part("g", [], 4), status: "merged" },
-      ],
+      openDecisions: 3,
     }),
   );
   expect(metrics).toMatchObject([
-    {
-      label: "Wave 2 of 4",
-      value: "2 of 7 merged",
-      fill: 2 / 7,
-      tone: null,
-      tooltip: "2 merged · 2 in review · 2 in progress · 1 not started",
-    },
-    { label: "Agents", value: "2 running", fill: null, tooltip: "Agents working right now" },
-    { label: "Decisions", value: "1 open", tone: "warning" },
+    { label: "Wave 2 of 3", value: "1 of 4 parts", fill: 0.25 },
+    { label: "Runs settled", value: "6 of 8", fill: 0.75 },
+    { label: "Running", value: "2" },
+    { label: "Decisions", value: "3 open", tone: "warning" },
     { label: "Spend" },
   ]);
-});
-
-it.each([
-  ["zero", "planned", "0 of 1 merged", 0, "1 not started"],
-  ["all", "merged", "1 of 1 merged", 1, "1 merged"],
-] as const)("shows a Wave fill when %s parts are merged", (_name, status, value, fill, tooltip) => {
-  const [wave] = initiativeMetrics(initiative({ parts: [{ ...part("a", []), status }] }));
-  expect(wave).toMatchObject({ value, fill, tooltip });
-});
-
-it("uses an explicitly empty agent list instead of a stale running count", () => {
-  const agents = initiativeMetrics(
-    initiative({ running: 9, agents: { running: [], soFar: null } }),
-  ).find(({ label }) => label === "Agents");
-  expect(agents).toMatchObject({ value: "0 running", fill: null, agents: [] });
 });
 
 // The initiative block's copy passes through the resolver; counts and money stay as computed.
@@ -328,28 +301,29 @@ it("metrics take their copy from the resolver", () => {
     settled: { count: 6, total: 8 },
     running: 2,
     openDecisions: 3,
-    spend: { usd: 12.345, state: "estimated", ceilingUsd: 100 },
-    parts: [{ ...part("a", []), status: "merged" }, part("b", [], 2)],
+    spend: { usd: 12.345, state: "estimated" },
   });
   expect(initiativeMetrics(busy, marked)).toMatchObject([
     {
       label: "⟦Wave 2 of 3⟧",
-      value: "⟦1 of 2 merged⟧",
-      tooltip: "⟦1 merged⟧ · ⟦1 in progress⟧",
+      value: "⟦1 of 4 parts⟧",
+      tooltip: "⟦Parts settled in wave 2 of 3⟧",
     },
     {
-      label: "⟦Agents⟧",
-      value: "⟦2 running⟧",
-      tooltip: "⟦Agents working right now⟧",
+      label: "⟦Runs settled⟧",
+      value: "⟦6 of 8⟧",
+      tooltip: "⟦Runs settled out of all runs started⟧",
     },
+    { label: "⟦Running⟧", value: "2", tooltip: "⟦Runs working right now⟧" },
     { label: "⟦Decisions⟧", value: "⟦3 open⟧", tooltip: "⟦Decisions waiting for an answer⟧" },
-    { label: "⟦Spend⟧", value: "⟦~$12.35 of $100.00⟧", tooltip: "⟦Estimated⟧" },
+    { label: "⟦Spend⟧", value: "~$12.35", tooltip: "⟦Estimated⟧" },
   ]);
 
-  const idle = initiative({ parts: [{ ...part("a", []), status: "planned" }] });
+  const idle = initiative({ wave: { current: 1, total: 1, partsSettled: 0, partsTotal: 1 } });
   expect(initiativeMetrics(idle, marked).map(({ value, tooltip }) => [value, tooltip])).toEqual([
-    ["⟦0 of 1 merged⟧", "⟦1 not started⟧"],
-    ["⟦0 running⟧", "⟦Agents working right now⟧"],
+    ["⟦0 of 1 part⟧", "⟦Parts settled in wave 1 of 1⟧"],
+    ["⟦None⟧", "⟦Runs settled out of all runs started⟧"],
+    ["0", "⟦Runs working right now⟧"],
     ["⟦None⟧", "⟦Decisions waiting for an answer⟧"],
     ["⟦Unknown⟧", "⟦Unknown⟧"],
   ]);
@@ -365,22 +339,6 @@ it.each([
   [null, "exact", "Unknown", "Exact"],
 ] as const)("spend %s in state %s reads %s", (usd, state, value, tooltip) => {
   expect(spendValue(usd, state)).toMatchObject({ value, tooltip });
-});
-
-it.each([
-  [84, 600, "~$84.00 of $600.00", 0.14, null],
-  [0, 600, "~$0.00 of $600.00", 0, null],
-  [600, 600, "~$600.00 of $600.00", 1, null],
-  [601, 600, "~$601.00 of $600.00", 1, "warning"],
-  [0, 0, "~$0.00 of $0.00", 0, null],
-  [1, 0, "~$1.00 of $0.00", 1, "warning"],
-  [84, null, "~$84.00", null, null],
-  [null, 600, "Unknown", null, null],
-] as const)("shows spend %s against ceiling %s", (usd, ceilingUsd, value, fill, tone) => {
-  const spend = initiativeMetrics(
-    initiative({ spend: { usd, state: "estimated", ceilingUsd } }),
-  ).find(({ label }) => label === "Spend");
-  expect(spend).toMatchObject({ value, fill, tone, tooltip: "Estimated" });
 });
 
 it.each([
