@@ -1107,7 +1107,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ToggledStash: {},
   PressedStashShortcut: {},
   PressedStashShortcutBehindModal: {},
-  RestoredStash: { id: Schema.String },
+  /** `mentionsReadable`: whether this machine reads the other machines' threads it mentions. */
+  RestoredStash: { id: Schema.String, mentionsReadable: Schema.optional(Schema.Boolean) },
   RepeatedRestoreKey: {},
   /** A held send-queued key's repeat, which neither sends again nor types a line break. */
   RepeatedQueueKey: {},

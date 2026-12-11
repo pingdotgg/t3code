@@ -424,6 +424,35 @@ export class ImportDroppedThread extends Command.Service<ImportDroppedThread>()(
   );
 }
 
+/** Whether every machine `environments` names is one this environment links to. */
+export class CheckStashThreadMentions extends Command.Service<CheckStashThreadMentions>()(
+  "t3/ComposerCheckStashThreadMentions",
+  {
+    args: {
+      id: Schema.String,
+      environmentId: EnvironmentId,
+      environments: Schema.Array(EnvironmentId),
+    },
+    success: ComposerMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const linkedEnvironments = yield* Effect.serviceOption(LinkedEnvironments.LinkedEnvironments);
+      return ({ id, environmentId, environments }) =>
+        Effect.gen(function* () {
+          const linked = Option.isSome(linkedEnvironments)
+            ? yield* linkedEnvironments.value.names(environmentId)
+            : new Map<EnvironmentId, string>();
+          return ComposerMessage.RestoredStash({
+            id,
+            mentionsReadable: environments.every((environment) => linked.has(environment)),
+          });
+        });
+    }),
+  );
+}
+
 /**
  * A context paste's fresh record ids, as apps/web mints them, and, when it names threads on other
  * machines, the machines this one links to, whose threads its agent can read.

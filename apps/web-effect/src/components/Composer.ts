@@ -114,6 +114,7 @@ import {
   ImportDroppedThread,
   ImportPastedAttachment,
   PreparePastedContext,
+  CheckStashThreadMentions,
   ResolveDroppedThreads,
 } from "./composer/attachmentCommands.ts";
 import { importPastedContext, pastedForeignThreads } from "./composer/contextPaste.ts";
@@ -8979,9 +8980,43 @@ export const ComposerNoDeps = ComposerDef.make({
     RepeatedStashKey: ($) => $.model,
     PressedStashShortcut: ($) => stashDraft($),
     PressedStashShortcutBehindModal: ($) => $.model,
-    RestoredStash: ($, { id }) => {
+    RestoredStash: ($, { id, mentionsReadable }) => {
       const entry = $.model.stash.find((e) => e.id === id);
       if (!entry) return $.model;
+      // apps/web: restoring drops a thread this machine cannot read, so a stash naming another
+      // machine's threads restores only where those threads can be read.
+      const foreign = [
+        ...new Set(
+          (entry.context?.threadMentions ?? []).flatMap((mention) =>
+            mention.environmentId !== undefined && mention.environmentId !== $.props.environmentId
+              ? [mention.environmentId]
+              : [],
+          ),
+        ),
+      ];
+      if (foreign.length > 0 && mentionsReadable === undefined) {
+        return $.run(
+          CheckStashThreadMentions.make({
+            id,
+            environmentId: $.props.environmentId,
+            environments: foreign,
+          }),
+        );
+      }
+      if (mentionsReadable === false) {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "composer-stash-thread-mentions",
+            variant: "error",
+            title: m(msg("Stashed thread mentions belong to another environment")),
+            description: m(
+              msg("Restore this prompt in an environment that can read those threads."),
+            ),
+          }),
+        );
+      }
       const commands: Array<DraftCommand> = [];
       if ($.model.draft.trim().length > 0 || $.model.attachments.length > 0) {
         const context = draftContextOf($.model);
@@ -10605,6 +10640,7 @@ export const Composer = ComposerNoDeps.pipe(
       ResolveDroppedThreads.layer,
       ImportDroppedThread.layer,
       PreparePastedContext.layer,
+      CheckStashThreadMentions.layer,
       ImportPastedAttachment.layer,
       LiveClientSettings.layer,
       LiveComposerCatalog.layer,

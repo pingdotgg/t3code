@@ -45,7 +45,7 @@ import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
 import { HeldSendFailures } from "./composer/heldSends.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
 import { MEMORY_COMPOSER_CATALOG } from "../services/ComposerApi.test-fixtures.ts";
-import { ResolveLocalFilePaths } from "./composer/attachmentCommands.ts";
+import { CheckStashThreadMentions, ResolveLocalFilePaths } from "./composer/attachmentCommands.ts";
 import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../lib/imageCompression.ts";
 import { permissionItems } from "./composer/ComposerControls.ts";
 import type { ProviderStatusNotice, StoredDraft } from "../domain/composer/composerSchemas.ts";
@@ -184,6 +184,50 @@ it.effect("Edit from here puts a message's terminal excerpt back under its chip,
       }),
     ).emitted(ComposerEvents.HandledRequest({ seq: 1 }));
     assert.deepStrictEqual(s.current.model.annotations, [terminal]);
+  }),
+);
+
+it.effect("a stash naming an unlinked machine's thread stays put, as apps/web", () =>
+  Effect.gen(function* () {
+    const elsewhere = EnvironmentId.make("env-elsewhere");
+    const entry = {
+      id: "stash-1",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      text: "Compare with that thread",
+      attachments: [],
+      previews: {},
+      imageBytes: {},
+      context: {
+        annotations: [],
+        threadMentions: [
+          { threadId: ThreadId.make("thread-far"), title: "Far", environmentId: elsewhere },
+        ],
+        replyTo: null,
+      },
+    };
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {})
+      .given((model) => ({ ...model, stash: [entry] }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.send(ComposerMessage.RestoredStash({ id: entry.id }));
+    s.resolve(
+      CheckStashThreadMentions,
+      ComposerMessage.RestoredStash({ id: entry.id, mentionsReadable: false }),
+    ).sent(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-stash-thread-mentions",
+        variant: "error",
+        title: "Stashed thread mentions belong to another environment",
+        description: "Restore this prompt in an environment that can read those threads.",
+      }),
+    );
+    assert.strictEqual(s.current.model.draft, "");
+    assert.lengthOf(s.current.model.stash, 1);
   }),
 );
 
